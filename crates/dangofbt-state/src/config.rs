@@ -36,5 +36,6 @@ pub use user::UserProfile;
 
 pub(crate) use json::{bone_name, float, parse_bone};
 pub(crate) use user::{
-    LEGACY_USER_HEIGHT, MIN_USER_HEIGHT, migrate_legacy_foot_distance, proportion_fields,
+    LEGACY_USER_HEIGHT, MIN_USER_HEIGHT, migrate_legacy_foot_distance, parse_eye_source,
+    parse_standing_height, proportion_fields, write_heights,
 };

@@ -19,6 +19,7 @@ mount(() => {
   initial[4] = { up: 2, forward: -3 };
   const neutral = { legPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100 };
   const avatar = signal<string | null>(null);
+  const modesRead = signal(false);
   const avatars = signal<Record<string, GameProportions>>({});
   host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
@@ -52,6 +53,16 @@ mount(() => {
   }));
   const settings: SettingsBackend = {
     gameOffsets: saved,
+    listGameAvatars: () => avatars(),
+    async clearGameAvatar(epoch) {
+      if (epoch !== store.profileEpoch()) throw new Error("Profile changed");
+      avatar.set(null);
+    },
+    vrcWarnings: () => modesRead() ? [
+      { id: "avatarMeasurementTypeOk", label: "", current: "Arm Span", recommended: "Height", valid: false, muted: true },
+      { id: "spineModeOk", label: "", current: "Lock Both", recommended: "Lock Hip", valid: false, muted: false },
+    ] : null,
+    refreshVrcWarnings: () => modesRead.set(true),
     gameAvatars: () => {
       const id = avatar();
       const body = id && avatars()[id];

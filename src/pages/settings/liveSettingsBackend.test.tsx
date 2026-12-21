@@ -42,6 +42,8 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
       engineState = { ...engineState, shortcuts: [{ id, keys: [...keys], delayMs }] };
       return engineState;
     },
+    listGameAvatars: () => ({ avtr_other: { armPercent: 98 } }),
+    clearGameAvatar: () => ({ ...engineState, vrcOscStatus: { avatarId: null } }),
     previewGameOffsets: (offsets, epoch) => { calls.push(`preview:${epoch}:${offsets?.armPercent ?? "clear"}`); },
     async setGameOffsets() {
       const receipt = engineState;
@@ -95,6 +97,12 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   await saving;
   expect(backend.vrcOscStatus?.()?.avatarId).toBe("avtr_b");
   expect(backend.routing?.()?.Hip?.vrchat).toBe("on");
+  expect(() => backend.listGameAvatars!(999)).toThrow("The active profile changed.");
+  await expect(backend.clearGameAvatar!(999)).rejects.toThrow("The active profile changed.");
+  expect(backend.vrcOscStatus?.()?.avatarId).toBe("avtr_b");
+  await backend.clearGameAvatar!(3);
+  expect(backend.vrcOscStatus?.()?.avatarId).toBeNull();
+  expect(backend.listGameAvatars!(3).avtr_other?.armPercent).toBe(98);
   await expect(backend.setRouting!(["Hip"], "vrchat", false, 999)).rejects.toThrow("The active profile changed.");
 
   const picked = await backend.pickVmcAvatar!([".vrm", ".glb"]);

@@ -3,6 +3,46 @@ import { mockStore } from "../../test/fixtures/engineStore";
 import { createLiveProportionsAdapter, parseImportedProportions, resolveProportionUpdate } from "./liveProportions";
 import type { ProportionMeasurement } from "./BodyProportionsManualPage";
 
+test("export includes entered stature, never a standing estimate from eye height", async () => {
+  let standing: number | null = null;
+  let measured = 1.61;
+  const files: Array<{ standingHeight?: number; eyeHeightMetres: number; eyeHeightSource: string }> = [];
+  const snapshot = () => ({
+    standingHeightMetres: standing ?? measured / 0.936,
+    hasStandingHeight: standing !== null,
+    eyeHeightMetres: measured,
+    eyeHeightSource: "measured",
+    measurements: [{ bone: "UPPER_LEG", metres: 0.477, minMetres: 0, maxMetres: 2.5 }],
+  });
+  const handle = createLiveProportionsAdapter({
+    store: mockStore(),
+    getUserProportions: snapshot,
+    setUserHeight: snapshot,
+    setBoneProportions: snapshot,
+    cancelHeightCalibration: snapshot,
+    cancelStepMounting: snapshot,
+    saveHeight(kind, metres) {
+      if (kind === "eye") measured = metres;
+      else standing = kind === "clear" ? null : metres;
+      return snapshot();
+    },
+    pickExportFile: async ({ suggestedName }) => suggestedName,
+    exportProportions(json, path) { files.push(JSON.parse(json)); return path; },
+  });
+  const options = { epoch: 3, suggestedName: "body-proportions.json", mimeType: "application/json" } as const;
+  await handle.onExport(options);
+  expect(files[0]?.standingHeight).toBeUndefined();
+  await handle.onSaveHeight({ kind: "standing", metres: 1.75, epoch: 3 });
+  await handle.onExport(options);
+  expect(files[1]?.standingHeight).toBe(1.75);
+  expect(files[1]?.eyeHeightMetres).toBe(1.61);
+  expect(files[1]?.eyeHeightSource).toBe("measured");
+  await handle.onSaveHeight({ kind: "clear", metres: 0, epoch: 3 });
+  expect(handle.hasStandingHeight()).toBe(false);
+  expect(handle.eyeHeightMetres()).toBe(1.61);
+  handle.dispose();
+});
+
 test("liveProportions resolves length, groupLength, groupRatio, and validated imports", async () => {
   const sample: ProportionMeasurement[] = [
     { bone: "UPPER_LEG", metres: 0.42, minMetres: 0.1, maxMetres: 1.0 },

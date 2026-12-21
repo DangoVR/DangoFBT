@@ -1,4 +1,6 @@
-use dangofbt_domain::{Bone, MonoTime, PoseFrame, PoseTime, RecordingAliases, Stamp};
+use dangofbt_domain::{
+    Bone, GameSupport, GameWrist, MonoTime, PoseFrame, PoseTime, RecordingAliases, Stamp,
+};
 
 use super::{ACTIVE_TICK, IDLE_TICK, TrackingCore};
 
@@ -47,6 +49,15 @@ impl TrackingCore {
             head_position: Some(bones[Bone::Head.index()].head),
             bones,
         })
+    }
+
+    /// Bootstrap a checkpoint before the first replayed solve supplies its own observations.
+    #[must_use]
+    pub fn recording_game_inputs(&self) -> ([Option<GameWrist>; 2], [GameSupport; 2]) {
+        let Some(at) = self.last_tick else {
+            return Default::default();
+        };
+        (self.world.game_wrists(at), self.solver.game_support())
     }
 
     /// Checks decoded scheduler and world invariants before a player accesses the checkpoint.

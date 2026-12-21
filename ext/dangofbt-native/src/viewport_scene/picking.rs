@@ -25,7 +25,7 @@ impl Interaction {
 impl Scene {
     pub(crate) fn interaction_event(&mut self, target: ViewportTargetSpec) -> Option<Value> {
         let request = self.interaction.pending.take();
-        if self.game_point.is_none() {
+        if self.replay || self.game_point.is_none() {
             self.interaction.status = None;
             return None;
         }

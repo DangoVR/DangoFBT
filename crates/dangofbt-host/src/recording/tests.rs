@@ -3,8 +3,8 @@ use std::path::Path;
 
 use dangofbt_domain::{
     BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command, HardwareTrackerId,
-    LiveChannel, PoseFrame, PoseTime, RawRotation, RawSample, ResetKind, Rotation, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
+    LiveChannel, Point, PoseFrame, PoseTime, RawRotation, RawSample, ResetKind, Rotation,
+    SessionId, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
 };
 use dangofbt_engine::{AdmissionRing, EngineEffect, EngineSink};
 use dangofbt_solver::SkeletonSolver;
@@ -12,6 +12,9 @@ use dangofbt_solver::SkeletonSolver;
 use super::*;
 
 const RECORDED_AT_MS: u64 = 1_765_432_109_876;
+const HEAD_SERIAL: &str = "private-head-serial";
+const HAND_SERIAL: &str = "left-controller";
+const PRIVATE_AVATAR: &str = "avtr_confidential_walk";
 
 fn ms(t: u64) -> MonoTime {
     MonoTime::from_elapsed(Duration::from_millis(t))
@@ -54,7 +57,7 @@ fn record(path: &Path) -> PoseFrame {
         WorldInput::Ingress(IngressEvent::TrackerRegistered {
             channel: ch,
             identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
-                hardware_id: "private-head-serial".into(),
+                hardware_id: HEAD_SERIAL.into(),
             }),
             meta: TrackerHardwareMeta {
                 intended_role: Some(Bone::UpperChest),
@@ -85,10 +88,25 @@ fn record(path: &Path) -> PoseFrame {
         ring.admit(ms(0), e).unwrap();
     }
     core.advance(ring.seal(ms(0)), &mut live);
-    for e in [sample(2, 0.2), command(1, Command::StartHeightCalibration)] {
+    let (epoch, offsets) = core.game_offsets();
+    let avatar = |leg_percent| Command::SetAvatarGameOffsets {
+        epoch,
+        avatar_id: PRIVATE_AVATAR.into(),
+        offsets: dangofbt_domain::GameOffsets {
+            leg_percent,
+            ..offsets
+        },
+        remove: false,
+    };
+    for e in [
+        sample(2, 0.2),
+        command(1, Command::StartHeightCalibration),
+        command(5, avatar(104)),
+    ] {
         ring.admit(ms(2), e).unwrap();
     }
     core.advance(ring.seal(ms(2)), &mut live);
+    assert_eq!(core.game_avatars().0[PRIVATE_AVATAR].leg_percent, 104);
     let mut writer = TakeWriter::new(
         File::create_new(path).unwrap(),
         core.recording_checkpoint(),
@@ -118,10 +136,35 @@ fn record(path: &Path) -> PoseFrame {
         }
         live.frame.unwrap()
     };
+    let hand = LiveChannel {
+        channel: ChannelIndex(1),
+        ..ch
+    };
     run(
         4,
         vec![
             command(2, Command::CancelHeightCalibration),
+            WorldInput::Ingress(IngressEvent::TrackerRegistered {
+                channel: hand,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: HAND_SERIAL.into(),
+                }),
+                meta: TrackerHardwareMeta {
+                    intended_role: Some(Bone::LeftHand),
+                    ..Default::default()
+                },
+            }),
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: hand,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(4)),
+                    pose_time: PoseTime(ms(4)),
+                    position: Some(Point::new(-0.4, 1.2, -0.3)),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
             command(
                 3,
                 Command::SetEngineSetting {
@@ -135,7 +178,11 @@ fn record(path: &Path) -> PoseFrame {
     );
     run(
         6,
-        vec![command(4, Command::Reset(ResetKind::Full)), sample(5, 0.7)],
+        vec![
+            command(4, Command::Reset(ResetKind::Full)),
+            sample(5, 0.7),
+            command(6, avatar(107)),
+        ],
         false,
     );
     run(16, vec![], true);
@@ -294,15 +341,46 @@ fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
                 .any(|e| e.label.contains("CancelHeightCalibration"))
         );
         assert!(!cut.diagnostics().contains("outcomes differ"));
-        let mut file = File::open(path).unwrap();
-        file.seek(SeekFrom::Start(8)).unwrap();
-        loop {
-            let (kind, data) = read_block(&mut file).unwrap();
-            assert!(!data.windows(8).any(|part| part == b"private-"));
-            if kind == INDEX {
-                break;
+        for take in [path, clip.as_path(), nested.as_path()] {
+            let mut file = File::open(take).unwrap();
+            file.seek(SeekFrom::Start(MAGIC.len() as u64)).unwrap();
+            loop {
+                let (kind, data) = read_block(&mut file).unwrap();
+                for id in [HEAD_SERIAL, HAND_SERIAL, PRIVATE_AVATAR] {
+                    assert!(
+                        !data.windows(id.len()).any(|part| part == id.as_bytes()),
+                        "unredacted {id} in {take:?}, block {kind}"
+                    );
+                }
+                if kind == INDEX {
+                    break;
+                }
             }
         }
+    });
+}
+
+#[test]
+fn replay_game_inputs_follow_controller_loss_seek_and_clip_origin() {
+    with_take(|path, _| {
+        let mut player = TakePlayer::open(path).unwrap();
+        assert_eq!(player.game_inputs().0, [None; 2]);
+        player.step(true).unwrap();
+        let (wrists, support) = player.game_inputs();
+        let wrist = wrists[0].unwrap();
+        assert_eq!(wrist.at, player.pose().unwrap().solved_at);
+        assert_eq!(wrist.position, Point::new(-0.4, 1.2, -0.3));
+        assert!(wrists[1].is_none());
+
+        player.seek(20).unwrap();
+        assert_eq!(player.game_inputs().0, [None; 2]);
+        player.seek(2).unwrap();
+        assert_eq!(player.game_inputs(), (wrists, support));
+        let clip = path.with_extension("hands.dangofbt_rec");
+        player.excerpt(&clip, 2, 20).unwrap();
+        let replay = TakePlayer::open(&clip).unwrap();
+        assert_eq!(replay.game_inputs(), (wrists, support));
+        assert_eq!(replay.pose(), player.pose());
     });
 }
 

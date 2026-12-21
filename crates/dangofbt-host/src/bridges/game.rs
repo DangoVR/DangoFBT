@@ -2,55 +2,92 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    BONE_COUNT, BindingOffset, Bone, BoneSpace, BoneState, CommandError, FallbackFrameMeta,
-    GAME_OFFSET_BONES, GameOffsets, GameProportions, GameSupport, GameWrist, Point, PoseFrame,
-    PoseTime, ProfileEpoch, Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace,
-    game_pose,
+    BONE_COUNT, BindingOffset, Bone, BoneState, CommandError, FallbackFrameMeta,
+    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, GameProportions, GameSupport,
+    GameWrist, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT, Revision, Rotation,
+    RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
 };
 
-#[derive(Default)]
-pub(crate) struct LimbHistory {
-    reset_generation: u64,
+const MAX_GAP: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Default)]
+struct LimbHistory {
+    key: Option<FrameKey>,
+    points: [BoneState; GAME_OFFSET_BONES.len()],
+    mapped: [bool; GAME_OFFSET_BONES.len()],
     samples: [Option<LimbSample>; GAME_OFFSET_BONES.len()],
+    corrections: [Option<ElbowCorrection>; 2],
+    #[cfg(test)]
+    solves: usize,
 }
 
-struct LimbSample {
+#[derive(Debug, PartialEq)]
+pub(crate) struct FrameKey {
+    game: GameRouting,
     sequence: u64,
     topology: Revision,
     solved_at: PoseTime,
-    source: Option<TrackerKey>,
-    observed_at: PoseTime,
-    position: Point<WorldSpace>,
-    orientation: Rotation<BoneSpace, WorldSpace>,
+    reset: u64,
+    paused: bool,
+    wrists: [Option<GameWrist>; 2],
+    support: [GameSupport; 2],
+}
+
+#[derive(Debug)]
+struct ElbowCorrection {
+    started: PoseTime,
+    displacement: Vector<WorldSpace>,
+    swing: Rotation<WorldSpace, WorldSpace>,
+    output_swing: Rotation<WorldSpace, WorldSpace>,
+}
+
+impl ElbowCorrection {
+    fn apply(&self, now: PoseTime, state: &mut BoneState) -> bool {
+        const FADE: Duration = Duration::from_millis(80);
+        let Some(elapsed) = now.0.checked_since(self.started.0).filter(|dt| *dt < FADE) else {
+            return false;
+        };
+        let weight = 1.0 - elapsed.as_secs_f32() / FADE.as_secs_f32();
+        let swing = Rotation::IDENTITY.slerp(self.swing, weight);
+        state.tail = state.tail + self.displacement.scale(weight);
+        state.rotation = swing * state.rotation;
+        state.geometric_orientation = swing * state.geometric_orientation;
+        state.output_orientation =
+            Rotation::IDENTITY.slerp(self.output_swing, weight) * state.output_orientation;
+        true
+    }
+}
+
+#[derive(Debug)]
+struct LimbSample {
+    solved_at: PoseTime,
+    routes: u8,
+    last_wrist: Option<(TrackerKey, PoseTime)>,
+    tracking_wrist: bool,
+    mapped: bool,
+    state: BoneState,
 }
 
 impl LimbSample {
-    fn set_velocity(&self, previous: Option<&Self>, state: &mut BoneState) {
-        state.linear_velocity = Vector::ZERO;
-        state.angular_velocity = Vector::ZERO;
-        let Some(previous) = previous else {
-            return;
-        };
-        const MAX_GAP: Duration = Duration::from_millis(100);
-        let Some(dt) = self.solved_at.0.checked_since(previous.solved_at.0) else {
-            return;
-        };
-        if self.sequence <= previous.sequence
-            || self.topology != previous.topology
-            || self.source != previous.source
-            || self
-                .observed_at
-                .0
-                .checked_since(previous.observed_at.0)
-                .is_none_or(|gap| gap > MAX_GAP)
-            || dt.is_zero()
-            || dt > MAX_GAP
-        {
-            return;
+    fn interval(&self, now: PoseTime, mask: u8, wrist: Option<GameWrist>) -> Option<Duration> {
+        let dt = now.0.checked_since(self.solved_at.0)?;
+        if self.routes != mask || dt.is_zero() || dt > MAX_GAP {
+            return None;
         }
+        if let (Some((source, at)), Some(new)) = (self.last_wrist, wrist) {
+            let gap = new.at.0.checked_since(at.0)?;
+            if source != new.source || (self.tracking_wrist && gap > MAX_GAP) {
+                return None;
+            }
+        }
+        Some(dt)
+    }
+
+    fn set_velocity(&self, dt: Duration, state: &mut BoneState) {
         let scale = dt.as_secs_f32().recip();
-        let linear = (self.position - previous.position).scale(scale);
-        let [x, y, z, w] = (self.orientation * previous.orientation.inverse()).xyzw();
+        let linear = (state.tail - self.state.tail).scale(scale);
+        let [x, y, z, w] =
+            (state.output_orientation * self.state.output_orientation.inverse()).xyzw();
         let axis = Vector::new(x, y, z);
         let len = axis.length();
         let angle_scale = if len <= f32::EPSILON {
@@ -79,14 +116,30 @@ pub(crate) struct GameRoutingState {
     pub(crate) avatar_info: bool,
     selected: Option<GameProportions>,
     draft: Option<GameOffsets>,
+    history: LimbHistory,
 }
 
 impl GameRoutingState {
     pub(super) fn avatar_changed(&mut self, id: Option<&str>) {
+        self.invalidate_pose();
         self.selected = id
             .filter(|_| self.avatar_info)
             .and_then(|id| self.avatars.get(id).copied());
         self.draft = None;
+    }
+
+    pub(crate) fn invalidate_pose(&mut self) {
+        self.history.key = None;
+    }
+
+    pub(crate) fn map_frame(
+        &mut self,
+        frame: &mut PoseFrame,
+        routes: &[u8; BONE_COUNT],
+        output: RoutingOutput,
+        key: FrameKey,
+    ) {
+        self.history.apply(frame, routes, output, key);
     }
 
     pub(crate) fn effective(&self) -> GameRouting {
@@ -128,7 +181,11 @@ impl GameRoutingState {
             self.selected = selected;
             self.draft = None;
         }
-        previous != self.effective()
+        let changed = previous != self.effective();
+        if changed {
+            self.invalidate_pose();
+        }
+        changed
     }
 
     pub(crate) fn preview(
@@ -144,116 +201,240 @@ impl GameRoutingState {
         }
         let previous = self.effective();
         self.draft = offsets.filter(|value| value.enabled && self.saved.offsets.enabled);
-        Ok(previous != self.effective())
+        let changed = previous != self.effective();
+        if changed {
+            self.invalidate_pose();
+        }
+        Ok(changed)
     }
 }
 
 impl GameRouting {
-    pub(crate) fn apply_driver(
-        &self,
-        frame: &mut PoseFrame,
-        routes: &[u8; BONE_COUNT],
-        fallback: &FallbackFrameMeta,
-        history: &mut LimbHistory,
-    ) {
-        let mapped = self.apply(
-            frame,
-            routes,
-            RoutingOutput::Driver,
-            &fallback.game_wrists,
-            fallback.game_support,
-        );
-        if fallback.tracking_paused || history.reset_generation != fallback.full_reset_generation {
-            history.samples = Default::default();
-            history.reset_generation = fallback.full_reset_generation;
-        }
-        for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
-            let previous = history.samples[slot].take();
-            if !mapped[slot] {
-                continue;
-            }
-            let wrist = match bone {
-                Bone::LeftUpperArm => fallback.game_wrists[0],
-                Bone::RightUpperArm => fallback.game_wrists[1],
-                _ => None,
-            };
-            let state = &mut frame.bones[bone.index()];
-            let current = LimbSample {
-                sequence: frame.sequence,
-                topology: frame.topology_revision,
-                solved_at: frame.solved_at,
-                source: wrist.map(|w| w.source),
-                observed_at: wrist.map_or(frame.solved_at, |w| w.at),
-                position: state.tail,
-                orientation: state.output_orientation,
-            };
-            current.set_velocity(previous.as_ref(), state);
-            if !fallback.tracking_paused {
-                history.samples[slot] = Some(current);
-            }
+    pub(crate) fn frame_key(self, frame: &PoseFrame, fallback: &FallbackFrameMeta) -> FrameKey {
+        FrameKey {
+            game: self,
+            sequence: frame.sequence,
+            topology: frame.topology_revision,
+            solved_at: frame.solved_at,
+            reset: fallback.full_reset_generation,
+            paused: fallback.tracking_paused
+                || fallback.left.availability == FallbackHandAvailability::ResetInProgress,
+            wrists: fallback.game_wrists,
+            support: fallback.game_support,
         }
     }
 
-    /// The caller owns a staged frame. Never move joints in the published physical pose.
-    pub(super) fn apply(
-        &self,
+    pub(crate) fn offsets_for(self, epoch: ProfileEpoch) -> GameOffsets {
+        if self.epoch == epoch {
+            self.offsets
+        } else {
+            GameOffsets::default()
+        }
+    }
+}
+
+impl LimbHistory {
+    fn apply(
+        &mut self,
         frame: &mut PoseFrame,
         routes: &[u8; BONE_COUNT],
         output: RoutingOutput,
-        wrists: &[Option<GameWrist>; 2],
-        support: [GameSupport; 2],
-    ) -> [bool; GAME_OFFSET_BONES.len()] {
-        let Self { epoch, offsets } = self;
-        let mut mapped = [false; GAME_OFFSET_BONES.len()];
-        if !offsets.enabled || frame.profile_epoch != *epoch || output == RoutingOutput::Vmc {
-            return mapped;
+        key: FrameKey,
+    ) {
+        if output == RoutingOutput::Vmc {
+            return;
         }
-        let proportions = offsets.proportions();
-        let retarget = offsets.proportions_enabled && proportions != GameProportions::default();
-        if !retarget && !offsets.points_enabled {
-            return mapped;
+        let offsets = key.game.offsets_for(frame.profile_epoch);
+        if !offsets.enabled || !(offsets.points_enabled || offsets.proportions_enabled) {
+            self.key = None;
+            return;
         }
-        let pose = retarget.then(|| {
-            game_pose(
-                &frame.bones,
-                wrists.map(|w| w.map(|w| w.position)),
-                support,
-                proportions,
-            )
-        });
-        for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
-            if routes[bone.index()] & output.bit() == 0 {
-                continue;
-            }
-            let state = &mut frame.bones[bone.index()];
-            if let Some(pose) = &pose {
-                let adjusted = |index: usize| matches!(pose.limbs[index], Ok(Some(_)));
-                mapped[slot] = match bone {
-                    Bone::LeftUpperArm => adjusted(0),
-                    Bone::RightUpperArm => adjusted(1),
-                    Bone::LeftUpperLeg => adjusted(2),
-                    Bone::RightUpperLeg => adjusted(3),
-                    _ => pose.spine.is_some(),
-                };
-                *state = pose.points[slot];
-            }
-            let offset = offsets.points[slot];
-            if offsets.points_enabled && offset != BindingOffset::default() {
-                let r = offset.displacement(state);
-                state.tail = state.tail + r;
-                if !mapped[slot] {
-                    state.linear_velocity = state.linear_velocity + state.angular_velocity.cross(r);
+        let routed = |bone: Bone| routes[bone.index()] & output.bit() != 0;
+        if !GAME_OFFSET_BONES.into_iter().any(routed) {
+            for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
+                if routes[bone.index()] & (ROUTE_DRIVER | ROUTE_VRCHAT) == 0 {
+                    self.samples[slot] = None;
                 }
             }
+            return;
         }
-        mapped
+        let stale = self
+            .key
+            .as_ref()
+            .is_some_and(|last| last.sequence > key.sequence || last.solved_at > key.solved_at);
+        if self.key.as_ref() != Some(&key) {
+            self.prepare(frame, key);
+        }
+        for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
+            let mask = routes[bone.index()] & (ROUTE_DRIVER | ROUTE_VRCHAT);
+            if mask == 0 {
+                self.samples[slot] = None;
+            }
+            if !routed(bone) {
+                continue;
+            }
+            frame.bones[bone.index()] = match &self.samples[slot] {
+                Some(last) if last.solved_at == frame.solved_at && last.routes == mask => {
+                    last.state
+                }
+                _ => self.finish_point(slot, bone, mask).state,
+            };
+        }
+        if stale {
+            self.key = None;
+        }
+    }
+
+    fn finish_point(&mut self, slot: usize, bone: Bone, mask: u8) -> &LimbSample {
+        let key = self.key.as_ref().expect("prepared game frame");
+        let mut target = self.points[slot];
+        let state = &mut target;
+        let side = match bone {
+            Bone::LeftUpperArm => Some(0),
+            Bone::RightUpperArm => Some(1),
+            _ => None,
+        };
+        let offset = if key.game.offsets.points_enabled {
+            key.game.offsets.points[slot]
+        } else {
+            BindingOffset::default()
+        };
+        let mut mapped = self.mapped[slot];
+        let wrist = side.and_then(|i| key.wrists[i]).filter(|_| mapped);
+        let previous = self.samples[slot].take();
+        let prior = previous
+            .as_ref()
+            .and_then(|last| Some((last, last.interval(key.solved_at, mask, wrist)?)));
+        if let Some(side) = side {
+            let correction = &mut self.corrections[side];
+            if let Some((last, _)) = prior {
+                if last.tracking_wrist != wrist.is_some() {
+                    // Remove the old binding before fading the switch delta over live motion.
+                    *correction = Some(ElbowCorrection {
+                        started: key.solved_at,
+                        displacement: (last.state.tail - state.tail)
+                            - offset.displacement(&last.state),
+                        swing: last.state.rotation * state.rotation.inverse(),
+                        output_swing: last.state.output_orientation
+                            * state.output_orientation.inverse(),
+                    });
+                }
+                if let Some(fade) = correction {
+                    // Differentiate the final step back to the physical point, too.
+                    mapped = true;
+                    if !fade.apply(key.solved_at, state) {
+                        *correction = None;
+                    }
+                }
+            } else {
+                *correction = None;
+            }
+        }
+        if offset != BindingOffset::default() {
+            let r = offset.displacement(state);
+            state.tail = state.tail + r;
+            if !mapped {
+                state.linear_velocity = state.linear_velocity + state.angular_velocity.cross(r);
+            }
+        }
+        if mapped {
+            state.linear_velocity = Vector::ZERO;
+            state.angular_velocity = Vector::ZERO;
+            if let Some((last, dt)) = prior
+                && last.mapped
+                && last.tracking_wrist == wrist.is_some()
+            {
+                last.set_velocity(dt, state);
+            }
+        }
+        self.samples[slot].insert(LimbSample {
+            solved_at: key.solved_at,
+            routes: mask,
+            last_wrist: wrist
+                .map(|w| (w.source, w.at))
+                .or_else(|| prior.and_then(|(last, _)| last.last_wrist)),
+            tracking_wrist: wrist.is_some(),
+            mapped,
+            state: target,
+        })
+    }
+
+    fn prepare(&mut self, frame: &PoseFrame, key: FrameKey) {
+        if self.key.as_ref().is_none_or(|last| {
+            last.game != key.game
+                || last.reset != key.reset
+                || last.topology != key.topology
+                || last.sequence >= key.sequence
+                || last.solved_at >= key.solved_at
+                || last.paused
+                || key.paused
+        }) {
+            self.samples = Default::default();
+        }
+        let offsets = key.game.offsets;
+        let proportions = offsets.proportions();
+        if offsets.proportions_enabled && proportions != GameProportions::default() {
+            #[cfg(test)]
+            {
+                self.solves += 1;
+            }
+            let pose = game_pose(
+                &frame.bones,
+                key.wrists.map(|w| w.map(|w| w.position)),
+                key.support,
+                proportions,
+            );
+            self.points = pose.points;
+            let adjusted = |index: usize| matches!(pose.limbs[index], Ok(Some(_)));
+            self.mapped = GAME_OFFSET_BONES.map(|bone| match bone {
+                Bone::LeftUpperArm => adjusted(0),
+                Bone::RightUpperArm => adjusted(1),
+                Bone::LeftUpperLeg => adjusted(2),
+                Bone::RightUpperLeg => adjusted(3),
+                _ => pose.spine.is_some(),
+            });
+        } else {
+            self.points = GAME_OFFSET_BONES.map(|bone| frame.bones[bone.index()]);
+            self.mapped.fill(false);
+        }
+        self.key = Some(key);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_domain::{Metres, MonoTime};
+    use dangofbt_domain::{BoneSpace, Metres, MonoTime, Point};
+
+    impl GameRouting {
+        fn apply_driver(
+            self,
+            frame: &mut PoseFrame,
+            routes: &[u8; BONE_COUNT],
+            fallback: &FallbackFrameMeta,
+            history: &mut LimbHistory,
+        ) {
+            let key = self.frame_key(frame, fallback);
+            history.apply(frame, routes, RoutingOutput::Driver, key);
+        }
+
+        fn apply(
+            self,
+            frame: &mut PoseFrame,
+            routes: &[u8; BONE_COUNT],
+            output: RoutingOutput,
+            wrists: &[Option<GameWrist>; 2],
+            support: [GameSupport; 2],
+        ) {
+            let meta = FallbackFrameMeta {
+                game_wrists: *wrists,
+                game_support: support,
+                ..Default::default()
+            };
+            let key = self.frame_key(frame, &meta);
+            LimbHistory::default().apply(frame, routes, output, key);
+        }
+    }
 
     const ARM: usize = Bone::LeftUpperArm.index();
 
@@ -428,6 +609,8 @@ mod tests {
         };
         let wire = bones.iter().find(|b| b.bone == bone).unwrap();
         let state = &driver.bones[bone.index()];
+        assert_eq!(wire.rotation, Some(state.rotation.xyzw()));
+        assert_eq!(wire.orientation, Some(state.output_orientation.xyzw()));
         assert_eq!(wire.linear_velocity, Some(state.linear_velocity.0));
         assert_eq!(wire.angular_velocity, Some(state.angular_velocity.0));
         let [x, y, z] = wire.tail.unwrap();
@@ -442,6 +625,21 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, OscPacket::Message(m)
                     if m.address == address && m.args == [x, y, -z].map(OscArg::Float)
+                ))
+        );
+        let rotation_path = address.replace("/position", "/rotation");
+        let degrees = state
+            .rotation
+            .into_space::<WorldSpace, WorldSpace>()
+            .to_unity()
+            .to_euler_yxz()
+            .map(f32::to_degrees);
+        assert!(
+            bundle
+                .contents
+                .iter()
+                .any(|p| matches!(p, OscPacket::Message(m)
+                    if m.address == rotation_path && m.args == degrees.map(OscArg::Float)
                 ))
         );
         Point::new(x, y, z)
@@ -891,6 +1089,241 @@ mod tests {
             game.apply_driver(&mut frame, active, sample, &mut history);
             let (recovered, recovered_meta) = bent_arm(3, 0.2);
             check(recovered, &recovered_meta, history);
+        }
+    }
+
+    #[test]
+    fn wrist_handover_preserves_both_rotations_and_binds_once_on_both_outputs() {
+        let (mut game, mut routes) = arm_routing();
+        game.offsets.points[6].up = Metres(0.04);
+        let right = Bone::RightUpperArm.index();
+        routes[right] = routes[ARM];
+        let mut session = GameRoutingState {
+            saved: game,
+            ..Default::default()
+        };
+        let mut previous: Option<BoneState> = None;
+        for sequence in 1..=22 {
+            let (physical, mut meta) = bent_arm(sequence, sequence as f32 * 0.006);
+            if (3..13).contains(&sequence) {
+                meta.game_wrists[0] = None;
+            }
+            let mut driver = physical;
+            let mut osc = physical;
+            let mut outputs = [
+                (&mut driver, RoutingOutput::Driver),
+                (&mut osc, RoutingOutput::VrChat),
+            ];
+            if sequence % 2 == 0 {
+                outputs.reverse();
+            }
+            for (frame, output) in outputs {
+                session.map_frame(frame, &routes, output, game.frame_key(&physical, &meta));
+            }
+            assert_eq!(session.history.solves, sequence as usize);
+            assert_eq!(driver.bones, osc.bones);
+            let arm = driver.bones[ARM];
+            let mut target = physical;
+            game.apply_driver(&mut target, &routes, &meta, &mut LimbHistory::default());
+            assert_eq!(driver.bones[right].tail, target.bones[right].tail);
+            assert_eq!(driver.bones[right].rotation, target.bones[right].rotation);
+            if matches!(sequence, 3 | 13) {
+                let last = previous.unwrap();
+                assert!(arm.tail.distance(target.bones[ARM].tail) > 0.01);
+                assert!(arm.tail.distance(last.tail) < 1e-6);
+                assert!(arm.rotation.angle_between(last.rotation) < 1e-6);
+                assert!(
+                    arm.output_orientation
+                        .angle_between(last.output_orientation)
+                        < 1e-6
+                );
+                assert_eq!(arm.linear_velocity, Vector::ZERO);
+                assert_eq!(arm.angular_velocity, Vector::ZERO);
+                shared_tracker_position(
+                    &driver,
+                    &osc,
+                    &routes,
+                    Bone::LeftUpperArm,
+                    "/tracking/trackers/7/position",
+                );
+            } else if matches!(sequence, 4..=11 | 14..=21) {
+                let last = previous.unwrap();
+                let delta = arm.tail - last.tail;
+                assert!(delta.length() < 0.015);
+                assert!((arm.linear_velocity - delta.scale(100.0)).length() < 1e-5);
+                let angle = arm
+                    .output_orientation
+                    .angle_between(last.output_orientation);
+                assert!(angle < 0.05);
+                assert!((arm.angular_velocity.length() - angle * 100.0).abs() < 1e-4);
+            }
+            if matches!(sequence, 1..=2 | 11..=12 | 21..=22) {
+                assert_eq!(arm.tail, target.bones[ARM].tail);
+                assert_eq!(arm.output_orientation, target.bones[ARM].output_orientation);
+            }
+            previous = Some(arm);
+        }
+    }
+
+    #[test]
+    fn a_discontinuous_pose_never_inherits_an_elbow_correction() {
+        let (game, routes) = arm_routing();
+        let start = || {
+            let mut history = LimbHistory::default();
+            let (mut first, meta) = bent_arm(5, 0.0);
+            game.apply_driver(&mut first, &routes, &meta, &mut history);
+            let (mut lost, mut meta) = bent_arm(6, 0.0);
+            meta.game_wrists[0] = None;
+            game.apply_driver(&mut lost, &routes, &meta, &mut history);
+            assert!(lost.bones[ARM].tail.distance(first.bones[ARM].tail) < 1e-6);
+            history
+        };
+        let (next, mut missing) = bent_arm(7, 0.1);
+        missing.game_wrists[0] = None;
+        let mut reset = missing;
+        reset.full_reset_generation += 1;
+        let mut paused = missing;
+        paused.tracking_paused = true;
+        let mut reassigned = next;
+        reassigned.topology_revision = Revision(4);
+        let mut edited = game;
+        edited.offsets.arm_percent = 114;
+        let mut switched = next;
+        switched.profile_epoch = ProfileEpoch(4);
+        let mut other = game;
+        other.epoch = switched.profile_epoch;
+        let mut rerouted = routes;
+        rerouted[ARM] = ROUTE_DRIVER;
+        for (settings, mut frame, meta, active) in [
+            (game, next, reset, routes),
+            (game, next, paused, routes),
+            (game, next, missing, rerouted),
+            (game, reassigned, missing, routes),
+            (edited, next, missing, routes),
+            (other, switched, missing, routes),
+            (game, bent_arm(30, 0.1).0, missing, routes),
+            (game, bent_arm(4, 0.1).0, missing, routes),
+        ] {
+            let expected = settings.offsets.points[6].position(&frame.bones[ARM]);
+            settings.apply_driver(&mut frame, &active, &meta, &mut start());
+            assert_eq!(frame.bones[ARM].tail, expected);
+        }
+        let (mut reconnected, mut different) = bent_arm(7, 0.1);
+        different.game_wrists[0].as_mut().unwrap().source.slot += 1;
+        let mut replacement = reconnected;
+        game.apply_driver(&mut reconnected, &routes, &different, &mut start());
+        game.apply_driver(
+            &mut replacement,
+            &routes,
+            &different,
+            &mut LimbHistory::default(),
+        );
+        assert_eq!(reconnected.bones[ARM], replacement.bones[ARM]);
+        let mut history = start();
+        let (mut stale, _) = bent_arm(4, 0.1);
+        game.apply_driver(&mut stale, &routes, &missing, &mut history);
+        let (mut live, meta) = bent_arm(8, 0.2);
+        let mut expected = live;
+        game.apply_driver(&mut live, &routes, &meta, &mut history);
+        game.apply_driver(&mut expected, &routes, &meta, &mut LimbHistory::default());
+        assert_eq!(live.bones[ARM], expected.bones[ARM]);
+    }
+
+    #[test]
+    fn mapping_skips_unrouted_outputs_and_shares_one_solve_across_disjoint_routes() {
+        let (game, mut routes) = arm_routing();
+        let mut state = GameRoutingState {
+            saved: game,
+            ..Default::default()
+        };
+        let (physical, meta) = bent_arm(1, 0.0);
+        let right = Bone::RightUpperArm.index();
+        routes[ARM] = ROUTE_DRIVER;
+        let apply = |state: &mut GameRoutingState, routes: &[u8; BONE_COUNT], output| {
+            let key = state.effective().frame_key(&physical, &meta);
+            let mut frame = physical;
+            state.map_frame(&mut frame, routes, output, key);
+            frame.bones
+        };
+        assert_eq!(
+            apply(&mut state, &routes, RoutingOutput::VrChat),
+            physical.bones
+        );
+        assert_eq!(state.history.solves, 0);
+        routes[right] = ROUTE_VRCHAT;
+        let driver = apply(&mut state, &routes, RoutingOutput::Driver);
+        let osc = apply(&mut state, &routes, RoutingOutput::VrChat);
+        assert_ne!(driver[ARM].tail, physical.bones[ARM].tail);
+        assert_eq!(driver[right], physical.bones[right]);
+        assert_ne!(osc[right].tail, physical.bones[right].tail);
+        assert_eq!(osc[ARM], physical.bones[ARM]);
+        assert_eq!(state.history.solves, 1);
+
+        let mut draft = game.offsets;
+        draft.arm_percent = 115;
+        state.preview(game.epoch, Some(draft)).unwrap();
+        let edited = apply(&mut state, &routes, RoutingOutput::Driver);
+        assert_ne!(edited[ARM].tail, driver[ARM].tail);
+        assert_eq!(edited[ARM].linear_velocity, Vector::ZERO);
+        assert_eq!(state.history.solves, 2);
+        assert_eq!(
+            state.effective().offsets_for(ProfileEpoch(4)),
+            GameOffsets::default()
+        );
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark: dual-output staging and game mapping, excluding encoding"]
+    fn dual_output_mapping_percentiles() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let (mut game, _) = arm_routing();
+        game.offsets.leg_percent = 110;
+        game.offsets.knee_shift = Metres(0.03);
+        let routes = [ROUTE_DRIVER | ROUTE_VRCHAT; BONE_COUNT];
+        let mut frame = standing(1, 0.0);
+        let (_, mut meta) = bent_arm(1, 0.0);
+        for mode in ["physical", "independent", "shared"] {
+            let mut driver_cache = LimbHistory::default();
+            let mut times = Vec::with_capacity(4096);
+            for seq in 1..=4352 {
+                frame.sequence = seq;
+                frame.solved_at = PoseTime(MonoTime::from_elapsed(Duration::from_millis(seq * 4)));
+                for wrist in meta.game_wrists.iter_mut().flatten() {
+                    wrist.at = frame.solved_at;
+                }
+                let start = Instant::now();
+                let mut driver = *black_box(&frame);
+                let mut osc = *black_box(&frame);
+                if mode != "physical" {
+                    game.apply_driver(&mut driver, &routes, &meta, &mut driver_cache);
+                    if mode == "shared" {
+                        let key = game.frame_key(&frame, &meta);
+                        driver_cache.apply(&mut osc, &routes, RoutingOutput::VrChat, key);
+                    } else {
+                        let pose = game_pose(
+                            &osc.bones,
+                            meta.game_wrists.map(|w| w.map(|w| w.position)),
+                            meta.game_support,
+                            game.offsets.proportions(),
+                        );
+                        for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
+                            let mut point = pose.points[slot];
+                            point.tail = game.offsets.points[slot].position(&point);
+                            osc.bones[bone.index()] = point;
+                        }
+                    }
+                }
+                black_box((&driver, &osc));
+                let elapsed = start.elapsed().as_nanos();
+                if seq > 256 {
+                    times.push(elapsed);
+                }
+            }
+            times.sort_unstable();
+            let p = |percent: usize| times[(times.len() - 1) * percent / 100];
+            eprintln!("{mode}: P50={} P95={} P99={} ns", p(50), p(95), p(99));
         }
     }
 

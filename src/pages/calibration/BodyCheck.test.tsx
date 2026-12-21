@@ -62,6 +62,49 @@ test("the probe uses the selected joint and holds typed contact offsets to the c
   await app.waitFor("text:right joint RightUpperLeg 0,0,20");
 });
 
+test("layer switches preserve the physical measurement and a new mark revokes confirmation", async () => {
+  const app = await open(fixture, { ...desktop, height: 1280 });
+  await app.press("id:body-check-start");
+  const frame = {
+    state: "ready", sample: 5, marked: ["LeftLowerLeg", "LeftFoot"],
+    mark: { probeCm: 47, targetCm: 48, deltaCm: -1 },
+    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: 0.41 }],
+  };
+  await app.host.send("frame", frame);
+  await app.clock!.runFor(210);
+  await app.press("id:body-check-game");
+  await app.press("id:body-check-physical");
+  await app.press("id:body-check-bindings");
+  expect(app.texts()).toContain("Layers game bindings · Applied 0");
+  expect(app.texts()).toContain(message("values", { probe: "47.0", target: "48.0", delta: "-1.0" }));
+  expect(app.texts()).toContain("43.0 cm → 41.0 cm");
+  expect(app.enabled("id:body-check-apply")).toBe(false);
+  await app.press("id:body-check-confirm");
+  expect(app.enabled("id:body-check-apply")).toBe(true);
+  await app.host.send("frame", { ...frame, sample: 6 });
+  await app.clock!.runFor(210);
+  expect(app.enabled("id:body-check-apply")).toBe(false);
+  await app.press("id:body-check-confirm");
+  await app.press("id:body-check-apply");
+  await app.waitFor(`text:${message("applied")}`);
+  await app.press("id:body-check-stop");
+  await app.waitFor("text:Layers game bindings · Applied 1");
+});
+
+test("inconsistent joint marks can be cleared but never applied", async () => {
+  const app = await open(fixture, { ...desktop, height: 1280 });
+  await app.press("id:body-check-start");
+  await app.host.send("frame", {
+    state: "ready", sample: 8, marked: ["LeftLowerLeg", "LeftFoot"],
+    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: null }],
+  });
+  await app.clock!.runFor(210);
+  expect(app.shows(`text:${message("remeasure")}`)).toBe(true);
+  expect(app.shows("id:body-check-apply")).toBe(false);
+  await app.press("id:body-check-reset");
+  expect(app.shows("id:body-check-reset")).toBe(false);
+});
+
 test("unpackaged Linux explains how to enable the overlay and never polls it", async () => {
   const app = await open(fixture, desktop);
   await app.host.send("frame", { state: "unavailable" });

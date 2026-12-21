@@ -181,11 +181,7 @@ impl World {
             tracking_paused: self.paused,
             hand_coverage,
             game_support: solver.game_support(),
-            game_wrists: if observing {
-                std::array::from_fn(|side| self.game_wrist(at, side))
-            } else {
-                [None; 2]
-            },
+            game_wrists: self.game_wrists(at),
             left,
             right,
             fallback_hands: solver.last_fallback_hands(),
@@ -225,6 +221,13 @@ impl World {
             position,
             rotation: Rotation::try_from_xyzw(wire).ok()?,
         })
+    }
+
+    pub(crate) fn game_wrists(&self, at: MonoTime) -> [Option<GameWrist>; 2] {
+        if self.paused || self.calibration.resets.lifecycle() == ResetLifecycle::Running {
+            return [None; 2];
+        }
+        std::array::from_fn(|side| self.game_wrist(at, side))
     }
 
     fn game_wrist(&self, at: MonoTime, side: usize) -> Option<GameWrist> {

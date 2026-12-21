@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use dangofbt_domain::{PoseFrame, SkeletonProportions, TrackerKey};
+use dangofbt_domain::{
+    FallbackFrameMeta, GameSupport, GameWrist, PoseFrame, SkeletonProportions, TrackerKey,
+};
 use dangofbt_engine::{EngineEffect, EngineSink, TrackerImuSample};
 use dangofbt_state::ResetFeedbackKind;
 
@@ -11,6 +13,7 @@ use super::*;
 #[derive(Debug, Default)]
 struct Offline {
     pose: Option<PoseFrame>,
+    game_inputs: ([Option<GameWrist>; 2], [GameSupport; 2]),
     batch_poses: Option<Vec<PoseFrame>>,
     imu: BTreeMap<TrackerKey, TrackerImuSample>,
     observations: Vec<Observation>,
@@ -18,7 +21,24 @@ struct Offline {
     mismatch: Option<MonoTime>,
 }
 
+impl Offline {
+    fn from_checkpoint(core: &TrackingCore) -> Self {
+        Self {
+            pose: core.recording_pose(),
+            game_inputs: core.recording_game_inputs(),
+            ..Self::default()
+        }
+    }
+}
+
 impl EngineSink for Offline {
+    fn on_pose_solved_with_fallback(&mut self, frame: &PoseFrame, meta: &FallbackFrameMeta) {
+        if self.batch_poses.is_none() {
+            self.game_inputs = (meta.game_wrists, meta.game_support);
+        }
+        self.on_pose_solved(frame);
+    }
+
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
         if let Some(poses) = &mut self.batch_poses {
             poses.push(*frame);
@@ -140,10 +160,7 @@ impl TakePlayer {
             return Err(invalid("Recording date out of range"));
         }
         let core = restore(&mut file, &index.checkpoints[0])?;
-        let sink = Offline {
-            pose: core.recording_pose(),
-            ..Default::default()
-        };
+        let sink = Offline::from_checkpoint(&core);
         Ok(Self {
             path: path.to_owned(),
             file,
@@ -194,6 +211,11 @@ impl TakePlayer {
         self.sink.pose.as_ref()
     }
 
+    /// Independent controller targets and physical support paired with `pose()`.
+    pub fn game_inputs(&self) -> ([Option<GameWrist>; 2], [GameSupport; 2]) {
+        self.sink.game_inputs
+    }
+
     pub fn diagnostics(&self) -> String {
         let mut result = self.core.recording_diagnostics();
         if let Some(at) = self.sink.mismatch {
@@ -235,10 +257,7 @@ impl TakePlayer {
         let cp = &self.index.checkpoints[nearest];
         if ms < self.position || cp.at > self.time(self.position) && ms - self.position > 1000 {
             self.core = restore(&mut self.file, cp)?;
-            self.sink = Offline {
-                pose: self.core.recording_pose(),
-                ..Default::default()
-            };
+            self.sink = Offline::from_checkpoint(&self.core);
             self.bytes.clear();
             self.cursor = 0;
             self.pending = None;

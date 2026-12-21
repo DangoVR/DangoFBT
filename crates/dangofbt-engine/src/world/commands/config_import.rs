@@ -143,7 +143,7 @@ impl World {
         self.topology_dirty = true;
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
-        self.calibration.height_in_progress = false;
+        self.calibration.height_job = crate::world::HeightJob::Idle;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.handoff_clear_all();
         self.heading.reset_all();

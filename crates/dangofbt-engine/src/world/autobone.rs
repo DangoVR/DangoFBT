@@ -311,7 +311,7 @@ impl World {
         .into_iter()
         .all(body_bone_ready);
 
-        let busy_other_calibration = self.calibration.height_in_progress
+        let busy_other_calibration = self.calibration.height_in_progress()
             || self.calibration.resets.lifecycle() == ResetLifecycle::Running
             || self.inputs.values().any(|i| i.yaw_smoothing.is_some());
 

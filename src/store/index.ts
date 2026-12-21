@@ -14,6 +14,7 @@ export interface OfficialImportSummary {
   readonly kind: OfficialConfigKind;
   readonly modelVersion: number | null;
   readonly userHeightM: number | null;
+  readonly standingHeightM?: number | null;
   readonly customBoneCount: number;
   readonly assignedTrackerCount: number;
   readonly totalTrackerCount: number;
@@ -87,6 +88,7 @@ function parseOfficialSummary(raw: unknown): OfficialImportSummary {
     kind: parseKind(obj.kind),
     modelVersion: typeof obj.modelVersion === "number" && Number.isFinite(obj.modelVersion) ? obj.modelVersion : null,
     userHeightM: typeof obj.userHeightM === "number" && Number.isFinite(obj.userHeightM) ? obj.userHeightM : null,
+    standingHeightM: typeof obj.standingHeightM === "number" && Number.isFinite(obj.standingHeightM) ? obj.standingHeightM : null,
     customBoneCount: typeof obj.customBoneCount === "number" ? obj.customBoneCount : 0,
     assignedTrackerCount: typeof obj.assignedTrackerCount === "number" ? obj.assignedTrackerCount : 0,
     totalTrackerCount: typeof obj.totalTrackerCount === "number" ? obj.totalTrackerCount : 0,

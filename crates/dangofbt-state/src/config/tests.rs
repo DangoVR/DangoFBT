@@ -251,7 +251,10 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
 
 #[test]
 fn game_offsets_keep_the_v2_recording_profile_layout() {
-    let mut user = UserProfile::default();
+    let mut user = UserProfile {
+        eye_height_source: dangofbt_domain::EyeHeightSource::Unknown,
+        ..UserProfile::default()
+    };
     let config = bincode::config::standard();
     let legacy = (
         user.version(),
@@ -628,7 +631,58 @@ fn new_user_stature_does_not_rescale_saved_or_legacy_eye_heights() {
     ] {
         let saved = UserProfile::from_json(json).unwrap();
         assert_eq!(saved.user_height, height);
+        assert_eq!(saved.standing_height, None);
+        assert_eq!(
+            saved.eye_height_source,
+            dangofbt_domain::EyeHeightSource::Unknown
+        );
         assert!((saved.skeleton_proportions().eye_height().0 - height).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn heights_round_trip_in_either_order_without_replacing_measurements() {
+    use dangofbt_domain::EyeHeightSource;
+    let mut user = UserProfile::default();
+    user.set_proportions(&[("UPPER_LEG", 0.477)], false)
+        .unwrap();
+    let bones = user.skeleton_proportions();
+    for eye_first in [true, false] {
+        let mut profile = user.clone();
+        profile.proportions.remove("HAND");
+        if eye_first {
+            profile
+                .save_eye_height(1.61, EyeHeightSource::Measured)
+                .unwrap();
+        }
+        profile.set_standing_height(Some(1.75)).unwrap();
+        if !eye_first {
+            assert!((profile.user_height - 1.638).abs() < 1e-6);
+            assert_eq!(profile.eye_height_source, EyeHeightSource::Estimated);
+            profile
+                .save_eye_height(1.61, EyeHeightSource::Measured)
+                .unwrap();
+        }
+        assert_eq!(profile.skeleton_proportions(), bones);
+        assert_eq!(profile.user_height, 1.61);
+        assert_eq!(profile.eye_height_source, EyeHeightSource::Measured);
+        assert_eq!(profile.standing_height, Some(1.75));
+        assert_eq!(
+            UserProfile::from_json(&profile.to_json().unwrap()).unwrap(),
+            profile
+        );
+        let cfg = bincode::config::standard();
+        let bytes = bincode::encode_to_vec(&profile, cfg).unwrap();
+        let (decoded, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, cfg).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(decoded, profile);
+        let mut merged = UserProfile::default();
+        merged.merge_from(&profile);
+        assert_eq!(merged, profile);
+        profile.scale_from_standing_height(1.75).unwrap();
+        assert_eq!(profile.user_height, 1.61);
+        assert_eq!(profile.eye_height_source, EyeHeightSource::Measured);
+        assert!((profile.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
     }
 }
 
@@ -1255,6 +1309,9 @@ fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys
     let store = dir.store();
     let snapshot = store.load().unwrap();
     let mut user = snapshot.user().clone();
+    user.save_eye_height(1.61, dangofbt_domain::EyeHeightSource::Measured)
+        .unwrap();
+    user.set_standing_height(Some(1.75)).unwrap();
     user.proportions.insert("CUSTOM_KEY".to_owned(), 0.321);
     // Simulate a profile whose foot_length came from default height scaling rather than explicit map entry
     user.proportions.remove("FOOT_LENGTH");
@@ -1294,6 +1351,11 @@ fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys
     let reloaded = store.load().unwrap();
     let reloaded_user = reloaded.user();
     assert!((reloaded_user.user_height - expected_eye).abs() < 1e-6);
+    assert_eq!(reloaded_user.standing_height, Some(1.75));
+    assert_eq!(
+        reloaded_user.eye_height_source,
+        dangofbt_domain::EyeHeightSource::Estimated
+    );
     assert_eq!(reloaded_user.proportions.get("CUSTOM_KEY"), Some(&0.321));
     assert_eq!(reloaded_user.proportions.get("LOWER_WAIST"), Some(&0.0));
     let resolved = reloaded_user.skeleton_proportions();

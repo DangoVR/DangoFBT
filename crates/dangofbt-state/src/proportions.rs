@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use dangofbt_domain::{Metres, SkeletonProportions};
+use dangofbt_domain::{EyeHeightSource, Metres, SkeletonProportions};
 
 use crate::ConfigError;
 use crate::codec::{self, Object, Value};
@@ -86,6 +86,8 @@ pub enum BodyProportionsFormat {
 /// Validated native measurement updates and whether the source required conversion.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BodyProportionsImport {
+    pub eye: Option<(f32, EyeHeightSource)>,
+    pub standing: Option<f32>,
     pub bones: BTreeMap<String, f32>,
     pub legacy: bool,
 }
@@ -204,7 +206,12 @@ pub(crate) fn parse_body_proportions_object(
         let height = legacy_eye_height(&bones).unwrap_or(eye_height);
         config::migrate_legacy_foot_distance(&mut bones, height);
     }
+    let source = config::parse_eye_source(root)?;
     Ok(BodyProportionsImport {
+        eye: root
+            .contains_key("eyeHeightMetres")
+            .then_some((eye_height, source)),
+        standing: config::parse_standing_height(root)?,
         bones,
         legacy: v21 || split_ankle,
     })
@@ -341,6 +348,16 @@ pub fn export_body_proportions(
         }
     }
     let mut output = Object::new();
+    if format == BodyProportionsFormat::Current || root.contains_key("eyeHeightSource") {
+        output.insert("eyeHeightMetres".to_owned(), config::float(height)?);
+        config::write_heights(
+            &mut output,
+            imported.standing,
+            imported
+                .eye
+                .map_or(EyeHeightSource::Unknown, |(_, source)| source),
+        )?;
+    }
     match format {
         BodyProportionsFormat::Current => {
             let bones = config::proportion_fields(&mut p)
@@ -351,7 +368,6 @@ pub fn export_body_proportions(
                 })
                 .collect::<Result<Object, ConfigError>>()?;
             output.insert("version".to_owned(), 2.into());
-            output.insert("eyeHeightMetres".to_owned(), config::float(height)?);
             output.insert("bones".to_owned(), Value::Object(bones));
         }
         BodyProportionsFormat::LegacyV21 => {
@@ -537,6 +553,26 @@ mod tests {
         }
         close(initial.bones["LOWER_LEG"], 0.4);
         close(initial.bones["FOOT_DISTANCE"], 0.08);
+    }
+
+    #[test]
+    fn exported_heights_preserve_measurement_source_and_independent_stature() {
+        let raw = r#"{"eyeHeightMetres":1.61,"standingHeight":1.75,"eyeHeightSource":"manual","bones":{"UPPER_LEG":0.477}}"#;
+        for format in [
+            BodyProportionsFormat::Current,
+            BodyProportionsFormat::LegacyV21,
+        ] {
+            let json = export_body_proportions(raw, format).unwrap();
+            let imported = parse_body_proportions(&json, 1.8).unwrap();
+            assert_eq!(imported.eye, Some((1.61, EyeHeightSource::Manual)));
+            assert_eq!(imported.standing, Some(1.75));
+            close(imported.bones["UPPER_LEG"], 0.477);
+            let bundle = crate::parse_official_json_file("wearer.json", &json).unwrap();
+            let user = &bundle.user_profiles["wearer"];
+            assert_eq!(user.standing_height, Some(1.75));
+            assert_eq!(user.user_height, 1.61);
+            assert_eq!(user.eye_height_source, EyeHeightSource::Manual);
+        }
     }
 
     #[test]

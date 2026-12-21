@@ -260,6 +260,10 @@ fn room_observations_use_the_driver_device_axes_and_expire_together() {
     assert!(live.room_controllers[1].is_none());
     let wrist = live.game_wrists[0].unwrap();
     assert!(wrist.position.distance(Point::new(-0.4, 1.2, 0.4)) < 1e-5);
+    assert_eq!(
+        rig.core.recording_game_inputs(),
+        (live.game_wrists, live.game_support)
+    );
 
     let expired = last(rig.advance(202, []));
     assert!(!expired.room_head);
@@ -286,6 +290,7 @@ fn room_observations_use_the_driver_device_axes_and_expire_together() {
         ],
     ));
     assert!(!paused.room_head);
+    assert_eq!(rig.core.recording_game_inputs().0, [None; 2]);
 }
 
 #[test]
@@ -988,6 +993,59 @@ fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
 }
 
 #[test]
+fn saving_measurements_and_rescaling_bones_are_independent() {
+    use dangofbt_domain::EyeHeightSource;
+    let epoch = ProfileEpoch(0);
+    let mut rig = Rig::new();
+    rig.edit(
+        1,
+        Command::SetBoneProportions {
+            updates: vec![("UPPER_LEG".into(), 0.477)].into_boxed_slice(),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+    let bones = rig.core.skeleton_proportions();
+    rig.edit(
+        2,
+        Command::SaveEyeHeight {
+            metres: 1.61,
+            epoch,
+        },
+    );
+    let both = rig.edit(
+        3,
+        Command::SetStandingHeight {
+            metres: Some(1.75),
+            epoch,
+        },
+    );
+    let mut rig = Rig::restart(&both);
+    assert_eq!(rig.core.skeleton_proportions(), bones);
+    let scaled = rig.edit(
+        4,
+        Command::ScaleFromStandingHeight {
+            metres: 1.75,
+            epoch,
+        },
+    );
+    let user = saved(&scaled).user();
+    assert_eq!(user.user_height, 1.61);
+    assert_eq!(user.eye_height_source, EyeHeightSource::Manual);
+    assert_eq!(user.standing_height, Some(1.75));
+    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+    rig.edit(
+        5,
+        Command::SetBoneProportions {
+            updates: Box::new([]),
+            reset_to_defaults: true,
+            epoch,
+        },
+    );
+    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.61).abs() < 1e-5);
+}
+
+#[test]
 fn height_and_measurement_edits_update_saved_and_solved_geometry() {
     let mut rig = Rig::new();
     let epoch = ProfileEpoch(0);
@@ -1438,7 +1496,24 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::None);
     assert_eq!(status.height_result_metres, None);
-    rig.advance(2, [command(3, Command::StartHeightCalibration)]);
+    let epoch = ProfileEpoch(0);
+    rig.edit(
+        2,
+        Command::SetStandingHeight {
+            metres: Some(1.75),
+            epoch,
+        },
+    );
+    rig.edit(
+        3,
+        Command::SetBoneProportions {
+            updates: vec![("UPPER_LEG".into(), 0.477)].into_boxed_slice(),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+    let before = rig.core.skeleton_proportions();
+    rig.advance(4, [command(3, Command::StartEyeMeasurement)]);
     let down = Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0));
     for at in (16..=320).step_by(16) {
         rig.advance(at, [positioned(hand, at, 0.05, down)]);
@@ -1463,13 +1538,20 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
         assert_eq!(reply(&blocked, ticket), Err(CommandError::Busy));
     }
     for at in (3328..4336).step_by(16) {
-        rig.advance(at, [positioned(head, at, 1.7, Rotation::IDENTITY)]);
+        rig.advance(at, [positioned(head, at, 1.61, Rotation::IDENTITY)]);
     }
-    let out = rig.advance(4336, [positioned(head, 4336, 1.7, Rotation::IDENTITY)]);
-    assert!((saved(&out).user().user_height - 1.70).abs() < 1e-5);
+    let out = rig.advance(4336, [positioned(head, 4336, 1.61, Rotation::IDENTITY)]);
+    let user = saved(&out).user();
+    assert!((user.user_height - 1.61).abs() < 1e-5);
+    assert_eq!(user.standing_height, Some(1.75));
+    assert_eq!(
+        user.eye_height_source,
+        dangofbt_domain::EyeHeightSource::Measured
+    );
+    assert_eq!(rig.core.skeleton_proportions(), before);
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);
-    assert!((status.height_result_metres.unwrap() - 1.70).abs() < 1e-5);
+    assert!((status.height_result_metres.unwrap() - 1.61).abs() < 1e-5);
     let measured_floor = rig.core.floor_level();
     let out = rig.edit(4400, edit);
     assert_eq!(saved(&out).user().user_height, 1.58);

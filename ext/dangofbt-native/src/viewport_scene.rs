@@ -41,6 +41,7 @@ struct Config<'a> {
     game_point: Option<GamePoint>,
     pick: Option<picking::Pick>,
     replay: bool,
+    replay_side: Option<ReplaySide>,
     guide_motion: Option<&'a str>,
     guide_view: Option<&'a str>,
     guide_run: Option<f64>,
@@ -56,6 +57,13 @@ struct Config<'a> {
     height: f32,
     reset_camera: u64,
     camera: CameraInput,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum ReplaySide {
+    A,
+    B,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -216,6 +224,7 @@ pub(crate) struct Scene {
     game_inputs: GameInputs,
     draft: Option<GamePose>,
     replay: bool,
+    replay_side: Option<ReplaySide>,
     tracker: Option<TrackerKey>,
     imu_model_override: Option<ImuModelKind>,
     detected_imu_model: ImuModelKind,
@@ -246,6 +255,7 @@ impl Default for Scene {
             game_inputs: GameInputs::default(),
             draft: None,
             replay: false,
+            replay_side: None,
             tracker: None,
             imu_model_override: None,
             detected_imu_model: ImuModelKind::Generic,
@@ -265,10 +275,19 @@ impl Scene {
         self.interaction.request(next.pick);
         let is_imu = next.scene == Some("imu");
         let replay = next.replay && !is_imu;
-        let game_point = next.game_point.filter(|_| !is_imu && !replay);
+        let game_point = next
+            .game_point
+            .filter(|p| !is_imu && (!replay || p.view == GameView::Live));
+        let replay_side = next.replay_side.filter(|_| replay);
+        self.dirty |= self.replay_side != replay_side;
+        self.replay_side = replay_side;
         let source_changed = replay != self.replay
-            || self.game_point.as_ref().map(|p| p.view) != game_point.as_ref().map(|p| p.view);
-        self.dirty |= game_point.is_some();
+            || (!replay
+                && self.game_point.as_ref().map(|p| p.view) != game_point.as_ref().map(|p| p.view));
+        self.dirty |= game_point.is_some() || self.game_point.is_some();
+        if game_point.is_none() {
+            self.draft = None;
+        }
         self.game_point = game_point;
         if source_changed {
             self.game_inputs = GameInputs::default();
@@ -393,13 +412,18 @@ impl Scene {
             }
         };
         let mut changed = std::mem::take(&mut self.dirty);
+        let follower = self.replay_side == Some(ReplaySide::B);
         if !self.example() && (!self.paused || self.last_tick.is_none()) {
             let last = self.last_tick.replace(now);
             if self.presenter.guide_playing().is_some() {
                 changed |= self.presenter.refresh_guide(now);
             } else {
                 if self.replay {
-                    changed |= crate::nsh_exports::motion::refresh_replay(&mut self.presenter);
+                    changed |= crate::nsh_exports::motion::refresh_replay(
+                        &mut self.presenter,
+                        &mut self.game_inputs,
+                        follower.then_some(&mut self.camera),
+                    );
                 } else if let Some(engine) = try_shared_engine_handle() {
                     if self.is_imu {
                         changed |= self.refresh_imu(&engine);
@@ -426,7 +450,7 @@ impl Scene {
                         };
                     }
                 }
-                if !self.is_imu && self.game_point.is_none() {
+                if !self.is_imu && !follower && (self.replay || self.game_point.is_none()) {
                     let before = self.camera.clone();
                     if let Some(pose) = self.presenter.latest_staged_pose() {
                         let elapsed =
@@ -440,16 +464,30 @@ impl Scene {
             }
         }
         if changed && let Some(point) = &self.game_point {
-            self.draft = Some(point.draft(self.pose(), self.game_inputs));
-            let aspect = target.width as f32 / target.height as f32;
-            self.camera = point.camera(self.pose(), self.height(), aspect);
-            self.applied = CameraInput::default();
+            if self.replay {
+                self.draft = self
+                    .presenter
+                    .latest_staged_pose()
+                    .map(|pose| point.draft(pose, self.game_inputs));
+            } else {
+                self.draft = Some(point.draft(self.pose(), self.game_inputs));
+                let aspect = target.width as f32 / target.height as f32;
+                self.camera = point.camera(self.pose(), self.height(), aspect);
+                self.applied = CameraInput::default();
+            }
         }
-        if self.input != self.applied && self.size[1] > 0.0 {
+        if !follower && self.input != self.applied && self.size[1] > 0.0 {
             self.input
                 .apply(self.applied, &mut self.camera, self.size[1]);
             self.applied = self.input;
             changed = true;
+        }
+        if changed && self.replay_side == Some(ReplaySide::A) {
+            crate::nsh_exports::motion::share_replay(
+                self.presenter.latest_staged_pose(),
+                self.game_inputs,
+                &self.camera,
+            );
         }
         changed
     }
@@ -493,10 +531,23 @@ impl Scene {
             let bones = &self.pose().bones;
             let spine = draft
                 .spine
-                .iter()
+                .or_else(|| {
+                    self.replay.then(|| {
+                        [
+                            bones[Bone::UpperChest.index()].head,
+                            bones[Bone::UpperChest.index()].tail,
+                            bones[Bone::LowerChest.index()].tail,
+                            bones[Bone::UpperWaist.index()].tail,
+                            bones[Bone::LowerWaist.index()].tail,
+                            bones[Bone::Hip.index()].tail,
+                        ]
+                    })
+                })
+                .into_iter()
                 .filter(move |_| matches!(detail, None | Some(Bone::Hip | Bone::UpperChest)))
-                .flat_map(|points| points.windows(2))
-                .map(|pair| GameOverlay::Segment([pair[0].0, pair[1].0]));
+                .flat_map(|points| {
+                    (0..5).map(move |i| GameOverlay::Segment([points[i].0, points[i + 1].0]))
+                });
             let limbs = [
                 (Bone::LeftUpperArm, None),
                 (Bone::RightUpperArm, None),
@@ -506,8 +557,19 @@ impl Scene {
             .into_iter()
             .zip(&draft.limbs)
             .filter_map(move |((bone, foot), result)| {
-                let Ok(Some([root, joint, end])) = result else {
-                    return None;
+                let (root, joint, end) = match result {
+                    Ok(Some([a, b, c])) => (*a, *b, Some(*c)),
+                    _ if self.replay => {
+                        let upper = &bones[bone.index()];
+                        let end = match foot {
+                            Some(i) => Some(draft.points[i].head),
+                            None => {
+                                self.game_inputs.wrists[usize::from(bone == Bone::RightUpperArm)]
+                            }
+                        };
+                        (upper.head, upper.tail, end)
+                    }
+                    _ => return None,
                 };
                 let (anchor, center) = if foot.is_some() {
                     (Bone::Hip, draft.points[0].tail)
@@ -521,14 +583,17 @@ impl Scene {
                 }) {
                     return None;
                 }
-                let link = (draft.spine.is_some() || *root != bones[bone.index()].head)
-                    .then_some(GameOverlay::Segment([center.0, root.0]));
-                let sole = foot.map(|i| GameOverlay::Segment([end.0, draft.points[i].tail.0]));
-                Some([
-                    Some(GameOverlay::Limb([root.0, joint.0, end.0])),
-                    link,
-                    sole,
-                ])
+                let link =
+                    (self.replay || draft.spine.is_some() || root != bones[bone.index()].head)
+                        .then_some(GameOverlay::Segment([center.0, root.0]));
+                let sole = foot
+                    .zip(end)
+                    .map(|(i, ankle)| GameOverlay::Segment([ankle.0, draft.points[i].tail.0]));
+                let limb = match end {
+                    Some(end) => GameOverlay::Limb([root.0, joint.0, end.0]),
+                    None => GameOverlay::Segment([root.0, joint.0]),
+                };
+                Some([Some(limb), link, sole])
             })
             .flatten()
             .flatten();
@@ -565,9 +630,9 @@ impl Scene {
             let pose = self.pose();
             let selected = GAME_OFFSET_BONES
                 .iter()
-                .position(|&bone| bone == point.bone.0);
+                .position(|&bone| !self.replay && bone == point.bone.0);
             (0..GAME_OFFSET_BONES.len())
-                .filter(move |&i| !point.detail && Some(i) != selected)
+                .filter(move |&i| !point.detail && Some(i) != selected && self.draft.is_some())
                 .chain(selected)
                 .map(move |i| {
                     let bone = GAME_OFFSET_BONES[i];
@@ -1381,6 +1446,71 @@ pub(crate) mod tests {
                 .game_overlay()
                 .all(|o| matches!(o, GameOverlay::Marker(m) if m.original == m.draft))
         );
+    }
+
+    #[test]
+    fn paused_replay_switches_game_profiles_on_the_same_pose_and_camera() {
+        let mut scene = Scene::default();
+        let mut config = game_config("Hip", "live", false);
+        config["replay"] = json!(true);
+        config["gamePoint"]["points"][0]["up"] = json!(3);
+        scene.configure(&config.to_string());
+        let now = Instant::now();
+        let target = scene.software_target().unwrap();
+        scene.last_tick = Some(now);
+        let pose = arm_example(0.15, 1.72);
+        scene.presenter.stage_replay(Some(&pose));
+        let wrist = pose.bones[Bone::LeftLowerArm.index()].tail + Vector::Y.scale(0.02);
+        scene.game_inputs.wrists[0] = Some(wrist);
+        scene.game_inputs.support[0].foot = 1.0;
+        assert!(scene.refresh(now, target));
+        let camera = scene.camera.clone();
+        let hip = scene.game_markers().next().unwrap();
+        assert!(!hip.selected);
+        let [x, y, z] = hip.draft;
+        let displacement = pose.bones[Bone::Hip.index()]
+            .tail
+            .distance(Point::new(x, y, z));
+        assert!((displacement - 0.03).abs() < 1e-5);
+        assert!(!scene.refresh(now, target));
+
+        config["gamePoint"]["elbowShiftCm"] = json!(3);
+        config["gamePoint"]["hipPercent"] = json!(110);
+        scene.configure(&config.to_string());
+        assert!(scene.refresh(now, target));
+        let game = scene.draft.as_ref().unwrap();
+        assert_eq!(game.limbs[0].unwrap().unwrap()[2], wrist);
+        assert_eq!(game.limbs[1], Err(ArmReachError::MissingWrist));
+        assert_eq!(
+            game,
+            &game_pose(
+                &pose.bones,
+                [Some(wrist), None],
+                [
+                    GameSupport {
+                        foot: 1.0,
+                        knee: 0.0
+                    },
+                    GameSupport::default()
+                ],
+                GameProportions {
+                    elbow_shift: Metres(0.03),
+                    hip_percent: 110,
+                    ..Default::default()
+                },
+            )
+        );
+        assert!(scene.game_overlay().any(|overlay| {
+            matches!(overlay, GameOverlay::Limb([_, _, end]) if end == wrist.0)
+        }));
+        assert_eq!(scene.pose().bones, pose.bones);
+        assert_eq!(scene.camera, camera);
+        config["gamePoint"] = json!(null);
+        scene.configure(&config.to_string());
+        assert!(scene.refresh(now, target));
+        assert!(scene.game_overlay().next().is_none());
+        assert_eq!(scene.pose().bones, pose.bones);
+        assert_eq!(scene.camera, camera);
     }
 
     #[test]

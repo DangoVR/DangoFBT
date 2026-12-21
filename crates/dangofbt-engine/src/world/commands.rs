@@ -17,7 +17,7 @@ use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
 
 use self::profiles::{ProfileMutation, ProfileScope};
 use self::resets::height_running;
-use super::World;
+use super::{HeightJob, World};
 use crate::{AsyncOutcome, EngineEffect, EngineSink};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +136,13 @@ impl World {
     ) -> Result<Change, CommandError> {
         match command {
             Command::SetUserEyeHeight { .. }
+            | Command::SetStandingHeight { .. }
+            | Command::SaveEyeHeight { .. }
+            | Command::ScaleFromStandingHeight { .. }
+            | Command::ImportBodyProportions { .. }
             | Command::SetBoneProportions { .. }
             | Command::CalibrateArmProportionsFromControllers { .. }
-                if self.calibration.height_in_progress =>
+                if self.calibration.height_in_progress() =>
             {
                 Err(CommandError::Busy)
             }
@@ -317,6 +321,26 @@ impl World {
                 eye_height_metres,
                 epoch,
             } => self.cmd_set_user_eye_height(*eye_height_metres, *epoch, solver, sink),
+            Command::SetStandingHeight { metres, epoch } => {
+                self.check_epoch(*epoch)?;
+                self.profiles
+                    .user
+                    .set_standing_height(*metres)
+                    .map(Change::persistent)
+                    .map_err(|_| CommandError::Precondition("invalid standing height"))
+            }
+            Command::SaveEyeHeight { metres, epoch } => {
+                self.cmd_save_eye_height(*metres, *epoch, sink)
+            }
+            Command::ScaleFromStandingHeight { metres, epoch } => {
+                self.cmd_scale_from_standing(*metres, *epoch, solver, sink)
+            }
+            Command::ImportBodyProportions {
+                updates,
+                eye,
+                standing,
+                epoch,
+            } => self.cmd_import_proportions(updates, *eye, *standing, *epoch, solver, sink),
             Command::SetBoneProportions {
                 updates,
                 reset_to_defaults,
@@ -362,7 +386,14 @@ impl World {
                 }
                 Ok(Change::Persistent)
             }
-            Command::StartHeightCalibration => self.cmd_start_height_calibration(at, solver, sink),
+            Command::StartHeightCalibration | Command::StartEyeMeasurement => {
+                let job = if matches!(command, Command::StartEyeMeasurement) {
+                    HeightJob::Measure
+                } else {
+                    HeightJob::Scale
+                };
+                self.cmd_start_height_calibration(at, job, solver, sink)
+            }
             Command::CancelHeightCalibration => self.cmd_cancel_height_calibration(),
             Command::StartBvhRecording { path } => self.cmd_start_bvh_recording(path, sink),
             Command::StopBvhRecording => self.cmd_stop_bvh_recording(sink),
@@ -423,17 +454,26 @@ impl World {
         self.check_pending_wake_nonces(at, solver);
         self.expire_firmware_notices(at);
         self.refresh_warmup_states(at);
-        if self.calibration.height_in_progress {
+        if self.calibration.height_in_progress() {
             self.calibration.height.advance(at);
             if !height_running(self.calibration.height.status()) {
-                self.calibration.height_in_progress = false;
-                if let Some(height) = self.calibration.height.result()
-                    && self.profiles.user.set_user_height(height.0).is_ok()
-                {
+                let job = std::mem::replace(&mut self.calibration.height_job, HeightJob::Idle);
+                if let Some(height) = self.calibration.height.result() {
+                    let user = &mut self.profiles.user;
+                    if job == HeightJob::Scale {
+                        user.set_user_height(height.0)
+                            .expect("validated calibration height");
+                        user.eye_height_source = dangofbt_domain::EyeHeightSource::Measured;
+                    } else {
+                        user.save_eye_height(height.0, dangofbt_domain::EyeHeightSource::Measured)
+                            .expect("validated calibration height");
+                    }
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
                     }
-                    self.apply_user_proportions(solver);
+                    if job == HeightJob::Scale {
+                        self.apply_user_proportions(solver);
+                    }
                     self.fallback.invalidate_both();
                     save = true;
                 }

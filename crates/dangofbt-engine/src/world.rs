@@ -127,6 +127,14 @@ struct TelemetryState {
     last_warmup_eval_at: Option<MonoTime>,
 }
 
+// The first two varint tags match the former height_in_progress bool in checkpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
+enum HeightJob {
+    Idle,
+    Scale,
+    Measure,
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct CalibrationState {
     resets: ResetsManager,
@@ -136,7 +144,7 @@ struct CalibrationState {
     reset_scratch: Vec<ResetTracker>,
     reset_keys: Vec<TrackerKey>,
     height: HeightCalibration,
-    height_in_progress: bool,
+    height_job: HeightJob,
     tap_detector: tap_detection::TapDetector,
     calibration_status_rev: u64,
     step_attempt_id: u64,
@@ -150,6 +158,10 @@ struct CalibrationState {
 }
 
 impl CalibrationState {
+    fn height_in_progress(&self) -> bool {
+        self.height_job != HeightJob::Idle
+    }
+
     fn from_snapshot(_snapshot: &PersistentSnapshot) -> Self {
         Self {
             resets: ResetsManager::default(),
@@ -159,7 +171,7 @@ impl CalibrationState {
             reset_scratch: Vec::new(),
             reset_keys: Vec::new(),
             height: HeightCalibration::default(),
-            height_in_progress: false,
+            height_job: HeightJob::Idle,
             tap_detector: tap_detection::TapDetector::default(),
             calibration_status_rev: 0,
             step_attempt_id: 0,

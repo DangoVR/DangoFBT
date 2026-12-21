@@ -441,6 +441,8 @@ export function App(props: AppProps) {
         gameOffsetsActive: () => currentRoute() === "/settings/game-offsets",
         previewGameOffsets: (offsets, epoch) => nativeHandle.session.previewGameOffsets(offsets, epoch),
         setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
+        listGameAvatars: (epoch) => nativeHandle.session.listGameAvatars(epoch),
+        clearGameAvatar: (epoch) => nativeHandle.session.clearGameAvatar(epoch),
         setDriverFallbackSettings: (patch, epoch) =>
           nativeHandle.session.setDriverFallbackSettings(patch, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),
@@ -653,6 +655,8 @@ export function App(props: AppProps) {
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
         setBoneProportions: (updates, resetToDefaults, epoch) =>
           nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
+        saveHeight: (kind, metres, epoch) => nativeHandle.session.saveHeight(kind, metres, epoch),
+        importProportions: (json, epoch) => nativeHandle.session.importProportions(json, epoch),
         cancelHeightCalibration: () => nativeHandle.session.cancelHeightCalibration(),
         cancelStepMounting: () => nativeHandle.session.cancelStepMounting(),
         startAutoBoneRecording: (preserveUserHeight, epoch) =>
@@ -1133,6 +1137,7 @@ export function App(props: AppProps) {
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
+            onBodyLengthsApplied={proportions?.refresh}
             bodyCheck={nativeHandle && supportsSteamVrOutputs(capabilities)
               ? (action, options) => nativeHandle.session.bodyCheck(action, options)
               : undefined}
@@ -1157,6 +1162,11 @@ export function App(props: AppProps) {
             router={router}
             heightMetres={proportions?.standingHeightMetres() ?? null}
             heightCalibration={proportions?.heightCalibration() ?? null}
+            eyeHeightMetres={proportions?.eyeHeightMetres()}
+            eyeHeightSource={proportions?.eyeHeightSource()}
+            hasStandingHeight={proportions?.hasStandingHeight()}
+            onSaveHeight={proportions?.onSaveHeight}
+            onResetDefaults={proportions?.onResetDefaults}
             customProportions={proportions?.customProportions() ?? false}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
             onApplyHeight={proportions?.onApplyHeight}
@@ -1539,6 +1549,7 @@ export function App(props: AppProps) {
       case "/recordings":
         return motion
           ? <RecordingsPage session={motion} router={router} locale={store.locale}
+              settings={settings} profileEpoch={store.profileEpoch}
               dateFormat={() => settings?.values?.()?.dateFormat}
               openDirectory={(path) => DangoFbtEngineSession.openRecordingDirectory(path)} />
           : <Text class="p-4 text-muted-foreground">{store.t("settings-routing-legend-unsupported")}</Text>;
@@ -1624,6 +1635,7 @@ export function App(props: AppProps) {
           </If>
         )}
         userHeightMeters={proportions?.standingHeightMetres() ?? null}
+        hasStandingHeight={proportions?.hasStandingHeight()}
         skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
         skeletonPreviewVisible={settings?.values?.()?.skeletonPreviewVisible !== false}
         onResetCamera={() => sidebarCameraReset.set(sidebarCameraReset() + 1)}

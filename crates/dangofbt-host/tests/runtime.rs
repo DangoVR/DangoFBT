@@ -1219,6 +1219,8 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     check(previewed, Some(previewed));
     let stale = ProfileEpoch(epoch.0 + 1);
     assert!(engine.preview_game_offsets(stale, None).is_err());
+    assert_eq!(engine.effective_game_offsets(stale), GameOffsets::default());
+    assert_eq!(engine.effective_game_offsets(epoch), draft);
     assert!(engine.preview_game_offsets(stale, Some(offsets)).is_err());
     let mut invalid = draft;
     invalid.points[3].up = Metres(f32::NAN);
@@ -1246,6 +1248,14 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         });
         let expected = if enabled { moved } else { knee };
         check(expected, Some(expected));
+        assert_eq!(
+            engine.effective_game_offsets(epoch),
+            if enabled {
+                offsets
+            } else {
+                GameOffsets::default()
+            }
+        );
     }
     let switch = |id: &str| {
         let mut bytes = Vec::new();
@@ -1295,6 +1305,10 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     check(moved, Some(moved));
     switch("avtr_A");
     check(adjusted, Some(adjusted));
+    assert_eq!(
+        engine.effective_game_offsets(epoch).knee_shift,
+        Metres(0.02)
+    );
     engine.preview_game_offsets(epoch, Some(draft)).unwrap();
     check(previewed, Some(previewed));
     save(-0.02, false);
@@ -1308,6 +1322,11 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         let status = engine.vrchat_osc_status();
         (status.input_port.is_some() && status.output_port.is_none()).then_some(())
     });
+    switch("avtr_A");
+    check(updated, None);
+    engine.clear_game_avatar();
+    assert!(engine.is_game_avatar(None));
+    check(moved, None);
     switch("avtr_A");
     check(updated, None);
     set("vrcAvatarInfo", false);

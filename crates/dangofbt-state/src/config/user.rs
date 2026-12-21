@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::glove::{self, GloveConfig};
 use dangofbt_domain::{
-    BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
+    BindingOffset, Bone, EyeHeightSource, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
     SkeletonProportions, valid_game_avatar_id,
 };
 
@@ -24,6 +24,8 @@ pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 pub struct UserProfile {
     pub(super) version: i32,
     pub user_height: f32,
+    pub eye_height_source: EyeHeightSource,
+    pub standing_height: Option<f32>,
     pub proportions: BTreeMap<String, f32>,
     pub glove: BTreeMap<Bone, GloveConfig>,
     pub game_offsets: GameOffsets,
@@ -34,7 +36,10 @@ pub struct UserProfile {
 
 impl Default for UserProfile {
     fn default() -> Self {
-        Self::at_eye_height(DEFAULT_USER_HEIGHT)
+        Self {
+            eye_height_source: EyeHeightSource::Estimated,
+            ..Self::at_eye_height(DEFAULT_USER_HEIGHT)
+        }
     }
 }
 
@@ -45,6 +50,8 @@ impl UserProfile {
         Self {
             version: Self::VERSION,
             user_height,
+            eye_height_source: EyeHeightSource::Unknown,
+            standing_height: None,
             proportions: proportions_at(user_height),
             glove: BTreeMap::new(),
             game_offsets: GameOffsets::default(),
@@ -68,12 +75,89 @@ impl UserProfile {
         proportions
     }
 
+    pub fn standing_height_or_estimate(&self) -> f32 {
+        self.standing_height
+            .unwrap_or_else(|| self.user_height / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
+    }
+
+    pub fn valid_standing_height(height: f32) -> bool {
+        (0.97..=2.56).contains(&height)
+    }
+
+    pub fn set_standing_height(&mut self, height: Option<f32>) -> Result<bool, ConfigError> {
+        if height.is_some_and(|h| !Self::valid_standing_height(h)) {
+            return Err(ConfigError::schema("invalid standing height"));
+        }
+        if self.standing_height == height {
+            return Ok(false);
+        }
+        if let Some(h) = height
+            && self.standing_height.is_none()
+            && self.eye_height_source == EyeHeightSource::Estimated
+            && self.user_height == DEFAULT_USER_HEIGHT
+        {
+            self.save_eye_height(
+                h * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO,
+                EyeHeightSource::Estimated,
+            )?;
+        }
+        self.standing_height = height;
+        Ok(true)
+    }
+
+    pub fn scale_from_standing_height(&mut self, height: f32) -> Result<bool, ConfigError> {
+        let mut changed = self.set_standing_height(Some(height))?;
+        let eye = height * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+        if self.eye_height_source == EyeHeightSource::Estimated {
+            changed |= self.user_height != eye;
+            self.user_height = eye;
+        }
+        let mut defaults = SkeletonProportions::for_eye_height(Metres(eye));
+        changed |= self.set_proportions_iter(
+            proportion_fields(&mut defaults)
+                .into_iter()
+                .map(|(key, value)| (key, *value)),
+            false,
+        )?;
+        Ok(changed)
+    }
+
+    pub fn valid_eye_height(height: f32) -> bool {
+        (MIN_USER_HEIGHT..=2.5).contains(&height)
+    }
+
+    pub fn save_eye_height(
+        &mut self,
+        height: f32,
+        source: EyeHeightSource,
+    ) -> Result<bool, ConfigError> {
+        if !Self::valid_eye_height(height) {
+            return Err(ConfigError::schema("invalid eye height"));
+        }
+        if self.user_height == height && self.eye_height_source == source {
+            return Ok(false);
+        }
+        if self.user_height != height {
+            // Sparse profiles resolve omitted lengths from the prior eye height.
+            let mut old = SkeletonProportions::for_eye_height(Metres(self.user_height));
+            for (key, value) in proportion_fields(&mut old) {
+                if !self.proportions.contains_key(key) {
+                    self.proportions.insert(key.to_owned(), *value);
+                }
+            }
+        }
+        self.user_height = height;
+        self.eye_height_source = source;
+        Ok(true)
+    }
+
     /// Rescales the default measurements for the new eye height.
     pub fn set_user_height(&mut self, height: f32) -> Result<(), ConfigError> {
         if !height.is_finite() || height < MIN_USER_HEIGHT {
             return Err(ConfigError::schema("invalid eye height"));
         }
         self.user_height = height;
+        self.eye_height_source = EyeHeightSource::Manual;
         self.proportions.extend(proportions_at(height));
         Ok(())
     }
@@ -86,7 +170,19 @@ impl UserProfile {
         let mut fields = parse_object(raw)?;
         let raw_version = fields.get("version").and_then(Value::as_i32);
         let version = read_version(&mut fields, Self::VERSION)?;
-        let user_height = get_float(&fields, "userHeight", LEGACY_USER_HEIGHT)?;
+        let standing_height = parse_standing_height(&fields)?;
+        let seed = standing_height.filter(|_| !fields.contains_key("userHeight"));
+        let (user_height, eye_height_source) = if let Some(height) = seed {
+            (
+                height * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO,
+                EyeHeightSource::Estimated,
+            )
+        } else {
+            (
+                get_float(&fields, "userHeight", LEGACY_USER_HEIGHT)?,
+                parse_eye_source(&fields)?,
+            )
+        };
         let mut proportions = proportions_at(user_height);
         let mut explicit = BTreeMap::new();
         for (key, value) in take_object(&mut fields, "proportions")? {
@@ -124,6 +220,8 @@ impl UserProfile {
         Ok(Self {
             version,
             user_height,
+            eye_height_source,
+            standing_height,
             proportions,
             glove: glove::parse(take_object(&mut fields, "glove")?)?,
             game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
@@ -143,6 +241,7 @@ impl UserProfile {
             ("userHeight", float(self.user_height)?),
             ("proportions", Value::Object(proportions)),
         ]);
+        write_heights(&mut fields, self.standing_height, self.eye_height_source)?;
         if !self.glove.is_empty() {
             fields.insert("glove".to_owned(), glove::encode(&self.glove)?);
         }
@@ -200,6 +299,10 @@ impl UserProfile {
     pub fn merge_from(&mut self, imported: &UserProfile) {
         if imported.user_height.is_finite() && imported.user_height >= MIN_USER_HEIGHT {
             self.user_height = imported.user_height;
+            self.eye_height_source = imported.eye_height_source;
+        }
+        if imported.standing_height.is_some() {
+            self.standing_height = imported.standing_height;
         }
         if imported.game_offsets != GameOffsets::default() && imported.game_offsets.is_valid() {
             self.game_offsets = imported.game_offsets;
@@ -222,6 +325,42 @@ impl UserProfile {
             }
         }
     }
+}
+
+pub(crate) fn parse_standing_height(fields: &Object) -> Result<Option<f32>, ConfigError> {
+    match fields.get("standingHeight") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f32()
+            .filter(|h| UserProfile::valid_standing_height(*h))
+            .map(Some)
+            .ok_or_else(|| ConfigError::schema("invalid standing height")),
+    }
+}
+
+pub(crate) fn parse_eye_source(fields: &Object) -> Result<EyeHeightSource, ConfigError> {
+    match fields.get("eyeHeightSource").map(Value::as_str) {
+        None | Some(Some("unknown")) => Ok(EyeHeightSource::Unknown),
+        Some(Some("estimated")) => Ok(EyeHeightSource::Estimated),
+        Some(Some("measured")) => Ok(EyeHeightSource::Measured),
+        Some(Some("manual")) => Ok(EyeHeightSource::Manual),
+        _ => Err(ConfigError::schema("invalid eye height source")),
+    }
+}
+
+pub(crate) fn write_heights(
+    fields: &mut Object,
+    standing: Option<f32>,
+    source: EyeHeightSource,
+) -> Result<(), ConfigError> {
+    if let Some(height) = standing {
+        if !UserProfile::valid_standing_height(height) {
+            return Err(ConfigError::schema("invalid standing height"));
+        }
+        fields.insert("standingHeight".to_owned(), float(height)?);
+    }
+    fields.insert("eyeHeightSource".to_owned(), source.as_str().into());
+    Ok(())
 }
 
 pub(super) fn game_scales(p: &mut GameProportions) -> [(&'static str, &mut u8); 4] {

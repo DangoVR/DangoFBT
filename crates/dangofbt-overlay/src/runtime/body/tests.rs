@@ -54,7 +54,11 @@ fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
     let a = [600, 1200, -300];
     let b = [800, 900, -600];
     for eye in [Position::ORIGIN, Position::new(0.4, 1.5, 0.0)] {
-        let q = segment([a, b], eye).unwrap();
+        let q = segment([a, b], eye, BoneStyle::Physical).unwrap();
+        let game = segment([a, b], eye, BoneStyle::Game).unwrap();
+        assert_eq!(game.transform, q.transform);
+        assert_eq!(game.width_m, q.width_m);
+        assert_ne!(game.image.rgba, q.image.rgba);
         let inset = q.width_m * 0.5 * q.image.height as f32 / q.image.width as f32;
         let axis =
             |i: usize| Direction::new(q.transform[0][i], q.transform[1][i], q.transform[2][i]);
@@ -66,7 +70,52 @@ fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
             }
         }
     }
-    assert!(segment([a, a], Position::ORIGIN).is_none());
+    assert!(segment([a, a], Position::ORIGIN, BoneStyle::Physical).is_none());
+}
+
+#[test]
+fn coincident_segments_share_one_layer_and_keep_both_colors() {
+    let line = [[0, 500, 0], [0, 200, 0]];
+    let frame = BodyFrame {
+        segments: vec![line],
+        game: vec![line],
+        ..BodyFrame::default()
+    };
+    let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
+    let mut scene = quads(&frame, head);
+    let (pixels, _) = scene.next().unwrap().image.rgba.as_chunks::<4>();
+    assert!(scene.next().is_none());
+    assert!(pixels.contains(&[255, 134, 201, 255]));
+    assert!(pixels.contains(&[48, 170, 255, 255]));
+}
+
+#[test]
+fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
+    let frame = BodyFrame {
+        segments: vec![[[0, 500, 0], [0, 200, 0]]; 23],
+        game: vec![[[0, 500, 0], [0, 250, 0]]; 19],
+        bindings: vec![[250, 500, -750]; 8],
+        estimated: vec![[0; 3]; 10],
+        measured: vec![[0; 3]; 11],
+        target: Some([0, 500, 0]),
+        probe: Some([0, 490, 0]),
+        mark: Some([0, 480, 0]),
+        ..BodyFrame::default()
+    };
+    let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
+    let scene: Vec<_> = quads(&frame, head).collect();
+    assert_eq!(scene.len(), 23 + 19 + 8 + 21 + 3);
+    assert!(scene.len() <= world::MAX_LAYERS);
+    let end = scene.len() - 3;
+    for q in &scene[end - frame.bindings.len()..end] {
+        for (row, expected) in q.transform.iter().zip([0.25, 0.5, -0.75]) {
+            assert!((row[3] - expected).abs() < 1e-6);
+        }
+        assert!(std::ptr::eq(q.image, &*artwork::BINDING));
+    }
+    assert!(std::ptr::eq(scene[end].image, &*artwork::TARGET));
+    assert!(std::ptr::eq(scene[end + 1].image, &*artwork::PROBE));
+    assert!(std::ptr::eq(scene[end + 2].image, &*artwork::MARK));
 }
 
 // Intersect a pinhole eye ray with the exact matrices and RGBA textures submitted to OpenVR.

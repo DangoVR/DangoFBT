@@ -1026,11 +1026,17 @@ test("height measurement requires live devices and keeps manual height after can
   await app.waitFor("calibration-height-devices_required");
   await app.press("id:height-step-plus-small");
   await app.waitFor("text:1.73 m");
+  await app.press("id:height-eye");
+  await app.waitFor("text:1.61 m");
+  await app.press("id:height-step-plus-small");
+  await app.waitFor("text:1.62 m");
+  await app.press("id:height-standing");
+  await app.waitFor("text:1.73 m");
   await app.host.send("armAvailable", true);
   await app.press("id:start-height-calibration");
   await app.waitFor("onboarding-user_height-calibration-RECORDING_FLOOR");
   expect(app.layout("id:height-calibration-pose")!.height).toBeGreaterThan(400);
-  expect(app.shows("onboarding-user_height-manual-tip")).toBe(false);
+  expect(app.shows("calibration-height-tip")).toBe(false);
   expect(app.shows("id:scaled-full-reset")).toBe(false);
   expect(app.shows("id:height-step-plus-small")).toBe(false);
   await app.host.send("armAvailable", false);
@@ -1041,7 +1047,7 @@ test("height measurement requires live devices and keeps manual height after can
   await app.waitFor("text:1.73 m");
   expect(app.shows("calibration-height-no_progress")).toBe(false);
   expect(app.shows("id:scaled-full-reset")).toBe(true);
-  expect(app.shows("onboarding-user_height-manual-tip")).toBe(true);
+  expect(app.shows("calibration-height-tip")).toBe(true);
   expect(app.shows("id:height-calibration-pose")).toBe(false);
 });
 

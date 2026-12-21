@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    Bone, Command, FallbackFrameMeta, Point, PoseFrame, ProfileEpoch, SkeletonProportions,
-    TrackerKey, Vector, WorldSpace,
+    Bone, Command, FallbackFrameMeta, GameOffsets, Point, PoseFrame, ProfileEpoch,
+    SkeletonProportions, TrackerKey, Vector, WorldSpace,
 };
 use dangofbt_host::EngineHandle;
 use dangofbt_overlay::BodyFrame;
@@ -15,6 +15,12 @@ use serde_json::{Value, json};
 use crate::nsh_exports::wire::WireBone;
 use crate::viewport_presenter::tracker_mounts;
 
+mod layers;
+mod lengths;
+
+use layers::Layers;
+use lengths::Measurements;
+
 const FRESH: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -24,7 +30,7 @@ enum Mode {
     Mount,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Hand {
     Left,
@@ -38,6 +44,8 @@ struct Selection {
     mode: Mode,
     hand: Hand,
     tip_cm: [f32; 3],
+    #[serde(default)]
+    layers: Layers,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +53,8 @@ struct Reading {
     probe: Point<WorldSpace>,
     target: Point<WorldSpace>,
     mount: Option<(TrackerKey, [f32; 3])>,
+    parent_offset: f32,
+    child_offset: f32,
 }
 
 impl Reading {
@@ -66,6 +76,10 @@ struct Session {
     mode: Mode,
     hand: Hand,
     tip_cm: [f32; 3],
+    layers: Layers,
+    offsets: GameOffsets,
+    measurements: Measurements,
+    reset: Option<u64>,
     state: &'static str,
     tracker: Option<TrackerKey>,
     saved: bool,
@@ -92,6 +106,10 @@ impl Session {
             mode: selection.mode,
             hand: selection.hand,
             tip_cm: selection.tip_cm,
+            layers: selection.layers,
+            offsets: GameOffsets::default(),
+            measurements: Measurements::default(),
+            reset: None,
             state: "waiting",
             tracker: None,
             saved: false,
@@ -101,6 +119,37 @@ impl Session {
         })
     }
 
+    fn select(&mut self, mut next: Self) {
+        next.reset = self.reset;
+        next.measurements.baseline = self.measurements.baseline;
+        if next.hand == self.hand && next.tip_cm == self.tip_cm && next.mode == self.mode {
+            next.measurements = std::mem::take(&mut self.measurements);
+            next.mark = next.measurements.marks.get(&next.bone).copied();
+        }
+        *self = next;
+    }
+
+    fn clear_marks(&mut self) {
+        self.mark = None;
+        self.measurements.marks.clear();
+        self.recent.clear();
+        self.save_failed = false;
+    }
+
+    fn sync_reset(&mut self, reset: Option<u64>) {
+        if self.reset != reset {
+            self.clear_marks();
+            self.reset = reset;
+        }
+    }
+
+    fn sync_lengths(&mut self, current: SkeletonProportions) {
+        if current != self.measurements.baseline {
+            self.clear_marks();
+            self.measurements.baseline = current;
+        }
+    }
+
     fn status(&self) -> Value {
         let state = if self.save_failed {
             "error"
@@ -108,6 +157,7 @@ impl Session {
             self.state
         };
         let mut out = json!({"state": state, "saved": self.saved});
+        self.measurements.write(&mut out);
         if self.state == "ready"
             && let Some((_, _, live)) = self.recent.back()
         {
@@ -152,45 +202,38 @@ impl Session {
         height: f32,
         now: Instant,
     ) {
-        let staged = StagedSkeletonPose {
-            sequence: pose.sequence,
-            bones: pose.bones,
-            mounts: tracker_mounts(trackers),
-        };
-        frame.segments.clear();
+        self.layers.project(frame, pose, meta, &self.offsets);
         frame.estimated.clear();
         frame.measured.clear();
         frame.hand = self.hand as usize;
-        for bone in Bone::ALL.into_iter().take_while(|&b| b <= Bone::RightHand) {
-            let b = &pose.bones[bone.index()];
-            if b.head != b.tail {
-                frame.segments.push([mm(b.head.0), mm(b.tail.0)]);
-            }
-            if matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg) {
-                frame
-                    .segments
-                    .push([mm(pose.bones[Bone::Hip.index()].tail.0), mm(b.head.0)]);
-            }
-        }
         let bone = &pose.bones[self.bone.index()];
         let mut target = None;
         self.saved = false;
-        mount_centers(&staged, height, |site, center| {
-            if site > Bone::RightHand {
-                return;
-            }
-            let mount = staged.mounts[site.index()].expect("placed tracker");
-            if mount.position.is_some() {
-                frame.measured.push(mm(center));
-            } else {
-                frame.estimated.push(mm(center));
-            }
-            if self.mode == Mode::Mount && site == self.bone && mount.sensor_to_bone.is_some() {
-                self.saved = mount.position.is_some();
-                let [x, y, z] = center;
-                target = Some(Point::new(x, y, z));
-            }
-        });
+        if self.layers.physical || self.mode == Mode::Mount {
+            let staged = StagedSkeletonPose {
+                sequence: pose.sequence,
+                bones: pose.bones,
+                mounts: tracker_mounts(trackers),
+            };
+            mount_centers(&staged, height, |site, center| {
+                if site > Bone::RightHand {
+                    return;
+                }
+                let mount = staged.mounts[site.index()].expect("placed tracker");
+                if self.layers.physical {
+                    if mount.position.is_some() {
+                        frame.measured.push(mm(center));
+                    } else {
+                        frame.estimated.push(mm(center));
+                    }
+                }
+                if self.mode == Mode::Mount && site == self.bone && mount.sensor_to_bone.is_some() {
+                    self.saved = mount.position.is_some();
+                    let [x, y, z] = center;
+                    target = Some(Point::new(x, y, z));
+                }
+            });
+        }
         if self.mode == Mode::Joint {
             target = Some(if self.bone == Bone::Hip {
                 bone.tail
@@ -240,6 +283,11 @@ impl Session {
             (key, local.0)
         });
         self.state = "ready";
+        let along = |site: Bone| {
+            let segment = &pose.bones[site.index()];
+            let axis = segment.rotation.rotate_vector(Vector::Y);
+            (target - probe).dot(axis)
+        };
         // The trigger reports the displayed frame, which may trail the current solve.
         self.recent
             .retain(|(_, at, _)| now.duration_since(*at) < FRESH);
@@ -250,6 +298,8 @@ impl Session {
                 probe,
                 target,
                 mount,
+                parent_offset: self.bone.parent().map_or(0.0, along),
+                child_offset: along(self.bone),
             },
         ));
     }
@@ -267,14 +317,60 @@ impl BodyCheck {
     }
 
     pub(super) fn request(&mut self, engine: &EngineHandle, action: &str, options: Value) -> Value {
-        let epoch = engine.overview_snapshot().profile_epoch;
+        let overview = engine.overview_snapshot();
+        let epoch = overview.profile_epoch;
         if action == "stop" || self.session.as_ref().is_some_and(|s| s.epoch != epoch) {
             self.session = None;
         }
+        if let Some(session) = &mut self.session {
+            session.sync_reset(overview.last_reset.map(|event| event.seq));
+            if !session.measurements.marks.is_empty() {
+                session.sync_lengths(engine.persistent_snapshot().user().skeleton_proportions());
+            }
+        }
         if action == "start" || action == "select" && self.active() {
-            self.session = Session::new(options, epoch);
-            if !self.active() {
+            let Some(mut next) = Session::new(options, epoch) else {
+                self.session = None;
                 return json!({"state":"error"});
+            };
+            if action == "select"
+                && let Some(session) = &mut self.session
+            {
+                session.select(next);
+            } else {
+                next.reset = overview.last_reset.map(|event| event.seq);
+                next.measurements.baseline =
+                    engine.persistent_snapshot().user().skeleton_proportions();
+                self.session = Some(next);
+            }
+        } else if let Some(session) = &mut self.session {
+            match action {
+                "layers" => {
+                    if let Ok(layers) = serde_json::from_value(options) {
+                        session.layers = layers;
+                    }
+                }
+                "reset" => session.clear_marks(),
+                "apply" => {
+                    let applied = session.mode == Mode::Joint
+                        && session.state != "busy"
+                        && !overview.tracking_paused
+                        && options["sample"]
+                            .as_u64()
+                            .and_then(|id| session.measurements.command(epoch, id))
+                            .and_then(|command| engine.submit_command(command).ok())
+                            .is_some_and(|ticket| ticket.wait_blocking().is_ok());
+                    if applied {
+                        session.clear_marks();
+                        session.measurements.baseline =
+                            engine.persistent_snapshot().user().skeleton_proportions();
+                    }
+                    session.save_failed = !applied;
+                    let mut status = session.status();
+                    status["applied"] = applied.into();
+                    return status;
+                }
+                _ => {}
             }
         }
         let Some(session) = &mut self.session else {
@@ -309,6 +405,10 @@ impl BodyCheck {
                 .find(|(sample, at, _)| *sample == id && now.duration_since(*at) < FRESH)
         {
             s.mark = Some(*reading);
+            if s.mode == Mode::Joint {
+                s.measurements.marks.insert(s.bone, *reading);
+                s.measurements.sample = id;
+            }
             s.save_failed = false;
         }
     }
@@ -328,9 +428,13 @@ impl BodyCheck {
             self.session = None;
             return false;
         }
-        if busy {
+        session.sync_reset(overview.last_reset.map(|event| event.seq));
+        if busy || overview.tracking_paused {
             session.suspend("busy");
             return false;
+        }
+        if session.layers.uses_game() {
+            session.offsets = engine.effective_game_offsets(session.epoch);
         }
         let height = engine.user_eye_height() / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
         let fresh = engine.latest_pose_age().is_some_and(|age| age < FRESH);
@@ -434,6 +538,129 @@ mod tests {
     }
 
     #[test]
+    fn room_layers_use_the_same_sample_without_retargeting_the_physical_probe() {
+        use dangofbt_domain::Metres;
+
+        let (mut body, mut pose, meta) = knee("joint");
+        let session = body.session.as_mut().unwrap();
+        let mut frame = BodyFrame::default();
+        let knee = pose.bones[Bone::LeftLowerLeg.index()].head;
+        pose.bones[Bone::LeftUpperLeg.index()] =
+            BoneState::new(Point::new(0.0, 0.9, 0.0), knee, Rotation::IDENTITY);
+        pose.bones[Bone::LeftLowerLeg.index()].length = Metres(0.4);
+        session.offsets.knee_shift = Metres(0.03);
+        session.offsets.points[3].up = Metres(0.02);
+        session.layers = serde_json::from_value(json!({
+            "physical": false, "game": true, "bindings": true
+        }))
+        .unwrap();
+        let now = Instant::now();
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        assert!(frame.segments.is_empty());
+        assert_eq!(frame.bindings[3], [0, 500, 0]);
+        assert!(frame.game.contains(&[[0, 900, 0], [0, 500, 0]]));
+        session.offsets.enabled = true;
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        assert!(frame.game.contains(&[[0, 900, 0], [0, 530, 0]]));
+        assert_eq!(frame.bindings[3], [0, 550, 0]);
+        assert_eq!(frame.target, Some([0, 500, 0]));
+        assert_eq!(session.status()["deltaCm"], -5.0);
+        session.offsets.points_enabled = false;
+        session.layers = serde_json::from_value(json!({
+            "physical": true, "game": false, "bindings": true
+        }))
+        .unwrap();
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        assert!(frame.game.is_empty());
+        assert!(frame.segments.contains(&[[0, 900, 0], [0, 500, 0]]));
+        assert_eq!(frame.bindings[3], [0, 530, 0]);
+    }
+
+    #[test]
+    fn joint_marks_compare_local_endpoints_and_apply_only_reviewed_valid_pairs() {
+        let (mut body, mut pose, mut meta) = knee("joint");
+        let now = Instant::now();
+        let mut frame = BodyFrame {
+            sample: 7,
+            ..Default::default()
+        };
+        let session = body.session.as_mut().unwrap();
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        body.capture(7, now);
+        let session = body.session.as_mut().unwrap();
+        let epoch = session.epoch;
+        assert!(session.measurements.command(epoch, 7).is_none());
+
+        let select = |bone| {
+            Session::new(
+                json!({"hand":"right", "mode":"joint", "bone":bone, "tipCm":[4,0,0]}),
+                epoch,
+            )
+            .unwrap()
+        };
+        session.select(select("LeftFoot"));
+        // The wearer stepped sideways and bent the shin from vertical to horizontal.
+        let ankle = Point::new(0.75, 0.2, -0.03);
+        pose.bones[Bone::LeftFoot.index()].head = ankle;
+        pose.bones[Bone::LeftLowerLeg.index()] = BoneState::new(
+            Point::new(0.32, 0.2, -0.03),
+            ankle,
+            Rotation::from_axis_angle(Vector::Z, FRAC_PI_2),
+        );
+        meta.room_controllers[1].as_mut().unwrap().position = Point::new(0.77, 0.16, -0.03);
+        frame.sample = 8;
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        body.capture(8, now);
+        let session = body.session.as_mut().unwrap();
+        session.select(select("LeftUpperLeg"));
+        frame.sample = 9;
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        body.capture(9, now);
+        let session = body.session.as_mut().unwrap();
+        let rows = &session.status()["lengths"];
+        assert_eq!(rows[0]["bone"], "UPPER_LEG");
+        assert!(rows[0]["after"].is_null());
+        assert_eq!(rows[1]["bone"], "LOWER_LEG");
+        assert!(session.measurements.command(epoch, 8).is_none());
+        let Some(Command::SetBoneProportions {
+            epoch: ProfileEpoch(2),
+            reset_to_defaults: false,
+            updates,
+        }) = session.measurements.command(epoch, 9)
+        else {
+            panic!("missing lower leg update");
+        };
+        assert_eq!(&*updates, &[(Box::<str>::from("LOWER_LEG"), 0.4)]);
+        session.sync_reset(Some(1));
+        assert!(session.measurements.command(epoch, 9).is_none());
+        assert!(session.status().get("marked").is_none());
+        assert!(session.mark.is_none());
+    }
+
+    #[test]
+    fn changed_proportions_invalidate_marks_and_pending_trigger_events() {
+        let (mut body, pose, meta) = knee("joint");
+        let now = Instant::now();
+        let mut frame = BodyFrame {
+            sample: 1,
+            ..Default::default()
+        };
+        let session = body.session.as_mut().unwrap();
+        session.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        body.capture(1, now);
+        let session = body.session.as_mut().unwrap();
+        assert_eq!(session.status()["marked"], json!(["LeftLowerLeg"]));
+        session.sync_lengths(SkeletonProportions {
+            lower_leg: 0.36,
+            ..session.measurements.baseline
+        });
+        body.capture(1, now);
+        let status = body.session.as_ref().unwrap().status();
+        assert!(status.get("marked").is_none());
+        assert!(status.get("mark").is_none());
+    }
+
+    #[test]
     fn marked_case_round_trips_through_the_local_bone_axes_and_expires_on_reassignment() {
         let (mut body, pose, meta) = knee("mount");
         let mut registry = TrackerRegistry::default();
@@ -479,6 +706,22 @@ mod tests {
         };
         assert_eq!(tracker, key);
         assert_eq!(mm(local), [30, -50, 20]);
+        session.layers = serde_json::from_value(json!({
+            "physical": false, "game": false, "bindings": false
+        }))
+        .unwrap();
+        session.sample(
+            &mut frame,
+            &pose,
+            &meta,
+            std::slice::from_ref(&row),
+            1.7,
+            now,
+        );
+        assert!(frame.segments.is_empty() && frame.estimated.is_empty());
+        assert!(frame.target.is_some());
+        assert_eq!(frame.mark, frame.probe);
+        session.layers = Layers::default();
         row.mounting.as_mut().unwrap().position = Some(local);
         session.sample(&mut frame, &pose, &meta, &[row], 1.7, now);
         assert_eq!(frame.measured, [[20, 450, -30]]);

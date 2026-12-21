@@ -82,6 +82,8 @@ export interface NativeSettingsAdapter {
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
   gameOffsetsActive?: () => boolean;
+  listGameAvatars?(epoch: number): unknown;
+  clearGameAvatar?(epoch: number): unknown;
   previewGameOffsets?(offsets: GameOffsetEdit | null, epoch: number): void;
   setGameOffsets?(offsets: GameOffsetEdit, epoch: number): unknown;
   setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
@@ -800,6 +802,15 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     routing: () => engine().routing ?? null,
     gameOffsets: () => engine().gameOffsets ?? null,
     gameAvatars: () => engine().gameAvatars,
+    listGameAvatars: adapter.listGameAvatars && ((epoch) => {
+      if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
+      return adapter.listGameAvatars!(epoch) as Record<string, GameProportions>;
+    }),
+    clearGameAvatar: adapter.clearGameAvatar && (async (epoch) => {
+      if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
+      const result = adapter.clearGameAvatar!(epoch);
+      if (epoch === adapter.store.profileEpoch()) applySnapshot(result, epoch);
+    }),
     gameOffsetLimits: () => engine().gameOffsetLimits,
     gameOffsetsActive: adapter.gameOffsetsActive,
     previewGameOffsets: adapter.previewGameOffsets && ((offsets, epoch) => {
@@ -911,6 +922,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       adapter.onCustomSoundChanged?.(slot);
     }),
     vrcWarnings: adapter.getVrcWarnings ? vrcWarnings : undefined,
+    refreshVrcWarnings: adapter.getVrcWarnings && (() => rawWarnings.set(adapter.getVrcWarnings!())),
     setVrcWarningMuted: adapter.setVrcWarningMuted && (async (id, muted) => {
       const next = await adapter.setVrcWarningMuted!(id, muted);
       if (next !== undefined) rawWarnings.set(next);

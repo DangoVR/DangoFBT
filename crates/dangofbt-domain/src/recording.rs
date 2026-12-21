@@ -187,7 +187,8 @@ impl RecordingAliases {
                 }
                 *binding = self.label(binding).into();
             }
-            Command::SetBoneProportions { updates, .. } => {
+            Command::SetBoneProportions { updates, .. }
+            | Command::ImportBodyProportions { updates, .. } => {
                 for (field, _) in updates {
                     if !matches!(
                         &**field,

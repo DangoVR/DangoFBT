@@ -1,4 +1,4 @@
-import { computed, Image, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, Image, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
@@ -15,9 +15,20 @@ export interface HeightCalibrationState {
   readonly eyeHeightMetres?: number;
 }
 
+export type EyeHeightSource = "estimated" | "manual" | "measured" | "unknown";
+export interface SaveHeightEvent {
+  kind: "standing" | "eye" | "clear";
+  metres: number;
+  epoch: ProfileEpoch | null;
+}
+
 export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
-  /** Saved standing height (not eye height) in metres. */
   heightMetres?: number | null;
+  hasStandingHeight?: boolean;
+  eyeHeightMetres?: number | null;
+  eyeHeightSource?: EyeHeightSource;
+  onSaveHeight?: (event: SaveHeightEvent) => void | Promise<void>;
+  onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   heightCalibration?: HeightCalibrationState | null;
   heightCalibrationAvailable?: boolean;
   customProportions?: boolean;
@@ -42,8 +53,12 @@ type Unit = "metric" | "imperial";
 const metrePerInch = 0.0254;
 const eyeHeightRatio = 0.936;
 const defaultStandingHeight = 1.65;
-const minHeight = 0.97;
-const maxHeight = 2.56;
+const sourceKeys = {
+  estimated: "calibration-height-estimated",
+  manual: "calibration-height-manual_source",
+  measured: "calibration-height-measured_source",
+  unknown: "calibration-height-unknown",
+} as const;
 
 const phases = {
   RecordingFloor: { copy: "RECORDING_FLOOR", progress: 0, image: floorPose },
@@ -67,11 +82,14 @@ function formatStandingHeight(metres: number, unit: Unit): string {
 /** Adjust standing height against the live skeleton or follow the guided VR measurement. */
 export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps) {
   const unit = signal<Unit>("metric");
-  const optimisticHeight = signal<number | null>(null);
+  const field = signal<"standing" | "eye">("standing");
+  const editingEye = () => field() === "eye";
+  const minHeight = () => editingEye() ? 0.9 : 0.97;
+  const maxHeight = () => editingEye() ? 2.5 : 2.56;
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t = (key: string) => props.store.t(key);
-  const status = () => props.heightCalibration?.status ?? "None";
+  const status = computed(() => props.heightCalibration?.status ?? "None");
 
   const phase = computed(() => {
     const current = status();
@@ -87,55 +105,53 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     }
   });
 
-  const savedHeight = computed(() => {
-    const eye = props.heightCalibration?.eyeHeightMetres;
-    return props.heightMetres ?? (status() === "Done" && eye != null ? eye / eyeHeightRatio : defaultStandingHeight);
+  const eye = () => props.eyeHeightMetres ?? props.heightCalibration?.eyeHeightMetres ?? defaultStandingHeight * eyeHeightRatio;
+  const standing = () => props.heightMetres ?? eye() / eyeHeightRatio;
+  const displayedHeight = () => editingEye() ? eye() : standing();
+  const canSaveValue = () => editingEye() ? props.eyeHeightSource !== "manual" : !props.hasStandingHeight;
+  const source = (): EyeHeightSource => editingEye() ? (props.eyeHeightSource ?? "unknown") : props.hasStandingHeight ? "manual" : "estimated";
+  effect(() => {
+    if (status() === "Done") field.set("eye");
   });
-
-  const displayedHeight = computed(() => optimisticHeight() ?? savedHeight());
   const fullResetCountdown = createResetCountdown<"Full">();
   const armsCountdown = createResetCountdown<"Arms">();
   const busy = () => !!phase() || action.busy() || fullResetPending();
   const locked = () => busy() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
   const devicesReady = () => props.heightCalibrationAvailable ?? props.armFromControllersAvailable ?? false;
 
-  async function confirmScaling() {
-    if (!props.customProportions) return true;
-    const result = await AlertDialog.show({
-      title: t("calibration-height-replace_title"),
-      description: t("calibration-height-replace_desc"),
-      actions: [
-        { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
-        { id: "scale", label: t("calibration-height-replace_confirm"), role: "destructive" },
-      ],
-    });
-    return result.action === "scale";
+  function saveHeight(delta: number, clear = false) {
+    const save = props.onSaveHeight;
+    if (!save || locked()) return;
+    const step = unit() === "metric" ? 0.01 : metrePerInch;
+    const rounded = Math.round(displayedHeight() / step) * step;
+    const metres = Math.min(maxHeight(), Math.max(minHeight(), rounded + delta));
+    const epoch = props.store.profileEpoch();
+    void action.run(() => save({ kind: clear ? "clear" : field(), metres, epoch }), t("calibration-height-apply_error"));
   }
 
-  async function stepHeight(deltaMetres: number) {
-    const apply = props.onApplyHeight;
-    if (!apply || locked()) return;
-    const target = Math.min(maxHeight, Math.max(minHeight, displayedHeight() + deltaMetres));
-    if (Math.abs(target - displayedHeight()) < 1e-4) return;
+  function scale() {
+    if (locked()) return;
     const epoch = props.store.profileEpoch();
-    await action.run(async () => {
-      if (!await confirmScaling()) return;
-      optimisticHeight.set(target);
-      try {
-        await apply({ heightMetres: target, epoch });
-      } finally {
-        optimisticHeight.set(null);
-      }
+    const fromEye = editingEye();
+    const heightMetres = displayedHeight();
+    void action.run(async () => {
+      const result = await AlertDialog.show({
+        title: t(props.customProportions ? "calibration-height-replace_title" : "calibration-height-reset_title"),
+        description: t(fromEye ? "calibration-proportions-reset_desc" : "calibration-height-scale_warning"),
+        actions: [
+          { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
+          { id: "scale", label: t("calibration-height-replace_confirm"), role: "destructive" },
+        ],
+      });
+      if (result.action !== "scale" || props.store.profileEpoch() !== epoch) return;
+      if (fromEye) await props.onResetDefaults?.({ epoch });
+      else await props.onApplyHeight?.({ heightMetres, epoch });
     }, t("calibration-height-apply_error"));
   }
 
-  async function start() {
+  function start() {
     if (locked() || !devicesReady()) return;
-    const epoch = props.store.profileEpoch();
-    await action.run(async () => {
-      if (!await confirmScaling() || props.store.profileEpoch() !== epoch || !devicesReady()) return;
-      await props.store.startHeightCalibration();
-    }, t("calibration-height-start_error"));
+    void action.run(() => props.store.startHeightCalibration(), t("calibration-height-start_error"));
   }
 
   function resolveCountdownDelayMs() {
@@ -195,6 +211,26 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const smallUnit = () => unit() === "metric" ? "cm" : "in";
   const compact = () => props.router.breakpoints().compactShell;
 
+  const adjust = (direction: "minus" | "plus", size: "big" | "small") => {
+    const minus = direction === "minus";
+    const big = size === "big";
+    const value = () => `${minus ? "−" : "+"}${big ? bigLabel() : smallLabel()}`;
+    const suffix = () => big ? bigUnit() : smallUnit();
+    return (
+      <Button
+        testID={`height-step-${direction}-${size}`}
+        variant="secondary"
+        class={compact() ? "min-h-12 flex-1 flex-col gap-0 rounded-lg py-2" : "w-16 flex-col gap-0 rounded-lg py-2"}
+        accessibilityLabel={`${value()} ${suffix()}`}
+        disabled={!props.onSaveHeight || locked() || (minus ? displayedHeight() <= minHeight() + 1e-4 : displayedHeight() >= maxHeight() - 1e-4)}
+        onPress={() => saveHeight((minus ? -1 : 1) * (big ? bigDelta() : smallDelta()))}
+      >
+        <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">{value()}</Text>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{suffix()}</Text>
+      </Button>
+    );
+  };
+
   const renderManual = () => (
     <View class="relative min-h-0 flex-1">
       <If when={props.skeletonSlot} else={<View class="min-h-0 flex-1" />}>
@@ -205,7 +241,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         <View class="hidden w-16 shrink-0 sm:flex" />
         <View class="min-w-0 flex-1 max-w-xl flex-row items-center gap-2.5 rounded-xl border border-primary/40 bg-accent/90 px-4 py-2.5">
           <Icon name="info" size={16} tone="ring" />
-          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("onboarding-user_height-manual-tip")}</Text>
+          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-tip")}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-1.5">
           <If when={props.onResetCamera}>
@@ -229,163 +265,74 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         </View>
       </View>
 
-      <View class="absolute bottom-3 left-3 right-3 items-center sm:bottom-4 sm:left-4 sm:right-4">
-        <View class="w-full max-w-xl gap-3 rounded-xl border border-border bg-card/95 p-3 sm:p-4">
+      <View class="absolute bottom-3 left-3 right-3 top-20 items-center justify-end sm:bottom-4 sm:left-4 sm:right-4">
+        <Scroll class="min-h-0 w-full max-w-xl shrink rounded-xl border border-border bg-card/95" contentClass="gap-3 p-3 sm:p-4">
           <View class="gap-3">
-            <Text role="header" class="text-(length:--type-lg) font-semibold text-card-foreground">{t("onboarding-user_height-title")}</Text>
-            <If when={compact()} else={(
-              <View class="flex-row items-stretch gap-2">
-                <Button
-                  testID="height-step-minus-big"
-                  variant="secondary" class="w-16 flex-col gap-0 rounded-lg py-2"
-                  accessibilityLabel={`-${bigLabel()} ${bigUnit()}`}
-                  disabled={!props.onApplyHeight || locked() || displayedHeight() <= minHeight + 1e-4}
-                  onPress={() => { void stepHeight(-bigDelta()); }}
-                >
-                  <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{bigLabel()}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
-                </Button>
-                <Button
-                  testID="height-step-minus-small"
-                  variant="secondary" class="w-16 flex-col gap-0 rounded-lg py-2"
-                  accessibilityLabel={`-${smallLabel()} ${smallUnit()}`}
-                  disabled={!props.onApplyHeight || locked() || displayedHeight() <= minHeight + 1e-4}
-                  onPress={() => { void stepHeight(-smallDelta()); }}
-                >
-                  <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{smallLabel()}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
-                </Button>
-                <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
-                  <Text testID="height-readout" class="flex-1 text-center text-(length:--type-2xl) font-bold tabular-nums text-foreground">
+            <View class="flex-row items-center gap-2">
+              <Button testID="height-standing" class="min-w-0 flex-1" variant={editingEye() ? "secondary" : "primary"}
+                label={`${t("calibration-height-standing")} ${props.hasStandingHeight ? "" : "≈ "}${formatStandingHeight(standing(), unit())}`}
+                disabled={locked()} onPress={() => field.set("standing")} />
+              <Button testID="height-eye" class="min-w-0 flex-1" variant={editingEye() ? "primary" : "secondary"}
+                label={`${t("calibration-height-eye")} ${formatStandingHeight(eye(), unit())}`}
+                disabled={locked()} onPress={() => field.set("eye")} />
+            </View>
+            <View class="flex-row items-stretch gap-2">
+              <If when={!compact()}>{adjust("minus", "big")}{adjust("minus", "small")}</If>
+              <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
+                <View class="min-w-0 flex-1 items-center">
+                  <Text testID="height-readout" class="text-(length:--type-2xl) font-bold tabular-nums text-foreground">
                     {formatStandingHeight(displayedHeight(), unit())}
                   </Text>
-                  <View class="gap-1">
-                    <Button
-                      size="sm"
-                      variant={unit() === "metric" ? "primary" : "ghost"}
-                      class="h-6 min-w-12 rounded px-2"
-                      label={t("calibration-unit-metric")}
-                      onPress={() => unit.set("metric")}
-                    />
-                    <Button
-                      size="sm"
-                      variant={unit() === "imperial" ? "primary" : "ghost"}
-                      class="h-6 min-w-12 rounded px-2"
-                      label={t("calibration-unit-imperial")}
-                      onPress={() => unit.set("imperial")}
-                    />
-                  </View>
+                  <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(sourceKeys[source()])}</Text>
                 </View>
-                <Button
-                  testID="height-step-plus-small"
-                  variant="secondary" class="w-16 flex-col gap-0 rounded-lg py-2"
-                  accessibilityLabel={`+${smallLabel()} ${smallUnit()}`}
-                  disabled={!props.onApplyHeight || locked() || displayedHeight() >= maxHeight - 1e-4}
-                  onPress={() => { void stepHeight(smallDelta()); }}
-                >
-                  <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{smallLabel()}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
-                </Button>
-                <Button
-                  testID="height-step-plus-big"
-                  variant="secondary" class="w-16 flex-col gap-0 rounded-lg py-2"
-                  accessibilityLabel={`+${bigLabel()} ${bigUnit()}`}
-                  disabled={!props.onApplyHeight || locked() || displayedHeight() >= maxHeight - 1e-4}
-                  onPress={() => { void stepHeight(bigDelta()); }}
-                >
-                  <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{bigLabel()}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
-                </Button>
+                <View class={compact() ? "flex-row gap-1" : "gap-1"}>
+                  <Button size="sm" variant={unit() === "metric" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
+                    label={t("calibration-unit-metric")} onPress={() => unit.set("metric")} />
+                  <Button size="sm" variant={unit() === "imperial" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
+                    label={t("calibration-unit-imperial")} onPress={() => unit.set("imperial")} />
+                </View>
               </View>
-            )}>
-              <View class="gap-2">
-                <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
-                  <Text testID="height-readout" class="flex-1 text-center text-(length:--type-2xl) font-bold tabular-nums text-foreground">
-                    {formatStandingHeight(displayedHeight(), unit())}
-                  </Text>
-                  <View class="flex-row gap-1">
-                    <Button
-                      size="sm"
-                      variant={unit() === "metric" ? "primary" : "ghost"}
-                      class="min-h-8 min-w-12 rounded px-2"
-                      label={t("calibration-unit-metric")}
-                      onPress={() => unit.set("metric")}
-                    />
-                    <Button
-                      size="sm"
-                      variant={unit() === "imperial" ? "primary" : "ghost"}
-                      class="min-h-8 min-w-12 rounded px-2"
-                      label={t("calibration-unit-imperial")}
-                      onPress={() => unit.set("imperial")}
-                    />
-                  </View>
-                </View>
-                <View class="flex-row items-stretch gap-2">
-                  <Button
-                    testID="height-step-minus-big"
-                    variant="secondary" class="min-h-12 flex-1 flex-col gap-0 rounded-lg py-2"
-                    accessibilityLabel={`-${bigLabel()} ${bigUnit()}`}
-                    disabled={!props.onApplyHeight || locked() || displayedHeight() <= minHeight + 1e-4}
-                    onPress={() => { void stepHeight(-bigDelta()); }}
-                  >
-                    <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{bigLabel()}</Text>
-                    <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
-                  </Button>
-                  <Button
-                    testID="height-step-minus-small"
-                    variant="secondary" class="min-h-12 flex-1 flex-col gap-0 rounded-lg py-2"
-                    accessibilityLabel={`-${smallLabel()} ${smallUnit()}`}
-                    disabled={!props.onApplyHeight || locked() || displayedHeight() <= minHeight + 1e-4}
-                    onPress={() => { void stepHeight(-smallDelta()); }}
-                  >
-                    <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">−{smallLabel()}</Text>
-                    <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
-                  </Button>
-                  <Button
-                    testID="height-step-plus-small"
-                    variant="secondary" class="min-h-12 flex-1 flex-col gap-0 rounded-lg py-2"
-                    accessibilityLabel={`+${smallLabel()} ${smallUnit()}`}
-                    disabled={!props.onApplyHeight || locked() || displayedHeight() >= maxHeight - 1e-4}
-                    onPress={() => { void stepHeight(smallDelta()); }}
-                  >
-                    <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{smallLabel()}</Text>
-                    <Text class="text-(length:--type-xs) text-muted-foreground">{smallUnit()}</Text>
-                  </Button>
-                  <Button
-                    testID="height-step-plus-big"
-                    variant="secondary" class="min-h-12 flex-1 flex-col gap-0 rounded-lg py-2"
-                    accessibilityLabel={`+${bigLabel()} ${bigUnit()}`}
-                    disabled={!props.onApplyHeight || locked() || displayedHeight() >= maxHeight - 1e-4}
-                    onPress={() => { void stepHeight(bigDelta()); }}
-                  >
-                    <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">+{bigLabel()}</Text>
-                    <Text class="text-(length:--type-xs) text-muted-foreground">{bigUnit()}</Text>
-                  </Button>
-                </View>
+              <If when={!compact()}>{adjust("plus", "small")}{adjust("plus", "big")}</If>
+            </View>
+            <If when={compact()}>
+              <View class="flex-row items-stretch gap-2">
+                {adjust("minus", "big")}{adjust("minus", "small")}{adjust("plus", "small")}{adjust("plus", "big")}
               </View>
             </If>
-
+            <View class="flex-row flex-wrap items-center gap-2">
+              <If when={canSaveValue()}>
+                <Button testID="height-save" variant="secondary" size="sm" label={t("calibration-height-save")}
+                  disabled={!props.onSaveHeight || locked()} onPress={() => saveHeight(0)} />
+              </If>
+              <If when={!editingEye() && props.hasStandingHeight}>
+                <Button testID="height-clear" variant="ghost" size="sm" label={t("calibration-height-clear")}
+                  disabled={!props.onSaveHeight || locked()} onPress={() => saveHeight(0, true)} />
+              </If>
+              <Button testID="height-scale" variant="secondary" size="sm"
+                label={t(editingEye() ? "calibration-height-scale_eye" : "calibration-height-scale_standing")}
+                disabled={locked() || (editingEye() ? !props.onResetDefaults : !props.onApplyHeight || !props.hasStandingHeight)} onPress={scale} />
+            </View>
             <Button
               testID="start-height-calibration"
               variant="primary"
               class="w-full rounded-lg"
-              label={t("onboarding-user_height-calculate")}
+              label={t("calibration-height-measure_vr")}
               disabled={!devicesReady() || locked()}
               busy={action.busy()}
-              onPress={() => { void start(); }}
+              onPress={start}
             />
             <If when={!devicesReady()}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-devices_required")}</Text>
             </If>
             <If when={status() === "Done"}>
-              <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">{t("calibration-height-measured")}</Text>
+              <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">{t("calibration-height-eye_saved")}</Text>
             </If>
             <If when={status() in errors}>
               <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-destructive">
                 {t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}
               </Text>
             </If>
-            <If when={!props.onApplyHeight}>
+            <If when={!props.onSaveHeight}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
             </If>
             <CalibrationError message={action.error()} />
@@ -442,7 +389,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </View>
             </View>
           </View>
-        </View>
+        </Scroll>
       </View>
     </View>
   );

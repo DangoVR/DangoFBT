@@ -12,6 +12,8 @@ const armUpdates = signal(0);
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
 const height = signal(1.72);
+const eye = signal(1.61);
+const hasStanding = signal(true);
 const calibration = signal<HeightCalibrationState>({ status: "None" });
 let latestTapSetup: TapSetupEvent | null = null;
 const initialTrackers: TrackerSummary[] = [
@@ -171,6 +173,16 @@ function AssignmentAndArmsFixture() {
           store={store}
           router={router}
           heightMetres={height()}
+          hasStandingHeight={hasStanding()}
+          eyeHeightMetres={eye()}
+          eyeHeightSource="manual"
+          onSaveHeight={({ kind, metres }) => {
+            if (kind === "eye") eye.set(metres);
+            else {
+              hasStanding.set(kind === "standing");
+              height.set(kind === "standing" ? metres : eye() / 0.936);
+            }
+          }}
           heightCalibration={calibration()}
           onApplyHeight={({ heightMetres }) => { height.set(heightMetres); }}
           onCancelHeightCalibration={() => { calibration.set({ status: "None" }); }}

@@ -35,7 +35,7 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         if matches!(kind, ResetKind::MountingStep) {
-            if self.calibration.height_in_progress || self.autobone_busy() {
+            if self.calibration.height_in_progress() || self.autobone_busy() {
                 return Err(CommandError::Busy);
             }
             self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
@@ -76,7 +76,7 @@ impl World {
                 }
             }
             CalibrationTarget::Height
-                if self.calibration.height_in_progress
+                if self.calibration.height_in_progress()
                     && height_running(self.calibration.height.status()) =>
             {
                 if self.calibration.height.paused() == paused {
@@ -194,7 +194,7 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         self.check_step_attempt(at, attempt)?;
-        if self.calibration.height_in_progress || self.autobone_busy() {
+        if self.calibration.height_in_progress() || self.autobone_busy() {
             return Err(CommandError::Busy);
         }
         let resets = &self.calibration.resets;
@@ -253,10 +253,11 @@ impl World {
     pub(super) fn cmd_start_height_calibration(
         &mut self,
         at: MonoTime,
+        job: crate::world::HeightJob,
         solver: &SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
-        if self.calibration.height_in_progress
+        if self.calibration.height_in_progress()
             || self.calibration.resets.lifecycle() == ResetLifecycle::Running
             || self.autobone_busy()
         {
@@ -267,16 +268,16 @@ impl World {
             .floor_level_calibrated()
             .then(|| solver.floor_level());
         self.calibration.height.start(at, floor);
-        self.calibration.height_in_progress = true;
+        self.calibration.height_job = job;
         Ok(Change::Transient)
     }
 
     pub(super) fn cmd_cancel_height_calibration(&mut self) -> Result<Change, CommandError> {
-        if !self.calibration.height_in_progress {
+        if !self.calibration.height_in_progress() {
             return Ok(Change::None);
         }
         self.calibration.height.cancel();
-        self.calibration.height_in_progress = false;
+        self.calibration.height_job = crate::world::HeightJob::Idle;
         Ok(Change::Transient)
     }
 
@@ -287,7 +288,7 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
-        if self.calibration.height_in_progress {
+        if self.calibration.height_in_progress() {
             return Err(CommandError::Busy);
         }
         if matches!(kind, ResetKind::ClearMounting) {

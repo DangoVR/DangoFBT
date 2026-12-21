@@ -8,7 +8,8 @@ use bincode::{
     error::{DecodeError, EncodeError},
 };
 use dangofbt_domain::{
-    GAME_OFFSET_BONES, GameOffsets, GameProportions, RecordingAliases, valid_game_avatar_id,
+    EyeHeightSource, GAME_OFFSET_BONES, GameOffsets, GameProportions, RecordingAliases,
+    valid_game_avatar_id,
 };
 
 use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
@@ -49,6 +50,8 @@ const GAME_KNEE_SHIFT: &str = "gameOffsets.kneeShift";
 const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
 const GAME_POINTS_ENABLED: &str = "gameOffsets.pointsEnabled";
 const MOUNT_PREFIX: &str = "mountPositions.";
+const STANDING_HEIGHT: &str = "height.standing";
+const EYE_SOURCE: &str = "height.eyeSource";
 
 impl Encode for UserProfile {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
@@ -72,12 +75,25 @@ impl Encode for UserProfile {
             (!game.proportions_enabled).then_some((GAME_PROPORTIONS_ENABLED, 0.0)),
             (!game.points_enabled).then_some((GAME_POINTS_ENABLED, 0.0)),
         ];
+        let heights = [
+            self.standing_height.map(|h| (STANDING_HEIGHT, h)),
+            match self.eye_height_source {
+                EyeHeightSource::Unknown => None,
+                EyeHeightSource::Estimated => Some((EYE_SOURCE, 1.0_f32)),
+                EyeHeightSource::Measured => Some((EYE_SOURCE, 2.0)),
+                EyeHeightSource::Manual => Some((EYE_SOURCE, 3.0)),
+            },
+        ];
         let metadata = usize::from(write_game) * (1 + 2 * GAME_OFFSET_BONES.len())
             + optional.iter().flatten().count()
+            + heights.iter().flatten().count()
             + 3 * self.mount_positions.len()
             + 7 * self.game_avatars.len();
         (self.proportions.len() + metadata).encode(encoder)?;
         for entry in &self.proportions {
+            entry.encode(encoder)?;
+        }
+        for entry in heights.into_iter().flatten() {
             entry.encode(encoder)?;
         }
         for (&bone, &point) in &self.mount_positions {
@@ -124,6 +140,17 @@ impl<Context> Decode<Context> for UserProfile {
         let version = i32::decode(decoder)?;
         let user_height = f32::decode(decoder)?;
         let mut proportions = BTreeMap::<String, f32>::decode(decoder)?;
+        let standing_height = proportions.remove(STANDING_HEIGHT);
+        if standing_height.is_some_and(|h| !Self::valid_standing_height(h)) {
+            return Err(DecodeError::Other("invalid recorded standing height"));
+        }
+        let eye_height_source = match proportions.remove(EYE_SOURCE) {
+            None => EyeHeightSource::Unknown,
+            Some(1.0) => EyeHeightSource::Estimated,
+            Some(2.0) => EyeHeightSource::Measured,
+            Some(3.0) => EyeHeightSource::Manual,
+            _ => return Err(DecodeError::Other("invalid recorded eye height source")),
+        };
         let mut mount_positions = BTreeMap::new();
         let invalid_mount = || DecodeError::Other("invalid recorded mount position");
         while let Some(suffix) = proportions
@@ -224,6 +251,8 @@ impl<Context> Decode<Context> for UserProfile {
         Ok(Self {
             version,
             user_height,
+            eye_height_source,
+            standing_height,
             proportions,
             glove: BTreeMap::decode(decoder)?,
             game_offsets,

@@ -163,7 +163,7 @@ impl DangoFbtEngineSession {
         };
         let user = snapshot.user();
         let eye_height = f64::from(user.user_height);
-        let standing_height = eye_height / EYE_HEIGHT_RATIO;
+        let standing_height = user.standing_height_or_estimate();
         let resolved = user.skeleton_proportions();
         let skeleton_standing_height = f64::from(resolved.eye_height().0) / EYE_HEIGHT_RATIO;
         let defaults = SkeletonProportions::for_eye_height(Metres(user.user_height));
@@ -231,6 +231,8 @@ impl DangoFbtEngineSession {
         let autobone = cal.as_ref().map(|c| autobone_status_json(&c.autobone));
         wire_object([
             ("eyeHeightMetres", json!(eye_height)),
+            ("eyeHeightSource", user.eye_height_source.as_str().into()),
+            ("hasStandingHeight", user.standing_height.is_some().into()),
             ("standingHeightMetres", json!(standing_height)),
             (
                 "skeletonStandingHeightMetres",
@@ -259,15 +261,63 @@ impl DangoFbtEngineSession {
         standing_height_metres: f64,
         epoch: u64,
     ) -> Result<JsonValue, String> {
-        if !standing_height_metres.is_finite() || standing_height_metres <= 0.0 {
-            return Err("invalid standing height".into());
-        }
-        let eye_height_metres = (standing_height_metres * EYE_HEIGHT_RATIO) as f32;
-        self.run_command(Command::SetUserEyeHeight {
-            eye_height_metres,
+        self.run_command(Command::ScaleFromStandingHeight {
+            metres: standing_height_metres as f32,
             epoch: ProfileEpoch(epoch),
         })?;
         Ok(self.get_user_proportions_impl())
+    }
+
+    pub(super) fn save_height_impl(
+        &mut self,
+        kind: &str,
+        metres: f64,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        let epoch = ProfileEpoch(epoch);
+        let metres = metres as f32;
+        self.run_command(match kind {
+            "standing" => Command::SetStandingHeight {
+                metres: Some(metres),
+                epoch,
+            },
+            "clear" => Command::SetStandingHeight {
+                metres: None,
+                epoch,
+            },
+            "eye" => Command::SaveEyeHeight { metres, epoch },
+            _ => return Err("invalid height field".into()),
+        })?;
+        Ok(self.get_user_proportions_impl())
+    }
+
+    pub(super) fn import_proportions_impl(
+        &mut self,
+        json_body: &str,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        let eye = self.config_snapshot()?.user().user_height;
+        let mut imported = dangofbt_state::parse_body_proportions(json_body, eye)
+            .map_err(|error| error.to_string())?;
+        let updates = proportion_entries(&SkeletonProportions::DEFAULT)
+            .into_iter()
+            .filter_map(|(key, _, min, max)| {
+                imported
+                    .bones
+                    .remove(key)
+                    .map(|value| (key.into(), value.clamp(min, max)))
+            })
+            .collect();
+        self.run_command(Command::ImportBodyProportions {
+            updates,
+            eye: imported.eye,
+            standing: imported.standing,
+            epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(wire_object([
+            ("legacy", imported.legacy.into()),
+            ("snapshot", self.get_user_proportions_impl()),
+        ]))
     }
 
     pub(super) fn set_bone_proportions_impl(

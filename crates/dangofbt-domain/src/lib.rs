@@ -20,15 +20,16 @@ pub use bone::{
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{
     ActiveStatus, AutoBoneCommand, CalibrationTarget, Command, CommandError, CommandReceipt,
-    DongleHardwareMeta, DriverSettingsPatch, FALLBACK_OBS_HAND, FALLBACK_OBS_LOWER_ARM,
-    FALLBACK_OBS_SHOULDER, FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor,
-    FallbackCalibrationWindow, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
-    FallbackHandMeta, FallbackReducedHandMeta, FusionBackend, FusionRestState, GameSupport,
-    GameWrist, GlovePhase, IngressEvent, MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER,
-    ROUTE_VMC, ROUTE_VRCHAT, RawSample, ResetKind, RoomController, RoutingOutput, StepMotion,
-    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource,
-    TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase,
-    TrackerRestDetail, TrackerRestState, TrackerStatus, TrackerUpdate, TransportOrigin,
+    DongleHardwareMeta, DriverSettingsPatch, EyeHeightSource, FALLBACK_OBS_HAND,
+    FALLBACK_OBS_LOWER_ARM, FALLBACK_OBS_SHOULDER, FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM,
+    FallbackArmAnchor, FallbackCalibrationWindow, FallbackChainTier, FallbackFrameMeta,
+    FallbackHandAvailability, FallbackHandMeta, FallbackReducedHandMeta, FusionBackend,
+    FusionRestState, GameSupport, GameWrist, GlovePhase, IngressEvent, MAX_FALLBACK_DEP_CHANNELS,
+    PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample, ResetKind, RoomController,
+    RoutingOutput, StepMotion, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
+    TrackerUpdate, TransportOrigin,
 };
 pub use game_pose::{GamePose, game_pose};
 pub use identity::{

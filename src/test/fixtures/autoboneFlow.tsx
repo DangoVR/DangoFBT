@@ -95,7 +95,6 @@ function makeState(phase: AutoBoneState["phase"], opts?: {
     result: phase === "ready"
       ? {
           updatedEyeHeightMetres: null,
-          updatedStandingHeightMetres: null,
           heightEstimationFallback: false,
           contactUncertain: opts?.contactUncertain ?? false,
           ankleSlideRmsBeforeMetres: 0.045,

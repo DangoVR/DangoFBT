@@ -132,7 +132,7 @@ fn review_pages_cover_warnings_comparisons_and_all_lengths_without_applying() {
     }
     assert!(run.review(&s, "en", page + 1).is_none());
     for expected in [
-        "180.0 cm",
+        "168.5 cm",
         "typical proportions",
         "4.5 cm → 1.1 cm",
         "680 / 710",

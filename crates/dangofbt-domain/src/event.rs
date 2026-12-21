@@ -391,6 +391,26 @@ pub enum CalibrationTarget {
     AutoBone(JobId),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
+pub enum EyeHeightSource {
+    #[default]
+    Unknown,
+    Estimated,
+    Measured,
+    Manual,
+}
+
+impl EyeHeightSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Estimated => "estimated",
+            Self::Measured => "measured",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum Command {
     SetCalibrationPaused {
@@ -569,6 +589,25 @@ pub enum Command {
         avatar_id: String,
         offsets: crate::GameOffsets,
         remove: bool,
+        epoch: ProfileEpoch,
+    },
+    SetStandingHeight {
+        metres: Option<f32>,
+        epoch: ProfileEpoch,
+    },
+    SaveEyeHeight {
+        metres: f32,
+        epoch: ProfileEpoch,
+    },
+    ScaleFromStandingHeight {
+        metres: f32,
+        epoch: ProfileEpoch,
+    },
+    StartEyeMeasurement,
+    ImportBodyProportions {
+        updates: Box<[(Box<str>, f32)]>,
+        eye: Option<(f32, EyeHeightSource)>,
+        standing: Option<f32>,
         epoch: ProfileEpoch,
     },
 }

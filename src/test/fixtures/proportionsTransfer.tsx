@@ -1,6 +1,6 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "dangofbt-native";
+import { DangoFbtEngineSession, NativeI18n } from "dangofbt-native";
 import { BodyProportionsManualPage, createLiveProportionsAdapter, type ProportionBone, type ProportionMeasurement, type ProportionsFormat } from "../../pages/calibration";
 import { createEngineStore, createRouter, type OverviewDelta, type DangoFbtNativeBridge, type UiState } from "../../store";
 import legacyProportions from "./body-proportions-v21.json";
@@ -67,6 +67,11 @@ const live = createLiveProportionsAdapter({
   cancelStepMounting: snapshot,
   pickExportFile: () => pick(holdExportPicker, exportPath),
   pickImportFile: () => pick(holdImportPicker, importFile),
+  importProportions(raw) {
+    const { bones, legacy } = DangoFbtEngineSession.parseProportions(raw, eyeHeight()) as { bones: Record<string, number>; legacy: boolean };
+    measurements.set(measurements().map((row) => ({ ...row, metres: bones[row.bone] ?? row.metres })));
+    return { legacy, snapshot: snapshot() };
+  },
   exportProportions(_json, path, format) {
     if (writeFailure) throw new Error("Permission denied.");
     writes.update((saved) => [...saved, { path, format }]);

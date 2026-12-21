@@ -327,12 +327,12 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             testID="autobone-preserve-height"
             checked={preserveUserHeight()}
             label={props.heightMetres == null
-              ? t("calibration-autobone-preserve_height-label")
-              : `${t("calibration-autobone-preserve_height-label")} (${fmtCm(props.heightMetres)} ${t("unit-cm")})`}
+              ? t("calibration-autobone-keep_skeleton")
+              : `${t("calibration-autobone-keep_skeleton")} (${fmtCm(props.heightMetres)} ${t("unit-cm")})`}
             onChange={({ checked }) => preserveUserHeight.set(checked)}
           />
           <Text class="text-(length:--type-xs) text-muted-foreground">
-            {t("calibration-autobone-preserve_height-desc")}
+            {t("calibration-autobone-keep_desc")}
           </Text>
         </Card>
 
@@ -518,16 +518,16 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               </View>
             </View>
 
-            <If when={res().updatedStandingHeightMetres !== null}>
+            <If when={res().updatedEyeHeightMetres !== null}>
               <Text class="text-(length:--type-xs) font-medium text-foreground">
-                {t("calibration-autobone-height-updated", {
-                  heightCm: fmtCm(res().updatedStandingHeightMetres ?? 0),
+                {t("calibration-autobone-eye_updated", {
+                  heightCm: fmtCm(res().updatedEyeHeightMetres ?? 0),
                 })}
               </Text>
             </If>
             <If when={res().heightEstimationFallback}>
               <Text class="text-(length:--type-xs) text-warning-text">
-                {t("calibration-autobone-height-fallback")}
+                {t("calibration-autobone-eye_fallback")}
               </Text>
             </If>
 

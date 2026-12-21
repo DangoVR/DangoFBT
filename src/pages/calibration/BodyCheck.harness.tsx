@@ -24,6 +24,8 @@ const visible = signal(true);
 const stops = signal(0);
 const reads = signal(0);
 const selected = signal("");
+const layers = signal("");
+const applied = signal(0);
 let frame: Record<string, unknown> = { state: "waiting" };
 host.on<number>("profile", profile);
 host.on<boolean>("visible", (show) => visible.set(show));
@@ -35,6 +37,13 @@ function bodyCheck(action: string, options: unknown) {
     selected.set(`${hand} ${mode} ${bone} ${tipCm.join(",")}`);
     frame = { ...frame, mark: undefined };
   }
+  if (action === "layers") {
+    layers.set(Object.entries(options as Record<string, boolean>).filter(([, visible]) => visible).map(([key]) => key).join(" "));
+  }
+  if (action === "reset") frame = { state: "ready" };
+  if (action === "apply" && options && typeof options === "object" && "sample" in options && options.sample === frame.sample) {
+    frame = { state: "ready", applied: true };
+  }
   if (action === "stop") stops.update((count) => count + 1);
   if (action === "read") reads.update((count) => count + 1);
   if (action === "save" || action === "clear") frame = { ...frame, saved: action === "save" };
@@ -45,9 +54,11 @@ mount(() => (
   <Window id="main" title="Body check">
     <View class="flex-1 bg-background">
       <If when={visible()}>
-        <BodyProportionsManualPage store={store} router={router} bodyCheck={bodyCheck} />
+        <BodyProportionsManualPage store={store} router={router} bodyCheck={bodyCheck}
+          onBodyLengthsApplied={() => applied.update((count) => count + 1)} />
       </If>
       <Text>{selected()}</Text>
+      <Text>{`Layers ${layers()} · Applied ${applied()}`}</Text>
       <Text>{`Stops ${stops()} · Reads ${reads()}`}</Text>
     </View>
   </Window>

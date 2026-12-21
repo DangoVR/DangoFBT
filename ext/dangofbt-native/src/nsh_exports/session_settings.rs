@@ -793,6 +793,30 @@ impl DangoFbtEngineSession {
         Ok(self.get_engine_settings_impl())
     }
 
+    pub(super) fn list_game_avatars_impl(&self, epoch: u64) -> Result<JsonValue, String> {
+        self.check_current_epoch(epoch)?;
+        let snapshot = self.config_snapshot()?;
+        Ok(JsonValue::Object(
+            snapshot
+                .user()
+                .game_avatars
+                .iter()
+                .map(|(id, p)| (id.clone(), game_proportions_json(*p)))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn clear_game_avatar_impl(&mut self, epoch: u64) -> Result<JsonValue, String> {
+        self.check_current_epoch(epoch)?;
+        self.overview
+            .borrow()
+            .bridge
+            .engine()
+            .ok_or("tracking server unavailable")?
+            .clear_game_avatar();
+        Ok(self.get_engine_settings_impl())
+    }
+
     fn parse_game_offsets(
         &self,
         value: JsonValue,
@@ -821,7 +845,8 @@ impl DangoFbtEngineSession {
         if edit.remove_avatar && edit.avatar_id.is_none() {
             return Err("missing avatar ID".into());
         }
-        if edit.avatar_id.is_some() && edit.avatar_id != edit.current_avatar_id
+        let targets_other = edit.avatar_id.is_some() && edit.avatar_id != edit.current_avatar_id;
+        if (targets_other && !edit.remove_avatar)
             || !self
                 .overview
                 .borrow()
@@ -856,7 +881,11 @@ impl DangoFbtEngineSession {
         let offsets = if value.is_null() {
             None
         } else {
-            Some(self.parse_game_offsets(value)?.0)
+            let (offsets, _, remove) = self.parse_game_offsets(value)?;
+            if remove {
+                return Err("cannot preview avatar deletion".into());
+            }
+            Some(offsets)
         };
         self.overview
             .borrow()
@@ -876,7 +905,11 @@ impl DangoFbtEngineSession {
         self.run_command(match avatar_id {
             Some(avatar_id) => Command::SetAvatarGameOffsets {
                 avatar_id,
-                offsets,
+                offsets: if remove {
+                    self.config_snapshot()?.user().game_offsets
+                } else {
+                    offsets
+                },
                 remove,
                 epoch,
             },

@@ -14,6 +14,20 @@ function MotionFixture() {
     diagnostics: "Right foot", error: null as string | null,
   };
   const router = createRouter();
+  const general = {
+    armPercent: 100, legPercent: 100, shoulderPercent: 100, hipPercent: 100,
+    elbowShiftCm: 0, kneeShiftCm: 0, chestShiftCm: 0,
+  };
+  const settings = {
+    gameOffsets: () => ({
+      ...general, enabled: false, proportionsEnabled: true, pointsEnabled: true,
+      points: Array.from({ length: 8 }, (_, i) => ({ up: i === 3 ? 2 : 0, forward: 0 })),
+    }),
+    listGameAvatars: () => ({
+      avtr_walk: { ...general, legPercent: 106 },
+      avtr_reach: { ...general, armPercent: 104 },
+    }),
+  };
   const missing = "/media/removed/walk.dangofbt_rec";
   const folderTarget = signal("");
   async function openDirectory(path: string) {
@@ -91,7 +105,8 @@ function MotionFixture() {
           <MotionStrip session={session} router={router} />
         </View>
       )}>
-        <RecordingsPage session={session} router={router} dateFormat={() => "DD.MM.YYYY"} openDirectory={openDirectory} />
+        <RecordingsPage session={session} router={router} dateFormat={() => "DD.MM.YYYY"} openDirectory={openDirectory}
+          settings={settings} profileEpoch={() => 7} />
       </If>
       <If when={folderTarget()}><Text>{folderTarget()}</Text></If>
     </View>

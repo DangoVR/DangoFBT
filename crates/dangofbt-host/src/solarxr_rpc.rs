@@ -757,7 +757,6 @@ pub(crate) struct DriverPeer {
     session: Option<SessionId>,
     announced_enabled: Option<bool>,
     last_pose: (u64, crate::bridges::GameRouting),
-    limb_history: crate::bridges::LimbHistory,
     next_tracker_id: u16,
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
@@ -804,7 +803,6 @@ impl DriverPeer {
             session: None,
             announced_enabled: None,
             last_pose: Default::default(),
-            limb_history: Default::default(),
             next_tracker_id: 1,
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
@@ -1612,23 +1610,24 @@ impl DriverPeer {
             rpc_msgs.push(settings_msg);
         }
 
-        let game = engine.game_routing();
-        if routing_changed {
-            self.limb_history = Default::default();
-        }
-        // Keep the pose pin short: copy out pose + fallback metadata atomically from the same slot.
         let latest = if tracker_output || ext_fallback {
-            engine.with_latest_pose_and_fallback(|entry| {
-                let (pose, fallback) = entry?;
-                if (pose.sequence, game) == self.last_pose && !routing_changed {
-                    return None;
+            engine.vrc_osc().with_game(|state, _| {
+                let game = state.effective();
+                let (sequence, solved_at, mut skeleton, fallback) = engine
+                    .with_latest_pose_and_fallback(|entry| {
+                        let (pose, fallback) = entry?;
+                        if (pose.sequence, game) == self.last_pose && !routing_changed {
+                            return None;
+                        }
+                        self.last_pose = (pose.sequence, game);
+                        let skeleton = if tracker_output { Some(*pose) } else { None };
+                        Some((pose.sequence, pose.solved_at, skeleton, *fallback))
+                    })?;
+                if let (Some(frame), Some(routing)) = (&mut skeleton, &self.last_routing) {
+                    let key = game.frame_key(frame, &fallback);
+                    state.map_frame(frame, &routing.route_masks, StateRoutingOutput::Driver, key);
                 }
-                if self.last_pose.1 != game {
-                    self.limb_history = Default::default();
-                }
-                self.last_pose = (pose.sequence, game);
-                let skeleton = if tracker_output { Some(*pose) } else { None };
-                Some((pose.sequence, pose.solved_at, skeleton, *fallback))
+                Some((sequence, solved_at, skeleton, fallback))
             })
         } else {
             None
@@ -1658,15 +1657,7 @@ impl DriverPeer {
             }
         }
 
-        if let Some((pose_sequence, solved_at, mut pose, fallback)) = latest {
-            if let (Some(frame), Some(routing)) = (&mut pose, &self.last_routing) {
-                game.apply_driver(
-                    frame,
-                    &routing.route_masks,
-                    &fallback,
-                    &mut self.limb_history,
-                );
-            }
+        if let Some((pose_sequence, solved_at, pose, fallback)) = latest {
             let mut battery_updates = Vec::new();
             let mut models = None;
             if tracker_output && self.last_battery_overview_rev != Some(overview_rev) {

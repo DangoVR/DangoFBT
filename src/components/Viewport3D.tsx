@@ -15,6 +15,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   t: Translate;
   scene: "skeleton" | "imu";
   replay?: boolean;
+  replaySide?: "a" | "b";
   gamePoint?: {
     bone: Bone;
     points: readonly { up: number; forward: number }[];
@@ -44,6 +45,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   paused?: boolean;
   throttled?: boolean;
   resetCamera?: number;
+  camera?: ViewportCamera;
   onAvailability?: (event: Availability) => void;
 }
 
@@ -57,7 +59,21 @@ const wheelStep = Math.log(0.95);
 const home = () => ({ orbitX: 0, orbitY: 0, panX: 0, panY: 0, zoom: 0 });
 type Finger = Pick<TouchPoint, "pageX" | "pageY">;
 
-export function createViewportCamera(request: number | (() => number) = 0) {
+export interface ViewportCamera {
+  state(): { resetCamera: number; camera: { orbitX: number; orbitY: number; panX: number; panY: number; zoom: number } };
+  reset(): void;
+  start(points: Finger[], shift?: boolean): void;
+  move(points: Finger[], shift: boolean, touch: boolean): void;
+  end(points: Finger[], time: number, release?: Finger): boolean;
+  cancel(): void;
+  mouseMove(event: Pick<MouseEvent, "pressedButton" | "pagePosition">): void;
+  mouseLeave(): void;
+  keyDown(event: KeyEvent): void;
+  wheel(dy: number, lines: boolean): void;
+  pinch(delta: number): void;
+}
+
+export function createViewportCamera(request: number | (() => number) = 0): ViewportCamera {
   const requested = computed(() => typeof request === "function" ? request() : request);
   const localResets = signal(0);
   const generation = computed<number>((previous: number | undefined) => {
@@ -181,7 +197,7 @@ export function createViewportCamera(request: number | (() => number) = 0) {
 
 export function Viewport3D(props: ViewportProps) {
   const size = signal({ width: 0, height: 0 });
-  const camera = createViewportCamera(() => props.resetCamera ?? 0);
+  const camera = props.camera ?? createViewportCamera(() => props.resetCamera ?? 0);
   const backend = signal<Availability["backend"] | undefined>(undefined);
   let pickId = 0;
   const pick = linkedSignal<{ id: number; x: number; y: number } | undefined>(() => {
@@ -194,7 +210,7 @@ export function Viewport3D(props: ViewportProps) {
   }
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
-    replay: props.replay, gamePoint: props.gamePoint, pick: pick(),
+    replay: props.replay, replaySide: props.replaySide, gamePoint: props.gamePoint, pick: pick(),
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),

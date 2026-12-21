@@ -24,6 +24,8 @@ struct Texture {
 }
 
 const INPUT_NONE: i32 = 0;
+// Physical segments (including hip links), game segments, bindings, mounts and probe markers.
+pub(super) const MAX_LAYERS: usize = 23 + 19 + 8 + 21 + 3;
 
 // OpenVR v2.12.14, openvr_capi.h: VR_IVROverlay_FnTable (028).
 type Slot = *const c_void;
@@ -214,7 +216,7 @@ impl World {
     ) -> Result<(), String> {
         let mut used = 0;
         let result = quads.into_iter().try_for_each(|quad| {
-            if used == 48 {
+            if used == MAX_LAYERS {
                 return Err("too many standing overlays".into());
             }
             if used == self.layers.len() {

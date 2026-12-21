@@ -162,6 +162,39 @@ test("the timeline seeks from the thumb, previews a drag and stops at the end", 
   expect(app.shows("text:Play")).toBe(true);
 });
 
+test("switching game proportions preserves paused and playing transport and survives a seek", async () => {
+  const app = await openPlayer();
+  const select = async (slot: "a" | "b", title: string) => {
+    await app.press(slot === "a" ? "id:motion-game-profile" : "id:motion-game-profile-b");
+    await app.press(`role:option[${title}]`);
+    await app.waitFor(`text:${title}`);
+  };
+  expect(app.shows("id:motion-viewport-b")).toBe(false);
+  await app.press("id:motion-marker-0");
+  await select("b", "avtr_reach");
+  await app.waitFor("id:motion-viewport-b");
+  expect(app.shows("text:General proportions")).toBe(true);
+  await select("a", "avtr_walk");
+  expect(app.shows("text:avtr_reach")).toBe(true);
+  expect(app.shows("text:0:01.250 / 0:06.400")).toBe(true);
+  expect(app.shows("text:Play")).toBe(true);
+  expect(app.layout("id:motion-viewport-b")!.width).toBeGreaterThan(0);
+  await app.press("id:motion-play");
+  await select("b", "General proportions");
+  expect(app.shows("text:avtr_walk")).toBe(true);
+  expect(app.shows("text:Pause")).toBe(true);
+  await app.press("id:motion-forward");
+  await app.waitFor("text:0:06.250 / 0:06.400");
+  expect(app.shows("text:avtr_walk")).toBe(true);
+  expect(app.shows("text:General proportions")).toBe(true);
+  await select("b", "Off");
+  expect(app.shows("id:motion-viewport-b")).toBe(false);
+  expect(app.shows("id:motion-game-legend")).toBe(true);
+  await select("a", "Original");
+  expect(app.shows("id:motion-game-legend")).toBe(false);
+  expect(app.shows("text:Pause")).toBe(true);
+});
+
 test("changing playback speed keeps the selected rate across seeks", async () => {
   const app = await openPlayer();
   await app.press("id:motion-rate-0.25");

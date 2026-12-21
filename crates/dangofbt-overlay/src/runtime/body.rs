@@ -1,6 +1,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::time::{Duration, Instant};
 
+use artwork::BoneStyle;
 use dangofbt_domain::{Point, Vector, WorldSpace};
 use libloading::Library;
 use openvr_overlay::Overlay;
@@ -181,7 +182,7 @@ fn meters([x, y, z]: [i32; 3]) -> Position {
     Position::new(x as f32 * 0.001, y as f32 * 0.001, z as f32 * 0.001)
 }
 
-fn segment([a, b]: [[i32; 3]; 2], eye: Position) -> Option<WorldQuad> {
+fn segment([a, b]: [[i32; 3]; 2], eye: Position, style: BoneStyle) -> Option<WorldQuad> {
     let (a, b) = (meters(a), meters(b));
     let length = a.distance(b);
     if length < 0.001 {
@@ -201,7 +202,7 @@ fn segment([a, b]: [[i32; 3]; 2], eye: Position) -> Option<WorldQuad> {
     }
     let y = y.normalize_or_zero();
     let z = x.cross(y);
-    let image = artwork::bone(length);
+    let image = artwork::bone(length, style);
     Some(WorldQuad {
         transform: std::array::from_fn(|i| [x.0[i], y.0[i], z.0[i], center.0[i]]),
         // The end dots are inset half a texture height from either edge.
@@ -232,12 +233,29 @@ fn quads(frame: &BodyFrame, head: Transform) -> impl Iterator<Item = WorldQuad> 
         .measured
         .iter()
         .map(move |&p| marker(p, 0.027, &artwork::MEASURED));
-    frame
-        .segments
+    let physical = frame.segments.iter().filter_map(move |&s| {
+        let style = if frame.game.contains(&s) {
+            BoneStyle::Both
+        } else {
+            BoneStyle::Physical
+        };
+        segment(s, eye, style)
+    });
+    let game = frame
+        .game
         .iter()
-        .filter_map(move |&s| segment(s, eye))
-        .chain(estimated)
+        .filter(move |s| !frame.segments.contains(s))
+        .filter_map(move |&s| segment(s, eye, BoneStyle::Game));
+    physical
+        .chain(game)
         .chain(measured)
+        .chain(estimated)
+        .chain(
+            frame
+                .bindings
+                .iter()
+                .map(move |&p| marker(p, 0.036, &artwork::BINDING)),
+        )
         .chain(frame.target.map(|p| marker(p, 0.060, &artwork::TARGET)))
         .chain(frame.probe.map(|p| marker(p, 0.015, &artwork::PROBE)))
         .chain(frame.mark.map(|p| marker(p, 0.042, &artwork::MARK)))

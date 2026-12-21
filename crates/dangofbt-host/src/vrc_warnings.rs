@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use dangofbt_domain::Bone;
+use dangofbt_state::UserProfile;
 
-const EYE_HEIGHT_TO_HEIGHT_RATIO: f64 = 0.936;
 const HEIGHT_TOLERANCE_METRES: f64 = 0.1;
 
 /// VRChat's FBT tracker visual model setting.
@@ -184,7 +184,7 @@ pub fn read_system_vrc_config() -> Option<VrcConfigValues> {
 #[must_use]
 pub fn evaluate_vrc_warnings(
     current: &VrcConfigValues,
-    eye_height_metres: f32,
+    user: &UserProfile,
     active_bones_mask: u64,
     muted: &[String],
 ) -> Vec<VrcWarningReport> {
@@ -199,7 +199,7 @@ pub fn evaluate_vrc_warnings(
     let recommended_shoulder_disabled = (!has_left_hand || !has_right_hand || missing_arm)
         && ((has_left_hand && has_right_hand) || missing_shoulder);
 
-    let recommended_height = f64::from(eye_height_metres) / EYE_HEIGHT_TO_HEIGHT_RATIO;
+    let recommended_height = f64::from(user.standing_height_or_estimate());
     let height_valid = current
         .user_height
         .is_some_and(|height| (recommended_height - height).abs() < HEIGHT_TOLERANCE_METRES);
@@ -596,10 +596,12 @@ mod tests {
             VrcAvatarMeasurementType::ArmSpan
         );
 
-        let eye_height = (1.75 * EYE_HEIGHT_TO_HEIGHT_RATIO) as f32;
+        let mut user = UserProfile::default();
+        user.set_user_height(1.61).unwrap();
+        user.set_standing_height(Some(1.75)).unwrap();
         let hands_only = (1u64 << Bone::LeftHand.index()) | (1u64 << Bone::RightHand.index());
         let muted = vec!["legacyModeOk".to_owned()];
-        let reports = evaluate_vrc_warnings(&parsed, eye_height, hands_only, &muted);
+        let reports = evaluate_vrc_warnings(&parsed, &user, hands_only, &muted);
         assert_eq!(reports.len(), 7);
         let by_id = |id: &str| reports.iter().find(|r| r.id == id).unwrap();
         assert!(!by_id("legacyModeOk").valid);
@@ -611,6 +613,10 @@ mod tests {
         );
         assert!(!by_id("shoulderTrackingOk").valid);
         assert!(by_id("userHeightOk").valid);
+        assert_eq!(
+            by_id("userHeightOk").recommended,
+            VrcWarningValue::HeightMetres(1.75)
+        );
         assert!(by_id("calibrationVisualsOk").valid);
         assert!(by_id("trackerModelOk").valid);
         assert_eq!(
@@ -635,7 +641,8 @@ mod tests {
         ] {
             let reg = format!("{section}\n\"VRC_IK_FBT_SPINE_MODE_h123\"=dword:{code:08x}");
             let values = parse_wine_user_reg(&reg).unwrap();
-            let reports = evaluate_vrc_warnings(&values, 1.6, 0, &["spineModeOk".into()]);
+            let reports =
+                evaluate_vrc_warnings(&values, &UserProfile::default(), 0, &["spineModeOk".into()]);
             let spine = reports.iter().find(|r| r.id == "spineModeOk").unwrap();
             assert_eq!(spine.current, VrcWarningValue::SpineMode(mode));
             assert_eq!(
@@ -670,7 +677,9 @@ mod tests {
         .into_iter()
         .fold(0u64, |mask, bone| mask | (1u64 << bone.index()));
 
-        let reports = evaluate_vrc_warnings(&values, (1.70 * 0.936) as f32, full_arms, &[]);
+        let mut user = UserProfile::default();
+        user.set_user_height(1.70 * 0.936).unwrap();
+        let reports = evaluate_vrc_warnings(&values, &user, full_arms, &[]);
         assert!(reports.iter().all(|r| r.valid));
     }
 }

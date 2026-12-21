@@ -3,8 +3,8 @@ use std::fmt::Write;
 use dangofbt_solver::{AutoBoneBoneEstimate, AutoBoneResult, BoneSupport};
 
 use super::{
-    Action, AutoBonePhase, Button, CalibrationStatusSnapshot, EYE_HEIGHT_RATIO, I18N_STORE,
-    Measurement, Number, Panel, Prompt,
+    Action, AutoBonePhase, Button, CalibrationStatusSnapshot, I18N_STORE, Measurement, Number,
+    Panel, Prompt,
 };
 use crate::i18n::FluentValue::Text;
 
@@ -101,14 +101,11 @@ fn review_page(result: &AutoBoneResult, locale: &str, page: usize) -> Option<(St
             let mut notes = if let Some(eye) = result.updated_eye_height {
                 catalog.format(
                     locale,
-                    "calibration-autobone-height-updated",
-                    &[(
-                        "heightCm",
-                        Text(&format!("{:.1}", f64::from(eye) * 100.0 / EYE_HEIGHT_RATIO)),
-                    )],
+                    "calibration-autobone-eye_updated",
+                    &[("heightCm", Text(&format!("{:.1}", f64::from(eye) * 100.0)))],
                 )
             } else if result.height_estimation_fallback {
-                t("calibration-autobone-height-fallback")
+                t("calibration-autobone-eye_fallback")
             } else {
                 String::new()
             };

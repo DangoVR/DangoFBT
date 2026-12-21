@@ -302,7 +302,7 @@ test("leg length and torso widths preview together and reset by group", async ()
 });
 
 test("avatar proportions survive switching while points and switches stay shared", async () => {
-  const app = await open(fixture, { ...options, height: 1120 });
+  const app = await open(fixture, { ...options, height: 1480 });
   await app.host.send("avatar", "avtr_a");
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-leg");
@@ -333,6 +333,7 @@ test("avatar proportions survive switching while points and switches stay shared
   expect(preview(app.texts())).toMatchObject({ avatarId: "avtr_a", hipPercent: 102 });
   await app.host.send("avatar", "avtr_b");
   expect(preview(app.texts())).toBeNull();
+  expect(app.shows(message("discarded"))).toBe(true);
   expect(app.enabled(apply)).toBe(false);
   expect(app.value(up)).toBe("2");
   await app.press(points);
@@ -342,14 +343,85 @@ test("avatar proportions survive switching while points and switches stay shared
   await app.press("id:game-offsets-leg");
   expect(app.texts()).toContain("98%");
   await app.press("id:game-leg-reset");
-  expect(app.enabled("id:game-offsets-avatar-remove")).toBe(false);
+  await app.press("id:game-offsets-profiles");
+  expect(app.enabled("id:game-offsets-delete-avtr_a")).toBe(false);
   await app.press("id:game-offsets-cancel");
-  await app.press("id:game-offsets-avatar-remove");
+  await app.press("id:game-offsets-delete-avtr_a");
+  expect(writes(app.texts())).toHaveLength(6);
+  await app.press("id:game-offsets-confirm-avtr_a");
   expect(writes(app.texts())[6]).toMatchObject({
     currentAvatarId: "avtr_a", avatarId: "avtr_a", removeAvatar: true, legPercent: 99, hipPercent: 100, pointsEnabled: false,
   });
   expect(app.texts()).toContain("99%");
   expect(app.shows(message("general"))).toBe(true);
+});
+
+test("avatar-only save leaves shared edits pending and general editing keeps the override", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  await app.host.send("avatar", "avtr_a");
+  expect(app.texts()).toContain("avtr_a");
+  await app.press("id:game-offsets-enabled");
+  await app.clear(up);
+  await app.type(up, "3");
+  await app.press(points);
+  await app.press("id:game-offsets-arm");
+  await app.press("id:game-arm-more");
+  await app.press("id:game-offsets-avatar-save");
+  const saved = writes(app.texts())[1];
+  expect(saved).toMatchObject({ avatarId: "avtr_a", armPercent: 101, pointsEnabled: true });
+  expect(saved.points[0].up).toBe(0);
+  expect(preview(app.texts())).toMatchObject({ armPercent: 101, pointsEnabled: false });
+  expect(preview(app.texts()).points[0].up).toBe(3);
+  expect(app.shows(message("shared-dirty"))).toBe(true);
+  expect(app.enabled("id:game-offsets-edit-general")).toBe(false);
+  await app.press("id:game-offsets-cancel");
+  await app.press("id:game-offsets-edit-general");
+  expect(app.texts()).toContain("100%");
+  await app.press("id:game-arm-less");
+  await app.press(apply);
+  expect(writes(app.texts())[2].avatarId).toBe(undefined);
+  expect(writes(app.texts())[2].armPercent).toBe(99);
+  await app.press("id:game-offsets-edit-general");
+  expect(app.texts()).toContain("101%");
+  await app.press("id:game-offsets-clear-avatar");
+  expect(app.shows(message("no-avatar"))).toBe(true);
+  await app.press("id:game-offsets-arm");
+  expect(app.texts()).toContain("99%");
+  await app.host.send("avatar", "avtr_a");
+  await app.press("id:game-offsets-arm");
+  expect(app.texts()).toContain("101%");
+});
+
+test("copying from an inactive avatar changes the draft only and deleting it requires confirmation", async () => {
+  const app = await open(fixture, { ...options, height: 1480 });
+  await app.host.send("avatar", "avtr_a");
+  await app.press("id:game-offsets-arm");
+  await app.press("id:game-arm-more");
+  await app.press("id:game-offsets-avatar-save");
+  await app.host.send("avatar", "avtr_b");
+  await app.press("id:game-offsets-arm");
+  await app.press("id:game-offsets-profiles");
+  await app.press("id:game-offsets-copy-avtr_a");
+  expect(app.texts()).toContain("101%");
+  expect(writes(app.texts())).toHaveLength(1);
+  await app.press("id:game-offsets-avatar-save");
+  expect(writes(app.texts())[1]).toMatchObject({ avatarId: "avtr_b", armPercent: 101 });
+  await app.press("id:game-offsets-delete-avtr_a");
+  expect(writes(app.texts())).toHaveLength(2);
+  await app.press("id:game-offsets-confirm-avtr_a");
+  expect(writes(app.texts())[2]).toMatchObject({ avatarId: "avtr_a", currentAvatarId: "avtr_b", removeAvatar: true });
+  expect(app.shows("id:game-offsets-copy-avtr_a")).toBe(false);
+  expect(app.texts()).toContain("101%");
+  expect(app.shows(message("avatar"))).toBe(true);
+});
+
+test("reading VRChat modes shows saved values instead of recommendations and does not write offsets", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  expect(app.texts()).toContain("Avatar Measurement: Unknown");
+  await app.press("id:game-offsets-reread");
+  expect(app.texts()).toContain("Avatar Measurement: Arm Span");
+  expect(app.texts()).toContain("FBT Spine Mode: Lock Both");
+  expect(writes(app.texts())).toEqual([]);
 });
 
 test("preview distinguishes examples from live tracking and only names the selected game routes", async () => {

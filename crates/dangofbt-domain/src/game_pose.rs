@@ -39,20 +39,25 @@ pub fn game_pose(
         spine: None,
     };
     let p = proportions;
-    if p.leg_percent != 100
-        || p.hip_percent != 100
-        || p.chest_shift.0 != 0.0
-        || (p.knee_shift.0 != 0.0 && support.iter().any(|s| s.knee > 0.0))
-    {
+    if p.leg_percent != 100 || p.hip_percent != 100 || p.chest_shift.0 != 0.0 {
         pose.rebuild_body(bones, support, p);
     } else if p.knee_shift.0 != 0.0 {
         for (side, [thigh, shin]) in LEGS.into_iter().enumerate() {
+            let upper = &bones[thigh.index()];
             let lower = &bones[shin.index()];
-            pose.limbs[2 + side] =
-                game_leg(&bones[thigh.index()], lower, p.knee_shift).map(|leg| {
-                    pose.points[3 + side] = leg;
-                    Some([leg.head, leg.tail, lower.tail])
-                });
+            let load = support[side].knee;
+            pose.limbs[2 + side] = game_leg(upper, lower, p.knee_shift).map(|split| {
+                // Blend after solving so a folded leg cannot cross its reach limit as load changes.
+                let leg = if load == 0.0 {
+                    split
+                } else if load == 1.0 {
+                    *upper
+                } else {
+                    redirected(*upper, upper.head, split.tail.lerp(upper.tail, load))
+                };
+                pose.points[3 + side] = leg;
+                Some([leg.head, leg.tail, lower.tail])
+            });
         }
     }
     if p.arm_percent != 100 || p.elbow_shift.0 != 0.0 || p.shoulder_percent != 100 {

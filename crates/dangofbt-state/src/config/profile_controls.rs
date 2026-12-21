@@ -2,7 +2,7 @@ use dangofbt_domain::{Metres, SkeletonProportions};
 
 use super::json::get_float;
 use super::user::proportion_fields;
-use super::{ConfigError, MIN_USER_HEIGHT, SettingsProfile, UserProfile};
+use super::{ConfigError, SettingsProfile, UserProfile};
 use crate::codec::Value;
 
 /// Fixed 9-bone proportion patch produced by AutoBone.
@@ -202,7 +202,7 @@ impl UserProfile {
             }
         }
         if let Some(eye_height) = new_eye_height
-            && (!eye_height.is_finite() || !(MIN_USER_HEIGHT..=2.5).contains(&eye_height))
+            && !Self::valid_eye_height(eye_height)
         {
             return Err(ConfigError::schema("invalid eye height"));
         }
@@ -221,8 +221,10 @@ impl UserProfile {
             ("HAND", before.hand),
         ];
 
-        let height_changed =
-            new_eye_height.is_some_and(|h| (h - self.user_height).abs() > f32::EPSILON);
+        let height_changed = new_eye_height.is_some_and(|h| {
+            (h - self.user_height).abs() > f32::EPSILON
+                || self.eye_height_source != dangofbt_domain::EyeHeightSource::Estimated
+        });
         let auto_changed = updates
             .iter()
             .any(|&(key, val)| self.proportions.get(key).copied() != Some(val));
@@ -237,6 +239,7 @@ impl UserProfile {
 
         if height_changed {
             self.user_height = new_eye_height.expect("checked height_changed");
+            self.eye_height_source = dangofbt_domain::EyeHeightSource::Estimated;
             for (key, val) in preserved {
                 self.proportions.insert(key.to_owned(), val);
             }

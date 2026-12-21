@@ -40,6 +40,7 @@ export interface ProportionsFileOptions {
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   bodyCheck?: (action: string, options: unknown) => unknown;
+  onBodyLengthsApplied?: () => void;
   proportions?: readonly ProportionMeasurement[] | null;
   heightMetres?: number | null;
   armFromControllersAvailable?: boolean;
@@ -371,7 +372,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
             <If when={props.bodyCheck}>
               {(request) => (
                 <Each of={[epoch()]} key={(profile) => String(profile)}>
-                  {() => <BodyCheck request={request()} t={t} />}
+                  {() => <BodyCheck request={request()} t={t} onApplied={props.onBodyLengthsApplied} />}
                 </Each>
               )}
             </If>
@@ -517,6 +518,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               onPress={runFullReset}
             />
             <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-4 py-2">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-skeleton")}</Text>
               <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>

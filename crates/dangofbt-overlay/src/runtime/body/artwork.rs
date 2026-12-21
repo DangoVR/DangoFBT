@@ -46,6 +46,15 @@ pub(super) static TARGET: LazyLock<WorldTexture> = LazyLock::new(|| {
         outlined((x.hypot(y) - 26.0).abs() - 2.5, 2.0, CYAN)
     })
 });
+pub(super) static BINDING: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(
+            (x.abs().max(y.abs()) - 16.0).abs() - 3.0,
+            2.5,
+            [255, 237, 70],
+        )
+    })
+});
 pub(super) static MARK: LazyLock<WorldTexture> = LazyLock::new(|| {
     image(64, 64, |x, y| {
         let diamond = (x.abs() + y.abs() - 24.0).abs() * std::f32::consts::FRAC_1_SQRT_2;
@@ -53,25 +62,50 @@ pub(super) static MARK: LazyLock<WorldTexture> = LazyLock::new(|| {
     })
 });
 
-pub(super) fn bone(length: f32) -> &'static WorldTexture {
-    const SPANS: [u32; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 36];
-    static BONES: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| {
-        SPANS.map(|span| {
-            let half = (span * 8) as f32;
-            image((span + 1) * 16, 16, |x, y| {
-                let joint = (x.abs() - half).hypot(y) - 5.7;
-                let shaft = y.abs().max(x.abs() - half) - 2.6;
-                if joint <= shaft {
-                    outlined(joint, 1.5, CYAN)
-                } else {
-                    outlined(shaft, 1.5, [48, 170, 255])
+const SPANS: [u32; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 36];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoneStyle {
+    Physical,
+    Game,
+    Both,
+}
+
+fn bones(style: BoneStyle) -> [WorldTexture; SPANS.len()] {
+    SPANS.map(|span| {
+        let half = (span * 8) as f32;
+        image((span + 1) * 16, 16, |x, y| {
+            let joint = (x.abs() - half).hypot(y) - 5.7;
+            let shaft = y.abs().max(x.abs() - half) - 2.6;
+            if style != BoneStyle::Physical {
+                let dash = ((x + half).rem_euclid(24.0) - 12.0).abs() - 6.0;
+                let distance = shaft.max(dash).min(joint + 1.5);
+                if style == BoneStyle::Game || distance <= 0.0 {
+                    return outlined(distance, 1.0, [255, 134, 201]);
                 }
-            })
+            }
+            if joint <= shaft {
+                outlined(joint, 1.5, CYAN)
+            } else {
+                outlined(shaft, 1.5, [48, 170, 255])
+            }
         })
-    });
+    })
+}
+
+pub(super) fn bone(length: f32, style: BoneStyle) -> &'static WorldTexture {
+    static PHYSICAL: LazyLock<[WorldTexture; SPANS.len()]> =
+        LazyLock::new(|| bones(BoneStyle::Physical));
+    static GAME: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| bones(BoneStyle::Game));
+    static BOTH: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| bones(BoneStyle::Both));
     let spans = length / 0.018;
     let index = SPANS
         .windows(2)
         .position(|pair| spans < (pair[0] + pair[1]) as f32 * 0.5);
-    &BONES[index.unwrap_or(SPANS.len() - 1)]
+    let images = match style {
+        BoneStyle::Physical => &PHYSICAL,
+        BoneStyle::Game => &GAME,
+        BoneStyle::Both => &BOTH,
+    };
+    &images[index.unwrap_or(SPANS.len() - 1)]
 }

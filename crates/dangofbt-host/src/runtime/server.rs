@@ -531,6 +531,7 @@ impl RunningServer {
         );
         let solver = SolverSink {
             capture: Default::default(),
+            restart_game_pose: false,
             inner: Arc::clone(&self.handle.inner),
             pose,
             saves: Some(saves),

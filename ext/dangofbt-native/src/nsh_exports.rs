@@ -261,6 +261,16 @@ impl DangoFbtEngineSession {
         self.set_game_offsets_impl(offsets, epoch)
     }
 
+    /// Lists saved proportions for this wearer's avatars.
+    pub fn list_game_avatars(&self, epoch: u64) -> Result<JsonValue, String> {
+        self.list_game_avatars_impl(epoch)
+    }
+
+    /// Switches to general proportions without deleting the saved avatar.
+    pub fn clear_game_avatar(&mut self, epoch: u64) -> Result<JsonValue, String> {
+        self.clear_game_avatar_impl(epoch)
+    }
+
     /// Atomically updates coupled controller tracking fallback settings at the caller's profile epoch.
     pub fn set_driver_fallback_settings(
         &mut self,
@@ -499,7 +509,26 @@ impl DangoFbtEngineSession {
         self.get_user_proportions_impl()
     }
 
-    /// Applies standing height in metres (scaled by 0.936 eye-height ratio) to the active user profile.
+    /// Saves standing or eye height without changing the wearer's bone lengths.
+    pub fn save_height(
+        &mut self,
+        kind: String,
+        metres: f64,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.save_height_impl(&kind, metres, epoch)
+    }
+
+    /// Imports the profile measurements and lengths from a body proportions file.
+    pub fn import_proportions(
+        &mut self,
+        json_body: String,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.import_proportions_impl(&json_body, epoch)
+    }
+
+    /// Recalculates bone lengths from the confirmed standing height in metres.
     pub fn set_user_height(
         &mut self,
         standing_height_metres: f64,

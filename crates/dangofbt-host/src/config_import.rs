@@ -391,6 +391,7 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
         summary: OfficialImportSummary {
             kind: OfficialConfigKind::RewriteV22Directory,
             user_height_m: None,
+            standing_height_m: None,
             custom_bone_count: 0,
             assigned_tracker_count: 0,
             total_tracker_count: 0,

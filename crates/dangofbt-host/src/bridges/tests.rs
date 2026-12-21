@@ -677,6 +677,65 @@ fn vrchat_avatar_lookup_follows_selection_and_never_overwrites_a_live_event() {
 }
 
 #[test]
+fn vrchat_ambiguous_senders_cannot_select_another_clients_proportions() {
+    let state = VrchatOscSharedState::default();
+    let first = "192.168.1.2:9000".parse().unwrap();
+    let second = "127.0.0.1:9002".parse().unwrap();
+    let sender = "127.0.0.1:54321".parse().unwrap();
+    state.set_started(9001, first, true);
+    state.set_local_ip("192.168.1.2".parse().unwrap());
+    let send = |source, id: &str| {
+        state.ingest_avatar(
+            source,
+            &OscPacket::Message(OscMessage {
+                address: "/avatar/change".into(),
+                args: vec![OscArg::String(id.into())],
+            }),
+            1,
+        );
+    };
+    send("192.168.1.7:9000".parse().unwrap(), "avtr_remote");
+    assert_eq!(state.avatar(1).0, None);
+    send(sender, "avtr_a");
+    state.upsert_discovered_target("a".into(), "A".into(), first, None, 10);
+    assert_eq!(state.avatar(1).0.as_deref(), Some("avtr_a"));
+    state.upsert_discovered_target("b".into(), "B".into(), second, None, 20);
+    send(sender, "avtr_unknown");
+    assert_eq!(state.avatar(1).0, None);
+    send(first, "avtr_a");
+    send(second, "avtr_b");
+    send(sender, "avtr_unknown");
+    assert_eq!(state.avatar(1).0.as_deref(), Some("avtr_a"));
+    state.prune_discovered_targets(100, 30);
+    send(sender, "avtr_late");
+    assert_eq!(state.avatar(1).0, None);
+    state.upsert_discovered_target("b".into(), "B".into(), second, None, 101);
+    send(sender, "avtr_b");
+    assert_eq!(state.avatar(1).0.as_deref(), Some("avtr_b"));
+}
+
+#[test]
+fn vrchat_clear_ignores_pending_and_in_flight_lookups() {
+    let state = VrchatOscSharedState::default();
+    let addr = "127.0.0.1:9000".parse().unwrap();
+    state.set_started(9001, addr, true);
+    for port in [9100, 9101] {
+        let query = SocketAddr::from(([127, 0, 0, 1], port));
+        state.upsert_discovered_target("a".into(), "A".into(), addr, Some(query), 1);
+        if port == 9100 {
+            state.forget_avatar();
+            state.recover_avatar(|_| panic!("cleared before lookup"));
+        } else {
+            state.recover_avatar(|_| {
+                state.forget_avatar();
+                Some("avtr_old".into())
+            });
+        }
+        assert_eq!(state.avatar(1).0, None);
+    }
+}
+
+#[test]
 fn vrchat_restart_on_same_udp_port_replaces_the_previous_avatar() {
     let state = VrchatOscSharedState::default();
     let udp = "127.0.0.1:9000".parse().unwrap();

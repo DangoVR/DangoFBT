@@ -282,6 +282,63 @@ fn kneeling_holds_the_loaded_knee_while_the_free_shin_follows() {
 }
 
 #[test]
+fn knee_height_tracks_each_contact_without_moving_either_foot() {
+    for (side, shift) in [(0, 0.04), (1, -0.04)] {
+        let mut legs = [[1.31, -1.48]; 2];
+        legs[side] = [0.0, -FRAC_PI_2];
+        let bones = rig([0.3; 4], legs, -0.043);
+        let p = GameProportions {
+            knee_shift: Metres(shift),
+            ..Default::default()
+        };
+        let free = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let physical = bones[LEGS[side][0].index()];
+        let split = free.points[3 + side].tail;
+        assert!(split.distance(physical.tail) > 0.03);
+        assert!(free.limbs[3 - side].unwrap().is_some());
+        for foot in [0.0, 1.0] {
+            for knee in [0.0, 0.00001, 0.25, 0.75, 1.0, 0.6, 0.00001, 0.0] {
+                let mut support = [PLANTED; 2];
+                support[side] = GameSupport { knee, foot };
+                let pose = game_pose(&bones, [None; 2], support, p);
+                assert_eq!(pose.points[4 - side], free.points[4 - side]);
+                assert_eq!(pose.points[1], bones[LeftFoot.index()]);
+                assert_eq!(pose.points[2], bones[RightFoot.index()]);
+                let [hip, joint, ankle] = pose.limbs[2 + side].unwrap().unwrap();
+                assert_eq!(hip, physical.head);
+                assert_eq!(ankle, bones[LEGS[side][1].index()].tail);
+                assert_eq!(joint, pose.points[3 + side].tail);
+                near(joint.distance(split.lerp(physical.tail, knee)), 0.0);
+                near(hip.distance(joint), pose.points[3 + side].length.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn short_thigh_falls_back_without_canceling_the_other_knee_split() {
+    let mut bones = rig([0.0; 4], [[0.0, -FRAC_PI_2]; 2], 0.02);
+    let thigh = segment(bones[LeftUpperLeg.index()].head, 0.03, 0.0, 0.0);
+    let shin = segment(thigh.tail, 0.4, 0.02, -FRAC_PI_2);
+    bones[LeftUpperLeg.index()] = thigh;
+    bones[LeftLowerLeg.index()] = shin;
+    bones[LeftFoot.index()] = segment(shin.tail, 0.07, 0.12, 0.0);
+    let p = GameProportions {
+        knee_shift: Metres(0.04),
+        ..Default::default()
+    };
+    let right = game_pose(&bones, [None; 2], [FREE; 2], p).points[4];
+    assert_ne!(right.tail, bones[RightUpperLeg.index()].tail);
+    for knee in [0.0, 0.5, 1.0] {
+        let support = [GameSupport { knee, foot: 1.0 }, FREE];
+        let pose = game_pose(&bones, [None; 2], support, p);
+        assert_eq!(pose.limbs[2], Err(ArmReachError::Ambiguous));
+        assert_eq!(pose.points[3], thigh);
+        assert_eq!(pose.points[4], right);
+    }
+}
+
+#[test]
 fn unloading_the_foot_in_a_deep_kneel_only_releases_the_shin() {
     let bones = rig([0.0; 4], [[1.1, -1.68]; 2], -0.043);
     let p = GameProportions {

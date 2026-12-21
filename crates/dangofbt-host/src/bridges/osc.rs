@@ -31,12 +31,14 @@ struct DiscoveredTargetsState {
     local_ip: Option<Ipv4Addr>,
     targets: Vec<DiscoveredTarget>,
     selected_target_id: Option<Box<str>>,
+    awaiting_rediscovery: bool,
     avatar: AvatarInfo,
     game: GameRoutingState,
 }
 
 #[derive(Debug, Default)]
 struct AvatarInfo {
+    lookup_in_flight: bool,
     source: Option<SocketAddr>,
     id: Option<String>,
     eye_height_m: Option<f32>,
@@ -117,9 +119,6 @@ impl DiscoveredTargetsState {
     }
 
     fn accepts_avatar(&self, source: SocketAddr) -> bool {
-        let Some(target) = self.output() else {
-            return self.auto_mode;
-        };
         // A local client may advertise its LAN address but send from loopback.
         let local = self.local_ip.map(IpAddr::V4);
         let same_host = |ip: IpAddr| {
@@ -127,13 +126,21 @@ impl DiscoveredTargetsState {
                 || (source.ip().is_loopback() && Some(ip) == local)
                 || (ip.is_loopback() && Some(source.ip()) == local)
         };
-        // VRChat can send from a different port than its advertised OSC listener.
-        same_host(target.ip())
-            && (source.port() == target.port()
-                || !self
-                    .targets
-                    .iter()
-                    .any(|other| other.addr.port() == source.port() && same_host(other.addr.ip())))
+        let Some(target) = self.output() else {
+            // Local UDP can beat the first advertisement, or run without mDNS.
+            return self.auto_mode
+                && !self.awaiting_rediscovery
+                && (source.ip().is_loopback() || Some(source.ip()) == local);
+        };
+        if !same_host(target.ip()) {
+            return false;
+        }
+        // With multiple clients on this host, only an exact listener port identifies one.
+        source.port() == target.port()
+            || !self
+                .targets
+                .iter()
+                .any(|other| other.addr.port() != target.port() && same_host(other.addr.ip()))
     }
 }
 
@@ -283,30 +290,42 @@ impl VrchatOscSharedState {
             return;
         }
         let query = {
-            let discovered = self
+            let mut discovered = self
                 .discovered
                 .lock()
                 .expect("vrc osc discovered lock poisoned");
-            self.avatar_query_pending.store(false, Ordering::Relaxed);
-            if discovered.avatar.id.is_some() {
+            if !self.avatar_query_pending.swap(false, Ordering::Relaxed)
+                || discovered.avatar.id.is_some()
+            {
                 return;
             }
-            discovered.selected().and_then(|target| target.query)
+            let Some(query) = discovered.selected().and_then(|target| target.query) else {
+                return;
+            };
+            discovered.avatar.lookup_in_flight = true;
+            query
         };
-        let Some(id) = query.and_then(fetch) else {
-            return;
-        };
+        let id = fetch(query);
         let mut discovered = self
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
-        // UDP or a new selection may have arrived while HTTP was in flight.
-        if !self.avatar_query_pending.load(Ordering::Relaxed)
+        // Clearing or changing clients invalidates even an already running HTTP request.
+        if std::mem::take(&mut discovered.avatar.lookup_in_flight)
             && discovered.avatar.id.is_none()
-            && valid_game_avatar_id(&id)
+            && let Some(id) = id.filter(|id| valid_game_avatar_id(id))
         {
             discovered.set_avatar_id(id);
         }
+    }
+
+    pub(crate) fn forget_avatar(&self) {
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        self.avatar_query_pending.store(false, Ordering::Relaxed);
+        discovered.clear_avatar();
     }
 
     pub(super) fn ingest_avatar(&self, source: SocketAddr, packet: &OscPacket, at_ms: u64) {
@@ -429,15 +448,16 @@ impl VrchatOscSharedState {
         self.ensure_valid_selection(&mut discovered);
         let query_changed = previous_query != discovered.selected().and_then(|target| target.query);
         let output_changed = previous_output != discovered.output();
-        if query_changed || output_changed {
+        let source_lost = discovered
+            .avatar
+            .source
+            .is_some_and(|source| !discovered.accepts_avatar(source));
+        if query_changed || output_changed || source_lost {
             self.avatar_query_pending.store(true, Ordering::Relaxed);
         }
         if previous_query.is_some() && query_changed
             || previous_output.is_some() && output_changed
-            || discovered
-                .avatar
-                .source
-                .is_some_and(|source| !discovered.accepts_avatar(source))
+            || source_lost
         {
             discovered.clear_avatar();
         }
@@ -522,6 +542,7 @@ impl VrchatOscSharedState {
                 .targets
                 .first()
                 .map(|target| target.id.as_str().into());
+            discovered.awaiting_rediscovery = discovered.selected_target_id.is_none();
         }
     }
 

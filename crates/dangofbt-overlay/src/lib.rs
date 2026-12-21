@@ -101,12 +101,16 @@ pub struct Button<A = String> {
     pub label: String,
 }
 
-/// Physical room positions in millimeters. Hand 0 is left, 1 is right.
+/// Room positions in millimeters. Hand 0 is left, 1 is right.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BodyFrame {
     pub sample: u64,
     pub hand: usize,
     pub segments: Vec<[[i32; 3]; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub game: Vec<[[i32; 3]; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<[i32; 3]>,
     pub estimated: Vec<[i32; 3]>,
     pub measured: Vec<[i32; 3]>,
     pub target: Option<[i32; 3]>,

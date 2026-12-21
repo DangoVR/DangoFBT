@@ -2,7 +2,8 @@ use std::num::NonZeroU64;
 use std::path::Path;
 
 use dangofbt_domain::{
-    Bone, CommandError, CommandReceipt, MonoTime, ProfileEpoch, Revision, RoutingOutput,
+    Bone, CommandError, CommandReceipt, EyeHeightSource, MonoTime, ProfileEpoch, Revision,
+    RoutingOutput,
 };
 use dangofbt_solver::{
     ArmsMountingPose, AutoBoneFailure, JointConstraintMode, ResetOptions, SkeletonOptions,
@@ -374,7 +375,7 @@ impl World {
         }
         if self.calibration.height.paused() {
             self.calibration.height.cancel();
-            self.calibration.height_in_progress = false;
+            self.calibration.height_job = crate::world::HeightJob::Idle;
         }
         solver.clear_supine_foot_reset();
         self.apply_settings(at, solver);
@@ -409,7 +410,7 @@ impl World {
         self.profiles.epoch.0 += 1;
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
-        self.calibration.height_in_progress = false;
+        self.calibration.height_job = crate::world::HeightJob::Idle;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.heading.reset_drift_all(true);
         self.reset_continuous_calibration_cached_outputs(solver);
@@ -469,7 +470,7 @@ impl World {
         self.topology_dirty = true;
         self.calibration.resets.cancel();
         self.calibration.height.cancel();
-        self.calibration.height_in_progress = false;
+        self.calibration.height_job = crate::world::HeightJob::Idle;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.heading.reset_drift_all(true);
         self.apply_settings(at, solver);
@@ -477,6 +478,83 @@ impl World {
         self.fallback.invalidate_both();
         self.apply_user_proportions(solver);
         Ok(Change::Persistent)
+    }
+
+    pub(super) fn cmd_save_eye_height(
+        &mut self,
+        metres: f32,
+        epoch: ProfileEpoch,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .user
+            .save_eye_height(metres, EyeHeightSource::Manual)
+            .map_err(|_| CommandError::Precondition("invalid eye height"))?;
+        if changed {
+            self.calibration.height.cancel();
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_scale_from_standing(
+        &mut self,
+        metres: f32,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .user
+            .scale_from_standing_height(metres)
+            .map_err(|_| CommandError::Precondition("invalid standing height"))?;
+        if changed {
+            self.calibration.height.cancel();
+            self.fallback.invalidate_both();
+            self.apply_user_proportions(solver);
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_import_proportions(
+        &mut self,
+        updates: &[(Box<str>, f32)],
+        eye: Option<(f32, EyeHeightSource)>,
+        standing: Option<f32>,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        if standing.is_some_and(|h| !UserProfile::valid_standing_height(h))
+            || eye.is_some_and(|(h, _)| !UserProfile::valid_eye_height(h))
+        {
+            return Err(CommandError::Precondition("invalid height"));
+        }
+        let bones = self.cmd_set_bone_proportions(updates, false, epoch, solver, sink)?;
+        let user = &mut self.profiles.user;
+        let mut changed = bones == Change::Persistent;
+        if let Some((height, source)) = eye {
+            changed |= user
+                .save_eye_height(height, source)
+                .map_err(|_| CommandError::Precondition("invalid eye height"))?;
+        }
+        if standing.is_some() || eye.is_some() {
+            changed |= user.standing_height != standing;
+            user.standing_height = standing;
+        }
+        if changed && eye.is_some() {
+            self.calibration.height.cancel();
+            if bones == Change::None {
+                self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+            }
+        }
+        Ok(Change::persistent(changed))
     }
 
     pub(super) fn cmd_set_user_eye_height(

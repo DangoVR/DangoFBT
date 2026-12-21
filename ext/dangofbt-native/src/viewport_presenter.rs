@@ -385,7 +385,8 @@ impl ViewportPresenter {
         // Seek and replacement files can reuse a sequence number for a different pose.
         match (&self.staged, next) {
             (None, None) => return false,
-            (Some(prev), Some(next)) if prev.visually_matches_bones(&next.bones) => return false,
+            // Subpixel endpoint changes can cross the reach limit of a replayed limb.
+            (Some(prev), Some(next)) if prev.bones == next.bones => return false,
             _ => {}
         }
         self.staged = next.copied();
@@ -620,6 +621,8 @@ mod tests {
         assert!(presenter.stage_replay(Some(&first)));
         assert!(presenter.stage_replay(Some(&next)));
         assert!(!presenter.stage_replay(Some(&next)));
+        next.bones[Bone::LeftLowerLeg.index()].tail.0[0] += 0.000_05;
+        assert!(presenter.stage_replay(Some(&next)));
         assert!(presenter.stage_replay(None));
         assert!(presenter.latest_staged_pose().is_none());
     }

@@ -63,6 +63,7 @@ function destination(props: SettingsFormProps, bone: Bone) {
 
 export function GameOffsetsSettings(props: SettingsFormProps) {
   const avatarId = computed(() => props.settings?.vrcOscStatus?.()?.avatarId || null);
+  const discarded = signal(false);
   const saved = computed<GameOffsetEdit | null>(() => {
     const base = props.settings?.gameOffsets?.();
     if (!base) return null;
@@ -75,7 +76,8 @@ export function GameOffsetsSettings(props: SettingsFormProps) {
       <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("game-offsets-unavailable")}</Text>
     }>
       <Each of={[`${props.store.profileEpoch()}:${avatarId() ?? ""}`]} key={(key) => key}>
-        {() => <Editor store={props.store} settings={props.settings} saved={saved()!} avatarId={avatarId()} />}
+        {() => <Editor store={props.store} settings={props.settings} saved={saved()!} avatarId={avatarId()}
+          discarded={discarded()} onDiscarded={discarded.set} />}
       </Each>
     </If>
   );
@@ -116,11 +118,22 @@ function ProportionSlider(props: {
   );
 }
 
-function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: string | null }) {
+function Editor(props: SettingsFormProps & {
+  saved: GameOffsetEdit;
+  avatarId: string | null;
+  discarded: boolean;
+  onDiscarded: (discarded: boolean) => void;
+}) {
   const t = props.store.t;
   const epoch = props.store.profileEpoch();
   const limits = props.settings!.gameOffsetLimits!()!;
   const avatar = props.avatarId;
+  const general = signal(false);
+  const editingGeneral = () => !!props.saved.avatarId && general();
+  const saved = () => editingGeneral() ? props.settings!.gameOffsets!()! : props.saved;
+  const profiles = signal<Record<string, GameProportions> | null>(null);
+  const deleting = signal<string | null>(null);
+  const profileIds = computed(() => Object.keys(profiles() ?? {}));
   const fields: Record<Section, readonly { key: keyof GameProportions; id: string; label: string }[]> = {
     arm: [
       { key: "armPercent", id: "arm", label: "arm-length" },
@@ -156,7 +169,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
   const linked = () => group().paired && (linkOverrides()[group().first]
     ?? equal(props.saved.points[group().first]!, props.saved.points[group().first + 1]!));
   const draft = signal<Draft>({});
-  const offsets = computed(() => ({ ...props.saved, ...draft(), currentAvatarId: avatar }));
+  const offsets = computed(() => ({ ...saved(), ...draft(), currentAvatarId: avatar }));
   const points = () => offsets().points;
   const limbStatus = signal<readonly ArmStatus[]>([]);
   const sectionChanged = computed(() => fields[section()].some(({ key }) => offsets()[key] !== neutral[key]));
@@ -169,13 +182,15 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
   const text = { up: signal<string | null>(null), forward: signal<string | null>(null) };
   const error = { up: signal(false), forward: signal(false) };
   const blocked = () => error.up() || error.forward();
-  const changed = computed(() => {
+  const sharedChanged = computed(() => {
     const next = offsets();
-    const saved = props.saved;
-    return differ(next, saved)
-      || next.proportionsEnabled !== saved.proportionsEnabled || next.pointsEnabled !== saved.pointsEnabled
-      || next.points.some((p, i) => !equal(p, saved.points[i]!));
+    const base = props.saved;
+    return next.proportionsEnabled !== base.proportionsEnabled || next.pointsEnabled !== base.pointsEnabled
+      || next.points.some((p, i) => !equal(p, base.points[i]!));
   });
+  const proportionsChanged = computed(() => differ(offsets(), saved()));
+  const changed = () => proportionsChanged() || sharedChanged();
+  const mixed = () => !!props.saved.avatarId && !editingGeneral() && proportionsChanged() && sharedChanged();
   const dirty = () => blocked() || changed();
   const scope = (i: number) => i === index() || (linked() && (i === group().first || i === group().first + 1));
   const canReset = () => blocked() || points().some((p, i) => scope(i) && displaced(p));
@@ -219,9 +234,20 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
 
   effect(() => {
     const mode = previewMode();
-    untracked(() => mode === "away" ? discard() : updatePreview(mode === "live"));
+    untracked(() => {
+      if (mode === "away") {
+        discard();
+        profiles.set(null);
+        deleting.set(null);
+        general.set(false);
+        props.onDiscarded(false);
+      } else updatePreview(mode === "live");
+    });
   });
-  cleanup(() => updatePreview(false));
+  cleanup(() => {
+    if (dirty()) props.onDiscarded(true);
+    updatePreview(false);
+  });
 
   function clearText() {
     for (const axis of axes) {
@@ -252,6 +278,8 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
   }
 
   function patch(values: Draft) {
+    props.onDiscarded(false);
+    deleting.set(null);
     action.clearError();
     notice.set(null);
     draft.set({ ...draft(), ...values });
@@ -303,28 +331,43 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
     if (dirty() && !blocked()) void save(offsets(), true);
   }
 
-  function changeAvatarScope() {
-    if (!avatar || blocked()) return;
-    if (props.saved.avatarId) {
-      if (!dirty()) void save({ ...props.settings!.gameOffsets!()!, currentAvatarId: avatar, avatarId: avatar, removeAvatar: true }, true);
-    } else {
-      void save({ ...offsets(), avatarId: avatar }, true);
-    }
+  function saveAvatar() {
+    if (!avatar || blocked() || editingGeneral()) return;
+    const { points, pointsEnabled, proportionsEnabled } = props.saved;
+    void save({ ...offsets(), avatarId: avatar, points, pointsEnabled, proportionsEnabled }, true, sharedChanged());
   }
 
-  async function save(next: GameOffsetEdit & { currentAvatarId: string | null }, apply: boolean) {
+  function loadProfiles() {
+    if (epoch === null || epoch !== props.store.profileEpoch()) return;
+    void action.run(async () => profiles.set(props.settings!.listGameAvatars!(epoch)));
+  }
+
+  function removeProfile(id: string) {
+    if (dirty() || deleting() !== id) return;
+    void save({ ...props.settings!.gameOffsets!()!, currentAvatarId: avatar, avatarId: id, removeAvatar: true }, true);
+  }
+
+  async function save(next: GameOffsetEdit & { currentAvatarId: string | null }, apply: boolean, keepShared = false) {
     if (action.pending() || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return;
-    const recalibrate = outputChanged(props.saved, next);
+    const before = props.saved;
+    const remaining = keepShared ? {
+      points: offsets().points, pointsEnabled: offsets().pointsEnabled, proportionsEnabled: offsets().proportionsEnabled,
+    } : null;
     notice.set(null);
     const ok = await action.run(() => props.settings!.setGameOffsets!(next, epoch));
     if (!ok || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return;
     batch(() => {
+      props.onDiscarded(false);
+      deleting.set(null);
       if (apply) {
         previewing = false;
         discard();
+        if (remaining) patch(remaining);
       }
-      notice.set(recalibrate ? "recalibrate" : apply && !next.enabled ? "saved" : null);
+      if (next.removeAvatar && next.avatarId === avatar) general.set(false);
+      notice.set(outputChanged(before, props.saved) ? "recalibrate" : apply && !next.enabled ? "saved" : null);
     });
+    if (apply && profiles() && next.avatarId) loadProfiles();
   }
 
   return (
@@ -466,7 +509,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
                         value={offsets()[key]} disabled={action.pending()} onChange={(value) => patch({ [key]: value })} />
                       <If when={percent && selection() !== "torso"}>
                         <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                          {t("game-offsets-arm-saved", { percent: props.saved[key] })}
+                          {t("game-offsets-arm-saved", { percent: saved()[key] })}
                         </Text>
                       </If>
                     </View>
@@ -508,26 +551,42 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
           </If>
         </View>
       </View>
-      <If when={avatar}>
+      <View class="min-w-0 gap-1 border-t border-border pt-3">
+        <If when={props.discarded}>
+          <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t("game-offsets-discarded")}</Text>
+        </If>
         <View class="flex-row flex-wrap items-center gap-2">
           <View class="min-w-48 flex-1 gap-1">
             <Text class="text-(length:--type-sm) font-semibold text-foreground">
-              {t(props.saved.avatarId ? "game-offsets-avatar" : "game-offsets-general")}
+              {t(!avatar ? "game-offsets-no-avatar" : !props.saved.avatarId || editingGeneral() ? "game-offsets-general" : "game-offsets-avatar")}
             </Text>
-            <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-shared")}</Text>
+            <If when={avatar}>
+              <Text class="text-(length:--type-sm) text-foreground">{avatar}</Text>
+            </If>
           </View>
-          <Button testID={props.saved.avatarId ? "game-offsets-avatar-remove" : "game-offsets-avatar-save"}
-            label={t(props.saved.avatarId ? "game-offsets-avatar-remove" : "game-offsets-avatar-save")}
-            disabled={action.pending() || blocked() || (!!props.saved.avatarId && dirty())}
-            onPress={changeAvatarScope} />
+          <If when={props.saved.avatarId}>
+            <Switch testID="game-offsets-edit-general" label={t("game-offsets-edit-general")}
+              checked={editingGeneral()} disabled={dirty() || action.pending()}
+              onChange={({ checked }) => { discard(); general.set(checked); }} />
+          </If>
         </View>
-      </If>
-      <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        <If when={editingGeneral()}>
+          <Text class="text-(length:--type-sm) text-foreground">{t("game-offsets-override-kept")}</Text>
+        </If>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-shared")}</Text>
+      </View>
+      <View class="flex-row flex-wrap items-center justify-end gap-2">
         <If when={dirty()}>
-          <Text class="min-w-24 flex-1 text-(length:--type-sm) font-medium text-foreground">{t("game-offsets-dirty")}</Text>
+          <Text class="min-w-24 flex-1 text-(length:--type-sm) font-medium text-foreground">
+            {t(sharedChanged() ? "game-offsets-shared-dirty" : "game-offsets-dirty")}
+          </Text>
         </If>
         <Button testID="game-offsets-cancel" label={t("settings-profiles-cancel")} disabled={!dirty() || action.pending()} onPress={discard} />
-        <Button testID="game-offsets-apply" label={t("game-offsets-apply")} variant="primary"
+        <If when={avatar && (!props.saved.avatarId || mixed())}>
+          <Button testID="game-offsets-avatar-save" label={t("game-offsets-avatar-save")}
+            disabled={action.pending() || blocked()} onPress={saveAvatar} />
+        </If>
+        <Button testID="game-offsets-apply" label={t(mixed() ? "game-offsets-save-all" : "game-offsets-apply")} variant="primary"
           disabled={!dirty() || blocked() || action.pending()}
           onPress={applyDraft} />
       </View>
@@ -535,6 +594,71 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
       <If when={notice()}>
         {(id) => <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t(`game-offsets-${id()}`)}</Text>}
       </If>
+      <View class="min-w-0 gap-2">
+        <View class="flex-row flex-wrap items-center gap-2">
+          <If when={props.settings?.listGameAvatars}>
+            <Button testID="game-offsets-profiles" label={t("game-offsets-profiles")} selected={!!profiles()}
+              icon={profiles() ? "chevron-up" : "chevron-down"} disabled={action.pending() || epoch === null}
+              onPress={() => { deleting.set(null); if (profiles()) profiles.set(null); else loadProfiles(); }} />
+          </If>
+          <If when={avatar && props.settings?.clearGameAvatar}>
+            <Button testID="game-offsets-clear-avatar" label={t("game-offsets-clear-avatar")}
+              disabled={dirty() || action.pending() || epoch === null}
+              onPress={() => { if (epoch !== null) void action.run(() => props.settings!.clearGameAvatar!(epoch)); }} />
+          </If>
+        </View>
+        <If when={avatar && props.settings?.clearGameAvatar}>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-clear-hint")}</Text>
+        </If>
+        <If when={profiles() && !profileIds().length}>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t("game-offsets-empty-profiles")}</Text>
+        </If>
+        <Each of={profileIds()} key={(id) => id}>
+          {(id) => (
+            <View class="min-w-0 flex-row flex-wrap items-center gap-2 border-t border-border pt-2">
+              <Text class="min-w-48 flex-1 text-(length:--type-sm) text-foreground">
+                {deleting() === id() ? t("settings-profiles-delete_confirm", { name: id() }) : id()}
+              </Text>
+              <If when={deleting() === id()} else={<>
+                <Button size="sm" testID={`game-offsets-copy-${id()}`} label={t("game-offsets-copy")}
+                  disabled={blocked() || action.pending()} onPress={() => patch(profiles()![id()]!)} />
+                <Button size="sm" testID={`game-offsets-delete-${id()}`} label={t("settings-profiles-delete")}
+                  disabled={dirty() || action.pending()} onPress={() => deleting.set(id())} />
+              </>}>
+                <Button size="sm" variant="destructive" testID={`game-offsets-confirm-${id()}`} label={t("settings-profiles-delete_action")}
+                  disabled={dirty() || action.pending()} onPress={() => removeProfile(id())} />
+                <Button size="sm" variant="ghost" label={t("settings-profiles-cancel")}
+                  disabled={action.pending()} onPress={() => deleting.set(null)} />
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+      <VrchatModes store={props.store} settings={props.settings} />
+    </View>
+  );
+}
+
+function VrchatModes(props: SettingsFormProps) {
+  const t = props.store.t;
+  const current = (id: string, key: string) => {
+    const value = props.settings?.vrcWarnings?.()?.find((item) => item.id === id)?.current;
+    return `${t(key)}: ${!value || value === "—" ? t(`${key}-UNKNOWN`) : value}`;
+  };
+  return (
+    <View class="min-w-0 gap-1 border-t border-border pt-2">
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("game-offsets-modes")}</Text>
+        <If when={props.settings?.refreshVrcWarnings}>
+          <Button testID="game-offsets-reread" size="sm" label={t("game-offsets-reread")}
+            onPress={() => props.settings!.refreshVrcWarnings!()} />
+        </If>
+      </View>
+      <View class="flex-row flex-wrap gap-x-4 gap-y-1">
+        <Text class="text-(length:--type-sm) text-foreground">{current("avatarMeasurementTypeOk", "vrc_config-avatar_measurement_type")}</Text>
+        <Text class="text-(length:--type-sm) text-foreground">{current("spineModeOk", "vrc_config-spine_mode")}</Text>
+      </View>
+      <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("game-offsets-modes-hint")}</Text>
     </View>
   );
 }

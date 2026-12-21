@@ -83,6 +83,7 @@ impl OfficialConfigKind {
 pub struct OfficialImportSummary {
     pub kind: OfficialConfigKind,
     pub user_height_m: Option<f32>,
+    pub standing_height_m: Option<f32>,
     pub custom_bone_count: usize,
     pub assigned_tracker_count: usize,
     pub total_tracker_count: usize,
@@ -151,6 +152,7 @@ impl OfficialConfigBundle {
         self.summary = OfficialImportSummary {
             kind: self.kind,
             user_height_m,
+            standing_height_m: active_user.and_then(|user| user.standing_height),
             custom_bone_count: custom_bone_override.unwrap_or(default_custom_bones),
             assigned_tracker_count,
             total_tracker_count,
@@ -238,6 +240,7 @@ pub fn parse_official_json_file(
         summary: OfficialImportSummary {
             kind: OfficialConfigKind::RewriteV22File,
             user_height_m: None,
+            standing_height_m: None,
             custom_bone_count: 0,
             assigned_tracker_count: 0,
             total_tracker_count: 0,
@@ -263,6 +266,10 @@ pub fn parse_official_json_file(
         bundle.devices = Some(DevicesConfig::from_json(raw)?);
     } else if obj.contains_key("userHeight")
         || obj.contains_key("proportions")
+        || (obj.contains_key("standingHeight")
+            && !obj.contains_key("bones")
+            && !obj.contains_key("skeletonParts")
+            && !obj.contains_key("measurements"))
         || obj.contains_key("stayAlignedPoses")
         || (matches!(profile_dir, Some("user" | "user-profiles"))
             && obj.keys().all(|key| key == "version"))
@@ -317,6 +324,10 @@ fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> 
         .unwrap_or(config::LEGACY_USER_HEIGHT);
     let mut user = UserProfile::at_eye_height(eye_height);
     let imported = crate::proportions::parse_body_proportions_object(obj, user.user_height)?;
+    user.standing_height = imported.standing;
+    if let Some((height, source)) = imported.eye {
+        user.save_eye_height(height, source)?;
+    }
     user.set_proportions_iter(
         imported
             .bones
@@ -380,6 +391,7 @@ pub fn parse_classic_vrconfig_yaml(raw: &str) -> Result<OfficialConfigBundle, Of
         summary: OfficialImportSummary {
             kind,
             user_height_m: None,
+            standing_height_m: None,
             custom_bone_count,
             assigned_tracker_count: 0,
             total_tracker_count: 0,

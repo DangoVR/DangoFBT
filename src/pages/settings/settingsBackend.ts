@@ -391,6 +391,8 @@ export interface SettingsBackend {
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
   gameAvatars?: () => Record<string, GameProportions> | undefined;
+  listGameAvatars?: (epoch: ProfileEpoch) => Record<string, GameProportions>;
+  clearGameAvatar?: (epoch: ProfileEpoch) => Promise<void>;
   gameOffsetLimits?: () => GameOffsetLimits | undefined;
   gameOffsetsActive?: () => boolean;
   previewGameOffsets?: (offsets: GameOffsetEdit | null, epoch: ProfileEpoch) => void;
@@ -417,6 +419,7 @@ export interface SettingsBackend {
   clearCustomSound?: (slot: CustomSoundSlot) => Promise<void>;
   pickBvhDirectory?: () => Promise<string | null>;
   vrcWarnings?: () => readonly VrcWarning[] | null;
+  refreshVrcWarnings?: () => void;
   setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;
   /** Opens a 115200 baud session; stopping observation closes it. */
   observeSerial?: (listener: (state: SerialState) => void, baud: 115200) => () => void;

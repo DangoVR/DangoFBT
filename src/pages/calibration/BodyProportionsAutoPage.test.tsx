@@ -45,7 +45,6 @@ function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | 
     result: phase === "ready"
       ? {
           updatedEyeHeightMetres: null,
-          updatedStandingHeightMetres: null,
           heightEstimationFallback: true,
           contactUncertain,
           ankleSlideRmsBeforeMetres: 0.044,

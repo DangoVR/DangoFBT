@@ -271,7 +271,7 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::SwitchUserProfile { profile } => Command::SwitchUserProfile(profile),
         WireCommand::StartBvhRecording { path } => Command::StartBvhRecording { path },
         WireCommand::StopBvhRecording => Command::StopBvhRecording,
-        WireCommand::StartHeightCalibration => Command::StartHeightCalibration,
+        WireCommand::StartHeightCalibration => Command::StartEyeMeasurement,
         WireCommand::RecenterMocap => Command::RecenterMocap,
         WireCommand::SetTapSetupMode { enabled } => Command::SetTapSetupMode(enabled),
         WireCommand::ResetTrackerAssignments { epoch } => Command::ResetTrackerAssignments {

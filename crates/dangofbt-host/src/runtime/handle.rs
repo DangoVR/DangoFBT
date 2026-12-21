@@ -115,8 +115,11 @@ impl EngineHandle {
         f(pose.as_deref().filter(|frame| frame.sequence != 0))
     }
 
-    pub(crate) fn game_routing(&self) -> bridges::GameRouting {
-        self.inner.vrc_osc.with_game(|game, _| game.effective())
+    #[must_use]
+    pub fn effective_game_offsets(&self, epoch: ProfileEpoch) -> GameOffsets {
+        self.inner
+            .vrc_osc
+            .with_game(|game, _| game.effective().offsets_for(epoch))
     }
 
     /// Checks the editor's avatar against the one currently driving game outputs.
@@ -125,6 +128,12 @@ impl EngineHandle {
         self.inner
             .vrc_osc
             .with_game(|game, active| active.filter(|_| game.avatar_info) == id)
+    }
+
+    /// Return to general proportions until another avatar change arrives.
+    pub fn clear_game_avatar(&self) {
+        self.inner.vrc_osc.forget_avatar();
+        self.inner.control.wake_desktop_ipc_for_pose();
     }
 
     /// `None`, a game settings change, or switching avatar or profile restores saved offsets.
@@ -937,7 +946,7 @@ impl EngineHandle {
         let muted = snapshot.settings().muted_vrc_warnings();
         Some(evaluate_vrc_warnings(
             &values,
-            snapshot.user().user_height,
+            snapshot.user(),
             assigned_bones_mask,
             &muted,
         ))

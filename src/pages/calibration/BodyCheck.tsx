@@ -1,6 +1,15 @@
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { Bone, Translate } from "../../store";
-import { Button, Dialog, NumberInput, Select } from "../../ui";
+import { Button, Checkbox, Dialog, NumberInput, Select, Switch } from "../../ui";
+
+const layerNames = ["physical", "game", "bindings"] as const;
+type Layer = typeof layerNames[number];
+
+interface Length {
+  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG";
+  before: number;
+  after: number | null;
+}
 
 interface Selection {
   bone: Bone;
@@ -19,6 +28,10 @@ interface Snapshot extends Partial<Reading> {
   state: "off" | "unavailable" | "waiting" | "head" | "hand" | "tracker" | "ready" | "busy" | "error";
   saved?: boolean;
   mark?: Reading & { localCm?: number[] };
+  sample?: number;
+  marked?: Bone[];
+  lengths?: Length[];
+  applied?: boolean;
 }
 
 const joints: readonly Bone[] = [
@@ -54,11 +67,22 @@ function values(t: Translate, { probeCm, targetCm, deltaCm }: Partial<Reading>) 
 
 export function BodyCheck(props: {
   request: (action: string, options: unknown) => unknown;
+  onApplied?: () => void;
   t: Translate;
 }) {
   const t = props.t;
   const selection = signal<Selection>({ bone: "LeftLowerLeg", mode: "joint", hand: "right", tipCm: [0, 0, 0] });
   const snapshot = signal<Snapshot>({ state: "off" });
+  const layers = signal<Record<Layer, boolean>>({ physical: true, game: false, bindings: false });
+  const confirmed = signal<number | null>(null);
+  const applied = signal(false);
+  const marked = computed(() => snapshot().marked?.map((bone) => targetLabel(t, "joint", bone)).join(" · "));
+  const hasChange = computed(() => snapshot().lengths?.some((row) => row.after != null));
+  function comparison({ before, after }: Length) {
+    if (after == null) return t("body-check-remeasure");
+    const unit = t("unit-cm");
+    return `${(before * 100).toFixed(1)} ${unit} → ${(after * 100).toFixed(1)} ${unit}`;
+  }
   const state = computed(() => snapshot().state);
   const active = computed(() => state() !== "off" && state() !== "unavailable");
   const mode = computed(() => selection().mode);
@@ -71,12 +95,26 @@ export function BodyCheck(props: {
     return reading && values(t, reading);
   });
 
-  function send(action: "start" | "select" | "read" | "save" | "clear") {
+  function send(action: "start" | "select" | "read" | "save" | "clear" | "layers" | "reset" | "apply") {
+    let options: unknown = {};
+    if (action === "start" || action === "select") options = { ...selection(), layers: layers() };
+    if (action === "layers") options = layers();
+    if (action === "apply") options = { sample: confirmed() };
     try {
-      snapshot.set(props.request(action, action === "start" || action === "select" ? selection() : {}) as Snapshot);
+      const next = props.request(action, options) as Snapshot;
+      snapshot.set(next);
+      if (action === "apply" || confirmed() !== next.sample) confirmed.set(null);
+      if (action !== "read" || next.marked?.length) applied.set(next.applied === true);
     } catch {
       snapshot.set({ state: "error" });
+      return;
     }
+    if (action === "apply" && snapshot().applied) props.onApplied?.();
+  }
+
+  function toggle(layer: Layer, checked: boolean) {
+    layers.set({ ...layers(), [layer]: checked });
+    send("layers");
   }
 
   function release() {
@@ -152,7 +190,47 @@ export function BodyCheck(props: {
                 </View>
               </If>
             </View>
-            <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-colors")}</Text>
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Each of={layerNames} key={(layer) => layer}>
+                {(layer) => (
+                  <Switch testID={`body-check-${layer()}`} size="sm" label={t(`body-check-${layer()}`)}
+                    checked={layers()[layer()]} onChange={({ checked }) => toggle(layer(), checked)} />
+                )}
+              </Each>
+            </View>
+            <If when={layers().physical}>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-colors")}</Text>
+            </If>
+            <If when={mode() === "joint"}>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-length-help")}</Text>
+              <If when={applied()}>
+                <Text accessibilityLiveRegion="polite" class="text-foreground">{t("body-check-applied")}</Text>
+              </If>
+              <If when={marked()}>
+                <Text class="text-foreground">{t("body-check-marked", { joints: marked() ?? "" })}</Text>
+                <Each of={snapshot().lengths ?? []} key={(row) => row.bone}>
+                  {(row) => (
+                    <View class="flex-row flex-wrap justify-between gap-2">
+                      <Text class="font-medium text-foreground">{t(`skeleton_bone-${row().bone}`)}</Text>
+                      <Text class="tabular-nums text-foreground">{comparison(row())}</Text>
+                    </View>
+                  )}
+                </Each>
+                <If when={hasChange()}>
+                  <Checkbox testID="body-check-confirm" label={t("body-check-confirm")} class="self-stretch"
+                    checked={confirmed() != null && confirmed() === snapshot().sample}
+                    onChange={({ checked }) => confirmed.set(checked ? snapshot().sample ?? null : null)} />
+                </If>
+                <View class="flex-row flex-wrap gap-2">
+                  <If when={hasChange()}>
+                    <Button testID="body-check-apply" label={t("body-check-apply")} variant="primary"
+                      disabled={state() === "busy" || confirmed() == null || confirmed() !== snapshot().sample}
+                      onPress={() => send("apply")} />
+                  </If>
+                  <Button testID="body-check-reset" label={t("body-check-reset")} variant="secondary" onPress={() => send("reset")} />
+                </View>
+              </If>
+            </If>
             <Text class="font-medium text-foreground">{t("body-check-tip")}</Text>
             <View class="flex-row flex-wrap gap-2">
               <Each of={["X", "Y", "Z"]} key={(axis) => axis}>

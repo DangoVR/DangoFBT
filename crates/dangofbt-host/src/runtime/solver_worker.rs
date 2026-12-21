@@ -119,6 +119,7 @@ fn remove_session_handoff(config_dir: &Path, logs: &ServerLogBuffer) {
 
 pub(super) struct SolverSink {
     pub(super) capture: Capture,
+    pub(super) restart_game_pose: bool,
     pub(super) inner: Arc<EngineShared>,
     pub(super) pose: PosePool,
     pub(super) saves: Option<SaveSender>,
@@ -268,13 +269,23 @@ impl EngineSink for SolverSink {
         frame: &PoseFrame,
         fallback: &dangofbt_domain::FallbackFrameMeta,
     ) {
-        self.pose.publish_with_fallback(frame, fallback);
+        if self.restart_game_pose && !fallback.tracking_paused {
+            // A slow output may skip every paused frame. Restart at the first new pose.
+            self.inner.vrc_osc.with_game(|game, _| {
+                game.invalidate_pose();
+                self.pose.publish_with_fallback(frame, fallback);
+            });
+        } else {
+            self.pose.publish_with_fallback(frame, fallback);
+        }
+        self.restart_game_pose = fallback.tracking_paused;
         self.capture
             .observe(|| Some(Observation::Solved(frame.solved_at.0)));
         self.inner.control.wake_desktop_ipc_for_pose();
     }
 
     fn on_reset(&mut self, at: MonoTime, kind: ResetFeedbackKind) {
+        self.restart_game_pose = true;
         self.capture.observe(|| Some(Observation::reset(at, kind)));
     }
 

@@ -73,7 +73,10 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
 
     // Rename active user profile and verify global.json updates.
     let mut active_user = initial.user().clone();
-    active_user.user_height = 1.77;
+    active_user
+        .save_eye_height(1.61, dangofbt_domain::EyeHeightSource::Measured)
+        .unwrap();
+    active_user.set_standing_height(Some(1.75)).unwrap();
     active_user.game_offsets.enabled = true;
     active_user.game_offsets.arm_percent = 93;
     active_user.game_offsets.leg_percent = 109;
@@ -99,12 +102,22 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     assert!(!dir.0.join("user/default.json").exists());
     let reloaded = store.load().unwrap();
     assert_eq!(reloaded.global().selected_user_profile, "main-user");
-    assert!((reloaded.user().user_height - 1.77).abs() < 1e-6);
+    assert_eq!(reloaded.user().user_height, 1.61);
+    assert_eq!(reloaded.user().standing_height, Some(1.75));
+    assert_eq!(
+        reloaded.user().eye_height_source,
+        dangofbt_domain::EyeHeightSource::Measured
+    );
     assert_eq!(reloaded.user(), &active_user);
     assert_eq!(store.load_user_profiles().unwrap()["copy"], active_user);
 
     // Switching to renamed inactive settings profile loads the preserved fields.
     let mut current = reloaded;
+    store.create_user_profile("other").unwrap();
+    store.switch_user_profile(&mut current, "other").unwrap();
+    assert_eq!(current.user().standing_height, None);
+    store.switch_user_profile(&mut current, "copy").unwrap();
+    assert_eq!(current.user(), &active_user);
     store
         .switch_settings_profile(&mut current, "renamed-settings")
         .unwrap();

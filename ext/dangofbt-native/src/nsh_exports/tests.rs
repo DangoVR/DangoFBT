@@ -447,7 +447,7 @@ fn parses_all_engine_commands() {
     ));
     assert!(matches!(
         parse(json!({ "kind": "StartHeightCalibration" })),
-        Command::StartHeightCalibration
+        Command::StartEyeMeasurement
     ));
     assert!(matches!(
         parse(json!({ "kind": "RecenterMocap" })),
@@ -1013,6 +1013,34 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
             .game_avatars
             .is_empty()
     );
+    session
+        .run_command(Command::SetAvatarGameOffsets {
+            avatar_id: "avtr_saved".into(),
+            offsets: dangofbt_domain::GameOffsets {
+                leg_percent: 95,
+                ..saved.user().game_offsets
+            },
+            remove: false,
+            epoch: ProfileEpoch(0),
+        })
+        .unwrap();
+    assert!(session.list_game_avatars(1).is_err());
+    assert!(session.clear_game_avatar(1).is_err());
+    let cleared = session.clear_game_avatar(0).unwrap();
+    assert_eq!(cleared["gameAvatars"], json!({}));
+    let profiles = session.list_game_avatars(0).unwrap();
+    assert_eq!(profiles["avtr_saved"]["legPercent"], 95);
+    assert_eq!(profiles["avtr_saved"]["chestShiftCm"], 10.0);
+    let mut remove = edit.clone();
+    remove["avatarId"] = json!("avtr_saved");
+    remove["pointsEnabled"] = json!(true);
+    assert!(session.set_game_offsets(remove.clone(), 0).is_err());
+    remove["removeAvatar"] = json!(true);
+    assert!(session.preview_game_offsets(remove.clone(), 0).is_err());
+    assert!(session.set_game_offsets(remove.clone(), 1).is_err());
+    let deleted = session.set_game_offsets(remove, 0).unwrap();
+    assert_eq!(deleted["gameOffsets"], edit);
+    assert_eq!(session.list_game_avatars(0).unwrap(), json!({}));
     assert_eq!(saved.user().game_offsets.elbow_shift.0, -0.1);
     assert_eq!(saved.user().game_offsets.knee_shift.0, 0.1);
     assert!(!saved.user().game_offsets.points_enabled);
@@ -1262,6 +1290,20 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         assert_eq!(next["standingHeightMetres"], props["standingHeightMetres"]);
         assert_eq!(next["eyeHeightMetres"], props["eyeHeightMetres"]);
     }
+    let standing = session
+        .save_height("standing".into(), 1.75, cur_epoch)
+        .unwrap();
+    let manual = session.save_height("eye".into(), 1.61, cur_epoch).unwrap();
+    assert_eq!(manual["eyeHeightSource"], "manual");
+    assert_eq!(manual["measurements"], standing["measurements"]);
+    assert_eq!(manual["standingHeightMetres"], 1.75);
+    let imported = session.import_proportions(
+        r#"{"version":2,"eyeHeightMetres":1.61,"standingHeight":1.75,"eyeHeightSource":"measured","bones":{"UPPER_ARM":0.33}}"#.into(),
+        cur_epoch,
+    ).unwrap();
+    assert_eq!(imported["snapshot"]["eyeHeightSource"], "measured");
+    assert_eq!(imported["snapshot"]["standingHeightMetres"], 1.75);
+    assert_ne!(imported["snapshot"]["measurements"], manual["measurements"]);
     let selected_export = directory.0.join("exported-proportions.json");
     let export_path = session
         .export_proportions(
@@ -1888,10 +1930,10 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
         "dataDriven"
     );
     assert_eq!(ready_json["result"]["estimates"][8]["support"], "clamped");
-    let standing = ready_json["result"]["updatedStandingHeightMetres"]
+    let eye = ready_json["result"]["updatedEyeHeightMetres"]
         .as_f64()
         .unwrap();
-    assert!((standing - 1.8).abs() < 1e-4);
+    assert!((eye - 1.6848).abs() < 1e-4);
 }
 
 #[test]

@@ -834,7 +834,7 @@ impl World {
             self.sync_status(key, solver);
         }
         if let Some(bone) = active_bone {
-            if self.calibration.height_in_progress && obs.status == super::OK {
+            if self.calibration.height_in_progress() && obs.status == super::OK {
                 self.observe_calibration(at, key, bone, sample, &obs);
             }
             self.apply_sample_to_bone(at, key, bone, was_active, sample, &obs, solver);

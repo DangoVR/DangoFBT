@@ -10,7 +10,7 @@ import type {
   ProportionsImportResult,
   ProportionsUpdate,
 } from "./BodyProportionsManualPage";
-import type { HeightCalibrationState } from "./BodyProportionsScaledPage";
+import type { EyeHeightSource, HeightCalibrationState, SaveHeightEvent } from "./BodyProportionsScaledPage";
 import { isStepApplied, type StepIssue, type StepMotion, type StepMountingState } from "./StepMountingPage";
 import type { MountingAvailability } from "./CalibrationLayout";
 
@@ -78,7 +78,6 @@ export interface AutoBoneBoneEstimate {
 
 export interface AutoBoneResult {
   readonly updatedEyeHeightMetres: number | null;
-  readonly updatedStandingHeightMetres: number | null;
   readonly heightEstimationFallback: boolean;
   readonly contactUncertain: boolean;
   readonly ankleSlideRmsBeforeMetres: number;
@@ -109,6 +108,8 @@ export interface AutoBoneState {
 export interface UserProportionsSnapshot {
   readonly eyeHeightMetres: number | null;
   readonly standingHeightMetres: number | null;
+  readonly hasStandingHeight: boolean;
+  readonly eyeHeightSource: EyeHeightSource;
   readonly skeletonStandingHeightMetres: number | null;
   readonly customProportions: boolean;
   readonly armFromControllersAvailable?: boolean;
@@ -126,6 +127,8 @@ export interface NativeProportionsAdapter {
   getUserProportions(): unknown;
   onQuickStepCue?: (cue: "ready" | "failed") => void;
   setUserHeight(standingHeightMetres: number, epoch: number): unknown;
+  saveHeight?(kind: SaveHeightEvent["kind"], metres: number, epoch: number): unknown;
+  importProportions?(json: string, epoch: number): unknown;
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
   cancelStepMounting(): unknown;
@@ -140,6 +143,10 @@ export interface NativeProportionsAdapter {
 
 export interface LiveProportionsHandle {
   standingHeightMetres: () => number | null;
+  hasStandingHeight: () => boolean;
+  eyeHeightMetres: () => number | null;
+  eyeHeightSource: () => EyeHeightSource;
+  onSaveHeight: (event: SaveHeightEvent) => Promise<void>;
   skeletonStandingHeightMetres: () => number | null;
   customProportions: () => boolean;
   armFromControllersAvailable: () => boolean;
@@ -295,7 +302,6 @@ function parseAutoBoneState(raw: unknown): AutoBoneState | null {
     }
     result = {
       updatedEyeHeightMetres: asFiniteNumber(res.updatedEyeHeightMetres),
-      updatedStandingHeightMetres: asFiniteNumber(res.updatedStandingHeightMetres),
       heightEstimationFallback: res.heightEstimationFallback === true,
       contactUncertain: res.contactUncertain === true,
       ankleSlideRmsBeforeMetres: asFiniteNumber(res.ankleSlideRmsBeforeMetres) ?? 0,
@@ -422,6 +428,9 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
   return {
     eyeHeightMetres: asFiniteNumber(obj.eyeHeightMetres),
     standingHeightMetres: asFiniteNumber(obj.standingHeightMetres),
+    hasStandingHeight: obj.hasStandingHeight === true,
+    eyeHeightSource: obj.eyeHeightSource === "manual" || obj.eyeHeightSource === "measured" || obj.eyeHeightSource === "estimated"
+      ? obj.eyeHeightSource : "unknown",
     skeletonStandingHeightMetres: asFiniteNumber(obj.skeletonStandingHeightMetres),
     customProportions,
     armFromControllersAvailable,
@@ -563,7 +572,6 @@ function sameAutoBoneResult(a: AutoBoneResult | null, b: AutoBoneResult | null):
   if (!a || !b) return false;
   if (
     a.updatedEyeHeightMetres !== b.updatedEyeHeightMetres
-    || a.updatedStandingHeightMetres !== b.updatedStandingHeightMetres
     || a.heightEstimationFallback !== b.heightEstimationFallback
     || a.contactUncertain !== b.contactUncertain
     || a.ankleSlideRmsBeforeMetres !== b.ankleSlideRmsBeforeMetres
@@ -652,6 +660,8 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
   if (!a || !b) return false;
   return a.eyeHeightMetres === b.eyeHeightMetres
     && a.standingHeightMetres === b.standingHeightMetres
+    && a.hasStandingHeight === b.hasStandingHeight
+    && a.eyeHeightSource === b.eyeHeightSource
     && a.skeletonStandingHeightMetres === b.skeletonStandingHeightMetres
     && a.customProportions === b.customProportions
     && Boolean(a.armFromControllersAvailable) === Boolean(b.armFromControllersAvailable)
@@ -735,6 +745,9 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
 
   return {
     standingHeightMetres: () => snapshot()?.standingHeightMetres ?? null,
+    eyeHeightMetres: () => snapshot()?.eyeHeightMetres ?? null,
+    eyeHeightSource: () => snapshot()?.eyeHeightSource ?? "unknown",
+    hasStandingHeight: () => snapshot()?.hasStandingHeight === true,
     skeletonStandingHeightMetres: () => snapshot()?.skeletonStandingHeightMetres ?? null,
     customProportions: () => snapshot()?.customProportions ?? false,
     armFromControllersAvailable: () => snapshot()?.armFromControllersAvailable === true,
@@ -743,6 +756,13 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     poseAvailability: () => snapshot()?.poseAvailability,
     stepMounting: () => snapshot()?.stepMounting ?? null,
     autobone: () => snapshot()?.autobone ?? null,
+
+    async onSaveHeight({ kind, metres, epoch }) {
+      const activeEpoch = requireEpoch(epoch);
+      if (!adapter.saveHeight) throw new Error("Height editing is unavailable in this session.");
+      const result = await adapter.saveHeight(kind, metres, activeEpoch);
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
+    },
 
     async onApplyHeight({ heightMetres, epoch }) {
       const activeEpoch = requireEpoch(epoch !== undefined ? epoch : adapter.store.profileEpoch());
@@ -820,7 +840,13 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       const bones: Record<string, number> = {};
       for (const row of current.measurements) bones[row.bone] = row.metres;
       const payload = JSON.stringify(
-        { version: 2, eyeHeightMetres: current.eyeHeightMetres, bones },
+        {
+          version: 2,
+          eyeHeightMetres: current.eyeHeightMetres,
+          eyeHeightSource: current.eyeHeightSource,
+          standingHeight: current.hasStandingHeight ? current.standingHeightMetres : undefined,
+          bones,
+        },
         null,
         2,
       );
@@ -833,12 +859,10 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       const raw = await (adapter.pickImportFile ?? defaultPickImportFile)();
       if (raw === null) return null;
       requireEpoch(activeEpoch);
-      const current = snapshot();
-      if (!current) throw new Error("Body proportions are unavailable.");
-      const parsed = importedProportions(raw, current.measurements, current.eyeHeightMetres ?? 0);
-      const result = await adapter.setBoneProportions(parsed.bones, false, activeEpoch);
-      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
-      return { legacy: parsed.legacy };
+      if (!adapter.importProportions) throw new Error("Importing body proportions is unavailable.");
+      const result = await adapter.importProportions(raw, activeEpoch) as { snapshot: unknown; legacy: boolean };
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result.snapshot));
+      return { legacy: result.legacy };
     },
 
     refresh,

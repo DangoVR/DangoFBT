@@ -18,8 +18,8 @@ export interface SidebarProps {
   /** Optional controlled collapsed state for the checklist card; defaults to auto-collapsing when complete. */
   checklistCollapsed?: () => boolean;
   onChecklistCollapsedChange?: (collapsed: boolean) => void;
-  /** Estimated user height, not skeleton height, in meters. */
   userHeightMeters?: number | null;
+  hasStandingHeight?: boolean;
   /** Whether the 3D skeleton preview renders solid meshes (true) or lines (false). */
   skeletonMesh?: boolean;
   /** Whether the 3D skeleton preview is enabled. */
@@ -61,7 +61,7 @@ export function Sidebar(props: SidebarProps) {
   }));
   const height = computed(() => {
     const meters = props.userHeightMeters;
-    return meters == null ? "—" : `${(meters * 100).toFixed(1)} cm`;
+    return meters == null ? "—" : `${props.hasStandingHeight === false ? "≈ " : ""}${(meters * 100).toFixed(1)} cm`;
   });
 
   async function run(kind: Action, command: () => Promise<unknown>) {
@@ -169,7 +169,7 @@ export function Sidebar(props: SidebarProps) {
               testID="sidebar-height-pill"
               role="link" variant="secondary" size="sm"
               class="h-8 rounded-lg bg-secondary/90 px-2.5"
-              accessibilityLabel={`${props.store.t("onboarding-manual_proportions-estimated_height")}: ${height()}`}
+              accessibilityLabel={`${props.store.t(props.hasStandingHeight ? "calibration-height-standing" : "onboarding-manual_proportions-estimated_height")}: ${height()}`}
               onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
             >
               <Text class="text-(length:--type-xs) font-semibold tabular-nums text-foreground">{height()}</Text>

@@ -42,10 +42,10 @@ function formatSummaryLine(
 ): string {
   const parts: string[] = [];
   if (summary.userHeightM !== null && Number.isFinite(summary.userHeightM)) {
-    const standingCm = ((summary.userHeightM / EYE_HEIGHT_RATIO) * 100).toFixed(1);
+    const standingCm = ((summary.standingHeightM ?? summary.userHeightM / EYE_HEIGHT_RATIO) * 100).toFixed(1);
     parts.push(
       t("official-import-summary-height", {
-        heightCm: standingCm,
+        heightCm: summary.standingHeightM == null ? `≈ ${standingCm}` : standingCm,
         bones: summary.customBoneCount,
       }),
     );

@@ -8,7 +8,7 @@ import { TopBar, type TopBarProps } from "./TopBar";
 export interface MainLayoutProps extends Pick<
     SidebarProps,
     "skeletonSlot" | "checklistSlot" | "checklistCollapsed" | "onChecklistCollapsedChange"
-    | "userHeightMeters" | "skeletonMesh" | "skeletonPreviewVisible"
+    | "userHeightMeters" | "hasStandingHeight" | "skeletonMesh" | "skeletonPreviewVisible"
     | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
     | "defaultBvhDirectory"
   >,
@@ -63,6 +63,7 @@ export function MainLayout(props: MainLayoutProps) {
             checklistCollapsed={props.checklistCollapsed}
             onChecklistCollapsedChange={props.onChecklistCollapsedChange}
             userHeightMeters={props.userHeightMeters}
+            hasStandingHeight={props.hasStandingHeight}
             skeletonMesh={props.skeletonMesh}
             skeletonPreviewVisible={props.skeletonPreviewVisible}
             onResetCamera={props.onResetCamera}

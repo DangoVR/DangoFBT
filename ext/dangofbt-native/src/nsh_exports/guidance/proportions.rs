@@ -9,7 +9,7 @@ use dangofbt_overlay::{HeightPose, Motion, Prompt};
 use dangofbt_solver::HeightCalibrationStatus as Height;
 
 use super::{I18N_STORE, Number};
-use crate::nsh_exports::formatters::{EYE_HEIGHT_RATIO, autobone_failure_str, recording_cue};
+use crate::nsh_exports::formatters::{autobone_failure_str, recording_cue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Measurement {
@@ -66,7 +66,7 @@ impl Measurement {
                     Height::ErrorTimeout | Height::ErrorTooHigh | Height::ErrorTooSmall
                 ) && s.arm_from_controllers_available =>
             {
-                Some(Command::StartHeightCalibration)
+                Some(Command::StartEyeMeasurement)
             }
             Self::AutoBone {
                 epoch,
@@ -136,15 +136,16 @@ impl Measurement {
                 motion = pose.map(Motion::Height);
                 let title = if let Some(eye) = s.height_result_metres {
                     format!(
-                        "{:.1} {}",
-                        f64::from(eye) * 100.0 / EYE_HEIGHT_RATIO,
+                        "{} {:.1} {}",
+                        t("calibration-height-eye"),
+                        f64::from(eye) * 100.0,
                         t("unit-cm")
                     )
                 } else {
                     t("calibration-height-measure_vr")
                 };
                 let detail = if s.height_status == Height::Done {
-                    t("calibration-height-measured")
+                    t("calibration-height-eye_saved")
                 } else if matches!(
                     s.height_status,
                     Height::RecordingFloor | Height::WaitingForControllerPitch

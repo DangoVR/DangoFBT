@@ -249,38 +249,55 @@ impl PoseBridge {
         let Some(target) = active_target else {
             return Ok(());
         };
-        let game =
-            matches!(self.protocol, OscBridgeMode::VrChat { .. }).then(|| engine.game_routing());
-        // Stage quickly, then encode and send with no pin held by the adapter.
-        let Some((mut frame, wrists, support)) = engine.with_latest_pose_and_fallback(|entry| {
-            entry
-                .filter(|(frame, _)| {
-                    (frame.sequence, game) != *last_pose
-                        && frame.topology_revision == topology.topology_revision
-                })
-                .map(|(frame, meta)| (*frame, meta.game_wrists, meta.game_support))
-        }) else {
+        // Serialize sampling with driver mapping, but never hold a pose pin during IK or I/O.
+        let stage = |game: Option<super::GameRouting>| {
+            engine.with_latest_pose_and_fallback(|entry| {
+                let (frame, meta) = entry?;
+                if (frame.sequence, game) == *last_pose
+                    || frame.topology_revision != topology.topology_revision
+                {
+                    return None;
+                }
+                Some((*frame, game.map(|game| game.frame_key(frame, meta))))
+            })
+        };
+        let trial_for = |profile| {
+            engine
+                .vrc_osc()
+                .binding_trial
+                .as_ref()
+                .filter(|(epoch, _)| *epoch == profile)
+                .map(|(_, trial)| trial)
+        };
+        let staged = match self.protocol {
+            OscBridgeMode::VrChat { .. } => engine.vrc_osc().with_game(|state, _| {
+                let game = state.effective();
+                let (mut frame, key) = stage(Some(game))?;
+                if trial_for(frame.profile_epoch).is_none()
+                    && let Some(key) = key
+                {
+                    state.map_frame(
+                        &mut frame,
+                        &topology.active_routes,
+                        RoutingOutput::VrChat,
+                        key,
+                    );
+                }
+                Some((frame, Some(game)))
+            }),
+            OscBridgeMode::Vmc { .. } => stage(None).map(|(frame, _)| (frame, None)),
+        };
+        let Some((frame, game)) = staged else {
             return Ok(());
         };
         *last_pose = (frame.sequence, game);
         tx.clear();
         let trial_sample = match self.protocol {
             OscBridgeMode::VrChat { .. } => {
-                if let Some((epoch, trial)) = &engine.vrc_osc().binding_trial
-                    && *epoch == frame.profile_epoch
-                {
+                if let Some(trial) = trial_for(frame.profile_epoch) {
                     let sample = trial.encode(&frame, &topology.active_routes, tx)?;
                     Some((trial, sample))
                 } else {
-                    if let Some(game) = game {
-                        game.apply(
-                            &mut frame,
-                            &topology.active_routes,
-                            RoutingOutput::VrChat,
-                            &wrists,
-                            support,
-                        );
-                    }
                     encode_vrchat(
                         &frame,
                         &topology.active_routes,

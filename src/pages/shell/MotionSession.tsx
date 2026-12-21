@@ -1,9 +1,10 @@
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
+import { cleanup, computed, effect, linkedSignal, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
 import { pickSavePath } from "nsh/desktop";
-import { Viewport3D } from "../../components/Viewport3D";
+import { createViewportCamera, Viewport3D } from "../../components/Viewport3D";
 import { formatLocalDateTime, type DateFormatPreference } from "../../lib/dateFormat";
-import type { AppRouter, Translate } from "../../store";
-import { Button, Card, Icon, IconButton, Slider, Tooltip } from "../../ui";
+import type { AppRouter, ProfileEpoch, Translate } from "../../store";
+import { Button, Card, Icon, IconButton, Select, Slider, Tooltip } from "../../ui";
+import type { GameProportions, SettingsBackend } from "../settings";
 import { MotionMarkers, type MotionMarker } from "./MotionMarkers";
 
 const RECORDING_EXTENSION = "dangofbt_rec";
@@ -171,6 +172,8 @@ export function MotionStrip(props: { session: MotionSession; router: AppRouter }
 
 interface RecordingsPageProps {
   session: MotionSession;
+  settings?: Pick<SettingsBackend, "gameOffsets" | "listGameAvatars">;
+  profileEpoch?: Accessor<ProfileEpoch | null>;
   router: AppRouter;
   openDirectory: (recordingPath: string) => Promise<void>;
   locale?: Accessor<string>;
@@ -195,7 +198,7 @@ export function RecordingsPage(props: RecordingsPageProps) {
           </Text>
         </View>
         <If when={s.reviewing()} else={<RecordingChoices {...props} />}>
-          <Player session={s} />
+          <Player session={s} settings={props.settings} profileEpoch={props.profileEpoch} />
         </If>
         <If when={s.failure() || (s.reviewing() && s.replay()?.error)}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
       </View>
@@ -372,9 +375,46 @@ function TimeScale(props: { duration: number }) {
 
 const jumpSeconds = 5;
 
-function Player(props: { session: MotionSession }) {
+function Player(props: Pick<RecordingsPageProps, "session" | "settings" | "profileEpoch">) {
   const s = props.session;
   const t = s.t;
+  const offsets = computed(() => props.settings?.gameOffsets?.());
+  const profiles = computed<{ avatars: Record<string, GameProportions>; error?: string }>(() => {
+    const epoch = props.profileEpoch?.();
+    const avatars: Record<string, GameProportions> = {};
+    if (epoch == null || !props.settings?.listGameAvatars) return { avatars };
+    try {
+      return { avatars: props.settings.listGameAvatars(epoch) };
+    } catch (error) {
+      return { avatars, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  const choices = computed(() => [
+    { value: "@general", title: t("game-offsets-general") },
+    ...Object.keys(profiles().avatars).sort().map(id => ({ value: id, title: id })),
+  ]);
+  function comparison(initial: string, firstLabel: string) {
+    const selection = linkedSignal<string>(() => {
+      props.profileEpoch?.();
+      return initial;
+    });
+    const items = computed(() => [{ value: "@off", title: t(firstLabel) }, ...choices()]);
+    const preview = computed(() => {
+      const base = offsets();
+      const id = selection();
+      if (!base || id === "@off") return undefined;
+      const proportions = id === "@general" ? base : profiles().avatars[id];
+      if (!proportions) return undefined;
+      return {
+        ...proportions, points: base.points, proportionsEnabled: true, pointsEnabled: true,
+        bone: "Hip" as const, view: "live" as const, detail: false,
+      };
+    });
+    return { selection, items, preview };
+  }
+  const a = comparison("@general", "game-offsets-original");
+  const b = comparison("@off", "vrc_config-off");
+  const camera = createViewportCamera();
   const replay = () => s.replay()!;
   const playing = computed(() => replay().phase === "playing");
   const drag = signal<number | null>(null);
@@ -391,7 +431,7 @@ function Player(props: { session: MotionSession }) {
   const panel = signal<"events" | "inspect" | "excerpt">("events");
   const start = signal(0);
   const end = signal(replay().durationMs);
-  const wide = computed(() => windowSize().width >= 840);
+  const wide = computed(() => windowSize().width >= (b.preview() ? 1100 : 840));
   const height = computed(() => Math.max(200, Math.min(420, windowSize().height * 0.44)));
   return (
     <View class="gap-3">
@@ -406,7 +446,52 @@ function Player(props: { session: MotionSession }) {
       <If when={replay().comparison}><Text class="text-muted-foreground">{t("motion-comparison")}</Text></If>
       <View class={wide() ? "flex-row gap-3" : "gap-3"}>
         <View class={wide() ? "min-w-0 flex-1 gap-2" : "gap-2"}>
-          <Viewport3D testID="motion-viewport" scene="skeleton" replay t={t} styleMode="mesh" style={{ height: height() }} class="rounded-(--radius) overflow-hidden" />
+          <If when={offsets()}>
+            <View class="flex-row gap-2">
+              <Each of={[a, b]}>
+                {(slot, index) => {
+                  const label = () => `${index() === 0 ? "A" : "B"} · ${t("game-offsets-proportions-enabled")}`;
+                  return (
+                    <View class="min-w-0 flex-1 gap-1">
+                      <Text class="text-(length:--type-sm) font-semibold">{label()}</Text>
+                      <Select testID={index() === 0 ? "motion-game-profile" : "motion-game-profile-b"} size="sm"
+                        accessibilityLabel={label()} items={slot().items()} value={slot().selection()}
+                        onChange={({ value }) => slot().selection.set(value ?? "@off")} />
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+            <If when={profiles().error}>
+              {(message) => <Text accessibilityLiveRegion="polite" class="text-destructive">{message()}</Text>}
+            </If>
+          </If>
+          <View class="flex-row gap-2">
+            <Viewport3D testID="motion-viewport" scene="skeleton" replay replaySide={b.preview() ? "a" : undefined}
+              gamePoint={a.preview()} camera={camera} t={t} styleMode="mesh"
+              style={{ height: height() }} class="min-w-0 flex-1 rounded-(--radius) overflow-hidden" />
+            <If when={b.preview()}>
+              <Viewport3D testID="motion-viewport-b" scene="skeleton" replay replaySide="b"
+                gamePoint={b.preview()} camera={camera} t={t} styleMode="mesh"
+                style={{ height: height() }} class="min-w-0 flex-1 rounded-(--radius) overflow-hidden" />
+            </If>
+          </View>
+          <If when={a.preview() || b.preview()}>
+            <View testID="motion-game-legend" class="flex-row flex-wrap items-center justify-center gap-x-3 gap-y-1 text-(length:--type-xs)">
+              <View class="flex-row items-center gap-1.5">
+                <View class="size-2.5 rounded-full border-2 border-foreground" />
+                <Text>{t("game-offsets-original")}</Text>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <View class="h-1.5 w-4 rounded-full border border-viewport bg-game-chain" />
+                <Text>{t("game-offsets-chain")}</Text>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <View class="size-2.5 rounded-full bg-foreground" />
+                <Text>{t("game-offsets-points-enabled")}</Text>
+              </View>
+            </View>
+          </If>
           <View style={{ direction: "ltr" }}>
             <MotionMarkers markers={s.markers()} position={position()} duration={duration()} t={t} clock={clock}
               busy={s.busy()} onSeek={(ms) => seek(ms, false)} />

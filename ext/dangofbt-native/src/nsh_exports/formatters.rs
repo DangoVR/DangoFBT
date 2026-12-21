@@ -98,6 +98,12 @@ fn official_summary_json(summary: &OfficialImportSummary) -> JsonValue {
             "userHeightM",
             summary.user_height_m.map_or(JsonValue::Null, |h| json!(h)),
         ),
+        (
+            "standingHeightM",
+            summary
+                .standing_height_m
+                .map_or(JsonValue::Null, |h| json!(h)),
+        ),
         ("customBoneCount", summary.custom_bone_count.into()),
         (
             "assignedTrackerCount",
@@ -534,12 +540,6 @@ fn autobone_result_json(res: &AutoBoneResult) -> JsonValue {
         (
             "updatedEyeHeightMetres",
             res.updated_eye_height.map(|v| json!(v)).into(),
-        ),
-        (
-            "updatedStandingHeightMetres",
-            res.updated_eye_height
-                .map(|v| json!(f64::from(v) / EYE_HEIGHT_RATIO))
-                .into(),
         ),
         (
             "heightEstimationFallback",

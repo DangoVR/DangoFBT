@@ -226,7 +226,7 @@ pub(crate) fn panel(
         },
         Screen::HeightSaveFailed => Prompt {
             title: t("overlay-save-failed"),
-            detail: t("calibration-height-measured"),
+            detail: t("calibration-height-eye_saved"),
         },
         Screen::Complete => results::summary(status, locale),
         Screen::Saving => Prompt {
@@ -459,11 +459,11 @@ mod tests {
         assert_eq!(show(&s).buttons[0].label, "重新开始");
         assert!(matches!(
             run.command(&s, Action::Retry),
-            Some(Command::StartHeightCalibration)
+            Some(Command::StartEyeMeasurement)
         ));
         s.height_status = H::Done;
         s.height_result_metres = Some(1.435824);
-        assert!(show(&s).prompt.title.contains("153.4"));
+        assert!(show(&s).prompt.title.contains("143.6"));
         assert_eq!(show(&s).buttons.len(), 1);
         assert!(run.command(&s, Action::Exit).is_none());
         s.height_status = H::None;
