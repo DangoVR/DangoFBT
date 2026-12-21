@@ -57,15 +57,15 @@ function AboutUpdatesFixture() {
         runningVersion: "26.12.0",
         runningBuild: 123,
         defaultChannel: "stable",
-        availableChannels: ["stable", "beta"],
+        availableChannels: ["stable", "beta", "nightly"],
         extraUserEntries: [],
         failureLog: isManagedSystem ? null : "2026-12-19 installer helper exit 1603",
       }),
       appUpdateActivityBlockers: () => blockers(),
       checkWindowsSetupUpdate: async (ch) => ({
-        offerId: ch === "beta" ? 102 : 101,
+        offerId: ch === "nightly" ? 103 : ch === "beta" ? 102 : 101,
         channel: ch,
-        version: ch === "beta" ? "26.14.0-beta.1" : "26.13.0",
+        version: ch === "nightly" ? "26.14.0-nightly.1" : ch === "beta" ? "26.14.0-beta.1" : "26.13.0",
         notes: `Release notes for ${ch} update.`,
         size: 2_048_000,
         sha256: "a".repeat(64),
@@ -82,7 +82,7 @@ function AboutUpdatesFixture() {
         onProgress({ received: 2_048_000, total: 2_048_000 });
         return {
           offerId,
-          version: channel() === "beta" ? "26.14.0-beta.1" : "26.13.0",
+          version: channel() === "nightly" ? "26.14.0-nightly.1" : channel() === "beta" ? "26.14.0-beta.1" : "26.13.0",
           stagedPath: "C:\\staging\\setup.exe",
           size: 2_048_000,
           sha256: "a".repeat(64),

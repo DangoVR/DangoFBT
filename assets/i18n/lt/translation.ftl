@@ -3041,6 +3041,7 @@ settings-about-updates-description = Tikrinkite, ar yra naujų { -app-name } lei
 settings-about-updates-channel = Leidimų kanalas
 settings-about-updates-channel-stable = Stabilus
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanalo pakeitimas įsigalios pasibaigus dabartiniam atnaujinimui.
 settings-about-updates-auto_check = Tikrinti automatiškai kartą per dieną
 settings-about-updates-auto_check-description = Tikrina fone po paleidimo. Niekada automatiškai neatsisiunčia ir nepaleidžia iš naujo.

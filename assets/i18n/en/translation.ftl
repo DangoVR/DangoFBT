@@ -3066,6 +3066,7 @@ settings-about-updates-description = Check for new { -app-name } releases withou
 settings-about-updates-channel = Release channel
 settings-about-updates-channel-stable = Stable
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Channel switch will apply after the current update finishes.
 settings-about-updates-auto_check = Check automatically once a day
 settings-about-updates-auto_check-description = Checks in the background after startup. Never downloads or restarts automatically.

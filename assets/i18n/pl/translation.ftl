@@ -3018,6 +3018,7 @@ settings-about-updates-description = Sprawdzaj dostępność nowych wydań { -ap
 settings-about-updates-channel = Kanał wydań
 settings-about-updates-channel-stable = Stabilny
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Zmiana kanału zostanie zastosowana po zakończeniu bieżącej aktualizacji.
 settings-about-updates-auto_check = Sprawdzaj automatycznie raz dziennie
 settings-about-updates-auto_check-description = Sprawdza w tle po uruchomieniu. Nigdy nie pobiera ani nie uruchamia ponownie automatycznie.

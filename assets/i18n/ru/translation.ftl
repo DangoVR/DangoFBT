@@ -3053,6 +3053,7 @@ settings-about-updates-description = Проверяйте наличие нов�
 settings-about-updates-channel = Канал обновлений
 settings-about-updates-channel-stable = Стабильный
 settings-about-updates-channel-beta = Бета
+settings-about-updates-channel-nightly = Ночная
 settings-about-updates-channel-deferred = Переключение канала применится после завершения текущего обновления.
 settings-about-updates-auto_check = Проверять автоматически раз в день
 settings-about-updates-auto_check-description = Проверяет в фоновом режиме после запуска. Никогда не скачивает и не перезапускает автоматически.

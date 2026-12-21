@@ -3017,6 +3017,7 @@ settings-about-updates-description = Provjerite nova izdanja aplikacije { -app-n
 settings-about-updates-channel = Kanal izdanja
 settings-about-updates-channel-stable = Stabilni
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Promjena kanala primijenit će se nakon dovršetka trenutnog ažuriranja.
 settings-about-updates-auto_check = Automatski provjeravaj jednom dnevno
 settings-about-updates-auto_check-description = Provjerava u pozadini nakon pokretanja. Nikada automatski ne preuzima niti ponovno pokreće aplikaciju.

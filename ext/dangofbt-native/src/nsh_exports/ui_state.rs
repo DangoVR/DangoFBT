@@ -128,7 +128,9 @@ pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 9] = [
 ];
 
 pub(super) fn default_update_channel_for_version(version: &str) -> &'static str {
-    if version.contains("-beta.") {
+    if version.contains("-nightly.") {
+        "nightly"
+    } else if version.contains("-beta.") {
         "beta"
     } else {
         "stable"
@@ -164,7 +166,9 @@ pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
             JsonValue::Bool(value.as_bool().unwrap_or(false))
         }
         UPDATE_CHANNEL => match value.as_str().map(str::trim) {
-            Some(channel @ ("stable" | "beta")) => JsonValue::String(channel.to_owned()),
+            Some(channel @ ("stable" | "beta" | "nightly")) => {
+                JsonValue::String(channel.to_owned())
+            }
             _ => JsonValue::String(default_update_channel().to_owned()),
         },
         LAST_UPDATE_CHECK_AT => {

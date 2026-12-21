@@ -105,6 +105,8 @@ impl Error {
 /// Release channel targeted by an update feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
+    /// Continuous development channel (`nightly`); accepts nightly, beta, and stable versions.
+    Nightly,
     /// Pre-release channel (`beta`); accepts both beta and stable versions.
     Beta,
     /// Production channel (`stable`); accepts only non-prerelease versions.
@@ -116,6 +118,7 @@ impl Channel {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Nightly => "nightly",
             Self::Beta => "beta",
             Self::Stable => "stable",
         }
@@ -133,10 +136,11 @@ impl FromStr for Channel {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
+            "nightly" => Ok(Self::Nightly),
             "beta" => Ok(Self::Beta),
             "stable" => Ok(Self::Stable),
             other => Err(Error::InvalidArgument(format!(
-                "unsupported channel {other:?} (expected \"beta\" or \"stable\")"
+                "unsupported channel {other:?} (expected \"nightly\", \"beta\", or \"stable\")"
             ))),
         }
     }
@@ -196,7 +200,7 @@ impl FromStr for Platform {
     }
 }
 
-/// Validated DangoFBT calendar version (`YY.M.PATCH` with optional `-beta.N`).
+/// Validated DangoFBT calendar version (`YY.M.PATCH` with optional `-beta.N` or `-nightly.N`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalVer {
     /// Two-digit UTC year (`10..=99`).
@@ -205,8 +209,10 @@ pub struct CalVer {
     pub month: u8,
     /// Monthly release counter (`0..=65535`).
     pub patch: u16,
-    /// Continuous beta counter across month boundaries (`>= 1`) if prerelease.
+    /// Continuous beta counter across month boundaries (`>= 1`) if `-beta.N`.
     pub beta: Option<u64>,
+    /// Continuous nightly counter (`>= 1`, e.g. `1` or `20261221`) if `-nightly.N`.
+    pub nightly: Option<u64>,
     /// Parsed SemVer value used for NSH precedence comparison.
     pub semver: semver::Version,
     /// Original version string.
@@ -214,7 +220,7 @@ pub struct CalVer {
 }
 
 impl CalVer {
-    /// Parses and validates a DangoFBT CalVer string (`YY.M.PATCH[-beta.N]`).
+    /// Parses and validates a DangoFBT CalVer string (`YY.M.PATCH[-(beta|nightly).N]`).
     pub fn parse(raw: &str) -> Result<Self, Error> {
         if raw.is_empty() {
             return Err(Error::Validation("version must not be empty".into()));
@@ -281,12 +287,16 @@ impl CalVer {
             ))
         })?;
 
-        let beta = match pre {
-            None => None,
+        let (beta, nightly) = match pre {
+            None => (None, None),
             Some(prerelease) => {
-                let Some(num_str) = prerelease.strip_prefix("beta.") else {
+                let (kind, num_str) = if let Some(rest) = prerelease.strip_prefix("beta.") {
+                    ("beta", rest)
+                } else if let Some(rest) = prerelease.strip_prefix("nightly.") {
+                    ("nightly", rest)
+                } else {
                     return Err(Error::Validation(format!(
-                        "version {raw:?} prerelease must be `-beta.N` (N >= 1), got {prerelease:?}"
+                        "version {raw:?} prerelease must be `-beta.N` or `-nightly.N` (N >= 1), got {prerelease:?}"
                     )));
                 };
                 if num_str.is_empty()
@@ -294,18 +304,22 @@ impl CalVer {
                     || num_str.starts_with('0')
                 {
                     return Err(Error::Validation(format!(
-                        "version {raw:?} beta counter must be a positive unpadded integer, got {num_str:?}"
+                        "version {raw:?} {kind} counter must be a positive unpadded integer, got {num_str:?}"
                     )));
                 }
                 let n: u64 = num_str.parse().map_err(|_| {
-                    Error::Validation(format!("version {raw:?} has invalid beta counter"))
+                    Error::Validation(format!("version {raw:?} has invalid {kind} counter"))
                 })?;
                 if n == 0 {
                     return Err(Error::Validation(format!(
-                        "version {raw:?} beta counter must be >= 1"
+                        "version {raw:?} {kind} counter must be >= 1"
                     )));
                 }
-                Some(n)
+                if kind == "beta" {
+                    (Some(n), None)
+                } else {
+                    (None, Some(n))
+                }
             }
         };
 
@@ -317,6 +331,7 @@ impl CalVer {
             month,
             patch,
             beta,
+            nightly,
             semver,
             raw: raw.to_owned(),
         })
@@ -328,20 +343,36 @@ impl CalVer {
         self.beta.is_some()
     }
 
-    /// Rejects publishing a prerelease version to the `stable` channel.
+    /// Returns `true` when this version has a `-nightly.N` prerelease suffix.
+    #[must_use]
+    pub const fn is_nightly(&self) -> bool {
+        self.nightly.is_some()
+    }
+
+    /// Returns `true` when this version has any prerelease suffix (`-beta.N` or `-nightly.N`).
+    #[must_use]
+    pub const fn is_prerelease(&self) -> bool {
+        self.beta.is_some() || self.nightly.is_some()
+    }
+
+    /// Rejects publishing an incompatible prerelease version to `channel`.
     pub fn ensure_channel_allowed(&self, channel: Channel) -> Result<(), Error> {
-        if channel == Channel::Stable && self.is_beta() {
-            return Err(Error::Validation(format!(
+        match channel {
+            Channel::Stable if self.is_prerelease() => Err(Error::Validation(format!(
                 "cannot publish prerelease version {} to the stable channel",
                 self.raw
-            )));
+            ))),
+            Channel::Beta if self.is_nightly() => Err(Error::Validation(format!(
+                "cannot publish nightly version {} to the beta channel",
+                self.raw
+            ))),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Verifies that `self` strictly advances beyond `previous` under SemVer
-    /// precedence and preserves the continuous cross-month beta counter when
-    /// both versions are betas.
+    /// precedence and preserves continuous prerelease counters for matching
+    /// prerelease tracks.
     pub fn ensure_newer_than(&self, previous: &Self) -> Result<(), Error> {
         if self.semver <= previous.semver {
             return Err(Error::Validation(format!(
@@ -354,6 +385,14 @@ impl CalVer {
         {
             return Err(Error::Validation(format!(
                 "beta counter in {} must continue increasing past {} (beta.{cur_beta} <= beta.{prev_beta})",
+                self.raw, previous.raw
+            )));
+        }
+        if let (Some(prev_nightly), Some(cur_nightly)) = (previous.nightly, self.nightly)
+            && cur_nightly <= prev_nightly
+        {
+            return Err(Error::Validation(format!(
+                "nightly counter in {} must continue increasing past {} (nightly.{cur_nightly} <= nightly.{prev_nightly})",
                 self.raw, previous.raw
             )));
         }

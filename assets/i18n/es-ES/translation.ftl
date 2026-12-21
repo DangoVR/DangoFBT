@@ -2998,6 +2998,7 @@ settings-about-updates-description = Comprueba si hay nuevas versiones de { -app
 settings-about-updates-channel = Canal de publicación
 settings-about-updates-channel-stable = Estable
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = El cambio de canal se aplicará cuando termine la actualización actual.
 settings-about-updates-auto_check = Comprobar automáticamente una vez al día
 settings-about-updates-auto_check-description = Comprueba en segundo plano tras iniciar. Nunca descarga ni reinicia automáticamente.

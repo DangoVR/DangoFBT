@@ -2985,6 +2985,7 @@ settings-about-updates-description = Controleer op nieuwe versies van { -app-nam
 settings-about-updates-channel = Releasekanaal
 settings-about-updates-channel-stable = Stabiel
 settings-about-updates-channel-beta = Bèta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = De kanaalwijziging wordt toegepast nadat de huidige update is voltooid.
 settings-about-updates-auto_check = Eenmaal per dag automatisch controleren
 settings-about-updates-auto_check-description = Controleert na het opstarten op de achtergrond. Downloadt of herstart nooit automatisch.

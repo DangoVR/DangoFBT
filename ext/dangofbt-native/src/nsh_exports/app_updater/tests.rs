@@ -55,6 +55,7 @@ fn sample_updater_config_bytes(version: &str, base_url: &str) -> Vec<u8> {
         "url": format!("{base_url}/stable/latest.json"),
         "channels": {
             "beta": format!("{base_url}/beta/latest.json"),
+            "nightly": format!("{base_url}/nightly/latest.json"),
         },
         "publicKey": TEST_PUBLIC_KEY,
     }))
@@ -250,6 +251,10 @@ fn failure_log_reads_bounded_and_clears_cleanly() {
 
 #[test]
 fn update_preferences_normalize_channel_autocheck_and_timestamp() {
+    assert_eq!(
+        default_update_channel_for_version("26.12.0-nightly.1"),
+        "nightly"
+    );
     assert_eq!(default_update_channel_for_version("26.12.0-beta.2"), "beta");
     assert_eq!(default_update_channel_for_version("26.12.0"), "stable");
 
@@ -263,6 +268,10 @@ fn update_preferences_normalize_channel_autocheck_and_timestamp() {
     );
     assert_eq!(
         normalized_preference(UPDATE_CHANNEL, json!("nightly")),
+        json!("nightly")
+    );
+    assert_eq!(
+        normalized_preference(UPDATE_CHANNEL, json!("canary")),
         json!(default_update_channel_for_version(env!(
             "DANGOFBT_APP_VERSION"
         )))
@@ -399,7 +408,10 @@ mod desktop_tests {
         assert!(assessed.updater_configured);
         assert!(assessed.can_install_windows_setup);
         assert!(!assessed.can_install_standalone);
-        assert_eq!(assessed.available_channels, vec!["stable", "beta"]);
+        assert_eq!(
+            assessed.available_channels,
+            vec!["stable", "beta", "nightly"]
+        );
         assert!(assessed.extra_user_entries.is_empty());
 
         // Stale config version mismatch disables automated installs.
@@ -1052,7 +1064,7 @@ mod desktop_tests {
 
         // Undeclared channel rejected.
         assert!(
-            check_windows_setup_from_config(&eq_cfg, TEST_APP_ID, "26.12.0", "nightly", "en")
+            check_windows_setup_from_config(&eq_cfg, TEST_APP_ID, "26.12.0", "canary", "en")
                 .is_err()
         );
     }

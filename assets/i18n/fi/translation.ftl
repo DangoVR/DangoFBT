@@ -2991,6 +2991,7 @@ settings-about-updates-description = Tarkista uudet { -app-name }-julkaisut kesk
 settings-about-updates-channel = Julkaisukanava
 settings-about-updates-channel-stable = Vakaa
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanavan vaihto otetaan käyttöön nykyisen päivityksen päätyttyä.
 settings-about-updates-auto_check = Tarkista automaattisesti kerran päivässä
 settings-about-updates-auto_check-description = Tarkistaa taustalla käynnistyksen jälkeen. Ei koskaan lataa tai käynnisty uudelleen automaattisesti.

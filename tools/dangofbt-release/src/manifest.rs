@@ -546,7 +546,7 @@ pub struct CheckPromotionOptions {
     pub expected_id: String,
     /// Expected Ed25519 public key (base64).
     pub expected_public_key: String,
-    /// Target channel being promoted (`beta` or `stable`).
+    /// Target channel being promoted (`nightly`, `beta`, or `stable`).
     pub channel: Channel,
     /// Required platform keys in the candidate feed.
     pub require_platforms: Vec<String>,
@@ -560,6 +560,10 @@ pub struct CheckPromotionOptions {
     pub live_beta_manifest: Option<PathBuf>,
     /// Optional live build number currently on `beta`.
     pub live_beta_build: Option<u64>,
+    /// Optional path to the currently live `latest.json` on `nightly` (if published).
+    pub live_nightly_manifest: Option<PathBuf>,
+    /// Optional live build number currently on `nightly`.
+    pub live_nightly_build: Option<u64>,
 }
 
 /// Summary produced by [`check_promotion`].
@@ -572,13 +576,16 @@ pub struct CheckPromotionReport {
     /// `true` when promoting `stable` and the live `beta` feed exists with an older SemVer,
     /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `beta`.
     pub advance_beta: bool,
+    /// `true` when promoting `stable` or `beta` and the live `nightly` feed exists with an older SemVer,
+    /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `nightly`.
+    pub advance_nightly: bool,
     /// Verified feed details.
     pub feed: VerifyFeedReport,
 }
 
 /// Validates that a staged candidate may safely promote to `opts.channel`
 /// without version/build regression across channels, and reports whether a
-/// `stable` promotion should also advance the `beta` channel.
+/// promotion should also advance downstream channels (`beta` / `nightly`).
 pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionReport, Error> {
     if let Some(build) = opts.candidate_build {
         validate_build_number(build)?;
@@ -597,6 +604,7 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
 
     let live_stable_ver = read_live_manifest_version(opts.live_stable_manifest.as_deref())?;
     let live_beta_ver = read_live_manifest_version(opts.live_beta_manifest.as_deref())?;
+    let live_nightly_ver = read_live_manifest_version(opts.live_nightly_manifest.as_deref())?;
 
     match opts.channel {
         Channel::Stable => {
@@ -623,10 +631,23 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                     "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
                 )));
             }
+            let advance_nightly = live_nightly_ver
+                .as_ref()
+                .is_some_and(|nightly_ver| candidate_ver.semver > nightly_ver.semver);
+            if advance_nightly
+                && let (Some(cand_build), Some(prev_nightly_build)) =
+                    (opts.candidate_build, opts.live_nightly_build)
+                && cand_build <= prev_nightly_build
+            {
+                return Err(Error::Manifest(format!(
+                    "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
+                )));
+            }
             Ok(CheckPromotionReport {
                 version: feed.version.clone(),
                 channel: opts.channel,
                 advance_beta,
+                advance_nightly,
                 feed,
             })
         }
@@ -653,10 +674,64 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                     )));
                 }
             }
+            let advance_nightly = live_nightly_ver
+                .as_ref()
+                .is_some_and(|nightly_ver| candidate_ver.semver > nightly_ver.semver);
+            if advance_nightly
+                && let (Some(cand_build), Some(prev_nightly_build)) =
+                    (opts.candidate_build, opts.live_nightly_build)
+                && cand_build <= prev_nightly_build
+            {
+                return Err(Error::Manifest(format!(
+                    "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
+                )));
+            }
             Ok(CheckPromotionReport {
                 version: feed.version.clone(),
                 channel: opts.channel,
                 advance_beta: false,
+                advance_nightly,
+                feed,
+            })
+        }
+        Channel::Nightly => {
+            if let Some(prev_nightly) = &live_nightly_ver {
+                candidate_ver.ensure_newer_than(prev_nightly)?;
+            }
+            if let Some(prev_beta) = &live_beta_ver {
+                candidate_ver.ensure_newer_than(prev_beta)?;
+            }
+            if let Some(prev_stable) = &live_stable_ver {
+                candidate_ver.ensure_newer_than(prev_stable)?;
+            }
+            if let Some(cand_build) = opts.candidate_build {
+                if let Some(prev_nightly_build) = opts.live_nightly_build
+                    && cand_build <= prev_nightly_build
+                {
+                    return Err(Error::Manifest(format!(
+                        "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
+                    )));
+                }
+                if let Some(prev_beta_build) = opts.live_beta_build
+                    && cand_build <= prev_beta_build
+                {
+                    return Err(Error::Manifest(format!(
+                        "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
+                    )));
+                }
+                if let Some(prev_stable_build) = opts.live_stable_build
+                    && cand_build <= prev_stable_build
+                {
+                    return Err(Error::Manifest(format!(
+                        "candidate build {cand_build} is not strictly greater than live stable build {prev_stable_build}"
+                    )));
+                }
+            }
+            Ok(CheckPromotionReport {
+                version: feed.version.clone(),
+                channel: opts.channel,
+                advance_beta: false,
+                advance_nightly: false,
                 feed,
             })
         }

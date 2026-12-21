@@ -2991,6 +2991,7 @@ settings-about-updates-description = Se etter nye { -app-name }-utgivelser uten 
 settings-about-updates-channel = Utgivelseskanal
 settings-about-updates-channel-stable = Stabil
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanalbytte trer i kraft når den pågående oppdateringen er ferdig.
 settings-about-updates-auto_check = Sjekk automatisk én gang om dagen
 settings-about-updates-auto_check-description = Sjekker i bakgrunnen etter oppstart. Laster aldri ned eller starter på nytt automatisk.

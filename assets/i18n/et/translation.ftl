@@ -3006,6 +3006,7 @@ settings-about-updates-description = Kontrolli uusi { -app-name } väljalaskeid 
 settings-about-updates-channel = Väljalaskekanal
 settings-about-updates-channel-stable = Stabiilne
 settings-about-updates-channel-beta = Beeta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanali vahetus rakendub pärast käimasoleva värskenduse lõppu.
 settings-about-updates-auto_check = Kontrolli automaatselt kord päevas
 settings-about-updates-auto_check-description = Kontrollib pärast käivitamist taustal. Ei laadi kunagi automaatselt alla ega taaskäivita.

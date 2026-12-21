@@ -21,6 +21,14 @@
   "window": {
     "restoreBounds": true
   },
+  "updater": {
+    "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+    "channels": {
+      "beta": "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      "nightly": "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
+    },
+    "publicKey": "t+aWwfi6JU1wT4sRdQTRZwT4Mw4dA+CpKuc0gUAEJk0="
+  },
   "android": {
     "targetSdk": 37,
     "usesCleartextTraffic": true,

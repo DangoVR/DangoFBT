@@ -2997,6 +2997,7 @@ settings-about-updates-description = Check fow mew { -app-name } weweases withou
 settings-about-updates-channel = Wewease channew
 settings-about-updates-channel-stable = Stabwe
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightwy
 settings-about-updates-channel-deferred = Channew switch wiww appwy aftew the cuwwent update finishes~
 settings-about-updates-auto_check = Check automaticawwy once a day
 settings-about-updates-auto_check-description = Checks in the backgwound aftew stawtup. Nevew downwoads ow westawts automaticawwy~

@@ -3082,6 +3082,7 @@ settings-about-updates-description = تحقق من إصدارات { -app-name } 
 settings-about-updates-channel = قناة الإصدار
 settings-about-updates-channel-stable = مستقر
 settings-about-updates-channel-beta = تجريبي
+settings-about-updates-channel-nightly = إصدار ليلي
 settings-about-updates-channel-deferred = سيُطبّق تبديل القناة بعد انتهاء التحديث الحالي.
 settings-about-updates-auto_check = التحقق تلقائيًا مرة واحدة يوميًا
 settings-about-updates-auto_check-description = يتحقق في الخلفية بعد بدء التشغيل. لا ينزّل التحديثات ولا يعيد التشغيل تلقائيًا أبدًا.

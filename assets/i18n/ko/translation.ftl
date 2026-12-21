@@ -2926,6 +2926,7 @@ settings-about-updates-description = 트래킹을 중단하지 않고 새 { -app
 settings-about-updates-channel = 릴리스 채널
 settings-about-updates-channel-stable = 안정 버전
 settings-about-updates-channel-beta = 베타
+settings-about-updates-channel-nightly = 나이틀리
 settings-about-updates-channel-deferred = 현재 업데이트가 완료된 후 채널 변경이 적용됩니다.
 settings-about-updates-auto_check = 하루에 한 번 자동 확인
 settings-about-updates-auto_check-description = 시작 후 백그라운드에서 확인합니다. 자동으로 다운로드하거나 재시작하지 않습니다.

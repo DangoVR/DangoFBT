@@ -3051,6 +3051,7 @@ settings-about-updates-description = Перевіряйте наявність �
 settings-about-updates-channel = Канал випусків
 settings-about-updates-channel-stable = Стабільний
 settings-about-updates-channel-beta = Бета
+settings-about-updates-channel-nightly = Нічна
 settings-about-updates-channel-deferred = Перемикання каналу застосується після завершення поточного оновлення.
 settings-about-updates-auto_check = Перевіряти автоматично раз на день
 settings-about-updates-auto_check-description = Перевіряє у фоновому режимі після запуску. Ніколи не завантажує і не перезапускає автоматично.

@@ -2920,6 +2920,7 @@ settings-about-updates-description = 在不中断追踪的情况下检查新的 
 settings-about-updates-channel = 发布通道
 settings-about-updates-channel-stable = 稳定版
 settings-about-updates-channel-beta = 测试版
+settings-about-updates-channel-nightly = 每夜构建版
 settings-about-updates-channel-deferred = 当前更新完成后将切换发布通道。
 settings-about-updates-auto_check = 每天自动检查一次
 settings-about-updates-auto_check-description = 启动后在后台检查，不会自动下载或重启。

@@ -2911,6 +2911,7 @@ settings-about-updates-description = トラッキングを中断せずに { -app
 settings-about-updates-channel = リリースチャンネル
 settings-about-updates-channel-stable = 安定版
 settings-about-updates-channel-beta = ベータ版
+settings-about-updates-channel-nightly = ナイトリー版
 settings-about-updates-channel-deferred = チャンネルの切り替えは現在のアップデート完了後に適用されます。
 settings-about-updates-auto_check = 1日1回自動的に確認する
 settings-about-updates-auto_check-description = 起動後にバックグラウンドで確認します。自動ダウンロードや自動再起動は行いません。

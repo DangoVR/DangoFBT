@@ -2920,6 +2920,7 @@ settings-about-updates-description = ตรวจสอบเวอร์ชั�
 settings-about-updates-channel = ช่องทางรุ่นเผยแพร่
 settings-about-updates-channel-stable = เสถียร
 settings-about-updates-channel-beta = เบต้า
+settings-about-updates-channel-nightly = ไนท์ลี
 settings-about-updates-channel-deferred = การสลับช่องทางจะมีผลหลังจากการอัปเดตปัจจุบันเสร็จสิ้น
 settings-about-updates-auto_check = ตรวจสอบอัตโนมัติวันละครั้ง
 settings-about-updates-auto_check-description = ตรวจสอบในพื้นหลังหลังเปิดแอป จะไม่ดาวน์โหลดหรือรีสตาร์ทอัตโนมัติ

@@ -355,7 +355,15 @@ test("AboutSettings update card supports check, TopBar pill persistence across n
   expect(app.shows("text:phase:available")).toBe(true);
   expect(app.shows("text:/Release notes for stable update/")).toBe(true);
 
-  // Switching channel via Select invalidates the stable offer and switches to beta.
+  // Switching channel via Select invalidates the stable offer and switches to nightly, then beta.
+  const nightlyLabel = NativeI18n.format("en", "settings-about-updates-channel-nightly");
+  await app.press("id:about-updates-channel");
+  await app.waitFor(`text:${nightlyLabel}`);
+  await app.press(`text:${nightlyLabel}`);
+  await app.waitFor("text:channel:nightly");
+  expect(app.shows("text:phase:idle")).toBe(true);
+  expect(app.shows("id:topbar-update-pill")).toBe(false);
+
   const betaLabel = NativeI18n.format("en", "settings-about-updates-channel-beta");
   await app.press("id:about-updates-channel");
   await app.waitFor(`text:${betaLabel}`);

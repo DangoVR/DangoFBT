@@ -99,7 +99,13 @@ class TestUpdaterConfigGeneration(unittest.TestCase):
         self.assertEqual(cfg["build"], 2)
         self.assertIsInstance(cfg["build"], int)
         self.assertEqual(cfg["url"], "https://updates.dangovr.dev/dangofbt/stable/latest.json")
-        self.assertEqual(cfg["channels"], {"beta": "https://updates.dangovr.dev/dangofbt/beta/latest.json"})
+        self.assertEqual(
+            cfg["channels"],
+            {
+                "beta": "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+                "nightly": "https://updates.dangovr.dev/dangofbt/nightly/latest.json",
+            },
+        )
         self.assertEqual(cfg["publicKey"], TEST_KEY_A)
         self.assertNotIn("extensions", cfg)
         self.assertNotIn("packages", cfg)
@@ -122,6 +128,7 @@ class TestUpdaterConfigGeneration(unittest.TestCase):
                 "DANGOFBT_UPDATER_PUBLIC_KEY": TEST_KEY_B,
                 "DANGOFBT_UPDATER_URL": "https://override.example/stable/latest.json",
                 "DANGOFBT_UPDATER_BETA_URL": "https://override.example/beta/latest.json",
+                "DANGOFBT_UPDATER_NIGHTLY_URL": "https://override.example/nightly/latest.json",
             },
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -129,7 +136,7 @@ class TestUpdaterConfigGeneration(unittest.TestCase):
         self.assertEqual(cfg["publicKey"], TEST_KEY_B)
         self.assertEqual(cfg["url"], "https://override.example/stable/latest.json")
         self.assertEqual(cfg["channels"]["beta"], "https://override.example/beta/latest.json")
-        self.assertEqual(cfg["channels"]["nightly"], "https://old.example/nightly/latest.json")
+        self.assertEqual(cfg["channels"]["nightly"], "https://override.example/nightly/latest.json")
 
     def test_extensions_only_without_public_key(self) -> None:
         data = self.base_manifest()

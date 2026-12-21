@@ -2976,6 +2976,7 @@ settings-about-updates-description = Nach neuen { -app-name }-Versionen suchen, 
 settings-about-updates-channel = Release-Kanal
 settings-about-updates-channel-stable = Stabil
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Der Kanalwechsel wird nach Abschluss des aktuellen Updates angewendet.
 settings-about-updates-auto_check = Einmal täglich automatisch prüfen
 settings-about-updates-auto_check-description = Prüft nach dem Start im Hintergrund. Lädt niemals automatisch herunter und startet nicht automatisch neu.

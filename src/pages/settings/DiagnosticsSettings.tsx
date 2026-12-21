@@ -112,9 +112,11 @@ function distributionLabel(
 }
 
 function channelLabel(t: SettingsFormProps["store"]["t"], channel: UpdateChannel): string {
-  return channel === "beta"
-    ? t("settings-about-updates-channel-beta")
-    : t("settings-about-updates-channel-stable");
+  switch (channel) {
+    case "nightly": return t("settings-about-updates-channel-nightly");
+    case "beta": return t("settings-about-updates-channel-beta");
+    default: return t("settings-about-updates-channel-stable");
+  }
 }
 
 function blockerLabel(t: SettingsFormProps["store"]["t"], kind: ActivityBlockerKind): string {
@@ -343,7 +345,7 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
                 disabled={phase() === "installing" || channelItems().length <= 1}
                 accessibilityLabel={t("settings-about-updates-channel")}
                 onChange={({ value }) => {
-                  if (value === "stable" || value === "beta") {
+                  if (value === "stable" || value === "beta" || value === "nightly") {
                     void props.updates.selectChannel(value);
                   }
                 }}

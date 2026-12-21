@@ -13,6 +13,7 @@
 #   DANGOFBT_UPDATER_PUBLIC_KEY=<32B base64>        override nsh.json updater.publicKey
 #   DANGOFBT_UPDATER_URL=<https-url>                override stable updater feed URL
 #   DANGOFBT_UPDATER_BETA_URL=<https-url>           override beta updater feed URL
+#   DANGOFBT_UPDATER_NIGHTLY_URL=<https-url>        override nightly updater feed URL
 #   DANGOFBT_MACOS_SIGN_IDENTITY=<identity>         default macOS signing identity (default: -)
 #   DANGOFBT_MACOS_NOTARY_PROFILE=<profile>         keychain profile for xcrun notarytool
 #   DANGOFBT_MACOS_APPLE_ID / APPLE_ID              Apple ID for xcrun notarytool
@@ -86,6 +87,7 @@ from pathlib import Path
 
 DEFAULT_STABLE_URL = "https://updates.dangovr.dev/dangofbt/stable/latest.json"
 DEFAULT_BETA_URL = "https://updates.dangovr.dev/dangofbt/beta/latest.json"
+DEFAULT_NIGHTLY_URL = "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
 CHANNEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -263,6 +265,12 @@ if env_beta:
     channels["beta"] = env_beta
 elif not channels.get("beta"):
     channels["beta"] = DEFAULT_BETA_URL
+
+env_nightly = os.environ.get("DANGOFBT_UPDATER_NIGHTLY_URL", "").strip()
+if env_nightly:
+    channels["nightly"] = env_nightly
+elif not channels.get("nightly"):
+    channels["nightly"] = DEFAULT_NIGHTLY_URL
 
 validated_channels = {}
 for ch_name, ch_url in channels.items():

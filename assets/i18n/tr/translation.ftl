@@ -2990,6 +2990,7 @@ settings-about-updates-description = Takibi kesintiye uğratmadan yeni { -app-na
 settings-about-updates-channel = Sürüm kanalı
 settings-about-updates-channel-stable = Kararlı
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanal değişikliği mevcut güncelleme tamamlandıktan sonra uygulanacaktır.
 settings-about-updates-auto_check = Günde bir kez otomatik denetle
 settings-about-updates-auto_check-description = Başlangıçtan sonra arka planda denetler. Asla otomatik olarak indirmez veya yeniden başlatmaz.

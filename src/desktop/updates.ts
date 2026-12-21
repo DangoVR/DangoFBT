@@ -14,7 +14,7 @@ import { isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 
 export const DAILY_UPDATE_CHECK_INTERVAL_MS = 86_400_000;
 
-export type UpdateChannel = "stable" | "beta";
+export type UpdateChannel = "stable" | "beta" | "nightly";
 
 export type UpdateDistribution =
   | "windows-installed"
@@ -196,7 +196,7 @@ const KNOWN_DISTRIBUTIONS: ReadonlySet<UpdateDistribution> = new Set([
 ]);
 
 function isUpdateChannel(value: unknown): value is UpdateChannel {
-  return value === "stable" || value === "beta";
+  return value === "stable" || value === "beta" || value === "nightly";
 }
 
 function isManagedFormat(value: unknown): value is ManagedPackageFormat {

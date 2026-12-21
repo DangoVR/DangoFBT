@@ -3049,6 +3049,7 @@ settings-about-updates-description = Kontrolujte nová vydání { -app-name } be
 settings-about-updates-channel = Kanál vydání
 settings-about-updates-channel-stable = Stabilní
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Přepnutí kanálu se použije po dokončení aktuální aktualizace.
 settings-about-updates-auto_check = Automaticky kontrolovat jednou denně
 settings-about-updates-auto_check-description = Kontroluje na pozadí po spuštění. Nikdy automaticky nestahuje ani nerestartuje.

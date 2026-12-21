@@ -31,6 +31,7 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
 $defaultStableFeedUrl = "https://updates.dangovr.dev/dangofbt/stable/latest.json"
 $defaultBetaFeedUrl = "https://updates.dangovr.dev/dangofbt/beta/latest.json"
+$defaultNightlyFeedUrl = "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
 
 function Assert-ValidBuildNumber {
     param($RawBuild)
@@ -267,6 +268,11 @@ function Build-UpdaterConfigJson {
         $channels['beta'] = $env:DANGOFBT_UPDATER_BETA_URL.Trim()
     } elseif (-not $channels.Contains('beta') -or [string]::IsNullOrWhiteSpace([string]$channels['beta'])) {
         $channels['beta'] = $defaultBetaFeedUrl
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_NIGHTLY_URL)) {
+        $channels['nightly'] = $env:DANGOFBT_UPDATER_NIGHTLY_URL.Trim()
+    } elseif (-not $channels.Contains('nightly') -or [string]::IsNullOrWhiteSpace([string]$channels['nightly'])) {
+        $channels['nightly'] = $defaultNightlyFeedUrl
     }
 
     foreach ($channelName in @($channels.Keys)) {

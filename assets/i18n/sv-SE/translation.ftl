@@ -2987,6 +2987,7 @@ settings-about-updates-description = Sök efter nya { -app-name }-versioner utan
 settings-about-updates-channel = Utgivningskanal
 settings-about-updates-channel-stable = Stabil
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Kanalbytet träder i kraft när den pågående uppdateringen är klar.
 settings-about-updates-auto_check = Sök automatiskt en gång om dagen
 settings-about-updates-auto_check-description = Söker i bakgrunden efter start. Laddar aldrig ned eller startar om automatiskt.

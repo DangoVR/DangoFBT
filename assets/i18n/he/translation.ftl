@@ -2990,6 +2990,7 @@ settings-about-updates-description = בדיקת גרסאות חדשות של { -
 settings-about-updates-channel = ערוץ הפצה
 settings-about-updates-channel-stable = יציב
 settings-about-updates-channel-beta = בטא
+settings-about-updates-channel-nightly = לילי
 settings-about-updates-channel-deferred = החלפת הערוץ תחול לאחר סיום העדכון הנוכחי.
 settings-about-updates-auto_check = בדיקה אוטומטית פעם ביום
 settings-about-updates-auto_check-description = בודק ברקע לאחר ההפעלה. לעולם לא מוריד או מפעיל מחדש באופן אוטומטי.

@@ -2990,6 +2990,7 @@ settings-about-updates-description = Controlla la disponibilità di nuove versio
 settings-about-updates-channel = Canale di rilascio
 settings-about-updates-channel-stable = Stabile
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Il cambio di canale verrà applicato al termine dell’aggiornamento corrente.
 settings-about-updates-auto_check = Controlla automaticamente una volta al giorno
 settings-about-updates-auto_check-description = Controlla in background dopo l’avvio. Non scarica e non riavvia mai automaticamente.

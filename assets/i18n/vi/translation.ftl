@@ -2937,6 +2937,7 @@ settings-about-updates-description = Kiểm tra phiên bản { -app-name } mới
 settings-about-updates-channel = Kênh phát hành
 settings-about-updates-channel-stable = Ổn định
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Thay đổi kênh sẽ được áp dụng sau khi bản cập nhật hiện tại hoàn tất.
 settings-about-updates-auto_check = Tự động kiểm tra mỗi ngày một lần
 settings-about-updates-auto_check-description = Kiểm tra trong nền sau khi khởi động. Không bao giờ tự động tải xuống hoặc khởi động lại.

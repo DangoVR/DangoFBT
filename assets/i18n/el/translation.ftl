@@ -3006,6 +3006,7 @@ settings-about-updates-description = Ελέγξτε για νέες εκδόσε
 settings-about-updates-channel = Κανάλι εκδόσεων
 settings-about-updates-channel-stable = Σταθερό
 settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-nightly = Nightly
 settings-about-updates-channel-deferred = Η αλλαγή καναλιού θα εφαρμοστεί μόλις ολοκληρωθεί η τρέχουσα ενημέρωση.
 settings-about-updates-auto_check = Αυτόματος έλεγχος μία φορά την ημέρα
 settings-about-updates-auto_check-description = Ελέγχει στο παρασκήνιο μετά την εκκίνηση. Δεν πραγματοποιεί ποτέ αυτόματη λήψη ή επανεκκίνηση.

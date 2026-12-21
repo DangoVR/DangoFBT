@@ -263,7 +263,7 @@ function readPreferences(json: unknown): UiPreferences {
     } else if (key === "closeBehavior") {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
     } else if (key === "updateChannel") {
-      if (value === "stable" || value === "beta") merged.updateChannel = value;
+      if (value === "stable" || value === "beta" || value === "nightly") merged.updateChannel = value;
     } else if (key === "lastUpdateCheckAt") {
       if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
         merged.lastUpdateCheckAt = Math.trunc(value);

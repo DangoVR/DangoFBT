@@ -2928,6 +2928,7 @@ settings-about-updates-description = 在不中斷追蹤的情況下檢查新的 
 settings-about-updates-channel = 發布頻道
 settings-about-updates-channel-stable = 穩定版
 settings-about-updates-channel-beta = 測試版
+settings-about-updates-channel-nightly = 每日建置版
 settings-about-updates-channel-deferred = 目前更新完成後將套用頻道切換。
 settings-about-updates-auto_check = 每天自動檢查一次
 settings-about-updates-auto_check-description = 啟動後在背景檢查，不會自動下載或重新啟動。

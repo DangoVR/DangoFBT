@@ -492,11 +492,31 @@ fn calver_unpadded_january_rollover_and_cross_month_beta() {
     assert!(dec_beta.ensure_newer_than(&dec_beta).is_err());
     assert!(dec_beta.ensure_newer_than(&jan_beta_ok).is_err());
 
-    // Channel policy.
+    // Channel policy (including nightly).
+    let dec_nightly = CalVer::parse("26.12.0-nightly.1").expect("dec nightly");
+    let jan_nightly_ok = CalVer::parse("27.1.0-nightly.2").expect("jan nightly 2");
+    assert!(dec_nightly.is_nightly());
+    assert!(dec_nightly.is_prerelease());
+    assert!(dec_nightly.ensure_newer_than(&dec_beta).is_ok());
+    assert!(dec_stable.ensure_newer_than(&dec_nightly).is_ok());
+    assert!(jan_nightly_ok.ensure_newer_than(&dec_nightly).is_ok());
+    assert!(
+        CalVer::parse("27.1.0-nightly.1")
+            .expect("nightly reset")
+            .ensure_newer_than(&dec_nightly)
+            .is_err()
+    );
+    assert!(CalVer::parse("27.1.0-nightly.0").is_err());
+    assert!(CalVer::parse("27.1.0-nightly.01").is_err());
+    assert!(dec_nightly.ensure_channel_allowed(Channel::Nightly).is_ok());
+    assert!(dec_nightly.ensure_channel_allowed(Channel::Beta).is_err());
+    assert!(dec_nightly.ensure_channel_allowed(Channel::Stable).is_err());
+    assert!(dec_beta.ensure_channel_allowed(Channel::Nightly).is_ok());
     assert!(dec_beta.ensure_channel_allowed(Channel::Beta).is_ok());
     assert!(dec_beta.ensure_channel_allowed(Channel::Stable).is_err());
     assert!(jan_stable.ensure_channel_allowed(Channel::Stable).is_ok());
     assert!(jan_stable.ensure_channel_allowed(Channel::Beta).is_ok());
+    assert!(jan_stable.ensure_channel_allowed(Channel::Nightly).is_ok());
 
     // Build number 16-bit FILEVERSION range.
     assert!(validate_build_number(0).is_err());
@@ -2050,7 +2070,18 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-beta.1","platforms":{}}"#,
     );
 
-    // 1. Newer stable advances older live beta (27.1.0 > 27.1.0-beta.3).
+    let live_nightly_old = tmp.path().join("live-nightly-old.json");
+    write_file(
+        &live_nightly_old,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.4","platforms":{}}"#,
+    );
+    let live_nightly_newer = tmp.path().join("live-nightly-newer.json");
+    write_file(
+        &live_nightly_newer,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-nightly.5","platforms":{}}"#,
+    );
+
+    // 1. Newer stable advances older live beta and older live nightly (27.1.0 > 27.1.0-nightly.4 > 27.1.0-beta.3).
     let rep = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: cand_dir.clone(),
         candidate_assets_dir: Some(tmp.path().to_path_buf()),
@@ -2063,11 +2094,14 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_stable_build: Some(10),
         live_beta_manifest: Some(live_beta_old.clone()),
         live_beta_build: Some(14),
+        live_nightly_manifest: Some(live_nightly_old.clone()),
+        live_nightly_build: Some(14),
     })
-    .expect("stable newer than both live stable and live beta passes");
+    .expect("stable newer than live stable, beta, and nightly passes");
     assert!(rep.advance_beta);
+    assert!(rep.advance_nightly);
 
-    // 2. Stable older than live beta does NOT overwrite newer live beta.
+    // 2. Stable older than live beta / live nightly does NOT overwrite newer prerelease feeds.
     let rep2 = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: cand_dir.clone(),
         candidate_assets_dir: None,
@@ -2080,9 +2114,12 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_stable_build: Some(10),
         live_beta_manifest: Some(live_beta_newer),
         live_beta_build: Some(16),
+        live_nightly_manifest: Some(live_nightly_newer),
+        live_nightly_build: Some(17),
     })
-    .expect("stable newer than live stable passes without downgrading newer beta");
+    .expect("stable newer than live stable passes without downgrading newer beta/nightly");
     assert!(!rep2.advance_beta);
+    assert!(!rep2.advance_nightly);
 
     // 3. Reject non-increasing build number against live stable.
     assert!(
@@ -2098,6 +2135,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_stable_build: Some(10),
             live_beta_manifest: None,
             live_beta_build: None,
+            live_nightly_manifest: None,
+            live_nightly_build: None,
         })
         .is_err()
     );
@@ -2121,6 +2160,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_stable_build: Some(15),
             live_beta_manifest: Some(live_beta_old),
             live_beta_build: Some(14),
+            live_nightly_manifest: Some(live_nightly_old),
+            live_nightly_build: Some(14),
         })
         .is_err()
     );

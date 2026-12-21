@@ -30,7 +30,7 @@ USAGE:
 
 OPTIONS:
   --repo-root <dir>          Repository root (defaults to current directory)
-  --channel <beta|stable>    Validate version against target release channel
+  --channel <nightly|beta|stable>  Validate version against target release channel
   --version <expected>       Require exact match with nsh.json version
   --previous-version <v>     Require strictly newer SemVer & continuous beta counter
   --previous-build <n>       Require strictly greater build number
@@ -56,14 +56,14 @@ OPTIONS:
 
 const BUILD_MANIFEST_USAGE: &str = "\
 USAGE:
-  dangofbt-release build-manifest --id <id> --version <v> --channel <beta|stable> \\
+  dangofbt-release build-manifest --id <id> --version <v> --channel <nightly|beta|stable> \\
     --base-url <https://...> --notes <en-file> --expected-public-key <b64> \\
     (--secret-key-env <ENV> | --secret-key-file <path>) --out <dir> [OPTIONS]
 
 OPTIONS:
   --id <id>                         Application identifier
   --version <v>                     Release version
-  --channel <beta|stable>           Target release channel
+  --channel <nightly|beta|stable>   Target release channel
   --base-url <https://...>          Immutable release base URL
   --notes <en-file>                 Default English release notes Markdown file
   --localized-notes <locale>=<file> Additional localized notes (repeatable)
@@ -81,13 +81,13 @@ OPTIONS:
 const VERIFY_FEED_USAGE: &str = "\
 USAGE:
   dangofbt-release verify-feed --feed-dir <dir> --expected-id <id> \\
-    --expected-public-key <b64> --channel <beta|stable> [OPTIONS]
+    --expected-public-key <b64> --channel <nightly|beta|stable> [OPTIONS]
 
 OPTIONS:
   --feed-dir <dir>              Directory holding latest.json and latest.json.sig
   --expected-id <id>            Expected Manifest.id
   --expected-public-key <b64>   Expected Ed25519 public key (base64)
-  --channel <beta|stable>       Target release channel
+  --channel <nightly|beta|stable> Target release channel
   --assets-dir <dir>            Optional local directory to verify asset sizes & SHA-256
   --require-platform <p>        Require platform key in feed (repeatable)
   --expected-version <v>        Optional expected version string";
@@ -95,20 +95,22 @@ OPTIONS:
 const CHECK_PROMOTION_USAGE: &str = "\
 USAGE:
   dangofbt-release check-promotion --candidate-feed-dir <dir> --expected-id <id> \\
-    --expected-public-key <b64> --channel <beta|stable> [OPTIONS]
+    --expected-public-key <b64> --channel <nightly|beta|stable> [OPTIONS]
 
 OPTIONS:
   --candidate-feed-dir <dir>    Staged candidate directory holding latest.json and .sig
   --candidate-assets-dir <dir>  Optional local asset directory for SHA-256 & size checks
   --expected-id <id>            Expected Manifest.id
   --expected-public-key <b64>   Expected Ed25519 public key (base64)
-  --channel <beta|stable>       Target channel being promoted
+  --channel <nightly|beta|stable> Target channel being promoted
   --require-platform <p>        Require platform key in feed (repeatable)
   --candidate-build <n>         Optional integer build number of the candidate
   --live-stable-manifest <file> Currently live stable/latest.json (if published)
   --live-stable-build <n>       Currently live stable integer build (if known)
   --live-beta-manifest <file>   Currently live beta/latest.json (if published)
-  --live-beta-build <n>         Currently live beta integer build (if known)";
+  --live-beta-build <n>         Currently live beta integer build (if known)
+  --live-nightly-manifest <f>   Currently live nightly/latest.json (if published)
+  --live-nightly-build <n>      Currently live nightly integer build (if known)";
 
 /// Runs the CLI with the provided argument slice (excluding argv[0]).
 pub fn run(args: &[String]) -> Result<String, Error> {
@@ -485,6 +487,8 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
     let mut live_stable_build = None;
     let mut live_beta_manifest = None;
     let mut live_beta_build = None;
+    let mut live_nightly_manifest = None;
+    let mut live_nightly_build = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -544,6 +548,18 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
                     live_beta_build = Some(parse_u64(&raw, "--live-beta-build")?);
                 }
             }
+            "--live-nightly-manifest" => {
+                let raw = next_val(args, &mut i, "--live-nightly-manifest")?;
+                if !raw.trim().is_empty() {
+                    live_nightly_manifest = Some(PathBuf::from(raw));
+                }
+            }
+            "--live-nightly-build" => {
+                let raw = next_val(args, &mut i, "--live-nightly-build")?;
+                if !raw.trim().is_empty() {
+                    live_nightly_build = Some(parse_u64(&raw, "--live-nightly-build")?);
+                }
+            }
             flag => {
                 return Err(Error::InvalidArgument(format!(
                     "unknown option {flag:?} for check-promotion"
@@ -565,11 +581,17 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
         live_stable_build,
         live_beta_manifest,
         live_beta_build,
+        live_nightly_manifest,
+        live_nightly_build,
     })?;
 
     Ok(format!(
-        "check-promotion ok: version={} channel={} advance_beta={} local_assets={}",
-        report.version, report.channel, report.advance_beta, report.feed.verified_local_assets,
+        "check-promotion ok: version={} channel={} advance_beta={} advance_nightly={} local_assets={}",
+        report.version,
+        report.channel,
+        report.advance_beta,
+        report.advance_nightly,
+        report.feed.verified_local_assets,
     ))
 }
 
