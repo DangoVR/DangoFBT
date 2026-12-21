@@ -37,6 +37,8 @@ Use this index to locate the code behind each capability, its operating limits, 
 
 [Game offsets](STEAMVR.md#adjust-virtual-tracker-positions) let each wearer move eight virtual tracker points along local axes. [Game proportions](STEAMVR.md#adjust-game-proportions) adjust the torso, legs and arms before those offsets, with priority for planted feet and supporting knees. Save proportions [per VRChat avatar](STEAMVR.md#save-proportions-for-a-vrchat-avatar) or use one set for all avatars. Compare both skeletons in a live or example pose. With game offsets enabled, dragging a slider changes SteamVR and VRChat OSC output immediately. Save to keep the adjustment or cancel to restore the previous positions. See `src/pages/settings/GameOffsetsSettings.tsx` and `crates/dangofbt-host/src/bridges/game.rs`.
 
+[Joint measurements in VR](STEAMVR.md#check-your-skeleton-in-vr) use repeated controller contacts to estimate limb lengths, shoulder and hip widths, and torso length. Compare the sides and the spread of each measurement, then preview the proposed physical skeleton before saving. See `src/pages/calibration/BodyCheck.tsx` and `ext/dangofbt-native/src/overlay/body/`.
+
 ## Recording and storage
 
 | Subsystem | Capabilities & operating limits | Primary sources & docs |

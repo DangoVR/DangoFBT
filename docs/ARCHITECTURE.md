@@ -57,7 +57,7 @@ On Windows and Linux, the `panel` feature of `dangofbt-overlay` uses [vr-overlay
      - UDP (`6969` big-endian): `5 s` silence → `TimedOut`; `15 s` configurable → `Disconnected`.
      - SlimeNRF HID (`1209:7690`, `4E76:D2xx`; `SERVER_HELLO` `00 CC 03 01 00`; byte 1 == `205` selects v3 variable bundle, else legacy 16B×4): after `2 s` packet silence, classify as `Sleeping` iff last packet arrived within `[wom_deadline - 3 s, ∞)`, else `TimedOut`.
 2. **Skeleton Solver Clock (`PoseTime`, 500 Hz Active / 10 Hz Idle)**:
-   - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Slots lagging by `> 0.5 ms` are skipped without catch-up bursts. The engine replay API can reproduce recorded admission batches; the headless daemon does not write a replay journal.
+   - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Windows waits for either new input or a one-shot high-resolution timer, falling back to a condition variable if the timer is unavailable. Timer-only wakes align to the most recent slot. Input batches that miss a slot by `> 0.5 ms` skip it without a catch-up burst. The engine replay API can reproduce recorded admission batches; the headless daemon does not write a replay journal.
    - Ordered zero-allocation passes over `[BoneState; 61]`:
      1. *Input passes*: `Filtering` (pose-time resampling, up to `50 ms` smoothing, up to `30 ms` × `1.4` arm prediction per sample, up to half the previous lead, `25°` total lead cap) → `HeadPositionFallback` → `Fallback` → `Spine` → `Neck` → `DirectLink` → `Arms` → `Fingers` → `Toes` → `Constraint`.
      2. *FK + Pre-IK Velocity*: `head = parent.tail + parent.rot * head_offset`, `tail = head + rot * tail_offset`.
