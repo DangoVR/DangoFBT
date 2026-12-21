@@ -13,6 +13,8 @@ pub(super) const MIN_RECORDING: Duration = Duration::from_millis(900);
 const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;
 pub(super) const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
 const MIN_ACTIVE_SECONDS: f32 = 0.28;
+const MIN_EXCURSION_SECONDS: f32 = 0.12;
+const MAX_CROSS_RATIO: f32 = 0.18;
 const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_RMS: f32 = 1.5 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
@@ -59,8 +61,9 @@ pub(super) fn estimate_axis(
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
     algorithm: StepMountingAlgorithm,
 ) -> Result<f32, StepIssue> {
-    match fit_axis(samples, bone, motion, reference_yaw, algorithm)? {
+    match fit_axis(samples, bone, motion, reference_yaw, algorithm, None)? {
         AxisFit::Ready(yaw) => Ok(yaw),
+        AxisFit::Estimate(yaw) if algorithm == StepMountingAlgorithm::Quick => Ok(yaw),
         AxisFit::Estimate(_) => Err(StepIssue::Weak),
     }
 }
@@ -70,14 +73,31 @@ pub(super) enum AxisFit {
     Estimate(f32),
 }
 
+#[derive(Default)]
+pub(super) struct StrideArc {
+    peak: f32,
+    seconds: f32,
+    x: f32,
+    z: f32,
+}
+
+impl StrideArc {
+    pub(super) fn yaw(&self) -> Option<f32> {
+        (self.peak >= MIN_EXCURSION && self.seconds >= MIN_EXCURSION_SECONDS)
+            .then(|| (-self.z).atan2(self.x))
+    }
+}
+
 pub(super) fn fit_axis(
     samples: &[StepPose],
     bone: Bone,
     motion: StepMotion,
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
     algorithm: StepMountingAlgorithm,
+    arcs: Option<&mut [StrideArc; 2]>,
 ) -> Result<AxisFit, StepIssue> {
-    solve_axis(samples, bone, motion, reference_yaw, algorithm, None).map_err(|(issue, _)| issue)
+    solve_axis(samples, bone, motion, reference_yaw, algorithm, None, arcs)
+        .map_err(|(issue, _)| issue)
 }
 
 pub(super) fn diagnose_axis(
@@ -94,6 +114,7 @@ pub(super) fn diagnose_axis(
         reference_yaw,
         StepMountingAlgorithm::Enhanced,
         Some(&mut report),
+        None,
     ) {
         Ok(AxisFit::Ready(_)) => {}
         Ok(AxisFit::Estimate(_)) => {
@@ -115,6 +136,7 @@ fn solve_axis(
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
     algorithm: StepMountingAlgorithm,
     mut report: Option<&mut StepAxisReport>,
+    mut arcs: Option<&mut [StrideArc; 2]>,
 ) -> Result<AxisFit, (StepIssue, &'static str)> {
     let quick_gait = motion == StepMotion::Step && algorithm == StepMountingAlgorithm::Quick;
     let torso_bend = motion == StepMotion::Bend && bone.region() == BoneRegion::Torso;
@@ -194,9 +216,10 @@ fn solve_axis(
         motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
     let thigh_bend = algorithm == StepMountingAlgorithm::Enhanced && thigh_bend(bone, motion);
     let leg_bend = shin_bend || thigh_bend;
+    let heels = motion == StepMotion::Heels && algorithm == StepMountingAlgorithm::Enhanced;
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if leg_bend || torso_bend || motion == StepMotion::Step {
+        let v = if leg_bend || heels || torso_bend || motion == StepMotion::Step {
             // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;
@@ -221,7 +244,7 @@ fn solve_axis(
             xz += v.0[0] * v.0[2] * weight;
             zz += v.0[2] * v.0[2] * weight;
             vertical += v.0[1] * v.0[1] * weight;
-            if leg_bend {
+            if leg_bend || heels {
                 twist_x += v.0[0] * v.0[1] * weight;
                 twist_z += v.0[2] * v.0[1] * weight;
             }
@@ -243,6 +266,11 @@ fn solve_axis(
     }
     let mut peak = 0.0_f32;
     let mut peak_twist = 0.0_f32;
+    let mut cross_peak = 0.0_f32;
+    let mut stride_peaks = [0.0_f32; 2];
+    let mut independent_twist = 0.0_f32;
+    let coupling = twist_x * axis.0[0] + twist_z * axis.0[2];
+    let twist_per_radian = coupling / eigenvalue.max(f32::MIN_POSITIVE);
     for sample in samples {
         let v = delta(sample.rotation);
         // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
@@ -250,7 +278,19 @@ fn solve_axis(
             return Err((StepIssue::Inconsistent, "half_turn"));
         }
         peak_twist = peak_twist.max(v.0[1].abs());
-        peak = peak.max(v.dot(axis).abs());
+        let along = v.dot(axis);
+        peak = peak.max(along.abs());
+        if leg_bend || heels || motion == StepMotion::Step {
+            // A brief balance correction can disappear in whole-window energy and closure.
+            cross_peak = cross_peak.max((v.0[0] * axis.0[2] - v.0[2] * axis.0[0]).abs());
+            if motion == StepMotion::Step {
+                let side = &mut stride_peaks[usize::from(along > 0.0)];
+                *side = side.max(along.abs());
+            } else if heels {
+                independent_twist =
+                    independent_twist.max((v.0[1] - along * twist_per_radian).abs());
+            }
+        }
     }
     if let Some(r) = report.as_deref_mut() {
         r.twist_deg = Some(peak_twist.to_degrees());
@@ -286,6 +326,7 @@ fn solve_axis(
         return_limit(bone, motion, peak)
     };
     let closure_energy = if thigh_bend { swing } else { total };
+    let off_axis = cross_peak > (MAX_CROSS_RATIO * peak).max(MAX_HOLD_DRIFT);
     let rejection = if closure > limit {
         Some((StepIssue::Moving, "closure"))
     } else if !quick_gait && closure > MAX_RETURN && eigenvalue < 0.95 * closure_energy {
@@ -296,6 +337,10 @@ fn solve_axis(
         Some((StepIssue::Weak, "estimate_purity"))
     } else if eigenvalue < min_purity * purity_energy {
         Some((StepIssue::Inconsistent, "axis_purity"))
+    } else if off_axis && motion != StepMotion::Step {
+        Some((StepIssue::Inconsistent, "unstable_axis"))
+    } else if heels && independent_twist > limit {
+        Some((StepIssue::Inconsistent, "independent_twist"))
     } else if quick_gait {
         (vertical > 0.5 * swing || peak_twist > 20_f32.to_radians())
             .then_some((StepIssue::Inconsistent, "stride_twist"))
@@ -303,7 +348,6 @@ fn solve_axis(
         // Larger twists must track flexion in time, not just share its recording window.
         let twist_limit = if thigh_bend { 20_f32 } else { 18_f32 };
         let min_coupling = if thigh_bend { 0.90 } else { 0.95 };
-        let coupling = twist_x * axis.0[0] + twist_z * axis.0[2];
         let small_twist = if thigh_bend {
             0.10 * total
         } else {
@@ -332,6 +376,13 @@ fn solve_axis(
         return Err(error);
     }
 
+    // A short return can disprove a single hinge without lasting long enough to fit a second.
+    let curved_stride = motion == StepMotion::Step
+        && (swing - eigenvalue > MAX_CROSS_RATIO * MAX_CROSS_RATIO * eigenvalue
+            || (off_axis && stride_peaks.into_iter().all(|p| p >= MIN_EXCURSION)));
+    if !curved_stride {
+        arcs = None;
+    }
     let support_threshold = (0.4 * peak).max(support_floor);
     let sign_threshold = (0.25 * peak).max(support_floor);
     let excursion_threshold = 0.85 * if estimate { peak } else { min_excursion };
@@ -342,11 +393,22 @@ fn solve_axis(
     let mut axial_energy = 0.0;
     for (a, b, dt) in clipped_segments(samples, pre_end, post_start) {
         for q in [a, b] {
-            let p = delta(q).dot(axis);
+            let v = delta(q);
+            let p = v.dot(axis);
             if p.abs() >= sign_threshold && first_sign.is_none() {
                 first_sign = Some(p.signum());
             }
             let weight = 0.5 * dt;
+            if let Some(arcs) = arcs.as_deref_mut() {
+                // Project both directions onto the same half-plane before averaging each arc.
+                let arc = &mut arcs[usize::from(p > 0.0)];
+                arc.x += p * v.0[0] * weight;
+                arc.z += p * v.0[2] * weight;
+                arc.peak = arc.peak.max(p.abs());
+                if p.abs() >= excursion_threshold {
+                    arc.seconds += weight;
+                }
+            }
             if p.abs() >= support_threshold {
                 active_seconds += weight;
             }
@@ -374,14 +436,14 @@ fn solve_axis(
     if active_seconds < min_active {
         return Err((StepIssue::Weak, "short_support"));
     }
-    if excursion_seconds < 0.12 {
+    if excursion_seconds < MIN_EXCURSION_SECONDS {
         return Err((StepIssue::Weak, "short_excursion"));
     }
     if matches!(direction, AxisDirection::Directed(_)) && opposite_energy > 0.04 * axial_energy {
         return Err((StepIssue::Inconsistent, "opposite_motion"));
     }
     let yaw = yaw.ok_or((StepIssue::Weak, "no_direction"))?;
-    Ok(if estimate {
+    Ok(if estimate || curved_stride {
         AxisFit::Estimate(yaw)
     } else {
         AxisFit::Ready(yaw)

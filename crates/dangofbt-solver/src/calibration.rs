@@ -492,6 +492,8 @@ enum SegmentAccumulation {
     TooSmallHeadMotion,
 }
 
+const CUE_AGREEMENT: f32 = 14_f32.to_radians();
+
 fn nearest_axis_delta(axis: f32, yaw: f32) -> f32 {
     let diff = 2.0 * (axis - yaw);
     0.5 * diff.sin().atan2(diff.cos())
@@ -1320,6 +1322,13 @@ impl StepMounting {
                             self.progress.bones[index] = Some(StepIssue::Inconsistent);
                             continue;
                         };
+                        if !quick
+                            && forward_stride
+                            && nearest_axis_delta(axis, yaw).abs() > CUE_AGREEMENT
+                        {
+                            self.progress.bones[index] = Some(StepIssue::Inconsistent);
+                            continue;
+                        }
                         yaw = fused;
                     }
                     Err(issue) => {
@@ -2447,6 +2456,212 @@ mod tests {
                     < 0.025,
                 "{bone:?}"
             );
+        }
+    }
+
+    #[test]
+    fn guided_curved_stride_uses_travel_to_check_a_clean_bend() {
+        let leg = Bone::LeftUpperLeg;
+        let yaw = 3.06;
+        for moving in [false, true] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(leg, 1)]);
+            let mut cue = None;
+            for ms in (0..=9500).step_by(20) {
+                let t = ms as f32 * 0.001 - 0.8;
+                let (z, a) = smooth_step_kinematics(t, 1.0, -0.6);
+                let phase = std::f32::consts::PI * t.clamp(0.0, 1.0);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let p = step.progress();
+                let pose = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let elapsed = ms - *cue.get_or_insert(ms);
+                    let u = ((elapsed as f32 - 400.0) / 1200.0).clamp(0.0, 1.0);
+                    flexion(yaw, 0.72 * (std::f32::consts::PI * u).sin())
+                } else {
+                    let noise = if moving && ms >= 1800 {
+                        if ms % 40 == 0 { 0.6 } else { -0.6 }
+                    } else {
+                        0.0
+                    };
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(yaw + 0.05)
+                                .rotate_vector(Vector::Z.scale(a) + Vector::Y.scale(noise)),
+                        },
+                    );
+                    flexion(yaw + 0.35 + 0.44 * phase.cos(), -0.42 * phase.sin())
+                };
+                step.observe_tracker_pose(1, at(ms), pose);
+                step.advance(at(ms));
+                if !step.measuring() {
+                    break;
+                }
+            }
+            assert!(cue.is_some());
+            assert_eq!(step.progress().retry, 0);
+            let fit = step.result(leg).unwrap();
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(yaw))
+                    < 0.01
+            );
+        }
+    }
+
+    #[test]
+    fn guided_shin_checks_both_stride_arcs_before_accepting_a_bend() {
+        let leg = Bone::RightLowerLeg;
+        let yaw = 3.06;
+        for (reverse_seconds, bias, expected) in [
+            (0.4, 0.33, None),
+            (0.4, 0.10, Some(0.10)),
+            (0.4, -0.05, Some(0.0)),
+            (0.08, -0.05, Some(-0.05)),
+            (0.0, 0.02, Some(0.02)),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(leg, 1)]);
+            let mut starts = [None; 2];
+            let pulse = |t: f32| (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+            for ms in (0..=14_000).step_by(20) {
+                let t = ms as f32 * 0.001 - 0.8;
+                let (z, a) = smooth_step_kinematics(t, 1.0, -0.6);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let p = step.progress();
+                let pose = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let start = *starts[usize::from(p.retry)].get_or_insert(t);
+                    flexion(yaw + bias, -0.5 * pulse(t - start - 0.4))
+                } else {
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(yaw + 0.16)
+                                .rotate_vector(Vector::Z.scale(a)),
+                        },
+                    );
+                    if reverse_seconds == 0.0 {
+                        flexion(yaw - 0.14, 0.56 * pulse(t))
+                    } else if t < 0.6 {
+                        flexion(yaw + 0.32, 0.56 * pulse(t / 0.6))
+                    } else {
+                        flexion(yaw - 0.32, -0.32 * pulse((t - 0.6) / reverse_seconds))
+                    }
+                };
+                step.observe_tracker_pose(1, at(ms), pose);
+                step.advance(at(ms));
+                if !step.measuring() {
+                    break;
+                }
+            }
+            if let Some(offset) = expected {
+                let fit = step.result(leg).unwrap();
+                assert!(
+                    fit.heading_alignment
+                        .angle_between(crate::yaw_rotation(yaw + offset))
+                        < 0.01
+                );
+            } else {
+                assert!(starts[1].is_some());
+                assert_eq!(
+                    step.progress().bones[leg.index()],
+                    Some(StepIssue::Inconsistent)
+                );
+                assert!(step.result(leg).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn guided_leg_cue_retries_only_the_unstable_or_disputed_side() {
+        use Bone::{LeftFoot, LeftUpperLeg, RightFoot, RightUpperLeg};
+        for (left, right, stride, twist) in [
+            (LeftUpperLeg, RightUpperLeg, true, false),
+            (LeftUpperLeg, RightUpperLeg, false, false),
+            (LeftFoot, RightFoot, false, false),
+            (LeftFoot, RightFoot, false, true),
+        ] {
+            for recover in [false, true] {
+                let mut step = StepMounting::default();
+                step.start_with_trackers(
+                    at(0),
+                    StepMountingAlgorithm::Enhanced,
+                    [(left, 1), (right, 2)],
+                );
+                let mut starts = [None; 2];
+                let mut saw_stride = false;
+                for ms in (0..=16_000).step_by(20) {
+                    let walk = ms as f32 * 0.001 - 0.8;
+                    let (z, accel) = smooth_step_kinematics(walk, 1.0, -0.6);
+                    step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                    let p = step.progress();
+                    let mut phase = 0.0;
+                    if matches!(p.motion, StepMotion::Bend | StepMotion::Heels)
+                        && p.prepare_seconds == 0
+                    {
+                        let start = *starts[usize::from(p.retry)].get_or_insert(ms);
+                        phase = ((ms - start) as f32 * 0.001 - 0.4).clamp(0.0, 1.0);
+                        saw_stride |=
+                            p.retry == 0 && p.bones[left.index()] == Some(StepIssue::Ready);
+                    }
+                    let pulse = (std::f32::consts::PI * phase).sin();
+                    let pitch = if left == LeftFoot { -0.54 } else { 0.45 } * pulse;
+                    let bad = !recover || p.retry == 0;
+                    let mut yaw = 2.76;
+                    let mut pivot = 0.0;
+                    if bad {
+                        if stride {
+                            yaw += 0.41;
+                        } else if twist {
+                            pivot = 0.24 * (std::f32::consts::TAU * phase).sin() * pulse;
+                        } else {
+                            yaw += 0.36 * (std::f32::consts::TAU * phase).sin();
+                        }
+                    }
+                    let q = if stride && p.motion == StepMotion::Step {
+                        step.observe_tracker_acceleration(
+                            1,
+                            AccelerationSample {
+                                at: at(ms),
+                                acceleration: crate::yaw_rotation(2.76)
+                                    .rotate_vector(Vector::Z.scale(accel)),
+                            },
+                        );
+                        flexion(
+                            2.76,
+                            0.5 * (std::f32::consts::PI * walk.clamp(0.0, 1.0)).sin(),
+                        )
+                    } else {
+                        flexion(yaw, pitch) * Rotation::from_axis_angle(Vector::Y, pivot)
+                    };
+                    step.observe_tracker_pose(1, at(ms), q);
+                    step.observe_tracker_pose(2, at(ms), flexion(-2.25, pitch));
+                    step.advance(at(ms));
+                    if !step.measuring() {
+                        break;
+                    }
+                }
+                assert_eq!(saw_stride, stride);
+                assert!(starts[1].is_some());
+                for (bone, yaw) in [(right, -2.25), (left, 2.76)] {
+                    if bone == left && !recover {
+                        assert_eq!(
+                            step.progress().bones[bone.index()],
+                            Some(StepIssue::Inconsistent)
+                        );
+                        assert!(step.result(bone).is_none());
+                    } else {
+                        let fit = step.result(bone).unwrap();
+                        assert!(
+                            fit.heading_alignment
+                                .angle_between(crate::yaw_rotation(yaw))
+                                < 0.01
+                        );
+                    }
+                }
+            }
         }
     }
 
