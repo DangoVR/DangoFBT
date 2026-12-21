@@ -90,6 +90,26 @@ fn coincident_segments_share_one_layer_and_keep_both_colors() {
 }
 
 #[test]
+fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
+    let mut frame = BodyFrame {
+        segments: vec![[[0, 500, 0], [0, 200, 0]]; 23],
+        game: vec![[[0, 500, 0], [0, 250, 0]]; 23],
+        measured: vec![[0; 3]; 21],
+        target: Some([0, 500, 0]),
+        probe: Some([0, 490, 0]),
+        mark: Some([0, 480, 0]),
+        ..BodyFrame::default()
+    };
+    let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
+    let scene: Vec<_> = quads(&frame, head).take(world::MAX_LAYERS).collect();
+    assert_eq!(scene.len(), 23 + 23 + 21 + 3);
+    assert!(std::ptr::eq(scene.last().unwrap().image, &*artwork::MARK));
+
+    frame.game[0] = frame.segments[0];
+    assert_eq!(quads(&frame, head).count(), scene.len() - 1);
+}
+
+#[test]
 fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
     let frame = BodyFrame {
         segments: vec![[[0, 500, 0], [0, 200, 0]]; 23],

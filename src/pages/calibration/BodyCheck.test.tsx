@@ -56,6 +56,7 @@ test("the probe uses the selected joint and holds typed contact offsets to the c
   await app.press("id:body-check-start");
   await app.press("id:body-check-target");
   await app.press(`role:option[${message("hip", { side: "Right" })}]`);
+  if (app.layout("id:body-check-tip-Z")!.clipped) await app.scroll("id:body-check-scroll", 1200);
   await app.type("id:body-check-tip-Z", "25");
   await app.submit("id:body-check-tip-Z");
   await app.press("id:body-check-stop");
@@ -68,7 +69,8 @@ test("layer switches preserve the physical measurement and a new mark revokes co
   const frame = {
     state: "ready", sample: 5, marked: ["LeftLowerLeg", "LeftFoot"],
     mark: { probeCm: 47, targetCm: 48, deltaCm: -1 },
-    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: 0.41 }],
+    counts: { LeftLowerLeg: 3, LeftFoot: 1 },
+    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: 0.41, left: 0.41, count: 1, spread: 0.006, confidence: "single" }],
   };
   await app.host.send("frame", frame);
   await app.clock!.runFor(210);
@@ -78,6 +80,18 @@ test("layer switches preserve the physical measurement and a new mark revokes co
   expect(app.texts()).toContain("Layers game bindings · Applied 0");
   expect(app.texts()).toContain(message("values", { probe: "47.0", target: "48.0", delta: "-1.0" }));
   expect(app.texts()).toContain("43.0 cm → 41.0 cm");
+  expect(app.texts()).toContain(message("single"));
+  expect(app.texts()).toContain("Left 41.0 cm");
+  expect(app.texts()).toContain(message("marked", {
+    joints: `${message("knee", { side: "Left" })} ×3 · ${message("ankle", { side: "Left" })} ×1`,
+  }));
+  await app.press("id:body-check-preview");
+  expect(app.texts()).toContain("Layers game bindings preview · Applied 0");
+  expect(app.texts()).toContain(message("preview-help"));
+  for (const layer of ["physical", "game", "bindings"]) expect(app.enabled(`id:body-check-${layer}`)).toBe(false);
+  await app.press("id:body-check-preview");
+  expect(app.texts()).toContain("Layers game bindings · Applied 0");
+  expect(app.enabled("id:body-check-game")).toBe(true);
   expect(app.enabled("id:body-check-apply")).toBe(false);
   await app.press("id:body-check-confirm");
   expect(app.enabled("id:body-check-apply")).toBe(true);
@@ -96,13 +110,65 @@ test("inconsistent joint marks can be cleared but never applied", async () => {
   await app.press("id:body-check-start");
   await app.host.send("frame", {
     state: "ready", sample: 8, marked: ["LeftLowerLeg", "LeftFoot"],
-    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: null }],
+    counts: { LeftLowerLeg: 4, LeftFoot: 3 },
+    lengths: [{ bone: "LOWER_LEG", before: 0.43, after: null, count: 3, spread: 0.06, confidence: "unstable" }],
   });
   await app.clock!.runFor(210);
   expect(app.shows(`text:${message("remeasure")}`)).toBe(true);
+  expect(app.texts()).toContain(message("unstable"));
+  expect(app.shows("id:body-check-preview")).toBe(false);
   expect(app.shows("id:body-check-apply")).toBe(false);
   await app.press("id:body-check-reset");
   expect(app.shows("id:body-check-reset")).toBe(false);
+});
+
+test("unchanged widths, torso and conflicting limbs remain visible without authorizing a change", async () => {
+  const app = await open(fixture, { ...desktop, height: 1600 });
+  await app.press("id:body-check-start");
+  const counts = { LeftUpperArm: 4, RightUpperArm: 3, LeftLowerArm: 3, RightLowerArm: 3,
+    LeftUpperLeg: 3, RightUpperLeg: 3, UpperChest: 3, Hip: 2 };
+  const stable = { count: 3, spread: 0.007, confidence: "stable" };
+  const frame = {
+    state: "ready", sample: 9, marked: Object.keys(counts), counts,
+    lengths: [
+      { ...stable, bone: "SHOULDERS_WIDTH", before: 0.38, after: 0.38 },
+      { ...stable, bone: "HIPS_WIDTH", before: 0.27, after: 0.27 },
+      { ...stable, bone: "TORSO", before: 0.54, after: 0.54, count: 2, confidence: "repeat" },
+      { ...stable, bone: "UPPER_ARM", before: 0.29, after: null, left: 0.27, right: 0.33, confidence: "unstable" },
+    ],
+  };
+  await app.host.send("frame", frame);
+  await app.clock!.runFor(210);
+  for (const bone of ["SHOULDERS_WIDTH", "HIPS_WIDTH", "torso_group"]) {
+    expect(app.texts()).toContain(NativeI18n.format("en", `skeleton_bone-${bone}`));
+  }
+  expect(app.texts()).toContain("54.0 cm");
+  expect(app.texts()).toContain(message("stable"));
+  expect(app.texts()).toContain(message("repeat"));
+  expect(app.texts()).toContain(message("stats", { count: "2", spread: "0.7 cm" }));
+  expect(app.texts()).toContain(`Left 27.0 cm · Right 33.0 cm · ${message("difference", { delta: "6.0 cm" })}`);
+  expect(app.shows("id:body-check-preview")).toBe(false);
+  expect(app.shows("id:body-check-apply")).toBe(false);
+});
+
+test("a compact preview releases layer controls when its marks expire", async () => {
+  const app = await open(fixture, { ...desktop, width: 390, height: 540 });
+  await app.press("id:body-check-start");
+  await app.host.send("frame", {
+    state: "ready", sample: 10, marked: ["UpperChest", "Hip"], counts: { UpperChest: 3, Hip: 3 },
+    lengths: [{ bone: "TORSO", before: 0.54, after: 0.56, count: 3, spread: 0.005, confidence: "stable" }],
+  });
+  await app.clock!.runFor(210);
+  const scroll = app.layout("id:body-check-scroll")!;
+  const preview = app.layout("id:body-check-preview")!;
+  await app.scroll("id:body-check-scroll", preview.y - scroll.y - 50);
+  await app.press("id:body-check-preview");
+  expect(app.enabled("id:body-check-bindings")).toBe(false);
+  expect(app.layout("id:body-check-stop")!.clipped).toBe(false);
+  await app.host.send("frame", { state: "ready" });
+  await app.clock!.runFor(210);
+  expect(app.shows("id:body-check-preview")).toBe(false);
+  expect(app.enabled("id:body-check-bindings")).toBe(true);
 });
 
 test("unpackaged Linux explains how to enable the overlay and never polls it", async () => {

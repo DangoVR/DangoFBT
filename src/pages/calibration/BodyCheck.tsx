@@ -6,9 +6,14 @@ const layerNames = ["physical", "game", "bindings"] as const;
 type Layer = typeof layerNames[number];
 
 interface Length {
-  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG";
+  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG" | "SHOULDERS_WIDTH" | "HIPS_WIDTH" | "TORSO";
   before: number;
   after: number | null;
+  count: number;
+  spread: number;
+  left?: number;
+  right?: number;
+  confidence: "single" | "repeat" | "stable" | "unstable";
 }
 
 interface Selection {
@@ -30,6 +35,7 @@ interface Snapshot extends Partial<Reading> {
   mark?: Reading & { localCm?: number[] };
   sample?: number;
   marked?: Bone[];
+  counts?: Partial<Record<Bone, number>>;
   lengths?: Length[];
   applied?: boolean;
 }
@@ -73,15 +79,28 @@ export function BodyCheck(props: {
   const t = props.t;
   const selection = signal<Selection>({ bone: "LeftLowerLeg", mode: "joint", hand: "right", tipCm: [0, 0, 0] });
   const snapshot = signal<Snapshot>({ state: "off" });
-  const layers = signal<Record<Layer, boolean>>({ physical: true, game: false, bindings: false });
+  const layers = signal({ physical: true, game: false, bindings: false, preview: false });
   const confirmed = signal<number | null>(null);
   const applied = signal(false);
-  const marked = computed(() => snapshot().marked?.map((bone) => targetLabel(t, "joint", bone)).join(" · "));
-  const hasChange = computed(() => snapshot().lengths?.some((row) => row.after != null));
+  const marked = computed(() => {
+    const { marked, counts } = snapshot();
+    return marked?.map((bone) => `${targetLabel(t, "joint", bone)} ×${counts?.[bone]}`).join(" · ");
+  });
+  const hasChange = computed(() => selection().mode === "joint" && snapshot().sample != null
+    && snapshot().lengths?.some((row) => row.after != null && row.after !== row.before));
+  function cm(meters: number) {
+    return `${(meters * 100).toFixed(1)} ${t("unit-cm")}`;
+  }
   function comparison({ before, after }: Length) {
     if (after == null) return t("body-check-remeasure");
-    const unit = t("unit-cm");
-    return `${(before * 100).toFixed(1)} ${unit} → ${(after * 100).toFixed(1)} ${unit}`;
+    return after === before ? cm(before) : `${cm(before)} → ${cm(after)}`;
+  }
+  function sides({ left, right }: Length) {
+    const parts = [];
+    if (left != null) parts.push(`${t("tracker-rotation-left")} ${cm(left)}`);
+    if (right != null) parts.push(`${t("tracker-rotation-right")} ${cm(right)}`);
+    if (left != null && right != null) parts.push(t("body-check-difference", { delta: cm(Math.abs(left - right)) }));
+    return parts.join(" · ");
   }
   const state = computed(() => snapshot().state);
   const active = computed(() => state() !== "off" && state() !== "unavailable");
@@ -90,6 +109,7 @@ export function BodyCheck(props: {
     value: bone, title: targetLabel(t, mode(), bone),
   })));
   const live = computed(() => values(t, snapshot()));
+  const pointCount = computed(() => mode() === "joint" ? snapshot().counts?.[selection().bone] : undefined);
   const mark = computed(() => {
     const reading = snapshot().mark;
     return reading && values(t, reading);
@@ -103,16 +123,17 @@ export function BodyCheck(props: {
     try {
       const next = props.request(action, options) as Snapshot;
       snapshot.set(next);
-      if (action === "apply" || confirmed() !== next.sample) confirmed.set(null);
+      if (action === "apply" || confirmed() !== next.sample || !hasChange()) confirmed.set(null);
       if (action !== "read" || next.marked?.length) applied.set(next.applied === true);
     } catch {
       snapshot.set({ state: "error" });
-      return;
+      confirmed.set(null);
     }
+    if (layers().preview && !hasChange()) layers.set({ ...layers(), preview: false });
     if (action === "apply" && snapshot().applied) props.onApplied?.();
   }
 
-  function toggle(layer: Layer, checked: boolean) {
+  function toggle(layer: Layer | "preview", checked: boolean) {
     layers.set({ ...layers(), [layer]: checked });
     send("layers");
   }
@@ -125,6 +146,8 @@ export function BodyCheck(props: {
   function stop() {
     release();
     snapshot.set({ state: "off" });
+    confirmed.set(null);
+    layers.set({ ...layers(), preview: false });
   }
 
   effect(() => {
@@ -136,6 +159,9 @@ export function BodyCheck(props: {
   function select(change: Partial<Selection>) {
     const next = { ...selection(), ...change };
     if (next.mode === "joint" && !joints.includes(next.bone)) next.bone = "LeftLowerLeg";
+    if (next.hand !== selection().hand || next.mode !== selection().mode || next.tipCm !== selection().tipCm) {
+      layers.set({ ...layers(), preview: false });
+    }
     selection.set(next);
     send("select");
   }
@@ -176,7 +202,9 @@ export function BodyCheck(props: {
             <View class="gap-2 rounded-lg bg-secondary/40 p-3">
               <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-live")}</Text>
               <Text testID="body-check-live" class="tabular-nums text-foreground">{live() || "—"}</Text>
-              <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-mark")}</Text>
+              <Text class="text-(length:--type-sm) text-muted-foreground">
+                {pointCount() ? `${t("body-check-mark")} ×${pointCount()}` : t("body-check-mark")}
+              </Text>
               <Text testID="body-check-mark" accessibilityLiveRegion="polite" class="font-semibold tabular-nums text-foreground">{mark() || "—"}</Text>
               <If when={mode() === "mount"}>
                 <If when={snapshot().saved}>
@@ -194,25 +222,45 @@ export function BodyCheck(props: {
               <Each of={layerNames} key={(layer) => layer}>
                 {(layer) => (
                   <Switch testID={`body-check-${layer()}`} size="sm" label={t(`body-check-${layer()}`)}
-                    checked={layers()[layer()]} onChange={({ checked }) => toggle(layer(), checked)} />
+                    disabled={layers().preview} checked={layers().preview ? layer() === "physical" : layers()[layer()]}
+                    onChange={({ checked }) => toggle(layer(), checked)} />
                 )}
               </Each>
             </View>
-            <If when={layers().physical}>
+            <If when={hasChange()}>
+              <Switch testID="body-check-preview" size="sm" label={t("body-check-preview")}
+                checked={layers().preview} onChange={({ checked }) => toggle("preview", checked)} />
+            </If>
+            <If when={layers().preview}>
+              <Text accessibilityLiveRegion="polite" class="text-foreground">{t("body-check-preview-help")}</Text>
+            </If>
+            <If when={layers().physical && !layers().preview}>
               <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-colors")}</Text>
             </If>
             <If when={mode() === "joint"}>
               <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-length-help")}</Text>
+              <Text class="text-(length:--type-sm) text-muted-foreground">{t("body-check-repeat-help")}</Text>
               <If when={applied()}>
                 <Text accessibilityLiveRegion="polite" class="text-foreground">{t("body-check-applied")}</Text>
               </If>
               <If when={marked()}>
-                <Text class="text-foreground">{t("body-check-marked", { joints: marked() ?? "" })}</Text>
+                <Text accessibilityLiveRegion="polite" class="tabular-nums text-foreground">{t("body-check-marked", { joints: marked() ?? "" })}</Text>
                 <Each of={snapshot().lengths ?? []} key={(row) => row.bone}>
                   {(row) => (
-                    <View class="flex-row flex-wrap justify-between gap-2">
-                      <Text class="font-medium text-foreground">{t(`skeleton_bone-${row().bone}`)}</Text>
-                      <Text class="tabular-nums text-foreground">{comparison(row())}</Text>
+                    <View class="gap-1 border-t border-border pt-2">
+                      <View class="flex-row flex-wrap justify-between gap-2">
+                        <Text class="font-medium text-foreground">{t(`skeleton_bone-${row().bone === "TORSO" ? "torso_group" : row().bone}`)}</Text>
+                        <Text class="font-semibold tabular-nums text-foreground">{comparison(row())}</Text>
+                      </View>
+                      <If when={row().left != null || row().right != null}>
+                        <Text class="tabular-nums text-foreground">{sides(row())}</Text>
+                      </If>
+                      <View class="flex-row flex-wrap gap-2">
+                        <Text class="text-(length:--type-sm) text-foreground">{t(`body-check-${row().confidence}`)}</Text>
+                        <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">
+                          {t("body-check-stats", { count: String(row().count), spread: cm(row().spread) })}
+                        </Text>
+                      </View>
                     </View>
                   )}
                 </Each>

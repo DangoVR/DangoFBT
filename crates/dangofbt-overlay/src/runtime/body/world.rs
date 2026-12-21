@@ -24,7 +24,8 @@ struct Texture {
 }
 
 const INPUT_NONE: i32 = 0;
-// Physical segments (including hip links), game segments, bindings, mounts and probe markers.
+// The 23-segment preview replaces the larger game + bindings group (19 + 8).
+// Physical segments (including hip links), game + bindings, mounts and probe markers.
 pub(super) const MAX_LAYERS: usize = 23 + 19 + 8 + 21 + 3;
 
 // OpenVR v2.12.14, openvr_capi.h: VR_IVROverlay_FnTable (028).

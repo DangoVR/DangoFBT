@@ -1,4 +1,6 @@
-use dangofbt_domain::{Bone, FallbackFrameMeta, GameOffsets, PoseFrame, game_pose};
+use dangofbt_domain::{
+    Bone, FallbackFrameMeta, GameOffsets, PoseFrame, SkeletonProportions, Vector, game_pose,
+};
 use dangofbt_overlay::BodyFrame;
 use serde::Deserialize;
 
@@ -9,6 +11,8 @@ pub(super) struct Layers {
     pub(super) physical: bool,
     game: bool,
     bindings: bool,
+    #[serde(default)]
+    pub(super) preview: bool,
 }
 
 impl Default for Layers {
@@ -17,6 +21,7 @@ impl Default for Layers {
             physical: true,
             game: false,
             bindings: false,
+            preview: false,
         }
     }
 }
@@ -119,5 +124,111 @@ impl Layers {
             links[i] = [mm(anchor.0), mm(root.0)];
         }
         frame.game.extend(links);
+    }
+}
+
+pub(super) fn project_preview(
+    frame: &mut BodyFrame,
+    pose: &PoseFrame,
+    baseline: &SkeletonProportions,
+    proposed: &SkeletonProportions,
+) {
+    use Bone::*;
+    frame.game.clear();
+    // Propagate only FK deltas so unchanged joints retain their solved positions exactly.
+    let mut shifts = [Vector::ZERO; RightHand.index() + 1];
+    for &bone in &Bone::ALL[..shifts.len()] {
+        let b = &pose.bones[bone.index()];
+        let mut shift = bone.parent().map_or(Vector::ZERO, |p| shifts[p.index()]);
+        let hip_link = matches!(bone, LeftUpperLeg | RightUpperLeg);
+        if hip_link {
+            let hip = &pose.bones[Hip.index()];
+            let offset = proposed.head_offset(bone) - baseline.head_offset(bone);
+            shift = shift + hip.rotation.rotate_vector(offset.into_space());
+        }
+        let head = b.head + shift;
+        let delta = proposed.tail_offset(bone) - baseline.tail_offset(bone);
+        shifts[bone.index()] = shift + b.rotation.rotate_vector(delta);
+        let tail = b.tail + shifts[bone.index()];
+        if head != tail {
+            frame.game.push([mm(head.0), mm(tail.0)]);
+        }
+        if hip_link {
+            let center = pose.bones[Hip.index()].tail + shifts[Hip.index()];
+            frame.game.push([mm(center.0), mm(head.0)]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dangofbt_domain::{
+        BONE_COUNT, BoneState, MonoTime, Point, PoseTime, ProfileEpoch, Revision, Rotation,
+    };
+    use std::f32::consts::FRAC_PI_2;
+
+    #[test]
+    fn preview_moves_distal_joints_in_their_solved_frames() {
+        use Bone::*;
+        let baseline = SkeletonProportions::DEFAULT;
+        let mut pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let yaw = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let root = Point::new(0.0, 2.0, 0.0);
+        for &bone in &Bone::ALL[..=RightHand.index()] {
+            let head = bone.parent().map_or(root, |p| {
+                let parent = &pose.bones[p.index()];
+                let offset = baseline.head_offset(bone).into_space();
+                parent.tail + parent.rotation.rotate_vector(offset)
+            });
+            let rotation = match bone {
+                Hip | LeftShoulder | LeftLowerLeg => yaw,
+                LeftUpperArm => Rotation::from_axis_angle(Vector::Z, FRAC_PI_2),
+                _ => Rotation::IDENTITY,
+            };
+            let tail = head + rotation.rotate_vector(baseline.tail_offset(bone));
+            pose.bones[bone.index()] = BoneState::new(head, tail, rotation);
+        }
+        let mut frame = BodyFrame::default();
+        Layers::default().project(&mut frame, &pose, &Default::default(), &Default::default());
+        project_preview(&mut frame, &pose, &baseline, &baseline);
+        assert_eq!(frame.game, frame.segments);
+
+        let proposed = SkeletonProportions {
+            upper_chest: 0.18,
+            lower_chest: 0.18,
+            upper_waist: 0.11,
+            lower_waist: 0.11,
+            hip: 0.06,
+            hips_width: 0.26,
+            shoulders_width: 0.4,
+            upper_arm: 0.32,
+            lower_arm: 0.28,
+            upper_leg: 0.44,
+            lower_leg: 0.46,
+            ..baseline
+        };
+        project_preview(&mut frame, &pose, &baseline, &proposed);
+        assert_eq!(frame.game.len(), frame.segments.len());
+        for segment in [
+            [[0, 2000, 0], [0, 1900, 0]],
+            [[0, 1260, 0], [0, 1260, 130]],
+            [[0, 1260, 0], [0, 1260, -130]],
+            [[0, 820, 130], [20, 360, 130]],
+            [[20, 360, 130], [20, 290, 15]],
+            [[0, 1850, 200], [320, 1850, 200]],
+            [[320, 1570, 200], [320, 1497, 200]],
+            [[200, 1250, 0], [200, 1177, 0]],
+        ] {
+            assert!(frame.game.contains(&segment), "{segment:?}");
+        }
+        assert!(frame.segments.contains(&[[0, 1304, 0], [0, 1304, 115]]));
     }
 }
