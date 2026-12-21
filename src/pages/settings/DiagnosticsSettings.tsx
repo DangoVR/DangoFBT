@@ -2,7 +2,16 @@ import { Clipboard, cleanup, computed, effect, List, Scroll, signal, Text, untra
 import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { trackerKeyId, type TrackerSummary } from "../../store";
-import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLocalizedText, Select, Tabs, type Status } from "../../ui";
+import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Icon, Input, Progress, RichLocalizedText, Select, Switch, Tabs, type Status } from "../../ui";
+import {
+  formatByteCount,
+  readShellInfo,
+  type ActivityBlockerKind,
+  type AppUpdateController,
+  type ManagedPackageFormat,
+  type UpdateChannel,
+  type UpdateDistribution,
+} from "../../desktop/updates";
 import {
   formatDeveloperFirmwareSummary,
   trackerBoneLabel,
@@ -62,11 +71,548 @@ export function formatLocalLogTimestamp(
 export interface AppBuildInfo {
   readonly name: string;
   readonly version: string;
+  readonly build?: number;
   readonly gitSha: string;
   readonly buildTime: string;
 }
 
-export function AboutSettings(props: { store: SettingsFormProps["store"]; settings?: SettingsBackend; buildInfo?: AppBuildInfo }) {
+export interface AboutSettingsProps {
+  store: SettingsFormProps["store"];
+  settings?: SettingsBackend;
+  buildInfo?: AppBuildInfo;
+  updates?: AppUpdateController;
+}
+
+function managedFormatLabel(
+  t: SettingsFormProps["store"]["t"],
+  format: ManagedPackageFormat | null,
+): string {
+  switch (format) {
+    case "flatpak": return "Flatpak";
+    case "appimage": return "AppImage";
+    default: return t("settings-about-updates-managed-system");
+  }
+}
+
+function distributionLabel(
+  t: SettingsFormProps["store"]["t"],
+  distribution: UpdateDistribution,
+  managedFormat: ManagedPackageFormat | null,
+): string {
+  switch (distribution) {
+    case "windows-installed": return t("settings-about-updates-distribution-windows_installed");
+    case "standalone": return t("settings-about-updates-distribution-standalone");
+    case "standalone-mixed": return t("settings-about-updates-distribution-standalone_mixed");
+    case "standalone-readonly": return t("settings-about-updates-distribution-standalone_readonly");
+    case "managed": return t("settings-about-updates-distribution-managed", { format: managedFormatLabel(t, managedFormat) });
+    case "mobile": return t("settings-about-updates-distribution-mobile");
+    case "development": return t("settings-about-updates-distribution-development");
+    case "unknown": return t("settings-about-updates-distribution-unknown");
+  }
+}
+
+function channelLabel(t: SettingsFormProps["store"]["t"], channel: UpdateChannel): string {
+  return channel === "beta"
+    ? t("settings-about-updates-channel-beta")
+    : t("settings-about-updates-channel-stable");
+}
+
+function blockerLabel(t: SettingsFormProps["store"]["t"], kind: ActivityBlockerKind): string {
+  switch (kind) {
+    case "bvh": return t("settings-about-updates-blocker-bvh");
+    case "motion": return t("settings-about-updates-blocker-motion");
+    case "calibration": return t("settings-about-updates-blocker-calibration");
+    case "firmware": return t("settings-about-updates-blocker-firmware");
+    case "steamvr": return t("settings-about-updates-blocker-steamvr");
+  }
+}
+
+function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates: AppUpdateController }) {
+  const t = props.store.t;
+  const previousErrorExpanded = signal(false);
+
+  const env = () => props.updates.environment();
+  const phase = () => props.updates.phase();
+  const offer = () => props.updates.offer();
+  const progress = () => props.updates.progress();
+  const blockers = () => props.updates.blockers();
+  const isBusy = () => phase() === "checking" || phase() === "downloading" || phase() === "installing";
+
+  const channelItems = computed(() =>
+    props.updates.availableChannels().map((ch) => ({
+      value: ch,
+      title: channelLabel(t, ch),
+    })),
+  );
+  const selectedChannel = () => props.updates.pendingChannel() ?? props.updates.channel();
+
+  const statusText = computed<string | null>(() => {
+    const currentPhase = phase();
+    const currentOffer = offer();
+    const checked = props.updates.checkedChannel() ?? props.updates.channel();
+    switch (currentPhase) {
+      case "unavailable":
+        return t("settings-about-updates-status-unavailable");
+      case "idle":
+        return null;
+      case "checking":
+        return t("settings-about-updates-checking");
+      case "up-to-date":
+        return t("settings-about-updates-status-up_to_date", { channel: channelLabel(t, checked) });
+      case "no-platform-asset":
+        return t("settings-about-updates-status-no_platform", {
+          version: props.updates.noPlatformVersion() ?? "",
+          channel: channelLabel(t, checked),
+        });
+      case "available":
+        return currentOffer
+          ? t("settings-about-updates-status-available", {
+              version: currentOffer.version,
+              channel: channelLabel(t, currentOffer.channel),
+            })
+          : null;
+      case "downloading":
+        return currentOffer
+          ? t("settings-about-updates-status-downloading", { version: currentOffer.version })
+          : null;
+      case "ready-to-install":
+        return currentOffer
+          ? t("settings-about-updates-status-ready", { version: currentOffer.version })
+          : null;
+      case "installing":
+        return currentOffer
+          ? t("settings-about-updates-status-installing", { version: currentOffer.version })
+          : null;
+      case "failed":
+        return t("settings-about-updates-status-failed", { reason: props.updates.error() ?? "" });
+    }
+  });
+
+  const progressText = computed<string | null>(() => {
+    const prog = progress();
+    if (!prog) return null;
+    if (prog.total !== null && prog.total > 0 && prog.percent !== null) {
+      return t("settings-about-updates-progress_known", {
+        received: formatByteCount(prog.received),
+        total: formatByteCount(prog.total),
+        percent: prog.percent,
+      });
+    }
+    return t("settings-about-updates-progress_unknown", {
+      received: formatByteCount(prog.received),
+    });
+  });
+
+  const manualGuidance = computed<string | null>(() => {
+    const currentOffer = offer();
+    if (!currentOffer || currentOffer.canAutoInstall) return null;
+    const currentEnv = env();
+    switch (currentEnv.distribution) {
+      case "standalone-mixed":
+        return t("settings-about-updates-manual_mixed", {
+          files: currentEnv.extraUserEntries.join(", "),
+          version: currentOffer.version,
+        });
+      case "standalone-readonly":
+        return t("settings-about-updates-manual_readonly", { version: currentOffer.version });
+      case "managed":
+        return t("settings-about-updates-manual_managed", {
+          format: managedFormatLabel(t, currentEnv.managedFormat),
+        });
+      default:
+        return t("settings-about-updates-manual_unknown", { version: currentOffer.version });
+    }
+  });
+
+  const blockerText = computed<string | null>(() => {
+    const activeBlockers = blockers();
+    if (activeBlockers.length === 0) return null;
+    const reason = activeBlockers.map((kind) => blockerLabel(t, kind)).join(", ");
+    return t("settings-about-updates-blocked", { reason });
+  });
+
+  const primaryActionKind = computed<"download" | "install" | "installing" | "open-download" | null>(() => {
+    const currentOffer = offer();
+    const currentPhase = phase();
+    if (!currentOffer) return null;
+    if (currentPhase === "installing") return "installing";
+    if (currentOffer.canAutoInstall) {
+      if (currentPhase === "available") return "download";
+      if (currentPhase === "ready-to-install") return "install";
+      return null;
+    }
+    if (currentOffer.url !== null) return "open-download";
+    return null;
+  });
+
+  return (
+    <Card testID="about-updates-card" class="gap-3">
+      <View class="flex-row flex-wrap items-start justify-between gap-3">
+        <View class="min-w-0 flex-1 gap-0.5">
+          <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">
+            {t("settings-about-updates-title")}
+          </Text>
+          <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+            {t("settings-about-updates-description")}
+          </Text>
+        </View>
+        <Button
+          testID="about-updates-check"
+          variant="secondary"
+          size="sm"
+          busy={phase() === "checking"}
+          disabled={!props.updates.isAvailable() || isBusy()}
+          label={t(phase() === "checking" ? "settings-about-updates-checking" : "settings-about-updates-check")}
+          onPress={() => { void props.updates.checkForUpdates(); }}
+        />
+      </View>
+
+      <If when={props.updates.failureLog()}>
+        {(log) => (
+          <View
+            testID="about-updates-previous-error"
+            class="gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3"
+          >
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                <Icon name="alert-circle" size={16} tone="destructive" />
+                <Text class="min-w-0 flex-1 text-(length:--type-xs) font-semibold text-destructive">
+                  {t("settings-about-updates-previous_error-title")}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  testID="about-updates-previous-error-toggle"
+                  variant="ghost"
+                  size="sm"
+                  icon={previousErrorExpanded() ? "chevron-up" : "chevron-down"}
+                  accessibilityLabel={t("settings-about-updates-previous_error-title")}
+                  onPress={() => previousErrorExpanded.set(!previousErrorExpanded())}
+                />
+                <Button
+                  testID="about-updates-previous-error-dismiss"
+                  variant="secondary"
+                  size="sm"
+                  label={t("settings-about-updates-previous_error-dismiss")}
+                  onPress={() => {
+                    previousErrorExpanded.set(false);
+                    props.updates.dismissFailureLog();
+                  }}
+                />
+              </View>
+            </View>
+            <If when={previousErrorExpanded()}>
+              <Scroll
+                testID="about-updates-previous-error-log"
+                class="max-h-36 rounded border border-border/60 bg-background/80"
+                contentClass="p-2"
+              >
+                <View selectable>
+                  <Text class="font-mono text-(length:--type-xs) leading-relaxed text-foreground">
+                    {log()}
+                  </Text>
+                </View>
+              </Scroll>
+            </If>
+          </View>
+        )}
+      </If>
+
+      <View class="gap-2.5 border-t border-border pt-3">
+        <If when={props.updates.environmentLoaded()}>
+          <View testID="about-updates-distribution" class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-(length:--type-sm) text-muted-foreground">
+              {t("settings-about-updates-distribution")}
+            </Text>
+            <Badge label={distributionLabel(t, env().distribution, env().managedFormat)} />
+          </View>
+        </If>
+
+        <If when={props.updates.isAvailable()}>
+          <View class="gap-1">
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <Text class="text-(length:--type-sm) text-muted-foreground">
+                {t("settings-about-updates-channel")}
+              </Text>
+              <Select
+                testID="about-updates-channel"
+                size="sm"
+                class="w-40"
+                items={channelItems()}
+                value={selectedChannel()}
+                disabled={phase() === "installing" || channelItems().length <= 1}
+                accessibilityLabel={t("settings-about-updates-channel")}
+                onChange={({ value }) => {
+                  if (value === "stable" || value === "beta") {
+                    void props.updates.selectChannel(value);
+                  }
+                }}
+              />
+            </View>
+            <If when={props.updates.pendingChannel() !== null}>
+              <Text
+                testID="about-updates-channel-deferred"
+                accessibilityLiveRegion="polite"
+                class="text-(length:--type-xs) text-muted-foreground"
+              >
+                {t("settings-about-updates-channel-deferred")}
+              </Text>
+            </If>
+          </View>
+
+          <View class="flex-row flex-wrap items-center justify-between gap-3">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-(length:--type-sm) text-foreground">
+                {t("settings-about-updates-auto_check")}
+              </Text>
+              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t("settings-about-updates-auto_check-description")}
+              </Text>
+            </View>
+            <Switch
+              testID="about-updates-auto-check"
+              size="sm"
+              checked={props.updates.autoCheckUpdates()}
+              accessibilityLabel={t("settings-about-updates-auto_check")}
+              onChange={({ checked }) => { void props.updates.setAutoCheckUpdates(checked); }}
+            />
+          </View>
+        </If>
+      </View>
+
+      <If when={statusText()}>
+        {(status) => (
+          <View class="flex-row items-start gap-2 border-t border-border pt-3">
+            <Icon
+              name={
+                phase() === "failed"
+                  ? "alert-circle"
+                  : phase() === "up-to-date" || phase() === "ready-to-install"
+                    ? "check"
+                    : phase() === "checking" || phase() === "installing"
+                      ? "loader"
+                      : phase() === "downloading" || phase() === "available"
+                        ? "download"
+                        : "info"
+              }
+              size={15}
+              tone={
+                phase() === "failed"
+                  ? "destructive"
+                  : phase() === "up-to-date" || phase() === "ready-to-install"
+                    ? "success"
+                    : phase() === "available" || phase() === "downloading"
+                      ? "primary"
+                      : "muted-foreground"
+              }
+              class={phase() === "checking" || phase() === "installing" ? "mt-0.5 motion-safe:animate-spin" : "mt-0.5"}
+            />
+            <Text
+              testID="about-updates-status"
+              accessibilityLiveRegion="polite"
+              class={`min-w-0 flex-1 text-(length:--type-xs) leading-relaxed ${
+                phase() === "failed" ? "text-destructive" : "text-foreground"
+              }`}
+            >
+              {status()}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={phase() === "downloading"}>
+        <View testID="about-updates-progress" class="gap-1.5">
+          <Progress
+            value={progress()?.percent ?? undefined}
+            indeterminate={progress()?.percent === null || progress()?.percent === undefined}
+            accessibilityLabel={progressText() ?? statusText() ?? t("settings-about-updates-title")}
+          />
+          <If when={progressText()}>
+            {(label) => (
+              <Text
+                testID="about-updates-progress-text"
+                class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground"
+              >
+                {label()}
+              </Text>
+            )}
+          </If>
+        </View>
+      </If>
+
+      <If when={manualGuidance()}>
+        {(guidance) => (
+          <View
+            testID="about-updates-manual-notice"
+            class="flex-row items-start gap-2 rounded-md border border-border/70 bg-muted/30 p-3"
+          >
+            <Icon name="info" size={15} tone="muted-foreground" class="mt-0.5" />
+            <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-muted-foreground">
+              {guidance()}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={phase() !== "failed" && props.updates.error() ? props.updates.error() : null}>
+        {(reason) => (
+          <View
+            testID="about-updates-open-error"
+            class="flex-row items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3"
+          >
+            <Icon name="alert-circle" size={15} tone="destructive" class="mt-0.5" />
+            <Text
+              accessibilityLiveRegion="polite"
+              class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-destructive"
+            >
+              {t("settings-about-updates-status-failed", { reason: reason() })}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={blockerText()}>
+        {(message) => (
+          <View
+            testID="about-updates-blocker-banner"
+            class="flex-row items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3"
+          >
+            <Icon name="alert-triangle" size={16} tone="warning" class="mt-0.5" />
+            <Text
+              accessibilityLiveRegion="polite"
+              class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-warning-text"
+            >
+              {message()}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={offer()}>
+        {(currentOffer) => (
+          <View testID="about-updates-notes" class="gap-1.5 rounded-md border border-border/70 bg-muted/30 p-3">
+            <Text class="text-(length:--type-xs) font-semibold text-foreground">
+              {t("settings-about-updates-notes_title")}
+            </Text>
+            <Scroll class="max-h-40 rounded border border-border/60 bg-background/80" contentClass="p-2.5">
+              <View selectable>
+                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">
+                  {currentOffer().notes ?? t("settings-about-updates-notes_empty")}
+                </Text>
+              </View>
+            </Scroll>
+          </View>
+        )}
+      </If>
+
+      <If when={primaryActionKind() !== null || phase() === "downloading" || phase() === "failed"}>
+        <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
+          <If when={phase() === "downloading"}>
+            <Button
+              testID="about-updates-cancel"
+              variant="secondary"
+              size="sm"
+              label={t("settings-about-updates-cancel")}
+              onPress={() => props.updates.cancelDownload()}
+            />
+          </If>
+          <If when={phase() === "failed"}>
+            <Button
+              testID="about-updates-retry"
+              variant="primary"
+              size="sm"
+              label={t("settings-about-updates-retry")}
+              onPress={() => { void props.updates.retry(); }}
+            />
+          </If>
+          <If when={primaryActionKind() === "download"}>
+            <Button
+              testID="about-updates-primary-action"
+              variant="primary"
+              size="sm"
+              icon="download"
+              label={t("settings-about-updates-download")}
+              onPress={() => { void props.updates.downloadUpdate(); }}
+            />
+          </If>
+          <If when={primaryActionKind() === "install"}>
+            <Button
+              testID="about-updates-primary-action"
+              variant="primary"
+              size="sm"
+              icon="reset"
+              label={t("settings-about-updates-install_restart")}
+              onPress={() => { void props.updates.requestInstallAndRestart(); }}
+            />
+          </If>
+          <If when={primaryActionKind() === "installing"}>
+            <Button
+              testID="about-updates-primary-action"
+              variant="primary"
+              size="sm"
+              busy
+              label={t("settings-about-updates-install_restart")}
+              onPress={() => {}}
+            />
+          </If>
+          <If when={primaryActionKind() === "open-download"}>
+            <Button
+              testID="about-updates-primary-action"
+              variant="primary"
+              size="sm"
+              icon="external-link"
+              label={t("settings-about-updates-open_download")}
+              onPress={() => { void props.updates.openDownloadPage(); }}
+            />
+          </If>
+        </View>
+      </If>
+
+      <Dialog
+        testID="about-updates-confirm-dialog"
+        role="alertdialog"
+        open={props.updates.confirmTrackersCount() !== null}
+        onOpenChange={({ open }) => {
+          if (!open && props.updates.confirmTrackersCount() !== null) {
+            props.updates.dismissTrackerConfirm();
+          }
+        }}
+        accessibilityLabel={t("settings-about-updates-confirm_trackers-title", { version: offer()?.version ?? "" })}
+        accessibilityDescription={t("settings-about-updates-confirm_trackers-body", {
+          count: props.updates.confirmTrackersCount() ?? 0,
+        })}
+        class="max-w-md"
+      >
+        <Text class="text-(length:--type-base) font-semibold text-popover-foreground">
+          {t("settings-about-updates-confirm_trackers-title", { version: offer()?.version ?? "" })}
+        </Text>
+        <Text class="text-(length:--type-sm) text-muted-foreground">
+          {t("settings-about-updates-confirm_trackers-body", {
+            count: props.updates.confirmTrackersCount() ?? 0,
+          })}
+        </Text>
+        <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
+          <Button
+            testID="about-updates-confirm-cancel"
+            variant="ghost"
+            size="sm"
+            label={t("settings-about-updates-confirm_trackers-cancel")}
+            onPress={() => props.updates.dismissTrackerConfirm()}
+          />
+          <Button
+            testID="about-updates-confirm-proceed"
+            variant="primary"
+            size="sm"
+            label={t("settings-about-updates-confirm_trackers-confirm")}
+            onPress={() => { void props.updates.confirmInstallAndRestart(); }}
+          />
+        </View>
+      </Dialog>
+    </Card>
+  );
+}
+
+export function AboutSettings(props: AboutSettingsProps) {
   const t = props.store.t;
   const licensesOpen = signal(false);
   const selectedLicenseId = signal<string>(OPEN_SOURCE_LICENSES[0]!.id);
@@ -103,6 +649,18 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
     gitSha: "unknown",
     buildTime: "",
   };
+  const shellBuild = readShellInfo()?.build ?? 0;
+  const buildNumber = computed(() => {
+    const explicit = info().build;
+    if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
+      return Math.trunc(explicit);
+    }
+    const fromUpdater = props.updates?.shellBuild() ?? props.updates?.environment().runningBuild ?? 0;
+    if (fromUpdater > 0) return fromUpdater;
+    return typeof shellBuild === "number" && Number.isFinite(shellBuild) && shellBuild > 0
+      ? Math.trunc(shellBuild)
+      : 0;
+  });
   const formattedBuildTime = computed(() => {
     const raw = info().buildTime;
     const fmt = props.settings?.values?.()?.dateFormat ?? "auto";
@@ -121,6 +679,12 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
             <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-about-project")}</Text>
             <Text class="text-(length:--type-sm) font-medium text-foreground">{info().name}</Text>
           </View>
+          <If when={buildNumber() > 0}>
+            <View testID="about-build-number-row" class="flex-row flex-wrap items-center justify-between gap-2">
+              <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-about-build_number")}</Text>
+              <Text class="font-mono text-(length:--type-sm) tabular-nums text-foreground">{String(buildNumber())}</Text>
+            </View>
+          </If>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-about-build_time")}</Text>
             <Text class="font-mono text-(length:--type-sm) text-foreground">{formattedBuildTime()}</Text>
@@ -131,6 +695,9 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
           </View>
         </View>
       </Card>
+      <If when={props.updates}>
+        {(updates) => <AboutUpdatesSection store={props.store} updates={updates()} />}
+      </If>
       <Card class="gap-1.5">
         <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-about-disclaimer-title")}</Text>
         <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-about-disclaimer-body")}</Text>

@@ -175,6 +175,9 @@ const defaults = {
   highContrast: false,
   preciseRotation: false,
   rawSlimeRotation: false,
+  updateChannel: "stable" as SettingValues["updateChannel"],
+  autoCheckUpdates: false,
+  lastUpdateCheckAt: 0,
 } satisfies Partial<SettingValues>;
 
 const RADIO_WINDOW_MIN_SEC = 5;
@@ -259,6 +262,12 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "asc" || value === "desc") merged.logSortOrder = value;
     } else if (key === "closeBehavior") {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
+    } else if (key === "updateChannel") {
+      if (value === "stable" || value === "beta") merged.updateChannel = value;
+    } else if (key === "lastUpdateCheckAt") {
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        merged.lastUpdateCheckAt = Math.trunc(value);
+      }
     } else if (key === "fallbackFont" || key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
       if (typeof value === "string") merged[key] = value;
     } else if (key === "radioChartWindowSec") {
@@ -761,7 +770,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         }
         const persisted = key === "radioChartWindowSec" && typeof value === "number" && Number.isFinite(value)
           ? clampRadioChartWindowSec(value)
-          : value;
+          : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
+            ? Math.max(0, Math.trunc(value))
+            : value;
         preferences.set(readPreferences(adapter.setPreference(key, persisted)));
         return;
       }

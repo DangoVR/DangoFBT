@@ -476,3 +476,47 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
   expect(backend.logs?.().length).toBe(0);
   store.dispose();
 });
+
+test("liveSettingsBackend hydrates and persists updater preferences (updateChannel, autoCheckUpdates, lastUpdateCheckAt)", async () => {
+  const store = mockStore();
+  let storedPrefs: Record<string, unknown> = {
+    updateChannel: "beta",
+    autoCheckUpdates: true,
+    lastUpdateCheckAt: 1_750_000_000_123,
+  };
+  const calls: string[] = [];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => storedPrefs,
+    setPreference: (key, value) => {
+      calls.push(`${key}=${String(value)}`);
+      storedPrefs = { ...storedPrefs, [key]: value };
+      return storedPrefs;
+    },
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    readRawConfig: () => "{}",
+  });
+
+  expect(backend.values?.()?.updateChannel).toBe("beta");
+  expect(backend.values?.()?.autoCheckUpdates).toBe(true);
+  expect(backend.values?.()?.lastUpdateCheckAt).toBe(1_750_000_000_123);
+
+  await backend.set!("updateChannel", "stable", null);
+  await backend.set!("autoCheckUpdates", false, null);
+  await backend.set!("lastUpdateCheckAt", 1_760_000_000_999.7, null);
+
+  expect(calls).toEqual([
+    "updateChannel=stable",
+    "autoCheckUpdates=false",
+    "lastUpdateCheckAt=1760000000999",
+  ]);
+  expect(backend.values?.()?.updateChannel).toBe("stable");
+  expect(backend.values?.()?.autoCheckUpdates).toBe(false);
+  expect(backend.values?.()?.lastUpdateCheckAt).toBe(1_760_000_000_999);
+  store.dispose();
+});

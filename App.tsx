@@ -1,6 +1,6 @@
 import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
-import { currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
+import { Application, currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { setLocale as setNshLocale } from "nsh/i18n";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
@@ -23,7 +23,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
+import { CloseConfirmDialog, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout } from "./src/pages/shell";
 import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
@@ -69,9 +69,19 @@ import "./src/themes/fonts";
 
 function parseBuildInfo(raw: unknown): AppBuildInfo {
   const obj = raw !== null && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const nativeBuild = typeof obj.build === "number" && Number.isFinite(obj.build) && obj.build > 0
+    ? Math.trunc(obj.build)
+    : 0;
+  const shellBuild = readShellInfo()?.build ?? 0;
+  const build = nativeBuild > 0
+    ? nativeBuild
+    : (typeof shellBuild === "number" && Number.isFinite(shellBuild) && shellBuild > 0
+      ? Math.trunc(shellBuild)
+      : undefined);
   return {
     name: typeof obj.name === "string" && obj.name.trim() ? obj.name : APP_NAME,
     version: typeof obj.version === "string" && obj.version.trim() ? obj.version : APP_VERSION,
+    ...(build !== undefined ? { build } : {}),
     gitSha: typeof obj.gitSha === "string" && obj.gitSha.trim() ? obj.gitSha : "unknown",
     buildTime: typeof obj.buildTime === "string" ? obj.buildTime : "",
   };
@@ -628,6 +638,41 @@ export function App(props: AppProps) {
     mainWindow.on("closePress", () => desktop.handleWindowCloseRequest());
   }
 
+  const buildInfo = parseBuildInfo(DangoFbtEngineSession.buildInfo());
+  const updates = nativeHandle
+    ? createAppUpdateController({
+        session: nativeHandle.session,
+        desktopSelfUpdateSupported: capabilities.desktopSelfUpdate,
+        locale: () => store.locale(),
+        channel: () => settings?.values?.()?.updateChannel ?? "stable",
+        autoCheckUpdates: () => settings?.values?.()?.autoCheckUpdates === true,
+        lastUpdateCheckAt: () => settings?.values?.()?.lastUpdateCheckAt ?? 0,
+        setChannel: async (channel) => {
+          await settings?.set?.("updateChannel", channel, null);
+        },
+        setAutoCheckUpdates: async (enabled) => {
+          await settings?.set?.("autoCheckUpdates", enabled, null);
+        },
+        setLastUpdateCheckAt: async (timestampMs) => {
+          await settings?.set?.("lastUpdateCheckAt", timestampMs, null);
+        },
+        quitForCommittedUpdate: async () => {
+          if (desktop) {
+            await desktop.quitForCommittedUpdate();
+            return;
+          }
+          try {
+            await DangoFbtEngineSession.shutdownServer();
+          } catch {
+            // Committed updater handoff is already armed.
+          } finally {
+            Application.quit();
+          }
+        },
+      })
+    : undefined;
+  updates?.maybeStartBackgroundCheck();
+
   const continuousCalibration = nativeHandle
     ? createLiveContinuousCalibrationAdapter({
         store,
@@ -973,6 +1018,7 @@ export function App(props: AppProps) {
     });
   }
   cleanup(() => {
+    updates?.dispose();
     if (ownedAudio) audio.dispose();
     store.dispose();
     nativeHandle?.dispose();
@@ -1398,7 +1444,8 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           settings={settings}
-          buildInfo={parseBuildInfo(DangoFbtEngineSession.buildInfo())}
+          buildInfo={buildInfo}
+          updates={updates}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
@@ -1588,6 +1635,7 @@ export function App(props: AppProps) {
         localIp={localIp()}
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}
+        availableUpdateVersion={updates ? () => updates.availableUpdateVersion() : undefined}
         updateBanner={(
           <If when={platform.os === "linux" && store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
             <View testID="linux-udev-banner" class="gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">

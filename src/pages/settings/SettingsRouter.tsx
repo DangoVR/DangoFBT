@@ -1,5 +1,6 @@
 import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
 import type { CustomSoundSlot } from "../../desktop/audio";
+import type { AppUpdateController } from "../../desktop/updates";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
@@ -39,6 +40,7 @@ export interface SettingsRouterProps {
   onRequestAndroidNotificationPermission?: () => Promise<void>;
   onOpenAndroidNotificationSettings?: () => Promise<void>;
   buildInfo?: AppBuildInfo;
+  updates?: AppUpdateController;
   continuousCalibrationSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
 }
@@ -78,7 +80,7 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "serial": return <SerialSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "diagnostics": return <ConnectionDiagnosticsSettings store={props.store} settings={props.settings} />;
-    case "about": return <AboutSettings store={props.store} settings={props.settings} buildInfo={props.buildInfo} />;
+    case "about": return <AboutSettings store={props.store} settings={props.settings} buildInfo={props.buildInfo} updates={props.updates} />;
     case "continuous-calibration": return props.continuousCalibrationSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-continuous_calibration") })}</Text>;
     case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;
   }
@@ -402,6 +404,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
               onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
               onOpenAndroidNotificationSettings={props.onOpenAndroidNotificationSettings}
               buildInfo={props.buildInfo}
+              updates={props.updates}
               continuousCalibrationSlot={props.continuousCalibrationSlot} firmwareToolSlot={props.firmwareToolSlot}
               section={selected()}
               awaitingIdleAfterSwitch={awaitingIdle}

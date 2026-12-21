@@ -30,6 +30,8 @@ export interface TopBarProps {
   /** Profile names in the active session, supplied by the profile catalogue owner. */
   settingsProfiles?: readonly string[];
   userProfiles?: readonly string[];
+  /** Non-null when an app update is available, downloading, or ready to install. */
+  availableUpdateVersion?: () => string | null;
   updateBanner?: JSX.Element;
 }
 
@@ -328,6 +330,29 @@ export function TopBar(props: TopBarProps) {
                 </View>
               )}
             </If>
+          </If>
+          <If when={props.wizardMode ? null : (props.availableUpdateVersion?.() ?? null)}>
+            {(version) => (
+              <View desktop={{ windowDrag: false }}>
+                <Button
+                  testID="topbar-update-pill"
+                  role="link"
+                  variant="ghost"
+                  size="sm"
+                  accessibilityLabel={props.store.t("topbar-update-available", { version: version() })}
+                  class="min-h-0 min-h-[22px] shrink-0 items-center justify-center gap-1 rounded-md bg-primary/15 px-2.5 py-0.5 hover:bg-primary/25"
+                  onPress={() => { props.router.navigate("/settings/about"); }}
+                >
+                  <Icon name="download" size={12} tone="primary" />
+                  <Text
+                    style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                    class="self-stretch text-(length:--type-xs) font-semibold leading-tight text-primary"
+                  >
+                    {props.store.t("topbar-update-available", { version: version() })}
+                  </Text>
+                </Button>
+              </View>
+            )}
           </If>
         </View>
         <View desktop={{ windowDrag: false }} class="min-w-0 shrink flex-row items-center gap-1">

@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
+import { NativeI18n } from "dangofbt-native";
 import type { EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { createNativeSettingsBackend } from "./liveSettingsBackend";
 
@@ -309,5 +310,121 @@ test("AboutSettings shows compact licenses card, opens scrollable dialog separat
   await winApp.press("id:about-license-tab-upstream-slimevr");
   await winApp.press("id:about-license-close");
   expect(winApp.shows("id:about-licenses-dialog")).toBe(false);
+});
+
+test("AboutSettings update card supports check, TopBar pill persistence across navigation, channel switch, download/cancel, blockers, and tracker confirm dialog", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "windows",
+    width: 1180,
+    height: 920,
+  });
+
+  await app.waitFor("id:about-updates-card");
+  await app.waitFor("id:about-updates-distribution");
+  expect(app.shows("id:about-build-number-row")).toBe(true);
+  expect(app.shows("id:about-build-number-row >> text:123")).toBe(true);
+  expect(app.shows("id:topbar-update-pill")).toBe(false);
+
+  // Previous error diagnostic banner expands and dismisses cleanly.
+  expect(app.shows("id:about-updates-previous-error")).toBe(true);
+  await app.press("id:about-updates-previous-error-toggle");
+  await app.waitFor("id:about-updates-previous-error-log");
+  expect(app.shows("text:/installer helper exit 1603/")).toBe(true);
+  await app.press("id:about-updates-previous-error-dismiss");
+  await app.waitUntil(() => !app.shows("id:about-updates-previous-error"));
+
+  // Toggle auto-check switch.
+  expect(app.shows("text:autoCheck:false")).toBe(true);
+  await app.press("id:about-updates-auto-check");
+  await app.waitFor("text:autoCheck:true");
+
+  // Manual check reveals available release notes, download action, and subtle TopBar pill.
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  expect(app.shows("id:about-updates-notes")).toBe(true);
+  expect(app.shows("text:/Release notes for stable update/")).toBe(true);
+  expect(app.shows("id:about-updates-primary-action")).toBe(true);
+  expect(app.shows("id:topbar-update-pill")).toBe(true);
+
+  // State persists across navigating away from About and returning via the TopBar pill.
+  await app.press("id:settings-nav--settings-tracking");
+  await app.waitUntil(() => !app.shows("id:about-settings-page"));
+  expect(app.shows("id:topbar-update-pill")).toBe(true);
+  await app.press("id:topbar-update-pill");
+  await app.waitFor("id:about-updates-card");
+  expect(app.shows("text:phase:available")).toBe(true);
+  expect(app.shows("text:/Release notes for stable update/")).toBe(true);
+
+  // Switching channel via Select invalidates the stable offer and switches to beta.
+  const betaLabel = NativeI18n.format("en", "settings-about-updates-channel-beta");
+  await app.press("id:about-updates-channel");
+  await app.waitFor(`text:${betaLabel}`);
+  await app.press(`text:${betaLabel}`);
+  await app.waitFor("text:channel:beta");
+  expect(app.shows("text:phase:idle")).toBe(true);
+  expect(app.shows("id:topbar-update-pill")).toBe(false);
+
+  // Re-check on beta -> download shows byte progress -> cancel returns to available.
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  expect(app.shows("text:/Release notes for beta update/")).toBe(true);
+
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("id:about-updates-progress");
+  expect(app.shows("id:about-updates-progress-text")).toBe(true);
+  expect(app.shows("id:about-updates-cancel")).toBe(true);
+
+  await app.press("id:about-updates-cancel");
+  await app.waitFor("text:phase:available");
+  expect(app.shows("id:about-updates-progress")).toBe(false);
+
+  // Second download completes -> ready-to-install.
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("text:phase:ready-to-install");
+
+  // Active BVH blocker prevents restart and renders warning banner.
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("id:about-updates-blocker-banner");
+  expect(app.shows("id:about-updates-confirm-dialog")).toBe(false);
+  expect(app.shows("text:quit:0")).toBe(true);
+
+  // Clearing BVH blocker with connected trackers opens confirmation dialog; cancel keeps tracking; confirm restarts.
+  await app.press("id:fixture-clear-bvh");
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("id:about-updates-confirm-dialog");
+  await app.press("id:about-updates-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:about-updates-confirm-dialog"));
+  expect(app.shows("text:quit:0")).toBe(true);
+
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("id:about-updates-confirm-dialog");
+  await app.press("id:about-updates-confirm-proceed");
+  await app.waitFor("text:quit:1");
+  expect(app.shows("text:handoff:1")).toBe(true);
+});
+
+test("AboutSettings localizes system managed format and displays inline openUrl errors while preserving manual download button", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "linux",
+    width: 1180,
+    height: 920,
+  });
+
+  await app.waitFor("id:about-updates-distribution");
+  const systemFormat = NativeI18n.format("en", "settings-about-updates-managed-system");
+  const expectedDist = NativeI18n.format("en", "settings-about-updates-distribution-managed", { format: systemFormat });
+  expect(app.shows(`text:${expectedDist}`)).toBe(true);
+
+  await app.press("id:about-updates-check");
+  await app.waitFor("id:about-updates-manual-notice");
+  expect(app.shows("id:about-updates-primary-action")).toBe(true);
+
+  // Clicking Open download page when openUrl returns { opened: false } surfaces an inline error
+  // while keeping manual guidance and the Open download page button intact.
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("id:about-updates-open-error");
+  expect(app.shows("id:about-updates-manual-notice")).toBe(true);
+  expect(app.shows("id:about-updates-primary-action")).toBe(true);
+  expect(app.shows("text:phase:available")).toBe(true);
 });
 

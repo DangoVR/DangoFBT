@@ -15,6 +15,8 @@ export interface PlatformCapabilities {
   readonly desktopFileDialogs: boolean;
   /** Desktop USB serial console (`serialport-rs`) and USB firmware flashing workflow. */
   readonly desktopSerialAndFlash: boolean;
+  /** Desktop in-app update checks and self-update flows (Windows, Linux, macOS). */
+  readonly desktopSelfUpdate: boolean;
 }
 
 /**
@@ -28,6 +30,7 @@ export function getPlatformCapabilities(
   const isAndroid = os === "android";
   const isMobile = isAndroid || (os === "ios" && idiom === "pad");
   const isDesktopOs = !isMobile;
+  const desktopSelfUpdate = isDesktopOs && (os === "windows" || os === "linux" || os === "macos");
   return {
     os,
     isAndroid,
@@ -37,7 +40,14 @@ export function getPlatformCapabilities(
     desktopLifecycle: isDesktopOs,
     desktopFileDialogs: isDesktopOs,
     desktopSerialAndFlash: isDesktopOs,
+    desktopSelfUpdate,
   };
+}
+
+export function isDesktopSelfUpdateSupported(
+  caps: PlatformCapabilities = getPlatformCapabilities(),
+): boolean {
+  return caps.desktopSelfUpdate;
 }
 
 export function supportsSteamVrOutputs(caps: PlatformCapabilities = getPlatformCapabilities()): boolean {

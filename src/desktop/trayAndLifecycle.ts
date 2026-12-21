@@ -107,6 +107,7 @@ export interface DesktopIntegrationOptions {
   onShortcutStatus?: (status: Record<string, "registered" | "failed">) => void;
   resetDelaysMs: () => { full: number; yaw: number; mounting: number };
   beforeQuit?: () => Promise<void>;
+  quitApp?: () => void;
 }
 
 export interface DesktopIntegrationHandle {
@@ -117,6 +118,8 @@ export interface DesktopIntegrationHandle {
   resolveClosePrompt(action: ClosePromptAction): void;
   triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void>;
   triggerTogglePause(): Promise<void>;
+  /** Shuts down the server at most once and always calls `Application.quit()` after a committed update handoff. */
+  quitForCommittedUpdate(): Promise<void>;
   dispose(): void;
 }
 
@@ -128,6 +131,8 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   const { store, audio } = options;
   let promptOpen = false;
   let quitting = false;
+  let beforeQuitDone = false;
+  let beforeQuitInFlight: Promise<void> | null = null;
   let disposed = false;
   let lastBadge = 0;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -212,11 +217,31 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     options.getWindow()?.hide();
   }
 
+  async function runBeforeQuitOnce(): Promise<void> {
+    if (beforeQuitDone) return;
+    if (!beforeQuitInFlight) {
+      beforeQuitInFlight = Promise.resolve()
+        .then(() => options.beforeQuit?.())
+        .then(() => {
+          beforeQuitDone = true;
+        })
+        .finally(() => {
+          beforeQuitInFlight = null;
+        });
+    }
+    await beforeQuitInFlight;
+  }
+
+  const exitApplication = () => {
+    if (options.quitApp) options.quitApp();
+    else Application.quit();
+  };
+
   async function performQuit() {
     if (quitting) return;
     quitting = true;
     try {
-      await options.beforeQuit?.();
+      await runBeforeQuitOnce();
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       showMainWindow();
@@ -231,7 +256,19 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         // Ignore dialog failures in headless tests without UI windows.
       }
     } finally {
-      Application.quit();
+      exitApplication();
+    }
+  }
+
+  async function quitForCommittedUpdate(): Promise<void> {
+    if (quitting) return;
+    quitting = true;
+    try {
+      await runBeforeQuitOnce();
+    } catch {
+      // Committed updater handoff is already armed; exit regardless so the helper can finish.
+    } finally {
+      exitApplication();
     }
   }
 
@@ -347,7 +384,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     const stopQuit = Application.on("quit", () => {
       if (quitting) return;
       quitting = true;
-      return options.beforeQuit?.();
+      return runBeforeQuitOnce();
     });
     const stopQuitRequest = Application.on("quitRequest", () => {
       void confirmQuit(options.minimizeToTray(), true);
@@ -477,6 +514,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     resolveClosePrompt,
     triggerReset,
     triggerTogglePause,
+    quitForCommittedUpdate,
     dispose,
   };
 }

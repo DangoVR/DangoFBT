@@ -1,4 +1,5 @@
 import type { CustomSoundSlot } from "../../desktop/audio";
+import type { UpdateChannel } from "../../desktop/updates";
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { Bone, ChecklistStepId, ProfileEpoch, TrackerKey } from "../../store";
 import type { DangoFbtFontId } from "../../themes/fonts";
@@ -129,6 +130,9 @@ export interface SettingValues {
   highContrast: boolean;
   preciseRotation: boolean;
   rawSlimeRotation: boolean;
+  updateChannel: UpdateChannel;
+  autoCheckUpdates: boolean;
+  lastUpdateCheckAt: number;
 }
 
 export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];

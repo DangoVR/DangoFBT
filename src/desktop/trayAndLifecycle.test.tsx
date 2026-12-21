@@ -1,7 +1,8 @@
 import { expect, open, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import { mockStore } from "../test/fixtures/engineStore";
-import { countConnectedTrackers, formatNshShortcut } from "./trayAndLifecycle";
+import { createAudioController } from "./audio";
+import { countConnectedTrackers, formatNshShortcut, setupDesktopIntegrations } from "./trayAndLifecycle";
 import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
 import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, APP_VERSION } from "../brand";
@@ -277,4 +278,42 @@ test("closeWithSteamVr quits directly on SteamVR exit even with connected tracke
   await app.press("id:toggle-steamvr-supported");
   await app.waitUntil(() => !app.shows(`text:${startLabel}`));
   expect(app.shows(`text:${closeLabel}`)).toBe(false);
+});
+
+test("quitForCommittedUpdate runs beforeQuit at most once and still quits even if beforeQuit rejects", async () => {
+  const store = mockStore();
+  const audio = createAudioController({ enabled: () => false, volumePercent: () => 0 });
+  let beforeQuitCalls = 0;
+  let quitCalls = 0;
+
+  const handle = setupDesktopIntegrations({
+    store,
+    audio,
+    getWindow: () => null,
+    minimizeToTray: () => false,
+    connectedTrackersWarning: () => false,
+    shortcuts: () => [],
+    shortcutRecording: () => false,
+    resetDelaysMs: () => ({ full: 0, yaw: 0, mounting: 0 }),
+    beforeQuit: async () => {
+      beforeQuitCalls += 1;
+      throw new Error("server drain interrupted");
+    },
+    quitApp: () => {
+      quitCalls += 1;
+    },
+  });
+
+  // Committed handoff is irreversible: shutdown errors are swallowed so Application.quit() always runs,
+  // and subsequent calls are ignored by the shared quitting guard.
+  await handle.quitForCommittedUpdate();
+  expect(beforeQuitCalls).toBe(1);
+  expect(quitCalls).toBe(1);
+
+  await handle.quitForCommittedUpdate();
+  expect(beforeQuitCalls).toBe(1);
+  expect(quitCalls).toBe(1);
+
+  handle.dispose();
+  store.dispose();
 });
