@@ -125,6 +125,55 @@ pub(super) fn positional_targets(inputs: &[InputSample; BONE_COUNT], enabled: bo
     targets
 }
 
+pub(super) fn ease_lying_knees(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &super::SkeletonOptions,
+    lying: f32,
+) {
+    if !options.enforce_constraints || lying == 0.0 {
+        return;
+    }
+    let hip = inputs[Bone::Hip.index()].rotation;
+    let right = hip.rotate_vector(Vector::X);
+    let facing = hip.rotate_vector(Vector::Z).0[1].abs();
+    for (side, leg) in [-1.0, 1.0].into_iter().zip(super::LEGS) {
+        let [i, j, _] = leg.map(Bone::index);
+        if !inputs[i].rotation_active
+            || !inputs[j].rotation_active
+            || (options.use_tracker_positions
+                && leg.iter().any(|b| inputs[b.index()].position.is_some()))
+        {
+            continue;
+        }
+        let thigh = inputs[i].rotation;
+        let shin = inputs[j].rotation;
+        let hinge = thigh.rotate_vector(Vector::X);
+        let lower = shin.rotate_vector(Vector::Y);
+        let lateral = -hinge.dot(lower);
+        let excess = lateral.abs().min(1.0).asin() - 6.0_f32.to_radians();
+        if excess <= 0.0 {
+            continue;
+        }
+        let upper = thigh.rotate_vector(Vector::Y);
+        let inward = side * right.dot(upper + lower) * 0.5;
+        let raised = upper.0[1].abs().max(lower.0[1].abs());
+        let axis = hinge.cross(lower).normalize_or_zero();
+        let weight = lying
+            * super::fade(inward, 0.02, 0.12)
+            * super::fade(raised, 0.12, 0.45)
+            * super::fade(upper.dot(lower), 0.94, 0.80)
+            * super::fade(facing.min(axis.0[1].abs()), 0.95, 0.65);
+        if weight == 0.0 {
+            continue;
+        }
+        // In the knee's X-flexion, Z-bend, Y-twist frame this axis changes only the Z bend.
+        let half = lateral.signum() * weight * (0.25 * excess).min(3.0_f32.to_radians());
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(axis, half);
+        inputs[i].rotation = turn * thigh;
+        inputs[j].rotation = turn.inverse() * shin;
+    }
+}
+
 const TARGET_CHAINS: &[(Bone, &[Bone])] = {
     use Bone::*;
     &[
@@ -1585,6 +1634,72 @@ impl HandVelocityHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lying_leg(
+        torso: Orientation,
+        thigh: Orientation,
+        shin: Orientation,
+        constraints: bool,
+    ) -> [Orientation; 2] {
+        use super::super::SkeletonSolver;
+        use dangofbt_domain::{MonoTime, PoseTime};
+        use std::time::Duration;
+
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        solver.options.floor_clip = false;
+        solver.options.skating_correction = false;
+        solver.options.foot_plant = false;
+        solver.options.toe_snap = false;
+        solver.options.enforce_constraints = constraints;
+        let at = PoseTime(MonoTime::from_elapsed(Duration::ZERO));
+        for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+            solver.set_rotation(bone, at, torso);
+        }
+        solver.set_rotation(Bone::LeftUpperLeg, at, thigh);
+        solver.set_rotation(Bone::LeftLowerLeg, at, shin);
+        let pose = solver.step(at, Duration::from_millis(4));
+        [Bone::LeftUpperLeg, Bone::LeftLowerLeg].map(|bone| pose[bone.index()].rotation)
+    }
+
+    #[test]
+    fn lying_knee_shares_opposing_heading_errors_without_turning_the_leg() {
+        let supine = Orientation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        let heading = |deg: f32| LocalRotation::from_axis_angle(Vector::Z, deg.to_radians());
+        let leg = supine * heading(-18.0);
+        let thigh = leg * heading(-9.0);
+        let shin = leg * heading(9.0);
+        let [upper, lower] = lying_leg(supine, thigh, shin, true);
+        let bend = upper.angle_between(lower).to_degrees();
+        assert!((8.0..15.0).contains(&bend), "{bend}");
+        assert!(upper.slerp(lower, 0.5).angle_between(leg) < 0.001);
+        let [upper, lower] = lying_leg(supine, thigh, shin, false);
+        assert!(upper.angle_between(thigh) < 0.001 && lower.angle_between(shin) < 0.001);
+    }
+
+    #[test]
+    fn lying_knee_preserves_crossing_flexion_twist_and_side_lying() {
+        let supine = Orientation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        let roll = |deg: f32| LocalRotation::from_axis_angle(Vector::Z, deg.to_radians());
+        let flex = |deg: f32| LocalRotation::from_axis_angle(Vector::X, deg.to_radians());
+        let twist = LocalRotation::from_axis_angle(Vector::Y, 0.25);
+        let side = supine * LocalRotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2);
+        for (torso, thigh, shin) in [
+            (supine, supine * roll(-28.0), supine * roll(-24.0) * twist),
+            (supine, supine * roll(21.0), supine * roll(9.0)),
+            (supine, supine * flex(38.0), supine * roll(-12.0)),
+            (
+                supine,
+                supine * flex(50.0),
+                supine * flex(50.0) * roll(-12.0),
+            ),
+            (side, side, side * roll(-12.0)),
+        ] {
+            let [upper, lower] = lying_leg(torso, thigh, shin, true);
+            let [free_upper, free_lower] = lying_leg(torso, thigh, shin, false);
+            assert!(upper.angle_between(free_upper) < 0.002, "{thigh:?}");
+            assert!(lower.angle_between(free_lower) < 0.002, "{shin:?}");
+        }
+    }
 
     fn solve_targets(
         bones: &mut [BoneState; BONE_COUNT],

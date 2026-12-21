@@ -30,6 +30,7 @@ const MAX_UNANCHORED_RAD: f64 = 5.0_f64.to_radians();
 struct HeadingState {
     delta: f64,
     variance: f64,
+    // Limb joint budget already in delta, or a chest pose offset excluded from delta.
     unanchored: f64,
     active: bool,
     held: bool,
@@ -97,6 +98,38 @@ impl HeadingFilter {
         }
         for (bones, matrix) in ARMS.iter().zip(&mut self.arms) {
             clear_cross(bone, bones, matrix);
+        }
+    }
+
+    pub(super) fn clear_chest_offsets(&mut self) {
+        for bone in [Bone::UpperChest, Bone::LowerChest] {
+            self.states[bone.index()].unanchored = 0.0;
+        }
+    }
+
+    pub(super) fn update_chest_offset(
+        &mut self,
+        chest: Bone,
+        target: Option<(f32, f64)>,
+        dt_s: f64,
+    ) {
+        debug_assert!(matches!(chest, Bone::UpperChest | Bone::LowerChest));
+        let offset = &mut self.states[chest.index()].unanchored;
+        let (goal, limit) = match target {
+            Some((angle, elapsed)) if angle != 0.0 => {
+                (f64::from(angle), 0.2_f64.to_radians() * elapsed)
+            }
+            _ => (0.0, 8.0_f64.to_radians() * dt_s),
+        };
+        *offset += (goal - *offset).clamp(-limit, limit);
+    }
+
+    pub(super) fn pose_yaw_rad(&self, bone: Bone) -> f32 {
+        let state = &self.states[bone.index()];
+        if matches!(bone, Bone::UpperChest | Bone::LowerChest) {
+            (state.delta + state.unanchored) as f32
+        } else {
+            state.delta as f32
         }
     }
 

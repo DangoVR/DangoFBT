@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use dangofbt_domain::{ActiveStatus, Angle, BONE_COUNT, Bone, MonoTime, Point, WorldSpace};
 
+use super::filter::HeadingFilter;
 use super::rest::{planar_angle, tilt_angle_between, world_yaw_delta};
 use super::{HeadingTrackerSnapshot, Orientation};
 
@@ -30,6 +31,105 @@ struct Window {
 }
 
 impl LyingChest {
+    pub(super) fn rest_target(
+        &mut self,
+        at: MonoTime,
+        chest: Bone,
+        snapshots: &[Option<&HeadingTrackerSnapshot>; BONE_COUNT],
+        rotations: &[Option<Orientation>; BONE_COUNT],
+        filter: &HeadingFilter,
+    ) -> Option<(f32, f64)> {
+        let c = chest.index();
+        let p = Bone::Hip.index();
+        let h = Bone::Head.index();
+        let head = snapshots[h]?;
+        if head.status != ActiveStatus::Ok
+            || !head.calibration.reliable_reference
+            || !head.rotation_fresh
+            || !head.kinematics_fresh
+            || head.impact
+            || at.checked_since(head.observed_at.unwrap_or(at))? > MAX_GAP
+        {
+            return None;
+        }
+        let position = head.position?;
+        let head = rotations[h]?;
+        let sensor = snapshots[c]?;
+        let pelvis = snapshots[p]?;
+        for s in [sensor, pelvis] {
+            if s.status != ActiveStatus::Ok
+                || !s.rotation_fresh
+                || s.firmware_moving
+                || s.impact
+                || s.accel_mps2.is_some_and(|a| a.length_sq() > 0.35 * 0.35)
+            {
+                return None;
+            }
+        }
+        let observed = sensor
+            .observed_at
+            .unwrap_or(at)
+            .min(pelvis.observed_at.unwrap_or(at));
+        const MAX_HOLD: Duration = Duration::from_millis(1500);
+        if at.checked_since(observed).is_some_and(|age| age > MAX_HOLD) {
+            return None;
+        }
+        let chest = rotations[c]?;
+        let hip = rotations[p]?;
+        let cm = chest.to_mat3();
+        let pm = hip.to_mat3();
+        // On the side, horizontal disagreement can be real spinal flexion.
+        let flat = cm[1][2] * pm[1][2];
+        if flat <= 0.80 {
+            return None;
+        }
+        let hip_heading = Angle::from_radians(planar_angle(pm, 1).radians() + filter.delta_rad(p));
+        let chest_heading =
+            Angle::from_radians(planar_angle(cm, 1).radians() + filter.delta_rad(c));
+        let relative = chest_heading.signed_radians_to(hip_heading);
+        if relative.abs() >= 32.0_f32.to_radians() {
+            return None;
+        }
+        let window = self.0.get_or_insert_with(|| {
+            Window::new(
+                chest,
+                hip,
+                head,
+                position,
+                observed,
+                Angle::from_radians(relative),
+            )
+        });
+        let dt = observed.checked_since(window.last_at)?;
+        if dt > MAX_HOLD
+            || position.distance(window.position) > 0.05
+            || head.angle_between(window.head) > 5.0_f32.to_radians()
+            || world_yaw_delta(window.head, head).abs() > 1.5_f32.to_radians()
+            || tilt_angle_between(window.hip, hip) > 3.0_f32.to_radians()
+            || tilt_angle_between(window.chest, chest) > 5.0_f32.to_radians()
+            || (relative - window.last_heading.radians()).abs() > 4.0_f32.to_radians()
+        {
+            return None;
+        }
+        window.last_at = observed;
+        // Average one quiet interval, then hold its target through breathing cycles.
+        if window.seconds < 4.0 {
+            window.integral += relative * dt.as_secs_f32();
+            window.seconds += dt.as_secs_f32();
+            if window.seconds < 4.0 {
+                return Some((0.0, dt.as_secs_f64()));
+            }
+        }
+        let error = window.integral / window.seconds;
+        let excess = (error.abs() - 5.0_f32.to_radians()).max(0.0);
+        let turn_weight =
+            ((32.0_f32.to_radians() - error.abs()) / 14.0_f32.to_radians()).clamp(0.0, 1.0);
+        let flat_weight = ((flat - 0.80) / 0.15).min(1.0);
+        let goal =
+            error.signum() * (0.5 * excess).min(5.0_f32.to_radians()) * turn_weight * flat_weight;
+        Some((goal, dt.as_secs_f64()))
+    }
+
     pub(super) fn update(
         &mut self,
         at: MonoTime,
@@ -76,21 +176,7 @@ impl LyingChest {
         };
         let heading = planar_angle(chest.to_mat3(), 1);
         let Some(window) = &mut self.0 else {
-            self.0 = Some(Window {
-                chest,
-                hip,
-                head,
-                position,
-                last_at: observed,
-                last_heading: heading,
-                yaw: 0.0,
-                seconds: 0.0,
-                integral: 0.0,
-                means: [0.0; 9],
-                count: 0,
-                lead: 0.0,
-                remaining: 0.0,
-            });
+            self.0 = Some(Window::new(chest, hip, head, position, observed, heading));
             return 0.0;
         };
         let Some(dt) = observed.checked_since(window.last_at) else {
@@ -131,6 +217,31 @@ impl LyingChest {
 }
 
 impl Window {
+    fn new(
+        chest: Orientation,
+        hip: Orientation,
+        head: Orientation,
+        position: Point<WorldSpace>,
+        last_at: MonoTime,
+        last_heading: Angle,
+    ) -> Self {
+        Self {
+            chest,
+            hip,
+            head,
+            position,
+            last_at,
+            last_heading,
+            yaw: 0.0,
+            seconds: 0.0,
+            integral: 0.0,
+            means: [0.0; 9],
+            count: 0,
+            lead: 0.0,
+            remaining: 0.0,
+        }
+    }
+
     fn observe(&mut self, dt: f32, delta: f32) -> bool {
         let prev = self.yaw;
         self.yaw += delta;

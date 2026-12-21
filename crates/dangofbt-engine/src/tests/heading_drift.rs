@@ -3015,6 +3015,62 @@ fn pose_deg(pitch: f32, yaw: f32, roll: f32) -> Rotation<WorldSpace, WorldSpace>
 }
 
 #[test]
+fn quiet_supine_chest_moves_toward_the_hip_not_the_pillow_and_releases_on_standing() {
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &[Bone::UpperChest, Bone::Hip]);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+    let mut initial = 0.0;
+    for tick in 2..=1700 {
+        let at = tick * 20;
+        let (head, chest, hip, height) = if tick <= 1600 {
+            (
+                pose_deg(62.0, 29.0, 0.0),
+                pose_deg(90.0, 14.0, 0.0),
+                pose_deg(90.0, 0.0, 0.0),
+                0.72,
+            )
+        } else {
+            (
+                Rotation::IDENTITY,
+                Rotation::IDENTITY,
+                Rotation::IDENTITY,
+                1.65,
+            )
+        };
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(hmd, at, head, Point::new(0.0, height, 0.0)),
+        );
+        for ((_, channel, _), rotation) in imus.iter().zip([chest, hip]) {
+            admit(
+                &mut ring,
+                at,
+                sample_rot(*channel, at, rotation, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        if matches!(tick, 100 | 1600 | 1700) {
+            let pose = &sink.last.as_ref().unwrap().bones;
+            let chest = pose[Bone::UpperChest.index()].rotation;
+            let hip = pose[Bone::Hip.index()].rotation;
+            let gap = chest.angle_between(hip).to_degrees();
+            match tick {
+                100 => {
+                    initial = gap;
+                    assert!(gap > 12.0, "{gap}");
+                }
+                1600 => {
+                    assert!((2.5..7.0).contains(&(initial - gap)), "{initial} -> {gap}");
+                    assert!(hip.angle_between(pose_deg(90.0, 0.0, 0.0).into_space()) < 0.01);
+                }
+                _ => assert!(gap < 0.5, "{gap}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn supine_breathing_corrects_not_rest_chest_drift_without_absorbing_rollover() {
     let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &[Bone::UpperChest, Bone::Hip]);
     let hmd = hmd.unwrap();

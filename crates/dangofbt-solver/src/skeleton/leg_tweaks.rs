@@ -9,7 +9,7 @@ use super::input::InputSample;
 use super::kinematics::{ANKLE_TOLERANCE, Geometry};
 use super::{
     Displacement, LEGS, LocalRotation, Orientation, Position, SPINE, SkeletonOptions, Targets,
-    remap,
+    fade, remap,
 };
 
 const MASSES: [(Bone, f32); 14] = {
@@ -206,11 +206,6 @@ impl Default for Localizer {
             hip_target: None,
         }
     }
-}
-
-fn fade(value: f32, full: f32, released: f32) -> f32 {
-    let t = remap(value, full, released, 1.0, 0.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn contact_weight(height: f32, velocity: Displacement) -> f32 {

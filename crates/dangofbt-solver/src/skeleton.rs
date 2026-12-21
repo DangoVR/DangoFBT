@@ -614,7 +614,7 @@ impl SkeletonSolver {
             });
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         self.apply_glove(&mut samples);
-        input::impute(&mut samples, &self.options);
+        let lying = input::impute(&mut samples, &self.options);
 
         let explicit_head = samples[Bone::Head.index()].position;
         let root = explicit_head
@@ -789,7 +789,7 @@ impl SkeletonSolver {
                     }
                 }
             }
-            let separation = self.options.knee_separation_deg;
+            let separation = self.options.knee_separation_deg * (1.0 - lying);
             if !self.leg_tweaks_suppressed && separation != 0.0 && separation.is_finite() {
                 kinematics::adjust_knee_separation(
                     &mut self.published,
@@ -1041,6 +1041,22 @@ impl SkeletonSolver {
 fn remap(value: f32, min: f32, max: f32, from: f32, to: f32) -> f32 {
     let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
     from + (to - from) * ratio
+}
+
+fn fade(value: f32, full: f32, released: f32) -> f32 {
+    let t = remap(value, full, released, 1.0, 0.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn lying_weight(inputs: &[InputSample; BONE_COUNT]) -> f32 {
+    // A pillow can prop up the head. Only measured torso axes vote, before spine inference.
+    let most_upright = SPINE[2..]
+        .iter()
+        .map(|bone| &inputs[bone.index()])
+        .filter(|sample| sample.rotation_active)
+        .map(|sample| sample.rotation.rotate_vector(Vector::Y).0[1].abs())
+        .reduce(f32::max);
+    most_upright.map_or(0.0, |up| fade(up, 0.25, 0.5))
 }
 
 fn scale_rotation(rotation: LocalRotation, ratio: f32) -> LocalRotation {
@@ -2401,6 +2417,60 @@ mod tests {
                     assert!(restored[i].tail.distance(base[i].tail) < 1e-5);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn knee_separation_fades_when_reclining_without_erasing_shin_alignment() {
+        let solve = |torso: Orientation, spacing: f32| {
+            let mut s = solver();
+            s.options.knee_separation_deg = spacing;
+            s.options.knee_valgus_standing_deg = [4.0, 4.0];
+            for bone in [
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::LeftLowerLeg,
+            ] {
+                s.set_rotation(bone, pose_time(0), torso);
+            }
+            let pose = s.step(pose_time(0), Duration::from_millis(4));
+            let thigh = pose[Bone::LeftUpperLeg.index()];
+            let shin = pose[Bone::LeftLowerLeg.index()];
+            let outward = torso.rotate_vector(Vector::X.scale(-1.0));
+            (
+                (thigh.tail - thigh.head).dot(outward),
+                (shin.tail - shin.head).dot(outward),
+            )
+        };
+
+        let mut previous = f32::INFINITY;
+        for degrees in 55..=90 {
+            let torso = Orientation::from_axis_angle(Vector::X, (degrees as f32).to_radians());
+            let (knee, _) = solve(torso, 2.0);
+            if degrees == 55 {
+                assert!(knee > 0.01);
+            } else {
+                assert!(
+                    knee <= previous + 1e-6 && previous - knee < 0.003,
+                    "{degrees}: {knee}"
+                );
+            }
+            previous = knee;
+        }
+        for axis in [
+            Vector::X,
+            Vector::X.scale(-1.0),
+            Vector::Z,
+            Vector::Z.scale(-1.0),
+        ] {
+            let torso = Orientation::from_axis_angle(axis, std::f32::consts::FRAC_PI_2);
+            let (knee, ankle) = solve(torso, 2.0);
+            assert!(
+                knee.abs() < 1e-5 && ankle > 0.02,
+                "{axis:?}: {knee}, {ankle}"
+            );
+            assert_eq!(solve(torso, -2.0), (knee, ankle));
         }
     }
 

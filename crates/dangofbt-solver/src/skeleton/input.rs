@@ -420,10 +420,12 @@ fn is_fast_arm(bone: Bone) -> bool {
     )
 }
 
-pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions) {
+pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions) -> f32 {
+    let lying = super::lying_weight(inputs);
     fallback(inputs);
-    impute_spine(inputs, options);
+    impute_spine(inputs, options, lying);
     impute_neck(inputs);
+    super::kinematics::ease_lying_knees(inputs, options, lying);
     apply_knee_alignment_compensation(inputs, options);
     for (bone, source) in [
         (Bone::Head, Bone::Neck),
@@ -440,6 +442,7 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     if options.enforce_constraints {
         super::kinematics::constrain_observations(inputs, options.constraint_mode);
     }
+    lying
 }
 
 fn knee_alignment_delta_deg(
@@ -706,7 +709,7 @@ fn average_thighs([left, right]: [Orientation; 2], parent: Orientation) -> Orien
     left.nlerp(right, l / (l + r))
 }
 
-fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions) {
+fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions, lying: f32) {
     let thighs = [
         inputs[Bone::LeftUpperLeg.index()],
         inputs[Bone::RightUpperLeg.index()],
@@ -724,24 +727,26 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
         let mut to = [0; 6];
         let mut from = [0; 6];
         let mut to_count = nearest_sources(i + 1..6, &active, reliability, &mut to);
-        if to_count == 0 {
+        if to_count == 0 && (lying <= 0.0 || active[i]) {
             continue;
         }
         let from_count = nearest_sources((0..=i).rev(), &active, reliability, &mut from);
-        let from_rotations = if from_count == 0 {
-            from[0] = to[0];
+        if from_count == 0 {
             let next = to[0];
-            if next >= SPINE_RELIABILITY.len() {
+            if to_count == 0 || next >= SPINE_BONES.len() {
                 continue;
             }
+            from[0] = next;
             to_count = nearest_sources(next + 1..6, &active, &SPINE_RELIABILITY[next], &mut to);
-            if to_count == 0 {
-                continue;
+        }
+        if to_count == 0 {
+            if lying > 0.0 {
+                let rotation = &mut inputs[bone.index()].rotation;
+                *rotation = rotation.slerp(rotations[from[0]], lying);
             }
-            &from[..1]
-        } else {
-            &from[..from_count]
-        };
+            continue;
+        }
+        let from_rotations = &from[..from_count.max(1)];
         // `from_reliability` uses the source bone itself if there is no higher reference.
         let from_reliability = if from_count == 0 {
             std::slice::from_ref(&i)
@@ -749,7 +754,6 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
             &from[..from_count]
         };
         let (forward_a, side_a) = average_reliability(from_reliability, reliability);
-        let (forward_b, side_b) = average_reliability(&to[..to_count], reliability);
         let thighs = thighs.map(|part| part.rotation);
         let a = average_spine_rotation(
             from_rotations,
@@ -758,7 +762,6 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
             thighs,
             Orientation::IDENTITY,
         );
-        let b = average_spine_rotation(&to[..to_count], reliability, &rotations, thighs, a);
         let ratio = |from: f32, to: f32| {
             let reliability = 0.5 * to / from;
             let curvature = options.spine_curvature;
@@ -774,23 +777,41 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
                 base + (adjusted - base) * curvature
             }
         };
-        let forward = ratio(forward_a, forward_b);
-        let blended = if side_a.is_some() || side_b.is_some() {
-            let side = ratio(side_a.unwrap_or(forward_a), side_b.unwrap_or(forward_b));
-            blend_swing_twist(a, b, Vector::X, forward, side)
-        } else {
-            a.slerp(b, forward)
+        let solve = |sources: &[usize]| {
+            if sources.is_empty() {
+                return a;
+            }
+            let (forward_b, side_b) = average_reliability(sources, reliability);
+            let b = average_spine_rotation(sources, reliability, &rotations, thighs, a);
+            let forward = ratio(forward_a, forward_b);
+            let blended = if side_a.is_some() || side_b.is_some() {
+                let side = ratio(side_a.unwrap_or(forward_a), side_b.unwrap_or(forward_b));
+                blend_swing_twist(a, b, Vector::X, forward, side)
+            } else {
+                a.slerp(b, forward)
+            };
+            if active[i] {
+                const MAX_ACTIVE_SPINE_RELAXATION_RAD: f32 = 12.0_f32.to_radians();
+                let measured = rotations[i];
+                let delta = super::kinematics::limit_angle(
+                    measured.inverse() * blended,
+                    MAX_ACTIVE_SPINE_RELAXATION_RAD,
+                );
+                measured * delta
+            } else {
+                blended
+            }
         };
-        inputs[bone.index()].rotation = if active[i] {
-            const MAX_ACTIVE_SPINE_RELAXATION_RAD: f32 = 12.0_f32.to_radians();
-            let measured = rotations[i];
-            let delta = super::kinematics::limit_angle(
-                measured.inverse() * blended,
-                MAX_ACTIVE_SPINE_RELAXATION_RAD,
-            );
-            measured * delta
+        let sources = &to[..to_count];
+        inputs[bone.index()].rotation = if lying <= 0.0 || to[to_count - 1] != SPINE_BONES.len() {
+            solve(sources)
         } else {
-            blended
+            let torso = solve(&sources[..to_count - 1]);
+            if lying >= 1.0 {
+                torso
+            } else {
+                solve(sources).slerp(torso, lying)
+            }
         };
     }
 }
@@ -1365,7 +1386,7 @@ mod tests {
                 spine_curvature: 1.0,
                 ..SkeletonOptions::default()
             };
-            impute_spine(&mut inputs, &options);
+            impute(&mut inputs, &options);
             let drift_deg = inputs[Bone::Hip.index()]
                 .rotation
                 .angle_between(hip_measured)
@@ -1385,6 +1406,42 @@ mod tests {
                     "expected under-cap relaxation at {thigh_deg} deg, got {drift_deg}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn lying_spine_follows_torso_even_with_flexed_thighs() {
+        let chest = Orientation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        let hip = chest * LocalRotation::from_axis_angle(Vector::Y, 0.4);
+        let options = SkeletonOptions {
+            enforce_constraints: false,
+            ..SkeletonOptions::default()
+        };
+        let solve = |with_hip: bool, flex: f32| {
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            let thigh = chest * LocalRotation::from_axis_angle(Vector::X, flex);
+            for (bone, rotation) in [
+                (Bone::UpperChest, chest),
+                (Bone::Hip, hip),
+                (Bone::LeftUpperLeg, thigh),
+                (Bone::RightUpperLeg, thigh),
+            ] {
+                inputs[bone.index()].rotation = rotation;
+                inputs[bone.index()].rotation_active = bone != Bone::Hip || with_hip;
+            }
+            impute(&mut inputs, &options);
+            SPINE_BONES.map(|bone| inputs[bone.index()].rotation)
+        };
+        let straight = solve(true, 0.0);
+        let flexed = solve(true, 1.2);
+        for (a, b) in straight.into_iter().zip(flexed) {
+            assert!(a.angle_between(b) < 0.002);
+        }
+        assert!(flexed[4].angle_between(hip) < 0.002);
+        assert!(flexed[2].angle_between(chest) > 0.02);
+        assert!(flexed[2].angle_between(hip) > 0.02);
+        for rotation in solve(false, 1.2) {
+            assert!(rotation.angle_between(chest) < 0.002);
         }
     }
 
