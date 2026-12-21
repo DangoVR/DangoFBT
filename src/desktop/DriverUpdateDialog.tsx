@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { Button, Dialog } from "../ui";
 
 type DriverWarning = "" | "running" | "missing" | "failed";
@@ -34,41 +34,108 @@ export interface DriverUpdateDialogProps {
   t: (key: string) => string;
   check: () => Promise<string>;
   ignore?: () => Promise<unknown>;
+  /** Increments when SteamVR exits so a deferred driver update retries automatically. */
+  steamvrExitSeq?: () => number;
+  /** Registers a callback awaited before `closeWithSteamVr` quits so deferred driver updates finish first. */
+  onRegisterExitReconcile?: (reconcile: (() => Promise<void>) | null) => void;
 }
 
 export function DriverUpdateDialog(props: DriverUpdateDialogProps) {
   const warning = signal<DriverWarning>("");
   const error = signal("");
   const busy = signal(false);
+  let disposed = false;
+  let deferredForSteamVr = false;
+  let pendingExitRetry = false;
+  let lastObservedExitSeq: number | null = null;
+  let inFlightCheck: Promise<void> | null = null;
 
-  const check = async () => {
-    if (busy()) return;
+  const check = (): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    if (inFlightCheck) return inFlightCheck;
     busy.set(true);
-    try {
-      warning.set(parseDriverWarning(await props.check()));
-      error.set("");
-    } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
-      warning.set("failed");
-    } finally {
-      busy.set(false);
-    }
+    const run = (async () => {
+      try {
+        const parsed = parseDriverWarning(await props.check());
+        if (disposed) return;
+        deferredForSteamVr = parsed === "running";
+        warning.set(parsed);
+        error.set("");
+      } catch (cause) {
+        if (disposed) return;
+        deferredForSteamVr = false;
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        warning.set("failed");
+      } finally {
+        inFlightCheck = null;
+        busy.set(false);
+        if (!disposed && pendingExitRetry && deferredForSteamVr) {
+          pendingExitRetry = false;
+          queueMicrotask(() => {
+            if (!disposed && deferredForSteamVr && !untracked(() => busy())) {
+              void check();
+            }
+          });
+        }
+      }
+    })();
+    inFlightCheck = run;
+    return run;
   };
+
+  const reconcileOnSteamVrExit = async (): Promise<void> => {
+    if (disposed) return;
+    if (inFlightCheck) {
+      await inFlightCheck;
+    }
+    if (disposed || !deferredForSteamVr) return;
+    await check();
+  };
+
+  props.onRegisterExitReconcile?.(reconcileOnSteamVrExit);
+  cleanup(() => {
+    disposed = true;
+    props.onRegisterExitReconcile?.(null);
+  });
 
   const ignore = async () => {
     const onIgnore = props.ignore;
-    if (!onIgnore || busy()) return;
+    if (disposed || !onIgnore || busy()) return;
     busy.set(true);
     try {
       await onIgnore();
+      if (disposed) return;
+      deferredForSteamVr = false;
+      pendingExitRetry = false;
       error.set("");
       warning.set("");
     } catch (cause) {
+      if (disposed) return;
       error.set(cause instanceof Error ? cause.message : String(cause));
     } finally {
       busy.set(false);
     }
   };
+
+  effect(() => {
+    const seq = props.steamvrExitSeq?.() ?? 0;
+    if (lastObservedExitSeq === null) {
+      lastObservedExitSeq = seq;
+      return;
+    }
+    if (seq === lastObservedExitSeq) return;
+    lastObservedExitSeq = seq;
+    if (disposed || !deferredForSteamVr) return;
+    if (untracked(() => busy())) {
+      pendingExitRetry = true;
+      return;
+    }
+    queueMicrotask(() => {
+      if (!disposed && deferredForSteamVr && !untracked(() => busy())) {
+        void check();
+      }
+    });
+  });
 
   void check();
 

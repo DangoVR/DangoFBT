@@ -3,8 +3,10 @@ import { expect, test } from "nsh/test";
 import type { ShellInfo, UpdateCheckOptions } from "nsh/updater";
 import { getPlatformCapabilities, isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 import {
+  AUTO_UPDATE_COOLDOWN_MS,
+  autoUpdateCooldownMsForChannel,
+  canDeferSteamVrDriverForRoute,
   createAppUpdateController,
-  DAILY_UPDATE_CHECK_INTERVAL_MS,
   formatByteCount,
   type AppUpdateActivityBlockers,
   type AppUpdateEnvironment,
@@ -64,8 +66,10 @@ interface HarnessOptions {
   env?: Partial<AppUpdateEnvironment>;
   asyncEnv?: boolean;
   appUpdateEnvironmentAsync?: () => Promise<unknown>;
+  appUpdateActivityBlockersFreshAsync?: () => Promise<unknown>;
   shell?: ShellInfo | null;
   desktopSelfUpdateSupported?: boolean;
+  platformOs?: string;
   initialChannel?: UpdateChannel;
   initialAutoCheck?: boolean;
   initialLastCheckAt?: number;
@@ -130,6 +134,7 @@ function createHarness(opts: HarnessOptions = {}) {
         }
       : {}),
     appUpdateActivityBlockers: () => currentBlockers,
+    appUpdateActivityBlockersFreshAsync: opts.appUpdateActivityBlockersFreshAsync,
     checkWindowsSetupUpdate: async (channel, locale) => {
       calls.windowsChecks.push({ channel, locale });
       if (opts.checkWindowsSetupUpdate) {
@@ -191,6 +196,7 @@ function createHarness(opts: HarnessOptions = {}) {
     session,
     updater,
     desktopSelfUpdateSupported: opts.desktopSelfUpdateSupported ?? true,
+    platformOs: opts.platformOs,
     locale: () => localeSig(),
     channel: () => channelSig(),
     autoCheckUpdates: () => autoCheckSig(),
@@ -336,15 +342,15 @@ test("offline and signature failures surface on manual check, stay quiet on back
     },
   });
 
-  // Quiet background check persists timestamp at attempt start to prevent retry spam within 24h,
-  // while keeping failure presentation quiet and NEVER reporting up-to-date.
+  // Quiet background check persists timestamp at attempt start to prevent retry spam within the
+  // 15-minute cooldown, while keeping failure presentation quiet and NEVER reporting up-to-date.
   expect(await h.controller.checkForUpdates({ background: true })).toBeNull();
   expect(h.controller.phase()).toBe("idle");
   expect(h.controller.error()).toBeNull();
   expect(h.calls.persistedLastCheckAt).toEqual([baseNow]);
 
-  // A subsequent launch 1 hour later is throttled by the persisted attempt timestamp.
-  h.setNow(baseNow + 3_600_000);
+  // A subsequent launch 5 minutes later is throttled by the persisted attempt timestamp.
+  h.setNow(baseNow + 5 * 60_000);
   expect(h.controller.maybeStartBackgroundCheck()).toBe(false);
 
   // Manual check reports offline error explicitly.
@@ -492,18 +498,21 @@ test("Windows installed route supports check, progress, cancel, retry, blockers,
   expect(h.controller.phase()).toBe("ready-to-install");
   expect(h.controller.progress()?.percent).toBe(100);
 
-  // Active blockers prevent restart and leave tracking running.
+  // Active recording blockers prevent restart; running SteamVR is deferred on Windows Setup.
   h.setBlockers({ bvhRecording: true, steamvrRunning: true, connectedTrackers: 2 });
   expect(await h.controller.requestInstallAndRestart()).toBe(false);
-  expect(h.controller.blockers()).toEqual(["bvh", "steamvr"]);
+  expect(h.controller.blockers()).toEqual(["bvh"]);
+  expect(h.controller.steamvrRunning()).toBe(true);
+  expect(h.controller.canDeferSteamVrDriver()).toBe(true);
   expect(h.controller.phase()).toBe("ready-to-install");
   expect(h.calls.windowsHandoffs).toHaveLength(0);
   expect(h.calls.committedQuits).toBe(0);
 
-  // Clearing blockers with connected trackers prompts confirmation first.
-  h.setBlockers({ connectedTrackers: 3 });
+  // Clearing recording blockers while SteamVR is still running prompts tracker confirmation only.
+  h.setBlockers({ steamvrRunning: true, connectedTrackers: 3 });
   expect(await h.controller.requestInstallAndRestart()).toBe(false);
   expect(h.controller.blockers()).toEqual([]);
+  expect(h.controller.steamvrRunning()).toBe(true);
   expect(h.controller.confirmTrackersCount()).toBe(3);
   expect(h.calls.windowsHandoffs).toHaveLength(0);
 
@@ -908,8 +917,11 @@ test("re-entrant check, download, and install calls are strictly serialized", as
   h.controller.dispose();
 });
 
-test("daily background check honors opt-in, 24h throttle, async scheduling, and dispose cancellation", async () => {
+test("startup background check honors opt-in, 15m stable/beta cooldown, zero nightly cooldown, auto-prompt, and dispose cancellation", async () => {
   const baseNow = 1_800_000_000_000;
+  expect(autoUpdateCooldownMsForChannel("stable")).toBe(AUTO_UPDATE_COOLDOWN_MS);
+  expect(autoUpdateCooldownMsForChannel("beta")).toBe(AUTO_UPDATE_COOLDOWN_MS);
+  expect(autoUpdateCooldownMsForChannel("nightly")).toBe(0);
 
   // Opted out -> sends zero requests.
   const optedOut = createHarness({ initialAutoCheck: false, nowMs: baseNow });
@@ -917,21 +929,45 @@ test("daily background check honors opt-in, 24h throttle, async scheduling, and 
   await optedOut.flushBackgroundTimer();
   expect(optedOut.calls.windowsChecks).toHaveLength(0);
 
-  // Checked < 24h ago -> skips.
+  // Checked < 15m ago on stable -> skips.
   const recent = createHarness({
     initialAutoCheck: true,
-    initialLastCheckAt: baseNow - DAILY_UPDATE_CHECK_INTERVAL_MS + 60_000,
+    initialChannel: "stable",
+    initialLastCheckAt: baseNow - AUTO_UPDATE_COOLDOWN_MS + 60_000,
     nowMs: baseNow,
   });
   expect(recent.controller.maybeStartBackgroundCheck()).toBe(false);
   await recent.flushBackgroundTimer();
   expect(recent.calls.windowsChecks).toHaveLength(0);
 
-  // Checked >= 24h ago -> schedules asynchronously and runs once (even with async env init).
+  // Nightly has 0 cooldown -> checks on every launch even when last check was seconds ago.
+  const nightly = createHarness({
+    env: { defaultChannel: "nightly", availableChannels: ["stable", "beta", "nightly"] },
+    initialAutoCheck: true,
+    initialChannel: "nightly",
+    initialLastCheckAt: baseNow - 5_000,
+    nowMs: baseNow,
+    checkWindowsSetupUpdate: async () => ({
+      offerId: 54,
+      channel: "nightly",
+      version: "26.16.0-nightly.2",
+      notes: "Nightly changelog",
+      size: 2048,
+      sha256: "2".repeat(64),
+      alreadyStaged: false,
+    }),
+  });
+  expect(nightly.controller.maybeStartBackgroundCheck()).toBe(true);
+  await nightly.flushBackgroundTimer();
+  expect(nightly.calls.windowsChecks).toHaveLength(1);
+  expect(nightly.controller.promptOpen()).toBe(true);
+  nightly.controller.dispose();
+
+  // Checked >= 15m ago -> schedules asynchronously, runs once, and auto-opens prompt once per version.
   const due = createHarness({
     asyncEnv: true,
     initialAutoCheck: true,
-    initialLastCheckAt: baseNow - DAILY_UPDATE_CHECK_INTERVAL_MS,
+    initialLastCheckAt: baseNow - AUTO_UPDATE_COOLDOWN_MS,
     nowMs: baseNow,
     checkWindowsSetupUpdate: async () => ({
       offerId: 55,
@@ -951,8 +987,20 @@ test("daily background check honors opt-in, 24h throttle, async scheduling, and 
   await due.flushBackgroundTimer();
   expect(due.calls.windowsChecks).toHaveLength(1);
   expect(due.controller.availableUpdateVersion()).toBe("26.16.0");
+  expect(due.controller.promptOpen()).toBe(true);
   expect(due.calls.persistedLastCheckAt).toEqual([baseNow]);
+  due.controller.dismissPrompt();
+  expect(due.controller.promptOpen()).toBe(false);
   due.controller.dispose();
+
+  // Clock skew (stored timestamp in future) does not permanently suppress auto-checks.
+  const skewed = createHarness({
+    initialAutoCheck: true,
+    initialLastCheckAt: baseNow + 60_000,
+    nowMs: baseNow,
+  });
+  expect(skewed.controller.maybeStartBackgroundCheck()).toBe(true);
+  skewed.controller.dispose();
 
   // Dispose cancels a pending scheduled background check before it fires.
   const disposed = createHarness({ initialAutoCheck: true, initialLastCheckAt: 0, nowMs: baseNow });
@@ -1015,5 +1063,143 @@ test("standalone install requires confirmation if a tracker connects during the 
   probeResolve!(standaloneEnv);
   expect(await confirmPromise).toBe(true);
   expect(h.calls.nshInstalls).toBe(1);
+  h.controller.dispose();
+});
+
+test("SteamVR remains a hard blocker on Windows Portable standalone but defers on Linux standalone", async () => {
+  expect(canDeferSteamVrDriverForRoute("windows-setup", "windows")).toBe(true);
+  expect(canDeferSteamVrDriverForRoute("standalone", "windows")).toBe(false);
+  expect(canDeferSteamVrDriverForRoute("standalone", "linux")).toBe(true);
+  expect(canDeferSteamVrDriverForRoute("standalone", "macos")).toBe(true);
+  expect(canDeferSteamVrDriverForRoute("manual", "linux")).toBe(false);
+
+  const standaloneEnv = makeEnv({
+    distribution: "standalone",
+    canInstallWindowsSetup: false,
+    canInstallStandalone: true,
+  });
+
+  // Windows Portable standalone MUST block while SteamVR is running.
+  const winPortable = createHarness({
+    env: standaloneEnv,
+    platformOs: "windows",
+    nshCheckForUpdate: async () => ({
+      version: "26.19.0",
+      notes: "Portable update",
+      url: "https://updates.dangovr.dev/dangofbt/releases/v26.19.0/DangoFBT-26.19.0-windows-x86_64.zip",
+      canInstall: true,
+      shell: false,
+    }),
+    nshDownloadUpdate: async () => {},
+  });
+  winPortable.setBlockers({ steamvrRunning: true });
+  await winPortable.controller.checkForUpdates();
+  expect(await winPortable.controller.downloadUpdate()).toBe(true);
+  expect(winPortable.controller.canDeferSteamVrDriver()).toBe(false);
+  expect(await winPortable.controller.requestInstallAndRestart()).toBe(false);
+  expect(winPortable.controller.blockers()).toEqual(["steamvr"]);
+  expect(winPortable.calls.nshInstalls).toBe(0);
+  winPortable.controller.dispose();
+
+  // Linux standalone allows restarting while SteamVR is running (driver update defers safely).
+  const linuxStandalone = createHarness({
+    env: standaloneEnv,
+    platformOs: "linux",
+    nshCheckForUpdate: async () => ({
+      version: "26.19.0",
+      notes: "Linux update",
+      url: "https://updates.dangovr.dev/dangofbt/releases/v26.19.0/DangoFBT-26.19.0-linux-x86_64.tar.gz",
+      canInstall: true,
+      shell: false,
+    }),
+    nshDownloadUpdate: async () => {},
+  });
+  linuxStandalone.setBlockers({ steamvrRunning: true });
+  await linuxStandalone.controller.checkForUpdates();
+  expect(await linuxStandalone.controller.downloadUpdate()).toBe(true);
+  expect(linuxStandalone.controller.canDeferSteamVrDriver()).toBe(true);
+  expect(linuxStandalone.controller.steamvrRunning()).toBe(true);
+  expect(await linuxStandalone.controller.requestInstallAndRestart()).toBe(true);
+  expect(linuxStandalone.controller.blockers()).toEqual([]);
+  expect(linuxStandalone.calls.nshInstalls).toBe(1);
+  linuxStandalone.controller.dispose();
+});
+
+test("minimizing a prompt-initiated download to background re-opens the prompt when ready", async () => {
+  const dlDeferred = deferred<unknown>();
+  const h = createHarness({
+    initialAutoCheck: true,
+    checkWindowsSetupUpdate: async () => ({
+      offerId: 88,
+      channel: "stable",
+      version: "26.20.0",
+      notes: "## Highlights\n- Faster updates",
+      size: 4_000_000,
+      sha256: "f".repeat(64),
+      alreadyStaged: false,
+    }),
+    downloadWindowsSetupUpdate: async (_offerId, onProgress) => {
+      onProgress({ received: 2_000_000, total: 4_000_000 });
+      return dlDeferred.promise;
+    },
+  });
+
+  expect(h.controller.maybeStartBackgroundCheck()).toBe(true);
+  await h.flushBackgroundTimer();
+  expect(h.controller.promptOpen()).toBe(true);
+
+  const dlPromise = h.controller.downloadUpdate();
+  expect(h.controller.phase()).toBe("downloading");
+  // User sends download to background -> prompt closes while download keeps running.
+  h.controller.dismissPrompt();
+  expect(h.controller.promptOpen()).toBe(false);
+
+  dlDeferred.resolve({
+    offerId: 88,
+    version: "26.20.0",
+    stagedPath: "C:\\staging\\setup.exe",
+    size: 4_000_000,
+    sha256: "f".repeat(64),
+  });
+  expect(await dlPromise).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.promptOpen()).toBe(true);
+  h.controller.dispose();
+});
+
+test("Windows Portable runs fresh SteamVR blocker probe before standalone replacement even when cached status was false", async () => {
+  const standaloneEnv = makeEnv({
+    distribution: "standalone",
+    canInstallWindowsSetup: false,
+    canInstallStandalone: true,
+  });
+  let freshCalls = 0;
+  const h = createHarness({
+    env: standaloneEnv,
+    platformOs: "windows",
+    blockers: { steamvrRunning: false, connectedTrackers: 0 },
+    appUpdateActivityBlockersFreshAsync: async () => {
+      freshCalls += 1;
+      return makeBlockers({ steamvrRunning: true, connectedTrackers: 0 });
+    },
+    nshCheckForUpdate: async () => ({
+      version: "26.21.0",
+      notes: "Portable update",
+      url: "https://updates.dangovr.dev/dangofbt/releases/v26.21.0/DangoFBT-26.21.0-windows-x86_64.zip",
+      canInstall: true,
+      shell: false,
+    }),
+    nshDownloadUpdate: async () => {},
+  });
+
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  // Cached status says steamvrRunning=false, but fresh probe detects SteamVR just started -> blocks replacement!
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(freshCalls).toBe(1);
+  expect(h.controller.blockers()).toEqual(["steamvr"]);
+  expect(h.controller.steamvrRunning()).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.calls.nshInstalls).toBe(0);
   h.controller.dispose();
 });

@@ -16,6 +16,10 @@ const locale = params.locale ?? "en";
 const queue = [...(params.checkResponses ?? ["missing"])];
 const checkCalls = signal(0);
 const ignoreCalls = signal(0);
+const steamvrExitSeq = signal(0);
+host.on("steamvrExit", () => {
+  steamvrExitSeq.update((seq) => seq + 1);
+});
 
 const t = (key: string) => NativeI18n.format(locale, key);
 
@@ -49,7 +53,7 @@ mount(() => (
       <View testID="ignore-calls">
         <Text>{String(ignoreCalls())}</Text>
       </View>
-      <DriverUpdateDialog t={t} check={check} ignore={ignore} />
+      <DriverUpdateDialog t={t} check={check} ignore={ignore} steamvrExitSeq={() => steamvrExitSeq()} />
     </View>
   </Window>
 ));

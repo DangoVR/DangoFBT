@@ -143,3 +143,27 @@ test("omitting ignore prop hides Ignore button while preserving Close and Retry"
   expect(app.shows("id:driver-update-close")).toBe(true);
   expect(app.shows("id:driver-update-retry")).toBe(true);
 });
+
+test("closing SteamVR automatically retries a deferred running-SteamVR driver update", async () => {
+  const app = await openDialog({ checkResponses: ["running", ""] });
+
+  await app.waitFor("id:driver-update-dialog");
+  expect(app.shows("id:check-calls >> text:1")).toBe(true);
+
+  await app.host.send("steamvrExit", true);
+  await app.waitFor("id:driver-update-dialog", { state: "gone" });
+  expect(app.shows("id:check-calls >> text:2")).toBe(true);
+});
+
+test("dismissing a running-SteamVR driver warning still auto-applies silently when SteamVR exits", async () => {
+  const app = await openDialog({ checkResponses: ["running", ""] });
+
+  await app.waitFor("id:driver-update-dialog");
+  await app.press("id:driver-update-close");
+  await app.waitFor("id:driver-update-dialog", { state: "gone" });
+  expect(app.shows("id:check-calls >> text:1")).toBe(true);
+
+  await app.host.send("steamvrExit", true);
+  await app.waitFor("id:check-calls >> text:2");
+  expect(app.shows("id:driver-update-dialog")).toBe(false);
+});

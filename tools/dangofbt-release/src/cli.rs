@@ -8,8 +8,9 @@ use std::str::FromStr;
 
 use crate::{
     BuildManifestOptions, Channel, CheckInputsOptions, CheckPromotionOptions, Error,
-    InspectArchiveOptions, Platform, VerifyFeedOptions, build_manifest, check_inputs,
-    check_promotion, inspect_archive, verify_feed,
+    InspectArchiveOptions, Platform, SignAnnouncementsOptions, VerifyAnnouncementsOptions,
+    VerifyFeedOptions, build_manifest, check_inputs, check_promotion, inspect_archive,
+    sign_announcements, verify_announcements, verify_feed,
 };
 
 const USAGE: &str = "\
@@ -21,6 +22,8 @@ USAGE:
   dangofbt-release build-manifest [OPTIONS]
   dangofbt-release verify-feed [OPTIONS]
   dangofbt-release check-promotion [OPTIONS]
+  dangofbt-release sign-announcements [OPTIONS]
+  dangofbt-release verify-announcements [OPTIONS]
 
 Run `dangofbt-release <subcommand> --help` for subcommand options.";
 
@@ -112,6 +115,29 @@ OPTIONS:
   --live-nightly-manifest <f>   Currently live nightly/latest.json (if published)
   --live-nightly-build <n>      Currently live nightly integer build (if known)";
 
+const SIGN_ANNOUNCEMENTS_USAGE: &str = "\
+USAGE:
+  dangofbt-release sign-announcements --input <file.json> --expected-id <id> \\
+    --expected-public-key <b64> (--secret-key-env <ENV> | --secret-key-file <path>) --out <dir>
+
+OPTIONS:
+  --input <file.json>           Input announcement feed JSON document
+  --expected-id <id>            Expected application identifier
+  --expected-public-key <b64>   Expected Ed25519 public key (base64)
+  --secret-key-env <ENV>        Environment variable holding Ed25519 secret seed
+  --secret-key-file <path>      File holding Ed25519 secret seed
+  --out <dir>                   Output directory for latest.json and latest.json.sig";
+
+const VERIFY_ANNOUNCEMENTS_USAGE: &str = "\
+USAGE:
+  dangofbt-release verify-announcements --feed-dir <dir> --expected-id <id> \\
+    --expected-public-key <b64>
+
+OPTIONS:
+  --feed-dir <dir>              Directory containing latest.json and latest.json.sig
+  --expected-id <id>            Expected application identifier
+  --expected-public-key <b64>   Expected Ed25519 public key (base64)";
+
 /// Runs the CLI with the provided argument slice (excluding argv[0]).
 pub fn run(args: &[String]) -> Result<String, Error> {
     let Some((cmd, rest)) = args.split_first() else {
@@ -127,6 +153,8 @@ pub fn run(args: &[String]) -> Result<String, Error> {
         "build-manifest" => run_build_manifest(rest),
         "verify-feed" => run_verify_feed(rest),
         "check-promotion" => run_check_promotion(rest),
+        "sign-announcements" => run_sign_announcements(rest),
+        "verify-announcements" => run_verify_announcements(rest),
         other => Err(Error::InvalidArgument(format!(
             "unknown subcommand {other:?}\n\n{USAGE}"
         ))),
@@ -592,6 +620,114 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
         report.advance_beta,
         report.advance_nightly,
         report.feed.verified_local_assets,
+    ))
+}
+
+fn run_sign_announcements(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(SIGN_ANNOUNCEMENTS_USAGE.to_owned());
+    }
+    let mut input_path = None;
+    let mut expected_id = None;
+    let mut expected_public_key = None;
+    let mut secret_key_env = None;
+    let mut secret_key_file = None;
+    let mut out_dir = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--input" => input_path = Some(PathBuf::from(next_val(args, &mut i, "--input")?)),
+            "--expected-id" => expected_id = Some(next_val(args, &mut i, "--expected-id")?),
+            "--expected-public-key" => {
+                expected_public_key = Some(next_val(args, &mut i, "--expected-public-key")?);
+            }
+            "--secret-key-env" => {
+                secret_key_env = Some(next_val(args, &mut i, "--secret-key-env")?);
+            }
+            "--secret-key-file" => {
+                secret_key_file = Some(PathBuf::from(next_val(args, &mut i, "--secret-key-file")?));
+            }
+            "--out" => out_dir = Some(PathBuf::from(next_val(args, &mut i, "--out")?)),
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for sign-announcements"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let secret_key = match (secret_key_env, secret_key_file) {
+        (Some(var), None) => env::var(&var).map_err(|_| {
+            Error::InvalidArgument(format!(
+                "environment variable {var:?} for --secret-key-env is not set"
+            ))
+        })?,
+        (None, Some(path)) => fs::read_to_string(&path).map_err(|source| Error::Io {
+            path: Some(path),
+            source,
+        })?,
+        (Some(_), Some(_)) => {
+            return Err(Error::InvalidArgument(
+                "pass either --secret-key-env or --secret-key-file, not both".into(),
+            ));
+        }
+        (None, None) => {
+            return Err(Error::InvalidArgument(
+                "missing required --secret-key-env or --secret-key-file".into(),
+            ));
+        }
+    };
+
+    let report = sign_announcements(&SignAnnouncementsOptions {
+        input_path: required_opt(input_path, "--input")?,
+        expected_id: required_opt(expected_id, "--expected-id")?,
+        secret_key,
+        expected_public_key: required_opt(expected_public_key, "--expected-public-key")?,
+        out_dir: required_opt(out_dir, "--out")?,
+    })?;
+
+    Ok(format!(
+        "sign-announcements ok: id={} items={} bytes={}",
+        report.id, report.item_count, report.manifest_bytes
+    ))
+}
+
+fn run_verify_announcements(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(VERIFY_ANNOUNCEMENTS_USAGE.to_owned());
+    }
+    let mut feed_dir = None;
+    let mut expected_id = None;
+    let mut expected_public_key = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--feed-dir" => feed_dir = Some(PathBuf::from(next_val(args, &mut i, "--feed-dir")?)),
+            "--expected-id" => expected_id = Some(next_val(args, &mut i, "--expected-id")?),
+            "--expected-public-key" => {
+                expected_public_key = Some(next_val(args, &mut i, "--expected-public-key")?);
+            }
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for verify-announcements"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let report = verify_announcements(&VerifyAnnouncementsOptions {
+        feed_dir: required_opt(feed_dir, "--feed-dir")?,
+        expected_id: required_opt(expected_id, "--expected-id")?,
+        expected_public_key: required_opt(expected_public_key, "--expected-public-key")?,
+    })?;
+
+    Ok(format!(
+        "verify-announcements ok: id={} items={}",
+        report.id, report.item_count
     ))
 }
 

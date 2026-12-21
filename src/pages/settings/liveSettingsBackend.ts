@@ -176,7 +176,7 @@ const defaults = {
   preciseRotation: false,
   rawSlimeRotation: false,
   updateChannel: "stable" as SettingValues["updateChannel"],
-  autoCheckUpdates: false,
+  autoCheckUpdates: true,
   lastUpdateCheckAt: 0,
 } satisfies Partial<SettingValues>;
 

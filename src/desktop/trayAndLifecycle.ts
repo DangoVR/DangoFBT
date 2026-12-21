@@ -99,6 +99,8 @@ export interface DesktopIntegrationOptions {
   trayBehaviorConfigured?: () => boolean;
   closeBehavior?: () => "ask" | "minimize" | "quit";
   closeWithSteamVr?: () => boolean;
+  /** Runs after SteamVR exits and before `closeWithSteamVr` shuts down the app (e.g. deferred driver registration). */
+  beforeSteamVrClose?: () => Promise<void>;
   onChooseMinimizeToTray?: (minimizeToTray: boolean) => void | Promise<void>;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
@@ -402,6 +404,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     });
 
     let lastSteamVrExitSeq = untracked(() => store.steamvrExitSeq?.() ?? 0);
+    let steamVrExitClosing = false;
     effect(() => {
       const enabled = options.closeWithSteamVr?.() === true;
       const seq = store.steamvrExitSeq?.() ?? 0;
@@ -411,7 +414,24 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       }
       if (seq > lastSteamVrExitSeq) {
         lastSteamVrExitSeq = seq;
-        void untracked(performQuit);
+        if (quitting || steamVrExitClosing) return;
+        steamVrExitClosing = true;
+        void untracked(async () => {
+          try {
+            if (options.beforeSteamVrClose) {
+              try {
+                await options.beforeSteamVrClose();
+              } catch {
+                // Best-effort deferred SteamVR reconciliation must not block automatic shutdown.
+              }
+            }
+            if (!disposed) {
+              await performQuit();
+            }
+          } finally {
+            steamVrExitClosing = false;
+          }
+        });
       }
     });
 

@@ -269,10 +269,16 @@ test("closeWithSteamVr quits directly on SteamVR exit even with connected tracke
   expect(quitCalls).toBe(0);
   expect(app.shows("id:before-quit-count >> text:0")).toBe(true);
 
-  // Next SteamVR exit triggers beforeQuit + Application.quit() directly even with a connected tracker and minimizeToTray.
+  // Next SteamVR exit awaits deferred driver reconciliation (`beforeSteamVrClose`) BEFORE `beforeQuit` and `Application.quit()`.
   await app.press("id:emit-steamvr-exit");
+  await app.waitFor("text:driver-start");
+  expect(quitCalls).toBe(0);
+  expect(app.shows("id:before-quit-count >> text:0")).toBe(true);
+
+  await app.press("id:finish-driver-sync");
   await app.waitUntil(() => quitCalls === 1);
   expect(app.shows("id:before-quit-count >> text:1")).toBe(true);
+  expect(app.shows("id:lifecycle-events >> text:driver-start,driver-done,before-quit")).toBe(true);
 
   // Hiding unsupported SteamVR lifecycle removes both Behavior controls cleanly.
   await app.press("id:toggle-steamvr-supported");

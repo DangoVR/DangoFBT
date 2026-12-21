@@ -1,9 +1,9 @@
 mod handoff;
-mod ownership;
+pub(in crate::nsh_exports) mod ownership;
 #[cfg(test)]
 mod tests;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod windows_setup;
+pub(in crate::nsh_exports) mod windows_setup;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::fs;
@@ -92,8 +92,6 @@ impl ActivityBlockers {
             Some("motion capture recording is in progress")
         } else if self.calibrating {
             Some("calibration is in progress")
-        } else if self.steamvr_running {
-            Some("an active SteamVR session is in progress")
         } else {
             None
         }
@@ -473,6 +471,29 @@ impl DangoFbtEngineSession {
 
     pub(super) fn app_update_activity_blockers_impl(&self) -> JsonValue {
         self.collect_activity_blockers().to_json()
+    }
+
+    pub(super) async fn app_update_activity_blockers_fresh_async_impl(
+        this: Instance<Self>,
+    ) -> Result<JsonValue, String> {
+        let fresh_steamvr_running = blocking(|| {
+            #[cfg(any(target_os = "linux", windows))]
+            {
+                dangofbt_host::steamvr_status::steamvr_process_pid().is_some()
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            {
+                false
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())?;
+        if this.is_disposed() {
+            return Err("session closed before activity blocker check finished".to_owned());
+        }
+        let mut blockers = this.with(|session| session.collect_activity_blockers());
+        blockers.steamvr_running |= fresh_steamvr_running;
+        Ok(blockers.to_json())
     }
 
     pub(super) fn invalidate_windows_setup_offer_impl(&self) {

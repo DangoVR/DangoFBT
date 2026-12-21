@@ -3,6 +3,7 @@ export * from "./Button";
 export * from "./Card";
 export * from "./Controls";
 export * from "./Icon";
+export * from "./MarkdownText";
 export * from "./Navigation";
 export * from "./Overlays";
 export * from "./RichLocalizedText";

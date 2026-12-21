@@ -101,6 +101,7 @@ impl DangoFbtEngineSession {
             window_visible: true,
             window_focused: true,
             presenter: ViewportPresenter::default(),
+            announcements: std::sync::Arc::new(super::announcements::AnnouncementsStore::new()),
         }
     }
 

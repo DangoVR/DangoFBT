@@ -2,7 +2,7 @@ import { Clipboard, cleanup, computed, effect, List, Scroll, signal, Text, untra
 import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { trackerKeyId, type TrackerSummary } from "../../store";
-import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Icon, Input, Progress, RichLocalizedText, Select, Switch, Tabs, type Status } from "../../ui";
+import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Icon, Input, MarkdownText, Progress, RichLocalizedText, Select, Switch, Tabs, type Status } from "../../ui";
 import {
   formatByteCount,
   readShellInfo,
@@ -490,6 +490,21 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
         )}
       </If>
 
+      <If when={phase() === "ready-to-install" && blockers().length === 0 && props.updates.steamvrRunning() && props.updates.canDeferSteamVrDriver()}>
+        <View
+          testID="about-updates-steamvr-deferred"
+          class="flex-row items-start gap-2 rounded-md border border-border/70 bg-muted/30 p-3"
+        >
+          <Icon name="info" size={15} tone="primary" class="mt-0.5 shrink-0" />
+          <Text
+            accessibilityLiveRegion="polite"
+            class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground"
+          >
+            {t("app_update-steamvr_deferred_notice")}
+          </Text>
+        </View>
+      </If>
+
       <If when={offer()}>
         {(currentOffer) => (
           <View testID="about-updates-notes" class="gap-1.5 rounded-md border border-border/70 bg-muted/30 p-3">
@@ -497,11 +512,16 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
               {t("settings-about-updates-notes_title")}
             </Text>
             <Scroll class="max-h-40 rounded border border-border/60 bg-background/80" contentClass="p-2.5">
-              <View selectable>
-                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">
-                  {currentOffer().notes ?? t("settings-about-updates-notes_empty")}
-                </Text>
-              </View>
+              <If
+                when={currentOffer().notes}
+                else={(
+                  <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                    {t("settings-about-updates-notes_empty")}
+                  </Text>
+                )}
+              >
+                {(notes) => <MarkdownText content={notes()} />}
+              </If>
             </Scroll>
           </View>
         )}
@@ -573,7 +593,7 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
       <Dialog
         testID="about-updates-confirm-dialog"
         role="alertdialog"
-        open={props.updates.confirmTrackersCount() !== null}
+        open={props.updates.confirmTrackersCount() !== null && !props.updates.promptOpen()}
         onOpenChange={({ open }) => {
           if (!open && props.updates.confirmTrackersCount() !== null) {
             props.updates.dismissTrackerConfirm();

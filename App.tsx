@@ -1,5 +1,6 @@
 import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
+import { AppUpdateDialog } from "./src/components";
 import { Application, currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { setLocale as setNshLocale } from "nsh/i18n";
@@ -23,7 +24,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { CloseConfirmDialog, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
+import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout } from "./src/pages/shell";
 import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
@@ -609,6 +610,7 @@ export function App(props: AppProps) {
   };
 
   const mountingKind = () => settings?.values?.()?.mountingMethod === "step" ? "MountingStep" : "MountingPose";
+  let reconcileDeferredDriver: (() => Promise<void>) | null = null;
   const desktop = !props.bridge
     ? setupDesktopIntegrations({
         store: desktopStore,
@@ -617,6 +619,9 @@ export function App(props: AppProps) {
         minimizeToTray: () => (settings?.values?.()?.closeBehavior ?? "ask") === "minimize",
         closeBehavior: () => settings?.values?.()?.closeBehavior ?? "ask",
         closeWithSteamVr: () => settings?.values?.()?.closeWithSteamVr === true,
+        beforeSteamVrClose: async () => {
+          await reconcileDeferredDriver?.();
+        },
         trayBehaviorConfigured: () => settings?.values?.()?.trayBehaviorConfigured === true,
         onChooseMinimizeToTray: async (minimize) => {
           try {
@@ -645,7 +650,7 @@ export function App(props: AppProps) {
         desktopSelfUpdateSupported: capabilities.desktopSelfUpdate,
         locale: () => store.locale(),
         channel: () => settings?.values?.()?.updateChannel ?? "stable",
-        autoCheckUpdates: () => settings?.values?.()?.autoCheckUpdates === true,
+        autoCheckUpdates: () => settings?.values?.()?.autoCheckUpdates !== false,
         lastUpdateCheckAt: () => settings?.values?.()?.lastUpdateCheckAt ?? 0,
         setChannel: async (channel) => {
           await settings?.set?.("updateChannel", channel, null);
@@ -672,6 +677,16 @@ export function App(props: AppProps) {
       })
     : undefined;
   updates?.maybeStartBackgroundCheck();
+
+  const announcements = nativeHandle
+    ? createAnnouncementsController({
+        session: nativeHandle.session,
+        desktopSupported: capabilities.desktopSelfUpdate,
+        locale: () => store.locale(),
+        channel: () => settings?.values?.()?.updateChannel ?? "stable",
+      })
+    : undefined;
+  announcements?.maybeStartBackgroundRefresh();
 
   const continuousCalibration = nativeHandle
     ? createLiveContinuousCalibrationAdapter({
@@ -1018,6 +1033,7 @@ export function App(props: AppProps) {
     });
   }
   cleanup(() => {
+    announcements?.dispose();
     updates?.dispose();
     if (ownedAudio) audio.dispose();
     store.dispose();
@@ -1025,6 +1041,7 @@ export function App(props: AppProps) {
   });
 
   const isOnboarding = computed(() => currentRoute().startsWith("/onboarding"));
+  const isWizardOnboarding = computed(() => isOnboarding() && !router.alonePage());
   const isSettings = computed(() => currentRoute().startsWith("/settings"));
   const trackerTarget = computed(() => parseTrackerRoute(currentRoute()));
   const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
@@ -1636,6 +1653,9 @@ export function App(props: AppProps) {
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}
         availableUpdateVersion={updates ? () => updates.availableUpdateVersion() : undefined}
+        onOpenUpdatePrompt={updates ? () => updates.openPrompt() : undefined}
+        announcements={announcements}
+        dateFormat={() => settings?.values?.()?.dateFormat}
         updateBanner={(
           <If when={platform.os === "linux" && store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
             <View testID="linux-udev-banner" class="gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">
@@ -1731,6 +1751,15 @@ export function App(props: AppProps) {
           t={store.t}
           check={() => nativeHandle!.session.steamvrDriverAction("startup")}
           ignore={() => nativeHandle!.session.steamvrDriverAction("ignore")}
+          steamvrExitSeq={store.steamvrExitSeq}
+          onRegisterExitReconcile={(fn) => { reconcileDeferredDriver = fn; }}
+        />
+      </If>
+      <If when={updates !== undefined}>
+        <AppUpdateDialog
+          updates={updates!}
+          t={store.t}
+          suppressed={isWizardOnboarding()}
         />
       </If>
       <If when={desktop !== null}>

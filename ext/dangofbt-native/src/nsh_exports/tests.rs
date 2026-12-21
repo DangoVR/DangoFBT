@@ -1475,7 +1475,7 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         "steamVrOverlay": false, "steamVrCalibrationGuide": false,
-        "updateChannel": default_update_channel(), "autoCheckUpdates": false,
+        "updateChannel": default_update_channel(), "autoCheckUpdates": true,
         "lastUpdateCheckAt": 0,
     });
     assert_eq!(session.get_preferences(), expected);
@@ -1542,7 +1542,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
             "steamVrOverlay": true, "steamVrCalibrationGuide": true,
-            "updateChannel": default_update_channel(), "autoCheckUpdates": false,
+            "updateChannel": default_update_channel(), "autoCheckUpdates": true,
             "lastUpdateCheckAt": 0,
         })
     );

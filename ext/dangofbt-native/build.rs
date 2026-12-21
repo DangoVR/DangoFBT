@@ -55,6 +55,42 @@ fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
     None
 }
 
+fn extract_json_object_block<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let after_key = json.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    if !after_colon.starts_with('{') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in after_colon.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(&after_colon[..=idx]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn extract_json_u64_field(json: &str, key: &str) -> Option<u64> {
     let needle = format!("\"{key}\"");
     let after_key = json.split_once(&needle)?.1;
@@ -168,10 +204,21 @@ fn emit_build_metadata(manifest_dir: &Path) {
         .as_deref()
         .and_then(|json| extract_json_u64_field(json, "build"))
         .unwrap_or(0);
+    let updater_block = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_object_block(json, "updater"));
+    let updater_url = updater_block
+        .and_then(|block| extract_json_string_field(block, "url"))
+        .unwrap_or_default();
+    let updater_public_key = updater_block
+        .and_then(|block| extract_json_string_field(block, "publicKey"))
+        .unwrap_or_default();
     println!("cargo:rustc-env=DANGOFBT_APP_NAME={app_name}");
     println!("cargo:rustc-env=DANGOFBT_APP_ID={app_id}");
     println!("cargo:rustc-env=DANGOFBT_APP_VERSION={app_version}");
     println!("cargo:rustc-env=DANGOFBT_APP_BUILD={app_build}");
+    println!("cargo:rustc-env=DANGOFBT_UPDATER_URL={updater_url}");
+    println!("cargo:rustc-env=DANGOFBT_UPDATER_PUBLIC_KEY={updater_public_key}");
     let git_dirs = resolve_git_dirs(&repo_root);
     if let Some((git_dir, common_dir)) = &git_dirs {
         emit_git_rerun_watches(git_dir, common_dir);

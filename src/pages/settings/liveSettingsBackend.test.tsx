@@ -519,4 +519,19 @@ test("liveSettingsBackend hydrates and persists updater preferences (updateChann
   expect(backend.values?.()?.autoCheckUpdates).toBe(false);
   expect(backend.values?.()?.lastUpdateCheckAt).toBe(1_760_000_000_999);
   store.dispose();
+
+  const freshStore = mockStore();
+  const freshBackend = createNativeSettingsBackend({
+    store: freshStore,
+    getPreferences: () => ({}),
+    setPreference: () => ({}),
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    readRawConfig: () => "{}",
+  });
+  expect(freshBackend.values?.()?.autoCheckUpdates).toBe(true);
+  freshStore.dispose();
 });

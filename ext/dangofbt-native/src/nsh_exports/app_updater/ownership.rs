@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-pub(super) const UPDATER_CONFIG_ASSET: &str = "nsh-updater.json";
+pub(in crate::nsh_exports) const UPDATER_CONFIG_ASSET: &str = "nsh-updater.json";
 pub(super) const STANDALONE_INVENTORY_ASSET: &str = "standalone-inventory.json";
 #[cfg(test)]
 pub(super) const UPDATER_CONFIG_REL: &str = "nsh/assets/nsh-updater.json";
@@ -15,7 +15,7 @@ pub(super) const DRIVERS_CURRENT_REL: &str = "drivers/current.txt";
 pub(super) const MAX_EXTRA_USER_ENTRIES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TargetOs {
+pub(in crate::nsh_exports) enum TargetOs {
     Windows,
     Linux,
     MacOs,
@@ -25,7 +25,7 @@ pub(super) enum TargetOs {
 }
 
 impl TargetOs {
-    pub(super) const fn current() -> Self {
+    pub(in crate::nsh_exports) const fn current() -> Self {
         if cfg!(target_os = "windows") {
             Self::Windows
         } else if cfg!(target_os = "linux") {
@@ -549,7 +549,7 @@ pub(super) fn resolve_current_exe_dir() -> Option<PathBuf> {
     cleaned.parent().map(Path::to_path_buf)
 }
 
-pub(super) fn resources_dir_for_exe_dir(os: TargetOs, exe_dir: &Path) -> PathBuf {
+pub(in crate::nsh_exports) fn resources_dir_for_exe_dir(os: TargetOs, exe_dir: &Path) -> PathBuf {
     if os == TargetOs::MacOs
         && let Some(contents) = exe_dir.parent()
         && exe_dir.file_name().is_some_and(|name| name == "MacOS")

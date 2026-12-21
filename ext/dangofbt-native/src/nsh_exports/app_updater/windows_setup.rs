@@ -36,7 +36,7 @@ pub(super) fn is_valid_sha256_hex(hex: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(super) fn redact_url(url: &str) -> String {
+pub(in crate::nsh_exports) fn redact_url(url: &str) -> String {
     let without_query = url.split(['?', '#']).next().unwrap_or(url);
     let Some((scheme, rest)) = without_query.split_once("://") else {
         return without_query.to_owned();
@@ -95,7 +95,7 @@ fn is_https_url(url: &str) -> bool {
     authority_of(url).is_some_and(|(scheme, _)| scheme == "https")
 }
 
-fn is_loopback_http_url(url: &str) -> bool {
+pub(in crate::nsh_exports) fn is_loopback_http_url(url: &str) -> bool {
     let Some((scheme, authority)) = authority_of(url) else {
         return false;
     };
@@ -105,7 +105,10 @@ fn is_loopback_http_url(url: &str) -> bool {
     host_of(&authority).is_some_and(|host| matches!(host, "127.0.0.1" | "localhost" | "[::1]"))
 }
 
-pub(super) fn validate_update_url(url: &str, allow_loopback_http: bool) -> Result<(), String> {
+pub(in crate::nsh_exports) fn validate_update_url(
+    url: &str,
+    allow_loopback_http: bool,
+) -> Result<(), String> {
     let safe_display = redact_url(url);
     let (scheme, authority) =
         authority_of(url).ok_or_else(|| format!("invalid update URL: {safe_display:?}"))?;
@@ -155,6 +158,8 @@ pub(super) fn resolve_redirect_url(
                 )
             })?;
             format!("{scheme}:{location}")
+        } else if location.starts_with('?') {
+            format!("{base_no_query}{location}")
         } else if location.starts_with('/') {
             let (scheme, rest) = base_no_query.split_once("://").ok_or_else(|| {
                 format!(
@@ -181,7 +186,7 @@ pub(super) fn resolve_redirect_url(
     Ok(resolved)
 }
 
-fn build_http_agent(
+pub(in crate::nsh_exports) fn build_http_agent(
     global_timeout: Option<Duration>,
     per_read_timeout: Duration,
     identity_encoding: bool,
@@ -205,7 +210,7 @@ fn build_http_agent(
     builder.build().into()
 }
 
-fn http_get_with_safe_redirects(
+pub(in crate::nsh_exports) fn http_get_with_safe_redirects(
     agent: &Agent,
     initial_url: &str,
     range_start: Option<u64>,
@@ -248,7 +253,7 @@ fn http_get_with_safe_redirects(
     ))
 }
 
-fn fetch_bounded_bytes(
+pub(in crate::nsh_exports) fn fetch_bounded_bytes(
     agent: &Agent,
     url: &str,
     max_bytes: u64,

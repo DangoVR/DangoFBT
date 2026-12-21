@@ -11,6 +11,8 @@ import { Button } from "../../ui";
 function SteamVrLifecycleFixture() {
   let pushUiState: ((state: UiState) => void) | null = null;
   let exitSeq = 0;
+  let resolveDriverSync: (() => void) | null = null;
+  const events = signal<string[]>([]);
   const beforeQuitCount = signal(0);
   const closeWithSteamVr = signal(false);
   const steamvrSupported = signal(true);
@@ -77,11 +79,23 @@ function SteamVrLifecycleFixture() {
     minimizeToTray: () => true,
     closeBehavior: () => "minimize",
     closeWithSteamVr: () => closeWithSteamVr(),
+    beforeSteamVrClose: async () => {
+      events.update((list) => [...list, "driver-start"]);
+      await new Promise<void>((resolve) => {
+        resolveDriverSync = () => {
+          events.update((list) => [...list, "driver-done"]);
+          resolve();
+        };
+      });
+    },
     connectedTrackersWarning: () => true,
     shortcuts: () => [],
     shortcutRecording: () => false,
     resetDelaysMs: () => ({ full: 0, yaw: 0, mounting: 0 }),
-    beforeQuit: async () => { beforeQuitCount.set(beforeQuitCount() + 1); },
+    beforeQuit: async () => {
+      events.update((list) => [...list, "before-quit"]);
+      beforeQuitCount.set(beforeQuitCount() + 1);
+    },
   });
   cleanup(() => {
     desktop.dispose();
@@ -123,6 +137,18 @@ function SteamVrLifecycleFixture() {
             label="toggle-steamvr-supported"
             onPress={() => steamvrSupported.set(!steamvrSupported())}
           />
+          <Button
+            testID="finish-driver-sync"
+            label="finish-driver-sync"
+            onPress={() => {
+              const done = resolveDriverSync;
+              resolveDriverSync = null;
+              done?.();
+            }}
+          />
+          <View testID="lifecycle-events">
+            <Text>{events().join(",")}</Text>
+          </View>
           <View testID="before-quit-count">
             <Text>{String(beforeQuitCount())}</Text>
           </View>

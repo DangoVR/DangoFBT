@@ -285,15 +285,19 @@ fn update_preferences_normalize_channel_autocheck_and_timestamp() {
 
     assert_eq!(
         normalized_preference(AUTO_CHECK_UPDATES, JsonValue::Null),
-        json!(false)
+        json!(true)
     );
     assert_eq!(
         normalized_preference(AUTO_CHECK_UPDATES, json!(true)),
         json!(true)
     );
     assert_eq!(
-        normalized_preference(AUTO_CHECK_UPDATES, json!("true")),
+        normalized_preference(AUTO_CHECK_UPDATES, json!(false)),
         json!(false)
+    );
+    assert_eq!(
+        normalized_preference(AUTO_CHECK_UPDATES, json!("true")),
+        json!(true)
     );
 
     assert_eq!(
@@ -329,7 +333,7 @@ fn update_preferences_normalize_channel_autocheck_and_timestamp() {
             "DANGOFBT_APP_VERSION"
         )))
     );
-    assert_eq!(prefs[AUTO_CHECK_UPDATES], json!(false));
+    assert_eq!(prefs[AUTO_CHECK_UPDATES], json!(true));
     assert_eq!(prefs[LAST_UPDATE_CHECK_AT], json!(0));
 }
 
@@ -1339,6 +1343,17 @@ mod desktop_tests {
         assert!(validate_update_url("http://127.0.0.1:8080/setup.exe", false).is_err());
         assert!(validate_update_url("http://127.0.0.1:8080/setup.exe", true).is_ok());
 
+        // Query-only relative redirects preserve the original file path.
+        assert_eq!(
+            resolve_redirect_url(
+                "https://updates.dangovr.dev/dangofbt/announcements/latest.json",
+                "?token=abc",
+                false,
+            )
+            .unwrap(),
+            "https://updates.dangovr.dev/dangofbt/announcements/latest.json?token=abc"
+        );
+
         // Redaction strips userinfo, query strings, and fragments.
         assert_eq!(
             redact_url("https://alice:topsecret@updates.dangovr.dev/a/b?token=abc123#frag"),
@@ -1663,7 +1678,7 @@ mod desktop_tests {
             .is_err()
         );
 
-        // Active blockers — including active VR sessions — must refuse handoff.
+        // Active recording, calibration, and firmware flashing must refuse handoff.
         for blocker in [
             ActivityBlockers {
                 bvh_recording: true,
@@ -1681,10 +1696,6 @@ mod desktop_tests {
                 firmware_flashing: true,
                 ..ActivityBlockers::default()
             },
-            ActivityBlockers {
-                steamvr_running: true,
-                ..ActivityBlockers::default()
-            },
         ] {
             let err = prepare_windows_setup_handoff_with(
                 &windows_installed,
@@ -1699,13 +1710,14 @@ mod desktop_tests {
             assert!(err.contains("cannot install update while"), "{err}");
         }
 
-        // Connected trackers alone without an active VR session or recording do not block handoff.
+        // Running SteamVR does not block Windows Setup handoff because `/APPUPDATE=1` installs
+        // drivers into a versioned folder and defers OpenVR driver registration until SteamVR closes.
         let mut spawned: Option<(PathBuf, PathBuf, PathBuf)> = None;
         let prepared = prepare_windows_setup_handoff_with(
             &windows_installed,
             Some(&install_dir),
             &ActivityBlockers {
-                steamvr_running: false,
+                steamvr_running: true,
                 connected_trackers: 6,
                 ..ActivityBlockers::default()
             },

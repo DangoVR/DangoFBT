@@ -1,4 +1,4 @@
-import { batch, computed, effect, openUrl, signal, untracked } from "nsh";
+import { batch, computed, effect, openUrl, platform, signal, untracked } from "nsh";
 import {
   checkForUpdate as nshCheckForUpdate,
   downloadUpdate as nshDownloadUpdate,
@@ -12,7 +12,21 @@ import {
 } from "nsh/updater";
 import { isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 
-export const DAILY_UPDATE_CHECK_INTERVAL_MS = 86_400_000;
+/** Cooldown for automatic startup checks on stable and beta channels (15 minutes). */
+export const AUTO_UPDATE_COOLDOWN_MS = 15 * 60_000;
+/** Delay before firing startup background checks so short headless runs exit quietly. */
+export const STARTUP_UPDATE_CHECK_DELAY_MS = 2_500;
+
+export function autoUpdateCooldownMsForChannel(channel: UpdateChannel): number {
+  return channel === "nightly" ? 0 : AUTO_UPDATE_COOLDOWN_MS;
+}
+
+export function canDeferSteamVrDriverForRoute(
+  route: UpdateRouteKind,
+  platformOs: string = platform.os,
+): boolean {
+  return route === "windows-setup" || (route === "standalone" && platformOs !== "windows");
+}
 
 export type UpdateChannel = "stable" | "beta" | "nightly";
 
@@ -118,6 +132,7 @@ export interface NativeUpdaterSessionAdapter {
   appUpdateEnvironment?(): unknown;
   appUpdateEnvironmentAsync?(): Promise<unknown>;
   appUpdateActivityBlockers(): unknown;
+  appUpdateActivityBlockersFreshAsync?(): Promise<unknown>;
   checkWindowsSetupUpdate(channel: string, locale: string): Promise<unknown>;
   downloadWindowsSetupUpdate(
     offerId: number,
@@ -135,6 +150,7 @@ export interface AppUpdateControllerOptions {
   session: NativeUpdaterSessionAdapter;
   updater?: NshUpdaterAdapter;
   desktopSelfUpdateSupported?: boolean;
+  platformOs?: string;
   locale: () => string;
   channel: () => UpdateChannel;
   autoCheckUpdates: () => boolean;
@@ -165,7 +181,11 @@ export interface AppUpdateController {
   readonly progress: () => UpdateDownloadProgress | null;
   readonly error: () => string | null;
   readonly blockers: () => readonly ActivityBlockerKind[];
+  readonly steamvrRunning: () => boolean;
+  readonly canDeferSteamVrDriver: () => boolean;
+  readonly connectedTrackersCount: () => number;
   readonly confirmTrackersCount: () => number | null;
+  readonly promptOpen: () => boolean;
   readonly failureLog: () => string | null;
   readonly availableUpdateVersion: () => string | null;
   ready(): Promise<void>;
@@ -175,6 +195,8 @@ export interface AppUpdateController {
   requestInstallAndRestart(options?: { confirmedConnectedTrackers?: boolean }): Promise<boolean>;
   confirmInstallAndRestart(): Promise<boolean>;
   dismissTrackerConfirm(): void;
+  openPrompt(): void;
+  dismissPrompt(): void;
   retry(): Promise<void>;
   openDownloadPage(): Promise<boolean>;
   selectChannel(channel: UpdateChannel): Promise<void>;
@@ -293,13 +315,16 @@ export function parseActivityBlockers(raw: unknown): AppUpdateActivityBlockers {
   };
 }
 
-export function extractBlockingReasons(blockers: AppUpdateActivityBlockers): readonly ActivityBlockerKind[] {
+export function extractBlockingReasons(
+  blockers: AppUpdateActivityBlockers,
+  options?: { allowDeferredSteamVr?: boolean },
+): readonly ActivityBlockerKind[] {
   const reasons: ActivityBlockerKind[] = [];
   if (blockers.firmwareFlashing) reasons.push("firmware");
   if (blockers.bvhRecording) reasons.push("bvh");
   if (blockers.motionRecording) reasons.push("motion");
   if (blockers.calibrating) reasons.push("calibration");
-  if (blockers.steamvrRunning) reasons.push("steamvr");
+  if (blockers.steamvrRunning && options?.allowDeferredSteamVr !== true) reasons.push("steamvr");
   return reasons;
 }
 
@@ -403,7 +428,7 @@ function extractNoPlatformVersion(cause: unknown): string | null {
 }
 
 function defaultScheduleBackground(fn: () => void): () => void {
-  const timer = setTimeout(fn, 0);
+  const timer = setTimeout(fn, STARTUP_UPDATE_CHECK_DELAY_MS);
   return () => clearTimeout(timer);
 }
 
@@ -420,6 +445,7 @@ type FailedOperation = "check" | "download" | "install";
 export function createAppUpdateController(options: AppUpdateControllerOptions): AppUpdateController {
   const updater = options.updater ?? createDefaultNshUpdaterAdapter();
   const desktopSupported = options.desktopSelfUpdateSupported ?? isDesktopSelfUpdateSupported();
+  const targetOs = options.platformOs ?? platform.os;
   const openDownloadUrl = options.openDownloadUrl ?? ((url: string) => openUrl(url));
   const now = options.now ?? (() => Date.now());
   const scheduleBackground = options.scheduleBackground ?? defaultScheduleBackground;
@@ -464,7 +490,10 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   const progress = signal<UpdateDownloadProgress | null>(null);
   const error = signal<string | null>(null);
   const blockers = signal<readonly ActivityBlockerKind[]>([]);
+  const steamvrRunning = signal<boolean>(false);
+  const connectedTrackersCount = signal<number>(0);
   const confirmTrackersCount = signal<number | null>(null);
+  const promptOpen = signal<boolean>(false);
   const failureLog = signal<string | null>(initialEnv.failureLog);
   const lastFailedOperation = signal<FailedOperation | null>(null);
 
@@ -473,6 +502,8 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   let activeCheckIsBackground = false;
   let activeAbortController: AbortController | null = null;
   let downloadCancelled = false;
+  let reopenPromptOnDownloadDone = false;
+  let lastAutoPromptedKey: string | null = null;
   let handoffCommitted = false;
   let failureLogDismissed = false;
   let backgroundScheduled = false;
@@ -502,6 +533,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     if (!current) return null;
     if (activeOp === null && current.channel !== currentChannel()) return null;
     return current;
+  });
+
+  const canDeferSteamVrDriver = computed<boolean>(() => {
+    const current = visibleOffer();
+    return current ? canDeferSteamVrDriverForRoute(current.route, targetOs) : false;
   });
 
   const availableUpdateVersion = computed<string | null>(() => {
@@ -581,8 +617,38 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     cancelEnvProbeTimer = () => clearTimeout(timer);
   }
 
+  function refreshActivitySnapshot(): AppUpdateActivityBlockers {
+    let parsed: AppUpdateActivityBlockers;
+    try {
+      parsed = parseActivityBlockers(options.session.appUpdateActivityBlockers());
+    } catch {
+      parsed = parseActivityBlockers(null);
+    }
+    batch(() => {
+      steamvrRunning.set(parsed.steamvrRunning);
+      connectedTrackersCount.set(parsed.connectedTrackers);
+    });
+    return parsed;
+  }
+
+  async function refreshActivitySnapshotFresh(): Promise<AppUpdateActivityBlockers> {
+    if (typeof options.session.appUpdateActivityBlockersFreshAsync === "function") {
+      const parsed = parseActivityBlockers(await options.session.appUpdateActivityBlockersFreshAsync());
+      if (!disposed) {
+        batch(() => {
+          steamvrRunning.set(parsed.steamvrRunning);
+          connectedTrackersCount.set(parsed.connectedTrackers);
+        });
+      }
+      return parsed;
+    }
+    return refreshActivitySnapshot();
+  }
+
   function invalidateOfferState(invalidateNative = true): void {
     if (handoffCommitted) return;
+    reopenPromptOnDownloadDone = false;
+    lastAutoPromptedKey = null;
     if (invalidateNative) {
       try {
         options.session.invalidateWindowsSetupOffer();
@@ -595,7 +661,10 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       progress.set(null);
       error.set(null);
       blockers.set([]);
+      steamvrRunning.set(false);
+      connectedTrackersCount.set(0);
       confirmTrackersCount.set(null);
+      promptOpen.set(false);
       noPlatformVersion.set(null);
       checkedChannel.set(null);
       lastFailedOperation.set(null);
@@ -775,7 +844,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         const targetLocale = untracked(() => options.locale());
 
         // Persist background attempt timestamp at start so repeated offline/signature failures
-        // stay throttled to once per 24h while remaining quiet in the UI.
+        // stay throttled by the channel cooldown while remaining quiet in the UI.
         if (requestedBackground) {
           timestampPromise = safeRecordCheckTimestamp();
         }
@@ -845,6 +914,16 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           }
         }
 
+        const shouldAutoPrompt = activeCheckIsBackground && nextOffer !== null;
+        const promptKey = nextOffer ? `${nextOffer.channel}:${nextOffer.version}` : null;
+        const openPromptForOffer = shouldAutoPrompt && promptKey !== null && promptKey !== lastAutoPromptedKey;
+        if (openPromptForOffer) {
+          lastAutoPromptedKey = promptKey;
+        }
+        if (nextOffer?.alreadyStaged || openPromptForOffer) {
+          refreshActivitySnapshot();
+        }
+
         batch(() => {
           checkedChannel.set(targetChannel);
           lastFailedOperation.set(null);
@@ -853,6 +932,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
             offer.set(null);
             noPlatformVersion.set(missingPlatformVersion);
             progress.set(null);
+            promptOpen.set(false);
             phase.set("no-platform-asset");
           } else if (nextOffer) {
             offer.set(nextOffer);
@@ -868,10 +948,14 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
               progress.set(null);
               phase.set("available");
             }
+            if (openPromptForOffer) {
+              promptOpen.set(true);
+            }
           } else {
             offer.set(null);
             noPlatformVersion.set(null);
             progress.set(null);
+            promptOpen.set(false);
             phase.set("up-to-date");
           }
         });
@@ -954,6 +1038,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
     activeOp = "downloading";
     downloadCancelled = false;
+    reopenPromptOnDownloadDone = untracked(() => promptOpen());
     batch(() => {
       error.set(null);
       blockers.set([]);
@@ -980,6 +1065,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           return false;
         }
         if (downloadCancelled) {
+          reopenPromptOnDownloadDone = false;
           batch(() => {
             progress.set(null);
             error.set(null);
@@ -989,6 +1075,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           return false;
         }
         const parsed = parseWindowsSetupDownloadResult(rawResult, current);
+        refreshActivitySnapshot();
+        const shouldReopen = reopenPromptOnDownloadDone;
+        reopenPromptOnDownloadDone = false;
         batch(() => {
           offer.set({ ...current, alreadyStaged: true, size: parsed.size > 0 ? parsed.size : current.size });
           progress.set(
@@ -997,6 +1086,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
               : progress(),
           );
           phase.set("ready-to-install");
+          if (shouldReopen) {
+            promptOpen.set(true);
+          }
         });
         return true;
       }
@@ -1015,6 +1107,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           return false;
         }
         if (downloadCancelled) {
+          reopenPromptOnDownloadDone = false;
           batch(() => {
             progress.set(null);
             error.set(null);
@@ -1023,6 +1116,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           });
           return false;
         }
+        refreshActivitySnapshot();
+        const shouldReopen = reopenPromptOnDownloadDone;
+        reopenPromptOnDownloadDone = false;
         batch(() => {
           offer.set({ ...current, alreadyStaged: true });
           const last = progress();
@@ -1030,6 +1126,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
             progress.set({ received: last.total, total: last.total, percent: 100 });
           }
           phase.set("ready-to-install");
+          if (shouldReopen) {
+            promptOpen.set(true);
+          }
         });
         return true;
       }
@@ -1037,9 +1136,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       return false;
     } catch (cause) {
       if (hasPendingChannelInvalidation(current.channel)) {
+        reopenPromptOnDownloadDone = false;
         return false;
       }
       if (downloadCancelled || isAbortError(cause)) {
+        reopenPromptOnDownloadDone = false;
         batch(() => {
           progress.set(null);
           error.set(null);
@@ -1048,10 +1149,15 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         });
         return false;
       }
+      const shouldReopen = reopenPromptOnDownloadDone;
+      reopenPromptOnDownloadDone = false;
       batch(() => {
         error.set(errorMessage(cause));
         lastFailedOperation.set("download");
         phase.set("failed");
+        if (shouldReopen) {
+          promptOpen.set(true);
+        }
       });
       return false;
     } finally {
@@ -1065,6 +1171,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   function cancelDownload(): void {
     if (activeOp !== "downloading") return;
     downloadCancelled = true;
+    reopenPromptOnDownloadDone = false;
     if (untracked(() => offer())?.route === "windows-setup") {
       try {
         options.session.cancelWindowsSetupDownload();
@@ -1098,8 +1205,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       return false;
     }
 
-    const liveBlockers = parseActivityBlockers(options.session.appUpdateActivityBlockers());
-    const blocking = extractBlockingReasons(liveBlockers);
+    const allowDeferredSteamVr = canDeferSteamVrDriverForRoute(current.route, targetOs);
+    const liveBlockers = refreshActivitySnapshot();
+    const blocking = extractBlockingReasons(liveBlockers, { allowDeferredSteamVr });
     if (blocking.length > 0) {
       batch(() => {
         blockers.set(blocking);
@@ -1171,10 +1279,16 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           return false;
         }
 
-        // Re-verify blockers and connected trackers right before standalone replacement in case
-        // activity started or a tracker connected during the async ownership probe.
-        const postProbeActivity = parseActivityBlockers(options.session.appUpdateActivityBlockers());
-        const postProbeBlockers = extractBlockingReasons(postProbeActivity);
+        // Re-verify blockers and connected trackers right before standalone replacement.
+        // On Windows Portable (`!allowDeferredSteamVr`), run a fresh OS process probe for SteamVR
+        // so launches between 3-second observer ticks never race with directory replacement.
+        const postProbeActivity = !allowDeferredSteamVr
+          ? await refreshActivitySnapshotFresh()
+          : refreshActivitySnapshot();
+        if (disposed || hasPendingChannelInvalidation(current.channel)) {
+          return false;
+        }
+        const postProbeBlockers = extractBlockingReasons(postProbeActivity, { allowDeferredSteamVr });
         if (postProbeBlockers.length > 0) {
           batch(() => {
             blockers.set(postProbeBlockers);
@@ -1221,6 +1335,28 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
   function dismissTrackerConfirm(): void {
     confirmTrackersCount.set(null);
+  }
+
+  function openPrompt(): void {
+    if (disposed || handoffCommitted) return;
+    const currentPhase = untracked(() => phase());
+    const currentOffer = untracked(() => visibleOffer());
+    if (!currentOffer && currentPhase !== "downloading" && currentPhase !== "failed") {
+      return;
+    }
+    if (activeOp === "downloading") {
+      reopenPromptOnDownloadDone = true;
+    }
+    refreshActivitySnapshot();
+    promptOpen.set(true);
+  }
+
+  function dismissPrompt(): void {
+    if (handoffCommitted || untracked(() => phase()) === "installing") return;
+    batch(() => {
+      confirmTrackersCount.set(null);
+      promptOpen.set(false);
+    });
   }
 
   async function retry(): Promise<void> {
@@ -1298,13 +1434,21 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     failureLog.set(null);
   }
 
+  function isWithinAutoCheckCooldown(): boolean {
+    const cooldownMs = autoUpdateCooldownMsForChannel(untracked(() => currentChannel()));
+    if (cooldownMs <= 0) return false;
+    const lastAt = untracked(() => options.lastUpdateCheckAt());
+    if (lastAt <= 0) return false;
+    const elapsed = now() - lastAt;
+    return elapsed >= 0 && elapsed < cooldownMs;
+  }
+
   function maybeStartBackgroundCheck(): boolean {
     if (disposed || handoffCommitted || !desktopSupported || backgroundScheduled) return false;
     if (untracked(() => envLoaded()) && !untracked(() => isAvailable())) return false;
     if (!untracked(() => options.autoCheckUpdates())) return false;
     if (activeOp !== null || untracked(() => phase()) !== "idle") return false;
-    const lastAt = untracked(() => options.lastUpdateCheckAt());
-    if (lastAt > 0 && now() - lastAt < DAILY_UPDATE_CHECK_INTERVAL_MS) {
+    if (isWithinAutoCheckCooldown()) {
       return false;
     }
     backgroundScheduled = true;
@@ -1315,8 +1459,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         if (disposed || handoffCommitted || !untracked(() => isAvailable()) || activeOp !== null) return;
         if (!untracked(() => options.autoCheckUpdates())) return;
         if (untracked(() => phase()) !== "idle") return;
-        const latestCheck = untracked(() => options.lastUpdateCheckAt());
-        if (latestCheck > 0 && now() - latestCheck < DAILY_UPDATE_CHECK_INTERVAL_MS) return;
+        if (isWithinAutoCheckCooldown()) return;
         await checkForUpdates({ background: true });
       })();
     });
@@ -1354,7 +1497,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     progress: () => progress(),
     error: () => error(),
     blockers: () => blockers(),
+    steamvrRunning: () => steamvrRunning(),
+    canDeferSteamVrDriver: () => canDeferSteamVrDriver(),
+    connectedTrackersCount: () => connectedTrackersCount(),
     confirmTrackersCount: () => confirmTrackersCount(),
+    promptOpen: () => promptOpen(),
     failureLog: () => failureLog(),
     availableUpdateVersion: () => availableUpdateVersion(),
     ready: ensureEnvironmentLoaded,
@@ -1364,6 +1511,8 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     requestInstallAndRestart,
     confirmInstallAndRestart,
     dismissTrackerConfirm,
+    openPrompt,
+    dismissPrompt,
     retry,
     openDownloadPage,
     selectChannel,

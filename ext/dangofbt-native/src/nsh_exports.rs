@@ -1,5 +1,6 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
+mod announcements;
 mod app_updater;
 mod device_firmware;
 mod formatters;
@@ -23,7 +24,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use dangofbt_domain::Revision;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -85,6 +86,7 @@ pub struct DangoFbtEngineSession {
     pub(super) window_visible: bool,
     pub(super) window_focused: bool,
     pub(super) presenter: ViewportPresenter,
+    announcements: Arc<announcements::AnnouncementsStore>,
 }
 
 impl std::fmt::Debug for DangoFbtEngineSession {
@@ -999,6 +1001,14 @@ impl DangoFbtEngineSession {
         self.app_update_activity_blockers_impl()
     }
 
+    /// Asynchronously probes the live SteamVR process off the UI thread and merges it with
+    /// session activity blockers before replacing a Windows Portable directory.
+    pub async fn app_update_activity_blockers_fresh_async(
+        this: Instance<Self>,
+    ) -> Result<JsonValue, String> {
+        Self::app_update_activity_blockers_fresh_async_impl(this).await
+    }
+
     /// Checks the packaged signed update feed for a newer `windows-x86_64-setup` installer
     /// on the selected channel (`"stable"` or a declared channel such as `"beta"`), resolving
     /// localized release notes for `locale` with fallback to the default notes.
@@ -1045,6 +1055,47 @@ impl DangoFbtEngineSession {
     /// Removes the persisted Windows update handoff diagnostic log if present.
     pub fn clear_app_update_failure_log(&self) -> Result<(), String> {
         self.clear_app_update_failure_log_impl()
+    }
+
+    /// Loads cached signed announcements and read state off the UI thread,
+    /// projecting localized items for `locale` and `channel`.
+    pub async fn announcements_snapshot(
+        this: Instance<Self>,
+        locale: String,
+        channel: String,
+    ) -> Result<JsonValue, String> {
+        Self::announcements_snapshot_impl(this, locale, channel).await
+    }
+
+    /// Fetches and verifies the signed announcements feed off the UI thread,
+    /// updates the verified local disk cache, and returns the updated snapshot.
+    pub async fn announcements_refresh(
+        this: Instance<Self>,
+        locale: String,
+        channel: String,
+    ) -> Result<JsonValue, String> {
+        Self::announcements_refresh_impl(this, locale, channel).await
+    }
+
+    /// Marks one announcement ID as read, persists read state off the UI thread,
+    /// and returns the updated snapshot.
+    pub async fn announcements_mark_read(
+        this: Instance<Self>,
+        id: String,
+        locale: String,
+        channel: String,
+    ) -> Result<JsonValue, String> {
+        Self::announcements_mark_read_impl(this, id, locale, channel).await
+    }
+
+    /// Marks all currently visible announcements for `channel` as read,
+    /// persists read state off the UI thread, and returns the updated snapshot.
+    pub async fn announcements_mark_all_read(
+        this: Instance<Self>,
+        locale: String,
+        channel: String,
+    ) -> Result<JsonValue, String> {
+        Self::announcements_mark_all_read_impl(this, locale, channel).await
     }
 
     /// Whether the viewport presenter owns an active surface.

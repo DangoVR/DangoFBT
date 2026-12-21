@@ -1,6 +1,7 @@
 //! Release input checks, packaged archive inspection, and signed NSH update
 //! manifest generation/verification for DangoFBT.
 
+pub mod announcements;
 pub mod archive;
 pub mod cli;
 pub mod inputs;
@@ -16,6 +17,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
+pub use announcements::{
+    ANNOUNCEMENTS_SCHEMA_VERSION, AnnouncementFeed, AnnouncementFeedItem, SignAnnouncementsOptions,
+    SignAnnouncementsReport, VerifyAnnouncementsOptions, VerifyAnnouncementsReport,
+    sign_announcements, validate_announcement_feed, verify_announcements,
+};
 pub use archive::{
     InspectArchiveOptions, InspectArchiveReport, StandaloneInventory, inspect_archive,
     validate_updater_config,
@@ -72,7 +78,7 @@ pub enum Error {
         path: Option<PathBuf>,
         /// Underlying TOML parser error.
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     /// ZIP archive error.
     #[error("ZIP error: {0}")]
@@ -97,7 +103,7 @@ impl Error {
     pub(crate) fn toml(path: impl Into<PathBuf>, source: toml::de::Error) -> Self {
         Self::Toml {
             path: Some(path.into()),
-            source,
+            source: Box::new(source),
         }
     }
 }

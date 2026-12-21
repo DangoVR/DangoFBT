@@ -1,8 +1,10 @@
 import { computed, Image, openUrl, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { currentWindow, isAvailable } from "nsh/desktop";
 import logo from "../../../assets/logo.svg";
-import { QuickSearchDialog } from "../../components";
+import { AnnouncementCenterButton, QuickSearchDialog } from "../../components";
 import { LocaleSelect } from "../../components/LocaleSelect";
+import type { AnnouncementsController } from "../../desktop";
+import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
 import { APP_NAME, APP_VERSION, DOCS_LINKS } from "../../brand";
@@ -32,6 +34,10 @@ export interface TopBarProps {
   userProfiles?: readonly string[];
   /** Non-null when an app update is available, downloading, or ready to install. */
   availableUpdateVersion?: () => string | null;
+  /** Opens the interactive update modal when supplied; otherwise navigates to About settings. */
+  onOpenUpdatePrompt?: () => void;
+  announcements?: AnnouncementsController;
+  dateFormat?: () => DateFormatPreference | undefined;
   updateBanner?: JSX.Element;
 }
 
@@ -336,12 +342,15 @@ export function TopBar(props: TopBarProps) {
               <View desktop={{ windowDrag: false }}>
                 <Button
                   testID="topbar-update-pill"
-                  role="link"
+                  role={props.onOpenUpdatePrompt ? "button" : "link"}
                   variant="ghost"
                   size="sm"
                   accessibilityLabel={props.store.t("topbar-update-available", { version: version() })}
                   class="min-h-0 min-h-[22px] shrink-0 items-center justify-center gap-1 rounded-md bg-primary/15 px-2.5 py-0.5 hover:bg-primary/25"
-                  onPress={() => { props.router.navigate("/settings/about"); }}
+                  onPress={() => {
+                    if (props.onOpenUpdatePrompt) props.onOpenUpdatePrompt();
+                    else props.router.navigate("/settings/about");
+                  }}
                 >
                   <Icon name="download" size={12} tone="primary" />
                   <Text
@@ -369,6 +378,16 @@ export function TopBar(props: TopBarProps) {
               disabled={savingLocale()}
               onSelect={changeLocale}
             />
+            <If when={props.announcements}>
+              {(ctrl) => (
+                <AnnouncementCenterButton
+                  announcements={ctrl()}
+                  store={props.store}
+                  compact={props.compact}
+                  dateFormat={props.dateFormat}
+                />
+              )}
+            </If>
             <If when={!props.compact}>
               <IconButton
                 size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}

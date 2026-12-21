@@ -2967,3 +2967,276 @@ fn inspect_archive_ignores_nested_directory_entries_in_zip_and_tar_gz() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn sign_and_verify_announcements_roundtrip_and_tamper_rejection() {
+    const APP_ID: &str = "dev.dangovr.dangofbt";
+    let tmp = TempDir::new("announcements-sign-verify");
+    let input = tmp.path().join("draft.json");
+    let out = tmp.path().join("signed");
+    let (secret, public) = test_keypair(7);
+    let (_other_secret, other_public) = test_keypair(8);
+    let secret_file = tmp.path().join("key.secret");
+    fs::write(&secret_file, format!("{secret}\n")).unwrap();
+
+    fs::write(
+        &input,
+        serde_json::json!({
+            "schemaVersion": 1,
+            "id": APP_ID,
+            "updatedAt": "2026-12-21T16:00:00Z",
+            "items": [
+                {
+                    "id": "welcome-2026",
+                    "category": "notice",
+                    "publishedAt": "2026-12-21T16:00:00Z",
+                    "pinned": true,
+                    "channels": ["nightly", "beta"],
+                    "minVersion": "26.12.0-nightly.1",
+                    "title": { "en": "Welcome", "zh-Hans": "欢迎" },
+                    "body": { "en": "Hello **DangoFBT**.", "zh-Hans": "你好 **DangoFBT**。" }
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let sign_out = dangofbt_release::cli::run(&[
+        "sign-announcements".into(),
+        "--input".into(),
+        input.display().to_string(),
+        "--expected-id".into(),
+        APP_ID.into(),
+        "--expected-public-key".into(),
+        public.clone(),
+        "--secret-key-file".into(),
+        secret_file.display().to_string(),
+        "--out".into(),
+        out.display().to_string(),
+    ])
+    .expect("sign-announcements should succeed");
+    assert!(sign_out.contains("items=1"));
+
+    let verify_out = dangofbt_release::cli::run(&[
+        "verify-announcements".into(),
+        "--feed-dir".into(),
+        out.display().to_string(),
+        "--expected-id".into(),
+        APP_ID.into(),
+        "--expected-public-key".into(),
+        public.clone(),
+    ])
+    .expect("verify-announcements should pass");
+    assert!(verify_out.contains("items=1"));
+
+    // Wrong public key fails.
+    assert!(
+        dangofbt_release::cli::run(&[
+            "verify-announcements".into(),
+            "--feed-dir".into(),
+            out.display().to_string(),
+            "--expected-id".into(),
+            APP_ID.into(),
+            "--expected-public-key".into(),
+            other_public,
+        ])
+        .is_err()
+    );
+
+    // Tampered manifest fails.
+    let manifest_path = out.join("latest.json");
+    let orig = fs::read_to_string(&manifest_path).unwrap();
+    fs::write(&manifest_path, orig.replace("Welcome", "Tampered")).unwrap();
+    assert!(
+        dangofbt_release::cli::run(&[
+            "verify-announcements".into(),
+            "--feed-dir".into(),
+            out.display().to_string(),
+            "--expected-id".into(),
+            APP_ID.into(),
+            "--expected-public-key".into(),
+            public.clone(),
+        ])
+        .is_err()
+    );
+
+    // Reject inverted version range, overflowing pre-release, leading zeros, and non-ASCII timestamps.
+    for bad_item in [
+        serde_json::json!({
+            "id": "bad-range",
+            "category": "notice",
+            "publishedAt": "2026-12-21T16:00:00Z",
+            "minVersion": "27.0.0",
+            "maxVersion": "26.12.0",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-overflow",
+            "category": "notice",
+            "publishedAt": "2026-12-21T16:00:00Z",
+            "minVersion": "1.0.0-beta.18446744073709551616",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-leading-zero",
+            "category": "notice",
+            "publishedAt": "2026-12-21T16:00:00Z",
+            "minVersion": "01.0.0",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-utf8-ts",
+            "category": "notice",
+            "publishedAt": "2026-12-21T12:34:１Z",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-plus-month",
+            "category": "notice",
+            "publishedAt": "2026-+1-21T08:00:00Z",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-leap-second",
+            "category": "notice",
+            "publishedAt": "2026-12-21T08:00:60Z",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-ws-ts",
+            "category": "notice",
+            "publishedAt": "2026-12-21T08:00:00Z\u{00a0}",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-ws-semver",
+            "category": "notice",
+            "publishedAt": "2026-12-21T08:00:00Z",
+            "minVersion": " 1.0.0",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+        serde_json::json!({
+            "id": "bad-empty-min-version",
+            "category": "notice",
+            "publishedAt": "2026-12-21T08:00:00Z",
+            "minVersion": "",
+            "title": { "en": "A" },
+            "body": { "en": "B" }
+        }),
+    ] {
+        let bad_in = tmp.path().join("bad.json");
+        fs::write(
+            &bad_in,
+            serde_json::json!({
+                "schemaVersion": 1,
+                "id": APP_ID,
+                "items": [bad_item]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            dangofbt_release::cli::run(&[
+                "sign-announcements".into(),
+                "--input".into(),
+                bad_in.display().to_string(),
+                "--expected-id".into(),
+                APP_ID.into(),
+                "--expected-public-key".into(),
+                public.clone(),
+                "--secret-key-file".into(),
+                secret_file.display().to_string(),
+                "--out".into(),
+                tmp.path().join("bad-out").display().to_string(),
+            ])
+            .is_err()
+        );
+    }
+
+    // Missing `items` field (e.g. typo `"item": [...]`) must fail instead of publishing an empty feed.
+    let missing_items_in = tmp.path().join("missing-items.json");
+    fs::write(
+        &missing_items_in,
+        serde_json::json!({
+            "schemaVersion": 1,
+            "id": APP_ID,
+            "item": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        dangofbt_release::cli::run(&[
+            "sign-announcements".into(),
+            "--input".into(),
+            missing_items_in.display().to_string(),
+            "--expected-id".into(),
+            APP_ID.into(),
+            "--expected-public-key".into(),
+            public.clone(),
+            "--secret-key-file".into(),
+            secret_file.display().to_string(),
+            "--out".into(),
+            tmp.path().join("missing-items-out").display().to_string(),
+        ])
+        .is_err()
+    );
+
+    // Refuse to overwrite an existing directory at latest.json or latest.json.sig (preserving its files).
+    let dir_conflict = tmp.path().join("dir-conflict");
+    let existing_dir = dir_conflict.join("latest.json");
+    fs::create_dir_all(&existing_dir).unwrap();
+    let sentinel = existing_dir.join("keep.txt");
+    fs::write(&sentinel, b"do-not-delete").unwrap();
+    assert!(
+        dangofbt_release::cli::run(&[
+            "sign-announcements".into(),
+            "--input".into(),
+            input.display().to_string(),
+            "--expected-id".into(),
+            APP_ID.into(),
+            "--expected-public-key".into(),
+            public.clone(),
+            "--secret-key-file".into(),
+            secret_file.display().to_string(),
+            "--out".into(),
+            dir_conflict.display().to_string(),
+        ])
+        .is_err()
+    );
+    assert_eq!(fs::read(&sentinel).unwrap(), b"do-not-delete");
+
+    // Same conflict check for latest.json.sig as a directory while latest.json is a valid file.
+    let sig_dir_conflict = tmp.path().join("sig-dir-conflict");
+    fs::create_dir_all(sig_dir_conflict.join("latest.json.sig")).unwrap();
+    fs::write(sig_dir_conflict.join("latest.json"), b"previous-valid").unwrap();
+    assert!(
+        dangofbt_release::cli::run(&[
+            "sign-announcements".into(),
+            "--input".into(),
+            input.display().to_string(),
+            "--expected-id".into(),
+            APP_ID.into(),
+            "--expected-public-key".into(),
+            public,
+            "--secret-key-file".into(),
+            secret_file.display().to_string(),
+            "--out".into(),
+            sig_dir_conflict.display().to_string(),
+        ])
+        .is_err()
+    );
+    assert_eq!(
+        fs::read(sig_dir_conflict.join("latest.json")).unwrap(),
+        b"previous-valid"
+    );
+}

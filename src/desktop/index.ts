@@ -1,4 +1,16 @@
 export {
+  ANNOUNCEMENTS_REFRESH_INTERVAL_MS,
+  ANNOUNCEMENTS_STARTUP_DELAY_MS,
+  createAnnouncementsController,
+  parseAnnouncementsSnapshot,
+  type AnnouncementCategory,
+  type AnnouncementItem,
+  type AnnouncementsController,
+  type AnnouncementsControllerOptions,
+  type AnnouncementsSnapshot,
+  type NativeAnnouncementsSessionAdapter,
+} from "./announcements";
+export {
   createAudioController,
   createResetFeedbackObserver,
   perceptualVolume,
@@ -27,14 +39,17 @@ export {
   type DesktopIntegrationOptions,
 } from "./trayAndLifecycle";
 export {
+  AUTO_UPDATE_COOLDOWN_MS,
+  autoUpdateCooldownMsForChannel,
+  canDeferSteamVrDriverForRoute,
   createAppUpdateController,
   createDefaultNshUpdaterAdapter,
-  DAILY_UPDATE_CHECK_INTERVAL_MS,
   extractBlockingReasons,
   formatByteCount,
   parseActivityBlockers,
   parseAppUpdateEnvironment,
   readShellInfo,
+  STARTUP_UPDATE_CHECK_DELAY_MS,
   type ActivityBlockerKind,
   type AppUpdateActivityBlockers,
   type AppUpdateController,
