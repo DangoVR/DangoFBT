@@ -195,9 +195,11 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) fn build_info_impl() -> JsonValue {
+        let build = env!("DANGOFBT_APP_BUILD").parse::<u64>().unwrap_or(0);
         json!({
             "name": env!("DANGOFBT_APP_NAME"),
             "version": env!("DANGOFBT_APP_VERSION"),
+            "build": build,
             "gitSha": env!("DANGOFBT_BUILD_GIT_SHA"),
             "buildTime": env!("DANGOFBT_BUILD_TIME_UTC"),
         })

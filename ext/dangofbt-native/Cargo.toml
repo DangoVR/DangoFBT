@@ -7,6 +7,10 @@ version = "26.12.0-beta.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[[bin]]
+name = "dangofbt-updater-helper"
+path = "src/bin/updater_helper.rs"
+
 [workspace]
 
 [features]
@@ -54,6 +58,9 @@ serde_json = "1"
 nsh-gpu = "=0.10.1"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 dangofbt-host = { path = "../../crates/dangofbt-host", features = ["hid", "serial"] }
+nsh-updater = "=0.10.1"
+sha2 = "0.11"
+ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false, features = ["panel"] }
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -64,7 +71,7 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }
 nsh-windows-app = { version = "=0.10.1", default-features = false, optional = true, features = [
-    "js", "svg", "media", "webp",
+    "js", "svg", "media", "webp", "updater", "net",
 ] }
 nsh-platform-windows = { version = "=0.10.1", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
@@ -77,6 +84,8 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Com",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",

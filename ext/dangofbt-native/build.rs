@@ -55,6 +55,24 @@ fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
     None
 }
 
+fn extract_json_u64_field(json: &str, key: &str) -> Option<u64> {
+    let needle = format!("\"{key}\"");
+    let after_key = json.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let digits_len = after_colon
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits_len == 0 {
+        return None;
+    }
+    let next = after_colon.as_bytes().get(digits_len).copied();
+    if matches!(next, Some(b'.' | b'e' | b'E')) {
+        return None;
+    }
+    after_colon[..digits_len].parse::<u64>().ok()
+}
+
 fn resolve_git_path(base: &Path, raw: &str) -> PathBuf {
     let path = PathBuf::from(raw.trim());
     if path.is_absolute() {
@@ -138,12 +156,22 @@ fn emit_build_metadata(manifest_dir: &Path) {
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "name"))
         .unwrap_or_else(|| "DangoFBT".to_owned());
+    let app_id = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_string_field(json, "id"))
+        .unwrap_or_else(|| "dev.dangovr.dangofbt".to_owned());
     let app_version = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "version"))
         .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_owned()));
+    let app_build = nsh_json
+        .as_deref()
+        .and_then(|json| extract_json_u64_field(json, "build"))
+        .unwrap_or(0);
     println!("cargo:rustc-env=DANGOFBT_APP_NAME={app_name}");
+    println!("cargo:rustc-env=DANGOFBT_APP_ID={app_id}");
     println!("cargo:rustc-env=DANGOFBT_APP_VERSION={app_version}");
+    println!("cargo:rustc-env=DANGOFBT_APP_BUILD={app_build}");
     let git_dirs = resolve_git_dirs(&repo_root);
     if let Some((git_dir, common_dir)) = &git_dirs {
         emit_git_rerun_watches(git_dir, common_dir);

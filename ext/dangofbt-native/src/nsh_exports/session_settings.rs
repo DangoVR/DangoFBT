@@ -41,8 +41,8 @@ use super::media_storage::{
 };
 use super::os_dialogs::open_directory_in_os;
 use super::ui_state::{
-    ACTIVE_OVERVIEW, CHECKLIST_NAMES, DEFAULT_PREFERENCE_KEYS, OverviewListeners, UiCommand,
-    UiState, configured_sentry_dsn, load_preferences, normalized_preference,
+    ACTIVE_OVERVIEW, CHECKLIST_NAMES, DEFAULT_PREFERENCE_KEYS, OverviewListeners, UPDATE_CHANNEL,
+    UiCommand, UiState, configured_sentry_dsn, load_preferences, normalized_preference,
     notify_active_overview, overview_rate,
 };
 use super::wire::{WireBone, wire_object};
@@ -285,10 +285,13 @@ impl DangoFbtEngineSession {
         Ok(self.get_preferences_impl())
     }
 
-    fn apply_preferences(&mut self, _changed_key: Option<&str>) {
+    fn apply_preferences(&mut self, changed_key: Option<&str>) {
+        if matches!(changed_key, None | Some(UPDATE_CHANNEL)) {
+            self.invalidate_windows_setup_offer_impl();
+        }
         #[cfg(any(windows, target_os = "linux"))]
         if matches!(
-            _changed_key,
+            changed_key,
             None | Some("locale" | "steamVrOverlay" | "steamVrCalibrationGuide")
         ) {
             crate::runtime_singleton::update_overlay_preferences(

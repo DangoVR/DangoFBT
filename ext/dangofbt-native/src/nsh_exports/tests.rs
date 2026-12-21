@@ -26,7 +26,7 @@ use super::DangoFbtEngineSession;
 use super::formatters::{autobone_status_json, step_mounting_json, tracker_metadata};
 use super::i18n_glue::{I18N_STORE, default_locale, supported_locale};
 use super::media_storage::{MAX_VRM_LIBRARY_ENTRIES, is_valid_slot_sound_filename};
-use super::ui_state::{UiState, decimate_imu_samples, load_preferences};
+use super::ui_state::{UiState, decimate_imu_samples, default_update_channel, load_preferences};
 use super::wire::{WireIdentity, WireStatus, overview_json, parse_command, receipt_json};
 
 #[test]
@@ -1475,6 +1475,8 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         "steamVrOverlay": false, "steamVrCalibrationGuide": false,
+        "updateChannel": default_update_channel(), "autoCheckUpdates": false,
+        "lastUpdateCheckAt": 0,
     });
     assert_eq!(session.get_preferences(), expected);
     let saved: JsonValue =
@@ -1540,6 +1542,8 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
             "steamVrOverlay": true, "steamVrCalibrationGuide": true,
+            "updateChannel": default_update_channel(), "autoCheckUpdates": false,
+            "lastUpdateCheckAt": 0,
         })
     );
 

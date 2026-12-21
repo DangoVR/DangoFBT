@@ -112,14 +112,32 @@ pub(super) fn decimate_imu_samples(
 
 // Completing or bypassing setup changes where the GUI opens, not tracking configuration.
 pub(super) const SETUP_WIZARD_HANDLED: &str = "setupWizardHandled";
-pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 6] = [
+pub(super) const UPDATE_CHANNEL: &str = "updateChannel";
+pub(super) const AUTO_CHECK_UPDATES: &str = "autoCheckUpdates";
+pub(super) const LAST_UPDATE_CHECK_AT: &str = "lastUpdateCheckAt";
+pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 9] = [
     "themeId",
     "locale",
     "fastMode",
     "steamVrOverlay",
     "steamVrCalibrationGuide",
     SETUP_WIZARD_HANDLED,
+    UPDATE_CHANNEL,
+    AUTO_CHECK_UPDATES,
+    LAST_UPDATE_CHECK_AT,
 ];
+
+pub(super) fn default_update_channel_for_version(version: &str) -> &'static str {
+    if version.contains("-beta.") {
+        "beta"
+    } else {
+        "stable"
+    }
+}
+
+pub(super) fn default_update_channel() -> &'static str {
+    default_update_channel_for_version(env!("DANGOFBT_APP_VERSION"))
+}
 
 pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
@@ -142,7 +160,27 @@ pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
         "fastMode" | "steamVrOverlay" | "steamVrCalibrationGuide" => {
             JsonValue::Bool(value.as_bool().unwrap_or(true))
         }
-        SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
+        SETUP_WIZARD_HANDLED | AUTO_CHECK_UPDATES => {
+            JsonValue::Bool(value.as_bool().unwrap_or(false))
+        }
+        UPDATE_CHANNEL => match value.as_str().map(str::trim) {
+            Some(channel @ ("stable" | "beta")) => JsonValue::String(channel.to_owned()),
+            _ => JsonValue::String(default_update_channel().to_owned()),
+        },
+        LAST_UPDATE_CHECK_AT => {
+            // Accept both JSON integers and whole-number floats serialized from JS `Date.now()`.
+            const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
+            let epoch_ms = value
+                .as_u64()
+                .or_else(|| {
+                    value.as_f64().and_then(|n| {
+                        (n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n < TWO_POW_64)
+                            .then_some(n as u64)
+                    })
+                })
+                .unwrap_or(0);
+            JsonValue::from(epoch_ms)
+        }
         _ => value,
     }
 }

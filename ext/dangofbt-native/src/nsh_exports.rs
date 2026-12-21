@@ -1,5 +1,6 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
+mod app_updater;
 mod device_firmware;
 mod formatters;
 #[cfg(any(windows, target_os = "linux", test))]
@@ -120,7 +121,7 @@ impl DangoFbtEngineSession {
         self.retry_startup_impl()
     }
 
-    /// Returns build metadata (`name`, `version`, `gitSha`, `buildTime`) embedded at compile time.
+    /// Returns build metadata (`name`, `version`, `build`, `gitSha`, `buildTime`) embedded at compile time.
     pub fn build_info() -> JsonValue {
         Self::build_info_impl()
     }
@@ -978,6 +979,72 @@ impl DangoFbtEngineSession {
     /// Returns `true` on non-Linux platforms, or on Linux when tracker udev rules are installed.
     pub fn check_linux_udev_rules(&self) -> bool {
         self.check_linux_udev_rules_impl()
+    }
+
+    /// Classifies the running installation ownership, packaged updater configuration,
+    /// available channels, extra portable user entries, and any previous handoff failure log.
+    pub fn app_update_environment(&self) -> JsonValue {
+        self.app_update_environment_impl()
+    }
+
+    /// Asynchronously classifies the running installation ownership and failure log off the UI thread
+    /// so startup and pre-install rechecks never block rendering or tracking.
+    pub async fn app_update_environment_async(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::app_update_environment_async_impl(this).await
+    }
+
+    /// Reports live activity blockers (`bvhRecording`, `motionRecording`, `calibrating`,
+    /// `firmwareFlashing`, `steamvrRunning`, `connectedTrackers`) before an update restart.
+    pub fn app_update_activity_blockers(&self) -> JsonValue {
+        self.app_update_activity_blockers_impl()
+    }
+
+    /// Checks the packaged signed update feed for a newer `windows-x86_64-setup` installer
+    /// on the selected channel (`"stable"` or a declared channel such as `"beta"`), resolving
+    /// localized release notes for `locale` with fallback to the default notes.
+    pub async fn check_windows_setup_update(
+        this: Instance<Self>,
+        channel: String,
+        locale: String,
+    ) -> Result<JsonValue, String> {
+        Self::check_windows_setup_update_impl(this, channel, locale).await
+    }
+
+    /// Downloads and verifies the checked Windows Setup installer identified by `offer_id`
+    /// into a private staging directory outside the installation path, emitting throttled
+    /// `{ received, total }` progress callbacks on the engine thread.
+    pub async fn download_windows_setup_update(
+        this: Instance<Self>,
+        offer_id: u64,
+        #[args(progress)] on_progress: Callback<JsonValue>,
+    ) -> Result<JsonValue, String> {
+        Self::download_windows_setup_update_impl(this, offer_id, on_progress).await
+    }
+
+    /// Signals any active Windows Setup update download to cancel and delete its partial file.
+    pub fn cancel_windows_setup_download(&self) {
+        self.cancel_windows_setup_download_impl();
+    }
+
+    /// Invalidates any cached Windows Setup update offer and cancels an active download
+    /// (for example when switching update channels).
+    pub fn invalidate_windows_setup_offer(&self) {
+        self.invalidate_windows_setup_offer_impl();
+    }
+
+    /// Re-verifies Windows installation ownership, activity blockers, and the staged installer
+    /// digest for `offer_id` off the UI thread, then spawns the out-of-directory updater helper
+    /// waiting for this process to exit.
+    pub async fn prepare_windows_setup_handoff(
+        this: Instance<Self>,
+        offer_id: u64,
+    ) -> Result<JsonValue, String> {
+        Self::prepare_windows_setup_handoff_impl(this, offer_id).await
+    }
+
+    /// Removes the persisted Windows update handoff diagnostic log if present.
+    pub fn clear_app_update_failure_log(&self) -> Result<(), String> {
+        self.clear_app_update_failure_log_impl()
     }
 
     /// Whether the viewport presenter owns an active surface.
