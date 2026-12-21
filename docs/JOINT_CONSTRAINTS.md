@@ -65,6 +65,12 @@ When both knees would sink below the floor in a deep kneel, the solver lifts the
 
 Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
+### Kneeling on a bed
+
+With floor clipping on, kneel upright on both knees for a moment before sitting back. DangoFBT estimates the surface height from your knees while they are steady. It needs a calibrated floor, a headset that tracks position and rotation trackers on both thighs and shins.
+
+As you sit back, the solver allows about 2 cm of compression before supporting your knees. Your ankles can move freely and your headset and torso still determine hip height. This support ends when you leave the kneeling pose. It never changes the room floor.
+
 ### Yaw reset with extended legs
 
 When seated, look straight ahead and extend your legs in front of you. With a tracked upright torso and a positional headset, yaw reset aligns the long axes of the thighs and shins. Twisting a shin no longer changes the direction used to align it. The ankle still follows the configured foot shift.
