@@ -1,0 +1,1698 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Target release channel (stable rejects -beta.N versions)
+        type: choice
+        required: true
+        default: beta
+        options:
+          - beta
+          - stable
+      ref:
+        description: Reviewed git ref or commit SHA to build (defaults to triggering ref)
+        type: string
+        required: false
+        default: ""
+      previous_version:
+        description: Previous published version to enforce strict progression (optional)
+        type: string
+        required: false
+        default: ""
+      previous_build:
+        description: Previous published integer build number (optional)
+        type: string
+        required: false
+        default: ""
+      embedded_public_key:
+        description: Optional successor Ed25519 public key embedded in archives for a planned key rotation bridge release
+        type: string
+        required: false
+        default: ""
+      build_flatpak:
+        description: Build Linux Flatpak bundle alongside standalone tar.gz
+        type: boolean
+        required: false
+        default: true
+      build_macos:
+        description: Build and sign macOS arm64 archive (requires macOS signing secrets in release-sign)
+        type: boolean
+        required: false
+        default: false
+      build_android:
+        description: Build and sign Android APK (requires Android keystore secrets in release-sign)
+        type: boolean
+        required: false
+        default: false
+      build_server:
+        description: Build headless dangofbt-server Linux archive
+        type: boolean
+        required: false
+        default: true
+      create_github_draft:
+        description: Stage artifacts on a GitHub Draft Release
+        type: boolean
+        required: false
+        default: true
+      promote:
+        description: Promote verified candidate to static HTTPS channel after release-promote approval
+        type: boolean
+        required: false
+        default: false
+      promote_run_id:
+        description: Existing workflow run ID whose staged-release-candidate should be promoted without rebuilding
+        type: string
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.channel || 'tag' }}-${{ inputs.promote_run_id || 'build' }}
+  cancel-in-progress: false
+
+env:
+  NSH_VERSION: "0.10.1"
+  NSH_WINDOWS_X64_SHA256: "85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896"
+  NSH_LINUX_X64_SHA256: "2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6"
+  NSH_MACOS_ARM64_SHA256: "cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ============================================================================
+  # Untrusted build & validation jobs (NO production signing secrets)
+  # ============================================================================
+  validate:
+    name: Validate release inputs
+    if: github.event_name == 'push' || inputs.promote_run_id == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      build_time_utc: ${{ steps.meta.outputs.build_time_utc }}
+      app_id: ${{ steps.meta.outputs.app_id }}
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+      channel: ${{ steps.meta.outputs.channel }}
+      archive_public_key: ${{ steps.meta.outputs.archive_public_key }}
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Build dangofbt-release for local input check
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Resolve release metadata and validate inputs
+        id: meta
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel || '' }}
+          INPUT_PREV_VERSION: ${{ inputs.previous_version || '' }}
+          INPUT_PREV_BUILD: ${{ inputs.previous_build || '' }}
+          INPUT_EMBEDDED_KEY: ${{ inputs.embedded_public_key || '' }}
+          DEFAULT_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          commit_sha="$(git rev-parse HEAD)"
+          short_sha="$(git rev-parse --short HEAD)"
+          build_time_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          app_id="$(python3 -c 'import json; print(json.load(open("nsh.json"))["id"])')"
+          version="$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')"
+          build="$(python3 -c 'import json; print(json.load(open("nsh.json"))["build"])')"
+
+          expected_args=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag_version="${REF_NAME#v}"
+            expected_args+=(--version "$tag_version")
+            if [[ "$tag_version" == *-beta.* ]]; then
+              channel="beta"
+            else
+              channel="stable"
+            fi
+          else
+            channel="$INPUT_CHANNEL"
+          fi
+
+          prev_args=()
+          if [ -n "$INPUT_PREV_VERSION" ]; then
+            prev_args+=(--previous-version "$INPUT_PREV_VERSION")
+          fi
+          if [ -n "$INPUT_PREV_BUILD" ]; then
+            prev_args+=(--previous-build "$INPUT_PREV_BUILD")
+          fi
+
+          archive_public_key="${INPUT_EMBEDDED_KEY:-$DEFAULT_PUBLIC_KEY}"
+          if [ -z "$archive_public_key" ]; then
+            echo "Repository variable DANGOFBT_UPDATER_PUBLIC_KEY (or embedded_public_key input) is required" >&2
+            exit 1
+          fi
+
+          tools/dangofbt-release/target/release/dangofbt-release check-inputs \
+            --repo-root . \
+            --channel "$channel" \
+            "${expected_args[@]}" \
+            "${prev_args[@]}" \
+            --require-notes \
+            --out-notes-dir dist/notes
+
+          {
+            echo "commit_sha=$commit_sha"
+            echo "short_sha=$short_sha"
+            echo "build_time_utc=$build_time_utc"
+            echo "app_id=$app_id"
+            echo "version=$version"
+            echo "build=$build"
+            echo "channel=$channel"
+            echo "archive_public_key=$archive_public_key"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload extracted release notes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: dist/notes/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    name: Build Windows x86_64 (unsigned staging)
+    needs: [validate]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Install pinned NSH CLI (v0.10.1)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+          $assetName = "nsh-windows-x86_64.zip"
+          $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+          $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+          Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+          Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+          $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "NSH archive SHA-256 mismatch: actual=$actualSha remote=$remoteSha pinned=$($env:NSH_WINDOWS_X64_SHA256)"
+          }
+          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found in extracted NSH archive" }
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $verOut = (& $nshExe.FullName --version)
+          Write-Host $verOut
+          if ($verOut -notmatch "^nsh $([regex]::Escape($env:NSH_VERSION))\b") {
+            throw "Unexpected NSH version: $verOut"
+          }
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $candidates = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          if (-not $candidates) {
+            choco install innosetup --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package unsigned Windows staging outputs
+        shell: pwsh
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+          DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
+          DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path -LiteralPath ".nsh\out") { Remove-Item -LiteralPath ".nsh\out" -Recurse -Force }
+          .\scripts\package-windows.ps1 -RequireInno -RequireUpdater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $stage = "dist\windows-unsigned"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -LiteralPath ".nsh\out\DangoFBT" -Destination (Join-Path $stage "DangoFBT") -Recurse -Force
+          foreach ($f in @("DangoFBT.zip", "DangoFBT-setup.exe", "current.txt", "dangofbt-updater-helper.exe")) {
+            $src = Join-Path ".nsh\out" $f
+            if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+              throw "Expected Windows staging output missing: $src"
+            }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $stage $f) -Force
+          }
+
+      - name: Upload unsigned Windows staging outputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-windows-unsigned
+          path: dist/windows-unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-linux:
+    name: Build Linux x86_64 (tar.gz + optional Flatpak)
+    needs: [validate]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Install Linux packaging dependencies
+        env:
+          BUILD_FLATPAK: ${{ github.event_name == 'push' || inputs.build_flatpak }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          pkgs=(libgtk-4-dev libwebkitgtk-6.0-dev libudev-dev woff2)
+          if [ "$BUILD_FLATPAK" = "true" ]; then
+            pkgs+=(flatpak flatpak-builder)
+          fi
+          sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+          if [ "$BUILD_FLATPAK" = "true" ]; then
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak install --user -y flathub org.gnome.Platform//51 org.gnome.Sdk//51
+          fi
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Install pinned NSH CLI (v0.10.1)
+        run: |
+          set -euo pipefail
+          base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+          asset="nsh-linux-x86_64.tar.gz"
+          tmp_tar="$RUNNER_TEMP/$asset"
+          tmp_sha="$RUNNER_TEMP/$asset.sha256"
+          curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+          curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+          remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+          actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
+          test "$actual_sha" = "$remote_sha"
+          test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
+          mkdir -p "$RUNNER_TEMP/nsh-cli"
+          tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+          ver_out="$("$nsh_bin" --version)"
+          echo "$ver_out"
+          [[ "$ver_out" == "nsh ${NSH_VERSION}"* ]]
+
+      - name: Build dangofbt-release for local Linux archive inspection
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Package Linux standalone archive and inspect
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+          DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
+          DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
+        run: |
+          set -euo pipefail
+          rm -rf .nsh/out dist/linux
+          mkdir -p dist/linux
+          scripts/package.sh --target linux --require-updater
+          tar_dest="dist/linux/DangoFBT-${VERSION}-linux-x86_64.tar.gz"
+          cp .nsh/out/DangoFBT.tar.gz "$tar_dest"
+          tools/dangofbt-release/target/release/dangofbt-release inspect-archive \
+            --path "$tar_dest" \
+            --platform linux-x86_64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+            --require-updater
+
+      - name: Package Linux Flatpak and verify managed layout
+        if: github.event_name == 'push' || inputs.build_flatpak
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+          DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
+          DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
+        run: |
+          set -euo pipefail
+          rm -rf .nsh/out
+          scripts/package.sh --target linux --format flatpak --require-updater
+          tools/dangofbt-release/target/release/dangofbt-release inspect-archive \
+            --path .nsh/out/DangoFBT \
+            --platform linux-x86_64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+            --managed \
+            --require-updater
+          cp .nsh/out/DangoFBT.flatpak "dist/linux/DangoFBT-${VERSION}-linux-x86_64.flatpak"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-linux
+          path: dist/linux/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos:
+    name: Build macOS arm64 (unsigned .app)
+    needs: [validate]
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_macos
+    runs-on: macos-15
+    steps:
+      - name: Checkout exact validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Install pinned NSH CLI (v0.10.1)
+        run: |
+          set -euo pipefail
+          base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+          asset="nsh-macos-arm64.tar.gz"
+          tmp_tar="$RUNNER_TEMP/$asset"
+          tmp_sha="$RUNNER_TEMP/$asset.sha256"
+          curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+          curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+          remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+          actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print tolower($1)}')"
+          test "$actual_sha" = "$remote_sha"
+          test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_ARM64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          mkdir -p "$RUNNER_TEMP/nsh-cli"
+          tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+          ver_out="$("$nsh_bin" --version)"
+          echo "$ver_out"
+          [[ "$ver_out" == "nsh ${NSH_VERSION}"* ]]
+
+      - name: Build unsigned macOS .app bundle
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+          DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
+          DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+        run: |
+          set -euo pipefail
+          rm -rf .nsh/out dist/macos-unsigned
+          mkdir -p dist/macos-unsigned
+          scripts/package.sh --target macos --require-updater --sign -
+          COPYFILE_DISABLE=1 tar -czf dist/macos-unsigned/DangoFBT-unsigned.app.tar.gz -C .nsh/out DangoFBT.app
+
+      - name: Upload unsigned macOS .app bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-macos-unsigned
+          path: dist/macos-unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    name: Build Android APK (unsigned)
+    needs: [validate]
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_android
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install pinned NSH CLI (v0.10.1)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+          $assetName = "nsh-windows-x86_64.zip"
+          $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+          $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+          Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+          Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+          $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "NSH archive SHA-256 mismatch"
+          }
+          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Package unsigned Android APK
+        shell: pwsh
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\package-android.ps1 -Format apk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path "dist\android-unsigned" -Force | Out-Null
+          $apk = Get-ChildItem -LiteralPath ".nsh\out" -Filter "*.apk" | Select-Object -First 1
+          if (-not $apk) { throw "No APK found under .nsh\out" }
+          Copy-Item -LiteralPath $apk.FullName -Destination "dist\android-unsigned\DangoFBT-unsigned.apk" -Force
+
+      - name: Upload unsigned Android APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-android-unsigned
+          path: dist/android-unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-server:
+    name: Build headless dangofbt-server (optional)
+    needs: [validate]
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_server)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Install udev development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Package headless server archive
+        run: scripts/package-server.sh --out dist/server
+
+      - name: Upload headless server artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-server
+          path: dist/server/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ============================================================================
+  # Protected signing jobs (`environment: release-sign`, trusted checkout ONLY)
+  # Require reviewer approval on `release-sign` before any signing secret runs.
+  # ============================================================================
+  sign-windows:
+    name: Sign and inspect Windows artifacts
+    needs: [validate, build-windows]
+    runs-on: windows-latest
+    environment: release-sign
+    steps:
+      - name: Checkout trusted workflow commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Build trusted dangofbt-release tool
+        shell: pwsh
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Download unsigned Windows staging data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-windows-unsigned
+          path: staging/win
+
+      - name: Sign Windows binaries and Inno Setup (when configured) and inspect
+        shell: pwsh
+        env:
+          DANGOFBT_WIN_SIGN_TOOL: ${{ secrets.DANGOFBT_WIN_SIGN_TOOL }}
+          DANGOFBT_WIN_SIGN_TIMESTAMP_URL: ${{ vars.DANGOFBT_WIN_SIGN_TIMESTAMP_URL }}
+          DANGOFBT_WIN_SIGN_PUBLISHER: ${{ vars.DANGOFBT_WIN_SIGN_PUBLISHER }}
+          DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR: ${{ vars.DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
+          ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = (Resolve-Path -LiteralPath "staging\win").Path
+          $appDir = Join-Path $stage "DangoFBT"
+          $dist = "dist\windows"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          $zipDest = Join-Path $dist "DangoFBT-$($env:VERSION)-windows-x86_64.zip"
+          $exeDest = Join-Path $dist "DangoFBT-$($env:VERSION)-windows-x86_64-setup.exe"
+
+          if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
+            $iscc = @(
+              (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            if (-not $iscc) {
+              choco install innosetup --no-progress --yes
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            }
+            $innoRoot = Split-Path -Parent $iscc
+
+            $signToolExe = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+            if (-not $signToolExe) {
+              $signToolExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            }
+            if (-not $signToolExe) { throw "signtool.exe not found on PATH or in Windows Kits" }
+            $signToolDir = Split-Path -Parent $signToolExe
+            if (-not (($env:PATH -split ';') -contains $signToolDir)) {
+              $env:PATH = "$signToolDir;$env:PATH"
+            }
+
+            function Verify-AuthenticodeFile([string]$FilePath) {
+              & $signToolExe verify /pa /v $FilePath
+              if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $FilePath" }
+              if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_PUBLISHER)) {
+                $sig = Get-AuthenticodeSignature -LiteralPath $FilePath
+                if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) {
+                  throw "Invalid Authenticode signature on $FilePath"
+                }
+                $subject = $sig.SignerCertificate.Subject
+                $expectedPub = $env:DANGOFBT_WIN_SIGN_PUBLISHER.Trim()
+                if ($subject -ne $expectedPub -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=`"$([regex]::Escape($expectedPub))`"(?:,|$)" -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=$([regex]::Escape($expectedPub))(?:,|$)") {
+                  throw "Signer subject '$subject' does not match expected publisher '$expectedPub' on $FilePath"
+                }
+              }
+            }
+
+            $signTemplate = $env:DANGOFBT_WIN_SIGN_TOOL.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL) -and $signTemplate -notmatch '(?i)(^|\s)/(tr|t)\s') {
+              $tsUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL.Trim()
+              if ($signTemplate -match '(?<!\S)\$f(?!\S)') {
+                $signTemplate = $signTemplate -replace '(?<!\S)\$f(?!\S)', "/tr `"$tsUrl`" /td sha256 `$f"
+              } else {
+                $signTemplate = "$signTemplate /tr `"$tsUrl`" /td sha256 `$f"
+              }
+            } elseif ($signTemplate -notmatch '(?<!\S)\$f(?!\S)') {
+              $signTemplate = "$signTemplate `$f"
+            }
+
+            function Invoke-SignFile([string]$FilePath) {
+              $cmdLine = $signTemplate.Replace('$q', '"').Replace('$f', "`"$FilePath`"")
+              & cmd.exe /c $cmdLine
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $FilePath" }
+              Verify-AuthenticodeFile $FilePath
+            }
+
+            # Inspect untrusted staging layout BEFORE signing any binary.
+            .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
+              --path $appDir `
+              --platform windows-x86_64 `
+              --expected-id "$($env:APP_ID)" `
+              --expected-version "$($env:VERSION)" `
+              --expected-build "$($env:BUILD_NUM)" `
+              --expected-public-key "$($env:ARCHIVE_PUBLIC_KEY)" `
+              --require-updater
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            foreach ($rel in @("DangoFBT.exe", "dangofbt_native.dll", "drivers\dangofbt\bin\win64\driver_dangofbt.dll")) {
+              Invoke-SignFile (Join-Path $appDir $rel)
+            }
+            Invoke-SignFile (Join-Path $stage "dangofbt-updater-helper.exe")
+
+            $newDriverBuild = (& .\scripts\windows-driver-build.ps1 -DriverDir (Join-Path $appDir "drivers\dangofbt")).Trim()
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            [IO.File]::WriteAllText((Join-Path $stage "current.txt"), $newDriverBuild, [Text.Encoding]::ASCII)
+
+            # Rebuild portable ZIP from the signed staged directory.
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            if (Test-Path -LiteralPath $zipDest) { Remove-Item -LiteralPath $zipDest -Force }
+            [System.IO.Compression.ZipFile]::CreateFromDirectory(
+              $appDir,
+              (Join-Path (Resolve-Path -LiteralPath $dist).Path "DangoFBT-$($env:VERSION)-windows-x86_64.zip"),
+              [System.IO.Compression.CompressionLevel]::Optimal,
+              $true
+            )
+
+            # Generate DangoFBT.iss fresh from trusted github.sha checkout (never compile untrusted .iss).
+            $repoRoot = (Get-Location).Path
+            $appName = "DangoFBT"
+            $bundledDriverId = "dangofbt"
+            $appPublisher = "DangoVR"
+            if ($env:VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Invalid VERSION: $($env:VERSION)" }
+            $fileVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$($env:BUILD_NUM)"
+
+            function Read-TrustedInstallerFtl([string]$Locale) {
+              $ftlPath = Join-Path $repoRoot "assets\i18n\$Locale\translation.ftl"
+              $values = @{}
+              if (-not (Test-Path -LiteralPath $ftlPath -PathType Leaf)) { return $values }
+              $curKey = $null
+              $parts = [System.Collections.Generic.List[string]]::new()
+              foreach ($rawLine in [IO.File]::ReadAllLines($ftlPath, [System.Text.UTF8Encoding]::new($false))) {
+                $line = $rawLine.TrimStart([char]0xFEFF)
+                $trimmed = $line.Trim()
+                if ([string]::IsNullOrEmpty($trimmed)) { continue }
+                $indented = $line.StartsWith(" ") -or $line.StartsWith("`t")
+                if ($trimmed.StartsWith("#")) {
+                  if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+                  $curKey = $null; $parts.Clear()
+                } elseif ($indented -and $curKey) {
+                  $parts.Add($trimmed)
+                } else {
+                  if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+                  $curKey = $null; $parts.Clear()
+                  if ($line -match '^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$' -and $Matches[1].StartsWith("installer-")) {
+                    $curKey = $Matches[1]
+                    $v = $Matches[2].Trim()
+                    if ($v) { $parts.Add($v) }
+                  }
+                }
+              }
+              if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+              $resolved = @{}
+              foreach ($entry in $values.GetEnumerator()) {
+                $resolved[$entry.Key] = $entry.Value.Replace("{ -app-name }", $appName).Replace("{ -bundled-driver-name }", $bundledDriverId).Replace("%", "%%")
+              }
+              return $resolved
+            }
+
+            $installerLanguages = @(
+              @{ Inno = "en"; Ftl = "en"; CompilerIsl = "Default.isl"; RepoIsl = $null },
+              @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
+              @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
+              @{ Inno = "ja"; Ftl = "ja"; CompilerIsl = "Languages\Japanese.isl"; RepoIsl = $null },
+              @{ Inno = "ko"; Ftl = "ko"; CompilerIsl = "Languages\Korean.isl"; RepoIsl = $null },
+              @{ Inno = "de"; Ftl = "de"; CompilerIsl = "Languages\German.isl"; RepoIsl = $null },
+              @{ Inno = "fr"; Ftl = "fr"; CompilerIsl = "Languages\French.isl"; RepoIsl = $null },
+              @{ Inno = "es"; Ftl = "es-ES"; CompilerIsl = "Languages\Spanish.isl"; RepoIsl = $null },
+              @{ Inno = "pt_BR"; Ftl = "pt-BR"; CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
+              @{ Inno = "ru"; Ftl = "ru"; CompilerIsl = "Languages\Russian.isl"; RepoIsl = $null },
+              @{ Inno = "it"; Ftl = "it"; CompilerIsl = "Languages\Italian.isl"; RepoIsl = $null },
+              @{ Inno = "nl"; Ftl = "nl"; CompilerIsl = "Languages\Dutch.isl"; RepoIsl = $null },
+              @{ Inno = "pl"; Ftl = "pl"; CompilerIsl = "Languages\Polish.isl"; RepoIsl = $null },
+              @{ Inno = "cs"; Ftl = "cs"; CompilerIsl = "Languages\Czech.isl"; RepoIsl = $null },
+              @{ Inno = "uk"; Ftl = "uk"; CompilerIsl = "Languages\Ukrainian.isl"; RepoIsl = $null },
+              @{ Inno = "tr"; Ftl = "tr"; CompilerIsl = "Languages\Turkish.isl"; RepoIsl = $null },
+              @{ Inno = "vi"; Ftl = "vi"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
+              @{ Inno = "th"; Ftl = "th"; CompilerIsl = "Languages\Thai.isl"; RepoIsl = $null },
+              @{ Inno = "ar"; Ftl = "ar"; CompilerIsl = "Languages\Arabic.isl"; RepoIsl = $null },
+              @{ Inno = "he"; Ftl = "he"; CompilerIsl = "Languages\Hebrew.isl"; RepoIsl = $null },
+              @{ Inno = "sv"; Ftl = "sv-SE"; CompilerIsl = "Languages\Swedish.isl"; RepoIsl = $null },
+              @{ Inno = "nb"; Ftl = "nb-NO"; CompilerIsl = "Languages\Norwegian.isl"; RepoIsl = $null },
+              @{ Inno = "da"; Ftl = "da"; CompilerIsl = "Languages\Danish.isl"; RepoIsl = $null },
+              @{ Inno = "fi"; Ftl = "fi"; CompilerIsl = "Languages\Finnish.isl"; RepoIsl = $null },
+              @{ Inno = "et"; Ftl = "et"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Estonian.isl" },
+              @{ Inno = "lt"; Ftl = "lt"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
+              @{ Inno = "el"; Ftl = "el"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Greek.isl" },
+              @{ Inno = "hr"; Ftl = "hr-HR"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Croatian.isl" }
+            )
+            $taskMap = @(
+              @{ Cm = "TaskGroupSteamVr"; Ftl = "installer-group-steamvr" },
+              @{ Cm = "TaskGroupSystem"; Ftl = "installer-group-system" },
+              @{ Cm = "TaskSteamVrKeep"; Ftl = "installer-task-steamvr_keep" },
+              @{ Cm = "TaskSteamVrInstall"; Ftl = "installer-task-steamvr_install" },
+              @{ Cm = "TaskFirewall"; Ftl = "installer-task-firewall" },
+              @{ Cm = "TaskEsp"; Ftl = "installer-task-esp" }
+            )
+            $enMsgs = Read-TrustedInstallerFtl "en"
+            $langLines = [System.Collections.Generic.List[string]]::new()
+            $cmLines = [System.Collections.Generic.List[string]]::new()
+            foreach ($entry in $installerLanguages) {
+              $msgFile = if ($entry.RepoIsl) {
+                (Resolve-Path -LiteralPath (Join-Path $repoRoot $entry.RepoIsl)).Path
+              } else {
+                if (-not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
+                  if ($entry.Inno -eq "en") { throw "Missing Inno Default.isl" }
+                  continue
+                }
+                "compiler:$($entry.CompilerIsl)"
+              }
+              $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
+              $locMsgs = if ($entry.Ftl -eq "en") { $enMsgs } else { Read-TrustedInstallerFtl $entry.Ftl }
+              foreach ($m in $taskMap) {
+                $txt = if ($locMsgs.ContainsKey($m.Ftl)) { $locMsgs[$m.Ftl] } else { $enMsgs[$m.Ftl] }
+                $cmLines.Add("$($entry.Inno).$($m.Cm)=$txt")
+              }
+            }
+
+            $issPath = Join-Path $stage "DangoFBT.iss"
+            $issText = [IO.File]::ReadAllText((Join-Path $repoRoot "packaging\windows\installer.iss"))
+            $issText = $issText.Replace("@AppId@", $env:APP_ID)
+            $issText = $issText.Replace("@AppName@", $appName)
+            $issText = $issText.Replace("@Version@", $env:VERSION)
+            $issText = $issText.Replace("@FileVersion@", $fileVersion)
+            $issText = $issText.Replace("@Publisher@", $appPublisher)
+            $issText = $issText.Replace("@DriverBuild@", $newDriverBuild)
+            $issText = $issText.Replace("@DriverId@", $bundledDriverId)
+            $issText = $issText.Replace("@Languages@", ($langLines -join "`r`n"))
+            $issText = $issText.Replace("@CustomMessages@", ($cmLines -join "`r`n"))
+            $issText = $issText.Replace("@SignDirectives@", "SignTool=dangofbt`r`nSignedUninstaller=yes")
+            $issText = $issText.Replace("@UpdaterHelperFile@", 'Source: "dangofbt-updater-helper.exe"; DestDir: "{app}"; Flags: ignoreversion')
+            [IO.File]::WriteAllText($issPath, $issText, [Text.UTF8Encoding]::new($true))
+
+            & $iscc "/O$stage" "/Sdangofbt=$signTemplate" $issPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $builtSetup = Join-Path $stage "DangoFBT-setup.exe"
+            Verify-AuthenticodeFile $builtSetup
+            Copy-Item -LiteralPath $builtSetup -Destination $exeDest -Force
+          } else {
+            Write-Host "DANGOFBT_WIN_SIGN_TOOL not configured; staging unsigned Windows artifacts."
+            Copy-Item -LiteralPath (Join-Path $stage "DangoFBT.zip") -Destination $zipDest -Force
+            Copy-Item -LiteralPath (Join-Path $stage "DangoFBT-setup.exe") -Destination $exeDest -Force
+          }
+
+          .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
+            --path $zipDest `
+            --platform windows-x86_64 `
+            --expected-id "$($env:APP_ID)" `
+            --expected-version "$($env:VERSION)" `
+            --expected-build "$($env:BUILD_NUM)" `
+            --expected-public-key "$($env:ARCHIVE_PUBLIC_KEY)" `
+            --require-updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload verified Windows release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-windows
+          path: dist/windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-macos:
+    name: Sign, notarize, and inspect macOS arm64
+    needs: [validate, build-macos]
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_macos
+    runs-on: macos-15
+    environment: release-sign
+    steps:
+      - name: Checkout trusted workflow commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Build trusted dangofbt-release tool
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Download unsigned macOS .app bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-macos-unsigned
+          path: staging/macos
+
+      - name: Provision ephemeral signing keychain
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "${MACOS_CERT_P12_BASE64:-}" || { echo "MACOS_CERT_P12_BASE64 secret is required" >&2; exit 1; }
+          test -n "${MACOS_CERT_PASSWORD:-}" || { echo "MACOS_CERT_PASSWORD secret is required" >&2; exit 1; }
+          keychain="$RUNNER_TEMP/dangofbt-signing.keychain-db"
+          keychain_pw="$(openssl rand -base64 32)"
+          cert_path="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$cert_path"
+          security create-keychain -p "$keychain_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pw" "$keychain"
+          security import "$cert_path" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pw" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm -f "$cert_path"
+          echo "MACOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Sign, notarize, staple, zip, and inspect macOS app
+        env:
+          DANGOFBT_MACOS_SIGN_IDENTITY: ${{ secrets.DANGOFBT_MACOS_SIGN_IDENTITY }}
+          DANGOFBT_MACOS_APPLE_ID: ${{ secrets.DANGOFBT_APPLE_ID }}
+          DANGOFBT_MACOS_TEAM_ID: ${{ secrets.DANGOFBT_APPLE_TEAM_ID }}
+          DANGOFBT_MACOS_APP_PASSWORD: ${{ secrets.DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_ID: ${{ secrets.DANGOFBT_APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.DANGOFBT_APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
+          ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+        run: |
+          set -euo pipefail
+          test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
+          mkdir -p staging/macos-app dist/macos
+          tar -xzf staging/macos/DangoFBT-unsigned.app.tar.gz -C staging/macos-app
+          app="staging/macos-app/DangoFBT.app"
+
+          codesign --force --deep --options runtime --timestamp \
+            --keychain "$MACOS_SIGN_KEYCHAIN" \
+            --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+          submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$submit_zip"
+          xcrun notarytool submit "$submit_zip" \
+            --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
+            --team-id "$DANGOFBT_MACOS_TEAM_ID" \
+            --password "$DANGOFBT_MACOS_APP_PASSWORD" \
+            --wait
+          rm -f "$submit_zip"
+
+          xcrun stapler staple "$app"
+          spctl --assess --type exec -vv "$app"
+
+          zip_dest="dist/macos/DangoFBT-${VERSION}-macos-aarch64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_dest"
+
+          tools/dangofbt-release/target/release/dangofbt-release inspect-archive \
+            --path "$zip_dest" \
+            --platform macos-aarch64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$ARCHIVE_PUBLIC_KEY" \
+            --require-updater
+
+      - name: Clean up ephemeral signing keychain
+        if: always()
+        run: |
+          if [ -n "${MACOS_SIGN_KEYCHAIN:-}" ] && [ -f "$MACOS_SIGN_KEYCHAIN" ]; then
+            security delete-keychain "$MACOS_SIGN_KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/DangoFBT-notarize.zip"
+
+      - name: Upload signed macOS release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-macos
+          path: dist/macos/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-android:
+    name: Sign Android APK
+    needs: [validate, build-android]
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_android
+    runs-on: ubuntu-24.04
+    environment: release-sign
+    steps:
+      - name: Download unsigned Android APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-android-unsigned
+          path: staging/android
+
+      - name: Align and sign Android APK with release keystore
+        env:
+          DANGOFBT_ANDROID_KEYSTORE_B64: ${{ secrets.DANGOFBT_ANDROID_KEYSTORE_B64 }}
+          DANGOFBT_ANDROID_KEY_ALIAS: ${{ secrets.DANGOFBT_ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "${DANGOFBT_ANDROID_KEYSTORE_B64:-}" || { echo "DANGOFBT_ANDROID_KEYSTORE_B64 secret is required" >&2; exit 1; }
+          test -n "${DANGOFBT_ANDROID_KEY_ALIAS:-}" || { echo "DANGOFBT_ANDROID_KEY_ALIAS secret is required" >&2; exit 1; }
+          test -n "${NSH_KEYSTORE_PASSWORD:-}" || { echo "NSH_KEYSTORE_PASSWORD secret is required" >&2; exit 1; }
+
+          build_tools="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$build_tools/zipalign" && test -x "$build_tools/apksigner"
+
+          keystore="$RUNNER_TEMP/dangofbt-release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$DANGOFBT_ANDROID_KEYSTORE_B64" | base64 --decode > "$keystore"
+
+          mkdir -p dist/android
+          aligned="$RUNNER_TEMP/DangoFBT-aligned.apk"
+          final_apk="dist/android/DangoFBT-${VERSION}-android.apk"
+          "$build_tools/zipalign" -f -p 4 staging/android/DangoFBT-unsigned.apk "$aligned"
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$DANGOFBT_ANDROID_KEY_ALIAS" \
+            --ks-pass "env:NSH_KEYSTORE_PASSWORD" \
+            --out "$final_apk" \
+            "$aligned"
+          "$build_tools/apksigner" verify --verbose "$final_apk"
+
+      - name: Upload signed Android release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-android
+          path: dist/android/
+          if-no-files-found: error
+          retention-days: 7
+
+  stage-release:
+    name: Sign manifest and stage draft candidate
+    needs:
+      - validate
+      - sign-windows
+      - build-linux
+      - sign-macos
+      - sign-android
+      - build-server
+    if: >-
+      always() &&
+      (github.event_name == 'push' || inputs.promote_run_id == '') &&
+      needs.validate.result == 'success' &&
+      needs.sign-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') &&
+      (needs.sign-android.result == 'success' || needs.sign-android.result == 'skipped') &&
+      (needs.build-server.result == 'success' || needs.build-server.result == 'skipped')
+    runs-on: ubuntu-24.04
+    environment: release-sign
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout trusted workflow commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Build trusted dangofbt-release binary
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Download release notes (isolated)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: artifacts/notes
+
+      - name: Download signed Windows artifacts (isolated)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-windows
+          path: artifacts/windows-signed
+
+      - name: Download Linux artifacts (isolated)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-linux
+          path: artifacts/linux
+
+      - name: Download optional signed macOS artifacts (isolated)
+        if: needs.sign-macos.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-macos
+          path: artifacts/macos-signed
+
+      - name: Download optional signed Android artifacts (isolated)
+        if: needs.sign-android.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-android
+          path: artifacts/android-signed
+
+      - name: Download optional server artifacts (isolated)
+        if: needs.build-server.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-server
+          path: artifacts/server
+
+      - name: Assemble allowlisted bundle, sign manifest, and record checksums
+        env:
+          DANGOFBT_UPDATER_SECRET_KEY: ${{ secrets.DANGOFBT_UPDATER_SECRET_KEY }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
+          EMBEDDED_PUBLIC_KEY: ${{ inputs.embedded_public_key || '' }}
+          UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
+          CHANNEL: ${{ needs.validate.outputs.channel }}
+          COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          release_bin="tools/dangofbt-release/target/release/dangofbt-release"
+          base_url="${UPDATES_ORIGIN%/}/releases/v${VERSION}"
+
+          # Copy ONLY an explicit per-job allowlist so untrusted artifacts can never overwrite signed outputs.
+          rm -rf staging/bundle
+          mkdir -p staging/bundle
+
+          win_zip="DangoFBT-${VERSION}-windows-x86_64.zip"
+          win_setup="DangoFBT-${VERSION}-windows-x86_64-setup.exe"
+          linux_tar="DangoFBT-${VERSION}-linux-x86_64.tar.gz"
+          linux_flatpak="DangoFBT-${VERSION}-linux-x86_64.flatpak"
+          macos_zip="DangoFBT-${VERSION}-macos-aarch64.zip"
+          android_apk="DangoFBT-${VERSION}-android.apk"
+          server_tar="dangofbt-server-${VERSION}-linux-x86_64.tar.gz"
+
+          cp -- "artifacts/windows-signed/${win_zip}" "staging/bundle/${win_zip}"
+          cp -- "artifacts/windows-signed/${win_setup}" "staging/bundle/${win_setup}"
+          cp -- "artifacts/linux/${linux_tar}" "staging/bundle/${linux_tar}"
+
+          hosted_extras=()
+          if [ -f "artifacts/linux/${linux_flatpak}" ]; then
+            cp -- "artifacts/linux/${linux_flatpak}" "staging/bundle/${linux_flatpak}"
+            hosted_extras+=("${linux_flatpak}")
+          fi
+          if [ -f "artifacts/macos-signed/${macos_zip}" ]; then
+            cp -- "artifacts/macos-signed/${macos_zip}" "staging/bundle/${macos_zip}"
+          fi
+          if [ -f "artifacts/android-signed/${android_apk}" ]; then
+            cp -- "artifacts/android-signed/${android_apk}" "staging/bundle/${android_apk}"
+            hosted_extras+=("${android_apk}")
+          fi
+          if [ -f "artifacts/server/${server_tar}" ]; then
+            cp -- "artifacts/server/${server_tar}" "staging/bundle/${server_tar}"
+            hosted_extras+=("${server_tar}")
+          fi
+
+          args=(
+            build-manifest
+            --id "$APP_ID"
+            --version "$VERSION"
+            --channel "$CHANNEL"
+            --base-url "$base_url"
+            --notes artifacts/notes/notes.en.md
+            --localized-notes "zh-Hans=artifacts/notes/notes.zh-Hans.md"
+            --asset "windows-x86_64=staging/bundle/${win_zip}"
+            --asset "windows-x86_64-setup=staging/bundle/${win_setup}"
+            --asset "linux-x86_64=staging/bundle/${linux_tar}"
+            --secret-key-env DANGOFBT_UPDATER_SECRET_KEY
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY"
+            --require-platform windows-x86_64
+            --require-platform windows-x86_64-setup
+            --require-platform linux-x86_64
+            --expected-build "$BUILD_NUM"
+            --out staging/bundle
+          )
+
+          if [ -n "$EMBEDDED_PUBLIC_KEY" ]; then
+            args+=(--embedded-public-key "$EMBEDDED_PUBLIC_KEY")
+          fi
+          if [ -f "staging/bundle/${macos_zip}" ]; then
+            args+=(--asset "macos-aarch64=staging/bundle/${macos_zip}")
+          fi
+          if [ -f "staging/bundle/${android_apk}" ]; then
+            args+=(--link "android=${base_url}/${android_apk}")
+          fi
+
+          "$release_bin" "${args[@]}"
+
+          "$release_bin" verify-feed \
+            --feed-dir staging/bundle \
+            --assets-dir staging/bundle \
+            --expected-id "$APP_ID" \
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+            --channel "$CHANNEL" \
+            --expected-version "$VERSION" \
+            --require-platform windows-x86_64 \
+            --require-platform windows-x86_64-setup \
+            --require-platform linux-x86_64
+
+          # Record SHA-256 digests for all allowlisted release files (including .apk, .flatpak, server).
+          (
+            cd staging/bundle
+            sum_files=("${win_zip}" "${win_setup}" "${linux_tar}")
+            [ -f "${macos_zip}" ] && sum_files+=("${macos_zip}")
+            sum_files+=("${hosted_extras[@]}" "notes.zh-Hans.md" "latest.json" "latest.json.sig")
+            sha256sum "${sum_files[@]}" > SHA256SUMS.txt
+          )
+
+          python3 - staging/bundle/metadata.json <<'PY'
+          import json, os, sys
+          meta = {
+              "id": os.environ["APP_ID"],
+              "version": os.environ["VERSION"],
+              "build": int(os.environ["BUILD_NUM"]),
+              "channel": os.environ["CHANNEL"],
+              "commitSha": os.environ["COMMIT_SHA"],
+          }
+          with open(sys.argv[1], "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+              f.write("\n")
+          PY
+
+      - name: Upload staged release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: staged-release-candidate
+          path: staging/bundle/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create or update GitHub Draft Release (refuse overwriting published or mismatched commit)
+        if: github.event_name == 'push' || inputs.create_github_draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          CHANNEL: ${{ needs.validate.outputs.channel }}
+          COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tag="v${VERSION}"
+          files=(staging/bundle/*)
+          prerelease_flag=()
+          if [ "$CHANNEL" = "beta" ]; then
+            prerelease_flag+=(--prerelease)
+          fi
+
+          if existing_json="$(gh release view "$tag" --json isDraft,targetCommitish 2>/dev/null)"; then
+            read -r is_draft existing_target < <(python3 -c '
+          import json, sys
+          d = json.loads(sys.argv[1])
+          print("true" if d.get("isDraft") else "false", d.get("targetCommitish", ""))
+          ' "$existing_json")
+            if [ "$is_draft" != "true" ]; then
+              echo "Refusing to overwrite already-published GitHub release $tag" >&2
+              exit 1
+            fi
+            if [ "$existing_target" != "$COMMIT_SHA" ]; then
+              echo "Refusing to overwrite draft release $tag targeting $existing_target with $COMMIT_SHA" >&2
+              exit 1
+            fi
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" \
+              "${files[@]}" \
+              --draft \
+              "${prerelease_flag[@]}" \
+              --target "$COMMIT_SHA" \
+              --title "DangoFBT ${VERSION}" \
+              --notes-file artifacts/notes/notes.en.md
+          fi
+
+  # ============================================================================
+  # Protected promotion job (`environment: release-promote`, zero rebuilds)
+  # Supports both single-run gated promotion and zero-rebuild `promote_run_id`.
+  # ============================================================================
+  promote-channel:
+    name: Promote verified candidate to static HTTPS channel
+    needs: [validate, stage-release]
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.promote == true &&
+      (
+        (inputs.promote_run_id != '' && needs.validate.result == 'skipped' && needs.stage-release.result == 'skipped') ||
+        (inputs.promote_run_id == '' && needs.validate.result == 'success' && needs.stage-release.result == 'success')
+      )
+    runs-on: ubuntu-24.04
+    environment: release-promote
+    concurrency:
+      group: release-promote-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout trusted workflow commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Build trusted dangofbt-release binary
+        run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
+
+      - name: Validate prior workflow run provenance (when promote_run_id is set)
+        if: inputs.promote_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$PROMOTE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "promote_run_id must be numeric, got: $PROMOTE_RUN_ID" >&2; exit 1; }
+          run_json="$(gh api "repos/${GH_REPO}/actions/runs/${PROMOTE_RUN_ID}")"
+          jobs_json="$(gh api "repos/${GH_REPO}/actions/runs/${PROMOTE_RUN_ID}/jobs?per_page=100")"
+          head_sha="$(python3 - "$GH_REPO" "$DEFAULT_BRANCH" "$run_json" "$jobs_json" <<'PY'
+          import json, re, sys
+          repo, default_branch, run_raw, jobs_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+          run = json.loads(run_raw)
+          jobs = json.loads(jobs_raw).get("jobs", [])
+          assert run.get("repository", {}).get("full_name") == repo, "run repository mismatch"
+          assert run.get("path") == ".github/workflows/release.yml", f"unexpected workflow path: {run.get('path')}"
+          assert run.get("status") == "completed", f"run not completed: {run.get('status')}"
+          assert run.get("conclusion") == "success", f"run did not succeed: {run.get('conclusion')}"
+          head_sha = run.get("head_sha") or ""
+          assert re.fullmatch(r"[0-9a-f]{40}", head_sha), f"invalid head_sha: {head_sha}"
+          event = run.get("event")
+          head_branch = run.get("head_branch") or ""
+          if event == "workflow_dispatch":
+              assert head_branch == default_branch, (
+                  f"refusing to promote workflow_dispatch run from non-default branch {head_branch!r} "
+                  f"(expected {default_branch!r})"
+              )
+          elif event == "push":
+              assert head_branch.startswith("v"), f"push run was not a v* tag: {head_branch!r}"
+          else:
+              raise AssertionError(f"unexpected trigger event: {event!r}")
+          stage_jobs = [j for j in jobs if j.get("name") == "Sign manifest and stage draft candidate"]
+          assert stage_jobs and stage_jobs[0].get("conclusion") == "success", "stage-release job did not succeed in promote_run_id"
+          print(head_sha)
+          PY
+          )"
+          compare_json="$(gh api "repos/${GH_REPO}/compare/${head_sha}...${DEFAULT_BRANCH}")"
+          python3 - "$head_sha" "$DEFAULT_BRANCH" "$compare_json" <<'PY'
+          import json, sys
+          head_sha, default_branch, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+          status = json.loads(raw).get("status")
+          assert status in ("identical", "ahead"), (
+              f"source commit {head_sha} is not an ancestor of {default_branch!r} (compare status={status!r})"
+          )
+          print(f"Verified promote_run_id ancestry: {head_sha} is ancestor of {default_branch} ({status})")
+          PY
+
+      - name: Download staged release candidate (current run)
+        if: inputs.promote_run_id == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: staged-release-candidate
+          path: candidate
+
+      - name: Download staged release candidate (prior run, zero rebuild)
+        if: inputs.promote_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: staged-release-candidate
+          run-id: ${{ inputs.promote_run_id }}
+          github-token: ${{ github.token }}
+          path: candidate
+
+      - name: Validate staged candidate commit ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          candidate_sha="$(python3 - candidate/metadata.json <<'PY'
+          import json, re, sys
+          meta = json.load(open(sys.argv[1], encoding="utf-8"))
+          sha = meta.get("commitSha") or ""
+          assert re.fullmatch(r"[0-9a-f]{40}", sha), f"invalid candidate commitSha: {sha!r}"
+          print(sha)
+          PY
+          )"
+          compare_json="$(gh api "repos/${GH_REPO}/compare/${candidate_sha}...${DEFAULT_BRANCH}")"
+          python3 - "$candidate_sha" "$DEFAULT_BRANCH" "$compare_json" <<'PY'
+          import json, sys
+          sha, default_branch, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+          status = json.loads(raw).get("status")
+          assert status in ("identical", "ahead"), (
+              f"candidate build commit {sha} is not an ancestor of {default_branch!r} (compare status={status!r})"
+          )
+          print(f"Verified staged candidate commitSha ancestry: {sha} is ancestor of {default_branch} ({status})")
+          PY
+
+      - name: Verify candidate against live channels and promote allowlist idempotently
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.DANGOFBT_UPDATES_S3_REGION || 'auto' }}
+          S3_ENDPOINT_URL: ${{ vars.DANGOFBT_UPDATES_S3_ENDPOINT_URL || '' }}
+          S3_BUCKET: ${{ vars.DANGOFBT_UPDATES_S3_BUCKET || '' }}
+          S3_PREFIX: ${{ vars.DANGOFBT_UPDATES_S3_PREFIX || 'dangofbt' }}
+          UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
+          EMBEDDED_PUBLIC_KEY: ${{ inputs.embedded_public_key || '' }}
+          TARGET_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          release_bin="tools/dangofbt-release/target/release/dangofbt-release"
+
+          if [ -z "$S3_BUCKET" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            echo "Static hosting promotion credentials (DANGOFBT_UPDATES_S3_BUCKET and AWS access keys) are not configured." >&2
+            exit 1
+          fi
+
+          # 1. Verify signed manifest + local manifest assets FIRST using trusted app ID and public key.
+          APP_ID="$(python3 -c 'import json; print(json.load(open("nsh.json", encoding="utf-8"))["id"])')"
+          "$release_bin" verify-feed \
+            --feed-dir candidate \
+            --assets-dir candidate \
+            --expected-id "$APP_ID" \
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+            --channel "$TARGET_CHANNEL" \
+            --require-platform windows-x86_64 \
+            --require-platform windows-x86_64-setup \
+            --require-platform linux-x86_64
+
+          # 2. Derive VERSION and BUILD_NUM solely from verified signed manifest + SHA-256-verified archives.
+          read -r VERSION BUILD_NUM < <(python3 - <<'PY'
+          import json, tarfile, zipfile
+          manifest = json.load(open("candidate/latest.json", encoding="utf-8"))
+          ver = manifest["version"]
+          win_zip = f"candidate/DangoFBT-{ver}-windows-x86_64.zip"
+          linux_tar = f"candidate/DangoFBT-{ver}-linux-x86_64.tar.gz"
+          with zipfile.ZipFile(win_zip) as zf:
+              win_upd = json.loads(zf.read("DangoFBT/nsh/assets/nsh-updater.json"))
+          with tarfile.open(linux_tar, "r:gz") as tf:
+              f = tf.extractfile("DangoFBT/nsh/assets/nsh-updater.json")
+              assert f is not None, "missing nsh-updater.json in linux tar"
+              linux_upd = json.loads(f.read())
+          win_build = int(win_upd["build"])
+          linux_build = int(linux_upd["build"])
+          assert win_build == linux_build and 1 <= win_build <= 65535, f"build mismatch: win={win_build} linux={linux_build}"
+          print(ver, win_build)
+          PY
+          )
+
+          archive_pk="${EMBEDDED_PUBLIC_KEY:-$DANGOFBT_UPDATER_PUBLIC_KEY}"
+          "$release_bin" inspect-archive \
+            --path "candidate/DangoFBT-${VERSION}-windows-x86_64.zip" \
+            --platform windows-x86_64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$archive_pk" \
+            --require-updater
+          "$release_bin" inspect-archive \
+            --path "candidate/DangoFBT-${VERSION}-linux-x86_64.tar.gz" \
+            --platform linux-x86_64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$archive_pk" \
+            --require-updater
+
+          origin="${UPDATES_ORIGIN%/}"
+          prefix="${S3_PREFIX%/}"
+          aws_args=()
+          if [ -n "$S3_ENDPOINT_URL" ]; then
+            aws_args+=(--endpoint-url "$S3_ENDPOINT_URL")
+          fi
+
+          # 3. Fetch live stable and beta feeds; whenever a live feed exists, require valid metadata.json.
+          mkdir -p live-state
+          promo_args=(
+            check-promotion
+            --candidate-feed-dir candidate
+            --candidate-assets-dir candidate
+            --expected-id "$APP_ID"
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY"
+            --channel "$TARGET_CHANNEL"
+            --candidate-build "$BUILD_NUM"
+            --require-platform windows-x86_64
+            --require-platform windows-x86_64-setup
+            --require-platform linux-x86_64
+          )
+
+          recover_beta_switch="false"
+          for ch in stable beta; do
+            code="$(curl -sS -o "live-state/${ch}.json" -w '%{http_code}' "${origin}/${ch}/latest.json")"
+            if [ "$code" = "200" ]; then
+              sig_code="$(curl -sS -o "live-state/${ch}.json.sig" -w '%{http_code}' "${origin}/${ch}/latest.json.sig")"
+              if [ "$sig_code" != "200" ] && [ "$sig_code" != "404" ]; then
+                echo "Unexpected HTTP ${sig_code} fetching live ${ch} signature" >&2
+                exit 1
+              fi
+              # Detect an interrupted channel switch for this exact verified candidate:
+              # live latest.json matches candidate byte-for-byte, but .sig is missing or mismatched.
+              if cmp -s candidate/latest.json "live-state/${ch}.json" && \
+                 { [ "$sig_code" != "200" ] || ! cmp -s candidate/latest.json.sig "live-state/${ch}.json.sig"; }; then
+                echo "Recovering interrupted channel switch on ${ch} (live latest.json matches candidate; .sig missing or mismatched)"
+                if [ "$ch" = "beta" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
+                  recover_beta_switch="true"
+                fi
+                continue
+              fi
+
+              promo_args+=(--live-${ch}-manifest "live-state/${ch}.json")
+              live_ver="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "live-state/${ch}.json")"
+              mcode="$(curl -sS -o "live-state/${ch}-meta.json" -w '%{http_code}' "${origin}/releases/v${live_ver}/metadata.json")"
+              if [ "$mcode" != "200" ]; then
+                echo "Live ${ch} feed (v${live_ver}) is missing required metadata.json (HTTP ${mcode}); refusing to skip build progression check." >&2
+                exit 1
+              fi
+              live_build="$(python3 - "$live_ver" "live-state/${ch}-meta.json" <<'PY'
+          import json, sys
+          expected_ver, path = sys.argv[1], sys.argv[2]
+          meta = json.load(open(path, encoding="utf-8"))
+          assert meta.get("version") == expected_ver, f"live metadata version mismatch: {meta.get('version')} != {expected_ver}"
+          b = int(meta["build"])
+          assert 1 <= b <= 65535, f"invalid live build: {b}"
+          print(b)
+          PY
+              )"
+              promo_args+=(--live-${ch}-build "$live_build")
+            elif [ "$code" != "404" ]; then
+              echo "Unexpected HTTP $code fetching live ${ch} feed" >&2
+              exit 1
+            fi
+          done
+
+          promo_out="$("$release_bin" "${promo_args[@]}")"
+          echo "$promo_out"
+          advance_beta="$(printf '%s\n' "$promo_out" | sed -n 's/.*advance_beta=\(true\|false\).*/\1/p')"
+          if [ "$recover_beta_switch" = "true" ]; then
+            advance_beta="true"
+          fi
+
+          # 4. Build an explicit allowlist of verified files to publish (never recursive S3 sync).
+          rm -rf publish-stage
+          mkdir -p publish-stage
+
+          python3 - "$APP_ID" "$VERSION" "$BUILD_NUM" "$TARGET_CHANNEL" <<'PY'
+          import hashlib, json, os, shutil, sys
+
+          app_id, ver, build_num, channel = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+          manifest = json.load(open("candidate/latest.json", encoding="utf-8"))
+
+          allowlist = ["latest.json", "latest.json.sig"]
+          for entry in manifest.get("localizedNotes", {}).values():
+              allowlist.append(entry["url"].split("?", 1)[0].rsplit("/", 1)[-1])
+          for asset in manifest.get("platforms", {}).values():
+              if asset.get("sha256") is not None:
+                  allowlist.append(asset["url"].split("?", 1)[0].rsplit("/", 1)[-1])
+
+          # Optional allowlisted extra release files verified via SHA256SUMS.txt.
+          expected_sums = {}
+          sums_path = "candidate/SHA256SUMS.txt"
+          assert os.path.isfile(sums_path), "missing candidate/SHA256SUMS.txt"
+          for raw in open(sums_path, encoding="utf-8"):
+              line = raw.strip()
+              if not line:
+                  continue
+              digest, fname = line.split(None, 1)
+              fname = fname.lstrip("*")
+              assert "/" not in fname and "\\" not in fname and fname != "..", f"unsafe filename in SHA256SUMS.txt: {fname}"
+              expected_sums[fname] = digest.lower()
+
+          optional_extras = [
+              f"DangoFBT-{ver}-linux-x86_64.flatpak",
+              f"DangoFBT-{ver}-android.apk",
+              f"dangofbt-server-{ver}-linux-x86_64.tar.gz",
+          ]
+          # If android link is in the signed manifest, the APK must exist and pass checksum verification.
+          if "android" in manifest.get("platforms", {}):
+              apk_name = f"DangoFBT-{ver}-android.apk"
+              assert os.path.isfile(os.path.join("candidate", apk_name)), f"manifest links android but {apk_name} missing"
+          for extra in optional_extras:
+              if os.path.isfile(os.path.join("candidate", extra)):
+                  assert extra in expected_sums, f"extra hosted artifact {extra} missing from SHA256SUMS.txt"
+                  allowlist.append(extra)
+
+          # Copy verified allowlisted files and verify every entry against SHA256SUMS.txt.
+          dedup = []
+          for name in allowlist:
+              if name not in dedup:
+                  dedup.append(name)
+                  src = os.path.join("candidate", name)
+                  dst = os.path.join("publish-stage", name)
+                  shutil.copy2(src, dst)
+                  h = hashlib.sha256(open(dst, "rb").read()).hexdigest()
+                  if name in expected_sums:
+                      assert h == expected_sums[name], f"SHA256SUMS.txt mismatch for {name}: {h} != {expected_sums[name]}"
+
+          shutil.copy2(sums_path, os.path.join("publish-stage", "SHA256SUMS.txt"))
+          dedup.append("SHA256SUMS.txt")
+
+          # Regenerate metadata.json strictly from verified signed manifest + verified archives.
+          meta = {"id": app_id, "version": ver, "build": build_num, "channel": channel}
+          with open(os.path.join("publish-stage", "metadata.json"), "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+              f.write("\n")
+          dedup.append("metadata.json")
+
+          with open("publish-stage/.allowlist", "w", encoding="utf-8") as f:
+              for name in dedup:
+                  f.write(f"{name}\n")
+          PY
+
+          # 5. Idempotent immutable upload: reject foreign keys or byte mismatches; resume missing files.
+          release_prefix="${prefix}/releases/v${VERSION}/"
+          release_s3="s3://${S3_BUCKET}/${prefix}/releases/v${VERSION}"
+          mapfile -t publish_files < publish-stage/.allowlist
+
+          existing_keys_json="$(aws "${aws_args[@]}" s3api list-objects-v2 \
+            --bucket "$S3_BUCKET" \
+            --prefix "$release_prefix" \
+            --output json)"
+          python3 - "$release_prefix" "$existing_keys_json" publish-stage/.allowlist <<'PY'
+          import json, sys
+          prefix, raw, allow_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          allowed = {line.strip() for line in open(allow_path, encoding="utf-8") if line.strip()}
+          contents = json.loads(raw).get("Contents") or []
+          for obj in contents:
+              key = obj["Key"]
+              rel = key[len(prefix):] if key.startswith(prefix) else key
+              assert rel in allowed, f"unexpected foreign object under {prefix}: {rel}"
+          PY
+
+          mkdir -p remote-check
+          for fname in "${publish_files[@]}"; do
+            local_file="publish-stage/${fname}"
+            s3_key="${release_prefix}${fname}"
+            set +e
+            head_err="$(aws "${aws_args[@]}" s3api head-object --bucket "$S3_BUCKET" --key "$s3_key" 2>&1 >/dev/null)"
+            head_rc=$?
+            set -e
+            if [ "$head_rc" -eq 0 ]; then
+              aws "${aws_args[@]}" s3 cp "s3://${S3_BUCKET}/${s3_key}" "remote-check/${fname}" --quiet
+              local_sha="$(sha256sum "$local_file" | awk '{print $1}')"
+              remote_sha="$(sha256sum "remote-check/${fname}" | awk '{print $1}')"
+              if [ "$local_sha" != "$remote_sha" ]; then
+                echo "Refusing to overwrite immutable object ${s3_key}: remote SHA-256 (${remote_sha}) != verified local (${local_sha})" >&2
+                exit 1
+              fi
+              echo "Verified existing immutable object (idempotent retry): ${s3_key}"
+            elif grep -qE '(404|Not Found|NoSuchKey)' <<<"$head_err"; then
+              aws "${aws_args[@]}" s3 cp "$local_file" "${release_s3}/${fname}" \
+                --cache-control "public, max-age=31536000, immutable"
+            else
+              echo "Error probing immutable object ${s3_key} (exit ${head_rc}); refusing to assume absence: ${head_err}" >&2
+              exit 1
+            fi
+          done
+
+          # 6. Download EVERY allowlisted immutable file anonymously over HTTPS and verify exact digests.
+          mkdir -p verify-live
+          for fname in "${publish_files[@]}"; do
+            curl -fsSL "${origin}/releases/v${VERSION}/${fname}" -o "verify-live/${fname}"
+            local_sha="$(sha256sum "publish-stage/${fname}" | awk '{print $1}')"
+            live_sha="$(sha256sum "verify-live/${fname}" | awk '{print $1}')"
+            if [ "$local_sha" != "$live_sha" ]; then
+              echo "Anonymous HTTPS verification mismatch for ${fname}: live=${live_sha} local=${local_sha}" >&2
+              exit 1
+            fi
+          done
+
+          "$release_bin" verify-feed \
+            --feed-dir verify-live \
+            --assets-dir verify-live \
+            --expected-id "$APP_ID" \
+            --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+            --channel "$TARGET_CHANNEL" \
+            --expected-version "$VERSION" \
+            --require-platform windows-x86_64 \
+            --require-platform windows-x86_64-setup \
+            --require-platform linux-x86_64
+
+          # 7. Switch target channel pointer (tightly coupled latest.json + .sig) and verify both together.
+          publish_channel() {
+            local ch="$1"
+            local ch_s3="s3://${S3_BUCKET}/${prefix}/${ch}"
+            aws "${aws_args[@]}" s3 cp publish-stage/latest.json "${ch_s3}/latest.json" \
+              --content-type "application/json; charset=utf-8" \
+              --cache-control "public, max-age=60, must-revalidate"
+            aws "${aws_args[@]}" s3 cp publish-stage/latest.json.sig "${ch_s3}/latest.json.sig" \
+              --content-type "text/plain; charset=utf-8" \
+              --cache-control "public, max-age=60, must-revalidate"
+
+            mkdir -p "verify-channel-${ch}"
+            curl -fsSL "${origin}/${ch}/latest.json" -o "verify-channel-${ch}/latest.json"
+            curl -fsSL "${origin}/${ch}/latest.json.sig" -o "verify-channel-${ch}/latest.json.sig"
+            cmp -s publish-stage/latest.json "verify-channel-${ch}/latest.json"
+            cmp -s publish-stage/latest.json.sig "verify-channel-${ch}/latest.json.sig"
+
+            "$release_bin" verify-feed \
+              --feed-dir "verify-channel-${ch}" \
+              --assets-dir verify-live \
+              --expected-id "$APP_ID" \
+              --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+              --channel "$ch" \
+              --expected-version "$VERSION" \
+              --require-platform windows-x86_64 \
+              --require-platform windows-x86_64-setup \
+              --require-platform linux-x86_64
+          }
+
+          publish_channel "$TARGET_CHANNEL"
+
+          # 8. When promoting stable, also advance beta if stable is strictly newer
+          #    using the exact same signed latest.json + latest.json.sig pair.
+          if [ "$TARGET_CHANNEL" = "stable" ] && [ "$advance_beta" = "true" ]; then
+            echo "Advancing beta channel to newer stable release ${VERSION}"
+            publish_channel beta
+          fi
