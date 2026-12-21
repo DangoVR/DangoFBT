@@ -3045,3 +3045,65 @@ body-check-reset = Снять отметки
 body-check-confirm = Применить предложенные изменения. Длины конечностей применяются к обеим сторонам тела.
 body-check-apply = Применить пропорции
 body-check-applied = Пропорции тела обновлены.
+
+## App updates
+settings-about-build_number = Сборка
+settings-about-updates-title = Обновления приложения
+settings-about-updates-description = Проверяйте наличие новых версий { -app-name } без прерывания трекинга.
+settings-about-updates-channel = Канал обновлений
+settings-about-updates-channel-stable = Стабильный
+settings-about-updates-channel-beta = Бета
+settings-about-updates-channel-deferred = Переключение канала применится после завершения текущего обновления.
+settings-about-updates-auto_check = Проверять автоматически раз в день
+settings-about-updates-auto_check-description = Проверяет в фоновом режиме после запуска. Никогда не скачивает и не перезапускает автоматически.
+settings-about-updates-distribution = Тип установки
+settings-about-updates-distribution-windows_installed = Установщик Windows
+settings-about-updates-distribution-standalone = Портативный архив
+settings-about-updates-distribution-standalone_mixed = Портативная папка с пользовательскими файлами
+settings-about-updates-distribution-standalone_readonly = Портативное расположение без прав записи
+settings-about-updates-distribution-managed = Пакетный менеджер ({ $format })
+settings-about-updates-managed-system = Система
+settings-about-updates-distribution-mobile = Пакет мобильного приложения
+settings-about-updates-distribution-development = Сборка для разработки
+settings-about-updates-distribution-unknown = Ручная установка
+settings-about-updates-check = Проверить обновления
+settings-about-updates-checking = Проверка обновлений…
+settings-about-updates-status-unavailable = Автоматическая проверка обновлений не включена в этой сборке.
+settings-about-updates-status-up_to_date = Установлена последняя версия в канале { $channel }.
+settings-about-updates-status-no_platform = Версия { $version } доступна в канале { $channel }, но пакета для этой платформы пока нет.
+settings-about-updates-status-available = Доступна версия { $version } в канале { $channel }.
+settings-about-updates-status-downloading = Загрузка { $version }…
+settings-about-updates-status-ready = Версия { $version } проверена и готова к установке.
+settings-about-updates-status-installing = Подготовка к установке { $version } и перезапуску…
+settings-about-updates-status-failed = Ошибка обновления: { $reason }
+settings-about-updates-notes_title = Список изменений
+settings-about-updates-notes_empty = Для этой версии список изменений не указан.
+settings-about-updates-download = Скачать обновление
+settings-about-updates-cancel = Отменить загрузку
+settings-about-updates-retry = Повторить
+settings-about-updates-install_restart = Обновить и перезапустить
+settings-about-updates-open_download = Открыть страницу загрузки
+settings-about-updates-manual_mixed = Эта папка содержит дополнительные файлы ({ $files }) вне исходного архива. Скачайте и распакуйте { $version } в новую папку, чтобы не перезаписать ваши файлы.
+settings-about-updates-manual_readonly = Приложение не может обновиться в этом расположении. Скачайте и распакуйте { $version } в папку с правами записи или обновите от имени администратора.
+settings-about-updates-manual_managed = Обновлениями этой установки управляет { $format }. Обновите через пакетный менеджер или скачайте последнюю сборку.
+settings-about-updates-manual_unknown = Автоматическая замена отключена для нераспознанной структуры файлов. Скачайте { $version } и распакуйте в отдельную папку.
+settings-about-updates-blocked = Завершите активные задачи перед перезапуском для обновления: { $reason }
+settings-about-updates-blocker-bvh = Идёт запись BVH
+settings-about-updates-blocker-motion = Идёт запись движений
+settings-about-updates-blocker-calibration = Идёт калибровка
+settings-about-updates-blocker-firmware = Идёт обновление прошивки
+settings-about-updates-blocker-steamvr = Активная сессия SteamVR
+settings-about-updates-confirm_trackers-title = Перезапустить для установки { $version }?
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] Сейчас подключён { $count } трекер. Обновление приостановит трекинг и перезапустит { -app-name }.
+    [few] Сейчас подключены { $count } трекера. Обновление приостановит трекинг и перезапустит { -app-name }.
+    [many] Сейчас подключено { $count } трекеров. Обновление приостановит трекинг и перезапустит { -app-name }.
+   *[other] Сейчас подключено { $count } трекеров. Обновление приостановит трекинг и перезапустит { -app-name }.
+}
+settings-about-updates-confirm_trackers-confirm = Обновить и перезапустить
+settings-about-updates-confirm_trackers-cancel = Продолжить трекинг
+settings-about-updates-previous_error-title = Предыдущее обновление не завершилось
+settings-about-updates-previous_error-dismiss = Скрыть
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = Загружено { $received }
+topbar-update-available = Обновить { $version }

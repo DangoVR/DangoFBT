@@ -2982,3 +2982,64 @@ body-check-reset = ניקוי הסימונים
 body-check-confirm = החילו את השינויים המוצעים. אורכי הגפיים יחולו על שני הצדדים.
 body-check-apply = החלת הפרופורציות
 body-check-applied = פרופורציות הגוף עודכנו.
+
+## App updates
+settings-about-build_number = בנייה
+settings-about-updates-title = עדכוני יישום
+settings-about-updates-description = בדיקת גרסאות חדשות של { -app-name } מבלי להפריע למעקב.
+settings-about-updates-channel = ערוץ הפצה
+settings-about-updates-channel-stable = יציב
+settings-about-updates-channel-beta = בטא
+settings-about-updates-channel-deferred = החלפת הערוץ תחול לאחר סיום העדכון הנוכחי.
+settings-about-updates-auto_check = בדיקה אוטומטית פעם ביום
+settings-about-updates-auto_check-description = בודק ברקע לאחר ההפעלה. לעולם לא מוריד או מפעיל מחדש באופן אוטומטי.
+settings-about-updates-distribution = סוג התקנה
+settings-about-updates-distribution-windows_installed = מתקין Windows
+settings-about-updates-distribution-standalone = ארכיון נייד
+settings-about-updates-distribution-standalone_mixed = תיקייה ניידת עם קובצי משתמש
+settings-about-updates-distribution-standalone_readonly = מיקום נייד שאינו ניתן לכתיבה
+settings-about-updates-distribution-managed = מנהל חבילות ({ $format })
+settings-about-updates-managed-system = מערכת
+settings-about-updates-distribution-mobile = חבילת יישום לנייד
+settings-about-updates-distribution-development = בניית פיתוח
+settings-about-updates-distribution-unknown = התקנה ידנית
+settings-about-updates-check = בדיקת עדכונים
+settings-about-updates-checking = בודק עדכונים…
+settings-about-updates-status-unavailable = בדיקת עדכונים אוטומטית אינה מופעלת בבנייה זו.
+settings-about-updates-status-up_to_date = מותקנת אצלך הגרסה העדכנית ביותר בערוץ { $channel }.
+settings-about-updates-status-no_platform = גרסה { $version } זמינה בערוץ { $channel }, אך עדיין אין חבילה לפלטפורמה זו.
+settings-about-updates-status-available = גרסה { $version } זמינה בערוץ { $channel }.
+settings-about-updates-status-downloading = מוריד את { $version }…
+settings-about-updates-status-ready = גרסה { $version } אומתה ומוכנה להתקנה.
+settings-about-updates-status-installing = מתכונן להתקנת { $version } ולהפעלה מחדש…
+settings-about-updates-status-failed = העדכון נכשל: { $reason }
+settings-about-updates-notes_title = הערות גרסה
+settings-about-updates-notes_empty = לא צורפו הערות גרסה להפצה זו.
+settings-about-updates-download = הורדת עדכון
+settings-about-updates-cancel = ביטול הורדה
+settings-about-updates-retry = נסה שוב
+settings-about-updates-install_restart = עדכן והפעל מחדש
+settings-about-updates-open_download = פתיחת דף ההורדה
+settings-about-updates-manual_mixed = תיקייה זו מכילה קבצים נוספים ({ $files }) שמחוץ לארכיון הארוז. הורד וחלץ את { $version } לתיקייה חדשה כדי שהקבצים שלך לא יידרסו.
+settings-about-updates-manual_readonly = היישום אינו יכול להתעדכן במיקום זה. הורד וחלץ את { $version } למיקום שניתן לכתוב בו או עדכן עם הרשאות מנהל.
+settings-about-updates-manual_managed = העדכונים של התקנה זו מנוהלים על ידי { $format }. עדכן דרך מנהל החבילות שלך או הורד את החבילה העדכנית ביותר.
+settings-about-updates-manual_unknown = החלפה אוטומטית מושבתת עבור מבני תיקיות לא מזוהים. הורד את { $version } וחלץ אותה לתיקייה נפרדת.
+settings-about-updates-blocked = סיים פעולות פעילות לפני הפעלה מחדש לצורך עדכון: { $reason }
+settings-about-updates-blocker-bvh = הקלטת BVH בעיצומה
+settings-about-updates-blocker-motion = הקלטת תנועה בעיצומה
+settings-about-updates-blocker-calibration = כיול בעיצומו
+settings-about-updates-blocker-firmware = עדכון קושחה בעיצומו
+settings-about-updates-blocker-steamvr = הפעלת SteamVR פעילה
+settings-about-updates-confirm_trackers-title = להפעיל מחדש כדי להתקין את { $version }?
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] עוקב אחד מחובר כעת. העדכון ישהה את המעקב ויפעיל מחדש את { -app-name }.
+    [two] שני עוקבים מחוברים כעת. העדכון ישהה את המעקב ויפעיל מחדש את { -app-name }.
+   *[other] { $count } עוקבים מחוברים כעת. העדכון ישהה את המעקב ויפעיל מחדש את { -app-name }.
+}
+settings-about-updates-confirm_trackers-confirm = עדכן והפעל מחדש
+settings-about-updates-confirm_trackers-cancel = המשך במעקב
+settings-about-updates-previous_error-title = העדכון הקודם לא הסתיים
+settings-about-updates-previous_error-dismiss = התעלם
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = הורדו { $received }
+topbar-update-available = עדכון { $version }

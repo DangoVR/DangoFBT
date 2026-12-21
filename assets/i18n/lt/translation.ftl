@@ -3033,3 +3033,64 @@ body-check-reset = Išvalyti žymas
 body-check-confirm = Taikyti siūlomus pakeitimus. Galūnių ilgiai taikomi abiem kūno pusėms.
 body-check-apply = Taikyti proporcijas
 body-check-applied = Kūno proporcijos atnaujintos.
+
+## App updates
+settings-about-build_number = Rinkinys
+settings-about-updates-title = Programos atnaujinimai
+settings-about-updates-description = Tikrinkite, ar yra naujų { -app-name } leidimų, nenutraukdami sekimo.
+settings-about-updates-channel = Leidimų kanalas
+settings-about-updates-channel-stable = Stabilus
+settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-deferred = Kanalo pakeitimas įsigalios pasibaigus dabartiniam atnaujinimui.
+settings-about-updates-auto_check = Tikrinti automatiškai kartą per dieną
+settings-about-updates-auto_check-description = Tikrina fone po paleidimo. Niekada automatiškai neatsisiunčia ir nepaleidžia iš naujo.
+settings-about-updates-distribution = Diegimo tipas
+settings-about-updates-distribution-windows_installed = „Windows“ diegimo programa
+settings-about-updates-distribution-standalone = Nešiojamasis archyvas
+settings-about-updates-distribution-standalone_mixed = Nešiojamasis aplankas su naudotojo failais
+settings-about-updates-distribution-standalone_readonly = Nešiojamoji vieta be rašymo teisių
+settings-about-updates-distribution-managed = Paketų tvarkyklė ({ $format })
+settings-about-updates-managed-system = Sistema
+settings-about-updates-distribution-mobile = Mobiliosios programos paketas
+settings-about-updates-distribution-development = Kūrimo rinkinys
+settings-about-updates-distribution-unknown = Rankinis diegimas
+settings-about-updates-check = Tikrinti, ar yra atnaujinimų
+settings-about-updates-checking = Tikrinama, ar yra atnaujinimų…
+settings-about-updates-status-unavailable = Automatinis atnaujinimų tikrinimas šiame rinkinyje neįjungtas.
+settings-about-updates-status-up_to_date = Naudojate naujausią { $channel } kanalo versiją.
+settings-about-updates-status-no_platform = Versija { $version } pasiekiama kanale { $channel }, tačiau šiai platformai paketo dar nėra.
+settings-about-updates-status-available = Versija { $version } pasiekiama { $channel } kanale.
+settings-about-updates-status-downloading = Atsisiunčiama { $version }…
+settings-about-updates-status-ready = Versija { $version } patikrinta ir paruošta diegti.
+settings-about-updates-status-installing = Ruošiamasi įdiegti { $version } ir paleisti iš naujo…
+settings-about-updates-status-failed = Atnaujinimas nepavyko: { $reason }
+settings-about-updates-notes_title = Leidimo pastabos
+settings-about-updates-notes_empty = Šiam leidimui pastabos nepateiktos.
+settings-about-updates-download = Atsisiųsti atnaujinimą
+settings-about-updates-cancel = Atšaukti atsisiuntimą
+settings-about-updates-retry = Bandyti dar kartą
+settings-about-updates-install_restart = Atnaujinti ir paleisti iš naujo
+settings-about-updates-open_download = Atidaryti atsisiuntimo puslapį
+settings-about-updates-manual_mixed = Šiame aplanke yra papildomų failų ({ $files }), nepriklausančių supakuotam archyvui. Atsisiųskite ir išskleiskite { $version } į naują aplanką, kad jūsų failai nebūtų perrašyti.
+settings-about-updates-manual_readonly = Programa negali atsinaujinti šioje vietoje. Atsisiųskite ir išskleiskite { $version } į vietą su rašymo teisėmis arba atnaujinkite turėdami administratoriaus teises.
+settings-about-updates-manual_managed = Šio diegimo atnaujinimus tvarko { $format }. Atnaujinkite per paketų tvarkyklę arba atsisiųskite naujausią paketą.
+settings-about-updates-manual_unknown = Automatinis pakeitimas išjungtas neatpažintoms aplankų struktūroms. Atsisiųskite { $version } ir išskleiskite į atskirą aplanką.
+settings-about-updates-blocked = Prieš paleisdami iš naujo atnaujinimui, užbaikite vykdomus veiksmus: { $reason }
+settings-about-updates-blocker-bvh = Vyksta BVH įrašymas
+settings-about-updates-blocker-motion = Vyksta judesių įrašymas
+settings-about-updates-blocker-calibration = Vyksta kalibravimas
+settings-about-updates-blocker-firmware = Vyksta mikroprogramos atnaujinimas
+settings-about-updates-blocker-steamvr = Aktyvi „SteamVR“ sesija
+settings-about-updates-confirm_trackers-title = Paleisti iš naujo ir įdiegti { $version }?
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] Šiuo metu prijungtas { $count } sekiklis. Atnaujinant sekimas bus pristabdytas, o { -app-name } paleista iš naujo.
+    [few] Šiuo metu prijungti { $count } sekikliai. Atnaujinant sekimas bus pristabdytas, o { -app-name } paleista iš naujo.
+   *[other] Šiuo metu prijungta { $count } sekiklių. Atnaujinant sekimas bus pristabdytas, o { -app-name } paleista iš naujo.
+}
+settings-about-updates-confirm_trackers-confirm = Atnaujinti ir paleisti iš naujo
+settings-about-updates-confirm_trackers-cancel = Tęsti sekimą
+settings-about-updates-previous_error-title = Ankstesnis atnaujinimas nebuvo užbaigtas
+settings-about-updates-previous_error-dismiss = Atmesti
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = Atsisiųsta { $received }
+topbar-update-available = Atnaujinti { $version }

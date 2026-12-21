@@ -3041,3 +3041,64 @@ body-check-reset = Vymazat značky
 body-check-confirm = Použít navržené změny. Délky končetin platí pro obě strany těla.
 body-check-apply = Použít proporce
 body-check-applied = Tělesné proporce byly aktualizovány.
+
+## App updates
+settings-about-build_number = Sestavení
+settings-about-updates-title = Aktualizace aplikace
+settings-about-updates-description = Kontrolujte nová vydání { -app-name } bez přerušení sledování.
+settings-about-updates-channel = Kanál vydání
+settings-about-updates-channel-stable = Stabilní
+settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-deferred = Přepnutí kanálu se použije po dokončení aktuální aktualizace.
+settings-about-updates-auto_check = Automaticky kontrolovat jednou denně
+settings-about-updates-auto_check-description = Kontroluje na pozadí po spuštění. Nikdy automaticky nestahuje ani nerestartuje.
+settings-about-updates-distribution = Typ instalace
+settings-about-updates-distribution-windows_installed = Instalační program Windows
+settings-about-updates-distribution-standalone = Přenosný archiv
+settings-about-updates-distribution-standalone_mixed = Přenosná složka s uživatelskými soubory
+settings-about-updates-distribution-standalone_readonly = Přenosné umístění bez práva zápisu
+settings-about-updates-distribution-managed = Správce balíčků ({ $format })
+settings-about-updates-managed-system = Systém
+settings-about-updates-distribution-mobile = Mobilní balíček aplikace
+settings-about-updates-distribution-development = Vývojové sestavení
+settings-about-updates-distribution-unknown = Ruční instalace
+settings-about-updates-check = Zkontrolovat aktualizace
+settings-about-updates-checking = Kontroluji aktualizace…
+settings-about-updates-status-unavailable = Automatická kontrola aktualizací není v tomto sestavení povolena.
+settings-about-updates-status-up_to_date = Používáte nejnovější verzi v kanálu { $channel }.
+settings-about-updates-status-no_platform = Verze { $version } je k dispozici v kanálu { $channel }, ale pro tuto platformu zatím není balíček.
+settings-about-updates-status-available = Verze { $version } je k dispozici v kanálu { $channel }.
+settings-about-updates-status-downloading = Stahování { $version }…
+settings-about-updates-status-ready = Verze { $version } je ověřena a připravena k instalaci.
+settings-about-updates-status-installing = Příprava instalace { $version } a restartu…
+settings-about-updates-status-failed = Aktualizace se nezdařila: { $reason }
+settings-about-updates-notes_title = Poznámky k vydání
+settings-about-updates-notes_empty = Toto vydání neobsahuje žádné poznámky k vydání.
+settings-about-updates-download = Stáhnout aktualizaci
+settings-about-updates-cancel = Zrušit stahování
+settings-about-updates-retry = Zkusit znovu
+settings-about-updates-install_restart = Aktualizovat a restartovat
+settings-about-updates-open_download = Otevřít stránku ke stažení
+settings-about-updates-manual_mixed = Tato složka obsahuje další soubory ({ $files }) mimo zabalený archiv. Stáhněte a rozbalte { $version } do nové složky, aby nedošlo k přepsání vašich souborů.
+settings-about-updates-manual_readonly = Aplikaci nelze v tomto umístění aktualizovat. Stáhněte a rozbalte { $version } do zapisovatelného umístění nebo aktualizujte s právy správce.
+settings-about-updates-manual_managed = Aktualizace této instalace spravuje { $format }. Aktualizujte přes správce balíčků nebo stáhněte nejnovější balíček.
+settings-about-updates-manual_unknown = Automatické nahrazení je pro nerozpoznanou strukturu zakázáno. Stáhněte { $version } a rozbalte ji do samostatné složky.
+settings-about-updates-blocked = Před restartováním kvůli aktualizaci dokončete probíhající práci: { $reason }
+settings-about-updates-blocker-bvh = Probíhá nahrávání BVH
+settings-about-updates-blocker-motion = Probíhá záznam pohybu
+settings-about-updates-blocker-calibration = Probíhá kalibrace
+settings-about-updates-blocker-firmware = Probíhá aktualizace firmwaru
+settings-about-updates-blocker-steamvr = Aktivní relace SteamVR
+settings-about-updates-confirm_trackers-title = Restartovat a nainstalovat { $version }?
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] Aktuálně je připojen 1 tracker. Aktualizace pozastaví sledování a restartuje { -app-name }.
+    [few] Aktuálně jsou připojeny { $count } trackery. Aktualizace pozastaví sledování a restartuje { -app-name }.
+   *[other] Aktuálně je připojeno { $count } trackerů. Aktualizace pozastaví sledování a restartuje { -app-name }.
+}
+settings-about-updates-confirm_trackers-confirm = Aktualizovat a restartovat
+settings-about-updates-confirm_trackers-cancel = Pokračovat ve sledování
+settings-about-updates-previous_error-title = Předchozí aktualizace nebyla dokončena
+settings-about-updates-previous_error-dismiss = Zavřít
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = Staženo { $received }
+topbar-update-available = Aktualizovat { $version }

@@ -3010,3 +3010,65 @@ body-check-reset = Usuń oznaczenia
 body-check-confirm = Zastosuj proponowane zmiany. Długości kończyn dotyczą obu stron ciała.
 body-check-apply = Zastosuj proporcje
 body-check-applied = Zaktualizowano proporcje ciała.
+
+## App updates
+settings-about-build_number = Kompilacja
+settings-about-updates-title = Aktualizacje aplikacji
+settings-about-updates-description = Sprawdzaj dostępność nowych wydań { -app-name } bez przerywania śledzenia.
+settings-about-updates-channel = Kanał wydań
+settings-about-updates-channel-stable = Stabilny
+settings-about-updates-channel-beta = Beta
+settings-about-updates-channel-deferred = Zmiana kanału zostanie zastosowana po zakończeniu bieżącej aktualizacji.
+settings-about-updates-auto_check = Sprawdzaj automatycznie raz dziennie
+settings-about-updates-auto_check-description = Sprawdza w tle po uruchomieniu. Nigdy nie pobiera ani nie uruchamia ponownie automatycznie.
+settings-about-updates-distribution = Typ instalacji
+settings-about-updates-distribution-windows_installed = Instalator Windows
+settings-about-updates-distribution-standalone = Archiwum przenośne
+settings-about-updates-distribution-standalone_mixed = Folder przenośny z plikami użytkownika
+settings-about-updates-distribution-standalone_readonly = Lokalizacja przenośna bez prawa zapisu
+settings-about-updates-distribution-managed = Menedżer pakietów ({ $format })
+settings-about-updates-managed-system = System
+settings-about-updates-distribution-mobile = Pakiet aplikacji mobilnej
+settings-about-updates-distribution-development = Kompilacja deweloperska
+settings-about-updates-distribution-unknown = Instalacja ręczna
+settings-about-updates-check = Sprawdź aktualizacje
+settings-about-updates-checking = Sprawdzanie aktualizacji…
+settings-about-updates-status-unavailable = Automatyczne sprawdzanie aktualizacji nie jest włączone w tej kompilacji.
+settings-about-updates-status-up_to_date = Korzystasz z najnowszej wersji w kanale { $channel }.
+settings-about-updates-status-no_platform = Wersja { $version } jest dostępna w kanale { $channel }, ale nie ma jeszcze pakietu dla tej platformy.
+settings-about-updates-status-available = Wersja { $version } jest dostępna w kanale { $channel }.
+settings-about-updates-status-downloading = Pobieranie { $version }…
+settings-about-updates-status-ready = Wersja { $version } została zweryfikowana i jest gotowa do instalacji.
+settings-about-updates-status-installing = Przygotowywanie instalacji { $version } i ponownego uruchomienia…
+settings-about-updates-status-failed = Aktualizacja nie powiodła się: { $reason }
+settings-about-updates-notes_title = Informacje o wydaniu
+settings-about-updates-notes_empty = To wydanie nie zawiera informacji o zmianach.
+settings-about-updates-download = Pobierz aktualizację
+settings-about-updates-cancel = Anuluj pobieranie
+settings-about-updates-retry = Powtórz
+settings-about-updates-install_restart = Zaktualizuj i uruchom ponownie
+settings-about-updates-open_download = Otwórz stronę pobierania
+settings-about-updates-manual_mixed = Ten folder zawiera dodatkowe pliki ({ $files }) spoza oryginalnego archiwum. Pobierz i rozpakuj { $version } do nowego folderu, aby nie nadpisać swoich plików.
+settings-about-updates-manual_readonly = Aplikacja nie może się zaktualizować w tej lokalizacji. Pobierz i rozpakuj { $version } do lokalizacji z prawem zapisu lub zaktualizuj z uprawnieniami administratora.
+settings-about-updates-manual_managed = Aktualizacjami tej instalacji zarządza { $format }. Zaktualizuj przez menedżer pakietów lub pobierz najnowszy pakiet.
+settings-about-updates-manual_unknown = Automatyczne zastępowanie jest wyłączone dla nierozpoznanej struktury folderu. Pobierz { $version } i rozpakuj do osobnego folderu.
+settings-about-updates-blocked = Zakończ trwające zadania przed ponownym uruchomieniem w celu aktualizacji: { $reason }
+settings-about-updates-blocker-bvh = Trwa nagrywanie BVH
+settings-about-updates-blocker-motion = Trwa nagrywanie ruchu
+settings-about-updates-blocker-calibration = Trwa kalibracja
+settings-about-updates-blocker-firmware = Trwa aktualizacja oprogramowania
+settings-about-updates-blocker-steamvr = Aktywna sesja SteamVR
+settings-about-updates-confirm_trackers-title = Uruchomić ponownie, aby zainstalować { $version }?
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] Obecnie połączony jest 1 tracker. Aktualizacja wstrzyma śledzenie i ponownie uruchomi { -app-name }.
+    [few] Obecnie połączone są { $count } trackery. Aktualizacja wstrzyma śledzenie i ponownie uruchomi { -app-name }.
+    [many] Obecnie połączonych jest { $count } trackerów. Aktualizacja wstrzyma śledzenie i ponownie uruchomi { -app-name }.
+   *[other] Obecnie połączonych jest { $count } trackerów. Aktualizacja wstrzyma śledzenie i ponownie uruchomi { -app-name }.
+}
+settings-about-updates-confirm_trackers-confirm = Zaktualizuj i uruchom ponownie
+settings-about-updates-confirm_trackers-cancel = Kontynuuj śledzenie
+settings-about-updates-previous_error-title = Poprzednia aktualizacja nie została ukończona
+settings-about-updates-previous_error-dismiss = Odrzuć
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = Pobrano { $received }
+topbar-update-available = Aktualizuj { $version }

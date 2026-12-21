@@ -3074,3 +3074,66 @@ body-check-reset = مسح العلامات
 body-check-confirm = طبّق التغييرات المقترحة. تنطبق أطوال الأطراف على الجانبين.
 body-check-apply = تطبيق النسب
 body-check-applied = تم تحديث نسب الجسم.
+
+## App updates
+settings-about-build_number = رقم البناء
+settings-about-updates-title = تحديثات التطبيق
+settings-about-updates-description = تحقق من إصدارات { -app-name } الجديدة دون مقاطعة التتبع.
+settings-about-updates-channel = قناة الإصدار
+settings-about-updates-channel-stable = مستقر
+settings-about-updates-channel-beta = تجريبي
+settings-about-updates-channel-deferred = سيُطبّق تبديل القناة بعد انتهاء التحديث الحالي.
+settings-about-updates-auto_check = التحقق تلقائيًا مرة واحدة يوميًا
+settings-about-updates-auto_check-description = يتحقق في الخلفية بعد بدء التشغيل. لا ينزّل التحديثات ولا يعيد التشغيل تلقائيًا أبدًا.
+settings-about-updates-distribution = نوع التثبيت
+settings-about-updates-distribution-windows_installed = مثبّت Windows
+settings-about-updates-distribution-standalone = أرشيف محمول
+settings-about-updates-distribution-standalone_mixed = مجلد محمول يحتوي على ملفات مستخدم
+settings-about-updates-distribution-standalone_readonly = موقع محمول غير قابل للكتابة
+settings-about-updates-distribution-managed = مدير الحزم ({ $format })
+settings-about-updates-managed-system = النظام
+settings-about-updates-distribution-mobile = حزمة تطبيق الجوال
+settings-about-updates-distribution-development = بناء تطويري
+settings-about-updates-distribution-unknown = تثبيت يدوي
+settings-about-updates-check = التحقق من التحديثات
+settings-about-updates-checking = جارٍ التحقق من التحديثات…
+settings-about-updates-status-unavailable = التحقق التلقائي من التحديثات غير مفعّل في هذا البناء.
+settings-about-updates-status-up_to_date = أنت تستخدم أحدث إصدار على قناة { $channel }.
+settings-about-updates-status-no_platform = الإصدار { $version } متوفر على قناة { $channel }، ولكن لا توجد حزمة لهذه المنصة بعد.
+settings-about-updates-status-available = الإصدار { $version } متوفر على قناة { $channel }.
+settings-about-updates-status-downloading = جارٍ تنزيل { $version }…
+settings-about-updates-status-ready = تم التحقق من الإصدار { $version } وهو جاهز للتثبيت.
+settings-about-updates-status-installing = جارٍ التحضير لتثبيت { $version } وإعادة التشغيل…
+settings-about-updates-status-failed = فشل التحديث: { $reason }
+settings-about-updates-notes_title = ملاحظات الإصدار
+settings-about-updates-notes_empty = لم تُضمَّن ملاحظات إصدار لهذا الإصدار.
+settings-about-updates-download = تنزيل التحديث
+settings-about-updates-cancel = إلغاء التنزيل
+settings-about-updates-retry = إعادة المحاولة
+settings-about-updates-install_restart = التحديث وإعادة التشغيل
+settings-about-updates-open_download = فتح صفحة التنزيل
+settings-about-updates-manual_mixed = يحتوي هذا المجلد على ملفات إضافية ({ $files }) خارج الأرشيف الموزّع. نزّل الإصدار { $version } واستخرجه في مجلد جديد حتى لا تُستبدل ملفاتك.
+settings-about-updates-manual_readonly = لا يمكن للتطبيق التحديث في هذا الموقع. نزّل الإصدار { $version } واستخرجه في موقع قابل للكتابة أو حدّث بصلاحيات المسؤول.
+settings-about-updates-manual_managed = تُدار تحديثات هذا التثبيت بواسطة { $format }. حدّث عبر مدير الحزم أو نزّل أحدث حزمة.
+settings-about-updates-manual_unknown = الاستبدال التلقائي معطّل لهياكل المجلدات غير المعروفة. نزّل الإصدار { $version } واستخرجه في مجلد منفصل.
+settings-about-updates-blocked = أنهِ المهام النشطة قبل إعادة التشغيل للتحديث: { $reason }
+settings-about-updates-blocker-bvh = تسجيل BVH قيد التقدم
+settings-about-updates-blocker-motion = تسجيل الحركة قيد التقدم
+settings-about-updates-blocker-calibration = المعايرة قيد التقدم
+settings-about-updates-blocker-firmware = تحديث البرنامج الثابت قيد التقدم
+settings-about-updates-blocker-steamvr = جلسة SteamVR نشطة
+settings-about-updates-confirm_trackers-title = إعادة التشغيل لتثبيت { $version }؟
+settings-about-updates-confirm_trackers-body = { $count ->
+    [one] يوجد متعقب واحد متصل حاليًا. سيؤدي التحديث إلى إيقاف التتبع مؤقتًا وإعادة تشغيل { -app-name }.
+    [two] يوجد متعقبان متصلان حاليًا. سيؤدي التحديث إلى إيقاف التتبع مؤقتًا وإعادة تشغيل { -app-name }.
+    [few] يوجد { $count } متعقبات متصلة حاليًا. سيؤدي التحديث إلى إيقاف التتبع مؤقتًا وإعادة تشغيل { -app-name }.
+    [many] يوجد { $count } متعقبًا متصلًا حاليًا. سيؤدي التحديث إلى إيقاف التتبع مؤقتًا وإعادة تشغيل { -app-name }.
+   *[other] يوجد { $count } متعقب متصل حاليًا. سيؤدي التحديث إلى إيقاف التتبع مؤقتًا وإعادة تشغيل { -app-name }.
+}
+settings-about-updates-confirm_trackers-confirm = التحديث وإعادة التشغيل
+settings-about-updates-confirm_trackers-cancel = متابعة التتبع
+settings-about-updates-previous_error-title = لم يكتمل التحديث السابق
+settings-about-updates-previous_error-dismiss = تجاهل
+settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
+settings-about-updates-progress_unknown = تم تنزيل { $received }
+topbar-update-available = تحديث { $version }
