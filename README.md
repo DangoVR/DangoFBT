@@ -53,8 +53,11 @@ Tighten the straps, clear enough room for a step and do a full reset facing forw
 
 - Stand still with your feet parallel under your hips and your arms at your sides. Look straight ahead.
 - When prompted, step forward with your **left** foot, bring your right foot alongside it and stop. If you led with your right foot, repeat the step before changing any assignments.
-- Follow the prompts for additional movements. Start each knee bend upright, including retries. Keep both heels down, move your knees forward over your toes, then stand up again.
-- Lift each knee in turn, then raise your toes one foot at a time. If the other leg moves in the preview, check the assignments. You can repeat a measurement for just the affected trackers.
+- Start each knee bend standing upright. Keep both heels down and move your knees forward over your toes. Stand up again without bringing your knees together or spreading them apart.
+- For a heel raise, keep your toes in place. Lift both heels slowly, pause, then lower them together. If you lose your balance, settle before repeating the movement.
+- Check the result by lifting each knee in turn, then raising your toes one foot at a time. If the other leg moves in the preview, check the assignments.
+
+Guided compares the direction of each movement with the step when both provide a clear measurement. If the directions disagree or a foot twists during a heel raise, Guided may ask you to repeat the movement. Trackers that still have no reliable measurement keep their previous mounting. You can retry just those trackers.
 
 The yellow arrow points out of the tracker face. The cyan arrow points toward its top edge (the USB port on Chrysalis). You can wear a Chrysalis with the port up or down. If you turn a tracker over, repeat the full reset and mounting calibration.
 

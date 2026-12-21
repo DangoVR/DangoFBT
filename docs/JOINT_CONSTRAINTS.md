@@ -65,6 +65,12 @@ When both knees would sink below the floor in a deep kneel, the solver lifts the
 
 Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
+### Yaw reset with extended legs
+
+When seated, look straight ahead and extend your legs in front of you. With a tracked upright torso and a positional headset, yaw reset aligns the long axes of the thighs and shins. Twisting a shin no longer changes the direction used to align it. The ankle still follows the configured foot shift.
+
+When seated this way or lying on your back, yaw reset also treats a slight outward foot turn as toes pointing up. You can still turn your feet after the reset. Standing up clears this temporary reference without changing the saved mounting.
+
 ### Lying down
 
 As the tracked torso approaches horizontal, the solver fades out extra knee spacing and reduces the influence of thigh rotations on the spine. A pillow can tilt the headset without changing this decision. The standing and bent lower-leg alignment settings still apply.
