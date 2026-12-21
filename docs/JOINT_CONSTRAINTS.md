@@ -65,6 +65,14 @@ When both knees would sink below the floor in a deep kneel, the solver lifts the
 
 Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
+### Lying down
+
+As the tracked torso approaches horizontal, the solver fades out extra knee spacing and reduces the influence of thigh rotations on the spine. A pillow can tilt the headset without changing this decision. The standing and bent lower-leg alignment settings still apply.
+
+With joint limits on, a nearly straight, horizontal leg can show a sideways kink when the thigh and shin disagree. The solver leaves the first 6° alone and shares the correction between the two segments, up to 3° each. It does not pull the legs together. The correction fades as you raise, bend or cross a leg, or roll onto your side. A measured knee or ankle position takes priority.
+
+With continuous calibration on, the solver also checks for a persistent difference between chest and hip headings while you lie still on your back or stomach. It needs a tracked chest and hip and a steady headset reference. After four quiet seconds, the chest turns toward the hip at up to 0.2° per second. The first 5° of difference are left alone. The correction covers at most half the excess, up to 5°, and tapers off for large turns. Moving or sitting up releases it. A sustained sideways bend can look like drift, so the solver never forces the two headings to match.
+
 ## 5. Gimbal-Lock-Free Decompositions
 
 - **Ankle**: operates strictly in the intrinsic shin-local frame (`local = parent⁻¹ * child`) using Euler-free `twist_about(X)` / `twist_about(Z)` quaternion factorization (`X ∈ [-60°, +110°]`, asymmetric `Z` widening smoothly across `+35°..+85°` dorsiflexion to accommodate knee-flexed tibial twist on flat feet, `Y ≤ ±25°`), smoothstep-blended into shin-axis yaw decoupling (`l_zx.atan2(l_zz) ∈ [-25°, +25°]`) during forward-facing plantarflexion (`l_zy > 0 && l_zz > 0.15`) — completely free of `±90°` `YXZ` gimbal lock and world-`+Y` projection sign flips across external leg rotation and supine poses.
