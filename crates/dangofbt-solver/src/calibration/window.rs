@@ -130,6 +130,19 @@ impl Movement {
         self.excursion >= threshold
     }
 
+    pub(super) fn heel_landed(&self, bone: super::Bone) -> bool {
+        let Some((start, end)) = self.poses.first().zip(self.poses.last()) else {
+            return false;
+        };
+        let limit = super::functional::return_limit(bone, super::StepMotion::Heels, self.excursion);
+        let closure = start.rotation.angle_between(end.rotation);
+        self.excursion >= 2.0 * super::functional::MIN_EXCURSION
+            && closure > limit
+            && closure <= std::f32::consts::SQRT_2 * limit
+            && !recent(end.at, self.pose_motion, HOLD + super::functional::HOLD)
+            && super::functional::end_hold_ready(&self.poses)
+    }
+
     pub(super) fn returned(
         &self,
         bone: super::Bone,
@@ -244,13 +257,14 @@ impl Movement {
         onset: MonoTime,
         end: MonoTime,
         bone: super::Bone,
+        horizontal_only: bool,
     ) -> Result<&'a [AccelerationSample], StepIssue> {
         let limb = !super::uses_velocity_procrustes(bone);
         let last = all.last().ok_or(StepIssue::Missing)?;
         if self.gap || !recent(end, Some(last.at), MAX_GAP) {
             return Err(StepIssue::Gap);
         }
-        if self.active(end) {
+        if !horizontal_only && self.active(end) {
             return Err(StepIssue::Moving);
         }
         let threshold = self.threshold();
@@ -262,7 +276,13 @@ impl Movement {
             .iter()
             .fold(Vector::ZERO, |v, s| v + s.acceleration)
             .scale(1.0 / (all.len() - tail) as f32);
-        let moving = |s: &AccelerationSample| (s.acceleration - rest).length() > threshold;
+        let moving = |s: &AccelerationSample| {
+            let mut delta = s.acceleration - rest;
+            if horizontal_only {
+                delta = delta.project_xz();
+            }
+            delta.length() > threshold
+        };
         if all[tail..].iter().any(moving) {
             return Err(StepIssue::Moving);
         }

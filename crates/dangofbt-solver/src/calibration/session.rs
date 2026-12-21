@@ -11,6 +11,11 @@ const STAND_TIME: Duration = Duration::from_millis(260);
 const MAX_BEND_RISE_METRES: f32 = 0.06;
 const PREPARE_SECONDS: u8 = 2;
 
+fn reliable_travel(fit: StrideFit) -> bool {
+    let distance = fit.tracker_offset.project_xz().length();
+    distance >= MIN_HEAD_PATH_METRES && fit.error_metres <= 0.25 * distance
+}
+
 fn leg_cue(motion: StepMotion) -> bool {
     matches!(motion, StepMotion::Bend | StepMotion::Heels)
 }
@@ -623,6 +628,14 @@ impl StepMounting {
             if Bone::ALL.into_iter().any(|b| {
                 self.needs_motion(b, motion) && self.movement[b.index()].pose_available(at)
             }) {
+                if motion == StepMotion::Lean {
+                    for bone in Bone::ALL.into_iter().filter(|&b| is_torso_bone(b)) {
+                        let estimate = &mut self.estimates[bone.index()];
+                        if matches!(estimate, StepEstimate::Disputed(_)) {
+                            *estimate = StepEstimate::Empty;
+                        }
+                    }
+                }
                 self.automatic_retry = false;
                 self.prepare_motion(at, motion, 0);
                 return;
@@ -663,9 +676,6 @@ impl StepMounting {
     ) {
         for bone in Bone::ALL.into_iter().filter(|&b| is_torso_bone(b)) {
             let i = bone.index();
-            let Some(stride) = &mut self.results[i] else {
-                continue;
-            };
             let m = &self.movement[i];
             if m.gap || !m.pose_settled(at) {
                 continue;
@@ -675,8 +685,21 @@ impl StepMounting {
             };
             // A squat can include a side bend or a pelvic tuck. Only refine an agreeing stride.
             let hinge = crate::yaw_rotation(yaw);
-            if stride.heading_alignment.angle_between(hinge) <= 20_f32.to_radians() {
-                stride.heading_alignment = hinge;
+            if let Some(stride) = &mut self.results[i] {
+                if stride.heading_alignment.angle_between(hinge) <= 20_f32.to_radians() {
+                    stride.heading_alignment = hinge;
+                }
+            } else if let StepEstimate::Candidate(travel) | StepEstimate::Disputed(travel) =
+                self.estimates[i]
+                && travel.stride.is_some_and(reliable_travel)
+                && travel.heading_alignment.angle_between(hinge) <= CUE_AGREEMENT
+                && self.head_quiet(STAND_TIME)
+            {
+                self.estimates[i] = StepEstimate::Candidate(StepMountingResult {
+                    heading_alignment: hinge,
+                    stride: None,
+                });
+                self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
             }
         }
     }
@@ -729,12 +752,14 @@ impl StepMounting {
             return;
         };
         let expired = elapsed >= RECORD_TIMEOUT;
+        let mut landed = [None; BONE_COUNT];
         // Evaluate a bilateral movement together so one early return cannot restart the other leg.
         if !expired {
             if elapsed < functional::MIN_RECORDING || !self.head_quiet(STAND_TIME) {
                 return;
             }
             let mut attempted = false;
+            let mut probe = [false; 2];
             for bone in Bone::ALL {
                 if !self.needs_motion(bone, motion) {
                     continue;
@@ -748,14 +773,45 @@ impl StepMounting {
                 }
                 if m.attempted(motion) {
                     if !m.returned(bone, motion, at) {
-                        self.progress.bones[bone.index()] = Some(StepIssue::Moving);
-                        return;
+                        let i = bone.index();
+                        if motion != StepMotion::Heels
+                            || m.gap
+                            || !matches!(self.estimates[i], StepEstimate::Candidate(travel)
+                                if travel.stride.is_some_and(reliable_travel))
+                        {
+                            self.progress.bones[i] = Some(StepIssue::Moving);
+                            return;
+                        }
+                        if self.progress.bones[i] == Some(StepIssue::Moving) || !m.heel_landed(bone)
+                        {
+                            return;
+                        }
+                        probe[usize::from(bone == Bone::RightFoot)] = true;
                     }
                     attempted = true;
                 }
             }
             if !attempted {
                 return;
+            }
+            for (bone, probe) in [Bone::LeftFoot, Bone::RightFoot].into_iter().zip(probe) {
+                if !probe {
+                    continue;
+                }
+                let i = bone.index();
+                let Ok(functional::AxisFit::Ready(yaw)) = functional::fit_axis(
+                    &self.movement[i].poses,
+                    bone,
+                    motion,
+                    reference,
+                    self.progress.algorithm,
+                    functional::Evidence::HeelTravel,
+                ) else {
+                    // Only probe once. A later normal return still gets the full fit.
+                    self.progress.bones[i] = Some(StepIssue::Moving);
+                    return;
+                };
+                landed[i] = Some(yaw);
             }
         }
 
@@ -768,7 +824,10 @@ impl StepMounting {
         for bone in Bone::ALL {
             let i = bone.index();
             let m = &self.movement[i];
-            let stride = self.results[i];
+            let stride = match (self.progress.bones[i], self.estimates[i]) {
+                (Some(StepIssue::ReadyEstimate), StepEstimate::Candidate(prior)) => Some(prior),
+                _ => self.results[i],
+            };
             let check_stride = stride.is_some()
                 && leg_cue(motion)
                 && !self.automatic_retry
@@ -782,20 +841,33 @@ impl StepMounting {
             } else if invalid_bend {
                 self.estimates[i] = StepEstimate::Empty;
                 Err(StepIssue::Inconsistent)
+            } else if let Some(yaw) = landed[i] {
+                Ok(functional::AxisFit::Ready(yaw))
             } else {
+                let settled = m.pose_settled(at) && self.head_quiet(STAND_TIME);
+                let returned = settled && m.returned(bone, motion, at);
+                let held_heel = motion == StepMotion::Heels
+                    && expired
+                    && settled
+                    && !returned
+                    && matches!(self.estimates[i], StepEstimate::Candidate(travel)
+                        if travel.stride.is_some_and(reliable_travel));
                 let fit = functional::fit_axis(
                     &m.poses,
                     bone,
                     motion,
                     reference,
                     self.progress.algorithm,
-                    None,
+                    if held_heel {
+                        functional::Evidence::HeelTravel
+                    } else {
+                        functional::Evidence::None
+                    },
                 );
                 if (!check_stride && !expired && m.attempted(motion))
                     || matches!(fit, Err(StepIssue::Gap | StepIssue::Missing))
-                    || (m.pose_settled(at)
-                        && self.head_quiet(STAND_TIME)
-                        && m.returned(bone, motion, at))
+                    || returned
+                    || held_heel
                 {
                     fit
                 } else {
@@ -804,7 +876,12 @@ impl StepMounting {
             };
             // A peer's cue can contradict a completed stride, but a poor cue cannot veto it.
             if let Some(stride) = stride {
-                if let Ok(functional::AxisFit::Ready(yaw)) = estimate
+                if self.results[i].is_none()
+                    && matches!(estimate, Err(StepIssue::Gap | StepIssue::Missing))
+                {
+                    self.estimates[i] = StepEstimate::Empty;
+                    self.progress.bones[i] = Some(StepIssue::Gap);
+                } else if let Ok(functional::AxisFit::Ready(yaw)) = estimate
                     && stride
                         .heading_alignment
                         .angle_between(crate::yaw_rotation(yaw))
@@ -916,7 +993,11 @@ impl StepMounting {
                         StepMotion::Step,
                         reference,
                         StepMountingAlgorithm::Quick,
-                        (guided && estimate.is_some()).then_some(&mut arcs),
+                        if guided && estimate.is_some() {
+                            functional::Evidence::StrideArcs(&mut arcs)
+                        } else {
+                            functional::Evidence::None
+                        },
                     )
                 } else {
                     Err(StepIssue::Weak)
@@ -979,13 +1060,26 @@ impl StepMounting {
                             continue;
                         }
                         Some(_) if guided && moving => {
-                            // An unsettled endpoint can resolve the half-turn, not measure travel.
-                            let signed = if (axis - travel).cos() < 0.0 {
-                                axis + std::f32::consts::PI
-                            } else {
-                                axis
-                            };
-                            fit.heading_alignment = crate::yaw_rotation(signed);
+                            // Vertical noise can keep a planted tracker active. Require quiet XZ travel
+                            // and the full gait fit before skipping the directed cue.
+                            let delta = nearest_axis_delta(axis, travel);
+                            if delta.abs() <= 4_f32.to_radians()
+                                && head.length() >= MIN_HEAD_PATH_METRES
+                                && fit.stride.is_some_and(reliable_travel)
+                                && movement
+                                    .window(&self.tracker_samples[i], onset, end, bone, true)
+                                    .is_ok()
+                                && functional::estimate(
+                                    &movement.poses,
+                                    bone,
+                                    StepMotion::Step,
+                                    reference,
+                                )
+                                .is_ok()
+                            {
+                                self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
+                            }
+                            fit.heading_alignment = crate::yaw_rotation(travel + delta);
                             fit.stride = None;
                         }
                         Some(yaw) => fit.heading_alignment = crate::yaw_rotation(yaw),
@@ -998,6 +1092,13 @@ impl StepMounting {
                         heading_alignment: crate::yaw_rotation(nearest_axis_delta(axis, 0.0)),
                         stride: None,
                     });
+                }
+                (Err(_), Some(fit)) if guided && moving && is_torso_bone(bone) => {
+                    // An unsettled stride can corroborate a squat, never replace it.
+                    if fit.stride.is_some_and(reliable_travel) {
+                        self.estimates[i] = StepEstimate::Disputed(*fit);
+                    }
+                    continue;
                 }
                 (Err(_), _) if guided && moving => continue,
                 _ => {}

@@ -912,7 +912,7 @@ impl StepMounting {
             let trim_anchor = walk_start.unwrap_or(first_head.at);
             let limb = !uses_velocity_procrustes(bone);
             let m = &self.movement[index];
-            let window = match m.window(all_samples, trim_anchor, last_head.at, bone) {
+            let window = match m.window(all_samples, trim_anchor, last_head.at, bone, false) {
                 Ok(window) => window,
                 Err(StepIssue::Missing)
                     if m.pose_fresh(last_head.at) || (!quick && m.pose_settled(last_head.at)) =>
@@ -2460,6 +2460,73 @@ mod tests {
     }
 
     #[test]
+    fn guided_vertical_noise_does_not_repeat_a_confirmed_stride() {
+        for (bone, peer) in [
+            (Bone::LeftUpperLeg, false),
+            (Bone::LeftFoot, false),
+            (Bone::LeftFoot, true),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(bone, 1)]
+                    .into_iter()
+                    .chain(peer.then_some((Bone::RightFoot, 2))),
+            );
+            let yaw = 3.13;
+            let mut cue = None;
+            for ms in (0..=9000).step_by(20) {
+                let t = ms as f32 * 0.001 - 0.8;
+                let (z, a) = smooth_step_kinematics(t, 1.0, -0.6);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let swing = 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+                let p = step.progress();
+                if p.motion == StepMotion::Heels && p.prepare_seconds == 0 {
+                    cue.get_or_insert(t);
+                }
+                let phase = cue.map_or(0.0, |start| (t - start - 0.4).clamp(0.0, 1.0));
+                let lift = -0.65 * (std::f32::consts::PI * phase).sin();
+                let wobble = 0.4 * (std::f32::consts::TAU * phase).sin();
+                step.observe_tracker_pose(1, at(ms), flexion(yaw + wobble, swing + lift));
+                if peer {
+                    step.observe_tracker_pose(2, at(ms), flexion(-0.7, lift));
+                }
+                let noise = if ms < 1800 {
+                    0.0
+                } else if ms % 40 == 0 {
+                    0.6
+                } else {
+                    -0.6
+                };
+                step.observe_tracker_acceleration(
+                    1,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(yaw + 0.04)
+                            .rotate_vector(Vector::Z.scale(a) + Vector::Y.scale(noise)),
+                    },
+                );
+                step.advance(at(ms));
+                assert_ne!(step.progress().motion, StepMotion::Bend);
+                if !step.measuring() {
+                    break;
+                }
+            }
+            assert_eq!(cue.is_some(), peer);
+            assert_eq!(step.progress().retry, 0);
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            let fit = step.result(bone).unwrap();
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(yaw))
+                    < 0.01
+            );
+            assert!(fit.stride.is_none());
+        }
+    }
+
+    #[test]
     fn guided_curved_stride_uses_travel_to_check_a_clean_bend() {
         let leg = Bone::LeftUpperLeg;
         let yaw = 3.06;
@@ -2661,6 +2728,67 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn guided_held_heel_requires_independent_travel_and_a_clean_lift() {
+        let bone = Bone::RightFoot;
+        let yaw = -2.8;
+        for (travel, pivot, accept) in [
+            (Some(yaw + 0.08), 0.0, true),
+            (None, 0.0, false),
+            (Some(yaw + 0.4), 0.0, false),
+            (Some(yaw), 0.18, false),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+            let mut cue = None;
+            for ms in (0..=18_000).step_by(20) {
+                let t = ms as f32 * 0.001;
+                let (z, a) = smooth_step_kinematics(t - 0.8, 1.0, -0.6);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                if let Some(direction) = travel {
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(direction)
+                                .rotate_vector(Vector::Z.scale(a)),
+                        },
+                    );
+                }
+                let p = step.progress();
+                if p.motion == StepMotion::Heels && p.prepare_seconds == 0 {
+                    cue.get_or_insert(t);
+                }
+                let phase = cue.map_or(0.0, |start| ((t - start - 0.4) / 2.0).clamp(0.0, 1.0));
+                let lift = (std::f32::consts::PI * phase).sin();
+                let landing = ((phase - 0.9) * 10.0).clamp(0.0, 1.0);
+                let twist = 0.10 * landing + pivot * (std::f32::consts::TAU * phase).sin();
+                let pose = flexion(yaw, -0.96 * lift - 0.10 * landing)
+                    * Rotation::from_axis_angle(Vector::Y, twist);
+                step.observe_tracker_pose(1, at(ms), pose);
+                step.advance(at(ms));
+                if !step.measuring() || step.progress().retry > 0 {
+                    if accept {
+                        assert!((2.4..4.0).contains(&(t - cue.unwrap())));
+                    }
+                    break;
+                }
+            }
+            assert!(cue.is_some());
+            assert_eq!(step.progress().retry, u8::from(!accept));
+            if accept {
+                let fit = step.result(bone).unwrap();
+                assert!(
+                    fit.heading_alignment
+                        .angle_between(crate::yaw_rotation(yaw))
+                        < 0.01
+                );
+            } else {
+                assert!(step.result(bone).is_none());
             }
         }
     }
@@ -3153,6 +3281,80 @@ mod tests {
                     < 2_f32.to_radians(),
                 "{bone:?}: {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn guided_squat_replaces_lean_only_with_matching_torso_travel() {
+        use Bone::{Hip, LeftLowerLeg, UpperChest};
+        for (offset, gap, skip) in [(0.0, false, true), (1.5, false, false), (0.0, true, false)] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(Hip, 1), (UpperChest, 2), (LeftLowerLeg, 3)],
+            );
+            let mut cue = None;
+            let torso = [(Hip, 3.04), (UpperChest, -0.76)];
+            for ms in (0..=9000).step_by(20) {
+                let t = ms as f32 * 0.001;
+                let (z, a) = smooth_step_kinematics(t - 0.8, 1.0, -0.6);
+                let p = step.progress();
+                if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    cue.get_or_insert(t);
+                }
+                let bend = cue.map_or(0.0, |start| {
+                    (std::f32::consts::PI * ((t - start - 0.4) / 1.6).clamp(0.0, 1.0)).sin()
+                });
+                step.observe_head_pose(
+                    at(ms),
+                    Point::new(0.0, 1.6 - 0.2 * bend, z),
+                    Rotation::IDENTITY,
+                );
+                for (id, (_, yaw)) in torso.into_iter().enumerate() {
+                    let id = id as u64 + 1;
+                    let noise = if ms < 1800 {
+                        0.0
+                    } else if ms % 40 == 0 {
+                        0.6
+                    } else {
+                        -0.6
+                    };
+                    step.observe_tracker_acceleration(
+                        id,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(yaw + 0.1)
+                                .rotate_vector(Vector::Z.scale(a) + Vector::Y.scale(noise)),
+                        },
+                    );
+                    step.observe_tracker_pose(id, at(ms), flexion(yaw + offset, -0.5 * bend));
+                    if gap && id == 1 && bend > 0.8 {
+                        step.tracker_gap(id);
+                    }
+                }
+                step.observe_tracker_pose(3, at(ms), flexion(1.1, -0.4 * bend));
+                step.advance(at(ms));
+                if !step.measuring() || step.progress().motion == StepMotion::Lean {
+                    break;
+                }
+            }
+            assert!(cue.is_some());
+            assert_eq!(step.progress().retry, 0);
+            if skip {
+                assert_eq!(step.status(), StepMountingStatus::Done);
+                assert_eq!(step.progress().motion, StepMotion::Bend);
+                for (bone, yaw) in torso {
+                    let fit = step.result(bone).unwrap();
+                    assert!(
+                        fit.heading_alignment
+                            .angle_between(crate::yaw_rotation(yaw))
+                            < 0.01
+                    );
+                }
+            } else {
+                assert_eq!(step.progress().motion, StepMotion::Lean);
+            }
         }
     }
 
