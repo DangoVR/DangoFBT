@@ -44,9 +44,22 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Read-only configuration import from SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`),
   multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
   layout support
+- In-app desktop updater under **Settings → About** with Stable/Beta channel selection, opt-in
+  daily background checks, and a top-bar update indicator: verifies Ed25519 manifests and SHA-256
+  digests, hands off Windows Setup upgrades silently (`/APPUPDATE=1`) through an out-of-directory
+  helper, updates clean portable ZIP/tar archives via `nsh/updater`, and falls back to manual
+  download instructions for mixed, read-only, or package-managed installations
+- Release verification and signing tooling (`tools/dangofbt-release`), split-trust GitHub Actions
+  release workflow (`.github/workflows/release.yml`), release runbook (`docs/RELEASE_RUNBOOK.md`),
+  headless `dangofbt-server` archive packaging, and cross-platform release signing hooks (Windows
+  Authenticode and `SignedUninstaller`, macOS Developer ID/notarization `.dmg`/`.zip`, Android
+  release keystore APK/AAB, and iPadOS build-number and DriverKit entitlement checks)
 
 ### Changed
 
+- **Settings → About** displays the integer build number alongside version, commit SHA, and build
+  time; updater preferences are stored at machine scope outside wearer profiles, and restarts
+  block while recordings, calibration, firmware flashing, or SteamVR are active
 - Windows Setup now offers two SteamVR choices and three optional tasks: firewall exceptions,
   ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
 - Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses

@@ -39,9 +39,20 @@
   动画导出
 - SlimeVR v21（`vrconfig.yml`）与 v22（`global.json`）配置只读导入、多配置档案管理，以及 30
   种界面语言（内置 Noto Sans SC UI 字体并支持 RTL 布局）
+- 在**设置 → 关于**中新增桌面端应用更新功能，支持切换稳定版/测试版发布通道、按需开启每天一次
+  后台检查以及顶部栏新版本提示：支持校验 Ed25519 更新清单与 SHA-256 摘要，通过安装目录外的
+  辅助程序以 `/APPUPDATE=1` 静默移交 Windows 安装程序升级，通过 `nsh/updater` 原地更新干净的
+  便携版 ZIP/tar 压缩包，并对包含用户文件、只读或由包管理器维护的安装目录提供手动下载指引
+- 新增发布校验与清单签名工具（`tools/dangofbt-release`）、分层信任 GitHub Actions 发布流水线
+  （`.github/workflows/release.yml`）、发布操作手册（`docs/RELEASE_RUNBOOK.md`）、无界面
+  `dangofbt-server` 打包脚本，以及跨平台发布签名钩子（Windows Authenticode 与
+  `SignedUninstaller`、macOS Developer ID 签名/公证及 `.dmg`/`.zip`、Android 正式签名密钥库与
+  APK/AAB、iPadOS 构建号与 DriverKit 权限校验）
 
 ### 变更
 
+- **设置 → 关于**现一并显示整数构建号；更新通道与自动检查偏好按本机范围保存（不随佩戴者配置
+  档案切换），且在录制、校准、固件刷写或 SteamVR 运行期间会阻止重启更新
 - Windows 安装程序保留两项 SteamVR 选择。系统选项精简为添加防火墙例外、安装 ESP USB 驱动和
   创建桌面快捷方式。只有 Wi-Fi 版追踪器需要 ESP 驱动，接收器版无需安装。
 - 升级时，Windows 安装程序会自动关闭正在运行的 DangoFBT，升级完成后重新启动。
