@@ -94,6 +94,7 @@ impl PoseBridge {
             .last_reset
             .map_or(0, |reset| reset.seq);
         let mut next_send = Instant::now();
+        let mut read_timeout = BRIDGE_INTERVAL;
         let mut tx = Vec::with_capacity(8192);
         if matches!(self.protocol, OscBridgeMode::Vmc { .. }) {
             self.send_vmc_init_request(engine);
@@ -107,10 +108,22 @@ impl PoseBridge {
                 Ok(false) => break Ok(()),
                 Err(error) => break Err(error),
             }
-            if Instant::now() < next_send {
+            // A wrist packet just before the deadline must not postpone output by another 16 ms.
+            let now = Instant::now();
+            let remaining = next_send.saturating_duration_since(now);
+            let timeout = if remaining.is_zero() {
+                BRIDGE_INTERVAL
+            } else {
+                remaining
+            };
+            if timeout != read_timeout {
+                self.socket.set_read_timeout(Some(timeout))?;
+                read_timeout = timeout;
+            }
+            if !remaining.is_zero() {
                 continue;
             }
-            next_send = Instant::now() + BRIDGE_INTERVAL;
+            next_send = now + BRIDGE_INTERVAL;
             let now = ingress.now();
             prune_stale_peers(&mut peers, &ingress, now);
             while let Some(update) = updates.poll() {
