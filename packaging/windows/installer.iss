@@ -27,6 +27,7 @@ RestartApplications=no
 UninstallDisplayIcon={app}\@AppName@.exe
 UninstallDisplayName=@AppName@
 SetupIconFile=@AppName@\nsh\icon.ico
+@SignDirectives@
 
 [Languages]
 @Languages@
@@ -56,13 +57,15 @@ Type: files; Name: "{app}\dangofbt-bindings-provider.exe"
 Type: files; Name: "{app}\slimevr-bindings-provider.exe"
 Type: files; Name: "{app}\nsh\assets\assets\icon.png"
 Type: files; Name: "{app}\nsh\assets\assets\fonts\NotoSansSC-UI[wght].woff2"
+Type: files; Name: "{app}\nsh\assets\standalone-inventory.json"
 
 [Files]
-Source: "@AppName@\*"; Excludes: "drivers\@DriverId@\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "@AppName@\*"; Excludes: "\drivers\@DriverId@,\nsh\assets\standalone-inventory.json"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "@AppName@\drivers\@DriverId@\*"; DestDir: "{app}\drivers\@DriverBuild@\@DriverId@"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 Source: "current.txt"; DestDir: "{app}\drivers"; Flags: ignoreversion
 Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "install.pending"; Tasks: steamvr_install; Check: not IsAppUpdate; Flags: ignoreversion
 Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "keep"; Tasks: steamvr_keep; Check: WriteKeepMarker; Flags: ignoreversion
+@UpdaterHelperFile@
 
 [Icons]
 Name: "{autoprograms}\@AppName@"; Filename: "{app}\@AppName@.exe"; AppUserModelID: "@AppId@"
@@ -137,7 +140,7 @@ begin
     Exit;
   end;
 
-  AppWasRunning := InstalledAppRunning;
+  AppWasRunning := not IsAppUpdate and InstalledAppRunning;
   SaveKeep := not IsAppUpdate and (not IsUpgrade or
     (Pos('steamvr_keep', Lowercase(ExpandConstant('{param:TASKS|},{param:MERGETASKS|}'))) > 0));
 end;

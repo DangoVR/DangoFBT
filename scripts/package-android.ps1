@@ -1,12 +1,15 @@
 <#
 .SYNOPSIS
-Packages DangoFBT as an Android APK using the installed Android SDK, NDK, and `nsh.exe`.
+Packages DangoFBT as an Android APK or AAB using the installed Android SDK, NDK, and `nsh.exe`.
 
 .DESCRIPTION
 Auto-detects ANDROID_HOME (`%LOCALAPPDATA%\Android\Sdk`) and ANDROID_NDK_HOME (latest under `ndk\`),
+verifies `android\libs\dangofbt-android-glue.jar` matches `android\java\src\**\*.java`,
 stamps build metadata, and runs `nsh.exe package . --target android`.
+Release keystore passwords are read exclusively from `$env:NSH_KEYSTORE_PASSWORD` (never via CLI args).
 `nsh.json` uses the checked-in `android\libs\dangofbt-android-glue.jar`.
-After changing the Java sources, rebuild the JAR with `scripts/build-android-glue.sh` before packaging.
+After changing the Java sources, rebuild the JAR with `scripts/build-android-glue.sh` (or pass
+`-RebuildGlue`) before packaging.
 #>
 [CmdletBinding()]
 param(
@@ -14,12 +17,45 @@ param(
     [string]$OutDir = ".nsh\out",
     [string]$NshExe = "nsh.exe",
     [string]$AndroidId = "dev.dangovr.dangofbt",
+    [ValidateSet("apk", "aab")]
+    [string]$Format = "apk",
+    [string]$Keystore = $env:DANGOFBT_ANDROID_KEYSTORE,
+    [string]$KeyAlias = $env:DANGOFBT_ANDROID_KEY_ALIAS,
+    [switch]$RequireReleaseSigning,
+    [switch]$RebuildGlue,
+    [switch]$SkipGlueCheck,
     [switch]$Run,
     [switch]$VerboseNsh
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
+
+if ($Format -eq "aab" -and $Run) {
+    throw "-Run cannot be used with -Format aab (Android App Bundles cannot be installed directly via adb)."
+}
+
+$hasKeystore = -not [string]::IsNullOrWhiteSpace($Keystore)
+$hasKeyAlias = -not [string]::IsNullOrWhiteSpace($KeyAlias)
+$hasKeystorePassword = -not [string]::IsNullOrWhiteSpace($env:NSH_KEYSTORE_PASSWORD)
+
+if ($RequireReleaseSigning) {
+    $missing = [System.Collections.Generic.List[string]]::new()
+    if (-not $hasKeystore) { $missing.Add("-Keystore / DANGOFBT_ANDROID_KEYSTORE") }
+    if (-not $hasKeyAlias) { $missing.Add("-KeyAlias / DANGOFBT_ANDROID_KEY_ALIAS") }
+    if (-not $hasKeystorePassword) { $missing.Add("NSH_KEYSTORE_PASSWORD env var") }
+    if ($missing.Count -gt 0) {
+        throw "Release signing required (-RequireReleaseSigning) but missing: $($missing -join ', ')"
+    }
+}
+if ($hasKeystore -or $hasKeyAlias) {
+    if (-not ($hasKeystore -and $hasKeyAlias -and $hasKeystorePassword)) {
+        throw "Incomplete Android signing configuration: provide -Keystore, -KeyAlias, and env var NSH_KEYSTORE_PASSWORD together."
+    }
+    if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
+        throw "Android keystore file not found: $Keystore"
+    }
+}
 
 # Refresh Windows Machine + User PATH so nsh.exe/cargo.exe/jdk resolve when invoked from WSL.
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
@@ -51,6 +87,160 @@ if ([string]::IsNullOrWhiteSpace($env:ANDROID_NDK_HOME) -or -not (Test-Path -Lit
     throw "Android NDK not found under $env:ANDROID_HOME\ndk. Install NDK (Side by side) in Android Studio SDK Manager."
 }
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+
+function Find-AndroidPlatformJar {
+    param([Parameter(Mandatory = $true)][string]$SdkHome)
+    if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_JAR) -and (Test-Path -LiteralPath $env:ANDROID_JAR -PathType Leaf)) {
+        return $env:ANDROID_JAR
+    }
+    $platformsDir = Join-Path $SdkHome "platforms"
+    if (-not (Test-Path -LiteralPath $platformsDir -PathType Container)) { return $null }
+    $jars = @(
+        Get-ChildItem -LiteralPath $platformsDir -Directory |
+            Sort-Object { if ($_.Name -match '(\d+)') { [int]$Matches[1] } else { 0 } } -Descending |
+            ForEach-Object { Join-Path $_.FullName "android.jar" } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+    )
+    if ($jars.Count -gt 0) { return $jars[0] }
+    return $null
+}
+
+function Find-JavacExe {
+    $cmd = Get-Command javac.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $cmd = Get-Command javac -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    if (-not [string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
+        $cand = Join-Path $env:JAVA_HOME "bin\javac.exe"
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { return $cand }
+    }
+    return $null
+}
+
+function Get-StreamSha256Hex {
+    param([Parameter(Mandatory = $true)][IO.Stream]$Stream)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($Stream)).Replace('-', '').ToLowerInvariant())
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Invoke-RebuildAndroidGlue {
+    $bashCmd = Get-Command bash.exe -ErrorAction SilentlyContinue
+    if (-not $bashCmd) {
+        $bashCmd = Get-Command bash -ErrorAction SilentlyContinue
+    }
+    if (-not $bashCmd) {
+        throw "Cannot run scripts/build-android-glue.sh (-RebuildGlue): bash not found on PATH."
+    }
+    Write-Host "`n== rebuild android\libs\dangofbt-android-glue.jar" -ForegroundColor Cyan
+    & $bashCmd.Source "scripts/build-android-glue.sh"
+    if ($LASTEXITCODE -ne 0) {
+        throw "scripts/build-android-glue.sh failed with exit code $LASTEXITCODE"
+    }
+}
+
+if ($RebuildGlue) {
+    Invoke-RebuildAndroidGlue
+}
+
+if (-not $SkipGlueCheck) {
+    $glueJar = Join-Path $PWD "android\libs\dangofbt-android-glue.jar"
+    if (-not (Test-Path -LiteralPath $glueJar -PathType Leaf)) {
+        throw "Missing Android glue JAR: $glueJar. Run scripts/build-android-glue.sh (or pass -RebuildGlue) before packaging."
+    }
+    $javaRoot = Join-Path $PWD "android\java\src"
+    if (Test-Path -LiteralPath $javaRoot -PathType Container) {
+        $javaFiles = @(Get-ChildItem -LiteralPath $javaRoot -Recurse -Filter "*.java" -File | Sort-Object FullName)
+        if ($javaFiles.Count -gt 0) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $jarClassHashes = @{}
+            $jarZip = [System.IO.Compression.ZipFile]::OpenRead($glueJar)
+            try {
+                foreach ($entry in $jarZip.Entries) {
+                    $norm = $entry.FullName.Replace('\', '/')
+                    if ($norm.EndsWith(".class", [StringComparison]::Ordinal)) {
+                        $s = $entry.Open()
+                        try {
+                            $jarClassHashes[$norm] = Get-StreamSha256Hex -Stream $s
+                        } finally {
+                            $s.Dispose()
+                        }
+                    }
+                }
+            } finally {
+                $jarZip.Dispose()
+            }
+
+            $javaRootPrefix = $javaRoot.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            $missingClasses = [System.Collections.Generic.List[string]]::new()
+            foreach ($jf in $javaFiles) {
+                $relJava = $jf.FullName.Substring($javaRootPrefix.Length).Replace('\', '/')
+                $expectedClass = [IO.Path]::ChangeExtension($relJava, ".class").Replace('\', '/')
+                if (-not $jarClassHashes.ContainsKey($expectedClass)) {
+                    $missingClasses.Add($expectedClass)
+                }
+            }
+            if ($missingClasses.Count -gt 0) {
+                throw "Android glue JAR ($glueJar) is missing compiled class(es): $($missingClasses -join ', '). Run scripts/build-android-glue.sh (or pass -RebuildGlue) before packaging."
+            }
+
+            # Deterministic bytecode freshness check (independent of filesystem mtimes or .git presence).
+            $javacExe = Find-JavacExe
+            $androidJar = Find-AndroidPlatformJar -SdkHome $env:ANDROID_HOME
+            if ($javacExe -and $androidJar) {
+                $tmpClasses = Join-Path ([IO.Path]::GetTempPath()) ("dangofbt-glue-check-" + [Guid]::NewGuid().ToString("N"))
+                New-Item -ItemType Directory -Path $tmpClasses -Force | Out-Null
+                try {
+                    $javacHelp = (& $javacExe --help 2>&1) -join "`n"
+                    $javacArgs = if ($javacHelp -match '--release') {
+                        @("--release", "11", "-classpath", $androidJar, "-d", $tmpClasses)
+                    } else {
+                        @("-source", "8", "-target", "8", "-classpath", $androidJar, "-d", $tmpClasses)
+                    }
+                    $javacArgs += @($javaFiles | ForEach-Object { $_.FullName })
+                    & $javacExe @javacArgs
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "javac failed while verifying Android glue sources against $glueJar"
+                    }
+                    $tmpPrefix = $tmpClasses.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+                    $builtHashes = @{}
+                    foreach ($cf in (Get-ChildItem -LiteralPath $tmpClasses -Recurse -Filter "*.class" -File)) {
+                        $relClass = $cf.FullName.Substring($tmpPrefix.Length).Replace('\', '/')
+                        $fs = [IO.File]::OpenRead($cf.FullName)
+                        try {
+                            $builtHashes[$relClass] = Get-StreamSha256Hex -Stream $fs
+                        } finally {
+                            $fs.Dispose()
+                        }
+                    }
+                    $mismatches = [System.Collections.Generic.List[string]]::new()
+                    foreach ($key in $builtHashes.Keys) {
+                        if (-not $jarClassHashes.ContainsKey($key) -or $jarClassHashes[$key] -ne $builtHashes[$key]) {
+                            $mismatches.Add($key)
+                        }
+                    }
+                    foreach ($key in $jarClassHashes.Keys) {
+                        if (-not $builtHashes.ContainsKey($key)) {
+                            $mismatches.Add("stale:$key")
+                        }
+                    }
+                    if ($mismatches.Count -gt 0) {
+                        throw "Android glue JAR ($glueJar) bytecode does not match android\java\src ($($mismatches -join ', ')). Run scripts/build-android-glue.sh (or pass -RebuildGlue) before packaging."
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $tmpClasses) {
+                        Remove-Item -LiteralPath $tmpClasses -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            } elseif ($RequireReleaseSigning) {
+                throw "Cannot verify Android glue JAR bytecode (-RequireReleaseSigning requires javac and android.jar, or pass -RebuildGlue)."
+            }
+        }
+    }
+}
 
 $ndkLlvmBin = Join-Path $env:ANDROID_NDK_HOME "toolchains\llvm\prebuilt\windows-x86_64\bin"
 if (Test-Path -LiteralPath $ndkLlvmBin) {
@@ -95,7 +285,10 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
 Write-Host "ANDROID_HOME=$($env:ANDROID_HOME)" -ForegroundColor DarkGray
 Write-Host "ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME)" -ForegroundColor DarkGray
 
-$argsList = @("package", ".", "--target", "android", "--abi", $Abi, "--id", $AndroidId, "--out", $OutDir)
+$argsList = @("package", ".", "--target", "android", "--format", $Format, "--abi", $Abi, "--id", $AndroidId, "--out", $OutDir)
+if ($hasKeystore) {
+    $argsList += @("--keystore", $Keystore, "--key-alias", $KeyAlias)
+}
 if ($Run) {
     $argsList += "--run"
 }
