@@ -2,6 +2,10 @@
 
 Start DangoFBT before or after SteamVR. On Windows and Linux, controller shortcuts connect when SteamVR starts and reconnect when it restarts. DangoFBT stays open when SteamVR exits unless you enable **Close with SteamVR** under **Settings → Behavior → Desktop**. VRChat OSC, VMC and BVH work without SteamVR.
 
+On Windows, the dashboard, calibration guide and controller shortcuts wait for SteamVR’s compositor and connect one at a time. Tracking can start before these features are ready.
+
+If **Settings → Logs** shows “Access is denied” for `vrserver`, run Steam, SteamVR and DangoFBT under the same Windows account without **Run as administrator**. Exit DangoFBT and restart SteamVR before opening your game again. Restarting the game alone can leave it waiting for the same SteamVR session.
+
 ## Bind controller buttons
 
 With SteamVR and DangoFBT running, open **SteamVR Settings → Controllers → Manage Controller Bindings**. Select **DangoFBT** with the three-color dango logo.
@@ -28,6 +32,8 @@ Native Wayland sessions do not support this window capture. The [Flatpak](#flatp
 
 - **SteamVR overlay app** adds the dashboard tab and tracker alerts. Turn it off to use only the calibration guide. The helper then exits when you finish or dismiss the guide.
 - **In-VR calibration guide** shows movement cues and measurement controls in the headset when the dashboard is closed. Turning it off leaves the measurement running on the desktop.
+
+On Windows, access denied or three consecutive failures pause the overlay. After correcting the problem, turn the affected switch off and back on or restart SteamVR.
 
 With both off, DangoFBT runs no overlay helper. Tracker output and controller shortcuts work independently.
 
