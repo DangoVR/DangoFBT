@@ -154,10 +154,55 @@ export function parseInlineMarkdown(input: string): MarkdownInline[] {
   return result;
 }
 
-const HEADING_RE = /^(#{1,3})\s+(.*)$/;
+const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const DIVIDER_RE = /^(?:---+|\*\*\*+|___+)\s*$/;
 const UNORDERED_ITEM_RE = /^(?:[-*•])\s+(.*)$/;
 const ORDERED_ITEM_RE = /^\d+[.)]\s+(.*)$/;
+const CJK_CHAR_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+const CJK_OPEN_PUNCT_RE = /[（【《「『〈〔“‘]/;
+const CJK_CLOSE_PUNCT_RE = /[）】》」』〉〕，。、；：！？’”]/;
+
+function leadingSpaceCount(line: string): number {
+  let count = 0;
+  while (count < line.length && (line[count] === " " || line[count] === "\t")) {
+    count += line[count] === "\t" ? 2 : 1;
+  }
+  return count;
+}
+
+function isBlockBoundary(trimmed: string): boolean {
+  return trimmed.length === 0
+    || DIVIDER_RE.test(trimmed)
+    || HEADING_RE.test(trimmed)
+    || trimmed.startsWith(">")
+    || UNORDERED_ITEM_RE.test(trimmed)
+    || ORDERED_ITEM_RE.test(trimmed);
+}
+
+/** Joins hard-wrapped Markdown continuation lines without inserting spurious spaces between CJK characters. */
+function joinWrappedLines(lines: readonly string[]): string {
+  if (lines.length === 0) return "";
+  if (lines.length === 1) return lines[0]!;
+  const parts: string[] = [lines[0]!];
+  let prev = lines[0]!;
+  for (let i = 1; i < lines.length; i += 1) {
+    const next = lines[i]!;
+    if (!next) continue;
+    if (prev.length > 0) {
+      const prevLast = prev[prev.length - 1]!;
+      const nextFirst = next[0]!;
+      const omitSpace = (CJK_CHAR_RE.test(prevLast) && CJK_CHAR_RE.test(nextFirst))
+        || CJK_OPEN_PUNCT_RE.test(prevLast)
+        || CJK_CLOSE_PUNCT_RE.test(nextFirst);
+      if (!omitSpace) {
+        parts.push(" ");
+      }
+    }
+    parts.push(next);
+    prev = next;
+  }
+  return parts.join("");
+}
 
 /** Parses Markdown text into structured safe blocks for native NSH rendering. */
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
@@ -196,17 +241,28 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
         quoteLines.push(cur.replace(/^>\s?/, ""));
         idx += 1;
       }
-      blocks.push({ kind: "blockquote", inlines: parseInlineMarkdown(quoteLines.join("\n")) });
+      blocks.push({ kind: "blockquote", inlines: parseInlineMarkdown(joinWrappedLines(quoteLines)) });
       continue;
     }
 
     if (UNORDERED_ITEM_RE.test(trimmed)) {
       const items: MarkdownInline[][] = [];
       while (idx < lines.length) {
-        const match = UNORDERED_ITEM_RE.exec(lines[idx]!.trim());
+        const rawItem = lines[idx]!;
+        const match = UNORDERED_ITEM_RE.exec(rawItem.trim());
         if (!match) break;
-        items.push(parseInlineMarkdown(match[1]!.trim()));
+        const baseIndent = leadingSpaceCount(rawItem);
+        const itemLines: string[] = [match[1]!.trim()];
         idx += 1;
+        while (idx < lines.length) {
+          const rawCont = lines[idx]!;
+          const cont = rawCont.trim();
+          if (cont.length === 0) break;
+          if (leadingSpaceCount(rawCont) <= baseIndent && isBlockBoundary(cont)) break;
+          itemLines.push(cont);
+          idx += 1;
+        }
+        items.push(parseInlineMarkdown(joinWrappedLines(itemLines)));
       }
       blocks.push({ kind: "list", ordered: false, items });
       continue;
@@ -215,10 +271,21 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     if (ORDERED_ITEM_RE.test(trimmed)) {
       const items: MarkdownInline[][] = [];
       while (idx < lines.length) {
-        const match = ORDERED_ITEM_RE.exec(lines[idx]!.trim());
+        const rawItem = lines[idx]!;
+        const match = ORDERED_ITEM_RE.exec(rawItem.trim());
         if (!match) break;
-        items.push(parseInlineMarkdown(match[1]!.trim()));
+        const baseIndent = leadingSpaceCount(rawItem);
+        const itemLines: string[] = [match[1]!.trim()];
         idx += 1;
+        while (idx < lines.length) {
+          const rawCont = lines[idx]!;
+          const cont = rawCont.trim();
+          if (cont.length === 0) break;
+          if (leadingSpaceCount(rawCont) <= baseIndent && isBlockBoundary(cont)) break;
+          itemLines.push(cont);
+          idx += 1;
+        }
+        items.push(parseInlineMarkdown(joinWrappedLines(itemLines)));
       }
       blocks.push({ kind: "list", ordered: true, items });
       continue;
@@ -227,20 +294,13 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     const paraLines: string[] = [];
     while (idx < lines.length) {
       const cur = lines[idx]!.trim();
-      if (
-        cur.length === 0
-        || DIVIDER_RE.test(cur)
-        || HEADING_RE.test(cur)
-        || cur.startsWith(">")
-        || UNORDERED_ITEM_RE.test(cur)
-        || ORDERED_ITEM_RE.test(cur)
-      ) {
+      if (isBlockBoundary(cur)) {
         break;
       }
       paraLines.push(cur);
       idx += 1;
     }
-    blocks.push({ kind: "paragraph", inlines: parseInlineMarkdown(paraLines.join("\n")) });
+    blocks.push({ kind: "paragraph", inlines: parseInlineMarkdown(joinWrappedLines(paraLines)) });
   }
 
   return blocks;

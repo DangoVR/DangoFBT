@@ -114,6 +114,76 @@ test("MarkdownText parser handles headings, lists, blockquotes, inline styles, a
     "list",
     "divider",
   ]);
+
+  // Hard-wrapped Keep-a-Changelog bullet lists (both CJK and English) stay inside a single list item
+  // without breaking inline bold, code, or link spans across indented continuation lines.
+  const wrappedChangelog = parseMarkdownBlocks([
+    "### 新增",
+    "",
+    "- 基于 Rust 与 Native Shell 的应用，支持 Windows、Linux（压缩包与",
+    "  Flatpak），提供服务端 `dangofbt-",
+    "  server` 与 [DangoVR",
+    "  文档](https://docs.dangovr.dev)",
+    "- 按本机范围保存（不随佩戴者配置",
+    "  档案切换），启用“",
+    "  **自动",
+    "  更新**",
+    "  ”",
+    "- **Fixed version",
+    "  2. Reconnect**",
+    "",
+    "#### Details",
+    "1. First wrapped",
+    "   English line with `inline",
+    "   code` and [Release",
+    "   Notes](https://updates.dangovr.dev)",
+    "2. Second **ordered",
+    "   item**",
+    "",
+    "Trailing paragraph.",
+  ].join("\n"));
+
+  expect(wrappedChangelog).toEqual([
+    { kind: "heading", level: 3, inlines: [{ kind: "text", text: "新增" }] },
+    {
+      kind: "list",
+      ordered: false,
+      items: [
+        [
+          { kind: "text", text: "基于 Rust 与 Native Shell 的应用，支持 Windows、Linux（压缩包与 Flatpak），提供服务端 " },
+          { kind: "code", text: "dangofbt- server" },
+          { kind: "text", text: " 与 " },
+          { kind: "link", label: "DangoVR 文档", href: "https://docs.dangovr.dev" },
+        ],
+        [
+          { kind: "text", text: "按本机范围保存（不随佩戴者配置档案切换），启用“" },
+          { kind: "bold", text: "自动更新" },
+          { kind: "text", text: "”" },
+        ],
+        [
+          { kind: "bold", text: "Fixed version 2. Reconnect" },
+        ],
+      ],
+    },
+    { kind: "heading", level: 3, inlines: [{ kind: "text", text: "Details" }] },
+    {
+      kind: "list",
+      ordered: true,
+      items: [
+        [
+          { kind: "text", text: "First wrapped English line with " },
+          { kind: "code", text: "inline code" },
+          { kind: "text", text: " and " },
+          { kind: "link", label: "Release Notes", href: "https://updates.dangovr.dev" },
+        ],
+        [
+          { kind: "text", text: "Second " },
+          { kind: "bold", text: "ordered item" },
+        ],
+      ],
+    },
+    { kind: "paragraph", inlines: [{ kind: "text", text: "Trailing paragraph." }] },
+  ]);
 });
 
 test("createAnnouncementsController loads cache, coalesces refresh, re-projects on locale/channel switch, and persists read state", async () => {
