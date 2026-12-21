@@ -12,8 +12,10 @@ nsh keygen dangofbt-updates
 
 This creates:
 
-- `dangofbt-updates.pub` — 32-byte base64 Ed25519 public key embedded into packaged apps (`nsh/assets/nsh-updater.json`) and stored as repository variable `DANGOFBT_UPDATER_PUBLIC_KEY`.
-- `dangofbt-updates.secret` — 32-byte base64 Ed25519 signing seed. Store an encrypted recovery copy offline (password manager / encrypted USB) and upload it only to the protected `release-sign` GitHub Environment as `DANGOFBT_UPDATER_SECRET_KEY`.
+- `dangofbt-updates.pub` — 32-byte base64 Ed25519 public key configured in `nsh.json` (`updater.publicKey`), embedded into packaged apps (`nsh/assets/nsh-updater.json`), and stored as repository variable `DANGOFBT_UPDATER_PUBLIC_KEY`.
+- `dangofbt-updates.secret` — 32-byte base64 Ed25519 signing seed. Keep it outside any git repository (`0600`), store an encrypted recovery copy offline (password manager / encrypted USB), and if CI signing is enabled, upload it only to the protected `release-sign` GitHub Environment as `DANGOFBT_UPDATER_SECRET_KEY`.
+
+If NSH `.nshpkg` / TSX OTA bundles (`updater.packages.roots`) are enabled later, keep that two-tier offline root + certified release keypair (`nsh keygen` + `nsh certify --apps dev.dangovr.dangofbt`) strictly separate from the full-app manifest keypair.
 
 Key hygiene rules:
 
@@ -38,6 +40,7 @@ Configure repository variables (**Settings → Secrets and variables → Actions
 | `DANGOFBT_UPDATER_PUBLIC_KEY` | `<base64 32-byte key>` | Embedded in `nsh-updater.json` and verified against the signing key |
 | `DANGOFBT_UPDATER_URL` | `https://updates.dangovr.dev/dangofbt/stable/latest.json` | Default stable manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_BETA_URL` | `https://updates.dangovr.dev/dangofbt/beta/latest.json` | Beta channel manifest URL embedded in packages |
+| `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL embedded in packages |
 | `DANGOFBT_UPDATES_ORIGIN` | `https://updates.dangovr.dev/dangofbt` | Base origin for immutable asset URLs and live verification |
 | `DANGOFBT_UPDATES_S3_BUCKET` | `dangovr-updates` | Target object storage bucket (R2 / S3) for `promote-channel` |
 | `DANGOFBT_UPDATES_S3_PREFIX` | `dangofbt` | Key prefix within the bucket |
@@ -64,10 +67,11 @@ Require release-owner reviewer approval on **both** `release-sign` and `release-
 1. Assign the CalVer version at release time following [CHANGELOG.md](../CHANGELOG.md):
    - Stable: `YY.M.PATCH` (two-digit UTC year, unpadded UTC month `1`–`12`, monthly counter from `0`; e.g. `27.1.0`).
    - Beta: `YY.M.PATCH-beta.N` (`N >= 1`, continues increasing across month boundaries such as `26.12.0-beta.2` → `27.1.0-beta.3`, resets only after a stable release).
+   - Nightly: `YY.M.PATCH-nightly.N` (`N >= 1`, continues increasing across snapshots such as `26.12.0-nightly.1` → `26.12.0-nightly.2`, or date counters like `20261221`). Under SemVer precedence, `YY.M.PATCH-beta.N < YY.M.PATCH-nightly.N < YY.M.PATCH`: `stable` rejects prereleases, `beta` accepts `beta` and `stable` (rejects `nightly`), and `nightly` accepts `nightly`, `beta`, and `stable`.
 2. Increment integer `build` in `nsh.json` (`1..=65535` for Windows `FILEVERSION`).
 3. Keep exact version agreement across `nsh.json` (`version` and `dependencies.dangofbt-native.version` = `=<version>`), `nsh.lock`, root `Cargo.toml` (`[workspace.package].version`), root `Cargo.lock`, `ext/dangofbt-native/Cargo.toml`, and `ext/dangofbt-native/Cargo.lock`.
 4. Do not bump independent crate versions (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) for an app release; they must never use `version.workspace = true`.
-5. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md`.
+5. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md` (for nightly snapshots without a dedicated section, `--allow-unreleased` falls back to `## [Unreleased]` / `## [未发布]`).
 6. Verify locally before tagging:
 
 ```sh
@@ -91,7 +95,7 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 
 ### Windows Authenticode and SignPath
 
-- The Ed25519 manifest signature authenticates updates for already-installed clients, but does not identify the publisher to Windows SmartScreen on initial installation. Disclose the unknown-publisher notice on the download page until Authenticode is active.
+- Windows and Linux releases work immediately without commercial OS code-signing certificates: the Ed25519 manifest signature authenticates in-app updates end-to-end, while initial Windows installations show the SmartScreen unknown-publisher warning until Authenticode is active. Disclose the unknown-publisher notice on the download page until Authenticode is active.
 - After opening the source repository, evaluate [SignPath Foundation](https://signpath.org/terms) eligibility (bundled components, CI provenance, and approver roles).
 - `build-windows` runs without signing secrets and uploads only unsigned staged data (never an `.iss` script). `sign-windows` runs inside `environment: release-sign` at trusted `github.sha`, inspects the staging tree first, signs `DangoFBT.exe`, `dangofbt_native.dll`, `dangofbt-updater-helper.exe`, and `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), rebuilds the portable ZIP, generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, verifies all signed binaries with `signtool verify /pa /v` plus leaf signer CN/O matching `DANGOFBT_WIN_SIGN_PUBLISHER`, and runs `dangofbt-release inspect-archive`.
 - `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry; never rename an installer to `.zip`.
@@ -137,6 +141,9 @@ https://updates.dangovr.dev/dangofbt/
 │       ├── metadata.json
 │       ├── latest.json
 │       └── latest.json.sig
+├── nightly/
+│   ├── latest.json
+│   └── latest.json.sig
 ├── beta/
 │   ├── latest.json
 │   └── latest.json.sig
@@ -152,7 +159,7 @@ Publishing invariants:
 - **Full anonymous verification before channel switch:** `promote-channel` downloads every allowlisted file anonymously from its serving HTTPS URL (manifest, signature, localized notes, desktop archives, optional `.apk`, `.flatpak`, and `dangofbt-server-*.tar.gz`, `SHA256SUMS.txt`, and `metadata.json`), verifies exact SHA-256 equality on every file, and validates the feed via `dangofbt-release verify-feed --assets-dir` before touching `/<channel>/`.
 - **Identical signed bytes everywhere:** Copy the exact `latest.json` and `latest.json.sig` bytes from `/releases/v<version>/` to `/<channel>/`. Both asset URLs and `localizedNotes` URLs point to `/releases/v<version>/...`, preventing cross-generation mismatches during promotion.
 - **Revalidated channel pointers:** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
-- **Beta and stable progression:** Until the first stable release ships, publish only `/beta/` and leave `/stable/latest.json` absent (404). When promoting `stable`, `dangofbt-release check-promotion` compares against live `beta/latest.json`; if `stable` is strictly newer, `promote-channel` copies the exact same signed `latest.json` + `.sig` pair to `/beta/` without rebuilding or re-signing.
+- **Channel cascade progression:** Unreleased channels remain absent (HTTP 404) until published. When promoting `stable`, `dangofbt-release check-promotion` compares against live `beta` and `nightly` feeds and advances any strictly older feed with the exact same signed `latest.json` + `.sig` pair without rebuilding or re-signing; similarly, promoting `beta` advances a strictly older live `nightly` feed without downgrading a newer `nightly` feed.
 
 ## 6. Bad-release rollback
 
@@ -180,7 +187,7 @@ aws s3 cp "s3://${BUCKET}/dangofbt/releases/v${GOOD_VERSION}/latest.json.sig" \
 ### Planned rotation
 
 1. Generate the successor keypair offline (`nsh keygen dangofbt-updates-v2`).
-2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel path (for example `/dangofbt/v2/stable/latest.json` and `/dangofbt/v2/beta/latest.json`).
+2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel path (for example `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`).
 3. Run `workflow_dispatch` with `embedded_public_key=<new_public_key>` while keeping `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY` on the **old** key. The build jobs embed the successor public key inside the archives, while `stage-release` passes `--embedded-public-key` to `dangofbt-release build-manifest` so archive inspection checks the successor key while signing `latest.json` with the old secret key.
 4. Promote the bridge release onto the **old** channel paths.
 5. Update `DANGOFBT_UPDATER_PUBLIC_KEY`, `DANGOFBT_UPDATER_SECRET_KEY`, and `DANGOFBT_UPDATES_ORIGIN` / channel URLs to the new key and path for all subsequent releases.
@@ -190,7 +197,7 @@ aws s3 cp "s3://${BUCKET}/dangofbt/releases/v${GOOD_VERSION}/latest.json.sig" \
 
 A compromised key cannot authenticate its own replacement.
 
-1. Immediately remove or halt the compromised channel feeds (`/beta/latest.json*` and `/stable/latest.json*`) and revoke access to the leaked secret.
+1. Immediately remove or halt the compromised channel feeds (`/nightly/latest.json*`, `/beta/latest.json*`, and `/stable/latest.json*`) and revoke access to the leaked secret.
 2. Generate a fresh Ed25519 keypair offline and update `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY`.
 3. Build a new higher-version release embedding the new public key and publish it through an independent trusted channel (GitHub Releases / signed Windows Setup / Flatpak / official download page) with clear user upgrade instructions.
 4. Keep the compromised channel offline permanently.
