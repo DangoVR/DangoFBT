@@ -2317,7 +2317,151 @@ fn sleeping_hip_preserves_thigh_turns_and_yaw_reset_clears_rest_drift() {
 }
 
 #[test]
+fn yaw_reset_parallel_leg_trajectory() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    for (lying, pitch, turn, feet, separation) in [
+        (true, 82.0, 12.0_f32, 1, 0.0_f32),
+        (true, 90.0, -12.0, 2, 0.0),
+        (false, 78.0, -15.0, 2, 0.0),
+        (false, 78.0, 15.0, 2, 0.0),
+        (false, 78.0, 15.0, 0, 0.0),
+        (false, 78.0, -15.0, 2, 2.0),
+        (false, 0.0, 0.0, 2, 0.0),
+    ] {
+        let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones[..5 + feet]);
+        let mut sink = LastPoseSink::default();
+        let p = SkeletonProportions {
+            foot_shift: -0.043,
+            foot_length: 0.165,
+            upper_leg: 0.393,
+            lower_leg: 0.404,
+            hips_width: 0.191,
+            ..SkeletonProportions::DEFAULT
+        };
+        admit(
+            &mut ring,
+            30,
+            command(
+                202,
+                Command::SetBoneProportions {
+                    updates: Box::new([
+                        ("FOOT_SHIFT".into(), p.foot_shift),
+                        ("FOOT_LENGTH".into(), p.foot_length),
+                        ("UPPER_LEG".into(), p.upper_leg),
+                        ("LOWER_LEG".into(), p.lower_leg),
+                        ("HIPS_WIDTH".into(), p.hips_width),
+                    ]),
+                    reset_to_defaults: false,
+                    epoch: core.project_overview().profile_epoch,
+                },
+            ),
+        );
+        core.advance(ring.seal(ms(30)), &mut sink);
+        let mut settings =
+            SettingsProfile::from_json(r#"{"resetsConfig":{"yawResetSmoothTime":0.2}}"#).unwrap();
+        settings
+            .set_ui_value_json("kneeSeparationDeg", &separation.to_string())
+            .unwrap();
+        core.register_settings_profile("smooth".into(), settings);
+        admit(
+            &mut ring,
+            40,
+            command(201, Command::SwitchSettingsProfile("smooth".into())),
+        );
+        let body = pose_deg(if lying { 90.0 } else { 0.0 }, 179.0, 0.0);
+        let (hmd, height) = if lying {
+            (pose_deg(58.0, 179.0, 12.0), 0.8)
+        } else {
+            (body, 1.7)
+        };
+        let thigh_pitch = if pitch == 0.0 { 0.0 } else { 90.0 };
+        for tick in 2..=85 {
+            let at = tick * 20;
+            admit(
+                &mut ring,
+                at,
+                sample_hmd(head.unwrap(), at, hmd, Point::new(0.0, height, 0.0)),
+            );
+            // Reverse the drift for a smoothed reset, then reset the same pose again.
+            let drift = if tick < 35 { 21.0 } else { -19.0 };
+            for (i, &(_, ch, _)) in imus.iter().enumerate() {
+                let sign = if i % 2 == 1 { 1.0 } else { -1.0 };
+                let raw = match i {
+                    0 => body,
+                    1 | 2 => pose_deg(thigh_pitch, 179.0 - sign * 6.0, 0.0),
+                    _ => {
+                        pose_deg(pitch, 179.0 + sign * drift, 0.0)
+                            * yaw_rot(sign * turn.to_radians())
+                    }
+                };
+                admit(&mut ring, at, sample_rot(ch, at, raw, None));
+            }
+            if matches!(tick, 10 | 35 | 60) {
+                admit(
+                    &mut ring,
+                    at,
+                    command(300 + tick, Command::Reset(ResetKind::Yaw)),
+                );
+            }
+            core.advance(ring.seal(ms(at)), &mut sink);
+            if !matches!(tick, 34 | 59 | 85) {
+                continue;
+            }
+            let pose = &sink.last.as_ref().unwrap().bones;
+            let right = pose[Bone::Hip.index()].rotation.rotate_vector(Vector::X);
+            for (shin, foot, sign) in [
+                (Bone::LeftLowerLeg, Bone::LeftFoot, 1.0),
+                (Bone::RightLowerLeg, Bone::RightFoot, -1.0),
+            ] {
+                let lower = pose[shin.index()];
+                let lateral = (lower.tail - lower.head).dot(right);
+                // FOOT_SHIFT follows axial roll; configured knee separation moves only the knee.
+                let expected = sign
+                    * (p.upper_leg * separation.to_radians().tan()
+                        - p.foot_shift * turn.to_radians().sin());
+                assert!(
+                    (lateral - expected).abs() < 0.002,
+                    "{tick}: {shin:?} pitch={pitch} turn={turn}: {lateral} vs {expected}"
+                );
+                let toe = pose[foot.index()]
+                    .output_orientation
+                    .rotate_vector(Vector::Y.scale(-1.0));
+                let toe_turn = turn.min(0.0);
+                if turn > 0.0 {
+                    let toe_offset = (pose[foot.index()].tail - lower.tail).dot(right);
+                    assert!(
+                        toe_offset.abs() < 0.002,
+                        "{tick}: {foot:?} offset {toe_offset}"
+                    );
+                }
+                assert!(
+                    (toe.dot(right) + sign * toe_turn.to_radians().sin()).abs() < 0.01,
+                    "{tick}: {foot:?} pitch={pitch} turn={turn}: {toe:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
+    check_foot_reset_release(true);
+}
+
+#[test]
+fn seated_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
+    check_foot_reset_release(false);
+}
+
+fn check_foot_reset_release(lying: bool) {
     let bones = [
         Bone::Hip,
         Bone::LeftUpperLeg,
@@ -2335,11 +2479,12 @@ fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
         let at = tick * 20;
         let standing = (60..80).contains(&tick);
         let body = if standing { bed } else { supine };
-        let height = if standing { 1.65 } else { 0.8 };
+        let torso = if lying { body } else { bed };
+        let height = if standing || !lying { 1.65 } else { 0.8 };
         admit(
             &mut ring,
             at,
-            sample_hmd(head.unwrap(), at, body, Point::new(0.0, height, 0.0)),
+            sample_hmd(head.unwrap(), at, torso, Point::new(0.0, height, 0.0)),
         );
         let turn = if standing {
             0.0
@@ -2350,6 +2495,7 @@ fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
         };
         for &(bone, ch, _) in &imus {
             let rotation = match bone {
+                Bone::Hip => torso,
                 Bone::LeftFoot => yaw_rot(0.3) * body * yaw_rot(turn),
                 Bone::RightFoot => yaw_rot(-0.2) * body * yaw_rot(-turn),
                 _ => body,

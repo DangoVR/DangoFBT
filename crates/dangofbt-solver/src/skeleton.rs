@@ -27,7 +27,7 @@ type Displacement = Vector<WorldSpace>;
 type Position = Point<WorldSpace>;
 type Targets = [Option<Position>; BONE_COUNT];
 
-const LEGS: [[Bone; 3]; 2] = [
+pub(crate) const LEGS: [[Bone; 3]; 2] = [
     [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
     [Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
 ];
@@ -340,11 +340,9 @@ impl SkeletonSolver {
             .rev()
             .map(|bone| &samples[bone.index()])
             .find(|sample| sample.rotation_active);
-        if torso.is_none_or(|sample| sample.rotation.rotate_vector(Vector::Z).0[1] > -0.55) {
-            self.clear_supine_foot_reset();
-            return;
-        }
-        for (side, [_, shin, foot]) in LEGS.into_iter().enumerate() {
+        let supine =
+            torso.is_some_and(|sample| sample.rotation.rotate_vector(Vector::Z).0[1] <= -0.55);
+        for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
             let Some(twist) = self.supine_foot_twists[side] else {
                 continue;
             };
@@ -354,10 +352,25 @@ impl SkeletonSolver {
                 shin
             };
             let sample = &samples[source.index()];
+            // A supine leg can lift or fold. Seated offsets last only while the leg is extended.
+            let extended = || {
+                let upper = &samples[thigh.index()];
+                let lower = &samples[shin.index()];
+                let a = upper.rotation.rotate_vector(Vector::Y);
+                let b = lower.rotation.rotate_vector(Vector::Y);
+                upper.rotation_active
+                    && lower.rotation_active
+                    && samples[Bone::Head.index()].position.is_some()
+                    && a.0[1].abs() < 0.5
+                    && b.0[1].abs() < 0.5
+                    && a.dot(b) > 0.0
+            };
             if source != twist.source
                 || !sample.rotation_active
-                || sample.position.is_some()
-                || samples[foot.index()].position.is_some()
+                || [thigh, shin, foot]
+                    .iter()
+                    .any(|b| samples[b.index()].position.is_some())
+                || (!supine && !extended())
             {
                 self.supine_foot_twists[side] = None;
             } else {
