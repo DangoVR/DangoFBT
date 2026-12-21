@@ -125,7 +125,7 @@ impl BoneCollider {
     }
 }
 
-fn sphere_contact(
+pub(super) fn sphere_contact(
     bone: &BoneState,
     center: Position,
     local_center: Vector<BoneSpace>,
@@ -154,6 +154,10 @@ const ARMS: [[Bone; 3]; 2] = [
 // Chest and pelvis each have a central and two lateral patches.
 const LIMB_START: usize = MIDLINE.len() + 2 * 3;
 pub(super) const SUPPORT_COUNT: usize = LIMB_START + (LEGS.len() + ARMS.len()) * 4 + ARMS.len();
+
+pub(super) const fn joint_slot(limb: usize) -> usize {
+    LIMB_START + limb * 4 + 1
+}
 
 pub(super) fn knee_radius(radius: f32, upper: &BoneState, lower: &BoneState) -> f32 {
     let thigh = upper.rotation.rotate_vector(Vector::Y);
@@ -247,7 +251,7 @@ pub(super) fn visit_supports(
                 1.1 * radius
             };
             visit(
-                id + 1,
+                joint_slot(slot),
                 upper,
                 sphere_contact(proximal, proximal.tail, geo.tail, joint_radius),
             );

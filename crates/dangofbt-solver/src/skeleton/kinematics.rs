@@ -316,23 +316,74 @@ pub(super) fn support_folded_knees(
             .min(deep_fold_weight(upper, lower, weight));
         (weight * depth.min(0.35 * upper.length.0), depth)
     });
-    for ([thigh, shin, _], (limited, depth)) in super::LEGS.into_iter().zip(lifts) {
+    for (leg, (limited, depth)) in super::LEGS.into_iter().zip(lifts) {
         if depth == 0.0 {
             continue;
         }
-        let (i, j) = (thigh.index(), shin.index());
-        let (upper, lower) = (&bones[i], &bones[j]);
+        let upper = &bones[leg[0].index()];
         let span = upper.tail - upper.head;
         let y = span.0[1] + limited + bilateral * (depth - limited);
-        let Some(lift) = lift_to_height(span, y) else {
-            continue;
-        };
-        let hip = inputs[Bone::Hip.index()].rotation;
-        let raised = constrain(thigh, hip, lift * upper.rotation, mode);
-        inputs[i].rotation = raised;
-        inputs[j].rotation = constrain(shin, raised, lower.rotation, mode);
-        build_subtree(bones, geometry, inputs, root, thigh);
+        if let Some(lift) = lift_to_height(span, y) {
+            lift_knee(bones, geometry, inputs, root, mode, leg, lift);
+        }
     }
+}
+
+pub(super) fn support_raised_knees(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+    root: Position,
+    floor: f32,
+    (height, load): (f32, f32),
+    mode: JointConstraintMode,
+) {
+    let right = inputs[Bone::Hip.index()]
+        .rotation
+        .rotate_vector(Vector::X)
+        .project_xz()
+        .normalize_or_zero();
+    for leg @ [thigh, shin, _] in super::LEGS {
+        let (upper, lower) = (&bones[thigh.index()], &bones[shin.index()]);
+        let BoneCollider::Capsule { radius } = geometry[thigh.index()].collider else {
+            unreachable!()
+        };
+        let underside = upper.tail.0[1] - knee_radius(radius, upper, lower);
+        // Both knees unload together. A per-knee depth fade amplifies vertical noise.
+        let limit = (0.22 * upper.length.0).min(underside - floor);
+        let compression = (height - underside - 0.020).min(limit);
+        if compression <= 0.0 {
+            continue;
+        }
+        // Pitch around the hip axis: radial expansion would spread the knees as they rise.
+        let span = upper.tail - upper.head;
+        let span = span - right.scale(span.dot(right));
+        let reach = span.dot(Vector::Y.cross(right));
+        let weight =
+            folded_leg_weight(upper, lower) * super::fade(reach / upper.length.0, 0.50, 0.15);
+        if weight > 0.0
+            && let Some(lift) = lift_to_height(span, span.0[1] + compression * load * weight)
+        {
+            lift_knee(bones, geometry, inputs, root, mode, leg, lift);
+        }
+    }
+}
+
+fn lift_knee(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+    root: Position,
+    mode: JointConstraintMode,
+    [thigh, shin, _]: [Bone; 3],
+    lift: Rotation<WorldSpace, WorldSpace>,
+) {
+    let hip = inputs[Bone::Hip.index()].rotation;
+    let (i, j) = (thigh.index(), shin.index());
+    let raised = constrain(thigh, hip, lift * bones[i].rotation, mode);
+    inputs[i].rotation = raised;
+    inputs[j].rotation = constrain(shin, raised, bones[j].rotation, mode);
+    build_subtree(bones, geometry, inputs, root, thigh);
 }
 
 pub(super) fn lift_to_height(

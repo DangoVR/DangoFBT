@@ -482,6 +482,7 @@ impl SkeletonSolver {
         self.floor = level.0;
         self.floor_source = FloorSource::Absolute;
         self.skating = SkatingCorrection::default();
+        self.localizer.clear_raised_knees();
     }
 
     /// Restores a headset-derived floor even if proportions changed before the tracker reconnected.
@@ -489,6 +490,7 @@ impl SkeletonSolver {
         self.floor = level.0 + (prior_eye_height.0 - self.eye_height);
         self.floor_source = FloorSource::Inferred;
         self.skating = SkatingCorrection::default();
+        self.localizer.clear_raised_knees();
     }
 
     /// Recomputes floor height from the latest positional headset and current eye height.
@@ -642,6 +644,7 @@ impl SkeletonSolver {
         self.fk_velocity.update(&mut self.published, dt);
 
         if self.options.mocap_mode && explicit_head.is_none() {
+            self.localizer.clear_raised_knees();
             let travel = self.localizer.travel(
                 at,
                 dt,
@@ -660,7 +663,9 @@ impl SkeletonSolver {
             self.localizer = Localizer::default();
         }
 
+        let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
         if let Some(frozen) = &self.frozen_body {
+            self.localizer.clear_raised_knees();
             for (input, &saved) in samples[PAUSED_BODY_START..].iter_mut().zip(frozen) {
                 *input = saved;
             }
@@ -691,16 +696,21 @@ impl SkeletonSolver {
             let mut targets =
                 kinematics::positional_targets(&samples, self.options.use_tracker_positions);
             let positional_legs = LEGS.map(|[_, shin, _]| targets[shin.index()].is_some());
-            let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
             let constraint_mode = if self.options.enforce_constraints {
                 self.options.constraint_mode
             } else {
                 JointConstraintMode::Classic
             };
             if clip_floor && explicit_head.is_some() {
-                if LEGS.iter().all(|[thigh, shin, _]| {
+                let free = LEGS.iter().all(|[thigh, shin, _]| {
                     targets[thigh.index()].is_none() && targets[shin.index()].is_none()
-                }) {
+                });
+                if free && self.floor_level_calibrated() && !self.paused && lying == 0.0 {
+                    self.update_raised_knees(&samples, dt);
+                } else {
+                    self.localizer.clear_raised_knees();
+                }
+                if free {
                     support::fit_spine(
                         &mut self.published,
                         &self.geometry,
@@ -718,6 +728,8 @@ impl SkeletonSolver {
                     constraint_mode,
                     &targets,
                 );
+            } else {
+                self.localizer.clear_raised_knees();
             }
             if !self.leg_tweaks_suppressed && self.options.skating_correction {
                 let frame = SkatingFrame {
@@ -732,6 +744,21 @@ impl SkeletonSolver {
                     &samples,
                     &self.published,
                     frame,
+                );
+            }
+            // The skating motion window must observe the room-floor pose, even while airborne.
+            if let Some(surface) = self.localizer.raised_knees() {
+                for [_, shin, _] in LEGS {
+                    targets[shin.index()] = None;
+                }
+                kinematics::support_raised_knees(
+                    &mut self.published,
+                    &self.geometry,
+                    &mut samples,
+                    root,
+                    self.floor,
+                    surface,
+                    constraint_mode,
                 );
             }
             // A skate anchor can yield to knee support; a measured ankle cannot.

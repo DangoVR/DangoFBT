@@ -4,7 +4,10 @@ use dangofbt_domain::{
     BONE_COUNT, Bone, BoneSpace, BoneState, GameSupport, MonoTime, Point, PoseTime, Vector,
 };
 
-use super::colliders::{BoneCollider, FloorContact, SUPPORT_COUNT, knee_radius, visit_supports};
+use super::colliders::{
+    BoneCollider, FloorContact, SUPPORT_COUNT, joint_slot, knee_radius, sphere_contact,
+    visit_supports,
+};
 use super::input::InputSample;
 use super::kinematics::{ANKLE_TOLERANCE, Geometry};
 use super::{
@@ -69,6 +72,20 @@ struct Motion {
 }
 
 impl Support {
+    fn new(part: Bone, contact: FloorContact, measured: bool) -> Self {
+        Self {
+            part,
+            weight: 0.0,
+            residual: Vector::ZERO,
+            measured,
+            local_contact: contact.local_contact,
+            world_anchor: contact.world_contact,
+            age: 0.0,
+            slip: Vector::ZERO,
+            rearm_in_s: 0.0,
+        }
+    }
+
     fn observe(
         slot: &mut Option<Self>,
         part: Bone,
@@ -90,17 +107,7 @@ impl Support {
             return None;
         }
 
-        let current = slot.insert(Self {
-            part,
-            weight: 0.0,
-            residual: Vector::ZERO,
-            measured,
-            local_contact: contact.local_contact,
-            world_anchor: contact.world_contact,
-            age: 0.0,
-            slip: Vector::ZERO,
-            rearm_in_s: 0.0,
-        });
+        let current = slot.insert(Self::new(part, contact, measured));
         let seed = Motion {
             delta: Vector::ZERO,
             weight: 0.0,
@@ -208,12 +215,130 @@ impl Default for Localizer {
     }
 }
 
+impl Localizer {
+    // Only a positional head leaves these joint slots free of mocap root constraints.
+    pub(super) fn clear_raised_knees(&mut self) {
+        if self.root.is_none() {
+            self.supports[joint_slot(0)] = None;
+            self.supports[joint_slot(1)] = None;
+        }
+    }
+
+    pub(super) fn raised_knees(&self) -> Option<(f32, f32)> {
+        if self.root.is_some() {
+            return None;
+        }
+        let left = self.supports[joint_slot(0)].as_ref()?;
+        let right = self.supports[joint_slot(1)].as_ref()?;
+        let height = (left.world_anchor.0[1] + right.world_anchor.0[1]) * 0.5;
+        (left.weight > 0.0).then_some((height, left.weight))
+    }
+}
+
 fn contact_weight(height: f32, velocity: Displacement) -> f32 {
     fade(height, 0.010, SUPPORT_EXIT_M)
         * fade(velocity.project_xz().length(), 0.5 * SLIDE_SPEED, 0.15)
 }
 
 impl super::SkeletonSolver {
+    pub(super) fn update_raised_knees(&mut self, inputs: &[InputSample; BONE_COUNT], dt: f32) {
+        const SETTLE_S: f32 = 0.16;
+        let bones = &self.published;
+        if dt > SUPPORT_MAX_GAP_S
+            || LEGS.iter().any(|[thigh, shin, _]| {
+                !inputs[thigh.index()].rotation_active || !inputs[shin.index()].rotation_active
+            })
+        {
+            self.localizer.clear_raised_knees();
+            return;
+        }
+
+        let ids = [joint_slot(0), joint_slot(1)];
+        let slots = &mut self.localizer.supports;
+        if slots[ids[0]].is_none()
+            && LEGS.iter().any(|[_, shin, _]| {
+                let lower = &bones[shin.index()];
+                (lower.tail - lower.head).0[1] < -0.15 * lower.length.0
+            })
+        {
+            return;
+        }
+        let hip = &bones[Bone::Hip.index()];
+        let right = hip
+            .rotation
+            .rotate_vector(Vector::X)
+            .project_xz()
+            .normalize_or_zero();
+        let back = right.cross(Vector::Y);
+        let upright = (bones[Bone::UpperChest.index()].head - hip.head)
+            .normalize_or_zero()
+            .0[1];
+        let ankles = LEGS.map(|[_, shin, _]| bones[shin.index()].tail);
+        let mut kneeling = upright > 0.65 && (ankles[1] - ankles[0]).dot(right) > 0.0;
+        let mut high = upright > 0.80;
+        let contacts = LEGS.map(|[thigh, shin, _]| {
+            let upper = &bones[thigh.index()];
+            let lower = &bones[shin.index()];
+            let down = (upper.head - upper.tail).0[1] / upper.length.0;
+            let rear = (lower.tail - lower.head).dot(back) / lower.length.0;
+            let rise = (lower.tail - lower.head).0[1] / lower.length.0;
+            high &= down > 0.90 && rear > 0.65 && (-0.15..0.45).contains(&rise);
+            kneeling &= down > 0.20 && rear > 0.40 && (-0.25..0.55).contains(&rise);
+            let geo = &self.geometry[thigh.index()];
+            let BoneCollider::Capsule { radius } = geo.collider else {
+                unreachable!()
+            };
+            sphere_contact(
+                upper,
+                upper.tail,
+                geo.tail,
+                knee_radius(radius, upper, lower),
+            )
+        });
+        let [left, right] = contacts.map(|c| c.min_y);
+        let spread = (left - right).abs();
+        kneeling &= left.min(right) - self.floor > 0.10 && spread < 0.065;
+        high &= kneeling && spread < 0.032;
+
+        if let [Some(a), Some(b)] = ids.map(|id| slots[id].as_ref()) {
+            let dy = [left - a.world_anchor.0[1], right - b.world_anchor.0[1]];
+            let loaded = a.age >= SETTLE_S;
+            let stable = high
+                && dy.iter().all(|d| d.abs() < 0.012)
+                && contacts[0].world_contact.distance(a.world_anchor) < 0.035
+                && contacts[1].world_contact.distance(b.world_anchor) < 0.035;
+            if loaded || stable {
+                // Keep the unloaded surface fixed as the user sits back onto their heels.
+                let higher = high && dy[0] + dy[1] > 0.030;
+                let bearing = kneeling && !higher && dy.iter().all(|d| (-0.14..0.045).contains(d));
+                let age = (a.age + dt).min(SETTLE_S);
+                let weight = if age < SETTLE_S {
+                    0.0
+                } else if bearing {
+                    (a.weight + dt / SUPPORT_LOAD_S).min(1.0)
+                } else {
+                    (a.weight - (dt / SUPPORT_LOAD_S).min(0.5)).max(0.0)
+                };
+                if !loaded || weight > 0.0 {
+                    for (id, contact) in ids.into_iter().zip(contacts) {
+                        if let Some(support) = &mut slots[id] {
+                            if !loaded && age >= SETTLE_S {
+                                support.world_anchor =
+                                    support.world_anchor.lerp(contact.world_contact, 0.5);
+                            }
+                            support.age = age;
+                            support.weight = weight;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        for (side, id) in ids.into_iter().enumerate() {
+            slots[id] = high.then(|| Support::new(LEGS[side][0], contacts[side], true));
+        }
+    }
+
     fn foot_contact(&self, foot: Bone) -> (f32, f32) {
         let geo = &self.geometry[foot.index()];
         let state = &self.published[foot.index()];
@@ -293,9 +418,13 @@ impl super::SkeletonSolver {
             };
             let knee_height = upper.tail.0[1] - self.floor - knee_radius(radius, upper, lower);
             // The game knee follows the physical knee even as it slides along the floor.
+            let raised = self.localizer.raised_knees().map_or(0.0, |(height, load)| {
+                let gap = knee_height + self.floor - height;
+                load * fade(gap, 0.010, SUPPORT_EXIT_M) * fade(-gap, 0.055, 0.095)
+            });
             let knee = upright
                 * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
-                * fade(knee_height, 0.010, SUPPORT_EXIT_M);
+                * fade(knee_height, 0.010, SUPPORT_EXIT_M).max(raised);
 
             let mut plant = if self.tracks_contact(side) {
                 1.0 - self.skating.0[side].unloaded

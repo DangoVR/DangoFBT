@@ -329,6 +329,211 @@ fn kneeling_pose(height: f32, leg: [f32; 3]) -> SkeletonSolver {
     solver
 }
 
+fn hold_pose(solver: &mut SkeletonSolver, ticks: std::ops::Range<u32>) {
+    let dt = Duration::from_millis(10);
+    for tick in ticks {
+        solver.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+    }
+}
+
+#[test]
+fn raised_knees_compress_on_descent_without_pinning_the_ankles_or_pelvis() {
+    let mut solver = kneeling_pose(1.35, [12.0, -102.0, -120.0]);
+    hold_pose(&mut solver, 0..40);
+    solver.set_position(Bone::Head, Point::new(0.0, 1.38, 0.0));
+    hold_pose(&mut solver, 40..100);
+    let high = LEGS.map(|[thigh, shin, _]| {
+        (
+            solver.latest()[thigh.index()].tail,
+            solver.latest()[shin.index()].tail,
+        )
+    });
+    let mut free = solver.clone();
+    free.options.floor_clip = false;
+    let dt = Duration::from_millis(10);
+    for tick in 100..=180 {
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        let t = ((tick - 100) as f32 / 60.0).min(1.0);
+        for rig in [&mut solver, &mut free] {
+            rig.set_position(Bone::Head, Point::new(0.12 * t, 1.38 - 0.152 * t, 0.0));
+            for [thigh, shin, _] in LEGS {
+                for (bone, pitch) in [(thigh, 12.0 + 31.0 * t), (shin, -102.0 + 10.0 * t)] {
+                    rig.set_rotation(
+                        bone,
+                        at,
+                        Rotation::from_axis_angle(Vector::X, pitch.to_radians()),
+                    );
+                }
+            }
+            rig.step(at, dt);
+        }
+    }
+    for bone in [Bone::Head, Bone::Hip] {
+        assert_eq!(
+            solver.latest()[bone.index()].head,
+            free.latest()[bone.index()].head
+        );
+    }
+    for (([thigh, shin, _], support), (rest, heel)) in
+        LEGS.into_iter().zip(solver.game_support()).zip(high)
+    {
+        let knee = solver.latest()[thigh.index()].tail;
+        let raw = free.latest()[thigh.index()].tail;
+        let drop = rest.0[1] - knee.0[1];
+        assert!((0.008..0.030).contains(&drop), "drop {drop}");
+        assert!(knee.0[1] - raw.0[1] > 0.023);
+        assert!((knee.0[0] - raw.0[0]).abs() < 0.002);
+        let ankle = solver.latest()[shin.index()].tail;
+        assert!(ankle.0[0] - heel.0[0] > 0.10);
+        assert!((knee.distance(ankle) - solver.geometry[shin.index()].length.0).abs() < 1e-5);
+        assert!(support.knee > 0.95 && support.foot < 0.01, "{support:?}");
+    }
+    for tick in 181..=250 {
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        let t = ((tick - 180) as f32 / 50.0).min(1.0);
+        solver.set_position(Bone::Head, Point::new(0.12, 1.228 - 0.109 * t, 0.0));
+        for [thigh, _, _] in LEGS {
+            let pitch = (43.0 + 20.0 * t).to_radians();
+            solver.set_rotation(thigh, at, Rotation::from_axis_angle(Vector::X, pitch));
+        }
+        solver.step(at, dt);
+    }
+    for ([thigh, _, _], support) in LEGS.into_iter().zip(solver.game_support()) {
+        let upper = &solver.latest()[thigh.index()];
+        assert!((upper.head - upper.tail).0[1] < 0.5 * upper.length.0);
+        assert!(support.knee > 0.95 && support.foot < 0.01, "{support:?}");
+    }
+
+    // Push through 8–11 cm of raw compression with a small side-to-side difference.
+    let mut last = LEGS.map(|[thigh, _, _]| solver.latest()[thigh.index()].tail.0[1]);
+    for tick in 251..=311 {
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        let descent = (tick - 250) as f32 * 0.001;
+        solver.set_position(Bone::Head, Point::new(0.12, 1.119 - descent, 0.0));
+        let pitch = (63.0 + 16.0 * descent).to_radians();
+        solver.set_rotation(
+            Bone::RightUpperLeg,
+            at,
+            Rotation::from_axis_angle(Vector::X, pitch),
+        );
+        solver.step(at, dt);
+        let knees = LEGS.map(|[thigh, _, _]| solver.latest()[thigh.index()].tail.0[1]);
+        for (prev, next) in last.into_iter().zip(knees) {
+            assert!((prev - next).abs() < 0.0015, "{tick}: {prev} to {next}");
+        }
+        assert!((knees[0] - knees[1]).abs() < 0.008, "{tick}: {knees:?}");
+        assert!(solver.game_support().iter().all(|s| s.knee > 0.95));
+        last = knees;
+    }
+}
+
+#[test]
+fn raised_knees_do_not_force_almost_vertical_thighs_outward() {
+    let mut solver = kneeling_pose(1.38, [3.0, -106.0, -120.0]);
+    hold_pose(&mut solver, 0..40);
+    assert!(solver.game_support().iter().all(|s| s.knee > 0.95));
+    let high = LEGS.map(|[thigh, _, _]| solver.latest()[thigh.index()].tail);
+    solver.set_position(Bone::Head, Point::new(0.0, 1.33, 0.0));
+    hold_pose(&mut solver, 40..80);
+    for ([thigh, _, _], rest) in LEGS.into_iter().zip(high) {
+        let knee = solver.latest()[thigh.index()].tail;
+        assert!((knee - rest).project_xz().length() < 0.001);
+    }
+}
+
+#[test]
+fn raised_knees_require_a_stable_bilateral_high_kneel() {
+    let mut one = kneeling_pose(1.38, [12.0, -102.0, -120.0]);
+    one.set_rotation(Bone::RightLowerLeg, now(), Rotation::IDENTITY);
+    for mut solver in [
+        one,
+        kneeling_pose(1.20, [60.0, -94.0, -120.0]),
+        kneeling_pose(1.38, [60.0, -40.0, 0.0]),
+        tracked_pose(1.38, 90.0, 90.0, [12.0, -102.0, -120.0]),
+    ] {
+        hold_pose(&mut solver, 0..40);
+        assert!(solver.game_support().iter().all(|s| s.knee == 0.0));
+    }
+    let mut moving = kneeling_pose(1.46, [12.0, -102.0, -120.0]);
+    for tick in 0..40 {
+        moving.set_position(Bone::Head, Point::new(0.0, 1.46 - tick as f32 * 0.003, 0.0));
+        hold_pose(&mut moving, tick..tick + 1);
+        assert!(moving.game_support().iter().all(|s| s.knee == 0.0));
+    }
+}
+
+#[test]
+fn raised_knees_ignore_a_spike_then_release_and_reacquire_at_a_new_height() {
+    let mut solver = kneeling_pose(1.38, [12.0, -102.0, -120.0]);
+    hold_pose(&mut solver, 0..40);
+    let (plane, _) = solver.localizer.raised_knees().unwrap();
+    solver.set_position(Bone::Head, Point::new(0.0, 1.55, 0.0));
+    hold_pose(&mut solver, 40..41);
+    solver.set_position(Bone::Head, Point::new(0.0, 1.38, 0.0));
+    hold_pose(&mut solver, 41..60);
+    assert_eq!(solver.localizer.raised_knees().unwrap().0, plane);
+    for chain in LEGS {
+        for bone in chain {
+            solver.set_rotation(
+                bone,
+                PoseTime(MonoTime::from_elapsed(Duration::from_millis(600))),
+                Rotation::IDENTITY,
+            );
+        }
+    }
+    solver.set_position(Bone::Head, Point::new(0.0, 1.60, 0.0));
+    hold_pose(&mut solver, 60..100);
+    assert!(solver.localizer.raised_knees().is_none());
+    for [thigh, shin, _] in LEGS {
+        for (bone, pitch) in [(thigh, 12.0_f32), (shin, -102.0)] {
+            let at = PoseTime(MonoTime::from_elapsed(Duration::from_secs(1)));
+            solver.set_rotation(
+                bone,
+                at,
+                Rotation::from_axis_angle(Vector::X, pitch.to_radians()),
+            );
+        }
+    }
+    solver.set_position(Bone::Head, Point::new(0.0, 1.28, 0.0));
+    hold_pose(&mut solver, 100..170);
+    let (lower, _) = solver.localizer.raised_knees().unwrap();
+    assert!((plane - lower - 0.10).abs() < 0.015);
+    assert!(solver.game_support().iter().all(|s| s.knee > 0.9));
+}
+
+#[test]
+fn raised_knees_do_not_survive_a_tracking_break_or_override_direct_targets() {
+    let mut loaded = kneeling_pose(1.38, [12.0, -102.0, -120.0]);
+    hold_pose(&mut loaded, 0..40);
+    assert!(loaded.game_support().iter().all(|s| s.knee > 0.95));
+    let interruptions: [fn(&mut SkeletonSolver); 6] = [
+        SkeletonSolver::reset_filters,
+        |s| s.set_leg_tweaks_suppressed(true),
+        |s| s.options.floor_clip = false,
+        |s| s.clear_input(Bone::LeftLowerLeg),
+        |s| s.set_position(Bone::LeftFoot, Point::new(-0.13, 0.46, 0.29)),
+        |s| s.set_floor_level(Metres(0.02)),
+    ];
+    for interrupt in interruptions {
+        let mut solver = loaded.clone();
+        interrupt(&mut solver);
+        hold_pose(&mut solver, 40..41);
+        assert!(solver.game_support().iter().all(|s| s.knee == 0.0));
+    }
+    let mut mocap = loaded.clone();
+    mocap.options.mocap_mode = true;
+    mocap.clear_position(Bone::Head);
+    hold_pose(&mut mocap, 40..60);
+    mocap.set_position(Bone::Head, Point::new(0.0, 1.38, 0.0));
+    hold_pose(&mut mocap, 60..61);
+    assert!(mocap.game_support().iter().all(|s| s.knee == 0.0));
+    loaded.step(
+        PoseTime(MonoTime::from_elapsed(Duration::from_secs(1))),
+        Duration::from_millis(600),
+    );
+    assert!(loaded.game_support().iter().all(|s| s.knee == 0.0));
+}
+
 #[test]
 fn resting_on_the_knees_does_not_snap_to_a_fixed_ankle_after_skate_warmup() {
     let dt = Duration::from_millis(10);
