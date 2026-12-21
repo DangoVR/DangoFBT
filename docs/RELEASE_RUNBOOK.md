@@ -40,7 +40,7 @@ Configure repository variables (**Settings → Secrets and variables → Actions
 | `DANGOFBT_UPDATER_PUBLIC_KEY` | `<base64 32-byte key>` | Embedded in `nsh-updater.json` and verified against the signing key |
 | `DANGOFBT_UPDATER_URL` | `https://updates.dangovr.dev/dangofbt/stable/latest.json` | Default stable manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_BETA_URL` | `https://updates.dangovr.dev/dangofbt/beta/latest.json` | Beta channel manifest URL embedded in packages |
-| `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL embedded in packages |
+| `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL override supported by `scripts/package.sh` and `scripts/package-windows.ps1` (not yet wired into `.github/workflows/release.yml`) |
 | `DANGOFBT_UPDATES_ORIGIN` | `https://updates.dangovr.dev/dangofbt` | Base origin for immutable asset URLs and live verification |
 | `DANGOFBT_UPDATES_S3_BUCKET` | `dangovr-updates` | Target object storage bucket (R2 / S3) for `promote-channel` |
 | `DANGOFBT_UPDATES_S3_PREFIX` | `dangofbt` | Key prefix within the bucket |
@@ -159,7 +159,7 @@ Publishing invariants:
 - **Full anonymous verification before channel switch:** `promote-channel` downloads every allowlisted file anonymously from its serving HTTPS URL (manifest, signature, localized notes, desktop archives, optional `.apk`, `.flatpak`, and `dangofbt-server-*.tar.gz`, `SHA256SUMS.txt`, and `metadata.json`), verifies exact SHA-256 equality on every file, and validates the feed via `dangofbt-release verify-feed --assets-dir` before touching `/<channel>/`.
 - **Identical signed bytes everywhere:** Copy the exact `latest.json` and `latest.json.sig` bytes from `/releases/v<version>/` to `/<channel>/`. Both asset URLs and `localizedNotes` URLs point to `/releases/v<version>/...`, preventing cross-generation mismatches during promotion.
 - **Revalidated channel pointers:** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
-- **Channel cascade progression:** Unreleased channels remain absent (HTTP 404) until published. When promoting `stable`, `dangofbt-release check-promotion` compares against live `beta` and `nightly` feeds and advances any strictly older feed with the exact same signed `latest.json` + `.sig` pair without rebuilding or re-signing; similarly, promoting `beta` advances a strictly older live `nightly` feed without downgrading a newer `nightly` feed.
+- **Channel cascade progression:** Unreleased channels remain absent (HTTP 404) until published. `dangofbt-release check-promotion` compares against live `stable`, `beta`, and `nightly` feeds (`advance_beta` / `advance_nightly`) so promoting `stable` advances strictly older live `beta` and `nightly` feeds and promoting `beta` advances a strictly older live `nightly` feed with the exact same signed `latest.json` + `.sig` pair without rebuilding or re-signing. (Note: `.github/workflows/release.yml` currently wires `beta` and `stable` with `advance_beta`; `nightly` promotion is currently driven via `dangofbt-release` directly.)
 
 ## 6. Bad-release rollback
 
@@ -187,7 +187,7 @@ aws s3 cp "s3://${BUCKET}/dangofbt/releases/v${GOOD_VERSION}/latest.json.sig" \
 ### Planned rotation
 
 1. Generate the successor keypair offline (`nsh keygen dangofbt-updates-v2`).
-2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel path (for example `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`).
+2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel paths (for example `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`; note `.github/workflows/release.yml` currently publishes `stable` and `beta`, while packaging scripts and `dangofbt-release` also support `nightly`).
 3. Run `workflow_dispatch` with `embedded_public_key=<new_public_key>` while keeping `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY` on the **old** key. The build jobs embed the successor public key inside the archives, while `stage-release` passes `--embedded-public-key` to `dangofbt-release build-manifest` so archive inspection checks the successor key while signing `latest.json` with the old secret key.
 4. Promote the bridge release onto the **old** channel paths.
 5. Update `DANGOFBT_UPDATER_PUBLIC_KEY`, `DANGOFBT_UPDATER_SECRET_KEY`, and `DANGOFBT_UPDATES_ORIGIN` / channel URLs to the new key and path for all subsequent releases.
