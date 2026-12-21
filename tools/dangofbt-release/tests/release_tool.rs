@@ -252,14 +252,18 @@ fn write_zip(
     let file = File::create(path).expect("create zip");
     let mut writer = ZipWriter::new(file);
     for (rel, (bytes, mode)) in files {
-        let opts = SimpleFileOptions::default().unix_permissions(*mode);
+        let opts = SimpleFileOptions::default()
+            .system(zip::System::Unix)
+            .unix_permissions(*mode);
         writer
             .start_file(format!("{root}/{rel}"), opts)
             .expect("start zip file");
         writer.write_all(bytes).expect("write zip entry");
     }
     for (raw_name, bytes) in extra_entries {
-        let opts = SimpleFileOptions::default().unix_permissions(0o644);
+        let opts = SimpleFileOptions::default()
+            .system(zip::System::Unix)
+            .unix_permissions(0o644);
         writer.start_file(*raw_name, opts).expect("start extra zip");
         writer.write_all(bytes).expect("write extra zip");
     }
@@ -296,6 +300,8 @@ fn write_dir(dir: &Path, files: &BTreeMap<String, (Vec<u8>, u32)>) {
             use std::os::unix::fs::PermissionsExt as _;
             fs::set_permissions(&dest, fs::Permissions::from_mode(*mode)).expect("set file mode");
         }
+        #[cfg(not(unix))]
+        let _ = mode;
     }
 }
 
@@ -2233,6 +2239,26 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-beta.8","platforms":{}}"#,
     );
 
+    // 6a-0. Beta with unpublished nightly keeps advance_nightly=false.
+    let rep_beta_no_nightly = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: beta_cand_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Beta,
+        require_platforms: vec![],
+        candidate_build: Some(16),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(live_beta_prev.clone()),
+        live_beta_build: Some(10),
+        live_nightly_manifest: None,
+        live_nightly_build: None,
+    })
+    .expect("beta with unpublished nightly leaves nightly unpublished");
+    assert!(!rep_beta_no_nightly.advance_beta);
+    assert!(!rep_beta_no_nightly.advance_nightly);
+
     // 6a. Beta newer than live nightly advances nightly.
     let rep_beta_adv = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: beta_cand_dir.clone(),
@@ -2277,26 +2303,28 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         assert!(!rep_keep.advance_nightly, "must not overwrite {label}");
     }
 
-    // 6c. Beta cascading to older nightly rejects non-increasing build number.
-    assert!(
-        check_promotion(&CheckPromotionOptions {
-            candidate_feed_dir: beta_cand_dir.clone(),
-            candidate_assets_dir: None,
-            expected_id: id.into(),
-            expected_public_key: public.clone(),
-            channel: Channel::Beta,
-            require_platforms: vec![],
-            candidate_build: Some(12),
-            live_stable_manifest: None,
-            live_stable_build: None,
-            live_beta_manifest: Some(live_beta_prev.clone()),
-            live_beta_build: Some(10),
-            live_nightly_manifest: Some(live_nightly_older),
-            live_nightly_build: Some(12),
-        })
-        .is_err(),
-        "beta cascade must reject candidate_build <= live_nightly_build"
-    );
+    // 6c. Beta cascading to older nightly rejects equal and lower build numbers.
+    for cand_build in [11, 12] {
+        assert!(
+            check_promotion(&CheckPromotionOptions {
+                candidate_feed_dir: beta_cand_dir.clone(),
+                candidate_assets_dir: None,
+                expected_id: id.into(),
+                expected_public_key: public.clone(),
+                channel: Channel::Beta,
+                require_platforms: vec![],
+                candidate_build: Some(cand_build),
+                live_stable_manifest: None,
+                live_stable_build: None,
+                live_beta_manifest: Some(live_beta_prev.clone()),
+                live_beta_build: Some(10),
+                live_nightly_manifest: Some(live_nightly_older.clone()),
+                live_nightly_build: Some(12),
+            })
+            .is_err(),
+            "beta cascade must reject candidate_build ({cand_build}) <= live_nightly_build (12)"
+        );
+    }
 
     // 6d. Beta cascading to nightly rejects cross-month beta counter regression (26.12.0-beta.8 -> 27.1.0-beta.4).
     let counter_err = check_promotion(&CheckPromotionOptions {
@@ -2419,8 +2447,58 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         .is_err()
     );
 
-    // 7c. Nightly rejects equal/lower build against live nightly, beta, or stable.
-    for (sb, bb, nb) in [(20, 12, 19), (10, 20, 19), (10, 12, 20)] {
+    // 7c. Nightly rejects version and counter regressions vs live nightly.
+    for (label, live_ver_json) in [
+        (
+            "equal nightly",
+            br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.5","platforms":{}}"#
+                .as_slice(),
+        ),
+        (
+            "newer nightly",
+            br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.6","platforms":{}}"#
+                .as_slice(),
+        ),
+        (
+            "cross-month nightly counter regression",
+            br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-nightly.8","platforms":{}}"#
+                .as_slice(),
+        ),
+    ] {
+        let p = tmp
+            .path()
+            .join(format!("live-nightly-reg-{}.json", label.replace(' ', "-")));
+        write_file(&p, live_ver_json);
+        assert!(
+            check_promotion(&CheckPromotionOptions {
+                candidate_feed_dir: nightly_cand_dir.clone(),
+                candidate_assets_dir: None,
+                expected_id: id.into(),
+                expected_public_key: public.clone(),
+                channel: Channel::Nightly,
+                require_platforms: vec![],
+                candidate_build: Some(25),
+                live_stable_manifest: None,
+                live_stable_build: None,
+                live_beta_manifest: None,
+                live_beta_build: None,
+                live_nightly_manifest: Some(p),
+                live_nightly_build: Some(18),
+            })
+            .is_err(),
+            "nightly must reject {label}"
+        );
+    }
+
+    // 7d. Nightly rejects equal AND strictly lower build against live nightly, beta, or stable.
+    for (sb, bb, nb) in [
+        (20, 12, 19),
+        (21, 12, 19),
+        (10, 20, 19),
+        (10, 21, 19),
+        (10, 12, 20),
+        (10, 12, 21),
+    ] {
         assert!(
             check_promotion(&CheckPromotionOptions {
                 candidate_feed_dir: nightly_cand_dir.clone(),
@@ -2438,7 +2516,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
                 live_nightly_build: Some(nb),
             })
             .is_err(),
-            "nightly must reject candidate_build <= live build ({sb}, {bb}, {nb})"
+            "nightly must reject candidate_build (20) <= live build ({sb}, {bb}, {nb})"
         );
     }
 }
