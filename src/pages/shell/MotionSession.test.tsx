@@ -167,6 +167,7 @@ test("switching game proportions preserves paused and playing transport and surv
   const select = async (slot: "a" | "b", title: string) => {
     await app.press(slot === "a" ? "id:motion-game-profile" : "id:motion-game-profile-b");
     await app.press(`role:option[${title}]`);
+    await app.waitFor(`role:option[${title}]`, { state: "gone" });
     await app.waitFor(`text:${title}`);
   };
   expect(app.shows("id:motion-viewport-b")).toBe(false);
