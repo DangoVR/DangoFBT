@@ -15,6 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dangofbt_host::steamvr_status::steamvr_process_pid;
+#[cfg(windows)]
+use dangofbt_host::steamvr_status::{OpenVrStartup, try_openvr_start};
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
 use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT, STEAMVR_QUIT_EXIT_CODE};
 #[cfg(windows)]
@@ -125,13 +127,15 @@ impl Runtime {
         true
     }
 
-    fn stop_helper(&mut self, child: &mut Option<OverlayProcess>) {
-        if let Some(mut process) = child.take()
-            && process.shutdown().and_then(|status| status.code()) == Some(STEAMVR_QUIT_EXIT_CODE)
+    fn stop_helper(&mut self, child: &mut Option<OverlayProcess>) -> Option<(u32, i32)> {
+        let mut process = child.take()?;
+        let code = process.shutdown()?.code()?;
+        if code == STEAMVR_QUIT_EXIT_CODE
             && let Self::Active(session) = *self
         {
             *self = Self::Quitting(session);
         }
+        Some((process.child.id(), code))
     }
 }
 
@@ -151,6 +155,88 @@ fn overlay_command(exe: &Path, dashboard: bool) -> Command {
     command
 }
 
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Startup {
+    pid: u32,
+    failures: u8,
+    retry_at: Option<Instant>,
+}
+
+#[cfg(any(windows, test))]
+impl Startup {
+    const LIMIT: u8 = 3;
+
+    fn settings_changed(&mut self, old: &OverlayPreferences, new: &OverlayPreferences) {
+        if old.dashboard != new.dashboard || !new.dashboard && old.guide != new.guide {
+            *self = Self::default();
+        }
+    }
+
+    fn probe<T>(
+        &mut self,
+        pid: u32,
+        now: Instant,
+        check: impl FnOnce(u32) -> io::Result<Option<T>>,
+    ) -> io::Result<Option<T>> {
+        if self.pid != pid {
+            *self = Self {
+                pid,
+                ..Self::default()
+            };
+        }
+        if self.failures >= Self::LIMIT || self.retry_at.is_some_and(|at| now < at) {
+            return Ok(None);
+        }
+        let permit = check(pid)?;
+        self.retry_at = permit.is_none().then_some(now + PROCESS_CHECK);
+        Ok(permit)
+    }
+
+    fn failed(&mut self, now: Instant, err: &io::Error) {
+        self.failures = if err.kind() == io::ErrorKind::PermissionDenied {
+            Self::LIMIT
+        } else {
+            self.failures + 1
+        };
+        self.retry_at = Some(now + RETRY_DELAY);
+    }
+
+    fn rendered(&mut self, first: Instant, now: Instant) {
+        if now.duration_since(first) >= RETRY_DELAY {
+            self.failures = 0;
+        }
+    }
+
+    #[cfg(windows)]
+    fn denied_exit(exit: Option<(u32, i32)>) -> Option<(u32, io::Error)> {
+        let (pid, super::OPENVR_ACCESS_DENIED) = exit? else {
+            return None;
+        };
+        Some((pid, io::Error::from_raw_os_error(5)))
+    }
+
+    #[cfg(windows)]
+    fn log_failure(&mut self, engine: &EngineHandle, dashboard: bool, caller: u32, err: io::Error) {
+        self.failed(Instant::now(), &err);
+        let role = if dashboard { "dashboard" } else { "guide" };
+        let state = if self.failures >= Self::LIMIT {
+            "paused"
+        } else {
+            "disconnected"
+        };
+        engine.push_log(
+            LogLevel::Warn,
+            "overlay",
+            format!(
+                "SteamVR {role} {state}: caller PID {caller}, vrserver PID {}: {err}",
+                self.pid
+            ),
+        );
+    }
+}
+
+#[cfg(not(windows))]
 fn retry_deadline(previous: Option<Instant>, now: Instant, had_child: bool) -> Instant {
     if had_child && previous.is_none_or(|retry| now >= retry + RETRY_DELAY) {
         now
@@ -174,7 +260,10 @@ fn supervise(
     let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
     let mut runtime = Runtime::Offline;
     let mut probe_at = Instant::now();
+    #[cfg(not(windows))]
     let mut retry_at = None;
+    #[cfg(windows)]
+    let mut startup = Startup::default();
     let mut send_at = probe_at;
     let mut refresh_at = probe_at;
     let mut last = None;
@@ -182,6 +271,8 @@ fn supervise(
         let mut changed = false;
         let mut restart = false;
         for next in updates.try_iter() {
+            #[cfg(windows)]
+            startup.settings_changed(&preferences, &next);
             restart |= next.dashboard != preferences.dashboard;
             app.set_features(next.dashboard, next.guide);
             preferences = next;
@@ -193,13 +284,15 @@ fn supervise(
             runtime.stop_helper(&mut child);
             last = None;
             message = Message::default();
-            retry_at = None;
+            #[cfg(not(windows))]
+            retry_at.take();
             if matches!(runtime, Runtime::Quitting(_)) {
                 app.disconnect();
             }
         }
         if !needed && runtime.park_until_needed() {
-            retry_at = None;
+            #[cfg(not(windows))]
+            retry_at.take();
             if !stop.load(Ordering::Acquire) {
                 thread::park();
             }
@@ -222,7 +315,8 @@ fn supervise(
                 child = None;
                 last = None;
                 message = Message::default();
-                retry_at = None;
+                #[cfg(not(windows))]
+                retry_at.take();
             }
             probe_at = now + PROCESS_CHECK;
         }
@@ -230,6 +324,7 @@ fn supervise(
             thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
             continue;
         }
+        #[cfg(not(windows))]
         if let Some(retry) = retry_at
             && now < retry
         {
@@ -242,8 +337,22 @@ fn supervise(
         }
         let result = (|| -> io::Result<()> {
             if child.is_none() {
+                #[cfg(windows)]
+                let permit = {
+                    let Runtime::Active(SteamSession::Process(pid)) = runtime else {
+                        unreachable!("Windows uses the vrserver process");
+                    };
+                    let Some(permit) = startup.probe(pid, now, try_openvr_start)? else {
+                        thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
+                        return Ok(());
+                    };
+                    permit
+                };
                 let command = overlay_command(exe, preferences.dashboard);
-                child = Some(OverlayProcess::spawn(command)?);
+                let process = OverlayProcess::spawn(command)?;
+                #[cfg(windows)]
+                let process = process.with_permit(permit);
+                child = Some(process);
                 refresh_at = now;
                 send_at = now;
             }
@@ -263,6 +372,10 @@ fn supervise(
                     changed = true;
                 }
             })?;
+            #[cfg(windows)]
+            if let Some(first) = process.first_report {
+                startup.rendered(first, process.render_deadline - REPORT_TIMEOUT);
+            }
             if !changed && app.due(now) {
                 if !process.partial.is_empty()
                     || stop.load(Ordering::Acquire)
@@ -301,26 +414,40 @@ fn supervise(
             Ok(())
         })();
         if let Err(err) = result {
+            #[cfg(not(windows))]
             let had_child = child.is_some();
-            runtime.stop_helper(&mut child);
+            #[cfg(windows)]
+            let caller = child
+                .as_ref()
+                .map_or_else(std::process::id, |p| p.child.id());
+            let _exit = runtime.stop_helper(&mut child);
             probe_at = Instant::now();
             if matches!(runtime, Runtime::Quitting(_)) {
                 app.disconnect();
-                retry_at = None;
+                #[cfg(not(windows))]
+                retry_at.take();
             } else {
-                engine.push_log(
-                    LogLevel::Warn,
-                    "overlay",
-                    format!("SteamVR overlay disconnected: {err}"),
-                );
+                #[cfg(not(windows))]
+                {
+                    engine.push_log(
+                        LogLevel::Warn,
+                        "overlay",
+                        format!("SteamVR overlay disconnected: {err}"),
+                    );
+                    retry_at = Some(retry_deadline(retry_at, probe_at, had_child));
+                }
+                #[cfg(windows)]
+                {
+                    let (caller, err) = Startup::denied_exit(_exit).unwrap_or((caller, err));
+                    startup.log_failure(engine, preferences.dashboard, caller, err);
+                }
                 app.helper_lost();
-                retry_at = Some(retry_deadline(retry_at, probe_at, had_child));
             }
             last = None;
             message = Message::default();
             continue;
         }
-        if !preferences.dashboard && app.standby() {
+        if child.is_none() || !preferences.dashboard && app.standby() {
             continue;
         }
         let wake = send_at.min(probe_at).min(refresh_at).min(now + CLICK_POLL);
@@ -360,11 +487,17 @@ impl Message {
     }
 }
 
+const REPORT_TIMEOUT: Duration = Duration::from_secs(4);
+
 struct OverlayProcess {
     child: Child,
     partial: Vec<u8>,
     window: Option<window::WindowRestore>,
     render_deadline: Instant,
+    #[cfg(windows)]
+    permit: Option<OpenVrStartup>,
+    #[cfg(any(windows, test))]
+    first_report: Option<Instant>,
 }
 
 impl OverlayProcess {
@@ -380,6 +513,10 @@ impl OverlayProcess {
             window: None,
             // Allow a cold OpenVR connection before expecting regular render-loop reports.
             render_deadline: Instant::now() + Duration::from_secs(10),
+            #[cfg(windows)]
+            permit: None,
+            #[cfg(any(windows, test))]
+            first_report: None,
         };
         let stdin = process.child.stdin.as_ref().expect("piped stdin");
         #[cfg(target_os = "linux")]
@@ -404,6 +541,12 @@ impl OverlayProcess {
         }
         .map_err(io::Error::other)?;
         Ok(process)
+    }
+
+    #[cfg(windows)]
+    fn with_permit(mut self, permit: OpenVrStartup) -> Self {
+        self.permit = Some(permit);
+        self
     }
 
     fn receive(&mut self, mut dispatch: impl FnMut(Click)) -> io::Result<()> {
@@ -448,7 +591,12 @@ impl OverlayProcess {
                         Ok(ClientEvent::Dashboard {
                             dashboard_open: open,
                         }) => {
-                            self.render_deadline = Instant::now() + Duration::from_secs(4);
+                            let now = Instant::now();
+                            self.render_deadline = now + REPORT_TIMEOUT;
+                            #[cfg(any(windows, test))]
+                            self.first_report.get_or_insert(now);
+                            #[cfg(windows)]
+                            drop(self.permit.take());
                             dashboard_open = open;
                         }
                         Err(_) => {}
@@ -535,7 +683,10 @@ mod tests {
                 assert!(Instant::now() < deadline, "helper did not exit");
                 thread::sleep(Duration::from_millis(10));
             }
-            runtime.stop_helper(&mut Some(process));
+            let pid = process.child.id();
+            let result = runtime.stop_helper(&mut Some(process));
+            assert_eq!(result, Some((pid, code)));
+            result
         };
 
         let mut runtime = Runtime::Offline;
@@ -544,6 +695,19 @@ mod tests {
             assert!(runtime.can_launch(true));
             for code in [0, 42] {
                 exit(&mut runtime, code);
+                assert!(runtime.can_launch(true));
+            }
+            #[cfg(windows)]
+            {
+                let denied = exit(&mut runtime, super::super::OPENVR_ACCESS_DENIED);
+                let (_, err) = Startup::denied_exit(denied).unwrap();
+                assert_eq!(err.raw_os_error(), Some(5));
+                let mut startup = Startup::default();
+                let now = Instant::now();
+                startup.probe(10, now, |pid| Ok(Some(pid))).unwrap();
+                startup.failed(now, &err);
+                let later = now + Duration::from_secs(60);
+                assert_eq!(startup.probe(10, later, |pid| Ok(Some(pid))).unwrap(), None);
                 assert!(runtime.can_launch(true));
             }
             exit(&mut runtime, STEAMVR_QUIT_EXIT_CODE);
@@ -571,6 +735,89 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_server_or_disabling_the_affected_feature_clears_denial() {
+        let preferences = |dashboard, guide| OverlayPreferences {
+            dashboard,
+            guide,
+            locale: "en".into(),
+        };
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        for (dashboard, guide) in [(true, false), (true, true), (false, true)] {
+            let mut startup = Startup::default();
+            let enabled = preferences(dashboard, guide);
+            let disabled = preferences(false, false);
+            let err = startup
+                .probe::<()>(10, now, |_| Err(io::ErrorKind::PermissionDenied.into()))
+                .unwrap_err();
+            startup.failed(now, &err);
+            startup.settings_changed(&enabled, &enabled);
+            if dashboard {
+                startup.settings_changed(&enabled, &preferences(true, !guide));
+            }
+            assert_eq!(startup.probe(10, later, |pid| Ok(Some(pid))).unwrap(), None);
+            startup.settings_changed(&enabled, &disabled);
+            startup.settings_changed(&disabled, &enabled);
+            let ready = |pid| Ok(Some(pid));
+            assert_eq!(startup.probe(10, later, ready).unwrap(), Some(10));
+            startup.failed(later, &err);
+            assert_eq!(startup.probe(11, later, ready).unwrap(), Some(11));
+        }
+    }
+
+    #[test]
+    fn idle_guide_parks_without_clearing_the_active_guides_failure_budget() {
+        let mut startup = Startup::default();
+        let mut runtime = Runtime::Offline;
+        let session = SteamSession::Process(10);
+        let mut now = Instant::now();
+        for _ in 0..3 {
+            runtime.observe(Some(session));
+            assert!(runtime.can_launch(true));
+            assert_eq!(
+                startup.probe(10, now, |pid| Ok(Some(pid))).unwrap(),
+                Some(10)
+            );
+            startup.failed(now, &io::ErrorKind::TimedOut.into());
+            assert!(!runtime.can_launch(false));
+            assert!(runtime.park_until_needed());
+            now += RETRY_DELAY;
+        }
+        runtime.observe(Some(session));
+        assert!(runtime.can_launch(true));
+        assert_eq!(startup.probe(10, now, |pid| Ok(Some(pid))).unwrap(), None);
+    }
+
+    #[test]
+    fn waiting_does_not_consume_attempts_and_one_render_cannot_hide_a_crash_loop() {
+        let mut startup = Startup::default();
+        let mut now = Instant::now();
+        let ready = |pid| Ok(Some(pid));
+        for _ in 0..5 {
+            assert_eq!(startup.probe::<()>(10, now, |_| Ok(None)).unwrap(), None);
+            assert_eq!(startup.probe(10, now, ready).unwrap(), None);
+            now += PROCESS_CHECK;
+        }
+        for _ in 0..3 {
+            assert_eq!(startup.probe(10, now, ready).unwrap(), Some(10));
+            startup.rendered(now, now);
+            startup.failed(now, &io::ErrorKind::BrokenPipe.into());
+            assert_eq!(startup.probe(10, now + HEARTBEAT, ready).unwrap(), None);
+            now += RETRY_DELAY;
+        }
+        assert_eq!(startup.probe(10, now, ready).unwrap(), None);
+        assert_eq!(startup.probe(11, now, ready).unwrap(), Some(11));
+        for _ in 0..4 {
+            startup.rendered(now, now + Duration::from_secs(5));
+            now += Duration::from_secs(5);
+            startup.failed(now, &io::ErrorKind::TimedOut.into());
+            now += RETRY_DELAY;
+            assert_eq!(startup.probe(11, now, ready).unwrap(), Some(11));
+        }
+    }
+
+    #[test]
+    #[cfg(not(windows))]
     fn isolated_exit_restarts_immediately_but_crash_loops_and_spawn_errors_wait() {
         let now = Instant::now();
         let first = retry_deadline(None, now, true);
@@ -714,6 +961,7 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(child.render_deadline < initial_deadline);
+        assert!(child.first_report.is_some());
         child.send(b"continue\n").unwrap();
         loop {
             let mut event = None;

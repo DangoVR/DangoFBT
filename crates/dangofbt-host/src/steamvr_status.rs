@@ -184,78 +184,9 @@ fn linux_vrserver_pid() -> Option<u32> {
 }
 
 #[cfg(windows)]
-mod windows_impl {
-    use std::ffi::c_void;
-
-    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
-    const MAX_PATH: usize = 260;
-
-    #[repr(C)]
-    struct ProcessEntry32W {
-        dw_size: u32,
-        cnt_usage: u32,
-        th32_process_id: u32,
-        th32_default_heap_id: usize,
-        th32_module_id: u32,
-        cnt_threads: u32,
-        th32_parent_process_id: u32,
-        pc_pri_class_base: i32,
-        dw_flags: u32,
-        sz_exe_file: [u16; MAX_PATH],
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, th32_process_id: u32) -> *mut c_void;
-        fn Process32FirstW(snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
-        fn Process32NextW(snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
-        fn CloseHandle(object: *mut c_void) -> i32;
-    }
-
-    pub(super) fn vrserver_pid() -> Option<u32> {
-        // SAFETY: CreateToolhelp32Snapshot with TH32CS_SNAPPROCESS takes no pointers.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut entry = ProcessEntry32W {
-            dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
-            cnt_usage: 0,
-            th32_process_id: 0,
-            th32_default_heap_id: 0,
-            th32_module_id: 0,
-            cnt_threads: 0,
-            th32_parent_process_id: 0,
-            pc_pri_class_base: 0,
-            dw_flags: 0,
-            sz_exe_file: [0; MAX_PATH],
-        };
-        let mut found = None;
-        // SAFETY: `snapshot` is a valid toolhelp handle and `entry.dw_size` is initialized.
-        let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
-        while ok != 0 {
-            let nul = entry
-                .sz_exe_file
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(MAX_PATH);
-            if let Ok(name) = String::from_utf16(&entry.sz_exe_file[..nul])
-                && name.eq_ignore_ascii_case("vrserver.exe")
-            {
-                found = Some(entry.th32_process_id);
-                break;
-            }
-            // SAFETY: `snapshot` and `entry` remain valid for iteration.
-            ok = unsafe { Process32NextW(snapshot, &mut entry) };
-        }
-        // SAFETY: `snapshot` is valid and closed once here.
-        unsafe {
-            CloseHandle(snapshot);
-        }
-        found
-    }
-}
+mod windows_impl;
+#[cfg(windows)]
+pub use windows_impl::{OpenVrStartup, check_openvr_access, try_openvr_start};
 
 /// Fetches SteamVR's registered driver list from its local web helper.
 pub fn fetch_steamvr_drivers() -> Result<SteamVrDriversReport, String> {

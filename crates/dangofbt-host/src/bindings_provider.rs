@@ -111,6 +111,7 @@ mod desktop {
         engine: impl Fn() -> Option<EngineHandle>,
         health: &RwLock<BindingsProviderHealth>,
         signals: &WorkerSignals,
+        #[cfg(windows)] startup: crate::steamvr_status::OpenVrStartup,
     ) -> Result<(), String> {
         // A blocked foreign call must not retain the runtime or any of its locks.
         let Some(resources) = engine().map(|e| e.config_dir().join("bindings-provider")) else {
@@ -118,7 +119,12 @@ mod desktop {
         };
         let manifest = materialize_resources(&resources)
             .map_err(|err| format!("Failed to write SteamVR bindings: {err}"))?;
+        if signals.cancelled() {
+            return Ok(());
+        }
         let mut backend = connect(&manifest, &signals.stop)?;
+        #[cfg(windows)]
+        drop(startup);
         signals.check_progress(Instant::now())?;
         if let Ok(mut guard) = health.write() {
             if signals.cancelled() {
@@ -267,9 +273,22 @@ mod desktop {
                 vrserver_pid,
                 command,
                 Instant::now(),
-                |health| {
+                |_pid, health| {
+                    #[cfg(windows)]
+                    let Some(startup) = crate::steamvr_status::try_openvr_start(_pid)? else {
+                        return Ok(None);
+                    };
                     let engine = engine.weak_handle();
-                    Worker::spawn(move |signals| run(engine, &health, signals))
+                    Worker::spawn(move |signals| {
+                        run(
+                            engine,
+                            &health,
+                            signals,
+                            #[cfg(windows)]
+                            startup,
+                        )
+                    })
+                    .map(Some)
                 },
             );
         }
@@ -281,7 +300,10 @@ mod desktop {
             vrserver_pid: Option<u32>,
             command: Option<BindingsProviderCommand>,
             now: Instant,
-            spawn: impl FnOnce(Arc<RwLock<BindingsProviderHealth>>) -> std::io::Result<Worker>,
+            start: impl FnOnce(
+                u32,
+                Arc<RwLock<BindingsProviderHealth>>,
+            ) -> std::io::Result<Option<Worker>>,
         ) {
             use BindingsProviderState as State;
 
@@ -301,14 +323,16 @@ mod desktop {
                     _ => {}
                 }
             }
-            let active =
-                !disabled && vrserver_pid.is_some() && self.manual_override.unwrap_or(auto_start);
-            if (changed || !active || command == Some(BindingsProviderCommand::Restart))
+            let active_pid =
+                vrserver_pid.filter(|_| !disabled && self.manual_override.unwrap_or(auto_start));
+            if (changed
+                || active_pid.is_none()
+                || command == Some(BindingsProviderCommand::Restart))
                 && !self.stop_worker()
             {
                 return;
             }
-            if !active {
+            let Some(pid) = active_pid else {
                 self.set_state(if disabled {
                     State::Disabled
                 } else if self.manual_override == Some(false) {
@@ -319,7 +343,7 @@ mod desktop {
                     State::Disabled
                 });
                 return;
-            }
+            };
 
             self.reap(now);
             if self.quit {
@@ -338,13 +362,24 @@ mod desktop {
             }
 
             self.set_state(State::WaitingForSteamVr);
-            match spawn(Arc::clone(&self.health)) {
-                Ok(worker) => {
+            match start(pid, Arc::clone(&self.health)) {
+                Ok(None) => {}
+                Ok(Some(worker)) => {
                     self.worker = Some(worker);
                     if let Ok(mut health) = self.health.write() {
                         health.launch_count = health.launch_count.saturating_add(1);
                     }
                     self.logs.info(LOG_SOURCE, "Started SteamVR input worker");
+                }
+                #[cfg(any(windows, test))]
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                    let reason = format!(
+                        "SteamVR controller shortcuts (PID {}) cannot start for vrserver PID {pid}: {err}",
+                        std::process::id()
+                    );
+                    self.consecutive_failures = MAX_AUTO_RETRIES;
+                    self.logs.error(LOG_SOURCE, reason.as_str());
+                    self.publish_failure(reason);
                 }
                 Err(err) => {
                     self.failed(now, format!("Failed to start SteamVR input worker: {err}"))
@@ -477,7 +512,10 @@ mod desktop {
             )
         }
 
-        fn parked(health: Arc<RwLock<BindingsProviderHealth>>) -> std::io::Result<Worker> {
+        fn parked(
+            _: u32,
+            health: Arc<RwLock<BindingsProviderHealth>>,
+        ) -> std::io::Result<Option<Worker>> {
             health.write().unwrap().state = BindingsProviderState::Running;
             Worker::spawn(|signals| {
                 while !signals.cancelled() {
@@ -485,6 +523,7 @@ mod desktop {
                 }
                 Ok(())
             })
+            .map(Some)
         }
 
         fn wait_for_exit(sup: &BindingsProviderSupervisor) {
@@ -494,6 +533,65 @@ mod desktop {
                 assert!(Instant::now() < deadline, "worker failed to exit");
                 thread::yield_now();
             }
+        }
+
+        #[test]
+        fn access_denied_pauses_shortcuts_until_manual_retry_or_new_vrserver() {
+            let mut sup = supervisor();
+            let now = Instant::now();
+            let denied = |_, _| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            sup.reconcile_at(true, true, Some(100), None, now, denied);
+            sup.reconcile_at(true, true, Some(100), None, now + FAILURE_BACKOFF, parked);
+            assert!(matches!(
+                sup.health.read().unwrap().state,
+                Failed {
+                    retry: RetryState::Paused,
+                    ..
+                }
+            ));
+            assert_eq!(sup.health.read().unwrap().launch_count, 0);
+            assert!(sup.logs.snapshot().iter().any(|entry| {
+                entry.level == LogLevel::Error
+                    && entry.message.contains("controller shortcuts")
+                    && entry
+                        .message
+                        .contains(&format!("PID {}", std::process::id()))
+                    && entry.message.contains("vrserver PID 100")
+            }));
+
+            sup.reconcile_at(true, true, Some(100), Some(Start), now, parked);
+            assert_eq!(sup.health.read().unwrap().launch_count, 1);
+            sup.reconcile_at(true, true, Some(100), Some(Restart), now, denied);
+            assert!(sup.worker.is_none());
+            sup.reconcile_at(true, true, Some(200), None, now, parked);
+            assert_eq!(sup.health.read().unwrap().launch_count, 2);
+            assert_eq!(
+                sup.health.read().unwrap().state,
+                BindingsProviderState::Running
+            );
+        }
+
+        #[test]
+        fn shortcuts_wait_for_another_initializer_without_spending_retries() {
+            let mut sup = supervisor();
+            let now = Instant::now();
+            for probe in 0..=MAX_AUTO_RETRIES {
+                let command = (probe == 0).then_some(Start);
+                sup.reconcile_at(true, false, Some(100), command, now, |pid, _| {
+                    assert_eq!(pid, 100);
+                    Ok(None)
+                });
+            }
+            assert_eq!(sup.health.read().unwrap().state, WaitingForSteamVr);
+            assert_eq!(sup.health.read().unwrap().launch_count, 0);
+            assert_eq!(sup.consecutive_failures, 0);
+            sup.reconcile_at(true, false, Some(100), None, now, parked);
+            sup.reconcile_at(true, false, Some(100), None, now, parked);
+            assert_eq!(sup.health.read().unwrap().launch_count, 1);
+            assert_eq!(
+                sup.health.read().unwrap().state,
+                BindingsProviderState::Running
+            );
         }
 
         #[test]
@@ -565,8 +663,8 @@ mod desktop {
             let health = Arc::clone(&sup.health);
             let now = Instant::now();
             for command in [None, Some(Start)] {
-                sup.reconcile_at(true, true, Some(100), command, now, |_| {
-                    Worker::spawn(|_| Ok(()))
+                sup.reconcile_at(true, true, Some(100), command, now, |_, _| {
+                    Worker::spawn(|_| Ok(())).map(Some)
                 });
                 wait_for_exit(&sup);
                 sup.reconcile_at(true, true, Some(100), None, now, parked);
@@ -583,13 +681,14 @@ mod desktop {
             let mut sup = supervisor();
             let (release, blocked) = mpsc::channel();
             let now = Instant::now();
-            sup.reconcile_at(true, true, Some(1), None, now, |health| {
+            sup.reconcile_at(true, true, Some(1), None, now, |_, health| {
                 health.write().unwrap().state = BindingsProviderState::Running;
                 Worker::spawn(move |signals| {
                     blocked.recv().unwrap();
                     assert!(signals.cancelled());
                     Ok(())
                 })
+                .map(Some)
             });
             let signals = Arc::clone(&sup.worker.as_ref().unwrap().signals);
             signals.heartbeat();
@@ -622,11 +721,12 @@ mod desktop {
             let health = Arc::clone(&sup.health);
             let (release, blocked) = mpsc::channel();
             let (finished, shutdown) = mpsc::channel();
-            sup.reconcile_at(true, true, Some(1), None, Instant::now(), |_| {
+            sup.reconcile_at(true, true, Some(1), None, Instant::now(), |_, _| {
                 Worker::spawn(move |_| {
                     let _ = blocked.recv();
                     Ok(())
                 })
+                .map(Some)
             });
             let signals = Arc::clone(&sup.worker.as_ref().unwrap().signals);
             let closer = thread::spawn(move || {
@@ -659,8 +759,8 @@ mod desktop {
                 Failed { retry: RetryState::Backoff, ref reason } if reason.contains("initialization")));
             for _ in 1..MAX_AUTO_RETRIES {
                 now += FAILURE_BACKOFF;
-                sup.reconcile_at(true, true, Some(1), None, now, |_| {
-                    Worker::spawn(|_| panic!("input thread failed"))
+                sup.reconcile_at(true, true, Some(1), None, now, |_, _| {
+                    Worker::spawn(|_| panic!("input thread failed")).map(Some)
                 });
                 wait_for_exit(&sup);
                 sup.reconcile_at(true, true, Some(1), None, now, parked);
@@ -680,7 +780,7 @@ mod desktop {
         fn healthy_session_restores_retry_budget() {
             let mut sup = supervisor();
             let now = Instant::now();
-            sup.reconcile_at(true, true, Some(100), None, now, |_| {
+            sup.reconcile_at(true, true, Some(100), None, now, |_, _| {
                 Err(std::io::Error::other("cannot start"))
             });
             let retry = now + FAILURE_BACKOFF;
@@ -704,8 +804,8 @@ mod desktop {
             let health = Arc::clone(&sup.health);
             let mut now = Instant::now();
             for attempt in 1..=MAX_AUTO_RETRIES {
-                sup.reconcile_at(true, true, Some(100), None, now, |_| {
-                    Worker::spawn(|_| Err("OpenVR unavailable".into()))
+                sup.reconcile_at(true, true, Some(100), None, now, |_, _| {
+                    Worker::spawn(|_| Err("OpenVR unavailable".into())).map(Some)
                 });
                 wait_for_exit(&sup);
                 sup.reconcile_at(true, true, Some(100), None, now, parked);

@@ -15,7 +15,12 @@ path = "src/bin/dangofbt-server.rs"
 [features]
 default = []
 hid = ["dep:hidapi"]
-serial = ["dep:serialport", "dep:windows-sys"]
+serial = [
+    "dep:serialport",
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_Properties",
+    "windows-sys/Win32_System_Registry",
+]
 
 [dependencies]
 bincode.workspace = true
@@ -40,9 +45,10 @@ openvr-actions.workspace = true
 cc = "1.12"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.52", optional = true, features = [
-    "Win32_Devices_DeviceAndDriverInstallation",
-    "Win32_Devices_Properties",
+windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
-    "Win32_System_Registry",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
 ] }

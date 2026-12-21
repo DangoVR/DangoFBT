@@ -347,6 +347,18 @@ fn write_vrappconfig_autolaunch_for(
 
 #[cfg(any(target_os = "linux", windows))]
 fn configure_live(manifest_path: &Path, enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use dangofbt_host::steamvr_status::{check_openvr_access, steamvr_process_pid};
+
+        let pid = steamvr_process_pid().ok_or("SteamVR is no longer running")?;
+        check_openvr_access(pid).map_err(|err| {
+            format!(
+                "SteamVR auto-launch (PID {}) cannot access vrserver PID {pid}: {err}",
+                std::process::id()
+            )
+        })?;
+    }
     dangofbt_host::configure_application_autolaunch(
         None,
         Some(Path::new(&normalize_steamvr_path(manifest_path))),
