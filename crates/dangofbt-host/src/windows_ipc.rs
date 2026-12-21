@@ -457,6 +457,7 @@ impl DesktopIpc {
             socket_paths.push(compat.path.0.as_path());
             listeners.push(&compat.listener);
         }
+        let mut fds = Vec::new();
         run_desktop_ipc(
             &socket_paths,
             control,
@@ -480,6 +481,7 @@ impl DesktopIpc {
             },
             |clients, interests, timeout| {
                 poll_sockets(
+                    &mut fds,
                     &listeners,
                     clients,
                     interests,
@@ -492,14 +494,14 @@ impl DesktopIpc {
 }
 
 fn poll_sockets(
+    fds: &mut Vec<WsaPollFd>,
     listeners: &[&Socket],
     clients: &[&WinUnixStream],
-    interests: &[PollInterest],
+    interests: &mut [PollInterest],
     wake_socket: Option<usize>,
     timeout: Option<Duration>,
-) -> io::Result<()> {
-    let mut fds =
-        Vec::with_capacity(listeners.len() + clients.len() + usize::from(wake_socket.is_some()));
+) -> io::Result<(bool, bool)> {
+    fds.clear();
     for listener in listeners {
         fds.push(WsaPollFd {
             fd: listener.raw,
@@ -514,7 +516,7 @@ fn poll_sockets(
             revents: 0,
         });
     }
-    for (client, interest) in clients.iter().zip(interests) {
+    for (client, interest) in clients.iter().zip(interests.iter()) {
         let mut events = 0;
         if interest.read {
             events |= POLLIN;
@@ -540,11 +542,19 @@ fn poll_sockets(
     if rc < 0 {
         let error = socket_error();
         if error.kind() == io::ErrorKind::Interrupted {
-            return Ok(());
+            return Ok((false, false));
         }
         return Err(error);
     }
-    Ok(())
+    let (listeners, rest) = fds.split_at(listeners.len());
+    let (wake, clients) = rest.split_at(usize::from(wake_socket.is_some()));
+    for (interest, fd) in interests.iter_mut().zip(clients) {
+        interest.retain_ready(fd.revents, POLLIN, POLLOUT);
+    }
+    Ok((
+        listeners.iter().any(|fd| fd.revents != 0),
+        rc == 0 || wake.iter().any(|fd| fd.revents != 0),
+    ))
 }
 
 #[cfg(test)]
@@ -662,9 +672,10 @@ mod tests {
             scope.spawn(move || {
                 ready_tx.send(()).unwrap();
                 let result = poll_sockets(
+                    &mut Vec::new(),
                     &[listener],
                     &[],
-                    &[],
+                    &mut [],
                     Some(poll_waker.raw_socket()),
                     Some(Duration::from_secs(5)),
                 );
@@ -672,10 +683,11 @@ mod tests {
             });
             ready_rx.recv().unwrap();
             waker.wake_for_pose();
-            done_rx
+            let ready = done_rx
                 .recv_timeout(Duration::from_secs(2))
                 .expect("pose should wake IPC before its poll timeout")
                 .unwrap();
+            assert_eq!(ready, (false, true));
         });
     }
 }

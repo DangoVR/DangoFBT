@@ -744,6 +744,14 @@ struct DriverReportedHandState {
     divergence_m: Option<f32>,
 }
 
+#[derive(Clone, Copy)]
+struct DriverPollSettings {
+    generation: u64,
+    tracker_output: bool,
+    vrc_enabled: bool,
+    driver: DriverSettingsData,
+}
+
 /// Per-IPC-connection SolarXR `driver_protocol` state (SteamVR / Monado / OpenXR drivers).
 pub(crate) struct DriverPeer {
     peer_id: u64,
@@ -756,6 +764,7 @@ pub(crate) struct DriverPeer {
     bone_mask: Option<BoneMask>,
     session: Option<SessionId>,
     announced_enabled: Option<bool>,
+    poll_settings: Option<DriverPollSettings>,
     last_pose: (u64, crate::bridges::GameRouting),
     next_tracker_id: u16,
     trackers: HashMap<u16, DriverTrackerState>,
@@ -802,6 +811,7 @@ impl DriverPeer {
             bone_mask: None,
             session: None,
             announced_enabled: None,
+            poll_settings: None,
             last_pose: Default::default(),
             next_tracker_id: 1,
             trackers: HashMap::new(),
@@ -1507,9 +1517,22 @@ impl DriverPeer {
             self.engine_cleanup = Some(engine.clone());
         }
         let generation = engine.persisted_generation();
-        let settings = engine.persistent_snapshot();
-        let enabled = settings.settings().driver_enabled();
-        let state_frame = self.sync_enabled(enabled);
+        let settings = match self.poll_settings {
+            Some(settings) if settings.generation == generation => settings,
+            _ => {
+                let snapshot = engine.persistent_snapshot();
+                let profile = snapshot.settings();
+                let settings = DriverPollSettings {
+                    generation,
+                    tracker_output: profile.driver_tracker_output(),
+                    vrc_enabled: profile.vrchat_osc_enabled(),
+                    driver: driver_settings(profile, true),
+                };
+                self.poll_settings = Some(settings);
+                settings
+            }
+        };
+        let state_frame = self.sync_enabled(settings.driver.enabled);
         if !state_frame.is_empty() {
             return state_frame;
         }
@@ -1517,11 +1540,10 @@ impl DriverPeer {
         if self.driver_name.is_none() || (self.bone_mask.is_none() && !native_hands) {
             return Vec::new();
         }
-        let tracker_output = settings.settings().driver_tracker_output();
+        let tracker_output = settings.tracker_output;
         let (overview_rev, overview, urgent) = engine.driver_overview();
         let tracked = engine.calibration_status().routing_bones;
-        let vrc_active =
-            settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some();
+        let vrc_active = settings.vrc_enabled && engine.vrchat_osc_output().is_some();
         let routing_key = (generation, overview_rev, tracked, vrc_active);
         let native_key = (generation, urgent, tracked, vrc_active);
         let check_routing = self.bone_mask.is_some() && self.last_routing_key != Some(routing_key);
@@ -1533,7 +1555,7 @@ impl DriverPeer {
             routing_changed = check_routing && self.last_routing.as_ref() != Some(&routing);
             if check_native || (native_hands && routing_changed) {
                 let sides = configured_native_hands(
-                    settings.devices(),
+                    engine.persistent_snapshot().devices(),
                     &overview.trackers,
                     &routing.route_masks,
                 );
@@ -1558,7 +1580,8 @@ impl DriverPeer {
             return solarxr::encode_driver_messages(native_update.as_slice());
         };
         let ext_fallback = self.negotiated_extensions.has_fallback_v1();
-        let wire_driver_settings = capture_driver_settings(engine, ext_fallback);
+        let mut wire_driver_settings = settings.driver;
+        wire_driver_settings.controller_tracking_fallback &= ext_fallback;
         let settings_rpc = if self.last_driver_settings != Some(wire_driver_settings) {
             self.last_driver_settings = Some(wire_driver_settings);
             Some(RpcResponse {
@@ -1568,7 +1591,7 @@ impl DriverPeer {
         } else {
             None
         };
-        let mut mask = if settings.settings().driver_send_velocity() {
+        let mut mask = if wire_driver_settings.send_velocity {
             raw_mask
         } else {
             raw_mask.without_velocity()
@@ -1595,7 +1618,7 @@ impl DriverPeer {
         let outputs = routing_changed
             .then(|| self.last_routing.as_ref().map(OwnedBoneRouting::outputs))
             .flatten();
-        let mut rpc_msgs: Vec<RpcResponse<'_>> = Vec::with_capacity(2);
+        let mut rpc_msgs = Vec::new();
         if routing_changed {
             rpc_msgs.push(RpcResponse {
                 reply_to: None,
@@ -2014,8 +2037,13 @@ fn collect_bone_metadata(
 }
 
 fn capture_driver_settings(engine: &EngineHandle, allow_fallback: bool) -> DriverSettingsData {
-    let persisted = engine.persistent_snapshot();
-    let s = persisted.settings();
+    driver_settings(engine.persistent_snapshot().settings(), allow_fallback)
+}
+
+fn driver_settings(
+    s: &dangofbt_state::SettingsProfile,
+    allow_fallback: bool,
+) -> DriverSettingsData {
     DriverSettingsData {
         enabled: s.driver_enabled(),
         send_velocity: s.driver_send_velocity(),

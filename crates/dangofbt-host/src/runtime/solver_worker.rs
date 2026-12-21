@@ -755,10 +755,17 @@ fn seal_solver_batch(
             .checked_since(control.now())
             .filter(|delay| !delay.is_zero())
     {
-        (state, _) = control
-            .ready
-            .wait_timeout(state, delay)
-            .expect("admission lock poisoned");
+        #[cfg(windows)]
+        {
+            state = control.ready.wait(&control.admission, state, delay);
+        }
+        #[cfg(not(windows))]
+        {
+            (state, _) = control
+                .ready
+                .wait_timeout(state, delay)
+                .expect("admission lock poisoned");
+        }
     }
     let raw_horizon = control.now().max(state.last_stamp);
     let horizon = if state.pending {

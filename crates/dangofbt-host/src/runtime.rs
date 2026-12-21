@@ -9,6 +9,8 @@ mod subscriptions;
 #[cfg(test)]
 mod tests;
 mod types;
+#[cfg(windows)]
+mod windows_deadline;
 
 pub use control::CommandTicket;
 pub(super) use control::Control;

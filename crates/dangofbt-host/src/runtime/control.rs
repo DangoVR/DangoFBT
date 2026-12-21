@@ -111,7 +111,10 @@ pub(crate) struct Control {
     pub(super) udp_peers: Mutex<BTreeMap<Box<str>, UdpPeerState>>,
     pub(super) pending_wifi: Mutex<BTreeMap<Box<str>, (PendingWifiDevice, Instant)>>,
     pub(super) ignored_wifi: Mutex<BTreeSet<String>>,
+    #[cfg(not(windows))]
     pub(super) ready: Condvar,
+    #[cfg(windows)]
+    pub(super) ready: super::windows_deadline::SolverWake,
     pub(super) capacity: Condvar,
     pub(super) stop_mutex: Mutex<()>,
     pub(super) stop_cvar: Condvar,

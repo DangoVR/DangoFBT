@@ -516,7 +516,10 @@ impl Ccd<'_> {
                     }
                     finished = false;
                     let index = chain.len() - 1 - iteration % chain.len();
-                    self.adjust(end, &chain[index..], target);
+                    if self.adjust(end, &chain[index..], target) {
+                        let pivot = chain[index];
+                        build_subtree(self.bones, self.geometry, self.inputs, self.root, pivot);
+                    }
                 }
                 if finished {
                     break;
@@ -890,7 +893,7 @@ impl Ccd<'_> {
         let delta_u = adjusted_u * old_upper.inverse();
         let chain = [upper, lower];
         rotate_chain(self.inputs, &chain, delta_u);
-        build_subtree(self.bones, self.geometry, self.inputs, self.root, upper);
+        build_bone(self.bones, self.geometry, self.inputs, self.root, upper);
 
         let k_actual = self.bones[upper.index()].tail;
         let tracked_dir = self.inputs[lower.index()]
@@ -900,6 +903,7 @@ impl Ccd<'_> {
         let (direction, rotation) = if let Some(dir) = tracked_dir {
             (dir, orig_lower)
         } else {
+            build_bone(self.bones, self.geometry, self.inputs, self.root, lower);
             (
                 self.bones[lower.index()].tail - k_actual,
                 self.inputs[lower.index()].rotation,
@@ -909,7 +913,7 @@ impl Ccd<'_> {
             Rotation::<WorldSpace, WorldSpace>::from_two_vectors(direction, target - k_actual)
                 * rotation;
         self.inputs[lower.index()].rotation = self.constrained_rotation(lower, proposed_lower);
-        build_subtree(self.bones, self.geometry, self.inputs, self.root, lower);
+        build_bone(self.bones, self.geometry, self.inputs, self.root, lower);
 
         if self.bones[lower.index()].tail.distance(target) > 0.002 && d_raw < l1 + l2 {
             for iteration in 0..20 {
@@ -917,8 +921,18 @@ impl Ccd<'_> {
                     break;
                 }
                 let index = chain.len() - 1 - iteration % chain.len();
-                self.adjust(lower, &chain[index..], target);
+                let moving = &chain[index..];
+                if self.adjust(lower, moving, target) {
+                    for &bone in moving {
+                        build_bone(self.bones, self.geometry, self.inputs, self.root, bone);
+                    }
+                }
             }
+        }
+        // Heel lift reads the solved foot immediately. Hands rebuild after wrist constraints.
+        if ankle {
+            let foot = lower.children()[0];
+            build_subtree(self.bones, self.geometry, self.inputs, self.root, foot);
         }
         true
     }
@@ -932,13 +946,13 @@ impl Ccd<'_> {
         constrain(bone, parent, proposed, self.constraint_mode)
     }
 
-    fn adjust(&mut self, end: Bone, chain: &[Bone], target: Position) {
+    fn adjust(&mut self, end: Bone, chain: &[Bone], target: Position) -> bool {
         let bone = chain[0];
         let joint = self.bones[bone.index()].head;
         let working = self.bones[end.index()].tail - joint;
         let goal = target - joint;
         if working.length_sq().min(goal.length_sq()) <= f32::EPSILON {
-            return;
+            return false;
         }
         let old = self.inputs[bone.index()].rotation;
         let mut offset = Rotation::<WorldSpace, WorldSpace>::from_two_vectors(working, goal);
@@ -956,7 +970,7 @@ impl Ccd<'_> {
         let adjusted = self.constrained_rotation(bone, offset * old);
         let offset = adjusted * old.inverse();
         rotate_chain(self.inputs, chain, offset);
-        build_subtree(self.bones, self.geometry, self.inputs, self.root, bone);
+        true
     }
 }
 

@@ -286,7 +286,7 @@ fn build_control(
         udp_peers: Mutex::new(BTreeMap::new()),
         pending_wifi: Mutex::new(BTreeMap::new()),
         ignored_wifi: Mutex::new(BTreeSet::new()),
-        ready: Condvar::new(),
+        ready: Default::default(),
         capacity: Condvar::new(),
         stop_mutex: Mutex::new(()),
         stop_cvar: Condvar::new(),

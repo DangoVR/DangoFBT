@@ -50,14 +50,14 @@ impl DesktopIpcWaker {
     }
 
     pub(crate) fn wake_force(&self) {
-        if !self.pending.swap(true, Ordering::AcqRel) {
-            let _ = self.socket.send(&[1]);
+        if !self.pending.swap(true, Ordering::AcqRel) && self.socket.send(&[1]).is_err() {
+            self.pending.store(false, Ordering::Release);
         }
     }
 
     pub(crate) fn drain_and_rearm(&self) {
-        let mut buf = [0; 1];
-        while self.socket.recv(&mut buf).is_ok() {}
+        // Only the first producer after rearming sends a datagram.
+        let _ = self.socket.recv(&mut [0; 1]);
         self.pending.store(false, Ordering::SeqCst);
     }
 
@@ -86,6 +86,15 @@ impl Drop for DesktopIpcActiveGuard<'_> {
 pub(crate) struct PollInterest {
     pub(crate) read: bool,
     pub(crate) write: bool,
+}
+
+impl PollInterest {
+    pub(crate) fn retain_ready(&mut self, events: i16, input: i16, output: i16) {
+        // Errors and hangups must reach read/write for EOF and half-close handling.
+        let exceptional = events & !(input | output) != 0;
+        self.read &= exceptional || events & input != 0;
+        self.write &= exceptional || events & output != 0;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +187,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
     driver_ingress: IngressPort,
     driver_registry: Arc<crate::solarxr_rpc::DriverRegistry>,
     mut accept: impl FnMut() -> io::Result<S>,
-    mut wait: impl FnMut(&[&S], &[PollInterest], Option<Duration>) -> io::Result<()>,
+    mut wait: impl FnMut(&[&S], &mut [PollInterest], Option<Duration>) -> io::Result<(bool, bool)>,
 ) -> io::Result<()> {
     use dangofbt_protocol::ipc::FrameDecoder;
 
@@ -191,8 +200,8 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
     let mut scratch = [0; 8192];
     let mut last_keep_output: Option<bool> = None;
     let mut driver_active = false;
+    let mut accept_ready = true;
     while !control.is_stopping() {
-        control.drain_desktop_ipc_wake();
         let keep_output = engine
             .persistent_snapshot()
             .settings()
@@ -203,7 +212,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             }
             last_keep_output = Some(keep_output);
         }
-        loop {
+        while accept_ready {
             match accept() {
                 Ok(stream) => {
                     control
@@ -226,14 +235,16 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                         initial_announce_at: Some(Instant::now() + INITIAL_ANNOUNCE_DELAY),
                     });
                 }
-                Err(error) if transient(&error) => break,
+                Err(error) if transient(&error) => accept_ready = false,
                 Err(error) => return Err(error),
             }
         }
         let mut idx = 0;
+        let mut ready = interests.drain(..);
         while idx < clients.len() {
-            let action = if clients.len() <= 1 {
-                clients[idx].exchange(&mut scratch, engine, &[])
+            let io = ready.next().unwrap_or_else(|| clients[idx].poll_interest());
+            let action = if clients.len() <= 1 || !io.read {
+                clients[idx].exchange(&mut scratch, engine, &[], io)
             } else {
                 active_names.clear();
                 active_names.extend(
@@ -243,7 +254,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                         .filter(|&(other_idx, _)| other_idx != idx)
                         .filter_map(|(_, other)| other.driver.driver_name().map(str::to_owned)),
                 );
-                clients[idx].exchange(&mut scratch, engine, &active_names)
+                clients[idx].exchange(&mut scratch, engine, &active_names, io)
             };
             if clients[idx].session.take_reset_activity() {
                 detached_reset = None;
@@ -272,6 +283,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                 }
             }
         }
+        drop(ready);
         if control.is_stopping() {
             break;
         }
@@ -300,11 +312,11 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
         let next_session_wait = clients
             .iter()
             .filter_map(|client| {
-                let feed_wait = client
-                    .write_failed_at
-                    .is_none()
-                    .then(|| client.session.next_feed_wait(now))
-                    .flatten();
+                let feed_wait = if client.can_poll_outgoing() {
+                    client.session.next_feed_wait(now)
+                } else {
+                    None
+                };
                 let drain_wait = client.write_failed_at.map(|failed_at| {
                     WRITE_FAILED_DRAIN_TIMEOUT
                         .saturating_sub(now.saturating_duration_since(failed_at))
@@ -323,7 +335,6 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                     .map(|pending| pending.due_at().saturating_duration_since(now)),
             )
             .min();
-        interests.clear();
         interests.extend(clients.iter().map(DesktopIpcClient::poll_interest));
         let has_pending_write = interests.iter().any(|interest| interest.write);
         let base_timeout = if has_driver || has_pending_write {
@@ -336,8 +347,17 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
         let timeout = next_session_wait.map_or(base_timeout, |wait| {
             wait.min(base_timeout).max(Duration::from_millis(1))
         });
-        let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
-        wait(&streams, &interests, Some(timeout))?;
+        let (incoming, wake) = match clients.as_slice() {
+            [client] => wait(&[&client.stream], &mut interests, Some(timeout))?,
+            _ => {
+                let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
+                wait(&streams, &mut interests, Some(timeout))?
+            }
+        };
+        accept_ready = incoming;
+        if wake {
+            control.drain_desktop_ipc_wake();
+        }
     }
     Ok(())
 }
@@ -359,6 +379,10 @@ impl<S> DesktopIpcClient<S> {
         self.output.len().saturating_sub(self.written)
     }
 
+    fn can_poll_outgoing(&self) -> bool {
+        !self.read_eof && self.write_failed_at.is_none() && self.pending_output() == 0
+    }
+
     fn mark_write_failed(&mut self, now: Instant) {
         self.write_failed_at.get_or_insert(now);
         self.output.clear();
@@ -375,19 +399,33 @@ impl<S> DesktopIpcClient<S> {
 }
 
 impl<S: Read + Write> DesktopIpcClient<S> {
+    fn write_pending(&mut self, now: Instant) {
+        match self.stream.write(&self.output[self.written..]) {
+            Ok(0) => self.mark_write_failed(now),
+            Ok(count) => {
+                self.written += count;
+                if self.written == self.output.len() {
+                    self.output.clear();
+                    self.written = 0;
+                }
+            }
+            Err(error) if transient(&error) => {}
+            Err(_) => self.mark_write_failed(now),
+        }
+    }
+
     fn exchange(
         &mut self,
         scratch: &mut [u8],
         engine: &EngineHandle,
         other_drivers: &[String],
+        ready: PollInterest,
     ) -> ExchangeAction {
         use dangofbt_protocol::ipc;
 
         let now = Instant::now();
-        if self.written == self.output.len() {
-            self.output.clear();
-            self.written = 0;
-        } else if self.written > 0 && self.written.saturating_mul(2) >= self.output.len() {
+        let can_write = ready.write || self.pending_output() == 0;
+        if self.written > 0 && self.written.saturating_mul(2) >= self.output.len() {
             self.output.drain(..self.written);
             self.written = 0;
         }
@@ -395,7 +433,7 @@ impl<S: Read + Write> DesktopIpcClient<S> {
         // Read and dispatch incoming frames before writing outbound data so a short-lived client
         // that writes a request and closes immediately is never dropped on a write error before
         // its request is read.
-        if !self.read_eof {
+        if ready.read && !self.read_eof {
             let mut reads = 0;
             while reads < MAX_READS_PER_EXCHANGE
                 && (self.write_failed_at.is_some() || self.pending_output() < MAX_QUEUED_OUTPUT)
@@ -459,11 +497,11 @@ impl<S: Read + Write> DesktopIpcClient<S> {
         if announce_ready {
             self.initial_announce_at = None;
         }
-        if announce_ready
-            && !self.read_eof
-            && self.write_failed_at.is_none()
-            && self.written == self.output.len()
-        {
+        // A reply or a completed partial write must not consume the wake for a newer pose.
+        if can_write && self.pending_output() != 0 {
+            self.write_pending(now);
+        }
+        if announce_ready && self.can_poll_outgoing() {
             let outgoing = self.driver.poll_outgoing(engine);
             if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
                 return ExchangeAction::CloseError;
@@ -478,20 +516,8 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             if !due.is_empty() && ipc::encode(&due, &mut self.output).is_err() {
                 return ExchangeAction::CloseError;
             }
-        }
-
-        if self.write_failed_at.is_none() && self.written < self.output.len() {
-            match self.stream.write(&self.output[self.written..]) {
-                Ok(0) => self.mark_write_failed(now),
-                Ok(count) => {
-                    self.written += count;
-                    if self.written == self.output.len() {
-                        self.output.clear();
-                        self.written = 0;
-                    }
-                }
-                Err(error) if transient(&error) => {}
-                Err(_) => self.mark_write_failed(now),
+            if !self.output.is_empty() {
+                self.write_pending(now);
             }
         }
 
@@ -551,10 +577,10 @@ mod desktop_ipc {
     fn wait_ready(
         listeners: &[&UnixListener],
         clients: &[&UnixStream],
-        interests: &[PollInterest],
+        interests: &mut [PollInterest],
         wake_fd: Option<std::os::fd::RawFd>,
         timeout: Option<Duration>,
-    ) -> io::Result<()> {
+    ) -> io::Result<(bool, bool)> {
         let mut fds =
             Vec::with_capacity(listeners.len() + clients.len() + usize::from(wake_fd.is_some()));
         for listener in listeners {
@@ -571,7 +597,7 @@ mod desktop_ipc {
                 revents: 0,
             });
         }
-        for (client, interest) in clients.iter().zip(interests) {
+        for (client, interest) in clients.iter().zip(interests.iter()) {
             let mut events = 0;
             if interest.read {
                 events |= POLLIN;
@@ -597,11 +623,19 @@ mod desktop_ipc {
         if rc < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
-                return Ok(());
+                return Ok((false, false));
             }
             return Err(error);
         }
-        Ok(())
+        let (listeners, rest) = fds.split_at(listeners.len());
+        let (wake, clients) = rest.split_at(usize::from(wake_fd.is_some()));
+        for (interest, fd) in interests.iter_mut().zip(clients) {
+            interest.retain_ready(fd.revents, POLLIN, POLLOUT);
+        }
+        Ok((
+            listeners.iter().any(|fd| fd.revents != 0),
+            rc == 0 || wake.iter().any(|fd| fd.revents != 0),
+        ))
     }
 
     struct SocketPath(PathBuf);
@@ -821,6 +855,36 @@ mod desktop_ipc {
         }
 
         #[test]
+        fn readiness_is_per_client_even_without_a_wake_socket() {
+            use std::io::Write;
+
+            let (idle, _idle_peer) = UnixStream::pair().unwrap();
+            let (active, mut sender) = UnixStream::pair().unwrap();
+            sender.write_all(&[1]).unwrap();
+            let mut interests = [
+                PollInterest {
+                    read: true,
+                    write: true,
+                },
+                PollInterest {
+                    read: true,
+                    write: false,
+                },
+            ];
+            let ready = wait_ready(
+                &[],
+                &[&idle, &active],
+                &mut interests,
+                None,
+                Some(Duration::ZERO),
+            )
+            .unwrap();
+            assert_eq!(ready, (false, false));
+            assert!(!interests[0].read && interests[0].write);
+            assert!(interests[1].read && !interests[1].write);
+        }
+
+        #[test]
         fn pose_wakes_a_blocked_ipc_poll() {
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -842,7 +906,7 @@ mod desktop_ipc {
                     let result = wait_ready(
                         &[listener],
                         &[],
-                        &[],
+                        &mut [],
                         Some(poll_waker.raw_fd()),
                         Some(Duration::from_secs(5)),
                     );
@@ -850,10 +914,11 @@ mod desktop_ipc {
                 });
                 ready_rx.recv().unwrap();
                 waker.wake_for_pose();
-                done_rx
+                let ready = done_rx
                     .recv_timeout(Duration::from_secs(2))
                     .expect("pose should wake IPC before its poll timeout")
                     .unwrap();
+                assert_eq!(ready, (false, true));
             });
         }
     }
@@ -992,6 +1057,72 @@ mod tests {
     }
 
     #[test]
+    fn driver_push_follows_a_partial_reply_on_the_same_writable_turn() {
+        let (dir, server) = test_server("partial_reply");
+        let engine = server.handle();
+        let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+            tx_id: Some(7),
+            message: solarxr::DriverRequest::HandshakeRequest {
+                driver_name: "SteamVR",
+                bone_mask: Some(solarxr::BoneMask::all()),
+                extensions: solarxr::DriverExtensions::NONE,
+            },
+        }]);
+        let mut request = Vec::new();
+        ipc::encode(&handshake, &mut request).unwrap();
+        let mut client = DesktopIpcClient {
+            stream: ScriptedStream {
+                reads: VecDeque::from([
+                    Ok(request),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                ]),
+                writes: VecDeque::from([Ok(2)]),
+                written_bytes: Vec::new(),
+            },
+            decoder: ipc::FrameDecoder::new(),
+            session: crate::solarxr_rpc::Session::default(),
+            driver: crate::solarxr_rpc::DriverPeer::with_registry(
+                server.mint_ingress(dangofbt_domain::TransportOrigin::Driver),
+                Arc::new(crate::solarxr_rpc::DriverRegistry::default()),
+            ),
+            output: Vec::new(),
+            written: 0,
+            read_eof: false,
+            write_failed_at: None,
+            initial_announce_at: None,
+        };
+        let mut scratch = [0; 8192];
+        client.exchange(&mut scratch, &engine, &[], client.poll_interest());
+        let pending = client.pending_output();
+        assert!(pending > 0);
+        client.exchange(&mut scratch, &engine, &[], PollInterest::default());
+        assert_eq!(client.pending_output(), pending);
+        assert!(!client.read_eof);
+
+        let writable = PollInterest {
+            read: false,
+            write: true,
+        };
+        client.exchange(&mut scratch, &engine, &[], writable);
+        let (reply, rest) = ipc::split(&client.stream.written_bytes).unwrap().unwrap();
+        assert!(matches!(
+            solarxr::decode_driver_messages(reply).unwrap()[0].message,
+            solarxr::DecodedDriverMessage::HandshakeResponse {
+                status: solarxr::HandshakeStatus::Accepted,
+                ..
+            }
+        ));
+        let (push, _) = ipc::split(rest).unwrap().unwrap();
+        assert_eq!(
+            solarxr::decode_bone_routing_responses(push).unwrap().len(),
+            1
+        );
+        drop(client);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn write_failure_keeps_draining_pending_incoming_reset_until_eof() {
         let (dir, server) = test_server("drain_after_epipe");
         let engine = server.handle();
@@ -1036,7 +1167,7 @@ mod tests {
         let mut scratch = [0u8; 8192];
 
         assert_eq!(
-            client.exchange(&mut scratch, &engine, &[]),
+            client.exchange(&mut scratch, &engine, &[], client.poll_interest()),
             ExchangeAction::Keep
         );
         assert!(client.write_failed_at.is_some());
@@ -1045,7 +1176,7 @@ mod tests {
         assert!(!client.poll_interest().write);
 
         assert_eq!(
-            client.exchange(&mut scratch, &engine, &[]),
+            client.exchange(&mut scratch, &engine, &[], client.poll_interest()),
             ExchangeAction::CloseGraceful
         );
         let after = engine.latest_overview().last_reset.expect("reset executed");
@@ -1090,7 +1221,7 @@ mod tests {
         let mut scratch = [0u8; 8192];
 
         assert_eq!(
-            client.exchange(&mut scratch, &engine, &[]),
+            client.exchange(&mut scratch, &engine, &[], client.poll_interest()),
             ExchangeAction::Keep
         );
         assert!(client.read_eof);
@@ -1098,7 +1229,7 @@ mod tests {
         assert!(client.poll_interest().write);
 
         assert_eq!(
-            client.exchange(&mut scratch, &engine, &[]),
+            client.exchange(&mut scratch, &engine, &[], client.poll_interest()),
             ExchangeAction::CloseGraceful
         );
         assert!(
@@ -1126,7 +1257,7 @@ mod tests {
             initial_announce_at: None,
         };
         assert_eq!(
-            zombie.exchange(&mut scratch, &engine, &[]),
+            zombie.exchange(&mut scratch, &engine, &[], zombie.poll_interest()),
             ExchangeAction::CloseGraceful
         );
 

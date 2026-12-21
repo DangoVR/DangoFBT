@@ -269,6 +269,15 @@ impl FbBuilder {
                 }
             }
         }
+        self.finish_table(pos, size, offsets)
+    }
+
+    fn finish_table<const N: usize>(
+        &mut self,
+        pos: usize,
+        size: usize,
+        offsets: [u16; N],
+    ) -> usize {
         let slots = offsets
             .iter()
             .rposition(|&offset| offset != 0)
@@ -2203,44 +2212,69 @@ fn encode_bone(
 }
 
 fn encode_masked_bone(b: &mut FbBuilder, part: u8, state: &BoneState, mask: BoneMask) -> usize {
-    b.table([
-        Byte(if mask.body_part { part } else { 0 }),
-        Word(if mask.bone_length {
-            state.length.0.to_bits()
-        } else {
-            0
-        }),
-        if mask.rotation {
-            Quat(state.rotation.xyzw())
-        } else {
-            Absent
-        },
-        if mask.orientation {
-            Quat(state.output_orientation.xyzw())
-        } else {
-            Absent
-        },
-        if mask.head_position {
-            Vec3(state.head.0)
-        } else {
-            Absent
-        },
-        if mask.tail_position {
-            Vec3(state.tail.0)
-        } else {
-            Absent
-        },
-        if mask.linear_velocity {
-            Vec3(state.linear_velocity.0)
-        } else {
-            Absent
-        },
-        if mask.angular_velocity {
-            Vec3(state.angular_velocity.0)
-        } else {
-            Absent
-        },
-    ])
+    // All optional fields are four-byte aligned, so we can prepend them without a layout pass.
+    b.align(4);
+    let start = b.buf.len();
+    let mut offsets = [4, 8, 0, 0, 0, 0, 0, 0];
+    let mut field = |slot: usize, bytes: &[u8]| {
+        b.prepend(bytes);
+        offsets[slot] = (b.buf.len() - start) as u16;
+    };
+    if mask.angular_velocity {
+        field(
+            7,
+            state
+                .angular_velocity
+                .0
+                .map(f32::to_le_bytes)
+                .as_flattened(),
+        );
+    }
+    if mask.linear_velocity {
+        field(
+            6,
+            state.linear_velocity.0.map(f32::to_le_bytes).as_flattened(),
+        );
+    }
+    if mask.tail_position {
+        field(5, state.tail.0.map(f32::to_le_bytes).as_flattened());
+    }
+    if mask.head_position {
+        field(4, state.head.0.map(f32::to_le_bytes).as_flattened());
+    }
+    if mask.orientation {
+        field(
+            3,
+            state
+                .output_orientation
+                .xyzw()
+                .map(f32::to_le_bytes)
+                .as_flattened(),
+        );
+    }
+    if mask.rotation {
+        field(
+            2,
+            state.rotation.xyzw().map(f32::to_le_bytes).as_flattened(),
+        );
+    }
+    let length = if mask.bone_length {
+        state.length.0
+    } else {
+        0.0
+    };
+    b.prepend(&length.to_le_bytes());
+    b.prepend(&[if mask.body_part { part } else { 0 }, 0, 0, 0]);
+    b.buf.extend_from_slice(&[0; 4]);
+    let pos = b.buf.len();
+    let size = pos - start;
+    // Convert the optional fields' end-relative positions to table-relative offsets.
+    for offset in &mut offsets[2..] {
+        if *offset != 0 {
+            *offset = size as u16 - *offset;
+        }
+    }
+    b.finish_table(pos, size, offsets)
 }
 
 fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> Vec<usize> {
@@ -4181,6 +4215,34 @@ mod tests {
         assert_eq!(hip_no_vel.orientation, hip.orientation);
         assert_eq!(hip_no_vel.linear_velocity, None);
         assert_eq!(hip_no_vel.angular_velocity, None);
+
+        let sparse = encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletonUpdate {
+                pose: Some(&pose),
+                mask: BoneMask {
+                    body_part: true,
+                    orientation: true,
+                    tail_position: true,
+                    linear_velocity: true,
+                    ..BoneMask::default()
+                },
+                sync: None,
+                fallback_hands: [None; 2],
+                fallback_arms: [None; 2],
+            },
+        }]);
+        let sparse = decode_driver_messages(&sparse).unwrap();
+        let DecodedDriverMessage::SkeletonUpdate { bones, .. } = &sparse[0].message else {
+            panic!("expected SkeletonUpdate");
+        };
+        let sparse_hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
+        assert_eq!(sparse_hip.rotation, None);
+        assert_eq!(sparse_hip.orientation, hip.orientation);
+        assert_eq!(sparse_hip.head, None);
+        assert_eq!(sparse_hip.tail, hip.tail);
+        assert_eq!(sparse_hip.linear_velocity, hip.linear_velocity);
+        assert_eq!(sparse_hip.angular_velocity, None);
     }
 
     #[test]
