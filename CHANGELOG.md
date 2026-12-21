@@ -44,11 +44,17 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Read-only configuration import from SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`),
   multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
   layout support
-- In-app desktop updater under **Settings → About** with Stable/Beta channel selection, opt-in
-  daily background checks, and a top-bar update indicator: verifies Ed25519 manifests and SHA-256
-  digests, hands off Windows Setup upgrades silently (`/APPUPDATE=1`) through an out-of-directory
-  helper, updates clean portable ZIP/tar archives via `nsh/updater`, and falls back to manual
-  download instructions for mixed, read-only, or package-managed installations
+- In-app desktop updater with default-on automatic startup checks (15-minute cooldown on Stable/Beta,
+  every launch on Nightly), interactive update modal (Markdown release notes, background download
+  progress, one-click restart and install), **Settings → About** channel selector (Stable/Beta/Nightly),
+  and top-bar update pill: verifies Ed25519 manifests and SHA-256 digests, hands off Windows Setup
+  upgrades silently (`/APPUPDATE=1`) through an out-of-directory helper, updates clean portable ZIP/tar
+  archives via `nsh/updater`, and falls back to manual download instructions for mixed, read-only, or
+  package-managed installations
+- Signed in-app **Announcement Center** in the top bar (bell button with unread count badge, responsive
+  Master-Detail dialog, safe `https://`-only Markdown rendering, Ed25519 feed verification, verified
+  disk cache, and atomic read-state persistence) alongside `dangofbt-release sign-announcements` and
+  `verify-announcements` commands
 - Release verification and signing tooling (`tools/dangofbt-release`), split-trust GitHub Actions
   release workflow (`.github/workflows/release.yml`), release runbook (`docs/RELEASE_RUNBOOK.md`),
   headless `dangofbt-server` archive packaging, and cross-platform release signing hooks (Windows
@@ -58,8 +64,10 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 ### Changed
 
 - **Settings → About** displays the integer build number alongside version, commit SHA, and build
-  time; updater preferences are stored at machine scope outside wearer profiles, and restarts
-  block while recordings, calibration, firmware flashing, or SteamVR are active
+  time; updater preferences are stored at machine scope outside wearer profiles, Windows Setup and
+  Linux/macOS standalone updates defer OpenVR driver updates until SteamVR closes (and auto-apply
+  when SteamVR exits), while Windows Portable blocks replacement while SteamVR is running and all
+  routes block during active recordings, calibration, or firmware flashing
 - Windows Setup now offers two SteamVR choices and three optional tasks: firewall exceptions,
   ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
 - Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses
