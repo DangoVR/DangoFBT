@@ -29,9 +29,6 @@ $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
-$defaultStableFeedUrl = "https://updates.dangovr.dev/dangofbt/stable/latest.json"
-$defaultBetaFeedUrl = "https://updates.dangovr.dev/dangofbt/beta/latest.json"
-$defaultNightlyFeedUrl = "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
 
 function Assert-ValidBuildNumber {
     param($RawBuild)
@@ -183,7 +180,10 @@ function Build-UpdaterConfigJson {
     param(
         [Parameter(Mandatory = $true)]$Manifest,
         [Parameter(Mandatory = $true)][int]$BuildNumber,
-        [Parameter(Mandatory = $true)][bool]$RequireAppUpdater
+        [Parameter(Mandatory = $true)][bool]$RequireAppUpdater,
+        [string]$DefaultStableFeedUrl = "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        [string]$DefaultBetaFeedUrl = "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+        [string]$DefaultNightlyFeedUrl = "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
     )
     $updaterBlock = if ($Manifest.PSObject.Properties['updater']) { $Manifest.updater } else { $null }
     $extensionsBlock = if ($Manifest.PSObject.Properties['extensions'] -and $null -ne $Manifest.extensions) { $Manifest.extensions } else { $null }
@@ -252,7 +252,7 @@ function Build-UpdaterConfigJson {
     } elseif ($updaterBlock -and $updaterBlock.PSObject.Properties['url'] -and -not [string]::IsNullOrWhiteSpace([string]$updaterBlock.url)) {
         $feedUrl = ([string]$updaterBlock.url).Trim()
     } else {
-        $feedUrl = $defaultStableFeedUrl
+        $feedUrl = $DefaultStableFeedUrl
     }
     $feedUrl = Assert-UpdaterUrl -Url $feedUrl -FieldName "url"
 
@@ -267,12 +267,12 @@ function Build-UpdaterConfigJson {
     if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_BETA_URL)) {
         $channels['beta'] = $env:DANGOFBT_UPDATER_BETA_URL.Trim()
     } elseif (-not $channels.Contains('beta') -or [string]::IsNullOrWhiteSpace([string]$channels['beta'])) {
-        $channels['beta'] = $defaultBetaFeedUrl
+        $channels['beta'] = $DefaultBetaFeedUrl
     }
     if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_NIGHTLY_URL)) {
         $channels['nightly'] = $env:DANGOFBT_UPDATER_NIGHTLY_URL.Trim()
     } elseif (-not $channels.Contains('nightly') -or [string]::IsNullOrWhiteSpace([string]$channels['nightly'])) {
-        $channels['nightly'] = $defaultNightlyFeedUrl
+        $channels['nightly'] = $DefaultNightlyFeedUrl
     }
 
     foreach ($channelName in @($channels.Keys)) {
