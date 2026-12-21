@@ -108,6 +108,33 @@ fn game_support_keeps_planted_feet_through_head_bob_and_sway_until_a_slide() {
 }
 
 #[test]
+fn game_support_releases_a_raised_foot_and_returns_gradually_on_landing() {
+    let height = SkeletonProportions::DEFAULT.eye_height().0;
+    let mut solver = tracked_pose(height, 0.0, 0.0, [0.0; 3]);
+    solve(&mut solver);
+    let standing = height - sole(&solver, Bone::LeftFoot);
+    let dt = Duration::from_millis(2);
+    let mut previous = 0.0;
+    for tick in 1..=140 {
+        let y = if tick < 60 { standing + 0.08 } else { standing };
+        solver.set_position(Bone::Head, Point::new(0.0, y, 0.0));
+        solver.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+        let support = solver.game_support()[0].foot;
+        if sole(&solver, Bone::LeftFoot) > 0.05 {
+            assert!(support < 0.01, "tick {tick}: {support}");
+        }
+        if tick >= 60 {
+            assert!(
+                support <= previous + 0.05,
+                "tick {tick}: {previous} -> {support}"
+            );
+        }
+        previous = support;
+    }
+    assert!(previous > 0.99);
+}
+
+#[test]
 fn game_support_counts_a_tracked_toe_beyond_the_sole() {
     let mut solver = tracked_pose(
         SkeletonProportions::DEFAULT_HEIGHT.0 + 0.03,
@@ -155,6 +182,39 @@ fn game_support_distinguishes_kneeling_from_extended_heels_and_lying() {
             assert!(support.foot < 0.01 && support.knee < 0.01, "{support:?}");
         }
     }
+}
+
+#[test]
+fn landing_on_a_nearly_extended_leg_keeps_the_knee_continuous() {
+    let height = SkeletonProportions::DEFAULT_HEIGHT.0;
+    let mut solver = tracked_pose(height, -4.0, -1.0, [20.0, 19.0, 6.0]);
+    solver.options.skating_correction = false;
+    solver.options.knee_separation_deg = 2.0;
+    let [thigh, shin, foot] = LEGS[1];
+    for (bone, angles) in [
+        (thigh, [-12.3_f32, 8.0, -2.9]),
+        (shin, [-1.7, -0.8, -0.2]),
+        (foot, [3.3, -1.7, -2.1]),
+    ] {
+        let [x, y, z] = angles.map(f32::to_radians);
+        solver.set_rotation(bone, now(), Orientation::from_euler_yxz(x, y, z));
+    }
+    solve(&mut solver);
+    let contact = height - sole(&solver, foot);
+    let dt = Duration::from_millis(2);
+    let mut previous = None::<Position>;
+    for tick in 1..=100 {
+        let y = contact + 0.001 - tick as f32 * 0.00005;
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        solver.set_position_at(Bone::Head, at, Point::new(0.0, y, 0.0));
+        let knee = solver.step(at, dt)[thigh.index()].tail;
+        if let Some(last) = previous {
+            let travel = knee.distance(last);
+            assert!(travel < 0.002, "tick {tick}: knee moved {travel} m");
+        }
+        previous = Some(knee);
+    }
+    assert!(sole(&solver, foot).abs() < 0.001);
 }
 
 #[test]

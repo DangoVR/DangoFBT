@@ -6,7 +6,7 @@ use dangofbt_domain::{
 
 use super::colliders::{BoneCollider, FloorContact, SUPPORT_COUNT, knee_radius, visit_supports};
 use super::input::InputSample;
-use super::kinematics::Geometry;
+use super::kinematics::{ANKLE_TOLERANCE, Geometry};
 use super::{
     Displacement, LEGS, LocalRotation, Orientation, Position, SPINE, SkeletonOptions, Targets,
     remap,
@@ -219,6 +219,68 @@ fn contact_weight(height: f32, velocity: Displacement) -> f32 {
 }
 
 impl super::SkeletonSolver {
+    fn foot_contact(&self, foot: Bone) -> (f32, f32) {
+        let geo = &self.geometry[foot.index()];
+        let state = &self.published[foot.index()];
+        let sole = geo.collider.lowest_contact(state, geo.tail);
+        // Published velocities are at bone tails. A pivot can move the ankle
+        // and toes in opposite directions while the sole stays planted.
+        let at_point = |point: Position| {
+            let velocity = state.linear_velocity + state.angular_velocity.cross(point - state.tail);
+            contact_weight(point.0[1] - self.floor, velocity)
+        };
+        let mut clearance = sole.min_y - self.floor;
+        let mut plant = at_point(sole.world_contact);
+        if plant < 1.0 && state.angular_velocity.length_sq() > 0.0 {
+            let heel = state.head + state.rotation.rotate_vector(Vector::Y.scale(geo.tail.0[1]));
+            plant = plant.max(at_point(heel)).max(at_point(state.tail));
+        }
+        for &toe in foot.children() {
+            if plant >= 1.0 {
+                break;
+            }
+            let active = self.frozen_body.as_ref().map_or_else(
+                || self.inputs[toe.index()].is_active().0,
+                |body| body[toe.index() - super::PAUSED_BODY_START].rotation_active,
+            );
+            if active {
+                let tip = &self.published[toe.index()];
+                let height = tip.tail.0[1] - self.floor;
+                clearance = clearance.min(height);
+                plant = plant.max(contact_weight(height, tip.linear_velocity));
+            }
+        }
+        (plant, clearance)
+    }
+
+    fn tracks_contact(&self, side: usize) -> bool {
+        self.options.skating_correction
+            && !self.leg_tweaks_suppressed
+            && !self.paused
+            && self.skating.0[side].motion_origin.is_some()
+    }
+
+    pub(super) fn update_foot_contacts(&mut self, dt: f32) {
+        for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
+            if !self.tracks_contact(side) {
+                continue;
+            }
+            let (mut plant, clearance) = self.foot_contact(foot);
+            let skate = &mut self.skating.0[side];
+            // A sliding sole can have zero filtered velocity for a single tick at reversal.
+            if plant > 0.0 && skate.locked.is_none() {
+                let state = &self.published[foot.index()];
+                let speed =
+                    skate.velocity().length() - state.angular_velocity.length() * state.length.0;
+                plant *= fade(speed, SLIDE_SPEED, 0.12);
+            }
+            let change = (1.0 - plant) - skate.unloaded;
+            skate.unloaded += change.clamp(-dt / SUPPORT_LOAD_S, dt / MOTION_WINDOW_S);
+            // A lifted foot must follow the swing immediately, even just after a reset.
+            skate.unloaded = skate.unloaded.max(fade(clearance, SUPPORT_EXIT_M, 0.010));
+        }
+    }
+
     /// Left and right load-bearing contacts in the published pose, including inferred limbs.
     #[must_use]
     pub fn game_support(&self) -> [GameSupport; 2] {
@@ -240,51 +302,11 @@ impl super::SkeletonSolver {
                 * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
                 * fade(knee_height, 0.010, SUPPORT_EXIT_M);
 
-            let geo = &self.geometry[foot.index()];
-            let state = &bones[foot.index()];
-            let sole = geo.collider.lowest_contact(state, geo.tail);
-            // Published velocities are at bone tails. A pivot can move the ankle
-            // and toes in opposite directions while the sole stays planted.
-            let at_point = |point: Position| {
-                let velocity =
-                    state.linear_velocity + state.angular_velocity.cross(point - state.tail);
-                contact_weight(point.0[1] - self.floor, velocity)
+            let mut plant = if self.tracks_contact(side) {
+                1.0 - self.skating.0[side].unloaded
+            } else {
+                self.foot_contact(foot).0
             };
-            let mut plant = at_point(sole.world_contact);
-            if plant < 1.0 && state.angular_velocity.length_sq() > 0.0 {
-                let heel =
-                    state.head + state.rotation.rotate_vector(Vector::Y.scale(geo.tail.0[1]));
-                plant = plant.max(at_point(heel)).max(at_point(state.tail));
-            }
-            for &toe in foot.children() {
-                if plant >= 1.0 {
-                    break;
-                }
-                let active = self.frozen_body.as_ref().map_or_else(
-                    || self.inputs[toe.index()].is_active().0,
-                    |body| body[toe.index() - super::PAUSED_BODY_START].rotation_active,
-                );
-                if active {
-                    let tip = &bones[toe.index()];
-                    plant = plant.max(contact_weight(
-                        tip.tail.0[1] - self.floor,
-                        tip.linear_velocity,
-                    ));
-                }
-            }
-            let skate = &self.skating.0[side];
-            if self.options.skating_correction
-                && !self.leg_tweaks_suppressed
-                && !self.paused
-                && skate.sliding
-                && skate.locked.is_some_and(|lock| !lock.supporting)
-            {
-                // Head sway can exceed slide speed without leaving the lock's hold radius.
-                let speed =
-                    skate.velocity.length() - state.angular_velocity.length() * state.length.0;
-                let held = fade(skate.offset.length(), HOLD_RADIUS, 2.0 * HOLD_RADIUS);
-                plant *= held.max(fade(speed, SLIDE_SPEED, 0.12));
-            }
             if plant > 0.0
                 && self.localizer.root.is_some()
                 && let Some(contact) = self
@@ -690,7 +712,10 @@ struct SkateContact {
     drift_since: Option<MonoTime>,
     offset: Displacement,
     motion_origin: Option<(MonoTime, Position, Orientation)>,
-    velocity: Displacement,
+    // Keep the X/0/Z layout of recorded planar velocities. Zero means fully loaded.
+    velocity_x: f32,
+    unloaded: f32,
+    velocity_z: f32,
     sliding: bool,
 }
 
@@ -703,7 +728,9 @@ impl Default for SkateContact {
             drift_since: None,
             offset: Vector::ZERO,
             motion_origin: None,
-            velocity: Vector::ZERO,
+            velocity_x: 0.0,
+            unloaded: 0.0,
+            velocity_z: 0.0,
             sliding: false,
         }
     }
@@ -716,9 +743,14 @@ const SOLE_LOCK_HEIGHT: f32 = 0.025;
 const SOLE_UNLOCK_HEIGHT: f32 = 0.040;
 const HOLD_RADIUS: f32 = 0.015;
 const MAX_DRAG: f32 = 0.080;
+const MOTION_WINDOW_S: f32 = 0.032;
 const SLIDE_SPEED: f32 = 0.060;
 
 impl SkateContact {
+    fn velocity(&self) -> Displacement {
+        Vector::new(self.velocity_x, 0.0, self.velocity_z)
+    }
+
     fn observe_motion(
         &mut self,
         now: MonoTime,
@@ -729,7 +761,7 @@ impl SkateContact {
         let (start, origin, initial_rotation) =
             *self.motion_origin.get_or_insert((now, ankle, rotation));
         let span = elapsed(now, start);
-        if span < 0.032 {
+        if span < MOTION_WINDOW_S {
             return;
         }
 
@@ -737,9 +769,11 @@ impl SkateContact {
         let travel = (ankle - origin)
             + (rotation.rotate_vector(local) - initial_rotation.rotate_vector(local));
         let velocity = travel.project_xz().scale(span.recip());
-        self.sliding = self.velocity.length_sq() > SLIDE_SPEED * SLIDE_SPEED
-            && velocity.dot(self.velocity.normalize_or_zero()) > SLIDE_SPEED;
-        self.velocity = velocity;
+        let previous = self.velocity();
+        self.sliding = previous.length_sq() > SLIDE_SPEED * SLIDE_SPEED
+            && velocity.dot(previous.normalize_or_zero()) > SLIDE_SPEED;
+        self.velocity_x = velocity.0[0];
+        self.velocity_z = velocity.0[2];
         self.motion_origin = Some((now, ankle, rotation));
     }
 
@@ -759,7 +793,7 @@ impl SkateContact {
                     0.055
                 };
                 self.offset = self.offset.scale((-dt / decay).exp());
-                if self.offset.length_sq() < 0.001 * 0.001 {
+                if self.offset.length_sq() < ANKLE_TOLERANCE * ANKLE_TOLERANCE {
                     self.offset = Vector::ZERO;
                 }
             }
@@ -784,7 +818,7 @@ impl SkateContact {
                 remap(distance, HOLD_RADIUS, 0.040, 4.0, 7.0) * remap(strength, 0.0, 1.0, 1.2, 0.8);
             remaining *= (-rate * dt).exp();
         }
-        if remaining < 0.001 {
+        if remaining < ANKLE_TOLERANCE {
             self.offset = Vector::ZERO;
             self.drift_since = None;
         } else {
@@ -857,13 +891,14 @@ impl SkatingCorrection {
         // Both FK ankles inherit headset translation. Only their difference measures
         // a change in stance, even when the legs stay vertical during a lean.
         let mismatch = (errors[0] - errors[1]).length_sq();
+        let aligned = errors[0].dot(errors[1]) > 0.0;
         let stationary = self
             .0
             .each_ref()
-            .map(|c| c.locked.is_some() && c.velocity.length_sq() < 0.010 * 0.010);
+            .map(|c| c.locked.is_some() && c.velocity().length_sq() < 0.010 * 0.010);
         let shared_shift = if let [Some(left), Some(right)] =
             self.0.each_ref().map(|c| c.locked.as_ref())
-            && errors[0].dot(errors[1]) > 0.0
+            && aligned
             && mismatch <= 0.040 * 0.040
             && (mismatch <= 4.0 * HOLD_RADIUS * HOLD_RADIUS
                 || mismatch < errors[0].length_sq().min(errors[1].length_sq()))
@@ -882,7 +917,8 @@ impl SkatingCorrection {
             legs_lean
                 || torso_lean
                 || (quiet == [true; 2]
-                    && self.0.iter().all(|c| c.drift_since.is_none())
+                    // One foot can anchor a new lean while the other finishes settling.
+                    && self.0.iter().any(|c| c.drift_since.is_none())
                     && errors.iter().all(|e| e.length_sq() <= MAX_DRAG * MAX_DRAG))
         } else {
             false
@@ -942,21 +978,26 @@ impl SkatingCorrection {
                     .locked
                     .map_or(foot_contact.local_contact, |lock| lock.local_contact),
             );
+            let independent_slide =
+                contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
+            let velocity = contact.velocity();
             let weight_shift = contact.locked.as_mut().is_some_and(|lock| {
-                let returning = contact.velocity.dot(errors[side]) > 0.0;
-                let independent_slide =
-                    contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
-                lock.supporting = !independent_slide
-                    && (shared_shift
-                        || (lock.supporting
-                            && errors[side].length_sq() > HOLD_RADIUS * HOLD_RADIUS
-                            && quiet[side]
-                            && (!contact.sliding || returning)
-                            && errors[side].length_sq() <= MAX_DRAG * MAX_DRAG));
+                let returning = velocity.dot(errors[side]) > 0.0;
+                // One FK ankle can pause or stay inside the hold radius during a lean.
+                // Keep the pair planted until an independent slide survives release debounce.
+                let continuing_lean = aligned && quiet[1 - side];
+                let distance_sq = errors[side].length_sq();
+                lock.supporting = shared_shift
+                    || (lock.supporting
+                        && quiet[side]
+                        && distance_sq <= MAX_DRAG * MAX_DRAG
+                        && (continuing_lean
+                            || (distance_sq > HOLD_RADIUS * HOLD_RADIUS
+                                && (!contact.sliding || returning))));
                 lock.supporting
             });
             let distance = contact.update_offset(time, dt, errors[side], strength, weight_shift);
-            let sliding_distance = if contact.sliding && !weight_shift {
+            let sliding_distance = if contact.sliding && (!weight_shift || independent_slide) {
                 distance
             } else {
                 0.0
@@ -1012,6 +1053,8 @@ impl SkatingCorrection {
                         || ang_speed > ANGULAR_VEL_FAST_RELEASE;
                     let effective_warmup = if fast_release {
                         release_warmup * 0.5
+                    } else if independent_slide && weight_shift && quiet[side] {
+                        release_warmup.max(MOTION_WINDOW_S)
                     } else {
                         release_warmup
                     };
@@ -1358,6 +1401,116 @@ mod tests {
                 let right = targets[Bone::RightLowerLeg.index()].unwrap();
                 assert!((right.0[0] - 0.1).abs() < 1e-5);
             }
+        }
+    }
+
+    #[test]
+    fn a_settling_foot_can_support_the_next_weight_shift() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let mut skating = SkatingCorrection::default();
+        let mut planted = [0.0; 2];
+        for ms in (0_u64..=900).step_by(2) {
+            let drift = if ms < 200 { 0.0 } else { 0.024 };
+            let sway = ms.saturating_sub(600) as f32 * 0.0001;
+            let pose = stance(sway, [drift + sway, sway]);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms >= 600 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let x = targets[shin.index()].expect("planted ankle").0[0];
+                    if ms == 600 {
+                        planted[side] = x;
+                    } else {
+                        assert!((x - planted[side]).abs() < 0.0001, "{ms}: {x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_keeps_both_anchors_when_one_ankle_pauses_mid_lean() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let mut skating = SkatingCorrection::default();
+        for ms in (0_u64..=560).step_by(2) {
+            let lean = ms.saturating_sub(200) as f32;
+            let left = 0.019 * (lean / 248.0).min(1.0) + 0.000035 * (lean - 280.0).max(0.0);
+            let pose = stance(0.0004 * lean, [left, 0.0002 * lean]);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms >= 200 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let x = targets[shin.index()].expect("planted ankle").0[0];
+                    assert!((x - [-0.1, 0.1][side]).abs() < 1e-5, "{ms}: {x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_holds_asymmetric_sway_then_follows_an_independent_slide() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let mut skating = SkatingCorrection::default();
+        for ms in (0_u64..=1200).step_by(2) {
+            let sway = 1.0 - (ms.abs_diff(520).min(320) as f32 / 320.0);
+            let slide = ms.saturating_sub(840) as f32 * 0.0001;
+            let pose = stance(0.12 * sway, [0.019 * sway, 0.060 * sway + slide]);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms < 200 {
+                continue;
+            }
+            let left = targets[Bone::LeftLowerLeg.index()].expect("support ankle");
+            assert!((left.0[0] + 0.1).abs() < 1e-5, "{ms}: {left:?}");
+            let right = Bone::RightLowerLeg.index();
+            if ms <= 840 {
+                let ankle = targets[right].expect("planted through sway");
+                assert!((ankle.0[0] - 0.1).abs() < 1e-5, "{ms}: {ankle:?}");
+            } else if ms >= 1180 {
+                let raw = pose[right].tail;
+                assert!(targets[right].unwrap_or(raw).distance(raw) < 0.002, "{ms}");
+            }
+        }
+    }
+
+    #[test]
+    fn game_support_stays_low_when_a_sliding_foot_reverses() {
+        let mut solver = super::super::SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let dt = Duration::from_millis(2);
+        for ms in (0_u64..=1000).step_by(2) {
+            let travel = 320 - ms.abs_diff(640).min(320);
+            let x = travel as f32 * 0.0003;
+            solver.set_position(Bone::Head, Point::new(x, solver.eye_height, 0.0));
+            solver.step(frame(ms).at, dt);
+            for support in solver.game_support() {
+                if (200..=320).contains(&ms) {
+                    assert!(support.foot > 0.95, "{ms}: {support:?}");
+                } else if (600..=680).contains(&ms) {
+                    assert!(support.foot < 0.05, "{ms}: {support:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_settles_without_snapping_the_last_millimetre() {
+        for lifted in [false, true] {
+            let mut skating = SkatingCorrection::default();
+            let mut last = 0.0;
+            for ms in (0..=2400).step_by(2) {
+                let x = if ms < 200 { 0.0 } else { 0.03 };
+                let height = if lifted && ms >= 200 { 0.1 } else { 0.0 };
+                let target = skate_step(&mut skating, frame(ms), x, height, None);
+                let ankle = target.map_or(x, |p| p.0[0]);
+                if x - last < 0.002 {
+                    assert!((ankle - last).abs() < 0.0001, "{ms}: {last} -> {ankle}");
+                }
+                last = ankle;
+            }
+            assert!((0.03 - last).abs() < 1e-5);
         }
     }
 

@@ -741,6 +741,7 @@ impl SkeletonSolver {
                     &self.published,
                 );
             }
+            let mut knee_bends = [None; 2];
             kinematics::solve_targets(
                 &mut self.published,
                 &self.geometry,
@@ -749,6 +750,7 @@ impl SkeletonSolver {
                 root,
                 kinematics::IkState {
                     floor_only,
+                    knee_bends: &mut knee_bends,
                     constrained: true,
                     constraint_mode,
                     last_poles: &mut self.last_poles,
@@ -817,7 +819,7 @@ impl SkeletonSolver {
                     &samples,
                     &self.published,
                     self.floor,
-                    1e-3,
+                    kinematics::ANKLE_TOLERANCE,
                 ) {
                     for [thigh, shin, _] in LEGS {
                         if post_targets[shin.index()].is_some() {
@@ -832,6 +834,7 @@ impl SkeletonSolver {
                         root,
                         kinematics::IkState {
                             floor_only: positional_legs.map(|fixed| !fixed),
+                            knee_bends: &mut knee_bends,
                             constrained: true,
                             constraint_mode,
                             last_poles: &mut self.last_poles,
@@ -897,6 +900,7 @@ impl SkeletonSolver {
             self.options.upper_legs_twist,
         );
         self.ik_velocity.update(&mut self.published, dt);
+        self.update_foot_contacts(dt);
         self.update_fallback_hands(root, dt);
         &self.published
     }
