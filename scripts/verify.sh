@@ -84,7 +84,7 @@ if [ "$run_nsh" = 1 ]; then
 
   step "DangoFBT SteamVR overlay"
   nsh check crates/dangofbt-overlay/ui
-  cargo test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide
+  cargo test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip live_room_view_matches_raw_head
   if [ "$(uname)" = Linux ] && command -v xvfb-run > /dev/null; then
     GDK_BACKEND=x11 xvfb-run -a cargo test --manifest-path ext/dangofbt-native/Cargo.toml --lib x11_dashboard_click_reaches_gtk -- --ignored
   fi

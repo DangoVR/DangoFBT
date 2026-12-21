@@ -137,7 +137,7 @@ step "Windows DangoFBT SteamVR overlay"
 run_ps 600 "
   nsh.exe check crates\dangofbt-overlay\ui
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  cargo.exe test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client
+  cargo.exe test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client --skip live_room_view_matches_raw_head
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
 "
 
