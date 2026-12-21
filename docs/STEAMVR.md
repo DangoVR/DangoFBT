@@ -60,7 +60,7 @@ To unregister the driver without uninstalling DangoFBT, use **Settings → Maint
 
 Open **VR Mode** on the desktop or in the [SteamVR dashboard](#open-dangofbt-in-the-steamvr-dashboard). Choose height or AutoBone, start the measurement and close the dashboard to see the instructions in the center of your view.
 
-- **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
+- **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. The measurement updates eye height and the floor reference. It keeps your standing height and bone lengths.
 - **AutoBone:** Keep both heels down. Follow the 40-second countdown. Stand still for 4 seconds, then take 8 seconds for two gentle squats. Reach toward each knee in turn, standing back up between sides (6 seconds per side). Squat again for 8 seconds, return to your starting stance over 4 seconds and hold still for the last 4 seconds. Use **Next** and **Previous** to compare foot slide and review the nine estimated lengths. Each length shows its previous value, proposed value and how strongly the recording supports it.
 
 Select **Apply Proportions** to update your profile. **Record Again** replaces the estimate with a new recording. **Discard** clears the estimate without changing your profile. **Close** leaves it available on the desktop.
@@ -74,13 +74,16 @@ Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux pac
 1. Choose **Joint height**, a joint and the controller in your free hand. Close the dashboard and look down. The cyan skeleton follows DangoFBT’s physical pose, before game offsets. Amber dots show estimated tracker positions.
 2. The white dot starts at the controller’s tracking origin. Adjust **Contact point** until it sits where the controller touches your body. The axes turn with the controller. Check the point against a known surface before measuring.
 3. Hold the dot against the joint and squeeze that controller’s trigger. Reopen the dashboard and read **Last measurement**. A positive difference means the contact point was higher than the joint. The game can also receive the trigger.
-4. Repeat at another joint. For example, compare your ankle and knee in the same stance before changing your lower leg length. Measurements leave your proportions unchanged.
+4. Mark the other end of the same segment on the same side. For example, mark your left knee and left ankle with the right controller. Use the same contact point for both. Repeat a mark to replace it. DangoFBT compares the proposed length with your current thigh, shin, upper arm or forearm length.
+5. Check each proposed change. If the marks disagree, measure again. Confirm that the lengths apply to both sides of your body, then select **Apply lengths**. **Clear marks** starts over without changing your proportions.
+
+Use the layer switches to compare your cyan physical skeleton with the dashed pink game skeleton and yellow binding points. Enable **Use game offsets** and save the adjustments you want to compare first. The points show the target positions, including those without a route. Measuring a joint always uses the physical skeleton, even if you hide it.
 
 To record a strap location, choose **Tracker position** and the segment the tracker is assigned to. Place the dot at the center of the case, squeeze the trigger, then choose **Save tracker position**. The green dot and the desktop preview follow that point as the segment turns. The position belongs to the segment in your user profile. Measure again after moving the strap, or choose **Use estimated position**. This changes the preview, not mounting rotation, joint locations or game output.
 
 If you move or turn the play space with OVR Advanced Settings, the skeleton, controller dot and marks follow SteamVR’s standing origin together. The measurements still use your physical floor and joints.
 
-**Stop VR check** closes the overlay. Changing the target clears the last reading. Switching profiles or leaving the manual page ends the check.
+**Stop VR check** closes the overlay. Switching joints keeps marks for the same controller and contact point. A reset or change of proportions clears the marks. Switching profiles or leaving the manual page ends the check.
 
 ## Guided calibration in a headset
 
@@ -196,7 +199,7 @@ In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Bindi
 
 - **Leg proportions**. Adjust **Total leg length** (90–110%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
 - **Torso proportions**. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
-- **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. When the wrist is beyond reach, the game arm extends toward it and the editor shows the gap. The controller stays in place. Near full extension, the elbow follows small wrist movements without switching back to the physical elbow. If wrist tracking is lost, the physical elbow takes over.
+- **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. When the wrist is beyond reach, the game arm extends toward it and the editor shows the gap. The controller stays in place. If wrist tracking drops out, that elbow moves back to the physical pose over a short transition. The reverse happens when tracking returns.
 
 Try shifting your weight, taking a step and kneeling. DangoFBT prioritizes a planted foot or a supporting knee and reduces the adjustment if the contacts conflict.
 
@@ -210,7 +213,12 @@ Turn **Binding point offsets** back on to move each tracker relative to its adju
 
 Enable **Receive avatar information** under **Settings → VRChat OSC**. When DangoFBT recognizes the avatar, choose **Save for this avatar** to keep a separate set of proportions. This works even if you send trackers through SteamVR. The switches and all eight binding offsets remain shared across avatars in your user profile.
 
-Save before switching avatars. Switching discards the live draft and loads the new avatar’s proportions, or your general proportions if there is no match. **Use general proportions** removes the current avatar’s saved set. Recalibrate in VRChat after changing the output.
+- **Save for this avatar** saves the seven proportions. Changes to shared switches and binding offsets stay in the draft until you save those too.
+- **Edit general proportions** lets you change the default without deleting the current avatar’s settings. After saving, an avatar with its own proportions still uses them.
+- Open **Saved avatar profiles** to copy proportions into the draft or delete a saved set. Deleting the active set restores the general proportions.
+- Save before switching avatars. A switch discards unsaved edits. An unknown avatar uses the general proportions. **Clear recognition** returns to those proportions without deleting any saved set or turning off reception. Use it if you disconnect a manually configured client.
+
+Check **Last saved in VRChat** and use **Read again** after changing VRChat settings. **Height** fits the avatar by stature rather than arm span. In [VRChat IK 2.0](https://docs.vrchat.com/docs/ik-20-features-and-options#lock-types), **Lock Head** and **Lock Hip** use only the chest tracker’s rotation. **Lock Both** also uses its position. These settings do not disable DangoFBT adjustments. Recalibrate inside VRChat after changing output positions.
 
 ## Using VRChat OSC with SteamVR
 
@@ -219,6 +227,8 @@ Leave **Receive avatar information** on and **OSC trackers** off in **Settings �
 Leave **Network mode** on **Automatic** to share VRChat with other OSC apps. DangoFBT asks the OS for a free UDP input port and advertises it through [OSCQuery](https://docs.vrchat.com/docs/oscquery). Check the input port in the status panel. The number in the `DangoFBT-…` service name is the HTTP discovery port, not the UDP input port. VRChat usually listens on `9000`. DangoFBT sends to the port VRChat advertises.
 
 If you configured VRChat or a router to send to a fixed port, choose **Manual** under **Advanced**. Set **Port In** to the destination of those messages and **Port Out** to VRChat's listening port. The manual defaults are `9001` and `9000` respectively. Switching to Automatic keeps these values for the next time you choose Manual.
+
+When multiple clients advertise different OSC ports on the same computer, an unrelated source port cannot identify the selected client. DangoFBT uses its OSCQuery result or an event from the selected port. If discovery loses the client, DangoFBT clears its avatar. Manual UDP has no disconnect event, and an unchanged avatar can stay silent.
 
 Enable **Allow Sending Head and Wrist VR Tracking OSC Data** under **Tracking & IK** in VRChat. A dash means the corresponding tracking data is missing or stale.
 

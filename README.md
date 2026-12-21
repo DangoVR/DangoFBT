@@ -65,13 +65,17 @@ Tracker Details shows the raw sensor orientation, so a full reset won’t turn t
 
 **Quick Step** estimates every direction from one stride, even when the estimate is uncertain. **Classic** uses the upstream SlimeVR displacement algorithm. For troubleshooting, the latest eight step logs are retained as `step-*.tsv`. Replay a log with `cargo run -p dangofbt-host --example replay_step -- step-recording.tsv`.
 
+**Standing height** is the distance from the floor to the top of your head. **Standing eye height** is the distance to your eyes. You can enter either value or measure eye height with a headset and controller. DangoFBT shows an estimate when you haven’t entered your height. Saving either measurement keeps your current bone lengths. To replace them, choose which height to scale from and confirm. You can also [measure individual segments in VR](docs/STEAMVR.md#check-your-skeleton-in-vr).
+
 For automatic body proportions, start **AutoBone** after checking your height and mounting. Keep both feet flat through the 40-second recording. Stand tall, squat gently, reach toward each knee in turn, squat again and return to your starting stance. Review the measurements before applying them.
 
 ## Motion recordings
 
 Open **Recordings** in the sidebar or under **More**, then choose **Start recording**. You can leave the page and use **Stop and save** in the top bar. Open a `.dangofbt_rec` file to replay it offline. Use markers and **Inspect** to locate a movement, then **Clip → Save clip as…** to share just that segment.
 
-Recordings omit personal names and local paths, but movement and body measurements can still identify someone. Get permission before sharing. For animation software, use BVH export instead.
+Pause on a movement and choose **General proportions** or a saved avatar under **Game proportions**. The pink skeleton shows how those proportions fit the recorded pose. The solid points include the current wearer’s binding offsets. Compare two choices at the same frame, or select **Original** to see the physical pose alone. These previews do not change your live tracking settings.
+
+Recordings and clips omit personal names, local paths and avatar IDs, but movement and body measurements can still identify someone. Get permission before sharing. For animation software, use BVH export instead.
 
 ## Linux Flatpak
 
