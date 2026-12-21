@@ -631,9 +631,13 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                     "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
                 )));
             }
-            let advance_nightly = live_nightly_ver
-                .as_ref()
-                .is_some_and(|nightly_ver| candidate_ver.semver > nightly_ver.semver);
+            let advance_nightly = match &live_nightly_ver {
+                Some(nightly_ver) if candidate_ver.semver > nightly_ver.semver => {
+                    candidate_ver.ensure_newer_than(nightly_ver)?;
+                    true
+                }
+                _ => false,
+            };
             if advance_nightly
                 && let (Some(cand_build), Some(prev_nightly_build)) =
                     (opts.candidate_build, opts.live_nightly_build)
@@ -674,9 +678,13 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                     )));
                 }
             }
-            let advance_nightly = live_nightly_ver
-                .as_ref()
-                .is_some_and(|nightly_ver| candidate_ver.semver > nightly_ver.semver);
+            let advance_nightly = match &live_nightly_ver {
+                Some(nightly_ver) if candidate_ver.semver > nightly_ver.semver => {
+                    candidate_ver.ensure_newer_than(nightly_ver)?;
+                    true
+                }
+                _ => false,
+            };
             if advance_nightly
                 && let (Some(cand_build), Some(prev_nightly_build)) =
                     (opts.candidate_build, opts.live_nightly_build)

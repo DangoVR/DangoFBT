@@ -110,6 +110,40 @@ class TestUpdaterConfigGeneration(unittest.TestCase):
         self.assertNotIn("extensions", cfg)
         self.assertNotIn("packages", cfg)
 
+    def test_preserves_custom_manifest_nightly_url_and_blank_env_fallback(self) -> None:
+        data = self.base_manifest()
+        data["updater"] = {
+            "url": "https://custom.example/stable/latest.json",
+            "channels": {
+                "beta": "https://custom.example/beta/latest.json",
+                "nightly": "https://custom.example/nightly/latest.json",
+            },
+            "publicKey": TEST_KEY_A,
+        }
+        manifest = self.write_manifest(data)
+        out = self.tmp / "nsh-updater.json"
+        # Unset and whitespace-only env vars must preserve the manifest's custom nightly URL.
+        res = run_package_sh_fn(
+            f'write_updater_config "{manifest}" "{out}" 1',
+            env={
+                "DANGOFBT_UPDATER_NIGHTLY_URL": "   ",
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        cfg = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(cfg["url"], "https://custom.example/stable/latest.json")
+        self.assertEqual(cfg["channels"]["beta"], "https://custom.example/beta/latest.json")
+        self.assertEqual(cfg["channels"]["nightly"], "https://custom.example/nightly/latest.json")
+
+        # Reject invalid nightly URL from env.
+        bad = run_package_sh_fn(
+            f'write_updater_config "{manifest}" "{out}" 1',
+            env={
+                "DANGOFBT_UPDATER_NIGHTLY_URL": "http://insecure.example/nightly/latest.json",
+            },
+        )
+        self.assertNotEqual(bad.returncode, 0)
+
     def test_env_overrides_nsh_json_updater_values(self) -> None:
         data = self.base_manifest()
         data["updater"] = {

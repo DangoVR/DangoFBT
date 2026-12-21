@@ -173,6 +173,61 @@ $noUpdaterManifest = [PSCustomObject]@{
 }
 $noUpdaterResult = Build-UpdaterConfigJson -Manifest $noUpdaterManifest -BuildNumber 2 -RequireAppUpdater $false
 Assert-Condition ($null -eq $noUpdaterResult) "Manifest without updater block must succeed and return null when updater not required"
+
+# 2d-i. Nightly channel URL default injection, manifest preservation, env override, blank fallback, and rejection.
+$savedNightlyEnv = $env:DANGOFBT_UPDATER_NIGHTLY_URL
+$savedBetaEnv = $env:DANGOFBT_UPDATER_BETA_URL
+$savedStableEnv = $env:DANGOFBT_UPDATER_URL
+$savedKeyEnv = $env:DANGOFBT_UPDATER_PUBLIC_KEY
+try {
+    Remove-Item Env:DANGOFBT_UPDATER_NIGHTLY_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:DANGOFBT_UPDATER_BETA_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:DANGOFBT_UPDATER_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:DANGOFBT_UPDATER_PUBLIC_KEY -ErrorAction SilentlyContinue
+
+    $defaultChannelsManifest = [PSCustomObject]@{
+        id      = "dev.dangovr.dangofbt"
+        name    = "DangoFBT"
+        version = "26.12.0-beta.2"
+        build   = 2
+        updater = [PSCustomObject]@{
+            publicKey = $validKey
+        }
+    }
+    $defaultCfg = (Build-UpdaterConfigJson -Manifest $defaultChannelsManifest -BuildNumber 2 -RequireAppUpdater $true) | ConvertFrom-Json
+    Assert-Condition ($defaultCfg.channels.nightly -eq "https://updates.dangovr.dev/dangofbt/nightly/latest.json") "Default nightly URL must be injected"
+    Assert-Condition ($defaultCfg.channels.beta -eq "https://updates.dangovr.dev/dangofbt/beta/latest.json") "Default beta URL must be injected"
+
+    $customNightlyManifest = [PSCustomObject]@{
+        id      = "dev.dangovr.dangofbt"
+        name    = "DangoFBT"
+        version = "26.12.0-beta.2"
+        build   = 2
+        updater = [PSCustomObject]@{
+            url       = "https://custom.example/stable/latest.json"
+            channels  = [PSCustomObject]@{
+                beta    = "https://custom.example/beta/latest.json"
+                nightly = "https://custom.example/nightly/latest.json"
+            }
+            publicKey = $validKey
+        }
+    }
+    $env:DANGOFBT_UPDATER_NIGHTLY_URL = "   "
+    $preservedCfg = (Build-UpdaterConfigJson -Manifest $customNightlyManifest -BuildNumber 2 -RequireAppUpdater $true) | ConvertFrom-Json
+    Assert-Condition ($preservedCfg.channels.nightly -eq "https://custom.example/nightly/latest.json") "Blank env var must preserve custom manifest nightly URL"
+
+    $env:DANGOFBT_UPDATER_NIGHTLY_URL = "https://override.example/nightly/latest.json"
+    $overrideCfg = (Build-UpdaterConfigJson -Manifest $customNightlyManifest -BuildNumber 2 -RequireAppUpdater $true) | ConvertFrom-Json
+    Assert-Condition ($overrideCfg.channels.nightly -eq "https://override.example/nightly/latest.json") "DANGOFBT_UPDATER_NIGHTLY_URL must override manifest nightly URL"
+
+    $env:DANGOFBT_UPDATER_NIGHTLY_URL = "http://insecure.example/nightly/latest.json"
+    Assert-Throws { Build-UpdaterConfigJson -Manifest $customNightlyManifest -BuildNumber 2 -RequireAppUpdater $true } "Insecure non-loopback nightly URL must fail"
+} finally {
+    if ($null -eq $savedNightlyEnv) { Remove-Item Env:DANGOFBT_UPDATER_NIGHTLY_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_NIGHTLY_URL = $savedNightlyEnv }
+    if ($null -eq $savedBetaEnv) { Remove-Item Env:DANGOFBT_UPDATER_BETA_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_BETA_URL = $savedBetaEnv }
+    if ($null -eq $savedStableEnv) { Remove-Item Env:DANGOFBT_UPDATER_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_URL = $savedStableEnv }
+    if ($null -eq $savedKeyEnv) { Remove-Item Env:DANGOFBT_UPDATER_PUBLIC_KEY -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_PUBLIC_KEY = $savedKeyEnv }
+}
 $badAllowHttpManifest = [PSCustomObject]@{
     id      = "dev.dangovr.dangofbt"
     name    = "DangoFBT"

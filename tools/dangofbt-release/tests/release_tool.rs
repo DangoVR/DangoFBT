@@ -2040,11 +2040,11 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         version: "27.1.0".into(),
         channel: Channel::Stable,
         base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0".into(),
-        notes_path: notes_en,
+        notes_path: notes_en.clone(),
         localized_notes: vec![],
         assets: vec![("windows-x86_64-setup".into(), setup)],
         links: vec![],
-        secret_key: secret,
+        secret_key: secret.clone(),
         expected_public_key: public.clone(),
         embedded_public_key: None,
         require_platforms: vec!["windows-x86_64-setup".into()],
@@ -2149,22 +2149,298 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     );
     assert!(
         check_promotion(&CheckPromotionOptions {
-            candidate_feed_dir: cand_dir,
+            candidate_feed_dir: cand_dir.clone(),
             candidate_assets_dir: None,
             expected_id: id.into(),
-            expected_public_key: public,
+            expected_public_key: public.clone(),
             channel: Channel::Stable,
             require_platforms: vec![],
             candidate_build: Some(16),
             live_stable_manifest: Some(live_stable_same),
             live_stable_build: Some(15),
-            live_beta_manifest: Some(live_beta_old),
+            live_beta_manifest: Some(live_beta_old.clone()),
             live_beta_build: Some(14),
-            live_nightly_manifest: Some(live_nightly_old),
+            live_nightly_manifest: Some(live_nightly_old.clone()),
             live_nightly_build: Some(14),
         })
         .is_err()
     );
+
+    // 5. Unpublished nightly leaves advance_nightly=false on stable and beta promotions.
+    let rep_no_nightly = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: cand_dir,
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Stable,
+        require_platforms: vec![],
+        candidate_build: Some(15),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(live_beta_old),
+        live_beta_build: Some(14),
+        live_nightly_manifest: None,
+        live_nightly_build: None,
+    })
+    .expect("unpublished nightly stays unpublished");
+    assert!(rep_no_nightly.advance_beta);
+    assert!(!rep_no_nightly.advance_nightly);
+
+    // 6. Beta promotion cascading to nightly: advances older nightly, preserves newer/equal nightly,
+    //    rejects equal/higher nightly build on cascade, and rejects cross-month beta counter regression.
+    let beta_cand_dir = tmp.path().join("beta-cand");
+    let beta_setup = tmp
+        .path()
+        .join("DangoFBT-27.1.0-beta.4-windows-x86_64-setup.exe");
+    write_file(&beta_setup, b"setup-beta-4");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-beta.4".into(),
+        channel: Channel::Beta,
+        base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-beta.4".into(),
+        notes_path: notes_en.clone(),
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64-setup".into(), beta_setup)],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64-setup".into()],
+        out_dir: beta_cand_dir.clone(),
+        expected_build: Some(16),
+        skip_archive_inspect: false,
+    })
+    .unwrap();
+
+    let live_beta_prev = tmp.path().join("live-beta-prev.json");
+    write_file(
+        &live_beta_prev,
+        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-beta.3","platforms":{}}"#,
+    );
+    let live_nightly_older = tmp.path().join("live-nightly-older.json");
+    write_file(
+        &live_nightly_older,
+        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-nightly.2","platforms":{}}"#,
+    );
+    let live_nightly_same_beta = tmp.path().join("live-nightly-same-beta.json");
+    write_file(
+        &live_nightly_same_beta,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-beta.4","platforms":{}}"#,
+    );
+    let live_nightly_beta8 = tmp.path().join("live-nightly-beta8.json");
+    write_file(
+        &live_nightly_beta8,
+        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-beta.8","platforms":{}}"#,
+    );
+
+    // 6a. Beta newer than live nightly advances nightly.
+    let rep_beta_adv = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: beta_cand_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Beta,
+        require_platforms: vec![],
+        candidate_build: Some(16),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(live_beta_prev.clone()),
+        live_beta_build: Some(10),
+        live_nightly_manifest: Some(live_nightly_older.clone()),
+        live_nightly_build: Some(12),
+    })
+    .expect("beta newer than live nightly should advance nightly");
+    assert!(!rep_beta_adv.advance_beta);
+    assert!(rep_beta_adv.advance_nightly);
+
+    // 6b. Beta older than or equal to live nightly does NOT downgrade nightly.
+    for (label, nightly_path) in [
+        ("newer nightly", live_nightly_old.clone()),
+        ("equal nightly", live_nightly_same_beta),
+    ] {
+        let rep_keep = check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: beta_cand_dir.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Beta,
+            require_platforms: vec![],
+            candidate_build: Some(16),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(live_beta_prev.clone()),
+            live_beta_build: Some(10),
+            live_nightly_manifest: Some(nightly_path),
+            live_nightly_build: Some(18),
+        })
+        .unwrap_or_else(|e| panic!("beta should preserve {label}: {e}"));
+        assert!(!rep_keep.advance_nightly, "must not overwrite {label}");
+    }
+
+    // 6c. Beta cascading to older nightly rejects non-increasing build number.
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: beta_cand_dir.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Beta,
+            require_platforms: vec![],
+            candidate_build: Some(12),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(live_beta_prev.clone()),
+            live_beta_build: Some(10),
+            live_nightly_manifest: Some(live_nightly_older),
+            live_nightly_build: Some(12),
+        })
+        .is_err(),
+        "beta cascade must reject candidate_build <= live_nightly_build"
+    );
+
+    // 6d. Beta cascading to nightly rejects cross-month beta counter regression (26.12.0-beta.8 -> 27.1.0-beta.4).
+    let counter_err = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: beta_cand_dir,
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Beta,
+        require_platforms: vec![],
+        candidate_build: Some(16),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(live_beta_prev.clone()),
+        live_beta_build: Some(10),
+        live_nightly_manifest: Some(live_nightly_beta8),
+        live_nightly_build: Some(15),
+    })
+    .expect_err("beta -> nightly cascade must enforce continuous beta counter");
+    assert!(
+        counter_err.to_string().contains("beta counter"),
+        "unexpected error: {counter_err}"
+    );
+
+    // 7. Direct Channel::Nightly promotion validates version & build against all three live channels.
+    let nightly_cand_dir = tmp.path().join("nightly-cand");
+    let nightly_setup = tmp
+        .path()
+        .join("DangoFBT-27.1.0-nightly.5-windows-x86_64-setup.exe");
+    write_file(&nightly_setup, b"setup-nightly-5");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-nightly.5".into(),
+        channel: Channel::Nightly,
+        base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-nightly.5".into(),
+        notes_path: notes_en,
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64-setup".into(), nightly_setup)],
+        links: vec![],
+        secret_key: secret,
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64-setup".into()],
+        out_dir: nightly_cand_dir.clone(),
+        expected_build: Some(20),
+        skip_archive_inspect: false,
+    })
+    .unwrap();
+
+    let live_stable_prev = tmp.path().join("live-stable-prev.json");
+    write_file(
+        &live_stable_prev,
+        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0","platforms":{}}"#,
+    );
+    let rep_nightly_ok = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: nightly_cand_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        require_platforms: vec![],
+        candidate_build: Some(20),
+        live_stable_manifest: Some(live_stable_prev.clone()),
+        live_stable_build: Some(10),
+        live_beta_manifest: Some(live_beta_prev.clone()),
+        live_beta_build: Some(12),
+        live_nightly_manifest: Some(live_nightly_old.clone()),
+        live_nightly_build: Some(19),
+    })
+    .expect("nightly strictly newer than stable, beta, and nightly passes");
+    assert!(!rep_nightly_ok.advance_beta);
+    assert!(!rep_nightly_ok.advance_nightly);
+
+    // 7a. Nightly rejects version regression vs live stable (27.1.0-nightly.5 < 27.1.0).
+    let live_stable_271 = tmp.path().join("live-stable-271.json");
+    write_file(
+        &live_stable_271,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0","platforms":{}}"#,
+    );
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: nightly_cand_dir.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec![],
+            candidate_build: Some(25),
+            live_stable_manifest: Some(live_stable_271),
+            live_stable_build: Some(18),
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: None,
+            live_nightly_build: None,
+        })
+        .is_err()
+    );
+
+    // 7b. Nightly rejects version regression vs live beta (27.1.0-nightly.5 < 27.2.0-beta.1).
+    let live_beta_272 = tmp.path().join("live-beta-272.json");
+    write_file(
+        &live_beta_272,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-beta.1","platforms":{}}"#,
+    );
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: nightly_cand_dir.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec![],
+            candidate_build: Some(25),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(live_beta_272),
+            live_beta_build: Some(18),
+            live_nightly_manifest: None,
+            live_nightly_build: None,
+        })
+        .is_err()
+    );
+
+    // 7c. Nightly rejects equal/lower build against live nightly, beta, or stable.
+    for (sb, bb, nb) in [(20, 12, 19), (10, 20, 19), (10, 12, 20)] {
+        assert!(
+            check_promotion(&CheckPromotionOptions {
+                candidate_feed_dir: nightly_cand_dir.clone(),
+                candidate_assets_dir: None,
+                expected_id: id.into(),
+                expected_public_key: public.clone(),
+                channel: Channel::Nightly,
+                require_platforms: vec![],
+                candidate_build: Some(20),
+                live_stable_manifest: Some(live_stable_prev.clone()),
+                live_stable_build: Some(sb),
+                live_beta_manifest: Some(live_beta_prev.clone()),
+                live_beta_build: Some(bb),
+                live_nightly_manifest: Some(live_nightly_old.clone()),
+                live_nightly_build: Some(nb),
+            })
+            .is_err(),
+            "nightly must reject candidate_build <= live build ({sb}, {bb}, {nb})"
+        );
+    }
 }
 
 #[test]
