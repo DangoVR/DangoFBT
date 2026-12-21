@@ -7,9 +7,7 @@ use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, PixmapRef, Transf
 use crate::steamvr::{HEIGHT, WIDTH};
 
 #[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux::Window;
+use openvr_desktop_mirror::x11::Window;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -22,11 +20,9 @@ const INTERVAL: Duration = Duration::from_micros(16_667);
 const RETRY_INTERVAL: Duration = Duration::from_millis(80);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 
+#[cfg(windows)]
 struct Frame<'a> {
     pub size: [u32; 2],
-    #[cfg(target_os = "linux")]
-    pub rgba: &'a [u8],
-    #[cfg(windows)]
     pub texture: &'a ::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
 }
 
@@ -206,7 +202,11 @@ impl Desktop {
         #[cfg(windows)]
         let window = Window::open(self.pid, _overlay.adapter_index()?)?;
         #[cfg(target_os = "linux")]
-        let window = Window::open(self.pid)?;
+        let window = Window::open(
+            self.pid,
+            "DangoFBT",
+            &format!("_DANGOFBT_POINTER_{}", self.pid),
+        )?;
         Ok(Mirror {
             window,
             pointer: Pointer::default(),

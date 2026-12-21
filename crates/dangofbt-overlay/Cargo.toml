@@ -10,7 +10,7 @@ default = ["panel"]
 panel = [
     "dep:openvr-overlay", "dep:serde_json", "dep:dangofbt-viewport",
     "dep:nsh-overlay", "dep:nsh-base", "dep:nsh-core", "dep:nsh-gpu",
-    "dep:tiny-skia", "dep:image-webp", "dep:windows", "dep:x11rb",
+    "dep:tiny-skia", "dep:image-webp", "dep:windows", "dep:openvr-desktop-mirror",
 ]
 
 [lints]
@@ -21,26 +21,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-openvr-overlay = { path = "../openvr-overlay", optional = true }
+openvr-overlay = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", optional = true }
+openvr-desktop-mirror = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", optional = true }
 dangofbt-viewport = { path = "../dangofbt-viewport", features = ["gpu"], optional = true }
-nsh-overlay = { path = "../nsh-overlay", default-features = false, optional = true }
+nsh-overlay = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", default-features = false, optional = true }
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }
 nsh-core = { version = "=0.10.1", optional = true }
 nsh-gpu = { version = "=0.10.1", optional = true }
 tiny-skia = { version = "0.12", optional = true }
 image-webp = { version = "0.2.5", optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13.2", optional = true, features = ["composite", "res", "damage"] }
-
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", default-features = false, optional = true, features = [
-    "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
+    "Foundation", "Win32_Foundation",
     "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
-    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
-    "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Controls",
-    "Win32_System_Threading", "Win32_System_WinRT_Direct3D11",
-    "Win32_System_WinRT_Graphics_Capture", "Win32_UI_HiDpi",
+    "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }

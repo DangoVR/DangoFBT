@@ -44,8 +44,6 @@ pub use config_import::{
     import_official_config_from_path, import_official_config_from_str, load_official_config_path,
 };
 pub use config_migration::{MIGRATION_MARKER_FILE, MigrationOutcome, migrate_legacy_config_dir};
-#[cfg(any(target_os = "linux", windows))]
-pub use dangofbt_bindings_provider::openvr::configure_application_autolaunch;
 pub use dangofbt_engine::{
     ACTIVE_TICK, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
@@ -59,6 +57,8 @@ pub use firmware_manager::{
     FirmwareTargetMethod, FirmwareTransferStage, StagedFirmwareImage,
 };
 pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadSnapshot};
+#[cfg(any(target_os = "linux", windows))]
+pub use openvr_actions::configure_application_autolaunch;
 pub use runtime::{
     CommandTicket, DiscoveredOscQueryTarget, DriverFallbackHandStatus,
     DriverFallbackStatusSnapshot, EngineHandle, HostOptions, IngressError, IngressPort,

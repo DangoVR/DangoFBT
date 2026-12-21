@@ -81,7 +81,7 @@ Flags combine (for example, `scripts/verify.sh --nsh --fmt`).
 
 ### Targeted local commands
 
-Note that `ext/dangofbt-native` and `crates/nsh-overlay` are excluded from the root Cargo workspace so core crates build independently of NSH. Run the commands covering every area you modified:
+`ext/dangofbt-native` has its own Cargo workspace. Cargo fetches the shared overlay, desktop capture and input crates from [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs). Run the commands covering every area you modified:
 
 ```sh
 # Core Rust workspace
@@ -120,10 +120,9 @@ cargo test -p dangofbt-viewport --features gpu
 # point VK_ICD_FILENAMES at a software Vulkan ICD such as Lavapipe:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p dangofbt-viewport --features gpu
 
-# SteamVR overlay UI and windowless NSH overlay crate
+# DangoFBT SteamVR overlay
 nsh check crates/dangofbt-overlay/ui
-cargo clippy --manifest-path crates/nsh-overlay/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path crates/nsh-overlay/Cargo.toml --lib --test timer -- --include-ignored
+cargo test -p dangofbt-overlay --features panel
 ```
 
 ### Formatting a single Rust file

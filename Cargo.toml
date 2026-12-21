@@ -7,7 +7,6 @@ members = [
     "crates/dangofbt-engine",
     "crates/dangofbt-protocol",
     "crates/dangofbt-bindings-provider",
-    "crates/openvr-overlay",
     "crates/dangofbt-overlay",
     "crates/dangofbt-openvr-driver",
     "crates/dangofbt-host",
@@ -17,7 +16,7 @@ members = [
 # (and imports the workspace crates above via path dependencies). Keeping it in
 # `exclude` lets `cargo check --workspace` and `cargo test --workspace` run
 # immediately on any Rust toolchain before/independent of `nsh` host compilation.
-exclude = ["ext/dangofbt-native", "crates/nsh-overlay"]
+exclude = ["ext/dangofbt-native"]
 
 [workspace.package]
 version = "26.12.0-beta.2"
@@ -36,6 +35,7 @@ undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]
 bincode = "=2.0.1"
+openvr-actions = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0" }
 dangofbt-bindings-provider = { path = "crates/dangofbt-bindings-provider" }
 dangofbt-domain = { path = "crates/dangofbt-domain" }
 dangofbt-solver = { path = "crates/dangofbt-solver" }

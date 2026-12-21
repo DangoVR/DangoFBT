@@ -81,7 +81,7 @@ scripts/verify.sh --package # 额外构建当前平台的发布包
 
 ### 分项本地检查指令
 
-注意：`ext/dangofbt-native` 和 `crates/nsh-overlay` 未包含在根 Cargo 工作区中，以便核心 Rust crate 独立于 NSH 编译测试。请按实际修改范围运行对应指令：
+`ext/dangofbt-native` 使用独立的 Cargo 工作区。Cargo 从 [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs) 拉取叠加层、桌面捕获和输入库。请按实际修改范围运行对应指令：
 
 ```sh
 # 核心 Rust 工作区
@@ -120,10 +120,9 @@ cargo test -p dangofbt-viewport --features gpu
 # 可将 VK_ICD_FILENAMES 指向软件 Vulkan ICD（如 Lavapipe）：
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p dangofbt-viewport --features gpu
 
-# SteamVR overlay 界面与无窗口 NSH overlay crate
+# DangoFBT SteamVR Overlay
 nsh check crates/dangofbt-overlay/ui
-cargo clippy --manifest-path crates/nsh-overlay/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path crates/nsh-overlay/Cargo.toml --lib --test timer -- --include-ignored
+cargo test -p dangofbt-overlay --features panel
 ```
 
 ### 格式化单个 Rust 文件

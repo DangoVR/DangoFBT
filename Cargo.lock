@@ -563,6 +563,7 @@ dependencies = [
 name = "dangofbt-bindings-provider"
 version = "26.12.0-beta.2"
 dependencies = [
+ "openvr-actions",
  "serde_json",
 ]
 
@@ -597,6 +598,7 @@ dependencies = [
  "dangofbt-state",
  "flate2",
  "hidapi",
+ "openvr-actions",
  "rustix",
  "serialport",
  "socket2",
@@ -626,12 +628,12 @@ dependencies = [
  "nsh-core",
  "nsh-gpu",
  "nsh-overlay",
+ "openvr-desktop-mirror",
  "openvr-overlay",
  "serde",
  "serde_json",
  "tiny-skia",
  "windows",
- "x11rb",
 ]
 
 [[package]]
@@ -1961,6 +1963,7 @@ dependencies = [
 [[package]]
 name = "nsh-overlay"
 version = "0.1.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.0#7da5f8e34aa5f52bc4262f66ad561c503fce8aed"
 dependencies = [
  "cosmic-text",
  "nsh-base",
@@ -2112,8 +2115,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "openvr-actions"
+version = "0.1.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.0#7da5f8e34aa5f52bc4262f66ad561c503fce8aed"
+dependencies = [
+ "libloading",
+ "openvr-overlay",
+]
+
+[[package]]
+name = "openvr-desktop-mirror"
+version = "0.1.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.0#7da5f8e34aa5f52bc4262f66ad561c503fce8aed"
+dependencies = [
+ "windows",
+ "x11rb",
+]
+
+[[package]]
 name = "openvr-overlay"
-version = "26.12.0-beta.2"
+version = "0.1.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.0#7da5f8e34aa5f52bc4262f66ad561c503fce8aed"
 dependencies = [
  "libloading",
  "windows",

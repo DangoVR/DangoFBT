@@ -1,7 +1,5 @@
 //! SteamVR Input actions for DangoFBT.
 
-pub mod openvr;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,8 +12,6 @@ pub const ACTION_SET_PATH: &str = "/actions/main";
 
 /// Default polling interval (~30 Hz), matching upstream `bindings-provider`.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(33);
-
-const MAX_EVENTS_PER_STEP: usize = 64;
 
 const MANIFEST_VRMANIFEST: &str = include_str!("../resources/manifest.vrmanifest");
 const RESOURCES: &[(&str, &[u8])] = &[
@@ -72,44 +68,6 @@ impl BindingAction {
     }
 }
 
-/// Digital action sample returned by OpenVR's `GetDigitalActionData`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DigitalActionState {
-    pub active: bool,
-    pub changed: bool,
-    pub state: bool,
-}
-
-impl DigitalActionState {
-    /// True only on an active rising edge (`bActive && bChanged && bState`).
-    #[must_use]
-    pub const fn is_rising_edge(self) -> bool {
-        self.active && self.changed && self.state
-    }
-}
-
-/// OpenVR events that affect the input session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VrEvent {
-    Quit,
-    Other(u32),
-}
-
-/// Abstraction over OpenVR input/event calls so the loop can be tested without SteamVR installed.
-pub trait OpenVrBackend {
-    fn poll_event(&mut self) -> Option<VrEvent>;
-    fn update_action_state(&mut self) -> Result<(), String>;
-    fn digital_action_state(&mut self, action: BindingAction)
-    -> Result<DigitalActionState, String>;
-}
-
-/// Outcome of a single polling tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepOutcome {
-    Continue,
-    Quit,
-}
-
 fn steamvr_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     if let Some(raw) = path.to_str() {
@@ -148,24 +106,22 @@ pub fn materialize_resources(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dir.join("action_manifest.json"))
 }
 
-/// Polls one frame and dispatches active button presses in action order.
-pub fn poll_actions(
-    backend: &mut impl OpenVrBackend,
-    mut dispatch: impl FnMut(BindingAction),
-) -> Result<StepOutcome, String> {
-    for _ in 0..MAX_EVENTS_PER_STEP {
-        match backend.poll_event() {
-            Some(VrEvent::Quit) => return Ok(StepOutcome::Quit),
-            Some(VrEvent::Other(_)) => {}
-            None => break,
-        }
-    }
-
-    backend.update_action_state()?;
-    for action in BindingAction::ALL {
-        if backend.digital_action_state(action)?.is_rising_edge() {
-            dispatch(action);
-        }
-    }
-    Ok(StepOutcome::Continue)
+/// Opens the input session for the files written by [`materialize_resources`].
+#[cfg(any(target_os = "linux", windows))]
+pub fn connect<'a>(
+    action_manifest: &Path,
+    stop: &'a std::sync::atomic::AtomicBool,
+) -> Result<openvr_actions::ActionSession<'a, BindingAction, { BindingAction::ALL.len() }>, String>
+{
+    openvr_actions::ActionSession::connect(
+        None,
+        openvr_actions::ActionManifest {
+            application_manifest: &action_manifest.with_file_name("manifest.vrmanifest"),
+            app_key: APP_KEY,
+            action_manifest,
+            action_set: ACTION_SET_PATH,
+            actions: BindingAction::ALL.map(|action| (action, action.path())),
+        },
+        stop,
+    )
 }

@@ -54,11 +54,11 @@ mod desktop {
     use std::time::{Duration, Instant};
 
     use dangofbt_bindings_provider::{
-        BindingAction, POLL_INTERVAL, StepOutcome, materialize_resources, openvr::DynamicOpenVr,
-        poll_actions,
+        BindingAction, POLL_INTERVAL, connect, materialize_resources,
     };
     use dangofbt_domain::{Bone, Command, ResetKind};
     use dangofbt_state::MountingMethod;
+    use openvr_actions::StepOutcome;
 
     use super::{
         BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState, RetryState,
@@ -118,7 +118,7 @@ mod desktop {
         };
         let manifest = materialize_resources(&resources)
             .map_err(|err| format!("Failed to write SteamVR bindings: {err}"))?;
-        let mut backend = DynamicOpenVr::connect(None, &manifest, &signals.stop)?;
+        let mut backend = connect(&manifest, &signals.stop)?;
         signals.check_progress(Instant::now())?;
         if let Ok(mut guard) = health.write() {
             if signals.cancelled() {
@@ -136,7 +136,7 @@ mod desktop {
                 break;
             }
             signals.check_progress(Instant::now())?;
-            let outcome = poll_actions(&mut backend, |action| {
+            let outcome = backend.poll_actions(|action| {
                 if !signals.cancelled()
                     && signals.check_progress(Instant::now()).is_ok()
                     && let Some(engine) = engine()

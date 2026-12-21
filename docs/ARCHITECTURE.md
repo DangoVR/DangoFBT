@@ -37,11 +37,11 @@ DangoFBT/
     ├── dangofbt-host/             # Runtime threads, pose publication, HID/serial and network I/O, CLI
     ├── dangofbt-bindings-provider/ # In-process OpenVR input library
     ├── dangofbt-openvr-driver/    # OpenVR tracker driver and C++ ABI adapter
-    ├── openvr-overlay/            # Standalone OpenVR session, panel placement, textures and controller input
-    ├── nsh-overlay/               # Windowless NSH root, input, GPU sharing and RGBA composition
     ├── dangofbt-overlay/          # Dashboard and guidance layout, localized panels and 3D demonstrations
     └── dangofbt-viewport/         # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
+
+On Windows and Linux, the `panel` feature of `dangofbt-overlay` uses [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs). `openvr-overlay` manages the OpenVR session, placement, textures and controllers. `nsh-overlay` renders windowless NSH views and routes input. `openvr-desktop-mirror` captures the desktop window and forwards pointer events. The bindings provider uses `openvr-actions` for SteamVR input and application registration.
 
 **Strict Acyclic Invariants**:
 - `dangofbt-domain`, `dangofbt-solver`, `dangofbt-engine`, and `dangofbt-protocol` are **100% Sans-I/O** (no Tokio, no sockets, no filesystem I/O, no `unsafe` in handwritten Rust; enforced by `scripts/check_boundaries.py`). `dangofbt-state` owns local JSON/YAML profile persistence (`std::fs`) while remaining free of network/async dependencies.
