@@ -718,14 +718,16 @@ pub(super) fn separate_feet(
     if positional_locked[0] || positional_locked[1] {
         return;
     }
+    let mut posture_weight = 1.0_f32;
     for [thigh, shin, _] in LEGS {
         let thigh_dir = (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
         let shin_dir = (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
-        if thigh_dir.0[1] >= -0.5
-            || shin_dir.0[1] >= -0.5
-            || super::kinematics::heel_lift_weight(&bones[thigh.index()], &bones[shin.index()])
-                > 0.0
-        {
+        let heel = super::kinematics::heel_lift_weight(&bones[thigh.index()], &bones[shin.index()]);
+        posture_weight = posture_weight
+            .min(fade(thigh_dir.0[1], -0.62, -0.50))
+            .min(fade(shin_dir.0[1], -0.62, -0.50))
+            .min(1.0 - heel);
+        if posture_weight <= 0.0 {
             return;
         }
     }
@@ -742,10 +744,10 @@ pub(super) fn separate_feet(
     let right_shin = Bone::RightLowerLeg.index();
     let left_ankle = targets[left_shin].unwrap_or(bones[left_shin].tail);
     let right_ankle = targets[right_shin].unwrap_or(bones[right_shin].tail);
-    if (left_ankle.0[1] - right_ankle.0[1]).abs() > 0.12 {
-        return;
-    }
-    if (right_ankle - left_ankle).dot(hip_fwd).abs() > 0.14 {
+    let dy_weight = fade((left_ankle.0[1] - right_ankle.0[1]).abs(), 0.09, 0.13);
+    let fwd_weight = fade((right_ankle - left_ankle).dot(hip_fwd).abs(), 0.11, 0.15);
+    let envelope = posture_weight * dy_weight * fwd_weight;
+    if envelope <= 0.0 {
         return;
     }
 
@@ -777,8 +779,8 @@ pub(super) fn separate_feet(
         return;
     }
 
-    let fade = remap(sep, -0.05, -0.01, 0.0, 1.0);
-    let push = (0.5 * (min_sep - sep) * fade).min(0.05);
+    let sep_fade = remap(sep, -0.05, -0.01, 0.0, 1.0);
+    let push = (0.5 * (min_sep - sep) * sep_fade * envelope).min(0.05);
     if push > 1e-4 {
         targets[left_shin] = Some(left_ankle + hip_right.scale(-push));
         targets[right_shin] = Some(right_ankle + hip_right.scale(push));
@@ -835,6 +837,7 @@ struct SkateContact {
     unlocking_since: Option<MonoTime>,
     drift_since: Option<MonoTime>,
     offset: Displacement,
+    release_gain: f32,
     motion_origin: Option<(MonoTime, Position, Orientation)>,
     // Keep the X/0/Z layout of recorded planar velocities. Zero means fully loaded.
     velocity_x: f32,
@@ -851,6 +854,7 @@ impl Default for SkateContact {
             unlocking_since: None,
             drift_since: None,
             offset: Vector::ZERO,
+            release_gain: 1.0,
             motion_origin: None,
             velocity_x: 0.0,
             unloaded: 0.0,
@@ -975,6 +979,10 @@ pub(super) struct SkatingFrame {
 }
 
 impl SkatingCorrection {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     pub(super) fn apply(
         &mut self,
         targets: &mut Targets,
@@ -1009,12 +1017,11 @@ impl SkatingCorrection {
             (lock.world_anchor - current).project_xz()
         });
         let torso = bones[Bone::Head.index()].head - bones[Bone::Hip.index()].tail;
-        let torso_horizontal = bones[Bone::UpperChest.index()]
+        let torso_up_y = bones[Bone::UpperChest.index()]
             .rotation
             .rotate_vector(Vector::Y)
             .0[1]
-            .abs()
-            < 0.5;
+            .abs();
         let quiet = LEGS.map(|[_, shin, foot]| {
             let source = if inputs[foot.index()].rotation_active {
                 foot
@@ -1089,14 +1096,45 @@ impl SkatingCorrection {
                 0.0
             };
             let heel_lift = super::kinematics::heel_lift_weight(thigh, shin_bone);
-            let release_blend = folded.max(heel_lift);
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
-            if targets[shin.index()].is_some()
-                || (thigh_y > -0.4 && (shin_y > -0.4 || torso_horizontal))
-                || release_blend >= 1.0
-            {
+            let thigh_flat = remap(thigh_y, -0.52, -0.40, 0.0, 1.0);
+            let shin_or_torso =
+                remap(shin_y, -0.52, -0.40, 0.0, 1.0).max(remap(torso_up_y, 0.62, 0.50, 0.0, 1.0));
+            let posture_raw = thigh_flat * shin_or_torso;
+            let posture_release = posture_raw * posture_raw * (3.0 - 2.0 * posture_raw);
+            let release_blend = folded.max(heel_lift).max(posture_release);
+            let target_gain = 1.0 - release_blend;
+            if targets[shin.index()].is_some() {
                 *contact = SkateContact::default();
+                continue;
+            }
+            if release_blend >= 1.0 {
+                // Folded knees hand leg control directly to knee-support IK; do not feed a
+                // residual shin target back into 2-bone leg IK. For upright torso/heel-lift
+                // posture releases, ramp scalar `release_gain` smoothly through the exact same
+                // rate limit used below 1.0 so crossing 59.9° <-> 60.1° is 100% continuous.
+                if folded >= 1.0 {
+                    *contact = SkateContact::default();
+                    continue;
+                }
+                contact.locked = None;
+                contact.locking_since = None;
+                contact.unlocking_since = None;
+                contact.drift_since = None;
+                contact.motion_origin = None;
+                contact.velocity_x = 0.0;
+                contact.velocity_z = 0.0;
+                contact.sliding = false;
+                contact.release_gain = (contact.release_gain - dt / 0.045).max(0.0);
+                let applied = contact.offset.scale(contact.release_gain);
+                if contact.release_gain <= 0.0
+                    || applied.length_sq() <= ANKLE_TOLERANCE * ANKLE_TOLERANCE
+                {
+                    *contact = SkateContact::default();
+                } else {
+                    targets[shin.index()] = Some(position + applied);
+                }
                 continue;
             }
             let foot_index = foot.index();
@@ -1105,7 +1143,12 @@ impl SkatingCorrection {
             let foot_contact = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
             let current_world_contact =
                 position + foot_bone.rotation.rotate_vector(foot_contact.local_contact);
-            let sole_height = current_world_contact.0[1] - floor;
+            let sole_height = position.0[1]
+                + foot_bone
+                    .rotation
+                    .rotate_vector(foot_contact.local_contact)
+                    .0[1]
+                - floor;
 
             let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0);
             let pressure = (average + HOLD_RADIUS) / (distances[side] + HOLD_RADIUS);
@@ -1197,6 +1240,7 @@ impl SkatingCorrection {
                         let limit = SLIDE_SPEED * span;
                         if travel.length_sq() <= limit * limit {
                             contact.offset = Vector::ZERO;
+                            contact.release_gain = target_gain;
                             contact.locked = Some(LockedFootContact {
                                 local_contact: foot_contact.local_contact,
                                 world_anchor: current_world_contact,
@@ -1233,7 +1277,23 @@ impl SkatingCorrection {
             }
 
             if contact.locked.is_some() || contact.offset != Vector::ZERO {
-                targets[shin.index()] = Some(position + contact.offset.scale(1.0 - release_blend));
+                if target_gain < contact.release_gain {
+                    contact.release_gain = (contact.release_gain - dt / 0.045).max(target_gain);
+                } else if contact.locked.is_some() {
+                    contact.release_gain = target_gain;
+                }
+                let applied = contact.offset.scale(contact.release_gain);
+                if contact.locked.is_none()
+                    && (contact.release_gain <= 0.0
+                        || applied.length_sq() <= ANKLE_TOLERANCE * ANKLE_TOLERANCE)
+                {
+                    contact.offset = Vector::ZERO;
+                    contact.release_gain = 1.0;
+                } else {
+                    targets[shin.index()] = Some(position + applied);
+                }
+            } else {
+                contact.release_gain = 1.0;
             }
         }
     }
@@ -2577,6 +2637,149 @@ mod tests {
             total_x.abs()
         );
     }
+
+    #[test]
+    fn skating_decays_smoothly_across_sixty_degree_torso_bend_without_snap() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let foot_dist = SkeletonProportions::DEFAULT.foot_distance;
+
+        for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+            let x = if side == 0 { -0.10 } else { 0.10 };
+            inputs[thigh.index()].rotation_active = true;
+            inputs[shin.index()].rotation_active = true;
+            inputs[foot.index()].rotation_active = true;
+            inputs[foot.index()].acceleration_active = true;
+            let ankle = Point::new(x, foot_dist, 0.0);
+            pose[thigh.index()] = BoneState::new(
+                Point::new(x, 0.90, 0.0),
+                Point::new(x, 0.50, 0.0),
+                Orientation::IDENTITY,
+            );
+            pose[shin.index()] =
+                BoneState::new(Point::new(x, 0.50, 0.0), ankle, Orientation::IDENTITY);
+            pose[foot.index()] = BoneState::new(
+                ankle,
+                ankle + Orientation::IDENTITY.rotate_vector(geometry[foot.index()].tail),
+                Orientation::IDENTITY,
+            );
+        }
+        pose[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+        pose[Bone::Head.index()].head = Point::new(0.0, 1.55, 0.0);
+        pose[Bone::Hip.index()].tail = Point::new(0.0, 0.90, 0.0);
+
+        for tick in 0..80 {
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(tick * 2));
+        }
+        assert!(skating.0[0].locked.is_some());
+
+        pose[Bone::Head.index()].head = Point::new(0.0, 1.30, -0.25);
+        for [thigh, shin, foot] in LEGS {
+            let ankle = pose[shin.index()].tail + Vector::new(0.0, 0.0, -0.04);
+            pose[thigh.index()] = BoneState::new(
+                Point::new(ankle.0[0], 0.65, 0.30),
+                Point::new(ankle.0[0], 0.50, -0.05),
+                Orientation::IDENTITY,
+            );
+            pose[shin.index()] = BoneState::new(
+                Point::new(ankle.0[0], 0.50, -0.05),
+                ankle,
+                Orientation::IDENTITY,
+            );
+            pose[foot.index()] = BoneState::new(
+                ankle,
+                ankle + Orientation::IDENTITY.rotate_vector(geometry[foot.index()].tail),
+                Orientation::IDENTITY,
+            );
+        }
+        // Verify offset actually built up to ~40 mm before torso bend begins.
+        let mut pre_targets = [None; BONE_COUNT];
+        skating.apply(&mut pre_targets, &geometry, &inputs, &pose, frame(160));
+        let pre_offset_mm = (pre_targets[Bone::LeftLowerLeg.index()].unwrap()
+            - pose[Bone::LeftLowerLeg.index()].tail)
+            .length()
+            * 1000.0;
+        assert!(
+            pre_offset_mm > 30.0,
+            "expected >30 mm offset before bend, got {pre_offset_mm:.2} mm"
+        );
+
+        // Sudden single-frame jump to 59.9° vs 60.1° must produce nearly identical outputs.
+        let mut s_below = skating.clone();
+        let mut s_above = skating.clone();
+        let mut p_below = pose;
+        let mut p_above = pose;
+        p_below[Bone::UpperChest.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, -59.9_f32.to_radians());
+        p_above[Bone::UpperChest.index()].rotation =
+            Orientation::from_axis_angle(Vector::X, -60.1_f32.to_radians());
+        let mut t_below = [None; BONE_COUNT];
+        let mut t_above = [None; BONE_COUNT];
+        s_below.apply(&mut t_below, &geometry, &inputs, &p_below, frame(162));
+        s_above.apply(&mut t_above, &geometry, &inputs, &p_above, frame(162));
+        let gap_mm = (t_below[Bone::LeftLowerLeg.index()].unwrap()
+            - t_above[Bone::LeftLowerLeg.index()].unwrap())
+        .length()
+            * 1000.0;
+        assert!(
+            gap_mm < 1.0,
+            "59.9 deg vs 60.1 deg boundary must be continuous, gap={gap_mm:.2} mm"
+        );
+
+        // Chatter 60.1° -> 59.9° -> 0° after unlock must decay monotonically and never re-amplify.
+        let mut prev_mag = (t_above[Bone::LeftLowerLeg.index()].unwrap()
+            - p_above[Bone::LeftLowerLeg.index()].tail)
+            .length();
+        for (i, deg) in [59.9_f32, 0.0, 60.1, 0.0, 0.0, 0.0].into_iter().enumerate() {
+            p_above[Bone::UpperChest.index()].rotation =
+                Orientation::from_axis_angle(Vector::X, -deg.to_radians());
+            let mut t = [None; BONE_COUNT];
+            s_above.apply(
+                &mut t,
+                &geometry,
+                &inputs,
+                &p_above,
+                frame(164 + i as u64 * 2),
+            );
+            let mag = t[Bone::LeftLowerLeg.index()].map_or(0.0, |p| {
+                (p - p_above[Bone::LeftLowerLeg.index()].tail).length()
+            });
+            assert!(
+                mag <= prev_mag + 1e-5,
+                "post-unlock chatter re-amplified offset at step {i} ({deg} deg): {mag} > {prev_mag}"
+            );
+            prev_mag = mag;
+        }
+
+        // Smooth 200 deg/s bend past 60° decays cleanly with <3 mm/frame step.
+        let mut prev_target = pre_targets[Bone::LeftLowerLeg.index()].unwrap();
+        let mut max_step_mm = 0.0_f32;
+        for step in 1..200 {
+            let angle = (step as f32 / 175.0).clamp(0.0, 1.0) * 70.0_f32.to_radians();
+            pose[Bone::UpperChest.index()].rotation =
+                Orientation::from_axis_angle(Vector::X, -angle);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(
+                &mut targets,
+                &geometry,
+                &inputs,
+                &pose,
+                frame(160 + step * 2),
+            );
+            let cur = targets[Bone::LeftLowerLeg.index()]
+                .unwrap_or(pose[Bone::LeftLowerLeg.index()].tail);
+            max_step_mm = max_step_mm.max((cur - prev_target).length() * 1000.0);
+            prev_target = cur;
+        }
+        assert!(
+            max_step_mm < 3.0,
+            "60 deg torso bend must not snap skating offset, max_step={max_step_mm:.2} mm"
+        );
+        assert!(skating.0[0].locked.is_none());
+    }
 }
 
 #[cfg(test)]
@@ -2830,5 +3033,92 @@ mod attitude_tests {
             assert_eq!(t[Bone::LeftLowerLeg.index()], None);
             assert_eq!(t[Bone::RightLowerLeg.index()], None);
         }
+    }
+
+    #[test]
+    fn separate_feet_fades_smoothly_across_fore_aft_and_vertical_cutoffs() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let make_bones = |dy: f32, fwd: f32| {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            bones[Bone::Hip.index()].rotation = Orientation::IDENTITY;
+            let l_hip = Point::new(-0.115, 0.9, 0.0);
+            let r_hip = Point::new(0.115, 0.9, 0.0);
+            bones[Bone::LeftUpperLeg.index()] =
+                BoneState::new(l_hip, Point::new(-0.05, 0.5, 0.0), Orientation::IDENTITY);
+            bones[Bone::RightUpperLeg.index()] =
+                BoneState::new(r_hip, Point::new(0.05, 0.5, 0.0), Orientation::IDENTITY);
+            let l_ankle = Point::new(-0.01, 0.07, 0.0);
+            let r_ankle = Point::new(0.01, 0.07 + dy, -fwd);
+            bones[Bone::LeftLowerLeg.index()] = BoneState::new(
+                l_ankle + Vector::Y.scale(0.43),
+                l_ankle,
+                Orientation::IDENTITY,
+            );
+            bones[Bone::RightLowerLeg.index()] = BoneState::new(
+                r_ankle + Vector::Y.scale(0.43),
+                r_ankle,
+                Orientation::IDENTITY,
+            );
+            bones[Bone::LeftFoot.index()] = BoneState::new(
+                l_ankle,
+                l_ankle
+                    + Orientation::IDENTITY.rotate_vector(geometry[Bone::LeftFoot.index()].tail),
+                Orientation::IDENTITY,
+            );
+            bones[Bone::RightFoot.index()] = BoneState::new(
+                r_ankle,
+                r_ankle
+                    + Orientation::IDENTITY.rotate_vector(geometry[Bone::RightFoot.index()].tail),
+                Orientation::IDENTITY,
+            );
+            bones
+        };
+        let push_at = |dy: f32, fwd: f32| {
+            let bones = make_bones(dy, fwd);
+            let mut targets = [None; BONE_COUNT];
+            separate_feet(&mut targets, [false, false], &geometry, &bones);
+            targets[Bone::RightLowerLeg.index()].map_or(0.0, |p| {
+                p.0[0] - bones[Bone::RightLowerLeg.index()].tail.0[0]
+            })
+        };
+
+        // Monotonic smooth fade across fwd in [0.11..0.15] and dy in [0.09..0.13].
+        let mut prev = push_at(0.0, 0.11);
+        assert!(
+            prev > 0.01,
+            "expected separation inside envelope, got {prev}"
+        );
+        for step in 1..=8 {
+            let fwd = 0.11 + step as f32 * 0.005;
+            let cur = push_at(0.0, fwd);
+            assert!(
+                cur <= prev + 1e-6,
+                "non-monotonic fwd fade at {fwd}: {cur} > {prev}"
+            );
+            assert!(
+                prev - cur < 0.008,
+                "cliff in fwd fade at {fwd}: drop={}",
+                prev - cur
+            );
+            prev = cur;
+        }
+        assert_eq!(prev, 0.0);
+
+        let mut prev_dy = push_at(0.09, 0.0);
+        for step in 1..=8 {
+            let dy = 0.09 + step as f32 * 0.005;
+            let cur = push_at(dy, 0.0);
+            assert!(
+                cur <= prev_dy + 1e-6,
+                "non-monotonic dy fade at {dy}: {cur} > {prev_dy}"
+            );
+            assert!(
+                prev_dy - cur < 0.008,
+                "cliff in dy fade at {dy}: drop={}",
+                prev_dy - cur
+            );
+            prev_dy = cur;
+        }
+        assert_eq!(prev_dy, 0.0);
     }
 }

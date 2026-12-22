@@ -289,6 +289,11 @@ impl SkeletonSolver {
         self.inputs[bone.index()].set_rotation(at, rotation);
     }
 
+    /// Applies an in-place calibration/heading correction without triggering prediction extrapolation.
+    pub fn adjust_rotation_calibration(&mut self, bone: Bone, rotation: Orientation) {
+        self.inputs[bone.index()].adjust_rotation_calibration(rotation);
+    }
+
     /// Supplies a world position. Head position roots FK; limb positions supply IK targets.
     pub fn set_position(&mut self, bone: Bone, position: Position) {
         self.inputs[bone.index()].set_position(position);
@@ -387,6 +392,13 @@ impl SkeletonSolver {
     pub fn set_hand_imu_rotation(&mut self, side: usize, at: PoseTime, rotation: Orientation) {
         if let Some(input) = self.hand_imu_inputs.get_mut(side) {
             input.set_rotation(at, rotation);
+        }
+    }
+
+    /// Applies an in-place calibration/heading correction on the dedicated wrist IMU lane.
+    pub fn adjust_hand_imu_rotation_calibration(&mut self, side: usize, rotation: Orientation) {
+        if let Some(input) = self.hand_imu_inputs.get_mut(side) {
+            input.adjust_rotation_calibration(rotation);
         }
     }
 
@@ -582,8 +594,12 @@ impl SkeletonSolver {
     pub fn recenter_mocap(&mut self) {
         let current_y = self.localizer.root.map(|root| root.0[1]);
         self.localizer = Localizer::default();
+        self.skating.clear();
         if let Some(y) = current_y {
             self.localizer.root = Some(Point::new(0.0, y, 0.0));
+            self.fk_velocity = VelocityHistory::default();
+            self.ik_velocity = VelocityHistory::default();
+            self.fallback_hand_velocity = HandVelocityHistory::default();
         }
     }
 
@@ -677,26 +693,7 @@ impl SkeletonSolver {
             kinematics::build_all(&mut self.published, &self.geometry, &samples, root);
         } else {
             if !self.leg_tweaks_suppressed {
-                for [_, shin, foot] in LEGS {
-                    if let Some(rotation) = leg_tweaks::foot_attitude(
-                        &self.geometry,
-                        &samples,
-                        &self.published,
-                        self.floor,
-                        shin,
-                        foot,
-                        &self.options,
-                    ) {
-                        samples[foot.index()].rotation = rotation;
-                        kinematics::build_subtree(
-                            &mut self.published,
-                            &self.geometry,
-                            &samples,
-                            root,
-                            foot,
-                        );
-                    }
-                }
+                self.apply_untracked_foot_attitude(&mut samples, root, None);
             }
             let mut targets =
                 kinematics::positional_targets(&samples, self.options.use_tracker_positions);
@@ -750,6 +747,8 @@ impl SkeletonSolver {
                     &self.published,
                     frame,
                 );
+            } else {
+                self.skating.clear();
             }
             // The skating motion window must observe the room-floor pose, even while airborne.
             if let Some(surface) = self.localizer.raised_knees() {
@@ -803,36 +802,7 @@ impl SkeletonSolver {
                 },
             );
             if !self.leg_tweaks_suppressed {
-                for [_, shin, foot] in LEGS {
-                    if !samples[foot.index()].rotation_active && targets[shin.index()].is_some() {
-                        samples[foot.index()].rotation = samples[shin.index()].rotation;
-                        kinematics::build_subtree(
-                            &mut self.published,
-                            &self.geometry,
-                            &samples,
-                            root,
-                            foot,
-                        );
-                        if let Some(rotation) = leg_tweaks::foot_attitude(
-                            &self.geometry,
-                            &samples,
-                            &self.published,
-                            self.floor,
-                            shin,
-                            foot,
-                            &self.options,
-                        ) {
-                            samples[foot.index()].rotation = rotation;
-                            kinematics::build_subtree(
-                                &mut self.published,
-                                &self.geometry,
-                                &samples,
-                                root,
-                                foot,
-                            );
-                        }
-                    }
-                }
+                self.apply_untracked_foot_attitude(&mut samples, root, Some(&targets));
             }
             let separation = self.options.knee_separation_deg * (1.0 - lying);
             if !self.leg_tweaks_suppressed && separation != 0.0 && separation.is_finite() {
@@ -896,38 +866,7 @@ impl SkeletonSolver {
                             self.options.constraint_mode,
                         );
                     }
-                    for [_, shin, foot] in LEGS {
-                        if !samples[foot.index()].rotation_active
-                            && post_targets[shin.index()].is_some()
-                        {
-                            samples[foot.index()].rotation = samples[shin.index()].rotation;
-                            kinematics::build_subtree(
-                                &mut self.published,
-                                &self.geometry,
-                                &samples,
-                                root,
-                                foot,
-                            );
-                            if let Some(rotation) = leg_tweaks::foot_attitude(
-                                &self.geometry,
-                                &samples,
-                                &self.published,
-                                self.floor,
-                                shin,
-                                foot,
-                                &self.options,
-                            ) {
-                                samples[foot.index()].rotation = rotation;
-                                kinematics::build_subtree(
-                                    &mut self.published,
-                                    &self.geometry,
-                                    &samples,
-                                    root,
-                                    foot,
-                                );
-                            }
-                        }
-                    }
+                    self.apply_untracked_foot_attitude(&mut samples, root, Some(&post_targets));
                 }
             }
             if self.paused {
@@ -948,6 +887,35 @@ impl SkeletonSolver {
         self.update_foot_contacts(dt);
         self.update_fallback_hands(root, dt);
         &self.published
+    }
+
+    fn apply_untracked_foot_attitude(
+        &mut self,
+        samples: &mut [InputSample; BONE_COUNT],
+        root: Position,
+        rebuilt_for_targets: Option<&Targets>,
+    ) {
+        for [_, shin, foot] in LEGS {
+            if let Some(targets) = rebuilt_for_targets {
+                if samples[foot.index()].rotation_active || targets[shin.index()].is_none() {
+                    continue;
+                }
+                samples[foot.index()].rotation = samples[shin.index()].rotation;
+                kinematics::build_subtree(&mut self.published, &self.geometry, samples, root, foot);
+            }
+            if let Some(rotation) = leg_tweaks::foot_attitude(
+                &self.geometry,
+                samples,
+                &self.published,
+                self.floor,
+                shin,
+                foot,
+                &self.options,
+            ) {
+                samples[foot.index()].rotation = rotation;
+                kinematics::build_subtree(&mut self.published, &self.geometry, samples, root, foot);
+            }
+        }
     }
 
     fn update_fallback_hands(&mut self, root: Position, dt: f32) {
@@ -975,9 +943,9 @@ impl SkeletonSolver {
             }
         }
         let direct_obs_mask = self.compute_hand_dependencies(&unpredicted);
-        input::impute(&mut unpredicted, &self.options);
+        input::impute_fallback_upper_body(&mut unpredicted, &self.options);
         let mut scratch = self.published;
-        kinematics::build_all(&mut scratch, &self.geometry, &unpredicted, root);
+        kinematics::build_fallback_arms(&mut scratch, &self.geometry, &unpredicted, root);
         self.last_fallback_arms = std::array::from_fn(|side| {
             let [_, upper, lower, _] = FALLBACK_ARMS[side];
             let upper = &scratch[upper.index()];
@@ -3055,5 +3023,183 @@ mod tests {
         solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.30, 0.0));
         assert!(solver.reset_floor_level_if_standing(None));
         assert!((solver.floor_level().0 - 0.30).abs() < 1e-5);
+    }
+
+    #[test]
+    fn recenter_mocap_and_disabling_skating_clear_stale_anchors() {
+        let mut solver = solver();
+        solver.set_floor_level(Metres(0.0));
+        solver.options.skating_correction = true;
+        let eye_height = solver.eye_height;
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
+        for bone in [
+            Bone::Head,
+            Bone::UpperChest,
+            Bone::Hip,
+            Bone::LeftUpperLeg,
+            Bone::LeftLowerLeg,
+            Bone::LeftFoot,
+            Bone::RightUpperLeg,
+            Bone::RightLowerLeg,
+            Bone::RightFoot,
+        ] {
+            solver.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+            solver.set_acceleration(bone, Vector::ZERO);
+        }
+        for tick in 0..80 {
+            let at = pose_time(tick * 2);
+            solver.step(at, Duration::from_millis(2));
+        }
+        assert!(
+            solver.recording_diagnostics().contains("locked=true"),
+            "expected foot to lock during stance"
+        );
+
+        // Disabling skating_correction clears stale anchors immediately.
+        solver.options.skating_correction = false;
+        solver.step(pose_time(162), Duration::from_millis(2));
+        assert!(
+            !solver.recording_diagnostics().contains("locked=true"),
+            "disabling skating_correction must clear stale anchors"
+        );
+
+        // Re-lock under real mocap root at non-zero XZ, recenter, and verify anchors + velocity histories reset cleanly.
+        solver.clear_position(Bone::Head);
+        solver.options.mocap_mode = true;
+        solver.options.skating_correction = true;
+        solver.localizer.root = Some(Point::new(1.0, eye_height, -0.5));
+        for tick in 82..170 {
+            solver.step(pose_time(tick * 2), Duration::from_millis(2));
+        }
+        assert!(solver.recording_diagnostics().contains("locked=true"));
+        solver.recenter_mocap();
+        assert!(
+            !solver.recording_diagnostics().contains("locked=true"),
+            "recenter_mocap must clear stale skating anchors"
+        );
+        let after = *solver.step(pose_time(342), Duration::from_millis(2));
+        let head_speed = after[Bone::Head.index()].linear_velocity.length();
+        let hand_speed =
+            solver.last_fallback_hands()[0].map_or(0.0, |h| h.linear_velocity.length());
+        assert!(
+            head_speed < 1.0 && hand_speed < 1.0,
+            "recenter_mocap must clear world velocity histories: head={head_speed:.2} m/s hand={hand_speed:.2} m/s"
+        );
+        assert!(
+            after[Bone::Head.index()].head.0[0].abs() < 0.05,
+            "mocap root must remain centered after recenter: x={}",
+            after[Bone::Head.index()].head.0[0]
+        );
+    }
+
+    #[test]
+    fn fallback_upper_body_partial_rebuild_matches_full_61_bone_solve() {
+        let rad = f32::to_radians;
+        for (enforce, mode) in [
+            (false, JointConstraintMode::Classic),
+            (true, JointConstraintMode::Classic),
+            (true, JointConstraintMode::Anatomical),
+        ] {
+            let options = SkeletonOptions {
+                enforce_constraints: enforce,
+                constraint_mode: mode,
+                ..SkeletonOptions::default()
+            };
+            let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+            let mut full_samples = [InputSample::default(); BONE_COUNT];
+            for (bone, rot) in [
+                (
+                    Bone::Head,
+                    Orientation::from_euler_yxz(rad(-15.0), rad(20.0), rad(5.0)),
+                ),
+                (
+                    Bone::UpperChest,
+                    Orientation::from_euler_yxz(rad(10.0), rad(15.0), rad(-8.0)),
+                ),
+                (
+                    Bone::Hip,
+                    Orientation::from_euler_yxz(rad(5.0), rad(10.0), rad(0.0)),
+                ),
+                (
+                    Bone::LeftUpperLeg,
+                    Orientation::from_euler_yxz(rad(25.0), rad(10.0), rad(0.0)),
+                ),
+                (
+                    Bone::RightUpperLeg,
+                    Orientation::from_euler_yxz(rad(-10.0), rad(10.0), rad(0.0)),
+                ),
+                (
+                    Bone::LeftUpperArm,
+                    Orientation::from_euler_yxz(rad(35.0), rad(-20.0), rad(25.0)),
+                ),
+                (
+                    Bone::LeftLowerArm,
+                    Orientation::from_euler_yxz(rad(60.0), rad(-10.0), rad(15.0)),
+                ),
+                (
+                    Bone::LeftHand,
+                    Orientation::from_euler_yxz(rad(45.0), rad(0.0), rad(30.0)),
+                ),
+                (
+                    Bone::RightUpperArm,
+                    Orientation::from_euler_yxz(rad(-25.0), rad(30.0), rad(-20.0)),
+                ),
+                (
+                    Bone::RightLowerArm,
+                    Orientation::from_euler_yxz(rad(40.0), rad(25.0), rad(-10.0)),
+                ),
+                (
+                    Bone::RightHand,
+                    Orientation::from_euler_yxz(rad(20.0), rad(15.0), rad(-25.0)),
+                ),
+            ] {
+                full_samples[bone.index()].rotation = rot;
+                full_samples[bone.index()].rotation_active = true;
+            }
+            let mut partial_samples = full_samples;
+            let root = Point::new(0.1, 1.55, -0.2);
+
+            input::impute(&mut full_samples, &options);
+            if enforce {
+                kinematics::constrain_observations(&mut full_samples, mode);
+            }
+            let mut full_bones = [BoneState::DEFAULT; BONE_COUNT];
+            kinematics::build_all(&mut full_bones, &geometry, &full_samples, root);
+
+            input::impute_fallback_upper_body(&mut partial_samples, &options);
+            if enforce {
+                kinematics::constrain_upper_body_observations(&mut partial_samples, mode);
+            }
+            let mut partial_bones = [BoneState::DEFAULT; BONE_COUNT];
+            kinematics::build_fallback_arms(&mut partial_bones, &geometry, &partial_samples, root);
+
+            for bone in [
+                Bone::LeftShoulder,
+                Bone::LeftUpperArm,
+                Bone::LeftLowerArm,
+                Bone::LeftHand,
+                Bone::RightShoulder,
+                Bone::RightUpperArm,
+                Bone::RightLowerArm,
+                Bone::RightHand,
+            ] {
+                let i = bone.index();
+                assert!(
+                    full_bones[i].head.distance(partial_bones[i].head) < 1e-5,
+                    "head mismatch on {bone:?} ({enforce}, {mode:?})"
+                );
+                assert!(
+                    full_bones[i].tail.distance(partial_bones[i].tail) < 1e-5,
+                    "tail mismatch on {bone:?} ({enforce}, {mode:?})"
+                );
+                assert!(
+                    full_bones[i]
+                        .rotation
+                        .angle_between(partial_bones[i].rotation)
+                        < 1e-5,
+                    "rot mismatch on {bone:?} ({enforce}, {mode:?})"
+                );
+            }
+        }
     }
 }

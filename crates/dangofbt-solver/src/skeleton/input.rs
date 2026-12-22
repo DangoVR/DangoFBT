@@ -106,6 +106,33 @@ impl Input {
         self.set_time(at);
     }
 
+    /// Applies an in-place calibration/heading correction without creating a synthetic sample
+    /// timestamp or angular-velocity spike in the prediction filter.
+    pub(super) fn adjust_rotation_calibration(&mut self, rotation: Orientation) {
+        if !self.source.rotation_active {
+            return;
+        }
+        let delta = rotation * self.source.rotation.inverse();
+        self.source.rotation = rotation;
+        if let Some(filter) = &mut self.filter {
+            if self.rotation_dirty {
+                filter.target.rotation = delta * filter.target.rotation;
+                filter.rot_target = delta * filter.rot_target;
+            } else {
+                filter.target.rotation = rotation;
+                filter.rot_target = rotation;
+            }
+            filter.running.rotation = delta * filter.running.rotation;
+            filter.predicted = delta * filter.predicted;
+            if let Some(rot_from) = &mut filter.rot_from {
+                *rot_from = delta * *rot_from;
+            }
+            if let Some(from) = &mut filter.from {
+                from.rotation = delta * from.rotation;
+            }
+        }
+    }
+
     pub(super) fn set_time(&mut self, at: PoseTime) {
         self.sample_time = Some(at);
         self.dirty = true;
@@ -356,8 +383,13 @@ impl Input {
             if let Some(rot_from) = filter.rot_from {
                 let total_rot_interval =
                     filter.rot_interval + filter.effective_smoothing_lag(options);
+                let frac = if total_rot_interval > 0.0 && rot_elapsed < total_rot_interval {
+                    rot_elapsed / total_rot_interval
+                } else {
+                    1.0
+                };
                 out.rotation = if total_rot_interval > 0.0 && rot_elapsed < total_rot_interval {
-                    rot_from.slerp(filter.predicted, rot_elapsed / total_rot_interval)
+                    rot_from.slerp(filter.predicted, frac)
                 } else {
                     let overdue = (rot_elapsed - total_rot_interval).max(0.0);
                     if overdue <= PREDICTION_RETRACT_GRACE_SECS {
@@ -443,6 +475,22 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
         super::kinematics::constrain_observations(inputs, options.constraint_mode);
     }
     lying
+}
+
+/// Upper-body imputation for fallback pure-IMU arm kinematics (skips legs, toes, and fingers).
+pub(super) fn impute_fallback_upper_body(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+) {
+    let lying = super::lying_weight(inputs);
+    fallback(inputs);
+    impute_spine(inputs, options, lying);
+    impute_neck(inputs);
+    inherit(inputs, Bone::Head, Bone::Neck);
+    impute_arms(inputs);
+    if options.enforce_constraints {
+        super::kinematics::constrain_upper_body_observations(inputs, options.constraint_mode);
+    }
 }
 
 fn knee_alignment_delta_deg(
@@ -1545,5 +1593,166 @@ mod tests {
             .effective_smoothing_lag(&legacy_opts);
         assert!(adaptive_lag < legacy_lag * 0.25);
         assert!((legacy_lag - 0.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn adjust_rotation_calibration_preserves_prediction_for_clean_and_dirty_samples() {
+        let options = SkeletonOptions {
+            smoothing_strength: 0.0,
+            prediction_strength: 1.0,
+            ..SkeletonOptions::default()
+        };
+        let cal_delta = dangofbt_domain::Rotation::<
+            dangofbt_domain::WorldSpace,
+            dangofbt_domain::WorldSpace,
+        >::from_axis_angle(Vector::Y, 5.0_f32.to_radians());
+
+        // 1. Clean (already resampled) moving input: calibration shifts frame without changing relative prediction lead.
+        let mut clean = Input::default();
+        clean.set_rotation(pose_time(0), Orientation::IDENTITY);
+        clean.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let step1 = yaw(4.0_f32.to_radians());
+        clean.set_rotation(pose_time(10), step1);
+        clean.resample(
+            pose_time(10),
+            0.010,
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            &options,
+        );
+        let lead_before = clean
+            .filter
+            .as_ref()
+            .unwrap()
+            .rot_target
+            .angle_between(clean.filter.as_ref().unwrap().predicted);
+        assert!(
+            lead_before.to_degrees() > 5.0,
+            "expected active prediction lead"
+        );
+
+        let adjusted = cal_delta * step1;
+        clean.adjust_rotation_calibration(adjusted);
+        let lead_after = clean
+            .filter
+            .as_ref()
+            .unwrap()
+            .rot_target
+            .angle_between(clean.filter.as_ref().unwrap().predicted);
+        assert!(
+            (lead_before - lead_after).abs().to_degrees() < 1e-3,
+            "calibration changed relative prediction lead: before={:.3} after={:.3}",
+            lead_before.to_degrees(),
+            lead_after.to_degrees()
+        );
+        // Stationary calibration step does not extrapolate ahead.
+        let mut still = Input::default();
+        still.set_rotation(pose_time(0), Orientation::IDENTITY);
+        still.resample(
+            pose_time(0),
+            0.0,
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            &options,
+        );
+        still.set_rotation(pose_time(10), Orientation::IDENTITY);
+        still.resample(
+            pose_time(10),
+            0.010,
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            &options,
+        );
+        still.adjust_rotation_calibration(yaw(5.0_f32.to_radians()));
+        let still_out = still.resample(
+            pose_time(12),
+            0.002,
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            &options,
+        );
+        assert!(
+            still_out
+                .rotation
+                .angle_between(yaw(5.0_f32.to_radians()))
+                .to_degrees()
+                < 0.05
+        );
+
+        // 2. Dirty (unconsumed) sample queued before calibration must preserve real motion & angular speed.
+        let mut ref_input = Input::default();
+        let mut dirty_input = Input::default();
+        for inp in [&mut ref_input, &mut dirty_input] {
+            inp.set_rotation(pose_time(0), Orientation::IDENTITY);
+            inp.resample(
+                pose_time(0),
+                0.0,
+                Bone::LeftHand,
+                Orientation::IDENTITY,
+                &options,
+            );
+            inp.set_rotation(pose_time(10), Orientation::IDENTITY);
+            inp.resample(
+                pose_time(10),
+                0.010,
+                Bone::LeftHand,
+                Orientation::IDENTITY,
+                &options,
+            );
+        }
+        // Reference: apply calibration before real 4 deg sample.
+        ref_input.adjust_rotation_calibration(yaw(5.0_f32.to_radians()));
+        ref_input.set_rotation(pose_time(20), cal_delta * step1);
+        let ref_out = ref_input.resample(
+            pose_time(20),
+            0.010,
+            Bone::LeftHand,
+            Orientation::IDENTITY,
+            &options,
+        );
+
+        // Dirty path: real 4 deg sample arrives, then calibration adjusts before resample runs.
+        dirty_input.set_rotation(pose_time(20), step1);
+        dirty_input.adjust_rotation_calibration(cal_delta * step1);
+        let dirty_out = dirty_input.resample(
+            pose_time(20),
+            0.010,
+            Bone::LeftHand,
+            Orientation::IDENTITY,
+            &options,
+        );
+
+        let pred_diff_deg = ref_input
+            .filter
+            .as_ref()
+            .unwrap()
+            .predicted
+            .angle_between(dirty_input.filter.as_ref().unwrap().predicted)
+            .to_degrees();
+        let out_diff_deg = ref_out
+            .rotation
+            .angle_between(dirty_out.rotation)
+            .to_degrees();
+        let speed_diff = (ref_input.filter.as_ref().unwrap().rot_angular_speed
+            - dirty_input.filter.as_ref().unwrap().rot_angular_speed)
+            .abs();
+        assert!(
+            pred_diff_deg < 1e-3,
+            "dirty calibration corrupted prediction: diff={pred_diff_deg:.4} deg"
+        );
+        assert!(
+            out_diff_deg < 1e-3,
+            "dirty calibration corrupted output: diff={out_diff_deg:.4} deg"
+        );
+        assert!(
+            speed_diff < 1e-3,
+            "dirty calibration corrupted angular speed: diff={speed_diff:.4}"
+        );
     }
 }

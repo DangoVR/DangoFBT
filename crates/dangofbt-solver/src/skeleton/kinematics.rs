@@ -54,6 +54,33 @@ pub(super) fn build_all(
     }
 }
 
+/// Builds only the Head -> Neck -> UpperChest -> Shoulder -> Arm -> Hand chain (11 bones)
+/// needed for fallback hand/arm anchors without recomputing legs, toes, or fingers.
+pub(super) fn build_fallback_arms(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &[InputSample; BONE_COUNT],
+    root: Position,
+) {
+    use Bone::*;
+    const CHAIN: [Bone; 11] = [
+        Head,
+        Neck,
+        UpperChest,
+        LeftShoulder,
+        LeftUpperArm,
+        LeftLowerArm,
+        LeftHand,
+        RightShoulder,
+        RightUpperArm,
+        RightLowerArm,
+        RightHand,
+    ];
+    for bone in CHAIN {
+        build_bone(bones, geometry, inputs, root, bone);
+    }
+}
+
 pub(super) fn build_subtree(
     bones: &mut [BoneState; BONE_COUNT],
     geometry: &[Geometry; BONE_COUNT],
@@ -1468,7 +1495,40 @@ pub(super) fn constrain_observations(
     inputs: &mut [InputSample; BONE_COUNT],
     mode: JointConstraintMode,
 ) {
-    for bone in Bone::ALL {
+    constrain_bone_list(inputs, mode, &Bone::ALL);
+}
+
+pub(super) fn constrain_upper_body_observations(
+    inputs: &mut [InputSample; BONE_COUNT],
+    mode: JointConstraintMode,
+) {
+    use Bone::*;
+    const UPPER: [Bone; 15] = [
+        Head,
+        Neck,
+        UpperChest,
+        LowerChest,
+        UpperWaist,
+        LowerWaist,
+        Hip,
+        LeftShoulder,
+        LeftUpperArm,
+        LeftLowerArm,
+        LeftHand,
+        RightShoulder,
+        RightUpperArm,
+        RightLowerArm,
+        RightHand,
+    ];
+    constrain_bone_list(inputs, mode, &UPPER);
+}
+
+fn constrain_bone_list(
+    inputs: &mut [InputSample; BONE_COUNT],
+    mode: JointConstraintMode,
+    bones: &[Bone],
+) {
+    for &bone in bones {
         let index = bone.index();
         if !inputs[index].rotation_active {
             let [_, upper, _, hand] = match bone {

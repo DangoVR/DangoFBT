@@ -171,12 +171,11 @@ impl World {
                 if !wrist_ctrl_active {
                     self.orientations[idx] = calibrated;
                 }
-                if let (Some((raw_at, _)), Some(rot)) = (input.raw, calibrated)
-                    && input.last_sent_rotation != Some(rot)
+                if let (Some(_), Some(rot)) = (input.raw, calibrated)
+                    && input.last_sent_rotation.is_some_and(|prev| prev != rot)
                 {
-                    let rot_at = if raw_at.0 > at { raw_at } else { PoseTime(at) };
                     input.last_sent_rotation = Some(rot);
-                    Some((rot_at, rot))
+                    Some(rot)
                 } else {
                     None
                 }
@@ -203,13 +202,13 @@ impl World {
                     any_joint_axes_saved = true;
                 }
             }
-            if let Some((rot_at, rot)) = updated_rot {
+            if let Some(rot) = updated_rot {
                 if let Some(side) = dangofbt_state::hand_side_for_bone(bone)
                     && self.trackers.hand_imu(side) == Some(key)
                 {
-                    solver.set_hand_imu_rotation(side, rot_at, rot);
+                    solver.adjust_hand_imu_rotation_calibration(side, rot);
                 } else {
-                    solver.set_rotation(bone, rot_at, rot);
+                    solver.adjust_rotation_calibration(bone, rot);
                 }
             }
 
