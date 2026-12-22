@@ -59,6 +59,10 @@ and a minimal starter template lives in [`examples/plugin-template/`](../example
    nsh verify my-plugin.nshpkg --root /path/to/root.pub
    ```
 
+   Users install `.nshpkg` files in packaged desktop builds by dragging them onto
+   **Settings → Plugins** (or clicking **Choose package…**). Installing, updating, enabling,
+   disabling, or uninstalling an extension takes effect after DangoFBT restarts.
+
 ## Entry point and API versioning
 
 Export a default `activate(host)` function:
@@ -79,9 +83,14 @@ export default function activate(host: DangoFbtPluginApi) {
 - Do not start background timers, sockets, or hardware connections inside `activate()` unless the
   user explicitly interacts with your panel.
 - `nsh run` develops with default NSH features enabled. Packaged Linux/macOS builds built via
-  `nsh package` keep `websocket` because `nsh.json` lists `"features": ["websocket"]`, and the
-  packaged Windows runner enables `websocket` in `nsh-windows-app` in
-  [`ext/dangofbt-native/Cargo.toml`](../ext/dangofbt-native/Cargo.toml).
+  `nsh package` keep `websocket` because `nsh.json` lists `"features": ["websocket"]`, while the
+  packaged Windows runner uses the `nsh-windows-app` feature list in
+  [`ext/dangofbt-native/Cargo.toml`](../ext/dangofbt-native/Cargo.toml). Keep `updater`, `net`
+  (without both, `UpdaterOverNetwork::host` returns `None` and installing an extension fails with
+  "this build runs no extension packages"), and `websocket` (without it `connect` rejects with
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`). After changing that list run
+  `cargo metadata --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop` once,
+  so the lockfile is resolved before `scripts/package-windows.ps1` builds with `--locked`.
 
 ## UI extension points
 
