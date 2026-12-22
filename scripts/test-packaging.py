@@ -593,7 +593,8 @@ esac
         archive = out_dir / "DangoFBT.tar.gz"
         self.assertTrue(archive.is_file())
 
-        expected_build = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))["build"]
+        manifest = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))
+        expected_build = manifest["build"]
         with tarfile.open(archive, "r:gz") as tf:
             members = tf.getmembers()
             file_members = [m for m in members if m.isfile()]
@@ -618,6 +619,9 @@ esac
             self.assertIsNotNone(upd_member)
             upd = json.loads(upd_member.read().decode("utf-8"))
             self.assertEqual(upd["publicKey"], TEST_KEY_A)
+            self.assertEqual(upd["extensions"], manifest["extensions"])
+            self.assertEqual(upd["extensions"]["api"], "1.1")
+            self.assertTrue(upd["extensions"]["roots"])
             self.assertNotIn("updater", upd)
 
             modes = {m.name: stat.S_IMODE(m.mode) for m in file_members}
@@ -629,6 +633,11 @@ esac
                 self.assertEqual(modes[exe] & 0o755, 0o755, f"{exe} mode={oct(modes[exe])}")
 
         self.assertIn("post-tar-inventory:present:tar", record_file.read_text(encoding="utf-8"))
+
+    def test_plugin_sdk_declaration_matches_template_copy(self) -> None:
+        sdk = (REPO_ROOT / "sdk" / "dango-plugin-api.d.ts").read_bytes()
+        template = (REPO_ROOT / "examples" / "plugin-template" / "host.d.ts").read_bytes()
+        self.assertEqual(sdk, template)
 
     def test_managed_linux_formats_exclude_standalone_inventory_and_preserve_canonical_id(self) -> None:
         expected_build = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))["build"]

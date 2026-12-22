@@ -3148,3 +3148,11 @@ announcements-category-notice = Повідомлення
 announcements-category-update = Оновлення
 announcements-category-maintenance = Обслуговування
 announcements-action_error = Не вдалося зберегти стан прочитання: { $error }
+
+settings-sidebar-plugins = Плагіни
+settings-plugins-panels_description = Панелі налаштувань, додані активними плагінами.
+settings-plugins-panels_empty = Жодної панелі налаштувань плагінів не зареєстровано.
+settings-plugins-panel_error = Не вдалося відобразити панель плагіна: { $error }
+settings-plugins-panel_retry = Повторити
+settings-plugins-page_unavailable = Ця сторінка плагіна недоступна.
+settings-plugins-page_back = На домашню сторінку

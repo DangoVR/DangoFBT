@@ -3012,3 +3012,11 @@ announcements-category-notice = แจ้งเตือน
 announcements-category-update = อัปเดต
 announcements-category-maintenance = บำรุงรักษา
 announcements-action_error = ไม่สามารถบันทึกสถานะการอ่านได้: { $error }
+
+settings-sidebar-plugins = ปลั๊กอิน
+settings-plugins-panels_description = แผงการตั้งค่าจากปลั๊กอินที่ใช้งานอยู่
+settings-plugins-panels_empty = ยังไม่มีแผงการตั้งค่าของปลั๊กอินที่ลงทะเบียนไว้
+settings-plugins-panel_error = แสดงแผงปลั๊กอินไม่สำเร็จ: { $error }
+settings-plugins-panel_retry = ลองอีกครั้ง
+settings-plugins-page_unavailable = หน้าปลั๊กอินนี้ไม่พร้อมใช้งาน
+settings-plugins-page_back = กลับไปหน้าหลัก

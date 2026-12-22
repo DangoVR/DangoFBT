@@ -71,7 +71,7 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }
 nsh-windows-app = { version = "=0.10.1", default-features = false, optional = true, features = [
-    "js", "svg", "media", "webp", "updater", "net",
+    "js", "svg", "media", "webp", "updater", "net", "websocket",
 ] }
 nsh-platform-windows = { version = "=0.10.1", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
@@ -82,6 +82,7 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Pipes",
     "Win32_System_Registry",

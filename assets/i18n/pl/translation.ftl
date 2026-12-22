@@ -3115,3 +3115,11 @@ announcements-category-notice = Komunikat
 announcements-category-update = Aktualizacja
 announcements-category-maintenance = Konserwacja
 announcements-action_error = Nie udało się zapisać stanu przeczytania: { $error }
+
+settings-sidebar-plugins = Wtyczki
+settings-plugins-panels_description = Panele ustawień udostępniane przez aktywne wtyczki.
+settings-plugins-panels_empty = Nie zarejestrowano żadnych paneli ustawień wtyczek.
+settings-plugins-panel_error = Nie udało się wyświetlić panelu wtyczki: { $error }
+settings-plugins-panel_retry = Ponów
+settings-plugins-page_unavailable = Ta strona wtyczki jest niedostępna.
+settings-plugins-page_back = Wróć na stronę główną

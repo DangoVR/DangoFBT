@@ -3161,3 +3161,11 @@ announcements-category-notice = Notice
 announcements-category-update = Update
 announcements-category-maintenance = Maintenance
 announcements-action_error = Could not update announcement status: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Settings panels contributed by active plugins.
+settings-plugins-panels_empty = No plugin settings panels are registered.
+settings-plugins-panel_error = Plugin panel failed to render: { $error }
+settings-plugins-panel_retry = Retry
+settings-plugins-page_unavailable = This plugin page is unavailable.
+settings-plugins-page_back = Back to Home

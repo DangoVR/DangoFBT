@@ -3012,3 +3012,11 @@ announcements-category-notice = 通知
 announcements-category-update = 更新
 announcements-category-maintenance = 维护
 announcements-action_error = 无法保存已读状态：{ $error }
+
+settings-sidebar-plugins = 插件
+settings-plugins-panels_description = 已启用插件提供的设置面板。
+settings-plugins-panels_empty = 当前没有已注册的插件设置面板。
+settings-plugins-panel_error = 插件面板渲染失败：{ $error }
+settings-plugins-panel_retry = 重试
+settings-plugins-page_unavailable = 此插件页面不可用。
+settings-plugins-page_back = 返回主界面

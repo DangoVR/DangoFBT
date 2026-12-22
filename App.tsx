@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, untracked, View, windowSize } from "nsh";
+import { Clipboard, cleanup, computed, effect, ErrorBoundary, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { AppUpdateDialog } from "./src/components";
 import { Application, currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
@@ -8,6 +8,8 @@ import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import {
   createEngineStore,
   createRouter,
+  parseDongleRoute,
+  parsePluginRoute,
   persistentTrackerId,
   type Bone,
   type ChecklistDetails,
@@ -65,6 +67,7 @@ import {
   type AndroidNotificationPermission,
 } from "./src/lib/androidNotifications";
 import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs } from "./src/lib/platformCapabilities";
+import { activateHostExtensions, navPluginPages, type PluginNavPage } from "./src/lib/plugins";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
 
@@ -151,11 +154,6 @@ function parseTrackerRoute(route: RouteId): TrackerKey | null {
   const generation = Number(match[2]);
   if (!Number.isFinite(slot) || !Number.isFinite(generation)) return null;
   return { slot, generation };
-}
-
-function parseDongleRoute(route: RouteId): string | null {
-  const match = /^\/dongle\/([^/?#]+)$/.exec(route);
-  return match ? decodeURIComponent(match[1]) : null;
 }
 
 function parsePendingWifi(raw: unknown): readonly PendingWifiDevice[] {
@@ -272,6 +270,9 @@ export function App(props: AppProps) {
   const wizardVrmBusy = signal(false);
   const consentBusy = signal(false);
   const capabilities = getPlatformCapabilities();
+  if (capabilities.desktopLifecycle && !props.bridge) {
+    void activateHostExtensions(store);
+  }
   const chooseBvhPath = nativeHandle && capabilities.desktopFileDialogs
     ? () => pickSavePath({
         title: store.t("bvh-save_title"),
@@ -1045,6 +1046,12 @@ export function App(props: AppProps) {
   const isSettings = computed(() => currentRoute().startsWith("/settings"));
   const trackerTarget = computed(() => parseTrackerRoute(currentRoute()));
   const dongleTarget = computed(() => parseDongleRoute(currentRoute()));
+  const pluginPageTarget = computed(() => parsePluginRoute(currentRoute()));
+  const activePluginPage = computed<PluginNavPage | null>(() => {
+    const id = pluginPageTarget();
+    if (!id) return null;
+    return navPluginPages().find((entry) => entry.id === id) ?? null;
+  });
 
   const renderSkeleton = (
     preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default",
@@ -1510,6 +1517,52 @@ export function App(props: AppProps) {
           )}
           mounting={mountingAdapter}
         />
+      );
+    }
+    const pluginPageId = pluginPageTarget();
+    if (pluginPageId) {
+      const page = activePluginPage();
+      if (page) {
+        return (
+          <Scroll class="min-h-0 flex-1" contentClass="gap-4 p-4">
+            <Card class="gap-3">
+              <CardTitle>{page.title}</CardTitle>
+              <ErrorBoundary
+                fallback={(error, reset) => (
+                  <View class="gap-2">
+                    <Text class="text-(length:--type-xs) text-destructive">
+                      {store.t("settings-plugins-panel_error", { error: String(error) })}
+                    </Text>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      class="self-start"
+                      label={store.t("settings-plugins-panel_retry")}
+                      onPress={reset}
+                    />
+                  </View>
+                )}
+              >
+                {() => page.render()}
+              </ErrorBoundary>
+            </Card>
+          </Scroll>
+        );
+      }
+      return (
+        <View class="min-h-0 flex-1 items-center justify-center p-6">
+          <Card class="max-w-md items-center gap-3 p-6">
+            <Text class="text-center text-muted-foreground">
+              {store.t("settings-plugins-page_unavailable")}
+            </Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              label={store.t("settings-plugins-page_back")}
+              onPress={() => router.navigate("/")}
+            />
+          </Card>
+        </View>
       );
     }
     const dongleId = dongleTarget();

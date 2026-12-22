@@ -3145,3 +3145,11 @@ announcements-category-notice = Oznámení
 announcements-category-update = Aktualizace
 announcements-category-maintenance = Údržba
 announcements-action_error = Nepodařilo se uložit stav přečtení: { $error }
+
+settings-sidebar-plugins = Pluginy
+settings-plugins-panels_description = Panely nastavení poskytované aktivními pluginy.
+settings-plugins-panels_empty = Nejsou registrovány žádné panely nastavení pluginů.
+settings-plugins-panel_error = Panel pluginu se nepodařilo vykreslit: { $error }
+settings-plugins-panel_retry = Zkusit znovu
+settings-plugins-page_unavailable = Tato stránka pluginu není dostupná.
+settings-plugins-page_back = Zpět domů

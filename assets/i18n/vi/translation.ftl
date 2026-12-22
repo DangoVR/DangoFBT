@@ -3029,3 +3029,11 @@ announcements-category-notice = Thông báo
 announcements-category-update = Cập nhật
 announcements-category-maintenance = Bảo trì
 announcements-action_error = Không thể lưu trạng thái đã đọc: { $error }
+
+settings-sidebar-plugins = Plugin
+settings-plugins-panels_description = Các bảng cài đặt do plugin đang hoạt động cung cấp.
+settings-plugins-panels_empty = Chưa có bảng cài đặt plugin nào được đăng ký.
+settings-plugins-panel_error = Không thể hiển thị bảng plugin: { $error }
+settings-plugins-panel_retry = Thử lại
+settings-plugins-page_unavailable = Trang plugin này không khả dụng.
+settings-plugins-page_back = Quay lại Trang chủ

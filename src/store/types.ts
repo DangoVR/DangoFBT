@@ -356,7 +356,7 @@ export interface DangoFbtNativeBridge {
 export const SETTINGS_SECTIONS = [
   "tracking", "trackers", "resets", "continuous-calibration", "profiles", "appearance", "behavior", "home",
   "checklist", "keybinds", "routing", "game-offsets", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "diagnostics", "firmware-tool",
-  "vrc-warnings", "maintenance", "advanced", "about",
+  "vrc-warnings", "maintenance", "plugins", "advanced", "about",
 ] as const;
 export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;
 
@@ -369,6 +369,7 @@ export type OnboardingRoute = `/onboarding/${typeof ONBOARDING_STEPS[number]}`;
 
 export type TrackerRoute = `/tracker/${number}/${number | "null"}`;
 export type DongleRoute = `/dongle/${string}`;
+export type PluginRoute = `/plugin/${string}`;
 export type RouteId = "/" | "/vr-mode" | "/checklist" | "/recordings" | "/firmware-update" | "/connecting"
   | "/error-reporting-consent" | "/settings" | "/onboarding"
-  | TrackerRoute | DongleRoute | SettingsRoute | OnboardingRoute;
+  | TrackerRoute | DongleRoute | PluginRoute | SettingsRoute | OnboardingRoute;

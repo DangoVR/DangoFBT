@@ -295,6 +295,11 @@ const messages = {
       "settings-maintenance-tools-title",
     ],
   ],
+  "/settings/plugins": [
+    "settings-sidebar-plugins",
+    "settings-plugins-panels_description",
+    [],
+  ],
   "/settings/about": [
     "settings-sidebar-about",
     "settings-about-description",

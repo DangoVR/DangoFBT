@@ -1,6 +1,7 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, ErrorBoundary, Scroll, signal, Text, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import type { DateFormatPreference } from "../../lib/dateFormat";
+import { donglePluginPanels, type PluginDongleContext } from "../../lib/plugins";
 import { trackerRoute, type AppRouter, type DeviceFirmware, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
 import { Badge, Button, Card, CardDescription, CardTitle, Input } from "../../ui";
@@ -51,6 +52,16 @@ export interface DongleDetailPageProps<T> {
 
 const NO_TRACKERS: readonly PairedTracker[] = [];
 
+function sameDonglePluginContext(a: PluginDongleContext | null, b: PluginDongleContext | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id
+    && a.connected === b.connected
+    && a.manufacturer === b.manufacturer
+    && a.model === b.model
+    && a.board === b.board;
+}
+
 /** Visits a receiver by its serial or host-supplied fallback identity. */
 export function DongleDetailPage<T>(props: DongleDetailPageProps<T>) {
   return (
@@ -75,6 +86,30 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
   const renameReady = () => details.value() !== null && props.source?.rename !== undefined;
   const t: Translate = (key, args) => props.store.t(key, args);
   const Scopes = (scopeProps: DiagnosticSlotProps<T>) => props.charts(scopeProps);
+  const pluginContext = computed<PluginDongleContext | null>(() => {
+    const entry = dongle();
+    if (!entry) return null;
+    const info = details.value();
+    return {
+      id: entry.id,
+      connected: entry.connected,
+      manufacturer: info?.manufacturer,
+      model: info?.model,
+      board: info?.board,
+    };
+  }, { equals: sameDonglePluginContext });
+  const matchedPluginPanels = computed(() => {
+    const ctx = pluginContext();
+    if (!ctx) return [];
+    return donglePluginPanels().filter((panel) => {
+      if (!panel.matches) return true;
+      try {
+        return panel.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
 
   const rename = (submitted?: string) => {
     const source = props.source;
@@ -165,6 +200,35 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   </Each>
                 </If>
               </Card>
+              <If when={matchedPluginPanels().length > 0 && pluginContext() !== null}>
+                <View class="gap-3" testID="dongle-plugin-panels">
+                  <Each of={matchedPluginPanels()}>
+                    {(panel) => (
+                      <Card class="gap-2">
+                        <CardTitle>{panel().title}</CardTitle>
+                        <ErrorBoundary
+                          fallback={(error, reset) => (
+                            <View class="gap-2">
+                              <Text class="text-(length:--type-xs) text-destructive">
+                                {t("settings-plugins-panel_error", { error: String(error) })}
+                              </Text>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                class="self-start"
+                                label={t("settings-plugins-panel_retry")}
+                                onPress={reset}
+                              />
+                            </View>
+                          )}
+                        >
+                          {() => panel().render(pluginContext()!)}
+                        </ErrorBoundary>
+                      </Card>
+                    )}
+                  </Each>
+                </View>
+              </If>
               <If when={telemetry.failed()}><Text class="text-destructive">{t("dongle-detail-telemetry_error")}</Text></If>
               <Scopes
                 frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}

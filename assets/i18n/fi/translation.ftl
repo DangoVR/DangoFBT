@@ -3086,3 +3086,11 @@ announcements-category-notice = Tiedote
 announcements-category-update = Päivitys
 announcements-category-maintenance = Huolto
 announcements-action_error = Lukutilaa ei voitu tallentaa: { $error }
+
+settings-sidebar-plugins = Lisäosat
+settings-plugins-panels_description = Aktiivisten lisäosien tarjoamat asetuspaneelit.
+settings-plugins-panels_empty = Lisäosien asetuspaneelia ei ole rekisteröity.
+settings-plugins-panel_error = Lisäosan paneelia ei voitu näyttää: { $error }
+settings-plugins-panel_retry = Yritä uudelleen
+settings-plugins-page_unavailable = Tämä lisäosasivu ei ole käytettävissä.
+settings-plugins-page_back = Takaisin aloitukseen

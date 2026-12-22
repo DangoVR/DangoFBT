@@ -3086,3 +3086,11 @@ announcements-category-notice = Bemærkning
 announcements-category-update = Opdatering
 announcements-category-maintenance = Vedligeholdelse
 announcements-action_error = Kunne ikke gemme læsestatus: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Indstillingspaneler leveret af aktive plugins.
+settings-plugins-panels_empty = Ingen plugin-indstillingspaneler er registreret.
+settings-plugins-panel_error = Pluginpanelet kunne ikke vises: { $error }
+settings-plugins-panel_retry = Prøv igen
+settings-plugins-page_unavailable = Denne pluginside er ikke tilgængelig.
+settings-plugins-page_back = Tilbage til Hjem

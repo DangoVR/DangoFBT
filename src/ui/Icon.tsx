@@ -170,6 +170,7 @@ const paths = {
   "pause": "M9 5H6v14h3Zm9 0h-3v14h3Z",
   "pencil": "M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
   "play": "m8 5 12 7-12 7Z",
+  "plug": "M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z",
   "plus": "M12 5v14M5 12h14",
   "radio": "M12 12h.01M8.5 8.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8m12.8-12.8a9 9 0 0 1 0 12.8",
   "record": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-5 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
@@ -229,6 +230,11 @@ function svgSource(spec: IconSpec) {
 }
 
 const sources = new Map(Object.entries(paths).map(([name, spec]) => [name, svgSource(spec)]));
+
+/** Runtime guard for icon names originating outside typed app code (such as plugins). */
+export function isIconName(name: string): name is IconName {
+  return sources.has(name);
+}
 
 export function batteryLevelIcon(pct: number | null | undefined, charging: boolean): IconName {
   if (charging) return "battery-charging";

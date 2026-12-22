@@ -9,6 +9,7 @@ import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, 
 import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
 import { GameOffsetsSettings } from "./GameOffsetsSettings";
 import { MaintenanceSettings } from "./MaintenanceSettings";
+import { PluginsSettings } from "./PluginsSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { getOrderedSettingsSections, SettingsLayout } from "./SettingsLayout";
 import {
@@ -76,6 +77,7 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
     case "vrc-warnings": return <VrcWarningsSettings store={props.store} settings={props.settings} />;
     case "maintenance": return <MaintenanceSettings store={props.store} settings={props.settings} />;
+    case "plugins": return <PluginsSettings store={props.store} settings={props.settings} />;
     case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;

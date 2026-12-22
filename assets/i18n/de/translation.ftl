@@ -3071,3 +3071,11 @@ announcements-category-notice = Hinweis
 announcements-category-update = Update
 announcements-category-maintenance = Wartung
 announcements-action_error = Lesestatus konnte nicht gespeichert werden: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Einstellungsbereiche aktiver Plugins.
+settings-plugins-panels_empty = Keine Plugin-Einstellungsbereiche registriert.
+settings-plugins-panel_error = Plugin-Bereich konnte nicht dargestellt werden: { $error }
+settings-plugins-panel_retry = Erneut versuchen
+settings-plugins-page_unavailable = Diese Plugin-Seite ist nicht verfügbar.
+settings-plugins-page_back = Zurück zu Start

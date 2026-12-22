@@ -1,0 +1,7 @@
+{
+  "id": "com.example.dango-plugin",
+  "name": "Example Plugin",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "index.tsx"
+}

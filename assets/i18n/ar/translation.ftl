@@ -3180,3 +3180,11 @@ announcements-category-notice = إشعار
 announcements-category-update = تحديث
 announcements-category-maintenance = صيانة
 announcements-action_error = تعذر حفظ حالة القراءة: { $error }
+
+settings-sidebar-plugins = الإضافات
+settings-plugins-panels_description = لوحات الإعدادات المقدمة من الإضافات النشطة.
+settings-plugins-panels_empty = لا توجد لوحات إعدادات إضافات مسجلة.
+settings-plugins-panel_error = تعذّر عرض لوحة الإضافة: { $error }
+settings-plugins-panel_retry = إعادة المحاولة
+settings-plugins-page_unavailable = صفحة الإضافة هذه غير متاحة.
+settings-plugins-page_back = العودة إلى الصفحة الرئيسية

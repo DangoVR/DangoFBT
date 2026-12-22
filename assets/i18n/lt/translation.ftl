@@ -3137,3 +3137,11 @@ announcements-category-notice = Pranešimas
 announcements-category-update = Atnaujinimas
 announcements-category-maintenance = Priežiūra
 announcements-action_error = Nepavyko išsaugoti skaitymo būsenos: { $error }
+
+settings-sidebar-plugins = Papildiniai
+settings-plugins-panels_description = Aktyvių papildinių pateikti nustatymų skydeliai.
+settings-plugins-panels_empty = Nėra užregistruotų papildinių nustatymų skydelių.
+settings-plugins-panel_error = Nepavyko atvaizduoti papildinio skydelio: { $error }
+settings-plugins-panel_retry = Bandyti dar kartą
+settings-plugins-page_unavailable = Šis papildinio puslapis nepasiekiamas.
+settings-plugins-page_back = Grįžti į pradžią

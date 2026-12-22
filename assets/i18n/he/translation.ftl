@@ -3086,3 +3086,11 @@ announcements-category-notice = הודעה
 announcements-category-update = עדכון
 announcements-category-maintenance = תחזוקה
 announcements-action_error = לא ניתן לשמור את מצב הקריאה: { $error }
+
+settings-sidebar-plugins = תוספים
+settings-plugins-panels_description = לוחות הגדרות המסופקים על ידי תוספים פעילים.
+settings-plugins-panels_empty = לא רשומים לוחות הגדרות של תוספים.
+settings-plugins-panel_error = הצגת לוח התוסף נכשלה: { $error }
+settings-plugins-panel_retry = נסה שוב
+settings-plugins-page_unavailable = דף תוסף זה אינו זמין.
+settings-plugins-page_back = חזרה לבית
