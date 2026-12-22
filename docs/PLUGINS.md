@@ -1,0 +1,160 @@
+# Writing DangoFBT Plugins
+
+DangoFBT supports UI and control-plane plugins via **NSH extensions** (Host API **`1.1`**).
+The plugin contract is declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts)
+and a minimal starter template lives in [`examples/plugin-template/`](../examples/plugin-template/).
+
+## Choose the right integration model
+
+| Need | Recommended mechanism | Trust / isolation |
+| --- | --- | --- |
+| Tight UI inside DangoFBT (sidebar page, settings card, dongle/tracker card) | **NSH extension** (this guide) | Runs inside DangoFBT's QuickJS runtime with full app access. Must be signed by a key certified under DangoFBT's `nsh.json` `extensions.roots`. |
+| Untrusted / isolated third-party UI | NSH Mini App (separate engine + `capabilities` sandbox) | Not yet bundled in DangoFBT; see NSH documentation if isolation is required. |
+| Unsigned external tool, firmware updater, or heavy compute in any language | Out-of-process companion over **DangoFBTRpc** | Separate OS process; see [`SOLARXR_RPC.md`](SOLARXR_RPC.md). |
+
+> **Security model (two-level signing):** NSH extensions are **not** restricted to a single
+> hardcoded developer. DangoFBT ships an offline root public key in `nsh.json`
+> (`extensions.roots`). Third-party authors generate their own release keypair and receive a
+> scoped certificate via `nsh certify --root <root.secret> --key <author.pub> --apps "<id-pattern>" -o <author.cert>`.
+> NSH supports certificate revocation lists (CRLs) during verification when a revocation list is distributed.
+
+## Quick start
+
+1. Copy [`examples/plugin-template/`](../examples/plugin-template/) to a new directory.
+   Copy [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts) alongside `index.tsx` as `host.d.ts`.
+2. Set a unique reverse-DNS `id` in `nsh.json`:
+
+   ```json
+   {
+     "id": "dev.yourname.my-plugin",
+     "name": "My Plugin",
+     "version": "0.1.0",
+     "build": 1,
+     "entry": "index.tsx"
+   }
+   ```
+
+   `id` must be 1–128 ASCII characters from `[A-Za-z0-9._-]`, must not contain `..`, and must not end with `.`.
+
+3. Run DangoFBT with your extension hot-loaded:
+
+   ```bash
+   nsh run . --extension /path/to/my-plugin
+   ```
+
+4. Type-check your plugin:
+
+   ```bash
+   nsh check /path/to/my-plugin
+   ```
+
+5. Package and sign for distribution (run inside your plugin directory):
+
+   ```bash
+   cd /path/to/my-plugin
+   nsh publish --extension --app /path/to/DangoFBT \
+     --key /path/to/author-release.secret \
+     --cert /path/to/author-release.cert \
+     -o my-plugin.nshpkg
+   nsh verify my-plugin.nshpkg --root /path/to/root.pub
+   ```
+
+## Entry point and API versioning
+
+Export a default `activate(host)` function:
+
+```ts
+import type { DangoFbtPluginApi } from "./host";
+
+export default function activate(host: DangoFbtPluginApi) {
+  // Check major/minor compatibility before calling newer APIs.
+  // Host API 1.1 guarantees registerNavPage and registerTrackerPanel.
+}
+```
+
+- DangoFBT declares `"extensions": { "api": "1.1", "roots": [...] }` in `nsh.json`.
+- NSH accepts an extension when `host.major === ext.major && host.minor >= ext.minor`.
+- Minor bumps add backwards-compatible fields or methods; breaking changes bump the major version.
+- `host.store` exposes the read-only `PluginHostStore` facade declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts), not DangoFBT's internal mutators.
+- Do not start background timers, sockets, or hardware connections inside `activate()` unless the
+  user explicitly interacts with your panel.
+- `nsh run` develops with default NSH features enabled. Packaged Linux/macOS builds built via
+  `nsh package` keep `websocket` because `nsh.json` lists `"features": ["websocket"]`, and the
+  packaged Windows runner enables `websocket` in `nsh-windows-app` in
+  [`ext/dangofbt-native/Cargo.toml`](../ext/dangofbt-native/Cargo.toml).
+
+## UI extension points
+
+Every registration returns a dispose function tied to that specific registration; you can also call `host.unregister(id)`.
+
+| Method | Where it renders | Notes |
+| --- | --- | --- |
+| `registerNavPage(page)` | Desktop left rail (above Settings) and compact overflow menu, routed at `/plugin/<id>` | Added in API `1.1`. Supports optional `shortTitle` and `icon` (defaults to `"sliders"`, unknown names fall back to `"sliders"`). |
+| `registerSettingsPanel(panel)` | **Settings → Plugins** | Best for plugin configuration and diagnostics. |
+| `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext`; filter with `matches(dongle)`. |
+| `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId`); filter with `matches(tracker)`. |
+
+All four lists sort by ascending `order` (default `100`), breaking ties lexicographically by `id`.
+Re-registering an existing `id` from the same `pluginId` replaces the previous entry; attempting to
+overwrite an `id` owned by another plugin throws an error.
+
+Each rendered panel is wrapped in an `ErrorBoundary` with a retry control: throwing inside
+`render()` shows a contained error message without crashing the rest of DangoFBT.
+
+## Reactivity rules
+
+NSH component functions execute **once** (SolidJS-style fine-grained reactivity), not on every
+state change:
+
+- Read every `signal()` and `host.store.*()` getter (including `host.store.locale()`) **inside**
+  JSX expressions or helper getter functions.
+- Never capture reactive values in a top-level `const` inside `activate()` or a component body:
+
+  ```tsx
+  // Wrong: locks to the initial value forever.
+  const ready = state() === "ready";
+  return <Text>{ready ? "Ready" : "Idle"}</Text>;
+
+  // Right: updates whenever state() changes.
+  return <Text>{state() === "ready" ? "Ready" : "Idle"}</Text>;
+  ```
+
+## Styling controls
+
+Controls imported from `nsh/base` (`Button`, `Input`, etc.) are **unstyled** by default. Style
+them with DangoFBT's semantic theme tokens from [`theme.json`](../theme.json) so your plugin
+adapts cleanly to both dark and light themes:
+
+- Surfaces: `bg-card`, `bg-secondary`, `bg-muted`, `bg-primary`, `bg-accent`, `bg-destructive/20`
+- Text: `text-foreground`, `text-muted-foreground`, `text-primary`, `text-primary-foreground`, `text-secondary-foreground`, `text-warning`, `text-destructive`
+- Borders: `border border-border`, `border-destructive/40`
+
+Note: check `nsh publish --extension` output for `unknown class` warnings (for example, prefer
+`text-primary` over `text-success` if your NSH toolchain flags `text-success` as unknown).
+
+## Persistent storage
+
+Use `Storage` from `"nsh"` and prefix every key with your plugin id so extensions never collide:
+
+```ts
+const KEY = `${PLUGIN_ID}.settings`;
+await Storage.setItem(KEY, JSON.stringify(data));
+const raw = await Storage.getItem(KEY);
+```
+
+## Talking to a companion desktop app
+
+If your plugin needs OS access (serial ports, DFU flashing, vendor SDKs), pair it with a
+companion desktop app: `openUrl`, `net`, and the native `websocket` client are available in
+development (`nsh run`) and in packaged desktop builds (via `"features": ["websocket"]` in
+`nsh.json` and `nsh-windows-app` features in `ext/dangofbt-native/Cargo.toml`), while nothing
+portable reaches serial ports or USB from QuickJS.
+
+1. Register a custom URL scheme (e.g. `myapp://`) in the companion app.
+2. Launch it on demand from the plugin via `openUrl("myapp://start?port=...")` from `"nsh"`.
+3. Communicate over loopback WebSocket using `import { connect } from "websocket"`
+   (note: the module name is `"websocket"`, not `"nsh/websocket"`).
+4. **Security requirement:** in your companion app's WebSocket upgrade handler, **reject any
+   request with a non-empty `Origin` header (`403 Forbidden`)** to block cross-site WebSocket
+   hijacking from web browsers (native clients like NSH send no `Origin` header, while browsers
+   always do). Bind strictly to `127.0.0.1` / `::1`.
