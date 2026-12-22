@@ -3112,3 +3112,11 @@ announcements-category-notice = Obavijest
 announcements-category-update = Ažuriranje
 announcements-category-maintenance = Održavanje
 announcements-action_error = Nije moguće spremiti status čitanja: { $error }
+
+settings-sidebar-plugins = Dodaci
+settings-plugins-panels_description = Ploče postavki koje pružaju aktivni dodaci.
+settings-plugins-panels_empty = Nema registriranih ploča postavki dodataka.
+settings-plugins-panel_error = Panel dodatka nije se mogao prikazati: { $error }
+settings-plugins-panel_retry = Pokušaj ponovno
+settings-plugins-page_unavailable = Ova stranica dodatka nije dostupna.
+settings-plugins-page_back = Natrag na početnu

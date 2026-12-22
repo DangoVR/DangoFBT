@@ -3091,3 +3091,11 @@ announcements-category-notice = Avis
 announcements-category-update = Mise à jour
 announcements-category-maintenance = Maintenance
 announcements-action_error = Impossible d'enregistrer l'état de lecture : { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Panneaux de paramètres fournis par les plugins actifs.
+settings-plugins-panels_empty = Aucun panneau de paramètres de plugin n’est enregistré.
+settings-plugins-panel_error = Impossible d'afficher le panneau du plugin : { $error }
+settings-plugins-panel_retry = Réessayer
+settings-plugins-page_unavailable = Cette page de plugin est indisponible.
+settings-plugins-page_back = Retour à l’accueil

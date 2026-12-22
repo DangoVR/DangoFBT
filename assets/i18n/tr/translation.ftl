@@ -3085,3 +3085,11 @@ announcements-category-notice = Bildirim
 announcements-category-update = Güncelleme
 announcements-category-maintenance = Bakım
 announcements-action_error = Okundu durumu kaydedilemedi: { $error }
+
+settings-sidebar-plugins = Eklentiler
+settings-plugins-panels_description = Etkin eklentilerin sağladığı ayar panelleri.
+settings-plugins-panels_empty = Kayıtlı eklenti ayar paneli yok.
+settings-plugins-panel_error = Eklenti paneli görüntülenemedi: { $error }
+settings-plugins-panel_retry = Tekrar dene
+settings-plugins-page_unavailable = Bu eklenti sayfası kullanılamıyor.
+settings-plugins-page_back = Ana Menüye Dön

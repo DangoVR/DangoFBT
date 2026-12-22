@@ -3101,3 +3101,11 @@ announcements-category-notice = Teade
 announcements-category-update = Uuendus
 announcements-category-maintenance = Hooldus
 announcements-action_error = Lugemise olekut ei saanud salvestada: { $error }
+
+settings-sidebar-plugins = Pluginad
+settings-plugins-panels_description = Aktiivsete pluginate lisatud seadete paneelid.
+settings-plugins-panels_empty = Ühtegi plugina seadete paneeli pole registreeritud.
+settings-plugins-panel_error = Plugina paneeli ei õnnestunud kuvada: { $error }
+settings-plugins-panel_retry = Proovi uuesti
+settings-plugins-page_unavailable = See plugina leht pole saadaval.
+settings-plugins-page_back = Tagasi koju

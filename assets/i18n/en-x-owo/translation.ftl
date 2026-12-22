@@ -3092,3 +3092,11 @@ announcements-category-notice = Notice
 announcements-category-update = Update
 announcements-category-maintenance = Maintenance
 announcements-action_error = Couwd not save wead status: { $error }
+
+settings-sidebar-plugins = Pwugins
+settings-plugins-panels_description = Settings panews contwibuted by active pwugins.
+settings-plugins-panels_empty = No pwugin settings panews awe wegistewed.
+settings-plugins-panel_error = Pwugin panew faiwed to wendew: { $error }
+settings-plugins-panel_retry = Wetwy
+settings-plugins-page_unavailable = This pwugin page is unavaiwabwe.
+settings-plugins-page_back = Back to howme

@@ -3086,3 +3086,11 @@ announcements-category-notice = Melding
 announcements-category-update = Oppdatering
 announcements-category-maintenance = Vedlikehold
 announcements-action_error = Kunne ikke lagre lesestatus: { $error }
+
+settings-sidebar-plugins = Programtillegg
+settings-plugins-panels_description = Innstillingspaneler levert av aktive programtillegg.
+settings-plugins-panels_empty = Ingen innstillingspaneler for programtillegg er registrert.
+settings-plugins-panel_error = Kunne ikke vise programtilleggspanelet: { $error }
+settings-plugins-panel_retry = Prøv igjen
+settings-plugins-page_unavailable = Denne programtilleggssiden er ikke tilgjengelig.
+settings-plugins-page_back = Tilbake til Hjem

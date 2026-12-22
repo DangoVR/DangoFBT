@@ -3080,3 +3080,11 @@ announcements-category-notice = Melding
 announcements-category-update = Update
 announcements-category-maintenance = Onderhoud
 announcements-action_error = Kan leesstatus niet opslaan: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Instellingenpanelen geleverd door actieve plugins.
+settings-plugins-panels_empty = Er zijn geen plugin-instellingenpanelen geregistreerd.
+settings-plugins-panel_error = Pluginpaneel kon niet worden weergegeven: { $error }
+settings-plugins-panel_retry = Opnieuw proberen
+settings-plugins-page_unavailable = Deze pluginpagina is niet beschikbaar.
+settings-plugins-page_back = Terug naar startpagina

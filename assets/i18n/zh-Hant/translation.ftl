@@ -3020,3 +3020,11 @@ announcements-category-notice = 通知
 announcements-category-update = 更新
 announcements-category-maintenance = 維護
 announcements-action_error = 無法儲存已讀狀態：{ $error }
+
+settings-sidebar-plugins = 外掛程式
+settings-plugins-panels_description = 已啟用外掛程式提供的設定面板。
+settings-plugins-panels_empty = 目前沒有已註冊的外掛程式設定面板。
+settings-plugins-panel_error = 外掛程式面板轉譯失敗：{ $error }
+settings-plugins-panel_retry = 重試
+settings-plugins-page_unavailable = 此外掛程式頁面無法使用。
+settings-plugins-page_back = 返回首頁

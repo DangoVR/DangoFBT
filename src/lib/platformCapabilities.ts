@@ -76,6 +76,8 @@ export function isSettingsRouteSupported(
     case "/settings/serial":
     case "/settings/firmware-tool":
       return caps.desktopSerialAndFlash;
+    case "/settings/plugins":
+      return caps.desktopLifecycle;
     default:
       return true;
   }

@@ -3003,3 +3003,11 @@ announcements-category-notice = お知らせ
 announcements-category-update = アップデート
 announcements-category-maintenance = メンテナンス
 announcements-action_error = 既読状態を保存できませんでした：{ $error }
+
+settings-sidebar-plugins = プラグイン
+settings-plugins-panels_description = 有効なプラグインが提供する設定パネルです。
+settings-plugins-panels_empty = 登録されたプラグイン設定パネルはありません。
+settings-plugins-panel_error = プラグインパネルを描画できませんでした：{ $error }
+settings-plugins-panel_retry = 再試行
+settings-plugins-page_unavailable = このプラグインページは利用できません。
+settings-plugins-page_back = ホームへ戻る

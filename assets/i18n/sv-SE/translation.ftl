@@ -3082,3 +3082,11 @@ announcements-category-notice = Notis
 announcements-category-update = Uppdatering
 announcements-category-maintenance = Underhåll
 announcements-action_error = Kunde inte spara lässtatus: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Inställningspaneler som tillhandahålls av aktiva plugins.
+settings-plugins-panels_empty = Inga inställningspaneler för plugins är registrerade.
+settings-plugins-panel_error = Pluginpanelen kunde inte renderas: { $error }
+settings-plugins-panel_retry = Försök igen
+settings-plugins-page_unavailable = Den här pluginsidan är inte tillgänglig.
+settings-plugins-page_back = Tillbaka till Hem

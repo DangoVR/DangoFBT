@@ -3086,3 +3086,11 @@ announcements-category-notice = Aviso
 announcements-category-update = Actualización
 announcements-category-maintenance = Mantenimiento
 announcements-action_error = No se pudo guardar el estado de lectura: { $error }
+
+settings-sidebar-plugins = Plugins
+settings-plugins-panels_description = Paneles de configuración aportados por plugins activos.
+settings-plugins-panels_empty = No hay paneles de configuración de plugins registrados.
+settings-plugins-panel_error = El panel del plugin no se pudo mostrar: { $error }
+settings-plugins-panel_retry = Reintentar
+settings-plugins-page_unavailable = Esta página de plugin no está disponible.
+settings-plugins-page_back = Volver al inicio

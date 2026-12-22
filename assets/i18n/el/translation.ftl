@@ -3101,3 +3101,11 @@ announcements-category-notice = Ειδοποίηση
 announcements-category-update = Ενημέρωση
 announcements-category-maintenance = Συντήρηση
 announcements-action_error = Δεν ήταν δυνατή η αποθήκευση της κατάστασης ανάγνωσης: { $error }
+
+settings-sidebar-plugins = Πρόσθετα
+settings-plugins-panels_description = Πίνακες ρυθμίσεων από ενεργά πρόσθετα.
+settings-plugins-panels_empty = Δεν έχουν καταχωρηθεί πίνακες ρυθμίσεων προσθέτων.
+settings-plugins-panel_error = Το πάνελ πρόσθετου απέτυχε να εμφανιστεί: { $error }
+settings-plugins-panel_retry = Επανάληψη
+settings-plugins-page_unavailable = Αυτή η σελίδα προσθέτου δεν είναι διαθέσιμη.
+settings-plugins-page_back = Επιστροφή στην αρχική σελίδα

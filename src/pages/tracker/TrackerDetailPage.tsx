@@ -1,8 +1,9 @@
-import { computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { MountingEditor, type ManualMountingPageProps } from "../calibration";
 import type { DateFormatPreference } from "../../lib/dateFormat";
-import { trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
+import { trackerPluginPanels, type PluginTrackerContext } from "../../lib/plugins";
+import { persistentTrackerId, trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
 import {
@@ -20,6 +21,17 @@ export interface TrackerOffset {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+}
+
+function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrackerContext | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.key.slot === b.key.slot
+    && a.key.generation === b.key.generation
+    && a.persistentId === b.persistentId
+    && a.connected === b.connected
+    && a.manufacturer === b.manufacturer
+    && a.model === b.model;
 }
 
 function formatDriftRate(
@@ -340,6 +352,32 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     });
   };
   const Scopes = (scopeProps: TrackerDiagnosticSlotProps<T>) => props.charts(scopeProps);
+  const pluginContext = computed<PluginTrackerContext | null>(() => {
+    const entry = tracker();
+    if (!entry) return null;
+    const info = details.value();
+    const connected = entry.status.kind !== "Disconnected"
+      && !(entry.status.kind === "Active" && entry.status.status === "TimedOut");
+    return {
+      key: entry.key,
+      persistentId: persistentTrackerId(entry),
+      connected,
+      manufacturer: info?.manufacturer,
+      model: info?.model,
+    };
+  }, { equals: sameTrackerPluginContext });
+  const matchedPluginPanels = computed(() => {
+    const ctx = pluginContext();
+    if (!ctx) return [];
+    return trackerPluginPanels().filter((panel) => {
+      if (!panel.matches) return true;
+      try {
+        return panel.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
 
   return (
     <Scroll class="min-h-0 flex-1" testID="tracker-detail">
@@ -625,6 +663,35 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       {(message) => <Text class="text-destructive">{message()}</Text>}
                     </If>
                   </Card>
+                  <If when={matchedPluginPanels().length > 0 && pluginContext() !== null}>
+                    <View class="gap-3" testID="tracker-plugin-panels">
+                      <Each of={matchedPluginPanels()}>
+                        {(panel) => (
+                          <Card class="gap-2">
+                            <CardTitle>{panel().title}</CardTitle>
+                            <ErrorBoundary
+                              fallback={(error, reset) => (
+                                <View class="gap-2">
+                                  <Text class="text-(length:--type-xs) text-destructive">
+                                    {t("settings-plugins-panel_error", { error: String(error) })}
+                                  </Text>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    class="self-start"
+                                    label={t("settings-plugins-panel_retry")}
+                                    onPress={reset}
+                                  />
+                                </View>
+                              )}
+                            >
+                              {() => panel().render(pluginContext()!)}
+                            </ErrorBoundary>
+                          </Card>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                   <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
                   <Scopes
                     frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}

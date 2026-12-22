@@ -1,7 +1,7 @@
 import { batch, computed, signal } from "nsh";
 import {
   ONBOARDING_STEPS, SETTINGS_SECTIONS,
-  type DongleRoute, type RouteId, type TrackerKey, type TrackerRoute,
+  type DongleRoute, type PluginRoute, type RouteId, type TrackerKey, type TrackerRoute,
 } from "./types";
 
 const STATIC_ROUTES = new Set<string>([
@@ -11,9 +11,34 @@ const STATIC_ROUTES = new Set<string>([
   ...ONBOARDING_STEPS.map((step) => `/onboarding/${step}`),
 ]);
 
+function decodePathSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+/** Decode a receiver detail route (`/dongle/<id>`) back into its receiver id. */
+export function parseDongleRoute(route: string): string | null {
+  const match = /^\/dongle\/([^/?#]+)$/.exec(route);
+  return match ? decodePathSegment(match[1]) : null;
+}
+
+/** Decode a plugin navigation route (`/plugin/<id>`) back into its registered page id. */
+export function parsePluginRoute(route: string): string | null {
+  const match = /^\/plugin\/([^/?#]+)$/.exec(route);
+  return match ? decodePathSegment(match[1]) : null;
+}
+
 /** Resolve an internal link before passing it to the typed router. */
 export function parseRoute(path: string): RouteId | null {
-  if (STATIC_ROUTES.has(path) || /^\/tracker\/-?\d+\/(?:-?\d+|null)$/.test(path) || /^\/dongle\/[^/?#]+$/.test(path)) {
+  if (
+    STATIC_ROUTES.has(path)
+    || /^\/tracker\/-?\d+\/(?:-?\d+|null)$/.test(path)
+    || parseDongleRoute(path) !== null
+    || parsePluginRoute(path) !== null
+  ) {
     return path as RouteId;
   }
   return null;
@@ -27,6 +52,11 @@ export function trackerRoute(key: TrackerKey): TrackerRoute {
 /** Encode the receiver's serial or fallback path key as one path segment. */
 export function dongleRoute(id: string): DongleRoute {
   return `/dongle/${encodeURIComponent(id)}`;
+}
+
+/** Encode a plugin-registered navigation page id as one path segment. */
+export function pluginRoute(id: string): PluginRoute {
+  return `/plugin/${encodeURIComponent(id)}`;
 }
 
 export const BREAKPOINTS = { desktopShell: 800, settingsTwoColumn: 900, dragDropAssignment: 1100 } as const;

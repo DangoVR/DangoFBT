@@ -3150,3 +3150,11 @@ announcements-category-notice = Уведомление
 announcements-category-update = Обновление
 announcements-category-maintenance = Обслуживание
 announcements-action_error = Не удалось сохранить статус прочтения: { $error }
+
+settings-sidebar-plugins = Плагины
+settings-plugins-panels_description = Панели настроек, добавленные активными плагинами.
+settings-plugins-panels_empty = Панели настроек плагинов не зарегистрированы.
+settings-plugins-panel_error = Не удалось отобразить панель плагина: { $error }
+settings-plugins-panel_retry = Повторить
+settings-plugins-page_unavailable = Эта страница плагина недоступна.
+settings-plugins-page_back = Вернуться на главную

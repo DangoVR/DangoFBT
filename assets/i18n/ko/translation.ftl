@@ -3018,3 +3018,11 @@ announcements-category-notice = 공지
 announcements-category-update = 업데이트
 announcements-category-maintenance = 점검
 announcements-action_error = 읽음 상태를 저장할 수 없습니다: { $error }
+
+settings-sidebar-plugins = 플러그인
+settings-plugins-panels_description = 활성 플러그인이 제공하는 설정 패널입니다.
+settings-plugins-panels_empty = 등록된 플러그인 설정 패널이 없습니다.
+settings-plugins-panel_error = 플러그인 패널을 표시하지 못했습니다: { $error }
+settings-plugins-panel_retry = 다시 시도
+settings-plugins-page_unavailable = 이 플러그인 페이지를 사용할 수 없습니다.
+settings-plugins-page_back = 홈으로 돌아가기
