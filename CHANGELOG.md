@@ -72,6 +72,10 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
 - Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses
   the SteamVR driver if its files are unchanged.
+- **Check skeleton in VR** now keeps the SteamVR comparison overlay active while you edit manual
+  body proportions in real time: on wide windows it docks beside the proportions list (sharing the
+  right pane with **3D preview** tabs), and on narrow windows closing or hiding the floating panel
+  leaves a non-blocking active bar with live readings and an explicit **Stop VR check** control.
 
 ### Fixed
 
@@ -90,3 +94,6 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   socket handles across in-app upgrades, so the SteamVR OpenVR driver reconnects automatically
   after updating while SteamVR is running, and driver IPC writes now time out and reconnect
   cleanly if a peer stalls.
+- Fixed shared `Dialog` width detection so dialogs specifying `max-w-*` keep their responsive width
+  instead of shrinking to minimum content width, and widened **Search settings and pages** with an
+  adaptive-height results list.
