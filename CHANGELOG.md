@@ -78,3 +78,11 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - A full reset no longer turns the model in Tracker Details. The skeleton preview still follows
   the reset.
 - Guided step calibration no longer accepts straightening up as the start of a knee bend.
+- Guided step calibration now handles natural leg wobble, coupled subtalar heel twist, minor
+  straightening before a knee bend, stride-to-travel agreement gaps, and quiet low-rate legacy HID
+  baselines without getting stuck or rejecting clean leg and foot cues.
+- Foot skating correction now holds steady under tracker jitter, single-leg stance, turns in place,
+  and 5/6-tracker setups, blends smoothly across heel lift, recovers from large upward playspace
+  floor shifts, and keeps bent or hyperextended leg IK exact without knee pops.
+- Seated and supine yaw resets now align chair-angled, reclined, bent-knee, and pre-drifted legs
+  without folding hip roll into inward yaw and crossing knees when extending legs.
