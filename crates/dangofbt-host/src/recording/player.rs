@@ -315,6 +315,29 @@ impl TakePlayer {
         Ok(Some(record))
     }
 
+    fn validate_batch(
+        batch: &dangofbt_engine::ReplayBatch,
+        end: MonoTime,
+        last_horizon: Option<MonoTime>,
+        last_stamp: Option<dangofbt_domain::Stamp>,
+    ) -> io::Result<Option<dangofbt_domain::Stamp>> {
+        let at = batch.horizon;
+        if at > end || last_horizon.is_some_and(|prev| at < prev) {
+            return Err(invalid("Non-monotonic recording horizon"));
+        }
+        let mut stamp = last_stamp;
+        for event in &batch.events {
+            if event.stamp.at > at
+                || last_horizon.is_some_and(|prev| event.stamp.at <= prev)
+                || stamp.is_some_and(|prev| event.stamp <= prev || event.stamp.seq <= prev.seq)
+            {
+                return Err(invalid("Unordered event or event outside its sealed batch"));
+            }
+            stamp = Some(event.stamp);
+        }
+        Ok(stamp)
+    }
+
     fn advance_to(
         &mut self,
         target: MonoTime,
@@ -331,16 +354,7 @@ impl TakePlayer {
                 self.pending = Some(record);
                 return Ok(());
             }
-            let mut stamp = self.core.recording_stamp();
-            for event in &batch.events {
-                if event.stamp.at > at
-                    || last.is_some_and(|prev| event.stamp.at <= prev)
-                    || stamp.is_some_and(|prev| event.stamp <= prev || event.stamp.seq <= prev.seq)
-                {
-                    return Err(invalid("Unordered event or event outside its sealed batch"));
-                }
-                stamp = Some(event.stamp);
-            }
+            Self::validate_batch(batch, self.index.end, last, self.core.recording_stamp())?;
             self.sink.observations.clear();
             self.sink.bvh.clear();
             self.sink.bvh.extend(
@@ -361,6 +375,80 @@ impl TakePlayer {
             return Err(invalid("Recording ended before its last sealed batch"));
         }
         Ok(())
+    }
+
+    /// Exports solver-independent input events and initial profile proportions from a recording
+    /// into newline-delimited JSON so benchmarks survive `SkeletonSolver` checkpoint schema changes.
+    pub fn export_neutral_inputs(path: &Path, mut out: impl Write) -> io::Result<u64> {
+        let mut player = Self::load(path)?;
+        let props = player.core.skeleton_proportions();
+        let effective_end = player.header.clip_end.unwrap_or(player.index.end);
+        let header_line = serde_json::json!({
+            "kind": "header",
+            "version": 1,
+            "origin_ns": player.header.origin.as_duration().as_nanos() as u64,
+            "end_ns": effective_end.as_duration().as_nanos() as u64,
+            "clip_end_ns": player.header.clip_end.map(|t| t.as_duration().as_nanos() as u64),
+            "incomplete": player.incomplete,
+            "build": player.header.build,
+            "platform": player.header.platform,
+            "proportions": {
+                "neck": props.neck,
+                "upper_chest": props.upper_chest,
+                "lower_chest": props.lower_chest,
+                "upper_waist": props.upper_waist,
+                "lower_waist": props.lower_waist,
+                "hip": props.hip,
+                "hips_width": props.hips_width,
+                "upper_leg": props.upper_leg,
+                "lower_leg": props.lower_leg,
+                "foot_distance": props.foot_distance,
+                "foot_length": props.foot_length,
+                "foot_shift": props.foot_shift,
+                "shoulders_distance": props.shoulders_distance,
+                "shoulders_width": props.shoulders_width,
+                "upper_arm": props.upper_arm,
+                "lower_arm": props.lower_arm,
+                "hand": props.hand,
+            },
+        });
+        writeln!(out, "{header_line}")?;
+        let mut last_horizon = player.core.recording_horizon();
+        let mut last_stamp = player.core.recording_stamp();
+        let mut count = 0_u64;
+        while let Some(record) = player.next()? {
+            last_stamp =
+                Self::validate_batch(&record.batch, player.index.end, last_horizon, last_stamp)?;
+            last_horizon = Some(record.batch.horizon);
+            let horizon_ns = record.batch.horizon.as_duration().as_nanos() as u64;
+            for event in &record.batch.events {
+                if let WorldInput::Ingress(IngressEvent::Sample { channel, sample }) = &event.input
+                {
+                    let line = serde_json::json!({
+                        "kind": "sample",
+                        "horizon_ns": horizon_ns,
+                        "admitted_ns": event.stamp.at.as_duration().as_nanos() as u64,
+                        "preroll": event.stamp.at < player.header.origin,
+                        "session": channel.session.0,
+                        "channel": channel.channel.0,
+                        "captured_ns": sample.captured_at.0.as_duration().as_nanos() as u64,
+                        "pose_ns": sample.pose_time.0.as_duration().as_nanos() as u64,
+                        "rot_xyzw": sample.rotation.map(|r| r.attitude().xyzw()),
+                        "observed_xyzw": sample.rotation.map(|r| r.observed_xyzw()),
+                        "pos": sample.position.map(|p| p.0),
+                        "accel": sample.accel_mps2.map(|a| a.0),
+                    });
+                    writeln!(out, "{line}")?;
+                    count += 1;
+                }
+            }
+        }
+        let reached = last_horizon.unwrap_or(player.core.recording_origin());
+        if !player.incomplete && reached.max(player.header.origin) < player.index.end {
+            return Err(invalid("Recording ended before its last sealed batch"));
+        }
+        out.flush()?;
+        Ok(count)
     }
 
     /// Rebase display time only. Deadlines, admission stamps and the absolute grid stay unchanged.

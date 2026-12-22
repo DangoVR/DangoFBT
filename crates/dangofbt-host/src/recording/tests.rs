@@ -537,3 +537,55 @@ fn recording_recovers_complete_blocks_but_rejects_an_unknown_format() {
         );
     });
 }
+
+#[test]
+fn export_neutral_inputs_writes_header_and_sample_jsonl_and_validates_ordering() {
+    with_take(|path, _| {
+        let mut buf = Vec::new();
+        let count = TakePlayer::export_neutral_inputs(path, &mut buf).unwrap();
+        assert_eq!(count, 6, "fixture take should export all 6 sample rows");
+        let text = String::from_utf8(buf).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 7);
+        assert_eq!(lines[0]["kind"], "header");
+        assert_eq!(lines[0]["version"], 1);
+        assert_eq!(lines[0]["incomplete"], false);
+        assert!(lines[0]["end_ns"].as_u64().unwrap() > lines[0]["origin_ns"].as_u64().unwrap());
+        assert!(lines[0]["proportions"]["upper_leg"].as_f64().unwrap() > 0.1);
+        assert!(lines[1..].iter().all(|v| v["kind"] == "sample"));
+        assert!(
+            lines[1..]
+                .iter()
+                .all(|v| v["observed_xyzw"].is_array() == v["rot_xyzw"].is_array())
+        );
+        assert!(lines[1..].iter().any(|v| v["pos"].is_array()));
+
+        // Excerpt with preroll preserves clip_end_ns and flags preroll events.
+        let clip = path.with_extension("neutral_clip.dangofbt_rec");
+        rewrite_first_batch(path, &clip, |header, record| {
+            header.origin = MonoTime::from_elapsed(Duration::from_micros(4_100));
+            header.clip_end = Some(ms(5));
+            record.batch.horizon = MonoTime::from_elapsed(Duration::from_micros(4_250));
+        });
+        let mut clip_buf = Vec::new();
+        TakePlayer::export_neutral_inputs(&clip, &mut clip_buf).unwrap();
+        let clip_lines: Vec<serde_json::Value> = String::from_utf8(clip_buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(clip_lines[0]["clip_end_ns"], 5_000_000);
+        assert!(clip_lines[1..].iter().any(|v| v["preroll"] == true));
+
+        // Corrupted recording with out-of-order stamp must be rejected by export.
+        let broken = path.with_extension("neutral_broken.dangofbt_rec");
+        rewrite_first_batch(path, &broken, |_, record| {
+            record.batch.events[0].stamp.at = ms(1);
+        });
+        let err = TakePlayer::export_neutral_inputs(&broken, Vec::new()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    });
+}

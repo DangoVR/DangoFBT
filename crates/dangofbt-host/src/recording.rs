@@ -18,7 +18,7 @@ pub use capture::{CaptureStatus, Observation};
 pub use player::TakePlayer;
 
 // The version covers the checkpoint type graph as well as the framing and event schema.
-const MAGIC: &[u8; 8] = b"DANGO\x02\r\n";
+const MAGIC: &[u8; 8] = b"DANGO\x03\r\n";
 const TRAILER: &[u8; 8] = b"DANGOEND";
 const MAX_UNIX_MS: u64 = 253_402_300_799_999; // 9999-12-31 23:59:59.999 UTC
 const HEADER: u8 = 1;
