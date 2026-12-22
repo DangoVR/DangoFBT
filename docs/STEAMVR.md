@@ -81,11 +81,13 @@ Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux pac
 
 Use the layer switches to compare your cyan physical skeleton with the dashed pink game skeleton and yellow binding points. Enable **Use game offsets** and save the adjustments you want to compare first. The points show the target positions, including those without a route. Measuring a joint always uses the physical skeleton, even if you hide it.
 
+You can adjust manual body proportions in real time while the VR check stays active. On wide windows, the VR check controls dock beside the proportions list and share the right pane with **3D preview**; switching to **3D preview** keeps the VR overlay running and shows a compact bar with live readings and quick layer switches. On narrow windows, closing the floating panel (or selecting **Hide panel**) keeps the VR check running in the same bar until you select **Stop VR check**.
+
 To record a strap location, choose **Tracker position** and the segment the tracker is assigned to. Place the dot at the center of the case, squeeze the trigger, then choose **Save tracker position**. The green dot and the desktop preview follow that point as the segment turns. The position belongs to the segment in your user profile. Measure again after moving the strap, or choose **Use estimated position**. This changes the preview, not mounting rotation, joint locations or game output.
 
 If you move or turn the play space with OVR Advanced Settings, the skeleton, controller dot and marks follow SteamVR’s standing origin together. The measurements still use your physical floor and joints.
 
-**Stop VR check** closes the overlay. Switching joints keeps marks for the same controller and contact point. A reset or change of proportions clears the marks. Switching profiles or leaving the manual page ends the check.
+**Stop VR check** closes the overlay. Hiding the panel or switching to **3D preview** keeps the overlay running. Switching joints keeps marks for the same controller and contact point. A reset or change of proportions clears the marks while keeping the live overlay active. Switching profiles or leaving the manual page ends the check.
 
 ## Guided calibration in a headset
 
