@@ -3009,6 +3009,11 @@ body-check-reset = Ukloni oznake
 body-check-confirm = Primijeni predložene promjene. Duljine ruku i nogu vrijede za obje strane tijela.
 body-check-apply = Primijeni proporcije
 body-check-applied = Tjelesne proporcije su ažurirane.
+body-check-active = Provjera u VR-u aktivna
+body-check-panel-tab = VR provjera
+body-check-preview-tab = 3D pregled
+body-check-open-panel = Prikaži ploču
+body-check-hide-panel = Sakrij ploču
 
 ## App updates
 settings-about-build_number = Izgradnja

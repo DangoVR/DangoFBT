@@ -3058,6 +3058,11 @@ body-check-reset = Clear marks
 body-check-confirm = Apply the proposed changes. Limb lengths apply to both sides.
 body-check-apply = Apply proportions
 body-check-applied = Body proportions updated.
+body-check-active = VR check active
+body-check-panel-tab = VR check
+body-check-preview-tab = 3D preview
+body-check-open-panel = Show panel
+body-check-hide-panel = Hide panel
 
 ## App updates
 settings-about-build_number = Build

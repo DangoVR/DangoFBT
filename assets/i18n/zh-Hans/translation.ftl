@@ -2912,6 +2912,11 @@ body-check-reset = 清空标记
 body-check-confirm = 确认采用建议值，四肢长度同时应用于左右两侧
 body-check-apply = 应用身体比例
 body-check-applied = 身体比例已更新。
+body-check-active = VR 比对中
+body-check-panel-tab = VR 比对
+body-check-preview-tab = 3D 预览
+body-check-open-panel = 展开面板
+body-check-hide-panel = 收起面板
 
 ## App updates
 settings-about-build_number = 构建号

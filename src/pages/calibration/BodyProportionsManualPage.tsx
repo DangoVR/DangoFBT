@@ -1,9 +1,9 @@
-import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { ProfileEpoch, Translate } from "../../store";
-import { AlertDialog, Button, Collapsible, IconButton, Select, Tooltip } from "../../ui";
+import { AlertDialog, Button, Collapsible, IconButton, Select, Tabs, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
-import { BodyCheck } from "./BodyCheck";
+import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckHeaderAction, BodyCheckPanel, createBodyCheckController } from "./BodyCheck";
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
 export type ProportionBone = "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
@@ -247,6 +247,28 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
   const epoch = () => props.store.profileEpoch();
+  const bodyCheck = createBodyCheckController({
+    request: () => props.bodyCheck,
+    epoch,
+    onApplied: () => props.onBodyLengthsApplied?.(),
+    t,
+  });
+  const dockedBodyCheck = computed(() => windowSize().width >= 1024);
+  const showQuickLayersInBar = computed(() => dockedBodyCheck());
+  const showDockedBodyCheck = computed(() =>
+    bodyCheck.available() && dockedBodyCheck() && bodyCheck.state() !== "off" && bodyCheck.panelOpen(),
+  );
+  const showBodyCheckTabs = computed(() =>
+    Boolean(props.skeletonSlot) && bodyCheck.available() && dockedBodyCheck() && bodyCheck.active(),
+  );
+  const showActiveBodyCheckBar = computed(() =>
+    bodyCheck.available() && bodyCheck.active() && !bodyCheck.panelOpen(),
+  );
+  const animatePane = () => {
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    }
+  };
   const byBone = computed(() => new Map((props.proportions ?? []).map((row) => [row.bone, row] as const)));
   const editingDisabled = () => !props.onChangeProportions || action.busy();
   const displayedLengths = computed(() => (props.proportions ?? []).filter((row) =>
@@ -269,7 +291,9 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     const apply = props.onChangeProportions;
     if (!apply) return false;
     const currentEpoch = epoch();
-    return action.run(() => apply({ update, epoch: currentEpoch }), t("calibration-proportions-save_error"));
+    const ok = await action.run(() => apply({ update, epoch: currentEpoch }), t("calibration-proportions-save_error"));
+    if (ok) bodyCheck.refresh();
+    return ok;
   }
 
   async function resetDefaults() {
@@ -285,7 +309,10 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           { id: "reset", label: t("reset-reset_all_warning-reset"), role: "destructive" },
         ],
       });
-      if (result.action === "reset") await reset({ epoch: currentEpoch });
+      if (result.action === "reset") {
+        await reset({ epoch: currentEpoch });
+        bodyCheck.refresh();
+      }
     }, t("calibration-proportions-reset_error"));
   }
 
@@ -369,13 +396,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               label={t("onboarding-manual_proportions-back-scaled")}
               onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
             />
-            <If when={props.bodyCheck}>
-              {(request) => (
-                <Each of={[epoch()]} key={(profile) => String(profile)}>
-                  {() => <BodyCheck request={request()} t={t} onApplied={props.onBodyLengthsApplied} />}
-                </Each>
-              )}
-            </If>
+            <BodyCheckHeaderAction controller={bodyCheck} onBeforeLayoutChange={animatePane} />
           </View>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row flex-wrap items-center gap-1.5">
@@ -485,6 +506,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <If when={!props.onChangeProportions}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>
+          <If when={showActiveBodyCheckBar()}>
+            <BodyCheckActiveBar
+              controller={bodyCheck}
+              showQuickLayers={showQuickLayersInBar()}
+              onBeforeLayoutChange={animatePane}
+            />
+          </If>
         </View>
 
         <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-4">
@@ -503,8 +531,14 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
         </Scroll>
       </View>
 
-      <If when={props.skeletonSlot}>
-        <View class="relative h-52 w-full shrink-0 flex-col border-t border-border bg-background sm:h-72 lg:h-auto lg:w-96 lg:border-s lg:border-t-0">
+      <If when={props.skeletonSlot} else={(
+        <If when={showDockedBodyCheck()}>
+          <View testID="body-check-docked-pane" class="min-h-0 w-96 shrink-0 flex-col border-s border-border bg-background">
+            <BodyCheckPanel controller={bodyCheck} showHeader showHide onBeforeLayoutChange={animatePane} />
+          </View>
+        </If>
+      )}>
+        <View class={`${!dockedBodyCheck() && showActiveBodyCheckBar() ? "h-36 sm:h-40" : "h-52 sm:h-72"} w-full shrink-0 flex-col border-t border-border bg-background lg:h-auto lg:w-96 lg:border-s lg:border-t-0`}>
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"
@@ -522,28 +556,61 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>
-          <View class="min-h-0 flex-1 border-t border-border bg-viewport">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
-          <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
-            <If when={props.onResetCamera}>
-              <IconButton
-                testID="manual-reset-camera"
-                size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
-                accessibilityLabel={t("preview-reset_camera")}
-                tooltip={<Tooltip label={t("preview-reset_camera")} />}
-                onPress={() => props.onResetCamera?.()}
+          <If when={showBodyCheckTabs()}>
+            <View class="shrink-0 border-t border-border px-3 py-2">
+              <Tabs
+                testID="body-check-pane-tabs"
+                size="sm"
+                options={[
+                  { value: "vr", label: t("body-check-panel-tab") },
+                  { value: "preview", label: t("body-check-preview-tab") },
+                ]}
+                value={bodyCheck.panelOpen() ? "vr" : "preview"}
+                onChange={({ value }) => {
+                  animatePane();
+                  if (value === "vr") bodyCheck.openPanel();
+                  else bodyCheck.hidePanel();
+                }}
               />
-            </If>
-            <If when={props.onToggleSkeletonMesh}>
-              <IconButton
-                size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
-                class="rounded-full bg-secondary/90"
-                accessibilityLabel={t("preview-render_mode")}
-                tooltip={<Tooltip label={t("preview-render_mode")} />}
-                onPress={() => props.onToggleSkeletonMesh?.()}
-              />
-            </If>
-          </View>
+            </View>
+          </If>
+          <If when={showDockedBodyCheck()} else={(
+            <View class="relative min-h-0 flex-1 border-t border-border bg-viewport">
+              {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
+              <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
+                <If when={props.onResetCamera}>
+                  <IconButton
+                    testID="manual-reset-camera"
+                    size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
+                    accessibilityLabel={t("preview-reset_camera")}
+                    tooltip={<Tooltip label={t("preview-reset_camera")} />}
+                    onPress={() => props.onResetCamera?.()}
+                  />
+                </If>
+                <If when={props.onToggleSkeletonMesh}>
+                  <IconButton
+                    size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
+                    class="rounded-full bg-secondary/90"
+                    accessibilityLabel={t("preview-render_mode")}
+                    tooltip={<Tooltip label={t("preview-render_mode")} />}
+                    onPress={() => props.onToggleSkeletonMesh?.()}
+                  />
+                </If>
+              </View>
+            </View>
+          )}>
+            <BodyCheckPanel
+              controller={bodyCheck}
+              showHeader={!showBodyCheckTabs()}
+              showHide={false}
+              topBorder
+              onBeforeLayoutChange={animatePane}
+            />
+          </If>
         </View>
+      </If>
+      <If when={bodyCheck.available() && !dockedBodyCheck()}>
+        <BodyCheckDialog controller={bodyCheck} onBeforeLayoutChange={animatePane} />
       </If>
     </View>
   );

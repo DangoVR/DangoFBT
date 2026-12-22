@@ -2990,6 +2990,11 @@ body-check-reset = Borrar marcas
 body-check-confirm = Aplicar los cambios propuestos. Las longitudes de las extremidades se aplican a ambos lados.
 body-check-apply = Aplicar proporciones
 body-check-applied = Se han actualizado las proporciones corporales.
+body-check-active = Comprobación en RV activa
+body-check-panel-tab = Comprobación RV
+body-check-preview-tab = Vista previa 3D
+body-check-open-panel = Mostrar panel
+body-check-hide-panel = Ocultar panel
 
 ## App updates
 settings-about-build_number = Compilación

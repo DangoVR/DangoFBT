@@ -3033,6 +3033,11 @@ body-check-reset = Išvalyti žymas
 body-check-confirm = Taikyti siūlomus pakeitimus. Galūnių ilgiai taikomi abiem kūno pusėms.
 body-check-apply = Taikyti proporcijas
 body-check-applied = Kūno proporcijos atnaujintos.
+body-check-active = VR patikra aktyvi
+body-check-panel-tab = VR patikra
+body-check-preview-tab = 3D peržiūra
+body-check-open-panel = Rodyti skydelį
+body-check-hide-panel = Slėpti skydelį
 
 ## App updates
 settings-about-build_number = Rinkinys

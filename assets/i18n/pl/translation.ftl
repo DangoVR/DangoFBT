@@ -3010,6 +3010,11 @@ body-check-reset = Usuń oznaczenia
 body-check-confirm = Zastosuj proponowane zmiany. Długości kończyn dotyczą obu stron ciała.
 body-check-apply = Zastosuj proporcje
 body-check-applied = Zaktualizowano proporcje ciała.
+body-check-active = Sprawdzanie w VR aktywne
+body-check-panel-tab = Sprawdzanie VR
+body-check-preview-tab = Podgląd 3D
+body-check-open-panel = Pokaż panel
+body-check-hide-panel = Ukryj panel
 
 ## App updates
 settings-about-build_number = Kompilacja

@@ -2982,6 +2982,11 @@ body-check-reset = İşaretleri temizle
 body-check-confirm = Önerilen değişiklikleri uygulayın. Uzuv uzunlukları her iki taraf için de geçerlidir.
 body-check-apply = Oranları uygula
 body-check-applied = Vücut oranları güncellendi.
+body-check-active = VR kontrolü etkin
+body-check-panel-tab = VR kontrolü
+body-check-preview-tab = 3D önizleme
+body-check-open-panel = Paneli göster
+body-check-hide-panel = Paneli gizle
 
 ## App updates
 settings-about-build_number = Derleme

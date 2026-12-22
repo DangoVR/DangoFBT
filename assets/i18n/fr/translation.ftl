@@ -2988,6 +2988,11 @@ body-check-reset = Effacer les repères
 body-check-confirm = Appliquer les modifications proposées. Les longueurs des membres s’appliquent aux deux côtés.
 body-check-apply = Appliquer les proportions
 body-check-applied = Proportions du corps mises à jour.
+body-check-active = Vérification VR active
+body-check-panel-tab = Vérification VR
+body-check-preview-tab = Aperçu 3D
+body-check-open-panel = Afficher le panneau
+body-check-hide-panel = Masquer le panneau
 
 ## App updates
 settings-about-build_number = Build

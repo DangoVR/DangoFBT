@@ -2982,6 +2982,11 @@ body-check-reset = Cancella i segni
 body-check-confirm = Applica le modifiche proposte. Le lunghezze degli arti si applicano a entrambi i lati.
 body-check-apply = Applica le proporzioni
 body-check-applied = Proporzioni corporee aggiornate.
+body-check-active = Verifica VR attiva
+body-check-panel-tab = Verifica VR
+body-check-preview-tab = Anteprima 3D
+body-check-open-panel = Mostra pannello
+body-check-hide-panel = Nascondi pannello
 
 ## App updates
 settings-about-build_number = Build

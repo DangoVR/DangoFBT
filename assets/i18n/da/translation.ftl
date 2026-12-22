@@ -2983,6 +2983,11 @@ body-check-reset = Ryd markeringer
 body-check-confirm = Anvend de foreslåede ændringer. Længderne på arme og ben gælder for begge sider.
 body-check-apply = Anvend proportioner
 body-check-applied = Kroppens proportioner er opdateret.
+body-check-active = VR-kontrol aktiv
+body-check-panel-tab = VR-kontrol
+body-check-preview-tab = 3D-forhåndsvisning
+body-check-open-panel = Vis panel
+body-check-hide-panel = Skjul panel
 
 ## App updates
 settings-about-build_number = Build

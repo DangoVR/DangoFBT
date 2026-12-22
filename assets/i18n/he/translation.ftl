@@ -2982,6 +2982,11 @@ body-check-reset = ניקוי הסימונים
 body-check-confirm = החילו את השינויים המוצעים. אורכי הגפיים יחולו על שני הצדדים.
 body-check-apply = החלת הפרופורציות
 body-check-applied = פרופורציות הגוף עודכנו.
+body-check-active = בדיקת VR פעילה
+body-check-panel-tab = בדיקת VR
+body-check-preview-tab = תצוגה תלת־ממדית
+body-check-open-panel = הצגת החלונית
+body-check-hide-panel = הסתרת החלונית
 
 ## App updates
 settings-about-build_number = בנייה

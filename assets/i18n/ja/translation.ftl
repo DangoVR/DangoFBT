@@ -2903,6 +2903,11 @@ body-check-reset = 印をクリア
 body-check-confirm = 提案された変更を適用します。腕や脚の長さは左右両方に適用されます。
 body-check-apply = プロポーションを適用
 body-check-applied = ボディプロポーションを更新しました。
+body-check-active = VR で確認中
+body-check-panel-tab = VR 確認
+body-check-preview-tab = 3D プレビュー
+body-check-open-panel = パネルを表示
+body-check-hide-panel = パネルを隠す
 
 ## App updates
 settings-about-build_number = ビルド番号

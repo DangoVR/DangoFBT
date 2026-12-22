@@ -2983,6 +2983,11 @@ body-check-reset = Poista merkinnät
 body-check-confirm = Ota ehdotetut muutokset käyttöön. Raajojen pituudet koskevat kehon molempia puolia.
 body-check-apply = Ota mittasuhteet käyttöön
 body-check-applied = Kehon mittasuhteet päivitetty.
+body-check-active = VR-tarkistus käynnissä
+body-check-panel-tab = VR-tarkistus
+body-check-preview-tab = 3D-esikatselu
+body-check-open-panel = Näytä paneeli
+body-check-hide-panel = Piilota paneeli
 
 ## App updates
 settings-about-build_number = Koontinumero

@@ -2977,6 +2977,11 @@ body-check-reset = Markeringen wissen
 body-check-confirm = Voorgestelde wijzigingen toepassen. De lengtes van armen en benen gelden voor beide kanten.
 body-check-apply = Verhoudingen toepassen
 body-check-applied = Lichaamsverhoudingen bijgewerkt.
+body-check-active = VR-controle actief
+body-check-panel-tab = VR-controle
+body-check-preview-tab = 3D-voorbeeld
+body-check-open-panel = Paneel tonen
+body-check-hide-panel = Paneel verbergen
 
 ## App updates
 settings-about-build_number = Build

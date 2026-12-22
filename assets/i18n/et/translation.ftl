@@ -2998,6 +2998,11 @@ body-check-reset = Kustuta märgistused
 body-check-confirm = Rakenda pakutud muudatused. Jäsemete pikkused kehtivad mõlemal kehapoolel.
 body-check-apply = Rakenda proportsioonid
 body-check-applied = Keha proportsioonid on uuendatud.
+body-check-active = VR-kontroll aktiivne
+body-check-panel-tab = VR-kontroll
+body-check-preview-tab = 3D-eelvaade
+body-check-open-panel = Näita paneeli
+body-check-hide-panel = Peida paneel
 
 ## App updates
 settings-about-build_number = Järk

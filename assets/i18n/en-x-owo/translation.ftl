@@ -2989,6 +2989,11 @@ body-check-reset = Cweaw mawks
 body-check-confirm = Appwy the pwoposed changes. Wimb wengths appwy to both sides.
 body-check-apply = Appwy pwopowtions
 body-check-applied = Body pwopowtions updated.
+body-check-active = VR check active
+body-check-panel-tab = VR check
+body-check-preview-tab = 3D pweview
+body-check-open-panel = Show panew
+body-check-hide-panel = Hide panew
 
 ## App updates
 settings-about-build_number = Buiwd

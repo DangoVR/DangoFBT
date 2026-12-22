@@ -2998,6 +2998,11 @@ body-check-reset = Διαγραφή σημαδιών
 body-check-confirm = Εφαρμόστε τις προτεινόμενες αλλαγές. Τα μήκη των άκρων ισχύουν και για τις δύο πλευρές.
 body-check-apply = Εφαρμογή αναλογιών
 body-check-applied = Οι αναλογίες του σώματος ενημερώθηκαν.
+body-check-active = Έλεγχος VR σε εξέλιξη
+body-check-panel-tab = Έλεγχος VR
+body-check-preview-tab = Προεπισκόπηση 3D
+body-check-open-panel = Εμφάνιση πλαισίου
+body-check-hide-panel = Απόκρυψη πλαισίου
 
 ## App updates
 settings-about-build_number = Αριθμός δημιουργίας

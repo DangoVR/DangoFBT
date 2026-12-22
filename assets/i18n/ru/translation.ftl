@@ -3045,6 +3045,11 @@ body-check-reset = Снять отметки
 body-check-confirm = Применить предложенные изменения. Длины конечностей применяются к обеим сторонам тела.
 body-check-apply = Применить пропорции
 body-check-applied = Пропорции тела обновлены.
+body-check-active = Проверка в VR активна
+body-check-panel-tab = Проверка VR
+body-check-preview-tab = 3D-предпросмотр
+body-check-open-panel = Показать панель
+body-check-hide-panel = Скрыть панель
 
 ## App updates
 settings-about-build_number = Сборка

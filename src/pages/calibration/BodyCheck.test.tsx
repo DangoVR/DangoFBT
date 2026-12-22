@@ -5,21 +5,99 @@ const fixture = "./BodyCheck.harness.tsx";
 const desktop = { width: 1080, height: 900, platform: "linux", reducedMotion: true, clock: {}, host: {} } as const;
 const message = (key: string, args?: Record<string, string>) => NativeI18n.format("en", `body-check-${key}`, args);
 
-test("compact VR check starts at the left knee and Escape stops the right-hand probe", async () => {
+test("compact VR check starts at the left knee and closing the dialog keeps comparison active for live proportion edits", async () => {
   const app = await open(fixture, { ...desktop, width: 390, height: 540 });
   await app.press("id:body-check-start");
   await app.waitFor(`text:${message("waiting")}`);
   expect(app.shows(`text:${message("knee", { side: "Left" })}`)).toBe(true);
   const stop = app.layout("id:body-check-stop")!;
+  const hide = app.layout("id:body-check-hide")!;
   expect(stop.clipped).toBe(false);
+  expect(hide.clipped).toBe(false);
   expect(stop.x + stop.width).toBeLessThanOrEqual(390);
   expect(stop.y + stop.height).toBeLessThanOrEqual(540);
+
+  // Escape dismisses the floating dialog without stopping the active VR comparison.
   await app.keyboard.press("Escape");
+  await app.waitFor("id:body-check-active-bar");
+  expect(app.shows("id:body-check-scroll")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Manual proportions remain directly editable while VR comparison stays active.
+  await app.press(`label:${NativeI18n.format("en", "skeleton_bone-LOWER_LEG")} +1 cm`);
+  await app.waitFor("id:proportion-LOWER_LEG >> text:42 cm");
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Reopening the floating dialog restores the running session, and Stop ends it explicitly.
+  await app.press("id:body-check-open");
+  await app.waitFor("id:body-check-scroll");
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+  await app.press("id:body-check-hide");
+  await app.waitFor("id:body-check-active-bar");
+  await app.press("id:body-check-stop");
+  await app.waitFor("id:body-check-start");
   await app.waitFor("text:right joint LeftLowerLeg 0,0,0");
   const stopped = app.texts().find((line) => line.startsWith("Stops 1 · Reads "));
   expect(stopped).toBeDefined();
   await app.clock!.runFor(600);
   expect(app.texts()).toContain(stopped);
+});
+
+test("compact hidden-dialog bar leaves room for proportion rows above the 3D preview", async () => {
+  const app = await open(fixture, { ...desktop, width: 760, height: 640 });
+  await app.host.send("skeleton", true);
+  await app.waitFor("id:skeleton-slot-placeholder");
+  await app.press("id:body-check-start");
+  await app.press("id:body-check-hide");
+  await app.waitFor("id:body-check-active-bar");
+  expect(app.shows("id:body-check-bar-physical")).toBe(false);
+  const firstRow = app.layout("id:proportion-UPPER_LEG")!;
+  expect(firstRow.clipped).toBe(false);
+  await app.press(`label:${NativeI18n.format("en", "skeleton_bone-UPPER_LEG")} +1 cm`);
+  await app.waitFor("id:proportion-UPPER_LEG >> text:43 cm");
+});
+
+test("wide VR check docks beside proportions for live editing and survives switching to 3D preview", async () => {
+  const app = await open(fixture, { ...desktop, width: 1280, height: 800 });
+  await app.host.send("skeleton", true);
+  await app.waitFor("id:skeleton-slot-placeholder");
+
+  await app.press("id:body-check-start");
+  await app.waitFor("id:body-check-panel");
+  expect(app.shows("id:body-check-pane-tabs")).toBe(true);
+  expect(app.shows("id:skeleton-slot-placeholder")).toBe(false);
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+
+  // Proportions stay directly editable side-by-side without closing anything.
+  await app.host.send("frame", { state: "ready", probeCm: 45.1, targetCm: 47.0, deltaCm: -1.9 });
+  await app.clock!.runFor(210);
+  await app.press(`label:${NativeI18n.format("en", "skeleton_bone-LOWER_LEG")} +1 cm`);
+  await app.waitFor("id:proportion-LOWER_LEG >> text:42 cm");
+  expect(app.shows("id:body-check-panel")).toBe(true);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Switching to the 3D preview tab keeps VR comparison active and exposes quick layer toggles.
+  await app.press(`role:tab[${message("preview-tab")}]`);
+  await app.waitFor("id:skeleton-slot-placeholder");
+  await app.waitFor("id:body-check-active-bar");
+  expect(app.shows("id:body-check-bar-summary")).toBe(true);
+  expect(app.shows("id:body-check-bar-game")).toBe(true);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  await app.press("id:body-check-bar-game");
+  expect(app.texts()).toContain("Layers physical game · Applied 0");
+  await app.press(`label:${NativeI18n.format("en", "skeleton_bone-LOWER_LEG")} +1 cm`);
+  await app.waitFor("id:proportion-LOWER_LEG >> text:43 cm");
+
+  // Returning to the VR panel preserves state and Stop restores the single 3D preview.
+  await app.press("id:body-check-open");
+  await app.waitFor("id:body-check-panel");
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+  await app.press("id:body-check-stop");
+  await app.waitFor("id:body-check-start");
+  await app.waitFor("id:skeleton-slot-placeholder");
+  expect(app.shows("id:body-check-pane-tabs")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("Stops 1 · Reads "))).toBe(true);
 });
 
 test("a trigger mark stays separate from live heights and can be saved after controller tracking drops", async () => {
@@ -161,7 +239,7 @@ test("a compact preview releases layer controls when its marks expire", async ()
   await app.clock!.runFor(210);
   const scroll = app.layout("id:body-check-scroll")!;
   const preview = app.layout("id:body-check-preview")!;
-  await app.scroll("id:body-check-scroll", preview.y - scroll.y - 50);
+  if (preview.clipped) await app.scroll("id:body-check-scroll", preview.y - scroll.y - 50);
   await app.press("id:body-check-preview");
   expect(app.enabled("id:body-check-bindings")).toBe(false);
   expect(app.layout("id:body-check-stop")!.clipped).toBe(false);
@@ -179,6 +257,17 @@ test("unpackaged Linux explains how to enable the overlay and never polls it", a
   await app.clock!.runFor(600);
   expect(app.shows("id:body-check-mode")).toBe(false);
   await app.press("id:body-check-stop");
+  await app.waitFor("text:Stops 0 · Reads 0");
+});
+
+test("compact unavailable dialog closes on Escape without leaving an active bar", async () => {
+  const app = await open(fixture, { ...desktop, width: 390, height: 540 });
+  await app.host.send("frame", { state: "unavailable" });
+  await app.press("id:body-check-start");
+  await app.waitFor(`text:${message("unavailable")}`);
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:body-check-start");
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
   await app.waitFor("text:Stops 0 · Reads 0");
 });
 

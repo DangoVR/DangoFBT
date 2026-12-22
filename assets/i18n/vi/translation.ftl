@@ -2929,6 +2929,11 @@ body-check-reset = Xóa dấu
 body-check-confirm = Áp dụng các thay đổi được đề xuất. Chiều dài tay và chân áp dụng cho cả hai bên.
 body-check-apply = Áp dụng tỉ lệ
 body-check-applied = Đã cập nhật tỉ lệ cơ thể.
+body-check-active = Đang kiểm tra trong VR
+body-check-panel-tab = Kiểm tra VR
+body-check-preview-tab = Xem trước 3D
+body-check-open-panel = Hiện bảng
+body-check-hide-panel = Ẩn bảng
 
 ## App updates
 settings-about-build_number = Bản dựng

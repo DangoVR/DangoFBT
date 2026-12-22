@@ -3074,6 +3074,11 @@ body-check-reset = مسح العلامات
 body-check-confirm = طبّق التغييرات المقترحة. تنطبق أطوال الأطراف على الجانبين.
 body-check-apply = تطبيق النسب
 body-check-applied = تم تحديث نسب الجسم.
+body-check-active = فحص VR قيد التشغيل
+body-check-panel-tab = فحص VR
+body-check-preview-tab = معاينة ثلاثية الأبعاد
+body-check-open-panel = إظهار اللوحة
+body-check-hide-panel = إخفاء اللوحة
 
 ## App updates
 settings-about-build_number = رقم البناء

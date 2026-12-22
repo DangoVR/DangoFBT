@@ -3041,6 +3041,11 @@ body-check-reset = Vymazat značky
 body-check-confirm = Použít navržené změny. Délky končetin platí pro obě strany těla.
 body-check-apply = Použít proporce
 body-check-applied = Tělesné proporce byly aktualizovány.
+body-check-active = Kontrola ve VR běží
+body-check-panel-tab = Kontrola VR
+body-check-preview-tab = 3D náhled
+body-check-open-panel = Zobrazit panel
+body-check-hide-panel = Skrýt panel
 
 ## App updates
 settings-about-build_number = Sestavení

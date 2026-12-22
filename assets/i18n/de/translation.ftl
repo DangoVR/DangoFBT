@@ -2968,6 +2968,11 @@ body-check-reset = Markierungen löschen
 body-check-confirm = Vorgeschlagene Änderungen übernehmen. Die Längen der Arm- und Beinabschnitte gelten für beide Körperseiten.
 body-check-apply = Proportionen übernehmen
 body-check-applied = Körperproportionen aktualisiert.
+body-check-active = VR-Prüfung aktiv
+body-check-panel-tab = VR-Prüfung
+body-check-preview-tab = 3D-Vorschau
+body-check-open-panel = Panel anzeigen
+body-check-hide-panel = Panel ausblenden
 
 ## App updates
 settings-about-build_number = Build

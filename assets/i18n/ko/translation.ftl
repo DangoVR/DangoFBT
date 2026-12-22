@@ -2918,6 +2918,11 @@ body-check-reset = 표시 지우기
 body-check-confirm = 제안된 변경 사항을 적용합니다. 팔과 다리 길이는 양쪽에 모두 적용됩니다.
 body-check-apply = 신체 비율 적용
 body-check-applied = 신체 비율을 업데이트했습니다.
+body-check-active = VR 확인 중
+body-check-panel-tab = VR 확인
+body-check-preview-tab = 3D 미리보기
+body-check-open-panel = 패널 열기
+body-check-hide-panel = 패널 숨기기
 
 ## App updates
 settings-about-build_number = 빌드

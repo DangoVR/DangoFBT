@@ -2912,6 +2912,11 @@ body-check-reset = ล้างเครื่องหมาย
 body-check-confirm = ใช้การเปลี่ยนแปลงที่เสนอ ความยาวแขนและขาจะมีผลกับทั้งสองข้าง
 body-check-apply = ใช้สัดส่วนนี้
 body-check-applied = อัปเดตสัดส่วนร่างกายแล้ว
+body-check-active = กำลังตรวจสอบใน VR
+body-check-panel-tab = ตรวจสอบ VR
+body-check-preview-tab = พรีวิว 3D
+body-check-open-panel = แสดงแผงควบคุม
+body-check-hide-panel = ซ่อนแผงควบคุม
 
 ## App updates
 settings-about-build_number = บิลด์

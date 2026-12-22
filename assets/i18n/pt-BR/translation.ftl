@@ -2972,6 +2972,11 @@ body-check-reset = Limpar marcações
 body-check-confirm = Aplicar as alterações propostas. Os comprimentos dos membros valem para os dois lados.
 body-check-apply = Aplicar proporções
 body-check-applied = Proporções corporais atualizadas.
+body-check-active = Verificação em VR ativa
+body-check-panel-tab = Verificação VR
+body-check-preview-tab = Prévia 3D
+body-check-open-panel = Mostrar painel
+body-check-hide-panel = Ocultar painel
 
 ## App updates
 settings-about-build_number = Compilação

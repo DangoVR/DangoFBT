@@ -2979,6 +2979,11 @@ body-check-reset = Rensa markeringar
 body-check-confirm = Tillämpa de föreslagna ändringarna. Arm- och benlängderna gäller för båda sidorna.
 body-check-apply = Tillämpa proportionerna
 body-check-applied = Kroppsproportionerna har uppdaterats.
+body-check-active = VR-kontroll aktiv
+body-check-panel-tab = VR-kontroll
+body-check-preview-tab = 3D-förhandsvisning
+body-check-open-panel = Visa panel
+body-check-hide-panel = Dölj panel
 
 ## App updates
 settings-about-build_number = Bygge

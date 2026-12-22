@@ -3043,6 +3043,11 @@ body-check-reset = Очистити позначки
 body-check-confirm = Застосувати запропоновані зміни. Довжини кінцівок застосовуються до обох боків тіла.
 body-check-apply = Застосувати пропорції
 body-check-applied = Пропорції тіла оновлено.
+body-check-active = Перевірка у VR активна
+body-check-panel-tab = Перевірка VR
+body-check-preview-tab = 3D-попередній перегляд
+body-check-open-panel = Показати панель
+body-check-hide-panel = Сховати панель
 
 ## App updates
 settings-about-build_number = Збірка
