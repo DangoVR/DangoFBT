@@ -81,6 +81,14 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   body proportions in real time: on wide windows it docks beside the proportions list (sharing the
   right pane with **3D preview** tabs), and on narrow windows closing or hiding the floating panel
   leaves a non-blocking active bar with live readings and an explicit **Stop VR check** control.
+- Simplified **Body Proportions** into a three-tier workflow: the default page now pairs standing
+  height and VR height measurement with eye-height-conserving **Hip height** and **Knee height**
+  sliders, an in-page same-grip 3-point controller quick-measure wizard (floor, lateral knee,
+  lateral hip), collapsible eye-height details, a four-step troubleshooting guide, and a standalone
+  shortcut to **Game Offsets**; **Manual Proportions** defaults to grouped editing, and **AutoBone**
+  adds 5-segment torso-lean coverage (unlocking early finish at 16 s after half-squats and
+  straight-leg forward leans) with floor-relative hip/knee summary rows and collapsible 9-bone
+  details.
 
 ### Fixed
 
@@ -91,8 +99,14 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   straightening before a knee bend, stride-to-travel agreement gaps, and quiet low-rate legacy HID
   baselines without getting stuck or rejecting clean leg and foot cues.
 - Foot skating correction now holds steady under tracker jitter, single-leg stance, turns in place,
-  and 5/6-tracker setups, blends smoothly across heel lift, recovers from large upward playspace
-  floor shifts, and keeps bent or hyperextended leg IK exact without knee pops.
+  and 5/6-tracker setups, blends smoothly across heel lift, deep torso bends, and kneeling
+  transitions via a monotonic release gain, recovers from large upward playspace floor shifts,
+  preserves angular-velocity filter prediction across 50 Hz heading calibration updates, and keeps
+  bent or hyperextended leg IK exact without knee pops.
+- Fixed body-height scaling and VR height measurement semantics: repeated standing-height edits with
+  estimated eye height now proportionally scale the skeleton while preserving custom bone ratios,
+  VR height measurement scales the skeleton to the measured eye height and records the calibrated
+  floor for session handoff, and malformed negative proportions are rejected cleanly on load.
 - Seated and supine yaw resets now align chair-angled, reclined, bent-knee, and pre-drifted legs
   without folding hip roll into inward yaw and crossing knees when extending legs.
 - Windows `AF_UNIX` desktop IPC sockets and updater handoff child processes no longer inherit
