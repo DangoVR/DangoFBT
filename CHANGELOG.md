@@ -86,3 +86,7 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   floor shifts, and keeps bent or hyperextended leg IK exact without knee pops.
 - Seated and supine yaw resets now align chair-angled, reclined, bent-knee, and pre-drifted legs
   without folding hip roll into inward yaw and crossing knees when extending legs.
+- Windows `AF_UNIX` desktop IPC sockets and updater handoff child processes no longer inherit
+  socket handles across in-app upgrades, so the SteamVR OpenVR driver reconnects automatically
+  after updating while SteamVR is running, and driver IPC writes now time out and reconnect
+  cleanly if a peer stalls.
