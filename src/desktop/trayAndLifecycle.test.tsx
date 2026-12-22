@@ -323,3 +323,143 @@ test("quitForCommittedUpdate runs beforeQuit at most once and still quits even i
   handle.dispose();
   store.dispose();
 });
+
+test("restartApp enforces dev mode, blockers, update busy, connected tracker confirm, post-confirm recheck, and single shutdown", async () => {
+  const store = mockStore();
+  store.applyDelta({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [
+      {
+        key: { slot: 1, generation: 1 },
+        rowRevision: 1,
+        identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "t1" } },
+        status: { kind: "Active", status: "Ok" },
+        tps: 90,
+      },
+    ],
+    removedTrackers: [],
+    dongles: [],
+  });
+  const audio = createAudioController({ enabled: () => false, volumePercent: () => 0 });
+
+  let canRestart = false;
+  let updateBusy = false;
+  let blockers = {
+    firmwareFlashing: false,
+    bvhRecording: false,
+    motionRecording: false,
+    calibrating: false,
+    steamvrRunning: true,
+    connectedTrackers: 1,
+  };
+  let confirmCounts: number[] = [];
+  let confirmAnswer = false;
+  let mutateDuringConfirm: (() => void) | null = null;
+  let failBeforeQuit = false;
+  let beforeQuitCalls = 0;
+  let restartCalls = 0;
+  let quitCalls = 0;
+  let waitBeforeQuitGate: Promise<void> | null = null;
+  let waitBlockerGate: Promise<void> | null = null;
+
+  const handle = setupDesktopIntegrations({
+    store,
+    audio,
+    getWindow: () => null,
+    minimizeToTray: () => false,
+    connectedTrackersWarning: () => true,
+    shortcuts: () => [],
+    shortcutRecording: () => false,
+    resetDelaysMs: () => ({ full: 0, yaw: 0, mounting: 0 }),
+    canRestart: () => canRestart,
+    isAppUpdateBusy: () => updateBusy,
+    readActivityBlockers: async () => {
+      if (waitBlockerGate) await waitBlockerGate;
+      return { ...blockers };
+    },
+    confirmConnectedRestart: async (count) => {
+      confirmCounts.push(count);
+      mutateDuringConfirm?.();
+      return confirmAnswer;
+    },
+    beforeQuit: async () => {
+      beforeQuitCalls += 1;
+      if (failBeforeQuit) throw new Error("shutdown timed out");
+      if (waitBeforeQuitGate) await waitBeforeQuitGate;
+    },
+    restartApp: () => {
+      restartCalls += 1;
+    },
+    quitApp: () => {
+      quitCalls += 1;
+    },
+  });
+
+  // 1. Dev mode refuses to exit/restart.
+  await expect(handle.restartApp()).rejects.toThrow("settings-plugins-runtime-dev_restart_hint");
+  expect(beforeQuitCalls).toBe(0);
+  expect(restartCalls).toBe(0);
+
+  // 2. Active app update blocks restart.
+  canRestart = true;
+  updateBusy = true;
+  await expect(handle.restartApp()).rejects.toThrow("settings-plugins-restart-blocked_update");
+  updateBusy = false;
+
+  // 3. Firmware flashing blocks restart (SteamVR alone does NOT block plugin restart).
+  blockers.firmwareFlashing = true;
+  await expect(handle.restartApp()).rejects.toThrow("settings-about-updates-blocked");
+  blockers.firmwareFlashing = false;
+
+  // 4. Connected tracker cancel uses fresh connectedTrackers count (3, not stale mirror 1)
+  // and concurrent calls during async blocker query are deduplicated by restartInFlight.
+  blockers.connectedTrackers = 3;
+  confirmAnswer = false;
+  let releaseBlocker!: () => void;
+  waitBlockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+  const slowFirst = handle.restartApp();
+  const overlappedSecond = handle.restartApp();
+  expect(await overlappedSecond).toBe(false);
+  releaseBlocker();
+  waitBlockerGate = null;
+  expect(await slowFirst).toBe(false);
+  expect(confirmCounts).toEqual([3]);
+  expect(beforeQuitCalls).toBe(0);
+  expect(restartCalls).toBe(0);
+
+  // 5. Blocker starting while confirmation dialog is open is caught on post-confirm re-check.
+  confirmAnswer = true;
+  mutateDuringConfirm = () => {
+    blockers.bvhRecording = true;
+  };
+  await expect(handle.restartApp()).rejects.toThrow("settings-about-updates-blocked");
+  expect(beforeQuitCalls).toBe(0);
+  expect(restartCalls).toBe(0);
+  mutateDuringConfirm = null;
+  blockers.bvhRecording = false;
+
+  // 6. beforeQuit failure surfaces error without calling restartApp() or quitApp().
+  failBeforeQuit = true;
+  await expect(handle.restartApp()).rejects.toThrow("shutdown timed out");
+  expect(beforeQuitCalls).toBe(1);
+  expect(restartCalls).toBe(0);
+  expect(quitCalls).toBe(0);
+  failBeforeQuit = false;
+
+  // 7. Concurrent restartApp calls share the quitting guard: shutdown runs once, restartApp once, quitApp never.
+  let releaseBeforeQuit!: () => void;
+  waitBeforeQuitGate = new Promise<void>((resolve) => { releaseBeforeQuit = resolve; });
+  const first = handle.restartApp();
+  const second = handle.restartApp();
+  expect(await second).toBe(false);
+  releaseBeforeQuit();
+  waitBeforeQuitGate = null;
+  expect(await first).toBe(true);
+  expect(beforeQuitCalls).toBe(2);
+  expect(restartCalls).toBe(1);
+  expect(quitCalls).toBe(0);
+
+  handle.dispose();
+  store.dispose();
+});

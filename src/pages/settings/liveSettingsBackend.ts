@@ -11,6 +11,8 @@ import {
   type ConnectionHealthSnapshot,
   type DriverFallbackPatch,
   type DriverFallbackStatus,
+  type ExtensionPackageInfo,
+  type ExtensionStoreEntry,
   type GameOffsets,
   type GameOffsetEdit,
   type GameProportions,
@@ -125,7 +127,18 @@ export interface NativeSettingsAdapter {
   bindingsProviderAction?(action: "start" | "stop" | "restart" | "disable"): void | Promise<void>;
   openAppDirectory?(): void | Promise<void>;
   openMaintenanceTools?(): void | Promise<void>;
+  listExtensionStore?(): unknown;
+  setExtensionDisabled?(id: string, disabled: boolean): unknown;
+  uninstallExtension?(id: string): unknown;
+  readExtensionFile?(path: string): Uint8Array | Promise<Uint8Array>;
+  inspectExtensionBytes?(bytes: Uint8Array): unknown;
+  installExtensionBytes?(bytes: Uint8Array): unknown;
+  pickExtensionFiles?: typeof Picker.pickFiles;
+  restartApp?(): Promise<boolean>;
 }
+
+/** Matches Rust `extension_store::MAX_PACKAGE_BYTES` (64 MiB). */
+export const MAX_EXTENSION_PACKAGE_BYTES = 64 * 1024 * 1024;
 
 const defaults = {
   dateFormat: "auto" as DateFormatPreference,
@@ -507,6 +520,64 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const eagerLogs = !adapter.logsActive || adapter.logsActive();
   const rawLogs = signal<readonly LogEntry[]>(eagerLogs && adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
   const rawLogFiles = signal<readonly LogFileItem[]>(eagerLogs && adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
+  const parseExtensionStore = (raw: unknown): readonly ExtensionStoreEntry[] => {
+    if (!Array.isArray(raw)) return [];
+    const parsed: ExtensionStoreEntry[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.id !== "string" || !row.id) continue;
+      const pendingBuild = typeof row.pendingBuild === "number" && row.pendingBuild > 0
+        ? row.pendingBuild
+        : undefined;
+      parsed.push({ id: row.id, disabled: row.disabled === true, ...(pendingBuild !== undefined ? { pendingBuild } : {}) });
+    }
+    return parsed;
+  };
+  const parsePackage = (raw: unknown): ExtensionPackageInfo => {
+    const row = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const text = (value: unknown) => (typeof value === "string" ? value : "");
+    return {
+      id: text(row.id),
+      name: text(row.name),
+      version: text(row.version),
+      build: typeof row.build === "number" ? row.build : 0,
+      installedBuild: typeof row.installedBuild === "number" ? row.installedBuild : 0,
+      host: typeof row.host === "string" ? row.host : null,
+      api: typeof row.api === "string" ? row.api : null,
+      capabilities: row.capabilities ?? null,
+      signer: text(row.signer),
+    };
+  };
+  const extensionStore = signal<readonly ExtensionStoreEntry[]>([]);
+  const extensionStoreError = signal<string | null>(null);
+  let disposed = false;
+  let extensionStoreGen = 0;
+  const applyExtensionStoreResult = (gen: number, raw: unknown) => {
+    if (disposed || gen !== extensionStoreGen) return;
+    extensionStore.set(parseExtensionStore(raw));
+    extensionStoreError.set(null);
+  };
+  const applyExtensionStoreError = (gen: number, error: unknown) => {
+    if (disposed || gen !== extensionStoreGen) return;
+    extensionStoreError.set(error instanceof Error ? error.message : String(error));
+  };
+  if (adapter.listExtensionStore) {
+    const initGen = ++extensionStoreGen;
+    try {
+      const initial = adapter.listExtensionStore();
+      if (initial !== null && typeof initial === "object" && "then" in initial && typeof (initial as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(initial).then(
+          (resolved) => applyExtensionStoreResult(initGen, resolved),
+          (error) => applyExtensionStoreError(initGen, error),
+        );
+      } else {
+        applyExtensionStoreResult(initGen, initial);
+      }
+    } catch (error) {
+      applyExtensionStoreError(initGen, error);
+    }
+  }
   const eagerDiagnostics = !adapter.diagnosticsActive || adapter.diagnosticsActive();
   const rawConnectionHealth = signal<ConnectionHealthSnapshot | null>(
     eagerDiagnostics && adapter.getConnectionHealth ? parseConnectionHealth(adapter.getConnectionHealth()) : null,
@@ -518,7 +589,6 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
   let startOnBootModified = false;
   let startWithSteamVrModified = false;
-  let disposed = false;
 
   if (adapter.readStartOnBoot) {
     void adapter.readStartOnBoot().then((osEnabled) => {
@@ -1035,6 +1105,50 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     openMaintenanceTools: adapter.openMaintenanceTools && (async () => {
       await adapter.openMaintenanceTools!();
     }),
+    extensionStore: adapter.listExtensionStore && (() => extensionStore()),
+    extensionStoreError: adapter.listExtensionStore && (() => extensionStoreError()),
+    refreshExtensionStore: adapter.listExtensionStore && (async () => {
+      const gen = ++extensionStoreGen;
+      const raw = await adapter.listExtensionStore!();
+      applyExtensionStoreResult(gen, raw);
+    }),
+    setExtensionDisabled: adapter.setExtensionDisabled && (async (id, disabled) => {
+      const gen = ++extensionStoreGen;
+      const raw = await adapter.setExtensionDisabled!(id, disabled);
+      applyExtensionStoreResult(gen, raw);
+    }),
+    uninstallExtension: adapter.uninstallExtension && (async (id) => {
+      const gen = ++extensionStoreGen;
+      const raw = await adapter.uninstallExtension!(id);
+      applyExtensionStoreResult(gen, raw);
+    }),
+    pickExtensionPackage: (adapter.inspectExtensionBytes && adapter.installExtensionBytes) || adapter.pickExtensionFiles
+      ? async () => {
+          const [picked] = await (adapter.pickExtensionFiles ?? Picker.pickFiles)({
+            filters: [{ name: adapter.store.t("settings-plugins-install-filter"), extensions: ["nshpkg"] }],
+            maxSize: MAX_EXTENSION_PACKAGE_BYTES,
+          });
+          if (picked?.status === "tooLarge") {
+            throw new Error(
+              adapter.store.t("settings-plugins-install-too_large", {
+                maxMb: MAX_EXTENSION_PACKAGE_BYTES / (1024 * 1024),
+              }),
+            );
+          }
+          const file = picked?.file;
+          return file ? new Uint8Array(await file.arrayBuffer()) : null;
+        }
+      : undefined,
+    readExtensionFile: adapter.readExtensionFile && (async (path) =>
+      adapter.readExtensionFile!(path)),
+    inspectExtensionBytes: adapter.inspectExtensionBytes && (async (bytes) =>
+      parsePackage(await adapter.inspectExtensionBytes!(bytes))),
+    installExtensionBytes: adapter.installExtensionBytes && (async (bytes) => {
+      const gen = ++extensionStoreGen;
+      const raw = await adapter.installExtensionBytes!(bytes);
+      applyExtensionStoreResult(gen, raw);
+    }),
+    restartApp: adapter.restartApp,
     async readRawConfig() {
       return adapter.readRawConfig();
     },

@@ -298,7 +298,10 @@ const messages = {
   "/settings/plugins": [
     "settings-sidebar-plugins",
     "settings-plugins-panels_description",
-    [],
+    [
+      "settings-plugins-runtime-title",
+      "settings-plugins-install-title",
+    ],
   ],
   "/settings/about": [
     "settings-sidebar-about",

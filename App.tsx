@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, ErrorBoundary, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { appInfo, Clipboard, cleanup, computed, effect, ErrorBoundary, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { AppUpdateDialog } from "./src/components";
 import { Application, currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
@@ -26,7 +26,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
+import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout } from "./src/pages/shell";
 import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
@@ -434,6 +434,10 @@ export function App(props: AppProps) {
     });
   }
 
+  const isDevBuild = appInfo().development;
+  const canManageExtensionStore = capabilities.desktopLifecycle && !isDevBuild;
+  let desktopRef: DesktopIntegrationHandle | null = null;
+  let updatesRef: AppUpdateController | undefined;
   const settings = nativeHandle
     ? createNativeSettingsBackend({
         store,
@@ -559,6 +563,27 @@ export function App(props: AppProps) {
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
         setBoneProportions: (updates, resetToDefaults, epoch) =>
           nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
+        listExtensionStore: canManageExtensionStore
+          ? () => nativeHandle.session.listExtensionStore()
+          : undefined,
+        setExtensionDisabled: canManageExtensionStore
+          ? (id, disabled) => nativeHandle.session.setExtensionDisabled(id, disabled)
+          : undefined,
+        uninstallExtension: canManageExtensionStore
+          ? (id) => nativeHandle.session.uninstallExtension(id)
+          : undefined,
+        readExtensionFile: canManageExtensionStore
+          ? (path) => nativeHandle.session.readExtensionFile(path)
+          : undefined,
+        inspectExtensionBytes: canManageExtensionStore
+          ? (bytes) => nativeHandle.session.inspectExtensionBytes(bytes)
+          : undefined,
+        installExtensionBytes: canManageExtensionStore
+          ? (bytes) => nativeHandle.session.installExtensionBytes(bytes)
+          : undefined,
+        restartApp: canManageExtensionStore && !props.bridge
+          ? () => desktopRef?.restartApp() ?? Promise.resolve(false)
+          : undefined,
       })
     : undefined;
 
@@ -637,8 +662,19 @@ export function App(props: AppProps) {
         mountingKind,
         resetDelaysMs,
         beforeQuit: nativeHandle ? () => DangoFbtEngineSession.shutdownServer() : undefined,
+        canRestart: () => capabilities.desktopLifecycle && !isDevBuild,
+        isAppUpdateBusy: () => updatesRef?.phase() === "installing",
+        readActivityBlockers: nativeHandle
+          ? async () => {
+              const raw = typeof nativeHandle.session.appUpdateActivityBlockersFreshAsync === "function"
+                ? await nativeHandle.session.appUpdateActivityBlockersFreshAsync()
+                : nativeHandle.session.appUpdateActivityBlockers();
+              return parseActivityBlockers(raw);
+            }
+          : undefined,
       })
     : null;
+  desktopRef = desktop;
 
   if (mainWindow && desktop) {
     mainWindow.on("closePress", () => desktop.handleWindowCloseRequest());
@@ -677,6 +713,7 @@ export function App(props: AppProps) {
         },
       })
     : undefined;
+  updatesRef = updates;
   updates?.maybeStartBackgroundCheck();
 
   const announcements = nativeHandle

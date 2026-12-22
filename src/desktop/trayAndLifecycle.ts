@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
+import { appInfo, batch, cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
 import roundedIcon from "../../assets/icons/icon-rounded.png";
 import type { EngineStore, ResetKind } from "../store";
@@ -6,6 +6,11 @@ import type { Shortcut } from "../pages/settings";
 import { AlertDialog } from "../ui";
 import { MIN_COUNTDOWN_TICK_TO_END_MS } from "../lib/resetCountdown";
 import { resetSoundTypeOf, type DangoFbtAudioController } from "./audio";
+import {
+  activityBlockerLabel,
+  extractBlockingReasons,
+  type AppUpdateActivityBlockers,
+} from "./updates";
 
 /** Converts SlimeVR keybind token strings (`["CTRL","ALT","SHIFT","Y"]`) into NSH's format (`"ctrl+alt+shift+y"`). */
 export function formatNshShortcut(keys: readonly string[]): string | null {
@@ -110,6 +115,16 @@ export interface DesktopIntegrationOptions {
   resetDelaysMs: () => { full: number; yaw: number; mounting: number };
   beforeQuit?: () => Promise<void>;
   quitApp?: () => void;
+  /** Whether `Application.restart()` actually relaunches this build (defaults to `!appInfo().development`). */
+  canRestart?: () => boolean;
+  /** Returns true while an in-app update is installing or handing off to an external installer. */
+  isAppUpdateBusy?: () => boolean;
+  /** Reads live activity blockers (flashing, recording, calibration) before restarting. */
+  readActivityBlockers?: () => Promise<AppUpdateActivityBlockers | null>;
+  /** Override for `Application.restart()` in tests. */
+  restartApp?: () => void;
+  /** Override for the connected-trackers restart confirmation prompt in tests. */
+  confirmConnectedRestart?: (connectedCount: number) => Promise<boolean>;
 }
 
 export interface DesktopIntegrationHandle {
@@ -122,6 +137,12 @@ export interface DesktopIntegrationHandle {
   triggerTogglePause(): Promise<void>;
   /** Shuts down the server at most once and always calls `Application.quit()` after a committed update handoff. */
   quitForCommittedUpdate(): Promise<void>;
+  /**
+   * Gracefully restarts the app (checking active blockers, connected trackers,
+   * and update handoffs, then shutting down the server once before calling
+   * `Application.restart()`). Returns `false` if cancelled or already busy.
+   */
+  restartApp(): Promise<boolean>;
   dispose(): void;
 }
 
@@ -133,6 +154,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   const { store, audio } = options;
   let promptOpen = false;
   let quitting = false;
+  let restartInFlight = false;
   let beforeQuitDone = false;
   let beforeQuitInFlight: Promise<void> | null = null;
   let disposed = false;
@@ -271,6 +293,87 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       // Committed updater handoff is already armed; exit regardless so the helper can finish.
     } finally {
       exitApplication();
+    }
+  }
+
+  function restartSupported(): boolean {
+    if (options.canRestart) return options.canRestart();
+    return isDesktopAvailable && !appInfo().development;
+  }
+
+  async function readAndCheckRestartBlockers(): Promise<AppUpdateActivityBlockers | null> {
+    if (options.isAppUpdateBusy?.()) {
+      throw new Error(store.t("settings-plugins-restart-blocked_update"));
+    }
+    const raw = (await options.readActivityBlockers?.()) ?? null;
+    if (options.isAppUpdateBusy?.()) {
+      throw new Error(store.t("settings-plugins-restart-blocked_update"));
+    }
+    if (!raw) return null;
+    const reasons = extractBlockingReasons(raw, { allowDeferredSteamVr: true });
+    if (reasons.length > 0) {
+      const reason = reasons.map((kind) => activityBlockerLabel(store.t, kind)).join(", ");
+      throw new Error(store.t("settings-about-updates-blocked", { reason }));
+    }
+    return raw;
+  }
+
+  async function restartApp(): Promise<boolean> {
+    if (quitting || promptOpen || restartInFlight) return false;
+    if (!restartSupported()) {
+      throw new Error(store.t("settings-plugins-runtime-dev_restart_hint"));
+    }
+    restartInFlight = true;
+    try {
+      const freshBlockers = await readAndCheckRestartBlockers();
+      if (quitting) return false;
+
+      const connected = freshBlockers?.connectedTrackers ?? countConnectedTrackers(store);
+      if (options.connectedTrackersWarning() && connected > 0) {
+        promptOpen = true;
+        showMainWindow();
+        let confirmed = false;
+        try {
+          if (options.confirmConnectedRestart) {
+            confirmed = await options.confirmConnectedRestart(connected);
+          } else {
+            const choice = await AlertDialog.show({
+              title: store.t("exit_warning-title"),
+              description: store.t("exit_warning-description", { count: connected }),
+              actions: [
+                { id: "cancel", label: store.t("exit_warning-cancel"), role: "cancel" },
+                { id: "restart", label: store.t("settings-plugins-runtime-restart"), role: "destructive" },
+              ],
+              closeOnEscape: true,
+            });
+            confirmed = choice.action === "restart";
+          }
+        } finally {
+          promptOpen = false;
+        }
+        if (!confirmed || quitting) return false;
+        // Re-check blockers and update activity after confirmation returns.
+        await readAndCheckRestartBlockers();
+      }
+
+      if (quitting || options.isAppUpdateBusy?.()) {
+        if (options.isAppUpdateBusy?.()) {
+          throw new Error(store.t("settings-plugins-restart-blocked_update"));
+        }
+        return false;
+      }
+      quitting = true;
+      try {
+        await runBeforeQuitOnce();
+      } catch (cause) {
+        quitting = false;
+        throw cause;
+      }
+      if (options.restartApp) options.restartApp();
+      else Application.restart();
+      return true;
+    } finally {
+      restartInFlight = false;
     }
   }
 
@@ -535,6 +638,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     triggerReset,
     triggerTogglePause,
     quitForCommittedUpdate,
+    restartApp,
     dispose,
   };
 }
