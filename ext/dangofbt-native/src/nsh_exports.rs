@@ -551,6 +551,35 @@ impl DangoFbtEngineSession {
         self.set_bone_proportions_impl(updates, reset_to_defaults, epoch)
     }
 
+    /// Atomically updates eye-height-conserving hip height and/or knee height at the active profile epoch.
+    pub fn set_macro_proportions(
+        &mut self,
+        hip_height_metres: Option<f64>,
+        knee_height_metres: Option<f64>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.set_macro_proportions_impl(hip_height_metres, knee_height_metres, epoch)
+    }
+
+    /// Samples one live raw controller height and yaw-invariant local gravity vector for quick leg measurement.
+    pub fn sample_controller_height(
+        &self,
+        preferred_side: Option<String>,
+        reference_gravity: Option<JsonValue>,
+    ) -> Result<JsonValue, String> {
+        self.sample_controller_height_impl(preferred_side.as_deref(), reference_gravity)
+    }
+
+    /// Validates and evaluates Floor -> Knee -> Hip controller captures into eye-height-conserving hip/knee heights.
+    pub fn evaluate_quick_leg_measure(
+        &self,
+        floor: JsonValue,
+        knee: JsonValue,
+        hip: JsonValue,
+    ) -> Result<JsonValue, String> {
+        self.evaluate_quick_leg_measure_impl(floor, knee, hip)
+    }
+
     /// Cancels an active VR height calibration session.
     pub fn cancel_height_calibration(&mut self) -> Result<JsonValue, String> {
         self.cancel_height_calibration_impl()

@@ -1260,6 +1260,7 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
     assert!((props["skeletonStandingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-5);
     assert_eq!(props["armFromControllersAvailable"], json!(false));
+    assert_eq!(props["quickMeasureAvailable"], json!(false));
     let from_ctrl_err = session
         .set_bone_proportions(json!({ "__FROM_CONTROLLERS__": 1 }), false, cur_epoch)
         .unwrap_err();
@@ -1293,10 +1294,77 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     let standing = session
         .save_height("standing".into(), 1.75, cur_epoch)
         .unwrap();
+    assert!((standing["skeletonEyeHeightMetres"].as_f64().unwrap() - 1.75 * 0.936).abs() < 1e-4);
     let manual = session.save_height("eye".into(), 1.61, cur_epoch).unwrap();
     assert_eq!(manual["eyeHeightSource"], "manual");
-    assert_eq!(manual["measurements"], standing["measurements"]);
+    assert!((manual["skeletonEyeHeightMetres"].as_f64().unwrap() - 1.61).abs() < 1e-4);
     assert_eq!(manual["standingHeightMetres"], 1.75);
+    let macro_before = manual["macroProportions"]["hipHeightMetres"]
+        .as_f64()
+        .unwrap();
+    let macro_after = session
+        .set_macro_proportions(Some(macro_before + 0.02), None, cur_epoch)
+        .unwrap();
+    assert!((macro_after["skeletonEyeHeightMetres"].as_f64().unwrap() - 1.61).abs() < 1e-4);
+    assert!(
+        (macro_after["macroProportions"]["hipHeightMetres"]
+            .as_f64()
+            .unwrap()
+            - (macro_before + 0.02))
+            .abs()
+            < 1e-4
+    );
+    let quick_ok = session
+        .evaluate_quick_leg_measure(
+            json!({ "side": "right", "yMetres": 0.06, "gravityLocal": [0.0, 1.0, 0.0] }),
+            json!([{ "side": "right", "yMetres": 0.54, "gravityLocal": [0.0, 1.0, 0.0] }]),
+            json!([{ "side": "right", "yMetres": 0.94, "gravityLocal": [0.0, 1.0, 0.0] }]),
+        )
+        .unwrap();
+    assert_eq!(quick_ok["ok"], json!(true));
+    let preview_hip = quick_ok["hipHeightMetres"].as_f64().unwrap();
+    let preview_knee = quick_ok["kneeHeightMetres"].as_f64().unwrap();
+    assert!((preview_knee - 0.48).abs() < 1e-4);
+    assert!((preview_hip - 0.88).abs() < 1e-4);
+    // Applying an approved preview must reproduce the exact previewed heights.
+    let applied_quick = session
+        .set_macro_proportions(Some(preview_hip), Some(preview_knee), cur_epoch)
+        .unwrap();
+    assert!(
+        (applied_quick["macroProportions"]["hipHeightMetres"]
+            .as_f64()
+            .unwrap()
+            - preview_hip)
+            .abs()
+            < 1e-4
+    );
+    assert!(
+        (applied_quick["macroProportions"]["kneeHeightMetres"]
+            .as_f64()
+            .unwrap()
+            - preview_knee)
+            .abs()
+            < 1e-4
+    );
+    // Measurements that would be clamped by the macro setter must be rejected as implausible.
+    let quick_clamped = session
+        .evaluate_quick_leg_measure(
+            json!({ "side": "right", "yMetres": 0.06, "gravityLocal": [0.0, 1.0, 0.0] }),
+            json!([{ "side": "right", "yMetres": 0.61, "gravityLocal": [0.0, 1.0, 0.0] }]),
+            json!([{ "side": "right", "yMetres": 1.26, "gravityLocal": [0.0, 1.0, 0.0] }]),
+        )
+        .unwrap();
+    assert_eq!(quick_clamped["ok"], json!(false));
+    assert_eq!(quick_clamped["error"], json!("implausible"));
+    let quick_tilt = session
+        .evaluate_quick_leg_measure(
+            json!({ "side": "right", "yMetres": 0.06, "gravityLocal": [0.0, 1.0, 0.0] }),
+            json!([{ "side": "right", "yMetres": 0.54, "gravityLocal": [0.35, 0.936, 0.0] }]),
+            json!([{ "side": "right", "yMetres": 0.94, "gravityLocal": [0.0, 1.0, 0.0] }]),
+        )
+        .unwrap();
+    assert_eq!(quick_tilt["ok"], json!(false));
+    assert_eq!(quick_tilt["error"], json!("grip_tilt"));
     let imported = session.import_proportions(
         r#"{"version":2,"eyeHeightMetres":1.61,"standingHeight":1.75,"eyeHeightSource":"measured","bones":{"UPPER_ARM":0.33}}"#.into(),
         cur_epoch,
@@ -1811,6 +1879,7 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
             usable_frames: 400,
             hmd_excursion_m: 0.24,
             knee_excursion_deg: 36.0,
+            torso_pitch_excursion_deg: 24.0,
             can_finish_early: true,
             preserve_user_height: true,
         }),

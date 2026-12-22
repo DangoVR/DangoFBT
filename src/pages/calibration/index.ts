@@ -30,7 +30,15 @@ export {
   type UserProportionsSnapshot,
 } from "./liveProportions";
 export { BodyProportionsScaledPage } from "./BodyProportionsScaledPage";
-export type { BodyProportionsScaledPageProps, HeightCalibrationState } from "./BodyProportionsScaledPage";
+export type {
+  BodyProportionsScaledPageProps,
+  EyeHeightSource,
+  HeightCalibrationState,
+  MacroProportions,
+  SaveHeightEvent,
+  SetMacroProportionsEvent,
+} from "./BodyProportionsScaledPage";
+export type { QuickMeasureEvaluation, QuickMeasureSample, QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";
 export type { BodyProportionsManualPageProps, ProportionBone, ProportionGroup, ProportionMeasurement, ProportionsFileOptions, ProportionsFormat, ProportionsImportResult, ProportionsUpdate } from "./BodyProportionsManualPage";
 export { BodyProportionsAutoPage } from "./BodyProportionsAutoPage";

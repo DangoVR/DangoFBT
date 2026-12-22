@@ -1,13 +1,14 @@
-import { computed, effect, Image, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, Image, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
 import risePose from "../../../assets/images/user-height/stand-still.webp";
 import forwardPose from "../../../assets/images/user-height/look-forward-ok.webp";
-import { AlertDialog, Button, Icon, IconButton, Progress, Tooltip } from "../../ui";
+import { AlertDialog, Button, Collapsible, Icon, IconButton, Progress, Slider, Tooltip } from "../../ui";
 import type { ProfileEpoch } from "../../store";
 import type { ProportionsUpdate } from "./BodyProportionsManualPage";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 
 export interface HeightCalibrationState {
   readonly status: "None" | "RecordingFloor" | "WaitingForControllerPitch" | "WaitingForRise"
@@ -16,27 +17,61 @@ export interface HeightCalibrationState {
 }
 
 export type EyeHeightSource = "estimated" | "manual" | "measured" | "unknown";
+
+export interface MacroProportions {
+  readonly hipHeightMetres: number;
+  readonly hipMinMetres: number;
+  readonly hipMaxMetres: number;
+  readonly kneeHeightMetres: number;
+  readonly kneeMinMetres: number;
+  readonly kneeMaxMetres: number;
+  readonly legRatio: number;
+  readonly kneeRatio: number;
+}
+
 export interface SaveHeightEvent {
-  kind: "standing" | "eye" | "clear";
+  kind: "standing" | "eye" | "clear" | "match_eye";
   metres: number;
   epoch: ProfileEpoch | null;
 }
 
+export interface SetMacroProportionsEvent {
+  hipHeightMetres?: number | null;
+  kneeHeightMetres?: number | null;
+  epoch: ProfileEpoch | null;
+}
+
 export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
+  /** Standalone route mode (outside the onboarding wizard). */
+  alonePage?: boolean;
   heightMetres?: number | null;
   hasStandingHeight?: boolean;
   eyeHeightMetres?: number | null;
+  skeletonEyeHeightMetres?: number | null;
   eyeHeightSource?: EyeHeightSource;
+  macroProportions?: MacroProportions | null;
   onSaveHeight?: (event: SaveHeightEvent) => void | Promise<void>;
+  onSetMacroProportions?: (event: SetMacroProportionsEvent) => void | Promise<void>;
+  onSampleControllerHeight?: (
+    preferredSide: "left" | "right" | null,
+    referenceGravity: readonly [number, number, number] | null,
+  ) => Promise<QuickMeasureSampleResponse>;
+  onEvaluateQuickLegMeasure?: (
+    floor: QuickMeasureSample,
+    knee: readonly QuickMeasureSample[],
+    hip: readonly QuickMeasureSample[],
+  ) => Promise<QuickMeasureEvaluation>;
   onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   heightCalibration?: HeightCalibrationState | null;
   heightCalibrationAvailable?: boolean;
+  /** Whether a fresh, synchronized room-space Driver controller is live for 3-point Quick Measure. */
+  quickMeasureAvailable?: boolean;
   customProportions?: boolean;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   skeletonMesh?: boolean;
   onResetCamera?: () => void;
   onToggleSkeletonMesh?: () => void;
-  /** Apply standing height and rescale the current user's proportions. */
+  /** Switch eye height to an estimate from standing height and proportionally scale the skeleton. */
   onApplyHeight?: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => void | Promise<void>;
   onCancelHeightCalibration?: () => void | Promise<void>;
   /** Whether an active positional HMD and at least one live 6DoF wrist controller are ready to measure arm reach. */
@@ -53,6 +88,12 @@ type Unit = "metric" | "imperial";
 const metrePerInch = 0.0254;
 const eyeHeightRatio = 0.936;
 const defaultStandingHeight = 1.65;
+const minStandingHeight = 0.97;
+const maxStandingHeight = 2.56;
+const minEyeHeight = 0.9;
+const maxEyeHeight = 2.5;
+const eyeMismatchThresholdMetres = 0.015;
+
 const sourceKeys = {
   estimated: "calibration-height-estimated",
   manual: "calibration-height-manual_source",
@@ -69,7 +110,7 @@ const phases = {
 } as const;
 const errors = { ErrorTimeout: "ERROR_TIMEOUT", ErrorTooSmall: "ERROR_TOO_SMALL", ErrorTooHigh: "ERROR_TOO_HIGH" } as const;
 
-function formatStandingHeight(metres: number, unit: Unit): string {
+function formatHeight(metres: number, unit: Unit): string {
   if (unit === "metric") {
     return `${metres.toFixed(2)} m`;
   }
@@ -79,16 +120,27 @@ function formatStandingHeight(metres: number, unit: Unit): string {
   return `${feet}' ${inches}"`;
 }
 
-/** Adjust standing height against the live skeleton or follow the guided VR measurement. */
+function formatCm(metres: number): string {
+  return `${(metres * 100).toFixed(1)} cm`;
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** L1 physical body proportions page: standing height, eye-height-conserving hip & knee sliders, and VR measurement. */
 export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps) {
   const unit = signal<Unit>("metric");
-  const field = signal<"standing" | "eye">("standing");
-  const editingEye = () => field() === "eye";
-  const minHeight = () => editingEye() ? 0.9 : 0.97;
-  const maxHeight = () => editingEye() ? 2.5 : 2.56;
+  const eyeDetailsOpen = signal(false);
+  const symptomsOpen = signal(false);
+  const quickMeasureOpen = signal(false);
+  const quickMeasureBusy = signal(false);
+  const quickMeasureAppliedEpoch = signal<ProfileEpoch | null>(null);
+  const hipDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
+  const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
-  const t = (key: string) => props.store.t(key);
+  const t = (key: string, args?: Record<string, string>) => props.store.t(key, args);
   const status = computed(() => props.heightCalibration?.status ?? "None");
 
   const phase = computed(() => {
@@ -106,47 +158,115 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   });
 
   const eye = () => props.eyeHeightMetres ?? props.heightCalibration?.eyeHeightMetres ?? defaultStandingHeight * eyeHeightRatio;
+  const skeletonEye = () => props.skeletonEyeHeightMetres ?? eye();
   const standing = () => props.heightMetres ?? eye() / eyeHeightRatio;
-  const displayedHeight = () => editingEye() ? eye() : standing();
-  const canSaveValue = () => editingEye() ? props.eyeHeightSource !== "manual" : !props.hasStandingHeight;
-  const source = (): EyeHeightSource => editingEye() ? (props.eyeHeightSource ?? "unknown") : props.hasStandingHeight ? "manual" : "estimated";
-  effect(() => {
-    if (status() === "Done") field.set("eye");
-  });
+  const eyeSource = (): EyeHeightSource => props.eyeHeightSource ?? "unknown";
+  const standingSource = (): EyeHeightSource => (props.hasStandingHeight ? "manual" : "estimated");
+  const eyeLocked = () => eyeSource() !== "estimated";
+  const eyeMismatch = () => Math.abs(skeletonEye() - eye()) > eyeMismatchThresholdMetres;
+
   const fullResetCountdown = createResetCountdown<"Full">();
   const armsCountdown = createResetCountdown<"Arms">();
   const busy = () => !!phase() || action.busy() || fullResetPending();
-  const locked = () => busy() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
+  const parentLocked = () => busy() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
+  const locked = () => parentLocked() || quickMeasureBusy();
   const devicesReady = () => props.heightCalibrationAvailable ?? props.armFromControllersAvailable ?? false;
+  const quickMeasureReady = () => props.quickMeasureAvailable ?? false;
+  const isStandalone = () => props.alonePage ?? !props.onNext;
+  const quickMeasureApplied = () => quickMeasureAppliedEpoch() !== null && quickMeasureAppliedEpoch() === props.store.profileEpoch();
+  const quickMeasureSessionKey = () => {
+    const m = props.macroProportions;
+    return `${props.store.profileEpoch() ?? "none"}:${skeletonEye().toFixed(4)}:${m?.hipMinMetres.toFixed(4) ?? ""}:${m?.hipMaxMetres.toFixed(4) ?? ""}`;
+  };
 
-  function saveHeight(delta: number, clear = false) {
+  const hipValue = () => {
+    const m = props.macroProportions;
+    if (!m) return 0;
+    const draft = hipDraft();
+    const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : m.hipHeightMetres;
+    return clampValue(raw, m.hipMinMetres, m.hipMaxMetres);
+  };
+  const kneeValue = () => {
+    const m = props.macroProportions;
+    if (!m) return 0;
+    const draft = kneeDraft();
+    const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : m.kneeHeightMetres;
+    return clampValue(raw, m.kneeMinMetres, m.kneeMaxMetres);
+  };
+
+  function stepHeight(target: "standing" | "eye", delta: number) {
     const save = props.onSaveHeight;
     if (!save || locked()) return;
     const step = unit() === "metric" ? 0.01 : metrePerInch;
-    const rounded = Math.round(displayedHeight() / step) * step;
-    const metres = Math.min(maxHeight(), Math.max(minHeight(), rounded + delta));
+    const base = target === "eye" ? eye() : standing();
+    const min = target === "eye" ? minEyeHeight : minStandingHeight;
+    const max = target === "eye" ? maxEyeHeight : maxStandingHeight;
+    const rounded = Math.round(base / step) * step;
+    const metres = clampValue(rounded + delta, min, max);
     const epoch = props.store.profileEpoch();
-    void action.run(() => save({ kind: clear ? "clear" : field(), metres, epoch }), t("calibration-height-apply_error"));
+    void action.run(() => save({ kind: target, metres, epoch }), t("calibration-height-apply_error"));
   }
 
-  function scale() {
-    if (locked()) return;
+  function clearStandingHeight() {
+    const save = props.onSaveHeight;
+    if (!save || locked()) return;
     const epoch = props.store.profileEpoch();
-    const fromEye = editingEye();
-    const heightMetres = displayedHeight();
+    void action.run(() => save({ kind: "clear", metres: 0, epoch }), t("calibration-height-apply_error"));
+  }
+
+  function matchSkeletonToEyeHeight() {
+    const save = props.onSaveHeight;
+    if (!save || locked()) return;
+    const epoch = props.store.profileEpoch();
+    void action.run(() => save({ kind: "match_eye", metres: eye(), epoch }), t("calibration-height-apply_error"));
+  }
+
+  function useStandingEstimate() {
+    const apply = props.onApplyHeight;
+    if (!apply || !props.hasStandingHeight || locked()) return;
+    const epoch = props.store.profileEpoch();
+    const heightMetres = standing();
+    void action.run(async () => {
+      if (eyeLocked()) {
+        const result = await AlertDialog.show({
+          title: t("calibration-height-use_standing_estimate"),
+          description: t("calibration-height-scale_warning"),
+          actions: [
+            { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
+            { id: "scale", label: t("calibration-height-use_standing_estimate"), role: "destructive" },
+          ],
+        });
+        if (result.action !== "scale" || props.store.profileEpoch() !== epoch) return;
+      }
+      await apply({ heightMetres, epoch });
+    }, t("calibration-height-apply_error"));
+  }
+
+  function resetToStandardProportions() {
+    const reset = props.onResetDefaults;
+    if (!reset || locked()) return;
+    const epoch = props.store.profileEpoch();
     void action.run(async () => {
       const result = await AlertDialog.show({
         title: t(props.customProportions ? "calibration-height-replace_title" : "calibration-height-reset_title"),
-        description: t(fromEye ? "calibration-proportions-reset_desc" : "calibration-height-scale_warning"),
+        description: t("calibration-proportions-reset_desc"),
         actions: [
           { id: "cancel", label: t("step_mounting-cancel"), role: "cancel" },
-          { id: "scale", label: t("calibration-height-replace_confirm"), role: "destructive" },
+          { id: "reset", label: t("calibration-height-replace_confirm"), role: "destructive" },
         ],
       });
-      if (result.action !== "scale" || props.store.profileEpoch() !== epoch) return;
-      if (fromEye) await props.onResetDefaults?.({ epoch });
-      else await props.onApplyHeight?.({ heightMetres, epoch });
+      if (result.action !== "reset" || props.store.profileEpoch() !== epoch) return;
+      await reset({ epoch });
     }, t("calibration-height-apply_error"));
+  }
+
+  function commitMacro(patch: { hipHeightMetres?: number; kneeHeightMetres?: number }, gestureEpoch: ProfileEpoch | null) {
+    const save = props.onSetMacroProportions;
+    if (!save || locked() || gestureEpoch !== props.store.profileEpoch()) return;
+    void action.run(
+      () => save({ ...patch, epoch: gestureEpoch }),
+      t("calibration-proportions-save_error"),
+    );
   }
 
   function start() {
@@ -173,7 +293,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   }
 
   function runFullReset() {
-    if (busy() || armsCountdown.counting()) return;
+    if (busy() || armsCountdown.counting() || quickMeasureBusy()) return;
     action.error.set(null);
     fullResetCountdown.start(
       "Full",
@@ -185,7 +305,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
   function runArmsFromControllers() {
     const save = props.onChangeProportions;
-    if (!save || busy() || fullResetCountdown.counting()) return;
+    if (!save || busy() || fullResetCountdown.counting() || quickMeasureBusy()) return;
     if (!armsCountdown.counting() && props.armFromControllersAvailable === false) return;
     const epoch = props.store.profileEpoch();
     action.error.set(null);
@@ -203,31 +323,50 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     );
   }
 
-  const bigDelta = () => unit() === "metric" ? 0.1 : 12 * metrePerInch;
-  const smallDelta = () => unit() === "metric" ? 0.01 : metrePerInch;
-  const bigLabel = () => unit() === "metric" ? "10" : "1";
+  const bigDelta = () => (unit() === "metric" ? 0.1 : 12 * metrePerInch);
+  const smallDelta = () => (unit() === "metric" ? 0.01 : metrePerInch);
+  const bigLabel = () => (unit() === "metric" ? "10" : "1");
   const smallLabel = () => "1";
-  const bigUnit = () => unit() === "metric" ? "cm" : "ft";
-  const smallUnit = () => unit() === "metric" ? "cm" : "in";
+  const bigUnit = () => (unit() === "metric" ? "cm" : "ft");
+  const smallUnit = () => (unit() === "metric" ? "cm" : "in");
   const compact = () => props.router.breakpoints().compactShell;
 
-  const adjust = (direction: "minus" | "plus", size: "big" | "small") => {
+  const adjustStanding = (direction: "minus" | "plus", size: "big" | "small") => {
     const minus = direction === "minus";
     const big = size === "big";
     const value = () => `${minus ? "−" : "+"}${big ? bigLabel() : smallLabel()}`;
-    const suffix = () => big ? bigUnit() : smallUnit();
+    const suffix = () => (big ? bigUnit() : smallUnit());
     return (
       <Button
         testID={`height-step-${direction}-${size}`}
         variant="secondary"
         class={compact() ? "min-h-12 flex-1 flex-col gap-0 rounded-lg py-2" : "w-16 flex-col gap-0 rounded-lg py-2"}
-        accessibilityLabel={`${value()} ${suffix()}`}
-        disabled={!props.onSaveHeight || locked() || (minus ? displayedHeight() <= minHeight() + 1e-4 : displayedHeight() >= maxHeight() - 1e-4)}
-        onPress={() => saveHeight((minus ? -1 : 1) * (big ? bigDelta() : smallDelta()))}
+        accessibilityLabel={`${t("calibration-height-standing")} ${value()} ${suffix()}`}
+        disabled={!props.onSaveHeight || locked() || (minus ? standing() <= minStandingHeight + 1e-4 : standing() >= maxStandingHeight - 1e-4)}
+        onPress={() => stepHeight("standing", (minus ? -1 : 1) * (big ? bigDelta() : smallDelta()))}
       >
         <Text class="text-(length:--type-base) font-bold tabular-nums text-foreground">{value()}</Text>
         <Text class="text-(length:--type-xs) text-muted-foreground">{suffix()}</Text>
       </Button>
+    );
+  };
+
+  const adjustEye = (direction: "minus" | "plus", size: "big" | "small") => {
+    const minus = direction === "minus";
+    const big = size === "big";
+    const value = () => `${minus ? "−" : "+"}${big ? bigLabel() : smallLabel()}`;
+    const suffix = () => (big ? bigUnit() : smallUnit());
+    return (
+      <Button
+        testID={`height-eye-step-${direction}-${size}`}
+        size="sm"
+        variant="secondary"
+        class="min-w-12 rounded-md px-2"
+        accessibilityLabel={`${t("calibration-height-eye")} ${value()} ${suffix()}`}
+        label={`${value()} ${suffix()}`}
+        disabled={!props.onSaveHeight || locked() || (minus ? eye() <= minEyeHeight + 1e-4 : eye() >= maxEyeHeight - 1e-4)}
+        onPress={() => stepHeight("eye", (minus ? -1 : 1) * (big ? bigDelta() : smallDelta()))}
+      />
     );
   };
 
@@ -268,59 +407,123 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
       <View class="absolute bottom-3 left-3 right-3 top-20 items-center justify-end sm:bottom-4 sm:left-4 sm:right-4">
         <Scroll class="min-h-0 w-full max-w-xl shrink rounded-xl border border-border bg-card/95" contentClass="gap-3 p-3 sm:p-4">
           <View class="gap-3">
-            <View class="flex-row items-center gap-2">
-              <Button testID="height-standing" class="min-w-0 flex-1" variant={editingEye() ? "secondary" : "primary"}
-                label={`${t("calibration-height-standing")} ${props.hasStandingHeight ? "" : "≈ "}${formatStandingHeight(standing(), unit())}`}
-                disabled={locked()} onPress={() => field.set("standing")} />
-              <Button testID="height-eye" class="min-w-0 flex-1" variant={editingEye() ? "primary" : "secondary"}
-                label={`${t("calibration-height-eye")} ${formatStandingHeight(eye(), unit())}`}
-                disabled={locked()} onPress={() => field.set("eye")} />
-            </View>
-            <View class="flex-row items-stretch gap-2">
-              <If when={!compact()}>{adjust("minus", "big")}{adjust("minus", "small")}</If>
-              <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
-                <View class="min-w-0 flex-1 items-center">
-                  <Text testID="height-readout" class="text-(length:--type-2xl) font-bold tabular-nums text-foreground">
-                    {formatStandingHeight(displayedHeight(), unit())}
-                  </Text>
-                  <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(sourceKeys[source()])}</Text>
-                </View>
-                <View class={compact() ? "flex-row gap-1" : "gap-1"}>
-                  <Button size="sm" variant={unit() === "metric" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
-                    label={t("calibration-unit-metric")} onPress={() => unit.set("metric")} />
-                  <Button size="sm" variant={unit() === "imperial" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
-                    label={t("calibration-unit-imperial")} onPress={() => unit.set("imperial")} />
-                </View>
+            {/* Standing Height */}
+            <View class="gap-2">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-height-standing")}</Text>
+                <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(sourceKeys[standingSource()])}</Text>
               </View>
-              <If when={!compact()}>{adjust("plus", "small")}{adjust("plus", "big")}</If>
-            </View>
-            <If when={compact()}>
               <View class="flex-row items-stretch gap-2">
-                {adjust("minus", "big")}{adjust("minus", "small")}{adjust("plus", "small")}{adjust("plus", "big")}
+                <If when={!compact()}>{adjustStanding("minus", "big")}{adjustStanding("minus", "small")}</If>
+                <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
+                  <View class="min-w-0 flex-1 items-center">
+                    <Text testID="height-readout" class="text-(length:--type-2xl) font-bold tabular-nums text-foreground">
+                      {formatHeight(standing(), unit())}
+                    </Text>
+                  </View>
+                  <View class={compact() ? "flex-row gap-1" : "gap-1"}>
+                    <Button size="sm" variant={unit() === "metric" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
+                      label={t("calibration-unit-metric")} onPress={() => unit.set("metric")} />
+                    <Button size="sm" variant={unit() === "imperial" ? "primary" : "ghost"} class="min-h-8 min-w-12 rounded px-2"
+                      label={t("calibration-unit-imperial")} onPress={() => unit.set("imperial")} />
+                  </View>
+                </View>
+                <If when={!compact()}>{adjustStanding("plus", "small")}{adjustStanding("plus", "big")}</If>
               </View>
-            </If>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <If when={canSaveValue()}>
-                <Button testID="height-save" variant="secondary" size="sm" label={t("calibration-height-save")}
-                  disabled={!props.onSaveHeight || locked()} onPress={() => saveHeight(0)} />
+              <If when={compact()}>
+                <View class="flex-row items-stretch gap-2">
+                  {adjustStanding("minus", "big")}{adjustStanding("minus", "small")}{adjustStanding("plus", "small")}{adjustStanding("plus", "big")}
+                </View>
               </If>
-              <If when={!editingEye() && props.hasStandingHeight}>
-                <Button testID="height-clear" variant="ghost" size="sm" label={t("calibration-height-clear")}
-                  disabled={!props.onSaveHeight || locked()} onPress={() => saveHeight(0, true)} />
+              <If when={eyeLocked()}>
+                <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/50 px-3 py-2">
+                  <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t("calibration-height-eye_locked")}</Text>
+                  <View class="flex-row flex-wrap items-center gap-1.5">
+                    <If when={!props.hasStandingHeight && props.onSaveHeight}>
+                      <Button
+                        testID="height-save"
+                        size="sm"
+                        variant="secondary"
+                        label={t("calibration-height-save")}
+                        disabled={locked()}
+                        onPress={() => stepHeight("standing", 0)}
+                      />
+                    </If>
+                    <If when={props.hasStandingHeight && props.onApplyHeight}>
+                      <Button
+                        testID="height-scale"
+                        size="sm"
+                        variant="secondary"
+                        label={t("calibration-height-use_standing_estimate")}
+                        disabled={locked()}
+                        onPress={useStandingEstimate}
+                      />
+                    </If>
+                  </View>
+                </View>
               </If>
-              <Button testID="height-scale" variant="secondary" size="sm"
-                label={t(editingEye() ? "calibration-height-scale_eye" : "calibration-height-scale_standing")}
-                disabled={locked() || (editingEye() ? !props.onResetDefaults : !props.onApplyHeight || !props.hasStandingHeight)} onPress={scale} />
             </View>
-            <Button
-              testID="start-height-calibration"
-              variant="primary"
-              class="w-full rounded-lg"
-              label={t("calibration-height-measure_vr")}
-              disabled={!devicesReady() || locked()}
-              busy={action.busy()}
-              onPress={start}
-            />
+
+            {/* Primary VR Height Calibration CTA & Optional 3-Point Controller Quick Measure */}
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Button
+                testID="start-height-calibration"
+                variant="primary"
+                class="min-w-0 flex-1 rounded-lg"
+                label={t("calibration-height-measure_vr")}
+                disabled={!devicesReady() || locked()}
+                busy={action.busy()}
+                onPress={start}
+              />
+              <If when={props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
+                <Button
+                  testID="scaled-quick-measure"
+                  variant={quickMeasureOpen() ? "primary" : "secondary"}
+                  class="rounded-lg"
+                  icon="ruler"
+                  label={t("calibration-quick_measure-open")}
+                  disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
+                  onPress={() => {
+                    quickMeasureAppliedEpoch.set(null);
+                    quickMeasureOpen.update((v) => !v);
+                  }}
+                />
+              </If>
+            </View>
+            <If when={quickMeasureOpen() && props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
+              <Each of={[quickMeasureSessionKey()]} key={(key) => key}>
+                {() => {
+                  const capturedEpoch = props.store.profileEpoch();
+                  return (
+                    <QuickLegMeasurePanel
+                      t={t}
+                      epoch={capturedEpoch}
+                      currentEpoch={() => props.store.profileEpoch()}
+                      available={quickMeasureReady()}
+                      locked={parentLocked()}
+                      delayMs={resolveCountdownDelayMs}
+                      audio={props.audio}
+                      onActiveChange={(active) => quickMeasureBusy.set(active)}
+                      onSample={props.onSampleControllerHeight!}
+                      onEvaluate={props.onEvaluateQuickLegMeasure!}
+                      onApply={async ({ hipHeightMetres, kneeHeightMetres, epoch }) => {
+                        await props.onSetMacroProportions!({ hipHeightMetres, kneeHeightMetres, epoch });
+                        quickMeasureAppliedEpoch.set(epoch);
+                      }}
+                      onClose={() => {
+                        quickMeasureBusy.set(false);
+                        quickMeasureOpen.set(false);
+                      }}
+                    />
+                  );
+                }}
+              </Each>
+            </If>
+            <If when={quickMeasureApplied()}>
+              <Text testID="quick-measure-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
+                {t("calibration-quick_measure-applied")}
+              </Text>
+            </If>
             <If when={!devicesReady()}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-devices_required")}</Text>
             </If>
@@ -332,18 +535,194 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                 {t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}
               </Text>
             </If>
+
+            {/* Eye Height Mismatch Warning (shown inline whenever skeleton diverges from saved eye height) */}
+            <If when={eyeMismatch()}>
+              <View testID="height-eye-mismatch" class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+                <Text class="min-w-0 flex-1 text-(length:--type-xs) text-foreground">
+                  {t("calibration-height-eye_mismatch", {
+                    skeletonCm: (skeletonEye() * 100).toFixed(1),
+                    eyeCm: (eye() * 100).toFixed(1),
+                  })}
+                </Text>
+                <If when={props.onSaveHeight}>
+                  <Button
+                    testID="height-match-eye"
+                    size="sm"
+                    variant="secondary"
+                    label={t("calibration-height-match_eye")}
+                    disabled={locked()}
+                    onPress={matchSkeletonToEyeHeight}
+                  />
+                </If>
+              </View>
+            </If>
+
+            {/* L1 Macro Proportions Sliders (Hip Height & Knee Height, Eye-Height Conserving) */}
+            <If when={props.macroProportions}>
+              {(macro) => (
+                <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
+                  {() => (
+                    <View testID="macro-proportions-section" class="gap-3 rounded-lg border border-border bg-secondary/40 p-3">
+                      <View class="gap-1">
+                        <View class="flex-row items-baseline justify-between gap-2">
+                          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_hip")}</Text>
+                          <Text testID="macro-hip-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                            {formatCm(hipValue())}
+                          </Text>
+                        </View>
+                        <Slider
+                          testID="macro-hip-slider"
+                          accessibilityLabel={t("calibration-height-macro_hip")}
+                          min={macro().hipMinMetres}
+                          max={macro().hipMaxMetres}
+                          step={0.005}
+                          value={hipValue()}
+                          disabled={!props.onSetMacroProportions || locked() || macro().hipMaxMetres <= macro().hipMinMetres + 1e-4}
+                          onChange={({ value }) => {
+                            const prev = hipDraft();
+                            hipDraft.set({
+                              epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                              value: Number(value),
+                            });
+                          }}
+                          onChangeEnd={({ value }) => {
+                            const startEpoch = hipDraft()?.epoch ?? props.store.profileEpoch();
+                            const metres = Number(value);
+                            hipDraft.set(null);
+                            commitMacro({ hipHeightMetres: metres }, startEpoch);
+                          }}
+                        />
+                        <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-macro_hip_hint")}</Text>
+                      </View>
+
+                      <View class="gap-1">
+                        <View class="flex-row items-baseline justify-between gap-2">
+                          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_knee")}</Text>
+                          <Text testID="macro-knee-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                            {formatCm(kneeValue())}
+                          </Text>
+                        </View>
+                        <Slider
+                          testID="macro-knee-slider"
+                          accessibilityLabel={t("calibration-height-macro_knee")}
+                          min={macro().kneeMinMetres}
+                          max={macro().kneeMaxMetres}
+                          step={0.005}
+                          value={kneeValue()}
+                          disabled={!props.onSetMacroProportions || locked() || macro().kneeMaxMetres <= macro().kneeMinMetres + 1e-4}
+                          onChange={({ value }) => {
+                            const prev = kneeDraft();
+                            kneeDraft.set({
+                              epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                              value: Number(value),
+                            });
+                          }}
+                          onChangeEnd={({ value }) => {
+                            const startEpoch = kneeDraft()?.epoch ?? props.store.profileEpoch();
+                            const metres = Number(value);
+                            kneeDraft.set(null);
+                            commitMacro({ kneeHeightMetres: metres }, startEpoch);
+                          }}
+                        />
+                        <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-macro_knee_hint")}</Text>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              )}
+            </If>
+
+            {/* Collapsible Eye Height & Reset Details */}
+            <Collapsible
+              open={eyeDetailsOpen()}
+              onOpenChange={({ open }) => eyeDetailsOpen.set(open)}
+              label={`${t("calibration-height-eye_details")} · ${formatHeight(eye(), unit())}`}
+            >
+              <View testID="eye-height-details" class="gap-2">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text testID="height-eye-readout" class="text-(length:--type-base) font-semibold tabular-nums text-foreground">
+                    {formatHeight(eye(), unit())}
+                  </Text>
+                  <Text testID="height-eye-source" class="text-(length:--type-xs) text-muted-foreground">
+                    {t(sourceKeys[eyeSource()])}
+                  </Text>
+                </View>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  {adjustEye("minus", "big")}
+                  {adjustEye("minus", "small")}
+                  {adjustEye("plus", "small")}
+                  {adjustEye("plus", "big")}
+                </View>
+                <View class="flex-row flex-wrap items-center gap-2 pt-1">
+                  <If when={props.hasStandingHeight && props.onSaveHeight}>
+                    <Button
+                      testID="height-clear"
+                      size="sm"
+                      variant="ghost"
+                      label={t("calibration-height-clear")}
+                      disabled={locked()}
+                      onPress={clearStandingHeight}
+                    />
+                  </If>
+                  <If when={props.onResetDefaults}>
+                    <Button
+                      testID="height-reset-defaults"
+                      size="sm"
+                      variant="secondary"
+                      label={t("calibration-height-reset_standard")}
+                      disabled={locked()}
+                      onPress={resetToStandardProportions}
+                    />
+                  </If>
+                </View>
+              </View>
+            </Collapsible>
+
+            {/* Collapsible 4-Step Ordered Symptom Guide */}
+            <Collapsible
+              open={symptomsOpen()}
+              onOpenChange={({ open }) => symptomsOpen.set(open)}
+              label={t("calibration-height-symptoms_title")}
+            >
+              <View testID="proportions-symptoms-list" class="gap-2">
+                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_1")}</Text>
+                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_2")}</Text>
+                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_3")}</Text>
+                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_4")}</Text>
+              </View>
+            </Collapsible>
+
+            {/* Physical Body vs. Game/Avatar Offsets Guidance */}
+            <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">
+                {t("calibration-height-physical_vs_avatar")}
+              </Text>
+              <If when={isStandalone()}>
+                <Button
+                  testID="scaled-game-offsets"
+                  size="sm"
+                  variant="ghost"
+                  label={t("calibration-height-open_game_offsets")}
+                  disabled={locked()}
+                  onPress={() => props.router.navigate("/settings/game-offsets")}
+                />
+              </If>
+            </View>
+
             <If when={!props.onSaveHeight}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
             </If>
             <CalibrationError message={action.error()} />
 
+            {/* Footer Navigation & Actions */}
             <View class="flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-2">
                 <If when={props.onBack}>
                   <Button size="sm" variant="ghost" icon="arrow-left" disabled={locked()} label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
                 </If>
                 <Button testID="scaled-manual-proportions" size="sm" variant="secondary" disabled={locked()} label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
-                <Button size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
+                <Button testID="scaled-autobone" size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
                 <If when={props.onChangeProportions}>
                   <Button
                     testID="scaled-arms-from-controllers"
@@ -362,11 +741,11 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         label={t(
                           props.armFromControllersAvailable === false
                             ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
-                            : "onboarding-manual_proportions-arms_from_controllers-tip",
+                            : "calibration-quick_measure-arms_only_note",
                         )}
                       />
                     )}
-                    disabled={busy() || !!fullResetCountdown.counting() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
+                    disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
                     onPress={runArmsFromControllers}
                   />
                 </If>
@@ -380,7 +759,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                   accessibilityLabel={t("reset-full")}
                   label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
                   busy={fullResetPending()}
-                  disabled={busy() || !!armsCountdown.counting()}
+                  disabled={busy() || !!armsCountdown.counting() || quickMeasureBusy()}
                   onPress={runFullReset}
                 />
                 <If when={props.onNext}>

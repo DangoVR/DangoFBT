@@ -32,7 +32,7 @@ pub use settings::{
 };
 pub use store::ConfigStore;
 pub use ui_fields::{OscBridgeMode, OscBridgeSettings, UiSettingValue};
-pub use user::UserProfile;
+pub use user::{MacroProportions, UserProfile};
 
 pub(crate) use json::{bone_name, float, parse_bone};
 pub(crate) use user::{

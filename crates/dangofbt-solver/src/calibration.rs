@@ -7,11 +7,16 @@ use dangofbt_domain::{
 
 mod diagnostics;
 mod functional;
+mod quick_measure;
 mod session;
 mod sides;
 mod window;
 
 pub use diagnostics::{StepAxisReport, StepMotionWindow};
+pub use quick_measure::{
+    QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureResult,
+    QuickMeasureSample, evaluate_quick_leg_measure, quick_measure_tilt_deg,
+};
 use window::{Movement, StepPose};
 
 /// One position/orientation pair from the headset.
@@ -77,6 +82,8 @@ pub struct HeightCalibration {
     floor_at: Option<MonoTime>,
     last_head_sample: Option<MonoTime>,
     floor: Option<f32>,
+    floor_controller_origin_y: Option<f32>,
+    floor_controller_forward_y: Option<f32>,
     height: f32,
     stability: Stability,
 }
@@ -197,6 +204,8 @@ impl HeightCalibration {
                 reference
             };
             self.floor = Some(floor.min(origin));
+            self.floor_controller_origin_y = Some(origin);
+            self.floor_controller_forward_y = Some(forward_y);
             self.floor_at = Some(at);
             self.status = WaitingForRise;
         }
@@ -272,6 +281,16 @@ impl HeightCalibration {
             (HeightCalibrationStatus::Done, Some(floor)) => Some(Metres(floor)),
             _ => None,
         }
+    }
+
+    /// Raw controller origin Y recorded during the floor dwell, in metres.
+    pub const fn floor_controller_origin_y(&self) -> Option<f32> {
+        self.floor_controller_origin_y
+    }
+
+    /// Controller forward-axis Y component recorded during the floor dwell.
+    pub const fn floor_controller_forward_y(&self) -> Option<f32> {
+        self.floor_controller_forward_y
     }
 }
 

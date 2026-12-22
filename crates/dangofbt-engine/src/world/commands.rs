@@ -13,7 +13,7 @@ pub(in crate::world) use step_sides::StepSides;
 use std::num::NonZeroU64;
 
 use dangofbt_domain::{Command, CommandError, CommandReceipt, JobId, MonoTime, ResetKind};
-use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
+use dangofbt_solver::{AutoBoneFailure, ResetLifecycle, SkeletonSolver};
 
 use self::profiles::{ProfileMutation, ProfileScope};
 use self::resets::height_running;
@@ -139,8 +139,10 @@ impl World {
             | Command::SetStandingHeight { .. }
             | Command::SaveEyeHeight { .. }
             | Command::ScaleFromStandingHeight { .. }
+            | Command::ScaleToEyeHeight { .. }
             | Command::ImportBodyProportions { .. }
             | Command::SetBoneProportions { .. }
+            | Command::SetMacroProportions { .. }
             | Command::CalibrateArmProportionsFromControllers { .. }
                 if self.calibration.height_in_progress() =>
             {
@@ -322,18 +324,16 @@ impl World {
                 epoch,
             } => self.cmd_set_user_eye_height(*eye_height_metres, *epoch, solver, sink),
             Command::SetStandingHeight { metres, epoch } => {
-                self.check_epoch(*epoch)?;
-                self.profiles
-                    .user
-                    .set_standing_height(*metres)
-                    .map(Change::persistent)
-                    .map_err(|_| CommandError::Precondition("invalid standing height"))
+                self.cmd_set_standing_height(*metres, *epoch, solver, sink)
             }
             Command::SaveEyeHeight { metres, epoch } => {
-                self.cmd_save_eye_height(*metres, *epoch, sink)
+                self.cmd_save_eye_height(*metres, *epoch, solver, sink)
             }
             Command::ScaleFromStandingHeight { metres, epoch } => {
                 self.cmd_scale_from_standing(*metres, *epoch, solver, sink)
+            }
+            Command::ScaleToEyeHeight { epoch } => {
+                self.cmd_scale_to_eye_height(*epoch, solver, sink)
             }
             Command::ImportBodyProportions {
                 updates,
@@ -346,6 +346,17 @@ impl World {
                 reset_to_defaults,
                 epoch,
             } => self.cmd_set_bone_proportions(updates, *reset_to_defaults, *epoch, solver, sink),
+            Command::SetMacroProportions {
+                hip_height_metres,
+                knee_height_metres,
+                epoch,
+            } => self.cmd_set_macro_proportions(
+                *hip_height_metres,
+                *knee_height_metres,
+                *epoch,
+                solver,
+                sink,
+            ),
             Command::CalibrateArmProportionsFromControllers { epoch } => {
                 self.cmd_calibrate_arm_proportions_from_controllers(*epoch, solver, sink)
             }
@@ -465,16 +476,22 @@ impl World {
                             .expect("validated calibration height");
                         user.eye_height_source = dangofbt_domain::EyeHeightSource::Measured;
                     } else {
-                        user.save_eye_height(height.0, dangofbt_domain::EyeHeightSource::Measured)
-                            .expect("validated calibration height");
+                        user.save_eye_height_and_scale(
+                            height.0,
+                            dangofbt_domain::EyeHeightSource::Measured,
+                        )
+                        .expect("validated calibration height");
                     }
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
                     }
-                    if job == HeightJob::Scale {
-                        self.apply_user_proportions(solver);
-                    }
+                    self.apply_user_proportions(solver);
                     self.fallback.invalidate_both();
+                    self.invalidate_autobone(
+                        AutoBoneFailure::InterruptedByConfigChange,
+                        false,
+                        sink,
+                    );
                     save = true;
                 }
             }

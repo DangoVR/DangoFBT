@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { GuideMotion } from "../../components/Viewport3D";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
-import { Badge, Button, Card, Icon, Progress, Switch, type Status } from "../../ui";
+import { Badge, Button, Card, Collapsible, Icon, Progress, Switch, type Status } from "../../ui";
 import type { ProfileEpoch } from "../../store";
 import { StepMotionGuide } from "./StepMotionGuide";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
@@ -15,6 +15,8 @@ import type {
 export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
   autobone?: AutoBoneState | null;
   heightMetres?: number | null;
+  /** Resolved ankle-to-floor offset (FOOT_DISTANCE) added to leg estimates for floor-relative Hip/Knee heights. */
+  footDistanceMetres?: number | null;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   onStartAutoBone?: (event: { preserveUserHeight: boolean; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onFinishAutoBone?: (jobId: number) => void | Promise<void>;
@@ -90,6 +92,7 @@ const cueMotion = {
 export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const preserveUserHeight = signal(true);
   const appliedFeedback = signal(false);
+  const detailsOpen = signal(false);
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t = (key: string, args?: Readonly<Record<string, string | number>>) => props.store.t(key, args);
@@ -399,10 +402,16 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               </Text>
             </View>
             <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-              {t("calibration-autobone-recording-coverage", {
-                hmdCm: fmtCm(rec().hmdExcursionMetres),
-                kneeDeg: rec().kneeExcursionDeg.toFixed(0),
-              })}
+              {() => {
+                const base = t("calibration-autobone-recording-coverage", {
+                  hmdCm: fmtCm(rec().hmdExcursionMetres),
+                  kneeDeg: rec().kneeExcursionDeg.toFixed(0),
+                });
+                const torso = rec().torsoPitchExcursionDeg;
+                return torso != null
+                  ? `${base} · ${t("calibration-autobone-recording-torso", { torsoDeg: torso.toFixed(0) })}`
+                  : base;
+              }}
             </Text>
             <View class="flex-row flex-wrap gap-2 pt-1">
               <Button
@@ -536,11 +545,79 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
                 {t("calibration-autobone-review-weak")}
               </Text>
             </If>
-            <View class="gap-1.5">
-              <Each of={readyEstimates()} key={(est) => est.bone}>
-                {(est) => <EstimateRow estimate={est()} t={t} />}
-              </Each>
-            </View>
+            {(() => {
+              const estimates = readyEstimates();
+              const byBone = new Map(estimates.map((est) => [est.bone, est] as const));
+              const upperLeg = byBone.get("UPPER_LEG");
+              const lowerLeg = byBone.get("LOWER_LEG");
+              const footDistance = props.footDistanceMetres ?? 0;
+              const isReliable = (list: readonly (AutoBoneBoneEstimate | undefined)[]) =>
+                list.every((item) => item && (item.support === "dataDriven" || item.support === "bandCoupled"));
+              const summaryRows: Array<{
+                id: string;
+                label: string;
+                prev: number;
+                next: number;
+                reliable: boolean;
+              }> = [];
+              if (upperLeg && lowerLeg) {
+                summaryRows.push({
+                  id: "hip",
+                  label: t("calibration-autobone-summary-hip"),
+                  prev: upperLeg.previousMetres + lowerLeg.previousMetres + footDistance,
+                  next: upperLeg.estimatedMetres + lowerLeg.estimatedMetres + footDistance,
+                  reliable: isReliable([upperLeg, lowerLeg]),
+                });
+              }
+              if (lowerLeg) {
+                summaryRows.push({
+                  id: "knee",
+                  label: t("calibration-autobone-summary-knee"),
+                  prev: lowerLeg.previousMetres + footDistance,
+                  next: lowerLeg.estimatedMetres + footDistance,
+                  reliable: isReliable([lowerLeg]),
+                });
+              }
+              return (
+                <View class="gap-2">
+                  <If when={summaryRows.length > 0}>
+                    <View testID="autobone-summary-rows" class="gap-1.5">
+                      <Each of={summaryRows} key={(row) => row.id}>
+                        {(row) => (
+                          <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-3 py-2">
+                            <View class="min-w-0 flex-1 gap-0.5">
+                              <Text class="text-(length:--type-sm) font-medium text-foreground">{row().label}</Text>
+                              <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                                {t("calibration-autobone-estimate-delta", {
+                                  prevCm: fmtCm(row().prev),
+                                  nextCm: fmtCm(row().next),
+                                  deltaCm: fmtSignedCm(row().next - row().prev),
+                                })}
+                              </Text>
+                            </View>
+                            <Badge
+                              status={row().reliable ? "ok" : "warning"}
+                              label={t(row().reliable ? "calibration-autobone-summary-reliable" : "calibration-autobone-summary-recheck")}
+                            />
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                  <Collapsible
+                    open={detailsOpen()}
+                    onOpenChange={({ open }) => detailsOpen.set(open)}
+                    label={t("calibration-autobone-review-details", { count: estimates.length })}
+                  >
+                    <View testID="autobone-bone-details" class="gap-1.5">
+                      <Each of={estimates} key={(est) => est.bone}>
+                        {(est) => <EstimateRow estimate={est()} t={t} />}
+                      </Each>
+                    </View>
+                  </Collapsible>
+                </View>
+              );
+            })()}
 
             <View class="flex-row flex-wrap gap-2 pt-2">
               <Button
@@ -580,7 +657,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               variant="ghost"
               icon="arrow-left"
               label={t("onboarding-previous_step")}
-              onPress={() => goBack(props, "/onboarding/body-proportions/manual")}
+              onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
             />
           </If>
           <Button

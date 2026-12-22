@@ -31,17 +31,21 @@ const IDLE_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RECORDING_STATUS_THROTTLE: Duration = Duration::from_millis(200);
 const NEUTRAL_DURATION: Duration = Duration::from_secs(4);
 const TOTAL_DURATION: Duration = Duration::from_secs(40);
-const EARLY_FINISH_AFTER: Duration = Duration::from_secs(24);
+const EARLY_FINISH_AFTER: Duration = Duration::from_secs(16);
+const EARLY_FINISH_FALLBACK_AFTER: Duration = Duration::from_secs(24);
 const DROPOUT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_HMD_TELEPORT_STEP_M: f32 = 0.15;
 const EARLY_FINISH_HMD_EXCURSION_M: f32 = 0.16;
 const EARLY_FINISH_KNEE_EXCURSION_DEG: f32 = 22.0;
+const EARLY_FINISH_TORSO_PITCH_DEG: f32 = 20.0;
 const MOTION_WINDOW: usize = 10;
 const MIN_NEUTRAL_FRAMES: usize = 8;
 const FREEZE_SLOT_THRESHOLD: u32 = 4;
 const FREEZE_MIN_LEG_ROT_DEG: f32 = 3.0;
 
 const IDX_HEAD: usize = 0;
+const IDX_TORSO_FIRST: usize = 2;
+const IDX_TORSO_LAST: usize = 6;
 const IDX_L_UL: usize = 7;
 const IDX_L_LL: usize = 8;
 const IDX_L_FOOT: usize = 9;
@@ -104,6 +108,7 @@ pub(super) struct ActiveRecording {
 struct MotionCoverage {
     head_range: Option<(f32, f32)>,
     knee_range: [Option<(f32, f32)>; 2],
+    torso_pitch_range: Option<(f32, f32)>,
     deep_windows: usize,
 }
 
@@ -115,11 +120,29 @@ impl MotionCoverage {
             return;
         }
 
-        // Match the solver's 200 ms posture averages and leg axes, not shin twist.
+        // Match the solver's 200 ms posture averages and leg/torso axes, not shin twist.
         let mut head = 0.0;
         let mut knees = [0.0; 2];
+        let mut torso_pitch = 0.0;
         for frame in frames {
             head += frame.head_position.0[1];
+            // Match the optimizer's 5-segment aggregate torso axis (UpperChest..=Hip).
+            let mut torso_sum = [0.0_f64; 3];
+            for rot in &frame.rotations[IDX_TORSO_FIRST..=IDX_TORSO_LAST] {
+                let up = rot.rotate_vector(Vector::Y);
+                torso_sum[0] += f64::from(up.0[0]);
+                torso_sum[1] += f64::from(up.0[1]);
+                torso_sum[2] += f64::from(up.0[2]);
+            }
+            let torso_norm = (torso_sum[0] * torso_sum[0]
+                + torso_sum[1] * torso_sum[1]
+                + torso_sum[2] * torso_sum[2])
+                .sqrt()
+                .max(1e-9);
+            torso_pitch += (torso_sum[1] / torso_norm)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees() as f32;
             for (sum, upper) in knees.iter_mut().zip([IDX_L_UL, IDX_R_UL]) {
                 let thigh = frame.rotations[upper].rotate_vector(Vector::Y);
                 let shin = frame.rotations[upper + 1].rotate_vector(Vector::Y);
@@ -134,6 +157,7 @@ impl MotionCoverage {
             value
         };
         let y = update(&mut self.head_range, head);
+        let _ = update(&mut self.torso_pitch_range, torso_pitch);
         let angles = [0, 1].map(|i| update(&mut self.knee_range[i], knees[i]));
         if last.sub_phase == AutoBoneRecordingSubPhase::Moving
             && self
@@ -1291,8 +1315,12 @@ impl ActiveRecording {
         let hmd_excursion_m = excursion(self.motion.head_range);
         let [left, right] = self.motion.knee_range.map(excursion);
         let knee_excursion_deg = left.min(right);
+        let torso_pitch_excursion_deg = excursion(self.motion.torso_pitch_range);
+        let coverage_time_ready = (elapsed_dur >= EARLY_FINISH_AFTER
+            && torso_pitch_excursion_deg >= EARLY_FINISH_TORSO_PITCH_DEG)
+            || elapsed_dur >= EARLY_FINISH_FALLBACK_AFTER;
         let can_finish_early = sub_phase == AutoBoneRecordingSubPhase::Moving
-            && elapsed_dur >= EARLY_FINISH_AFTER
+            && coverage_time_ready
             && self.motion.deep_windows >= 2
             && self
                 .frames
@@ -1313,6 +1341,7 @@ impl ActiveRecording {
             progress_ratio,
             hmd_excursion_m,
             knee_excursion_deg,
+            torso_pitch_excursion_deg,
             can_finish_early,
             usable_frames: self.frames.len(),
             preserve_user_height: self.preserve_user_height,

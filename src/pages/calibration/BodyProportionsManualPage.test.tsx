@@ -132,6 +132,8 @@ test("changing profiles while the export picker is open prevents writing or succ
 
 test("v21 import visibly discloses conversion and keeps the current hand geometry", async () => {
   const app = await open(fixture, editorOptions);
+  // Manual proportions opens in L2 grouped view by default; switch to L3 all-bones view to inspect individual limbs.
+  await app.press("id:proportions-toggle-grouped");
   await app.press("id:proportions-import");
   await app.waitFor(`text:${message("calibration-proportions-import_converted")}`);
   expect(app.shows("id:proportion-HAND >> text:10 cm")).toBe(true);
@@ -145,6 +147,7 @@ test("v21 import visibly discloses conversion and keeps the current hand geometr
 
 test("partial legacy import uses the current eye height after the picker closes", async () => {
   const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-toggle-grouped");
   const raw = JSON.stringify({ version: 1, skeletonParts: [{ bone: "WAIST", value: 0.24 }, { bone: "LOWER_LEG", value: 0.45 }] });
   await app.host.send("importPicker", { raw, hold: true });
   await app.press("id:proportions-import");
@@ -158,6 +161,7 @@ test("partial legacy import uses the current eye height after the picker closes"
 
 test("canceling import or changing profiles in its picker leaves measurements unchanged", async () => {
   const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-toggle-grouped");
   await app.host.send("importPicker", { raw: null });
   await app.press("id:proportions-import");
   expect(app.shows("id:proportions-transfer-status")).toBe(false);

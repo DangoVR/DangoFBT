@@ -487,6 +487,7 @@ mod tests {
             progress_ratio: 0.0,
             hmd_excursion_m: 0.0,
             knee_excursion_deg: 0.0,
+            torso_pitch_excursion_deg: 0.0,
             can_finish_early: false,
             usable_frames: 0,
             preserve_user_height: false,

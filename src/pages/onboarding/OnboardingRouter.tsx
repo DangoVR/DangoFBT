@@ -86,7 +86,7 @@ const defaultBack: Record<Exclude<OnboardingRoute, "/onboarding/home">, Onboardi
   "/onboarding/mounting/manual": "/onboarding/mounting/choose",
   "/onboarding/body-proportions/scaled": "/onboarding/mounting/choose",
   "/onboarding/body-proportions/manual": "/onboarding/body-proportions/scaled",
-  "/onboarding/body-proportions/auto": "/onboarding/body-proportions/manual",
+  "/onboarding/body-proportions/auto": "/onboarding/body-proportions/scaled",
   "/onboarding/quiz/usage": "/onboarding/body-proportions/scaled",
   "/onboarding/quiz/runtime": "/onboarding/quiz/usage",
   "/onboarding/quiz/mocap-pos": "/onboarding/quiz/usage",

@@ -641,49 +641,197 @@ fn new_user_stature_does_not_rescale_saved_or_legacy_eye_heights() {
 }
 
 #[test]
-fn heights_round_trip_in_either_order_without_replacing_measurements() {
+fn heights_round_trip_and_scale_proportionally_without_losing_custom_ratios() {
     use dangofbt_domain::EyeHeightSource;
     let mut user = UserProfile::default();
     user.set_proportions(&[("UPPER_LEG", 0.477)], false)
         .unwrap();
     let bones = user.skeleton_proportions();
-    for eye_first in [true, false] {
-        let mut profile = user.clone();
-        profile.proportions.remove("HAND");
-        if eye_first {
-            profile
-                .save_eye_height(1.61, EyeHeightSource::Measured)
-                .unwrap();
-        }
-        profile.set_standing_height(Some(1.75)).unwrap();
-        if !eye_first {
-            assert!((profile.user_height - 1.638).abs() < 1e-6);
-            assert_eq!(profile.eye_height_source, EyeHeightSource::Estimated);
-            profile
-                .save_eye_height(1.61, EyeHeightSource::Measured)
-                .unwrap();
-        }
-        assert_eq!(profile.skeleton_proportions(), bones);
-        assert_eq!(profile.user_height, 1.61);
-        assert_eq!(profile.eye_height_source, EyeHeightSource::Measured);
-        assert_eq!(profile.standing_height, Some(1.75));
-        assert_eq!(
-            UserProfile::from_json(&profile.to_json().unwrap()).unwrap(),
-            profile
-        );
-        let cfg = bincode::config::standard();
-        let bytes = bincode::encode_to_vec(&profile, cfg).unwrap();
-        let (decoded, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, cfg).unwrap();
-        assert_eq!(used, bytes.len());
-        assert_eq!(decoded, profile);
-        let mut merged = UserProfile::default();
-        merged.merge_from(&profile);
-        assert_eq!(merged, profile);
-        profile.scale_from_standing_height(1.75).unwrap();
-        assert_eq!(profile.user_height, 1.61);
-        assert_eq!(profile.eye_height_source, EyeHeightSource::Measured);
-        assert!((profile.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+    let custom_upper_ratio = bones.upper_leg / bones.eye_height().0;
+
+    // Measured eye height protects proportions when standing height is edited afterwards.
+    let mut measured = user.clone();
+    measured.proportions.remove("HAND");
+    measured
+        .save_eye_height(1.61, EyeHeightSource::Measured)
+        .unwrap();
+    measured.set_standing_height(Some(1.75)).unwrap();
+    assert_eq!(measured.skeleton_proportions(), bones);
+    assert_eq!(measured.user_height, 1.61);
+    assert_eq!(measured.eye_height_source, EyeHeightSource::Measured);
+    assert_eq!(measured.standing_height, Some(1.75));
+    assert_eq!(
+        UserProfile::from_json(&measured.to_json().unwrap()).unwrap(),
+        measured
+    );
+    let cfg = bincode::config::standard();
+    let bytes = bincode::encode_to_vec(&measured, cfg).unwrap();
+    let (decoded, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, cfg).unwrap();
+    assert_eq!(used, bytes.len());
+    assert_eq!(decoded, measured);
+    let mut merged = UserProfile::default();
+    merged.merge_from(&measured);
+    assert_eq!(merged, measured);
+
+    // Explicit scale from standing height switches to Estimated and scales proportionally
+    // rather than wiping custom bone ratios.
+    measured.scale_from_standing_height(1.75).unwrap();
+    assert!((measured.user_height - 1.638).abs() < 1e-6);
+    assert_eq!(measured.eye_height_source, EyeHeightSource::Estimated);
+    let scaled = measured.skeleton_proportions();
+    assert!((scaled.eye_height().0 - 1.638).abs() < 1e-5);
+    assert!((scaled.upper_leg / scaled.eye_height().0 - custom_upper_ratio).abs() < 1e-4);
+
+    // Estimated standing height edits follow on every edit, then save_eye_height_and_scale
+    // scales proportionally to the measured eye height.
+    let mut estimated = user;
+    estimated.set_standing_height(Some(1.75)).unwrap();
+    assert!((estimated.user_height - 1.638).abs() < 1e-6);
+    assert_eq!(estimated.eye_height_source, EyeHeightSource::Estimated);
+    assert!((estimated.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+    estimated.set_standing_height(Some(1.82)).unwrap();
+    let eye_182 = 1.82 * dangofbt_domain::SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+    assert!((estimated.user_height - eye_182).abs() < 1e-6);
+    assert!((estimated.skeleton_proportions().eye_height().0 - eye_182).abs() < 1e-5);
+    estimated
+        .save_eye_height_and_scale(1.61, EyeHeightSource::Measured)
+        .unwrap();
+    let after_measure = estimated.skeleton_proportions();
+    assert_eq!(estimated.user_height, 1.61);
+    assert_eq!(estimated.eye_height_source, EyeHeightSource::Measured);
+    assert!((after_measure.eye_height().0 - 1.61).abs() < 1e-5);
+    assert!(
+        (after_measure.upper_leg / after_measure.eye_height().0 - custom_upper_ratio).abs() < 1e-4
+    );
+}
+
+#[test]
+fn estimated_standing_height_keeps_default_shape_non_custom() {
+    let mut user = UserProfile::default();
+    assert!(user.is_default_proportions());
+    for standing in [1.75_f32, 1.85, 1.60] {
+        assert!(user.set_standing_height(Some(standing)).unwrap());
+        let expected_eye =
+            standing * dangofbt_domain::SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+        assert!((user.user_height - expected_eye).abs() < 1e-6);
+        assert!((user.skeleton_proportions().eye_height().0 - expected_eye).abs() < 1e-5);
+        assert!(user.is_default_proportions());
     }
+}
+
+#[test]
+fn macro_proportions_conserve_eye_height_and_respect_bounds() {
+    let mut user = UserProfile::default();
+    let before = user.skeleton_proportions();
+    let before_eye = before.eye_height().0;
+    let before_macro = user.macro_proportions();
+    let before_torso = before.upper_chest
+        + before.lower_chest
+        + before.upper_waist
+        + before.lower_waist
+        + before.hip;
+    let chest_share = before.upper_chest / before_torso;
+
+    // Shift hip height up by 4 cm: eye height, neck, foot_distance, torso shares, and knee ratio hold.
+    let target_hip = before_macro.hip_height_metres + 0.04;
+    assert!(user.set_macro_proportions(Some(target_hip), None).unwrap());
+    let after_hip = user.skeleton_proportions();
+    let after_hip_macro = user.macro_proportions();
+    assert!((after_hip.eye_height().0 - before_eye).abs() < 1e-5);
+    assert_eq!(after_hip.neck, before.neck);
+    assert_eq!(after_hip.foot_distance, before.foot_distance);
+    assert!((after_hip_macro.hip_height_metres - target_hip).abs() < 1e-5);
+    assert!((after_hip_macro.knee_ratio - before_macro.knee_ratio).abs() < 1e-4);
+    let after_torso = after_hip.upper_chest
+        + after_hip.lower_chest
+        + after_hip.upper_waist
+        + after_hip.lower_waist
+        + after_hip.hip;
+    assert!((after_hip.upper_chest / after_torso - chest_share).abs() < 1e-4);
+
+    // Shift knee height down by 3 cm: eye height, total leg length, and all torso segments hold.
+    let target_knee = after_hip_macro.knee_height_metres - 0.03;
+    assert!(user.set_macro_proportions(None, Some(target_knee)).unwrap());
+    let after_knee = user.skeleton_proportions();
+    let after_knee_macro = user.macro_proportions();
+    assert!((after_knee.eye_height().0 - before_eye).abs() < 1e-5);
+    assert!((after_knee_macro.hip_height_metres - target_hip).abs() < 1e-5);
+    assert!((after_knee_macro.knee_height_metres - target_knee).abs() < 1e-5);
+    assert_eq!(after_knee.upper_chest, after_hip.upper_chest);
+    assert_eq!(after_knee.hip, after_hip.hip);
+
+    // Extreme finite inputs clamp safely; non-finite inputs return an error.
+    assert!(user.set_macro_proportions(Some(f32::NAN), None).is_err());
+    assert!(
+        user.set_macro_proportions(None, Some(f32::INFINITY))
+            .is_err()
+    );
+    assert!(user.set_macro_proportions(Some(9.0), Some(0.01)).unwrap());
+    let clamped = user.skeleton_proportions();
+    assert!((clamped.eye_height().0 - before_eye).abs() < 1e-5);
+    assert!(clamped.upper_leg > 0.1 && clamped.lower_leg > 0.1);
+}
+
+#[test]
+fn malformed_negative_proportions_are_rejected_and_macro_bounds_never_panic() {
+    let bad_json =
+        r#"{"version":2,"userHeight":1.6,"proportions":{"UPPER_LEG":0.4,"LOWER_LEG":-0.5}}"#;
+    assert!(UserProfile::from_json(bad_json).is_err());
+
+    // Even if a struct is manually corrupted with negative leg lengths, macro_proportions never panics.
+    let mut manual = UserProfile::default();
+    manual.proportions.insert("UPPER_LEG".into(), 0.4);
+    manual.proportions.insert("LOWER_LEG".into(), -0.5);
+    let m = manual.macro_proportions();
+    assert!(m.hip_min_metres.is_finite() && m.knee_min_metres.is_finite());
+}
+
+#[test]
+fn sparse_profile_scaling_matches_materialized_profile() {
+    use dangofbt_domain::EyeHeightSource;
+    let mut full = UserProfile::default();
+    full.set_proportions(&[("UPPER_LEG", 0.46)], false).unwrap();
+    let mut sparse_hand = full.clone();
+    sparse_hand.proportions.remove("HAND");
+    let mut sparse_leg = full.clone();
+    sparse_leg.proportions.remove("LOWER_LEG");
+
+    full.save_eye_height_and_scale(1.80, EyeHeightSource::Manual)
+        .unwrap();
+    sparse_hand
+        .save_eye_height_and_scale(1.80, EyeHeightSource::Manual)
+        .unwrap();
+    sparse_leg
+        .save_eye_height_and_scale(1.80, EyeHeightSource::Manual)
+        .unwrap();
+    assert_eq!(
+        sparse_hand.skeleton_proportions(),
+        full.skeleton_proportions()
+    );
+    assert_eq!(
+        sparse_leg.skeleton_proportions(),
+        full.skeleton_proportions()
+    );
+}
+
+#[test]
+fn macro_noop_preserves_custom_l3_proportions_outside_nominal_bounds() {
+    let mut user = UserProfile::default();
+    user.set_proportions(&[("UPPER_LEG", 0.60), ("LOWER_LEG", 0.20)], false)
+        .unwrap();
+    let before = user.clone();
+    let macro_props = user.macro_proportions();
+    assert!(
+        !user
+            .set_macro_proportions(None, Some(macro_props.knee_height_metres))
+            .unwrap()
+    );
+    assert!(
+        !user
+            .set_macro_proportions(Some(macro_props.hip_height_metres), None)
+            .unwrap()
+    );
+    assert_eq!(user, before);
 }
 
 #[test]

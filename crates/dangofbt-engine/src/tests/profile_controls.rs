@@ -993,7 +993,7 @@ fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
 }
 
 #[test]
-fn saving_measurements_and_rescaling_bones_are_independent() {
+fn saving_measurements_and_rescaling_bones_preserve_custom_ratios() {
     use dangofbt_domain::EyeHeightSource;
     let epoch = ProfileEpoch(0);
     let mut rig = Rig::new();
@@ -1006,6 +1006,7 @@ fn saving_measurements_and_rescaling_bones_are_independent() {
         },
     );
     let bones = rig.core.skeleton_proportions();
+    let custom_upper_ratio = bones.upper_leg / bones.eye_height().0;
     rig.edit(
         2,
         Command::SaveEyeHeight {
@@ -1013,6 +1014,11 @@ fn saving_measurements_and_rescaling_bones_are_independent() {
             epoch,
         },
     );
+    let after_eye = rig.core.skeleton_proportions();
+    assert!((after_eye.eye_height().0 - 1.61).abs() < 1e-5);
+    assert!((after_eye.upper_leg / after_eye.eye_height().0 - custom_upper_ratio).abs() < 1e-4);
+
+    // With Manual eye height, editing standing height records stature without altering skeleton.
     let both = rig.edit(
         3,
         Command::SetStandingHeight {
@@ -1021,7 +1027,9 @@ fn saving_measurements_and_rescaling_bones_are_independent() {
         },
     );
     let mut rig = Rig::restart(&both);
-    assert_eq!(rig.core.skeleton_proportions(), bones);
+    assert_eq!(rig.core.skeleton_proportions(), after_eye);
+
+    // Explicit ScaleFromStandingHeight switches back to Estimated and scales proportionally.
     let scaled = rig.edit(
         4,
         Command::ScaleFromStandingHeight {
@@ -1030,10 +1038,14 @@ fn saving_measurements_and_rescaling_bones_are_independent() {
         },
     );
     let user = saved(&scaled).user();
-    assert_eq!(user.user_height, 1.61);
-    assert_eq!(user.eye_height_source, EyeHeightSource::Manual);
+    assert!((user.user_height - 1.638).abs() < 1e-5);
+    assert_eq!(user.eye_height_source, EyeHeightSource::Estimated);
     assert_eq!(user.standing_height, Some(1.75));
-    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+    let after_scale = rig.core.skeleton_proportions();
+    assert!((after_scale.eye_height().0 - 1.638).abs() < 1e-5);
+    assert!((after_scale.upper_leg / after_scale.eye_height().0 - custom_upper_ratio).abs() < 1e-4);
+
+    // Explicit reset returns to standard proportions at the profile's eye height.
     rig.edit(
         5,
         Command::SetBoneProportions {
@@ -1042,7 +1054,68 @@ fn saving_measurements_and_rescaling_bones_are_independent() {
             epoch,
         },
     );
-    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.61).abs() < 1e-5);
+    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+
+    // Macro proportions conserve eye height atomically in the live solver.
+    let before_macro = rig.core.skeleton_proportions();
+    let target_hip =
+        before_macro.upper_leg + before_macro.lower_leg + before_macro.foot_distance + 0.03;
+    rig.edit(
+        6,
+        Command::SetMacroProportions {
+            hip_height_metres: Some(target_hip),
+            knee_height_metres: None,
+            epoch,
+        },
+    );
+    let after_macro = rig.core.skeleton_proportions();
+    assert!((after_macro.eye_height().0 - before_macro.eye_height().0).abs() < 1e-5);
+    assert!(
+        (after_macro.upper_leg + after_macro.lower_leg + after_macro.foot_distance - target_hip)
+            .abs()
+            < 1e-5
+    );
+
+    // Stale profile epoch rejects SetMacroProportions and ScaleToEyeHeight without mutating state.
+    let stale = rig.advance(
+        7,
+        [
+            command(
+                70,
+                Command::SetMacroProportions {
+                    hip_height_metres: Some(target_hip - 0.05),
+                    knee_height_metres: None,
+                    epoch: ProfileEpoch(99),
+                },
+            ),
+            command(
+                71,
+                Command::ScaleToEyeHeight {
+                    epoch: ProfileEpoch(99),
+                },
+            ),
+        ],
+    );
+    assert_eq!(reply(&stale, 70), Err(CommandError::StaleEpoch));
+    assert_eq!(reply(&stale, 71), Err(CommandError::StaleEpoch));
+    assert_eq!(rig.core.skeleton_proportions(), after_macro);
+
+    // Diverge skeleton eye height via L3 bone edit, then ScaleToEyeHeight aligns it while keeping source.
+    rig.edit(
+        8,
+        Command::SetBoneProportions {
+            updates: vec![("NECK".into(), 0.16)].into_boxed_slice(),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() > 0.04);
+    let aligned = rig.edit(9, Command::ScaleToEyeHeight { epoch });
+    assert_eq!(
+        saved(&aligned).user().eye_height_source,
+        EyeHeightSource::Estimated
+    );
+    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
 }
 
 #[test]
@@ -1513,6 +1586,8 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
         },
     );
     let before = rig.core.skeleton_proportions();
+    let before_upper_ratio = before.upper_leg / before.eye_height().0;
+    let handoff_rev_before = rig.core.session_handoff_revision();
     rig.advance(4, [command(3, Command::StartEyeMeasurement)]);
     let down = Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0));
     for at in (16..=320).step_by(16) {
@@ -1532,9 +1607,23 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
             command(4, Command::Reset(ResetKind::Full)),
             command(5, Command::Reset(ResetKind::MountingStep)),
             command(6, edit.clone()),
+            command(
+                7,
+                Command::SetMacroProportions {
+                    hip_height_metres: Some(0.90),
+                    knee_height_metres: None,
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+            command(
+                8,
+                Command::ScaleToEyeHeight {
+                    epoch: ProfileEpoch(0),
+                },
+            ),
         ],
     );
-    for ticket in 4..=6 {
+    for ticket in 4..=8 {
         assert_eq!(reply(&blocked, ticket), Err(CommandError::Busy));
     }
     for at in (3328..4336).step_by(16) {
@@ -1548,11 +1637,17 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
         user.eye_height_source,
         dangofbt_domain::EyeHeightSource::Measured
     );
-    assert_eq!(rig.core.skeleton_proportions(), before);
+    let measured_props = rig.core.skeleton_proportions();
+    assert!((measured_props.eye_height().0 - 1.61).abs() < 1e-5);
+    assert!(
+        (measured_props.upper_leg / measured_props.eye_height().0 - before_upper_ratio).abs()
+            < 1e-4
+    );
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);
     assert!((status.height_result_metres.unwrap() - 1.61).abs() < 1e-5);
     let measured_floor = rig.core.floor_level();
+    assert!(rig.core.session_handoff_revision() > handoff_rev_before);
     let out = rig.edit(4400, edit);
     assert_eq!(saved(&out).user().user_height, 1.58);
     assert_eq!(rig.core.floor_level(), measured_floor);

@@ -480,20 +480,95 @@ impl World {
         Ok(Change::Persistent)
     }
 
+    pub(super) fn cmd_set_standing_height(
+        &mut self,
+        metres: Option<f32>,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let before_eye = self.profiles.user.user_height;
+        let before_props = self.profiles.user.skeleton_proportions();
+        let changed = self
+            .profiles
+            .user
+            .set_standing_height(metres)
+            .map_err(|_| CommandError::Precondition("invalid standing height"))?;
+        if changed
+            && (self.profiles.user.user_height != before_eye
+                || self.profiles.user.skeleton_proportions() != before_props)
+        {
+            self.calibration.height.cancel();
+            self.fallback.invalidate_both();
+            self.apply_user_proportions(solver);
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
     pub(super) fn cmd_save_eye_height(
         &mut self,
         metres: f32,
         epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         self.check_epoch(epoch)?;
         let changed = self
             .profiles
             .user
-            .save_eye_height(metres, EyeHeightSource::Manual)
+            .save_eye_height_and_scale(metres, EyeHeightSource::Manual)
             .map_err(|_| CommandError::Precondition("invalid eye height"))?;
         if changed {
             self.calibration.height.cancel();
+            self.fallback.invalidate_both();
+            self.apply_user_proportions(solver);
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_scale_to_eye_height(
+        &mut self,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .user
+            .scale_to_current_eye_height()
+            .map_err(|_| CommandError::Precondition("invalid eye height"))?;
+        if changed {
+            self.calibration.height.cancel();
+            self.fallback.invalidate_both();
+            self.apply_user_proportions(solver);
+            self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(Change::persistent(changed))
+    }
+
+    pub(super) fn cmd_set_macro_proportions(
+        &mut self,
+        hip_height_metres: Option<f32>,
+        knee_height_metres: Option<f32>,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let changed = self
+            .profiles
+            .user
+            .set_macro_proportions(hip_height_metres, knee_height_metres)
+            .map_err(|_| CommandError::Precondition("invalid macro proportion"))?;
+        if changed {
+            if hip_height_metres.is_some() {
+                self.fallback.invalidate_both();
+            }
+            self.apply_user_proportions(solver);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(Change::persistent(changed))

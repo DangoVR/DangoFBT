@@ -63,13 +63,26 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
   expect(resolveProportionUpdate(sample, { kind: "armFromControllers" })).toEqual({ __FROM_CONTROLLERS__: 1 });
 
   let savedHeight = 1.7;
+  let hipHeight = 0.87;
+  let kneeHeight = 0.48;
   let armReady = true;
   const calls: string[] = [];
   const snapshot = () => ({
     eyeHeightMetres: savedHeight * 0.936,
+    skeletonEyeHeightMetres: savedHeight * 0.936,
     standingHeightMetres: savedHeight,
     skeletonStandingHeightMetres: savedHeight,
     customProportions: false,
+    macroProportions: {
+      hipHeightMetres: hipHeight,
+      hipMinMetres: 0.55,
+      hipMaxMetres: 1.05,
+      kneeHeightMetres: kneeHeight,
+      kneeMinMetres: 0.32,
+      kneeMaxMetres: 0.62,
+      legRatio: 0.58,
+      kneeRatio: 0.52,
+    },
     armFromControllersAvailable: armReady,
     measurements: sample,
     heightCalibration: { status: "None" },
@@ -81,6 +94,12 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
     setUserHeight: (h, epoch) => {
       calls.push(`height:${h}:${epoch}`);
       savedHeight = h;
+      return snapshot();
+    },
+    setMacroProportions: (hip, knee, epoch) => {
+      calls.push(`macro:${hip ?? ""}:${knee ?? ""}:${epoch}`);
+      if (hip !== null) hipHeight = hip;
+      if (knee !== null) kneeHeight = knee;
       return snapshot();
     },
     setBoneProportions: (updates, reset, epoch) => {
@@ -97,9 +116,14 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
   });
 
   expect(handle.standingHeightMetres()).toBe(1.7);
+  expect(handle.macroProportions()?.hipHeightMetres).toBe(0.87);
   expect(handle.armFromControllersAvailable()).toBe(true);
   await handle.onApplyHeight({ heightMetres: 1.8, epoch: 3 });
   expect(handle.standingHeightMetres()).toBe(1.8);
+  await handle.onSetMacroProportions({ hipHeightMetres: 0.91, kneeHeightMetres: 0.50, epoch: 3 });
+  expect(handle.macroProportions()?.hipHeightMetres).toBe(0.91);
+  expect(handle.macroProportions()?.kneeHeightMetres).toBe(0.50);
+  await expect(handle.onSetMacroProportions({ hipHeightMetres: 0.85, epoch: 2 })).rejects.toThrow("The active profile changed.");
   await expect(handle.onApplyHeight({ heightMetres: 1.9, epoch: 2 })).rejects.toThrow("The active profile changed.");
   await handle.onChangeProportions({ update: { kind: "armFromControllers" }, epoch: 3 });
   expect(handle.skeletonStandingHeightMetres()).toBe(1.8);
@@ -108,7 +132,13 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
   expect(handle.standingHeightMetres()).toBe(1.8);
   await handle.onResetDefaults({ epoch: 3 });
   expect(handle.skeletonStandingHeightMetres()).toBe(1.8);
-  expect(calls).toEqual(["height:1.8:3", "props:__FROM_CONTROLLERS__:false:3", "props:UPPER_LEG:false:3", "props::true:3"]);
+  expect(calls).toEqual([
+    "height:1.8:3",
+    "macro:0.91:0.5:3",
+    "props:__FROM_CONTROLLERS__:false:3",
+    "props:UPPER_LEG:false:3",
+    "props::true:3",
+  ]);
   armReady = false;
   handle.refresh();
   expect(handle.armFromControllersAvailable()).toBe(false);

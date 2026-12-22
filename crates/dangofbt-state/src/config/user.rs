@@ -19,6 +19,19 @@ const DEFAULT_USER_HEIGHT: f32 = 1.65 * SkeletonProportions::EYE_HEIGHT_TO_HEIGH
 pub(crate) const LEGACY_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
+/// Eye-height-conserving L1 macro proportions derived from [`SkeletonProportions`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MacroProportions {
+    pub hip_height_metres: f32,
+    pub hip_min_metres: f32,
+    pub hip_max_metres: f32,
+    pub knee_height_metres: f32,
+    pub knee_min_metres: f32,
+    pub knee_max_metres: f32,
+    pub leg_ratio: f32,
+    pub knee_ratio: f32,
+}
+
 /// Height and measurements (`user/<name>.json`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserProfile {
@@ -80,45 +93,105 @@ impl UserProfile {
             .unwrap_or_else(|| self.user_height / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
     }
 
+    pub fn is_default_proportions(&self) -> bool {
+        let actual = self.skeleton_proportions();
+        let expected = SkeletonProportions::for_eye_height(Metres(self.user_height));
+        proportions_match(&actual, &expected)
+    }
+
+    pub fn macro_proportions(&self) -> MacroProportions {
+        macro_bounds(&self.skeleton_proportions())
+    }
+
     pub fn valid_standing_height(height: f32) -> bool {
         (0.97..=2.56).contains(&height)
+    }
+
+    /// Scales the active skeleton proportions to match `target_eye`, following the standard
+    /// stature curve when the profile currently has default proportions and scaling all 17
+    /// measurements proportionally (preserving custom ratios) otherwise.
+    pub fn scale_proportions_to_eye_height(
+        &mut self,
+        target_eye: f32,
+    ) -> Result<bool, ConfigError> {
+        if !Self::valid_eye_height(target_eye) {
+            return Err(ConfigError::schema("invalid eye height"));
+        }
+        let current = self.skeleton_proportions();
+        let current_eye = current.eye_height().0;
+        if current_eye.is_finite() && (current_eye - target_eye).abs() <= 1e-5 {
+            return Ok(false);
+        }
+        let mut next =
+            if !current_eye.is_finite() || current_eye <= 1e-4 || is_default_shape(&current) {
+                SkeletonProportions::for_eye_height(Metres(target_eye))
+            } else {
+                let k = target_eye / current_eye;
+                let mut scaled = current;
+                for (name, value) in proportion_fields(&mut scaled) {
+                    let (min, max) = proportion_bounds(name);
+                    *value = (*value * k).clamp(min, max);
+                }
+                renormalize_eye_height(&mut scaled, target_eye);
+                scaled
+            };
+        let updates = proportion_fields(&mut next).map(|(key, value)| (key, *value));
+        self.set_proportions_iter(updates, false)
+    }
+
+    fn materialize_missing_proportions(&mut self) {
+        let mut old = SkeletonProportions::for_eye_height(Metres(self.user_height));
+        for (key, value) in proportion_fields(&mut old) {
+            self.proportions.entry(key.to_owned()).or_insert(*value);
+        }
     }
 
     pub fn set_standing_height(&mut self, height: Option<f32>) -> Result<bool, ConfigError> {
         if height.is_some_and(|h| !Self::valid_standing_height(h)) {
             return Err(ConfigError::schema("invalid standing height"));
         }
+        if let Some(h) = height
+            && self.eye_height_source == EyeHeightSource::Estimated
+        {
+            let eye = h * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+            let mut changed = self.scale_proportions_to_eye_height(eye)?;
+            if self.user_height != eye {
+                self.materialize_missing_proportions();
+                self.user_height = eye;
+                changed = true;
+            }
+            if self.standing_height != Some(h) {
+                self.standing_height = Some(h);
+                changed = true;
+            }
+            return Ok(changed);
+        }
         if self.standing_height == height {
             return Ok(false);
-        }
-        if let Some(h) = height
-            && self.standing_height.is_none()
-            && self.eye_height_source == EyeHeightSource::Estimated
-            && self.user_height == DEFAULT_USER_HEIGHT
-        {
-            self.save_eye_height(
-                h * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO,
-                EyeHeightSource::Estimated,
-            )?;
         }
         self.standing_height = height;
         Ok(true)
     }
 
     pub fn scale_from_standing_height(&mut self, height: f32) -> Result<bool, ConfigError> {
-        let mut changed = self.set_standing_height(Some(height))?;
-        let eye = height * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
-        if self.eye_height_source == EyeHeightSource::Estimated {
-            changed |= self.user_height != eye;
-            self.user_height = eye;
+        if !Self::valid_standing_height(height) {
+            return Err(ConfigError::schema("invalid standing height"));
         }
-        let mut defaults = SkeletonProportions::for_eye_height(Metres(eye));
-        changed |= self.set_proportions_iter(
-            proportion_fields(&mut defaults)
-                .into_iter()
-                .map(|(key, value)| (key, *value)),
-            false,
-        )?;
+        let eye = height * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+        let mut changed = self.scale_proportions_to_eye_height(eye)?;
+        if self.user_height != eye {
+            self.materialize_missing_proportions();
+            self.user_height = eye;
+            changed = true;
+        }
+        if self.standing_height != Some(height) {
+            self.standing_height = Some(height);
+            changed = true;
+        }
+        if self.eye_height_source != EyeHeightSource::Estimated {
+            self.eye_height_source = EyeHeightSource::Estimated;
+            changed = true;
+        }
         Ok(changed)
     }
 
@@ -139,16 +212,184 @@ impl UserProfile {
         }
         if self.user_height != height {
             // Sparse profiles resolve omitted lengths from the prior eye height.
-            let mut old = SkeletonProportions::for_eye_height(Metres(self.user_height));
-            for (key, value) in proportion_fields(&mut old) {
-                if !self.proportions.contains_key(key) {
-                    self.proportions.insert(key.to_owned(), *value);
-                }
-            }
+            self.materialize_missing_proportions();
         }
         self.user_height = height;
         self.eye_height_source = source;
         Ok(true)
+    }
+
+    /// Saves eye height and source while proportionally scaling the skeleton to match.
+    pub fn save_eye_height_and_scale(
+        &mut self,
+        height: f32,
+        source: EyeHeightSource,
+    ) -> Result<bool, ConfigError> {
+        if !Self::valid_eye_height(height) {
+            return Err(ConfigError::schema("invalid eye height"));
+        }
+        let mut changed = self.scale_proportions_to_eye_height(height)?;
+        if self.user_height != height {
+            self.materialize_missing_proportions();
+            self.user_height = height;
+            changed = true;
+        }
+        if self.eye_height_source != source {
+            self.eye_height_source = source;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// Proportionally rescales the active skeleton to the profile's stored eye height without
+    /// changing `eye_height_source`.
+    pub fn scale_to_current_eye_height(&mut self) -> Result<bool, ConfigError> {
+        self.scale_proportions_to_eye_height(self.user_height)
+    }
+
+    /// Computes the resolved eye-height-conserving skeleton produced by applying macro
+    /// hip/knee height updates without mutating `self`.
+    pub fn preview_macro_proportions(
+        &self,
+        hip_height_metres: Option<f32>,
+        knee_height_metres: Option<f32>,
+    ) -> Result<SkeletonProportions, ConfigError> {
+        if hip_height_metres.is_some_and(|v| !v.is_finite())
+            || knee_height_metres.is_some_and(|v| !v.is_finite())
+        {
+            return Err(ConfigError::schema("invalid macro proportion"));
+        }
+        let mut p = self.skeleton_proportions();
+        if hip_height_metres.is_none() && knee_height_metres.is_none() {
+            return Ok(p);
+        }
+        let f = p.foot_distance;
+        let t_old =
+            (p.upper_chest + p.lower_chest + p.upper_waist + p.lower_waist + p.hip).max(0.0);
+        let l_old = (p.upper_leg + p.lower_leg).max(0.0);
+        let available = (t_old + l_old).max(0.0);
+
+        let l_new = if let Some(req_hip) = hip_height_metres {
+            let req_l = req_hip - f;
+            if (req_l - l_old).abs() <= 1e-6 {
+                l_old
+            } else {
+                let (l_min, l_max) = leg_length_bounds(available, l_old);
+                let eff_min = l_min.min(l_old).max(0.0);
+                let eff_max = l_max.max(l_old).min(available.min(5.0)).max(eff_min);
+                req_l.clamp(eff_min, eff_max)
+            }
+        } else {
+            l_old
+        };
+        let hip_changed = (l_new - l_old).abs() > 1e-6;
+        let t_new = (available - l_new).max(0.0);
+
+        if hip_changed {
+            let mut torso = [
+                p.upper_chest,
+                p.lower_chest,
+                p.upper_waist,
+                p.lower_waist,
+                p.hip,
+            ];
+            let default_torso = [
+                SkeletonProportions::DEFAULT.upper_chest,
+                SkeletonProportions::DEFAULT.lower_chest,
+                SkeletonProportions::DEFAULT.upper_waist,
+                SkeletonProportions::DEFAULT.lower_waist,
+                SkeletonProportions::DEFAULT.hip,
+            ];
+            let base = if t_old > 1e-5 { torso } else { default_torso };
+            let base_sum: f64 = base.iter().map(|&v| f64::from(v)).sum();
+            let target_t = f64::from(t_new);
+            for (slot, &w) in torso.iter_mut().zip(&base) {
+                *slot = ((target_t * f64::from(w) / base_sum).clamp(0.0, 2.5)) as f32;
+            }
+            for _ in 0..5 {
+                let sum: f64 = torso.iter().map(|&v| f64::from(v)).sum();
+                let diff = target_t - sum;
+                if diff.abs() <= 1e-7 {
+                    break;
+                }
+                let weight_sum: f64 = torso
+                    .iter()
+                    .filter(|&&v| if diff > 0.0 { v < 2.5 - 1e-6 } else { v > 1e-6 })
+                    .map(|&v| f64::from(v).max(1e-4))
+                    .sum();
+                if weight_sum <= 0.0 {
+                    break;
+                }
+                for v in &mut torso {
+                    let cur = f64::from(*v);
+                    if (diff > 0.0 && cur < 2.5 - 1e-6) || (diff < 0.0 && cur > 1e-6) {
+                        *v = (cur + diff * (cur.max(1e-4) / weight_sum)).clamp(0.0, 2.5) as f32;
+                    }
+                }
+            }
+            p.upper_chest = torso[0];
+            p.lower_chest = torso[1];
+            p.upper_waist = torso[2];
+            p.lower_waist = torso[3];
+            p.hip = torso[4];
+        }
+
+        let default_q = SkeletonProportions::DEFAULT.lower_leg
+            / (SkeletonProportions::DEFAULT.upper_leg + SkeletonProportions::DEFAULT.lower_leg);
+        let q_old = if l_old > 1e-5 {
+            (p.lower_leg / l_old).clamp(0.0, 1.0)
+        } else {
+            default_q
+        };
+        let (s_min, s_max) = shin_length_bounds(l_new, p.lower_leg);
+        let lower_new = if let Some(req_knee) = knee_height_metres {
+            let req_s = req_knee - f;
+            if !hip_changed && (req_s - p.lower_leg).abs() <= 1e-6 {
+                p.lower_leg
+            } else if hip_changed {
+                req_s.clamp(s_min, s_max)
+            } else {
+                let eff_min = s_min.min(p.lower_leg).max((l_new - 2.5).max(0.0)).max(0.0);
+                let eff_max = s_max.max(p.lower_leg).min(l_new.min(2.5)).max(eff_min);
+                req_s.clamp(eff_min, eff_max)
+            }
+        } else if hip_changed {
+            (l_new * q_old).clamp(s_min, s_max)
+        } else {
+            p.lower_leg
+        };
+        if hip_changed || (lower_new - p.lower_leg).abs() > 1e-6 {
+            let upper_new = (f64::from(l_new) - f64::from(lower_new)).clamp(0.0, 2.5) as f32;
+            p.lower_leg = lower_new;
+            p.upper_leg = upper_new;
+        }
+        Ok(p)
+    }
+
+    /// Atomically updates Hip Height (legs vs. torso) and/or Knee Height (shin vs. thigh) while
+    /// conserving `skeleton_proportions().eye_height()`, `neck`, and `foot_distance`.
+    pub fn set_macro_proportions(
+        &mut self,
+        hip_height_metres: Option<f32>,
+        knee_height_metres: Option<f32>,
+    ) -> Result<bool, ConfigError> {
+        let before = self.skeleton_proportions();
+        let p = self.preview_macro_proportions(hip_height_metres, knee_height_metres)?;
+        if p == before {
+            return Ok(false);
+        }
+        self.set_proportions_iter(
+            [
+                ("UPPER_CHEST", p.upper_chest),
+                ("LOWER_CHEST", p.lower_chest),
+                ("UPPER_WAIST", p.upper_waist),
+                ("LOWER_WAIST", p.lower_waist),
+                ("HIP", p.hip),
+                ("UPPER_LEG", p.upper_leg),
+                ("LOWER_LEG", p.lower_leg),
+            ],
+            false,
+        )
     }
 
     /// Rescales the default measurements for the new eye height.
@@ -186,12 +427,15 @@ impl UserProfile {
         let mut proportions = proportions_at(user_height);
         let mut explicit = BTreeMap::new();
         for (key, value) in take_object(&mut fields, "proportions")? {
-            explicit.insert(
-                key,
-                value
-                    .as_f32()
-                    .ok_or_else(|| ConfigError::schema("invalid bone proportion"))?,
-            );
+            let metres = value
+                .as_f32()
+                .ok_or_else(|| ConfigError::schema("invalid bone proportion"))?;
+            if let Some((min, max)) = known_proportion_range(&key)
+                && !(min..=max).contains(&metres)
+            {
+                return Err(ConfigError::schema("bone proportion out of range"));
+            }
+            explicit.insert(key, metres);
         }
         if raw_version.unwrap_or(1) < 2 {
             migrate_legacy_foot_distance(&mut explicit, user_height);
@@ -495,4 +739,142 @@ pub(super) fn proportions_at(height: f32) -> BTreeMap<String, f32> {
         .into_iter()
         .map(|(key, value)| (key.to_owned(), *value))
         .collect()
+}
+
+fn proportion_bounds(name: &str) -> (f32, f32) {
+    match name {
+        "FOOT_SHIFT" => (-0.5, 0.5),
+        "FOOT_DISTANCE" => (0.0, 0.25),
+        _ => (0.0, 2.5),
+    }
+}
+
+fn proportions_match(a: &SkeletonProportions, b: &SkeletonProportions) -> bool {
+    let mut a_copy = *a;
+    let mut b_copy = *b;
+    proportion_fields(&mut a_copy)
+        .into_iter()
+        .zip(proportion_fields(&mut b_copy))
+        .all(|((_, va), (_, vb))| (*va - *vb).abs() <= 1e-4)
+}
+
+fn is_default_shape(p: &SkeletonProportions) -> bool {
+    let eye = p.eye_height();
+    eye.0.is_finite()
+        && eye.0 > 1e-4
+        && proportions_match(p, &SkeletonProportions::for_eye_height(eye))
+}
+
+fn renormalize_eye_height(p: &mut SkeletonProportions, target_eye: f32) {
+    let target = f64::from(target_eye);
+    let mut bones: [(&mut f32, f64); 9] = [
+        (&mut p.neck, 2.5),
+        (&mut p.upper_chest, 2.5),
+        (&mut p.lower_chest, 2.5),
+        (&mut p.upper_waist, 2.5),
+        (&mut p.lower_waist, 2.5),
+        (&mut p.hip, 2.5),
+        (&mut p.upper_leg, 2.5),
+        (&mut p.lower_leg, 2.5),
+        (&mut p.foot_distance, 0.25),
+    ];
+    for _ in 0..9 {
+        let sum: f64 = bones.iter().map(|(v, _)| f64::from(**v)).sum();
+        let diff = target - sum;
+        if diff.abs() <= 1e-6 {
+            break;
+        }
+        let weight_sum: f64 = bones
+            .iter()
+            .filter(|(v, max)| {
+                if diff > 0.0 {
+                    f64::from(**v) < *max - 1e-7
+                } else {
+                    f64::from(**v) > 1e-7
+                }
+            })
+            .map(|(v, _)| f64::from(**v).max(1e-4))
+            .sum();
+        if weight_sum <= 0.0 {
+            break;
+        }
+        for (v, max) in &mut bones {
+            let cur = f64::from(**v);
+            let eligible = if diff > 0.0 {
+                cur < *max - 1e-7
+            } else {
+                cur > 1e-7
+            };
+            if eligible {
+                let share = diff * (cur.max(1e-4) / weight_sum);
+                **v = (cur + share).clamp(0.0, *max) as f32;
+            }
+        }
+    }
+}
+
+fn known_proportion_range(name: &str) -> Option<(f32, f32)> {
+    match name {
+        "FOOT_SHIFT" => Some((-0.5, 0.5)),
+        "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
+        | "HIPS_WIDTH" | "UPPER_LEG" | "LOWER_LEG" | "FOOT_DISTANCE" | "FOOT_LENGTH"
+        | "SHOULDERS_DISTANCE" | "SHOULDERS_WIDTH" | "UPPER_ARM" | "LOWER_ARM" | "HAND" => {
+            Some((0.0, 2.5))
+        }
+        _ => None,
+    }
+}
+
+fn leg_length_bounds(available: f32, fallback_leg: f32) -> (f32, f32) {
+    if !available.is_finite() || available <= 0.0 {
+        return (0.0, 0.0);
+    }
+    if available <= 0.05 {
+        let v = fallback_leg.clamp(0.0, available.min(5.0));
+        return (v, v);
+    }
+    let t_min = (available * 0.28).max(0.15).min(available * 0.45);
+    let l_min = (available * 0.35)
+        .max(0.25)
+        .max((available - 12.5).max(0.0))
+        .min(available - t_min)
+        .min(5.0);
+    let l_max = (available - t_min).min(5.0).max(l_min);
+    (l_min, l_max)
+}
+
+fn shin_length_bounds(l: f32, fallback_lower: f32) -> (f32, f32) {
+    if !l.is_finite() || l <= 0.0 {
+        return (0.0, 0.0);
+    }
+    if l <= 0.05 {
+        let v = fallback_lower.clamp(0.0, l.min(2.5));
+        return (v, v);
+    }
+    let min_seg = (l * 0.32).max(0.12).min(l * 0.48);
+    let s_min = min_seg.max((l - 2.5).max(0.0)).min(2.5);
+    let s_max = (l - min_seg).min(2.5).max(s_min);
+    (s_min, s_max)
+}
+
+fn macro_bounds(p: &SkeletonProportions) -> MacroProportions {
+    let f = p.foot_distance.max(0.0);
+    let t = (p.upper_chest + p.lower_chest + p.upper_waist + p.lower_waist + p.hip).max(0.0);
+    let l = (p.upper_leg + p.lower_leg).max(0.0);
+    let lower = p.lower_leg.max(0.0);
+    let available = (t + l).max(0.0);
+    let (l_min, l_max) = leg_length_bounds(available, l);
+    let (s_min, s_max) = shin_length_bounds(l, lower);
+    let hip_height = l + f;
+    let knee_height = lower + f;
+    MacroProportions {
+        hip_height_metres: hip_height,
+        hip_min_metres: (l_min + f).min(hip_height),
+        hip_max_metres: (l_max + f).max(hip_height),
+        knee_height_metres: knee_height,
+        knee_min_metres: (s_min + f).min(knee_height),
+        knee_max_metres: (s_max + f).max(knee_height),
+        leg_ratio: if available > 1e-5 { l / available } else { 0.5 },
+        knee_ratio: if l > 1e-5 { lower / l } else { 0.5 },
+    }
 }

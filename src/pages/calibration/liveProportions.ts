@@ -10,7 +10,8 @@ import type {
   ProportionsImportResult,
   ProportionsUpdate,
 } from "./BodyProportionsManualPage";
-import type { EyeHeightSource, HeightCalibrationState, SaveHeightEvent } from "./BodyProportionsScaledPage";
+import type { EyeHeightSource, HeightCalibrationState, MacroProportions, SaveHeightEvent, SetMacroProportionsEvent } from "./BodyProportionsScaledPage";
+import type { QuickMeasureEvaluation, QuickMeasureSample, QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 import { isStepApplied, type StepIssue, type StepMotion, type StepMountingState } from "./StepMountingPage";
 import type { MountingAvailability } from "./CalibrationLayout";
 
@@ -58,6 +59,7 @@ export interface AutoBoneRecordingProgress {
   readonly usableFrames: number;
   readonly hmdExcursionMetres: number;
   readonly kneeExcursionDeg: number;
+  readonly torsoPitchExcursionDeg?: number;
   readonly canFinishEarly: boolean;
   readonly preserveUserHeight: boolean;
 }
@@ -110,9 +112,12 @@ export interface UserProportionsSnapshot {
   readonly standingHeightMetres: number | null;
   readonly hasStandingHeight: boolean;
   readonly eyeHeightSource: EyeHeightSource;
+  readonly skeletonEyeHeightMetres: number | null;
   readonly skeletonStandingHeightMetres: number | null;
   readonly customProportions: boolean;
+  readonly macroProportions: MacroProportions | null;
   readonly armFromControllersAvailable?: boolean;
+  readonly quickMeasureAvailable?: boolean;
   readonly measurements: readonly ProportionMeasurement[];
   readonly heightCalibration: HeightCalibrationState | null;
   readonly poseAvailability?: MountingAvailability;
@@ -128,6 +133,16 @@ export interface NativeProportionsAdapter {
   onQuickStepCue?: (cue: "ready" | "failed") => void;
   setUserHeight(standingHeightMetres: number, epoch: number): unknown;
   saveHeight?(kind: SaveHeightEvent["kind"], metres: number, epoch: number): unknown;
+  setMacroProportions?(hipHeightMetres: number | null, kneeHeightMetres: number | null, epoch: number): unknown;
+  sampleControllerHeight?(
+    preferredSide: "left" | "right" | null,
+    referenceGravity: readonly [number, number, number] | null,
+  ): unknown;
+  evaluateQuickLegMeasure?(
+    floor: QuickMeasureSample,
+    knee: readonly QuickMeasureSample[],
+    hip: readonly QuickMeasureSample[],
+  ): unknown;
   importProportions?(json: string, epoch: number): unknown;
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
@@ -146,10 +161,23 @@ export interface LiveProportionsHandle {
   hasStandingHeight: () => boolean;
   eyeHeightMetres: () => number | null;
   eyeHeightSource: () => EyeHeightSource;
+  skeletonEyeHeightMetres: () => number | null;
+  macroProportions: () => MacroProportions | null;
   onSaveHeight: (event: SaveHeightEvent) => Promise<void>;
+  onSetMacroProportions: (event: SetMacroProportionsEvent) => Promise<void>;
+  onSampleControllerHeight?: (
+    preferredSide: "left" | "right" | null,
+    referenceGravity: readonly [number, number, number] | null,
+  ) => Promise<QuickMeasureSampleResponse>;
+  onEvaluateQuickLegMeasure?: (
+    floor: QuickMeasureSample,
+    knee: readonly QuickMeasureSample[],
+    hip: readonly QuickMeasureSample[],
+  ) => Promise<QuickMeasureEvaluation>;
   skeletonStandingHeightMetres: () => number | null;
   customProportions: () => boolean;
   armFromControllersAvailable: () => boolean;
+  quickMeasureAvailable: () => boolean;
   measurements: () => readonly ProportionMeasurement[] | null;
   heightCalibration: () => HeightCalibrationState | null;
   poseAvailability: () => MountingAvailability | undefined;
@@ -260,6 +288,7 @@ function parseAutoBoneState(raw: unknown): AutoBoneState | null {
       usableFrames: asFiniteNumber(rec.usableFrames) ?? 0,
       hmdExcursionMetres: asFiniteNumber(rec.hmdExcursionMetres) ?? 0,
       kneeExcursionDeg: asFiniteNumber(rec.kneeExcursionDeg) ?? 0,
+      torsoPitchExcursionDeg: asFiniteNumber(rec.torsoPitchExcursionDeg) ?? undefined,
       canFinishEarly: rec.canFinishEarly === true,
       preserveUserHeight: rec.preserveUserHeight !== false,
     };
@@ -424,6 +453,40 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
 
   const autobone = parseAutoBoneState(obj.autobone);
   const armFromControllersAvailable = obj.armFromControllersAvailable === true;
+  const quickMeasureAvailable = obj.quickMeasureAvailable === true;
+  let macroProportions: MacroProportions | null = null;
+  if (obj.macroProportions && typeof obj.macroProportions === "object") {
+    const mp = obj.macroProportions as Record<string, unknown>;
+    const hipHeightMetres = asFiniteNumber(mp.hipHeightMetres);
+    const hipMinMetres = asFiniteNumber(mp.hipMinMetres);
+    const hipMaxMetres = asFiniteNumber(mp.hipMaxMetres);
+    const kneeHeightMetres = asFiniteNumber(mp.kneeHeightMetres);
+    const kneeMinMetres = asFiniteNumber(mp.kneeMinMetres);
+    const kneeMaxMetres = asFiniteNumber(mp.kneeMaxMetres);
+    const legRatio = asFiniteNumber(mp.legRatio);
+    const kneeRatio = asFiniteNumber(mp.kneeRatio);
+    if (
+      hipHeightMetres !== null
+      && hipMinMetres !== null
+      && hipMaxMetres !== null
+      && kneeHeightMetres !== null
+      && kneeMinMetres !== null
+      && kneeMaxMetres !== null
+      && legRatio !== null
+      && kneeRatio !== null
+    ) {
+      macroProportions = {
+        hipHeightMetres,
+        hipMinMetres,
+        hipMaxMetres,
+        kneeHeightMetres,
+        kneeMinMetres,
+        kneeMaxMetres,
+        legRatio,
+        kneeRatio,
+      };
+    }
+  }
 
   return {
     eyeHeightMetres: asFiniteNumber(obj.eyeHeightMetres),
@@ -431,9 +494,12 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
     hasStandingHeight: obj.hasStandingHeight === true,
     eyeHeightSource: obj.eyeHeightSource === "manual" || obj.eyeHeightSource === "measured" || obj.eyeHeightSource === "estimated"
       ? obj.eyeHeightSource : "unknown",
+    skeletonEyeHeightMetres: asFiniteNumber(obj.skeletonEyeHeightMetres),
     skeletonStandingHeightMetres: asFiniteNumber(obj.skeletonStandingHeightMetres),
     customProportions,
+    macroProportions,
     armFromControllersAvailable,
+    quickMeasureAvailable,
     measurements,
     heightCalibration,
     poseAvailability: stepMounting?.availability === "NoTrackers" ? "NoTrackers"
@@ -636,6 +702,7 @@ function sameAutoBone(a: AutoBoneState | null, b: AutoBoneState | null): boolean
       || a.recording.usableFrames !== b.recording.usableFrames
       || a.recording.hmdExcursionMetres !== b.recording.hmdExcursionMetres
       || a.recording.kneeExcursionDeg !== b.recording.kneeExcursionDeg
+      || a.recording.torsoPitchExcursionDeg !== b.recording.torsoPitchExcursionDeg
       || a.recording.canFinishEarly !== b.recording.canFinishEarly
       || a.recording.preserveUserHeight !== b.recording.preserveUserHeight
     ) {
@@ -655,6 +722,19 @@ function sameAutoBone(a: AutoBoneState | null, b: AutoBoneState | null): boolean
   return sameAutoBoneResult(a.result, b.result);
 }
 
+function sameMacroProportions(a: MacroProportions | null, b: MacroProportions | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.hipHeightMetres === b.hipHeightMetres
+    && a.hipMinMetres === b.hipMinMetres
+    && a.hipMaxMetres === b.hipMaxMetres
+    && a.kneeHeightMetres === b.kneeHeightMetres
+    && a.kneeMinMetres === b.kneeMinMetres
+    && a.kneeMaxMetres === b.kneeMaxMetres
+    && a.legRatio === b.legRatio
+    && a.kneeRatio === b.kneeRatio;
+}
+
 function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnapshot | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -662,9 +742,12 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
     && a.standingHeightMetres === b.standingHeightMetres
     && a.hasStandingHeight === b.hasStandingHeight
     && a.eyeHeightSource === b.eyeHeightSource
+    && a.skeletonEyeHeightMetres === b.skeletonEyeHeightMetres
     && a.skeletonStandingHeightMetres === b.skeletonStandingHeightMetres
     && a.customProportions === b.customProportions
+    && sameMacroProportions(a.macroProportions, b.macroProportions)
     && Boolean(a.armFromControllersAvailable) === Boolean(b.armFromControllersAvailable)
+    && Boolean(a.quickMeasureAvailable) === Boolean(b.quickMeasureAvailable)
     && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
     && a.poseAvailability === b.poseAvailability
     && sameStepMounting(a.stepMounting, b.stepMounting)
@@ -748,9 +831,12 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     eyeHeightMetres: () => snapshot()?.eyeHeightMetres ?? null,
     eyeHeightSource: () => snapshot()?.eyeHeightSource ?? "unknown",
     hasStandingHeight: () => snapshot()?.hasStandingHeight === true,
+    skeletonEyeHeightMetres: () => snapshot()?.skeletonEyeHeightMetres ?? null,
+    macroProportions: () => snapshot()?.macroProportions ?? null,
     skeletonStandingHeightMetres: () => snapshot()?.skeletonStandingHeightMetres ?? null,
     customProportions: () => snapshot()?.customProportions ?? false,
     armFromControllersAvailable: () => snapshot()?.armFromControllersAvailable === true,
+    quickMeasureAvailable: () => snapshot()?.quickMeasureAvailable === true,
     measurements: () => snapshot()?.measurements ?? null,
     heightCalibration: () => snapshot()?.heightCalibration ?? null,
     poseAvailability: () => snapshot()?.poseAvailability,
@@ -763,6 +849,31 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       const result = await adapter.saveHeight(kind, metres, activeEpoch);
       commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
+
+    async onSetMacroProportions({ hipHeightMetres, kneeHeightMetres, epoch }) {
+      const activeEpoch = requireEpoch(epoch);
+      if (!adapter.setMacroProportions) throw new Error("Body proportions editing is unavailable in this session.");
+      const result = await adapter.setMacroProportions(
+        hipHeightMetres ?? null,
+        kneeHeightMetres ?? null,
+        activeEpoch,
+      );
+      commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
+    },
+
+    onSampleControllerHeight: adapter.sampleControllerHeight
+      ? async (preferredSide, referenceGravity) => {
+          const raw = await adapter.sampleControllerHeight!(preferredSide, referenceGravity);
+          return raw as QuickMeasureSampleResponse;
+        }
+      : undefined,
+
+    onEvaluateQuickLegMeasure: adapter.evaluateQuickLegMeasure
+      ? async (floor, knee, hip) => {
+          const raw = await adapter.evaluateQuickLegMeasure!(floor, knee, hip);
+          return raw as QuickMeasureEvaluation;
+        }
+      : undefined,
 
     async onApplyHeight({ heightMetres, epoch }) {
       const activeEpoch = requireEpoch(epoch !== undefined ? epoch : adapter.store.profileEpoch());

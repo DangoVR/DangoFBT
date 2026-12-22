@@ -248,9 +248,17 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   await app.waitFor("text:calibration-autobone-processing-title");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("finish:42");
 
-  // Transition to Ready -> apply -> Applied feedback.
+  // Transition to Ready -> summary rows show floor-relative Hip/Knee heights (including FOOT_DISTANCE=7cm), 9-bone table collapsed -> expand details -> apply -> Applied feedback.
   await app.press("id:ab-set-ready");
   await app.waitFor("id:autobone-apply");
+  await app.waitFor("id:autobone-summary-rows");
+  expect(app.shows("text:calibration-autobone-summary-hip")).toBe(true);
+  expect(app.shows("text:calibration-autobone-summary-knee")).toBe(true);
+  expect(app.shows("text:calibration-autobone-estimate-delta:prevCm=97.0,nextCm=97.0,deltaCm=0.0")).toBe(true);
+  expect(app.shows("text:calibration-autobone-estimate-delta:prevCm=57.0,nextCm=55.0,deltaCm=-2.0")).toBe(true);
+  expect(app.shows("id:autobone-bone-details")).toBe(false);
+  await app.press("label:calibration-autobone-review-details:count=3");
+  await app.waitFor("id:autobone-bone-details");
   await app.waitFor("text:calibration-autobone-review-weak");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("finish:42");
   await app.press("id:autobone-apply");

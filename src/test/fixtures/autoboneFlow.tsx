@@ -152,6 +152,7 @@ function AutoBoneFlowFixture() {
           router={router}
           autobone={state()}
           heightMetres={1.73}
+          footDistanceMetres={0.07}
           onStartAutoBone={async ({ preserveUserHeight, epoch }) => {
             lastLog.set(`start:${preserveUserHeight}:${epoch}`);
             state.set(makeState("recording"));

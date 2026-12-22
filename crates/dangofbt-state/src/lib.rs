@@ -21,8 +21,8 @@ pub use config::{
     AutoBoneProportionPatch, ConfigError, ConfigStore, DevicesConfig, DongleConfig,
     ErrorReportingConfig, FALLBACK_DEADZONE_MAX_M, FALLBACK_DEADZONE_MIN_M,
     FALLBACK_INTERP_MIN_GAP_M, FALLBACK_INTERP_RANGE_MAX_M, FALLBACK_INTERP_RANGE_MIN_M,
-    GlobalConfig, GloveConfig, JointAxesConfig, KeybindConfig, MountingMethod, OscBridgeMode,
-    OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
+    GlobalConfig, GloveConfig, JointAxesConfig, KeybindConfig, MacroProportions, MountingMethod,
+    OscBridgeMode, OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
     TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile, atomic_replace,
     redact_recording_setting, validate_driver_fallback_range,
 };

@@ -1,11 +1,16 @@
 use std::fs;
 use std::num::NonZeroU64;
+use std::time::Duration;
 
 use dangofbt_domain::{
-    AutoBoneCommand, Command, JobId, Metres, ProfileEpoch, SkeletonProportions, TrackerIdentity,
-    TrackerStatus,
+    AutoBoneCommand, Command, JobId, ProfileEpoch, SkeletonProportions, TrackerIdentity,
+    TrackerStatus, Vector,
 };
 use dangofbt_host::LogLevel;
+use dangofbt_solver::{
+    QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureSample, evaluate_quick_leg_measure,
+    quick_measure_tilt_deg,
+};
 use dangofbt_state::{BodyProportionsFormat, export_body_proportions};
 use nsh_core::JsonValue;
 use serde_json::json;
@@ -165,12 +170,20 @@ impl DangoFbtEngineSession {
         let eye_height = f64::from(user.user_height);
         let standing_height = user.standing_height_or_estimate();
         let resolved = user.skeleton_proportions();
-        let skeleton_standing_height = f64::from(resolved.eye_height().0) / EYE_HEIGHT_RATIO;
-        let defaults = SkeletonProportions::for_eye_height(Metres(user.user_height));
-        let custom_proportions = proportion_entries(&resolved)
-            .iter()
-            .zip(proportion_entries(&defaults).iter())
-            .any(|((_, actual, _, _), (_, expected, _, _))| (actual - expected).abs() > 1e-4);
+        let skeleton_eye_height = f64::from(resolved.eye_height().0);
+        let skeleton_standing_height = skeleton_eye_height / EYE_HEIGHT_RATIO;
+        let custom_proportions = !user.is_default_proportions();
+        let macro_props = user.macro_proportions();
+        let macro_json = wire_object([
+            ("hipHeightMetres", json!(macro_props.hip_height_metres)),
+            ("hipMinMetres", json!(macro_props.hip_min_metres)),
+            ("hipMaxMetres", json!(macro_props.hip_max_metres)),
+            ("kneeHeightMetres", json!(macro_props.knee_height_metres)),
+            ("kneeMinMetres", json!(macro_props.knee_min_metres)),
+            ("kneeMaxMetres", json!(macro_props.knee_max_metres)),
+            ("legRatio", json!(macro_props.leg_ratio)),
+            ("kneeRatio", json!(macro_props.knee_ratio)),
+        ]);
         let measurements: Vec<JsonValue> = proportion_entries(&resolved)
             .into_iter()
             .map(|(bone, metres, min, max)| {
@@ -182,12 +195,22 @@ impl DangoFbtEngineSession {
                 ])
             })
             .collect();
-        let cal = self
-            .overview
-            .borrow()
-            .bridge
-            .engine()
-            .map(|engine| engine.calibration_status());
+        let (cal, quick_measure_available) = {
+            let overview = self.overview.borrow();
+            let engine = overview.bridge.engine();
+            let cal = engine.map(|engine| engine.calibration_status());
+            let quick_ready = engine.is_some_and(|engine| {
+                engine
+                    .latest_pose_age()
+                    .is_some_and(|age| age < Duration::from_millis(500))
+                    && engine.with_latest_pose_and_fallback(|pair| {
+                        pair.is_some_and(|(_, meta)| {
+                            meta.room_controllers.iter().any(Option::is_some)
+                        })
+                    })
+            });
+            (cal, quick_ready)
+        };
         let height_cal = cal.as_ref().map(|c| {
             wire_object([
                 ("status", height_status_str(c.height_status).into()),
@@ -234,11 +257,13 @@ impl DangoFbtEngineSession {
             ("eyeHeightSource", user.eye_height_source.as_str().into()),
             ("hasStandingHeight", user.standing_height.is_some().into()),
             ("standingHeightMetres", json!(standing_height)),
+            ("skeletonEyeHeightMetres", json!(skeleton_eye_height)),
             (
                 "skeletonStandingHeightMetres",
                 json!(skeleton_standing_height),
             ),
             ("customProportions", custom_proportions.into()),
+            ("macroProportions", macro_json),
             ("measurements", JsonValue::Array(measurements)),
             ("heightCalibration", height_cal.into()),
             ("stepMounting", step_mounting.into()),
@@ -253,6 +278,7 @@ impl DangoFbtEngineSession {
                     .is_some_and(|c| c.arm_from_controllers_available)
                     .into(),
             ),
+            ("quickMeasureAvailable", quick_measure_available.into()),
         ])
     }
 
@@ -286,9 +312,192 @@ impl DangoFbtEngineSession {
                 epoch,
             },
             "eye" => Command::SaveEyeHeight { metres, epoch },
+            "match_eye" => Command::ScaleToEyeHeight { epoch },
             _ => return Err("invalid height field".into()),
         })?;
         Ok(self.get_user_proportions_impl())
+    }
+
+    pub(super) fn set_macro_proportions_impl(
+        &mut self,
+        hip_height_metres: Option<f64>,
+        knee_height_metres: Option<f64>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::SetMacroProportions {
+            hip_height_metres: hip_height_metres.map(|v| v as f32),
+            knee_height_metres: knee_height_metres.map(|v| v as f32),
+            epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_user_proportions_impl())
+    }
+
+    pub(super) fn sample_controller_height_impl(
+        &self,
+        preferred_side: Option<&str>,
+        reference_gravity: Option<JsonValue>,
+    ) -> Result<JsonValue, String> {
+        let wanted = match preferred_side {
+            Some("left") => Some(0usize),
+            Some("right") => Some(1usize),
+            None => None,
+            Some(_) => return Err("invalid controller side".into()),
+        };
+        let ref_g = match reference_gravity {
+            Some(JsonValue::Null) | None => None,
+            Some(val) => Some(parse_vec3(&val)?),
+        };
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "tracking_unavailable".into()),
+            ]));
+        };
+        if engine
+            .latest_pose_age()
+            .is_none_or(|age| age >= Duration::from_millis(500))
+        {
+            return Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "tracking_unavailable".into()),
+            ]));
+        }
+        let sampled = engine.with_latest_pose_and_fallback(|pair| {
+            let (_, meta) = pair?;
+            let chosen = match wanted {
+                Some(side) => meta.room_controllers[side].map(|ctrl| (side, ctrl)),
+                None => match (meta.room_controllers[0], meta.room_controllers[1]) {
+                    (Some(l), Some(r)) => {
+                        if l.position.0[1] <= r.position.0[1] {
+                            Some((0, l))
+                        } else {
+                            Some((1, r))
+                        }
+                    }
+                    (Some(l), None) => Some((0, l)),
+                    (None, Some(r)) => Some((1, r)),
+                    (None, None) => None,
+                },
+            }?;
+            let (side, ctrl) = chosen;
+            let g = ctrl.rotation.inverse().rotate_vector(Vector::Y);
+            Some((side, ctrl.position.0[1], g.0))
+        });
+        let Some((side, y_metres, gravity_local)) = sampled else {
+            return Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "no_controller".into()),
+            ]));
+        };
+        let tilt_deg = match ref_g {
+            Some(g0) => match quick_measure_tilt_deg(g0, gravity_local) {
+                Ok(deg) => Some(deg),
+                Err(_) => {
+                    return Ok(wire_object([
+                        ("ok", false.into()),
+                        ("error", "invalid_orientation".into()),
+                    ]));
+                }
+            },
+            None => None,
+        };
+        let mut out = wire_object([
+            ("ok", true.into()),
+            ("side", if side == 0 { "left" } else { "right" }.into()),
+            ("yMetres", json!(y_metres)),
+            ("gravityLocal", json!(gravity_local)),
+        ]);
+        if let Some(tilt) = tilt_deg {
+            out["tiltDeg"] = json!(tilt);
+            out["tiltOk"] = (tilt <= QUICK_MEASURE_MAX_TILT_DEG + 1e-4).into();
+        }
+        Ok(out)
+    }
+
+    pub(super) fn evaluate_quick_leg_measure_impl(
+        &self,
+        floor: JsonValue,
+        knee: JsonValue,
+        hip: JsonValue,
+    ) -> Result<JsonValue, String> {
+        let floor_sample = parse_quick_measure_sample(&floor)?;
+        let knee_samples = parse_quick_measure_samples(&knee)?;
+        let hip_samples = parse_quick_measure_samples(&hip)?;
+        let snapshot = self.config_snapshot()?;
+        let user = snapshot.user();
+        let resolved = user.skeleton_proportions();
+        match evaluate_quick_leg_measure(
+            floor_sample,
+            &knee_samples,
+            &hip_samples,
+            resolved.eye_height().0,
+            resolved.neck,
+            resolved.foot_distance,
+        ) {
+            Ok(res) => {
+                // Ensure the exact macro setter can apply these heights without silently clamping.
+                let Ok(applied) = user.preview_macro_proportions(
+                    Some(res.hip_height_metres),
+                    Some(res.knee_height_metres),
+                ) else {
+                    return Ok(wire_object([
+                        ("ok", false.into()),
+                        ("error", "implausible".into()),
+                    ]));
+                };
+                let applied_hip = applied.upper_leg + applied.lower_leg + applied.foot_distance;
+                let applied_knee = applied.lower_leg + applied.foot_distance;
+                if (applied_hip - res.hip_height_metres).abs() > 1e-3
+                    || (applied_knee - res.knee_height_metres).abs() > 1e-3
+                {
+                    return Ok(wire_object([
+                        ("ok", false.into()),
+                        ("error", "implausible".into()),
+                    ]));
+                }
+                Ok(wire_object([
+                    ("ok", true.into()),
+                    ("hipHeightMetres", json!(res.hip_height_metres)),
+                    ("kneeHeightMetres", json!(res.knee_height_metres)),
+                    ("lowerLegMetres", json!(res.lower_leg_metres)),
+                    ("upperLegMetres", json!(res.upper_leg_metres)),
+                    ("inferredTorsoMetres", json!(res.inferred_torso_metres)),
+                    ("maxTiltDeg", json!(res.max_tilt_deg)),
+                    ("kneeSpreadMetres", json!(res.knee_spread_metres)),
+                    ("hipSpreadMetres", json!(res.hip_spread_metres)),
+                    ("kneeSamples", json!(res.knee_samples)),
+                    ("hipSamples", json!(res.hip_samples)),
+                ]))
+            }
+            Err(err) => Ok(match err {
+                QuickMeasureError::GripTiltExceeded { max_tilt_deg } => wire_object([
+                    ("ok", false.into()),
+                    ("error", "grip_tilt".into()),
+                    ("maxTiltDeg", json!(max_tilt_deg)),
+                ]),
+                QuickMeasureError::KneeSpreadExceeded { spread_metres } => wire_object([
+                    ("ok", false.into()),
+                    ("error", "knee_spread".into()),
+                    ("spreadMetres", json!(spread_metres)),
+                ]),
+                QuickMeasureError::HipSpreadExceeded { spread_metres } => wire_object([
+                    ("ok", false.into()),
+                    ("error", "hip_spread".into()),
+                    ("spreadMetres", json!(spread_metres)),
+                ]),
+                QuickMeasureError::MismatchedController => wire_object([
+                    ("ok", false.into()),
+                    ("error", "mismatched_controller".into()),
+                ]),
+                QuickMeasureError::ImplausibleGeometry => {
+                    wire_object([("ok", false.into()), ("error", "implausible".into())])
+                }
+                QuickMeasureError::InvalidSample => {
+                    wire_object([("ok", false.into()), ("error", "invalid".into())])
+                }
+            }),
+        }
     }
 
     pub(super) fn import_proportions_impl(
@@ -434,4 +643,52 @@ impl DangoFbtEngineSession {
         }
         Ok(path)
     }
+}
+
+fn parse_vec3(value: &JsonValue) -> Result<[f32; 3], String> {
+    let arr = value
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .ok_or_else(|| "expected 3-element gravity vector".to_owned())?;
+    let x = arr[0]
+        .as_f64()
+        .ok_or_else(|| "invalid gravity vector".to_owned())? as f32;
+    let y = arr[1]
+        .as_f64()
+        .ok_or_else(|| "invalid gravity vector".to_owned())? as f32;
+    let z = arr[2]
+        .as_f64()
+        .ok_or_else(|| "invalid gravity vector".to_owned())? as f32;
+    Ok([x, y, z])
+}
+
+fn parse_quick_measure_sample(value: &JsonValue) -> Result<QuickMeasureSample, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "invalid quick measure sample".to_owned())?;
+    let side = match obj.get("side").and_then(JsonValue::as_str) {
+        Some("left") => 0,
+        Some("right") => 1,
+        _ => return Err("invalid controller side".into()),
+    };
+    let y_metres = obj
+        .get("yMetres")
+        .and_then(JsonValue::as_f64)
+        .ok_or_else(|| "missing yMetres".to_owned())? as f32;
+    let gravity_local = obj
+        .get("gravityLocal")
+        .ok_or_else(|| "missing gravityLocal".to_owned())
+        .and_then(parse_vec3)?;
+    Ok(QuickMeasureSample {
+        side,
+        y_metres,
+        gravity_local,
+    })
+}
+
+fn parse_quick_measure_samples(value: &JsonValue) -> Result<Vec<QuickMeasureSample>, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "expected sample array".to_owned())?;
+    arr.iter().map(parse_quick_measure_sample).collect()
 }

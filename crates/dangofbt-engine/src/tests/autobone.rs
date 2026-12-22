@@ -1281,3 +1281,139 @@ fn autobone_recording_handles_1hz_stationary_neutral_and_rejects_moving_drop() {
         rec2.usable_frames
     );
 }
+
+#[test]
+fn autobone_unlocks_early_finish_at_16s_when_torso_pitch_and_knees_covered() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    for t in (302..=16_800).step_by(2) {
+        let t_sec = (t as f32 - 300.0) / 1000.0;
+        let squat = if (4.0..10.0).contains(&t_sec) {
+            ((t_sec - 4.0) * std::f32::consts::FRAC_PI_3).sin().abs()
+        } else {
+            0.0
+        };
+        let lean = if (10.5..14.5).contains(&t_sec) {
+            ((t_sec - 10.5) * std::f32::consts::FRAC_PI_4).sin().abs()
+        } else {
+            0.0
+        };
+        let head_y = 1.65 - 0.25 * squat - 0.10 * lean;
+        let head_rot = RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]);
+        admit(
+            &mut ring,
+            t,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: channels[0],
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(t)),
+                    pose_time: PoseTime(ms(t)),
+                    rotation: Some(head_rot),
+                    position: Some(dangofbt_domain::Point::new(0.0, head_y, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+        if t % 20 == 0 {
+            let chest = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                30_f32.to_radians() * lean,
+                0.0,
+                0.0,
+            );
+            let thigh = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.60 * squat, 0.0, 0.0);
+            let shin = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-0.70 * squat, 0.0, 0.0);
+            let rots = [
+                head_rot,
+                RawRotation::from_wire_xyzw(chest.xyzw()),
+                RawRotation::from_wire_xyzw(thigh.xyzw()),
+                RawRotation::from_wire_xyzw(shin.xyzw()),
+                RawRotation::from_wire_xyzw(thigh.xyzw()),
+                RawRotation::from_wire_xyzw(shin.xyzw()),
+            ];
+            for (idx, &ch) in channels.iter().enumerate().skip(1) {
+                admit(
+                    &mut ring,
+                    t,
+                    WorldInput::Ingress(IngressEvent::Sample {
+                        channel: ch,
+                        sample: RawSample {
+                            captured_at: CaptureTime(ms(t)),
+                            pose_time: PoseTime(ms(t)),
+                            rotation: Some(rots[idx]),
+                            position: None,
+                            accel_mps2: None,
+                            mag_ut: None,
+                        },
+                    }),
+                );
+            }
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+        if t == 15_000 {
+            let status = core.calibration_status().autobone.recording.unwrap();
+            assert!(!status.can_finish_early, "must remain locked before 16 s");
+        }
+    }
+    let rec = core.calibration_status().autobone.recording.unwrap();
+    assert!(
+        rec.torso_pitch_excursion_deg >= 20.0,
+        "expected >= 20 deg torso pitch, got {}",
+        rec.torso_pitch_excursion_deg
+    );
+    assert!(
+        rec.can_finish_early,
+        "expected fast early finish to unlock at 16 s once HMD + knee + torso pitch covered"
+    );
+}
+
+#[test]
+fn autobone_stays_locked_at_16s_without_torso_lean_and_unlocks_at_24s() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(300)), &mut out);
+    for t in (302..=24_400).step_by(2) {
+        feed_autobone_motion_step(&mut ring, t, &channels, t % 20 == 0);
+        if t % 20 == 0 {
+            core.advance(ring.seal(ms(t)), &mut out);
+        }
+        if t == 20_000 {
+            let status = core.calibration_status().autobone.recording.unwrap();
+            assert!(status.torso_pitch_excursion_deg < 20.0);
+            assert!(
+                !status.can_finish_early,
+                "16-24s fast early finish must stay locked without torso lean"
+            );
+        }
+    }
+    let rec = core.calibration_status().autobone.recording.unwrap();
+    assert!(
+        rec.can_finish_early,
+        "24s fallback early finish must unlock once HMD and knee excursion are covered"
+    );
+}

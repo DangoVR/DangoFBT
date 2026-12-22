@@ -234,7 +234,7 @@ function GroupRows(props: EditorProps & { group: typeof groups[number]; byBone: 
 
 /** Side-by-side manual body proportions editor with instant steppers and sticky 3D skeleton preview. */
 export function BodyProportionsManualPage(props: BodyProportionsManualPageProps) {
-  const grouped = signal(false);
+  const grouped = signal(true);
   const precise = signal(false);
   const fullResetPending = signal(false);
   const exportFormat = signal<ProportionsFormat>("current");
@@ -272,8 +272,10 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   const byBone = computed(() => new Map((props.proportions ?? []).map((row) => [row.bone, row] as const)));
   const editingDisabled = () => !props.onChangeProportions || action.busy();
   const displayedLengths = computed(() => (props.proportions ?? []).filter((row) =>
-    !grouped() || !groups.some((group) => group.bones.some((bone) => bone === row.bone)
-      && group.bones.every((bone) => byBone().has(bone))),
+    !grouped() || !groups.some((group) =>
+      group.bones.some((bone) => bone === row.bone)
+      && group.bones.every((bone) => byBone().has(bone))
+      && group.bones.reduce((sum, bone) => sum + (byBone().get(bone)?.metres ?? 0), 0) > 0),
   ));
   const heightReadout = computed(() => {
     const meters = props.heightMetres;

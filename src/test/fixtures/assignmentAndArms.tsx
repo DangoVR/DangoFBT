@@ -4,6 +4,7 @@ import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
+import type { QuickMeasureEvaluation, QuickMeasureSampleResponse } from "../../pages/calibration/QuickLegMeasurePanel";
 import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
@@ -14,6 +15,9 @@ const armAvailable = signal(true);
 const height = signal(1.72);
 const eye = signal(1.61);
 const hasStanding = signal(true);
+const hipHeight = signal(0.89);
+const kneeHeight = signal(0.49);
+const quickSampleQueue: QuickMeasureSampleResponse[] = [];
 const calibration = signal<HeightCalibrationState>({ status: "None" });
 let latestTapSetup: TapSetupEvent | null = null;
 const initialTrackers: TrackerSummary[] = [
@@ -134,6 +138,18 @@ host.on<boolean>("armAvailable", (next) => {
 host.on<TapSetupEvent | null>("tapSetup", (event) => {
   latestTapSetup = event;
 });
+host.on<QuickMeasureSampleResponse[]>("quickSamples", (samples) => {
+  quickSampleQueue.length = 0;
+  quickSampleQueue.push(...samples);
+});
+host.on<number>("profileEpoch", (nextEpoch) => {
+  overviewRef.current?.({
+    initial: false,
+    profileEpoch: nextEpoch,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+});
 function AssignmentAndArmsFixture() {
   const tab = signal<"assign" | "manual" | "scaled">("assign");
 
@@ -172,13 +188,59 @@ function AssignmentAndArmsFixture() {
         <BodyProportionsScaledPage
           store={store}
           router={router}
+          alonePage={true}
           heightMetres={height()}
           hasStandingHeight={hasStanding()}
           eyeHeightMetres={eye()}
+          skeletonEyeHeightMetres={eye()}
           eyeHeightSource="manual"
+          macroProportions={{
+            hipHeightMetres: hipHeight(),
+            hipMinMetres: 0.56,
+            hipMaxMetres: 1.06,
+            kneeHeightMetres: kneeHeight(),
+            kneeMinMetres: 0.33,
+            kneeMaxMetres: 0.63,
+            legRatio: 0.58,
+            kneeRatio: 0.52,
+          }}
+          onSetMacroProportions={({ hipHeightMetres, kneeHeightMetres }) => {
+            if (hipHeightMetres != null) hipHeight.set(hipHeightMetres);
+            if (kneeHeightMetres != null) kneeHeight.set(kneeHeightMetres);
+          }}
+          onSampleControllerHeight={async () => {
+            const next = quickSampleQueue.shift();
+            if (!next) return { ok: false, error: "no_controller" };
+            return next;
+          }}
+          onEvaluateQuickLegMeasure={async (floor, knee, hip): Promise<QuickMeasureEvaluation> => {
+            const ys = (list: readonly { yMetres: number }[]) => list.map((s) => s.yMetres).sort((a, b) => a - b);
+            const ks = ys(knee);
+            const hs = ys(hip);
+            const kSpread = ks[ks.length - 1]! - ks[0]!;
+            const hSpread = hs[hs.length - 1]! - hs[0]!;
+            if (kSpread > 0.015 + 1e-6) return { ok: false, error: "knee_spread", spreadMetres: kSpread };
+            if (hSpread > 0.015 + 1e-6) return { ok: false, error: "hip_spread", spreadMetres: hSpread };
+            const med = (arr: number[]) => arr.length % 2 ? arr[arr.length >> 1]! : 0.5 * (arr[(arr.length >> 1) - 1]! + arr[arr.length >> 1]!);
+            const kMed = med(ks);
+            const hMed = med(hs);
+            return {
+              ok: true,
+              hipHeightMetres: hMed - floor.yMetres,
+              kneeHeightMetres: kMed - floor.yMetres,
+              lowerLegMetres: kMed - floor.yMetres - 0.07,
+              upperLegMetres: hMed - kMed,
+              inferredTorsoMetres: eye() - 0.10 - (hMed - floor.yMetres),
+              maxTiltDeg: 1.2,
+              kneeSpreadMetres: kSpread,
+              hipSpreadMetres: hSpread,
+              kneeSamples: knee.length,
+              hipSamples: hip.length,
+            };
+          }}
           onSaveHeight={({ kind, metres }) => {
             if (kind === "eye") eye.set(metres);
-            else {
+            else if (kind !== "match_eye") {
               hasStanding.set(kind === "standing");
               height.set(kind === "standing" ? metres : eye() / 0.936);
             }
@@ -187,6 +249,7 @@ function AssignmentAndArmsFixture() {
           onApplyHeight={({ heightMetres }) => { height.set(heightMetres); }}
           onCancelHeightCalibration={() => { calibration.set({ status: "None" }); }}
           armFromControllersAvailable={armAvailable()}
+          quickMeasureAvailable={armAvailable()}
           onChangeProportions={handleChangeProportions}
           fullResetDelayMs={() => delayMs()}
         />

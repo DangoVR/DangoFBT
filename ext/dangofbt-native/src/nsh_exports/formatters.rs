@@ -597,7 +597,9 @@ pub(super) fn recording_cue(
         Moving if elapsed < 18.0 => ("left", 18.0),
         Moving if elapsed < 24.0 => ("right", 24.0),
         Moving if elapsed < 32.0 => {
-            let needs_depth = rec.hmd_excursion_m < 0.16 || rec.knee_excursion_deg < 22.0;
+            let needs_depth = rec.hmd_excursion_m < 0.16
+                || rec.knee_excursion_deg < 22.0
+                || rec.torso_pitch_excursion_deg < 20.0;
             (if needs_depth { "lower" } else { "repeat" }, 32.0)
         }
         Moving => ("return", rec.total_secs - 4.0),
@@ -617,6 +619,10 @@ fn autobone_recording_json(rec: &dangofbt_host::AutoBoneRecordingProgressSnapsho
         ("usableFrames", json!(rec.usable_frames)),
         ("hmdExcursionMetres", json!(rec.hmd_excursion_m)),
         ("kneeExcursionDeg", json!(rec.knee_excursion_deg)),
+        (
+            "torsoPitchExcursionDeg",
+            json!(rec.torso_pitch_excursion_deg),
+        ),
         ("canFinishEarly", rec.can_finish_early.into()),
         ("preserveUserHeight", rec.preserve_user_height.into()),
     ])

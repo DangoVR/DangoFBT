@@ -610,6 +610,14 @@ pub enum Command {
         standing: Option<f32>,
         epoch: ProfileEpoch,
     },
+    SetMacroProportions {
+        hip_height_metres: Option<f32>,
+        knee_height_metres: Option<f32>,
+        epoch: ProfileEpoch,
+    },
+    ScaleToEyeHeight {
+        epoch: ProfileEpoch,
+    },
 }
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]

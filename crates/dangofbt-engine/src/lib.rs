@@ -157,6 +157,7 @@ pub struct AutoBoneRecordingProgressSnapshot {
     pub progress_ratio: f32,
     pub hmd_excursion_m: f32,
     pub knee_excursion_deg: f32,
+    pub torso_pitch_excursion_deg: f32,
     pub can_finish_early: bool,
     pub usable_frames: usize,
     pub preserve_user_height: bool,

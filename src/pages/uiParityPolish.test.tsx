@@ -1026,11 +1026,12 @@ test("height measurement requires live devices and keeps manual height after can
   await app.waitFor("calibration-height-devices_required");
   await app.press("id:height-step-plus-small");
   await app.waitFor("text:1.73 m");
-  await app.press("id:height-eye");
-  await app.waitFor("text:1.61 m");
-  await app.press("id:height-step-plus-small");
+  expect(app.shows("id:macro-hip-slider")).toBe(true);
+  expect(app.shows("id:macro-knee-slider")).toBe(true);
+  await app.press("label:calibration-height-eye_details · 1.61 m");
+  await app.waitFor("id:height-eye-readout");
+  await app.press("id:height-eye-step-plus-small");
   await app.waitFor("text:1.62 m");
-  await app.press("id:height-standing");
   await app.waitFor("text:1.73 m");
   await app.host.send("armAvailable", true);
   await app.press("id:start-height-calibration");
@@ -1064,4 +1065,53 @@ test("height guidance fits the pose above Cancel in a short window", async () =>
   expect(cancel.y + cancel.height).toBeLessThanOrEqual(440);
   await app.press("id:cancel-height-calibration");
   await app.waitFor("id:start-height-calibration");
+});
+
+test("controller 3-point quick measure enforces order, rejects tilted grips, resets on profile switch, and applies measured heights", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", { width: 1380, height: 960, platform: "linux" });
+  await app.host.send("delayMs", 0);
+  await app.host.send("armAvailable", true);
+  await app.host.send("quickSamples", [
+    { ok: true, side: "right", yMetres: 0.06, gravityLocal: [0, 1, 0] },
+    { ok: true, side: "right", yMetres: 0.56, gravityLocal: [0.3, 0.95, 0], tiltDeg: 17.5, tiltOk: false },
+    { ok: true, side: "right", yMetres: 0.57, gravityLocal: [0, 1, 0], tiltDeg: 1.1, tiltOk: true },
+    { ok: true, side: "right", yMetres: 0.98, gravityLocal: [0, 1, 0], tiltDeg: 1.2, tiltOk: true },
+  ]);
+  await app.press("id:tab-scaled-props");
+  expect(app.shows("id:scaled-game-offsets")).toBe(true);
+  await app.press("id:scaled-quick-measure");
+  await app.waitFor("id:quick-measure-panel");
+  // Floor -> Knee -> Hip order is enforced.
+  expect(app.enabled("id:quick-measure-knee")).toBe(false);
+  expect(app.enabled("id:quick-measure-hip")).toBe(false);
+  await app.press("id:quick-measure-floor");
+  expect(app.enabled("id:quick-measure-knee")).toBe(true);
+  expect(app.enabled("id:quick-measure-hip")).toBe(false);
+  await app.press("id:quick-measure-knee");
+  await app.waitFor("id:quick-measure-error");
+  expect(app.enabled("id:quick-measure-hip")).toBe(false);
+  await app.press("id:quick-measure-knee");
+  expect(app.enabled("id:quick-measure-hip")).toBe(true);
+  await app.press("id:quick-measure-hip");
+  await app.waitFor("id:quick-measure-preview");
+
+  // Switching profile mid-wizard resets captured preview so profile A cannot apply to profile B.
+  await app.host.send("profileEpoch", 2);
+  await app.waitFor("id:quick-measure-preview", { state: "gone" });
+  expect(app.enabled("id:quick-measure-knee")).toBe(false);
+
+  // Fresh capture on profile B applies cleanly.
+  await app.host.send("quickSamples", [
+    { ok: true, side: "right", yMetres: 0.06, gravityLocal: [0, 1, 0] },
+    { ok: true, side: "right", yMetres: 0.57, gravityLocal: [0, 1, 0], tiltDeg: 1.1, tiltOk: true },
+    { ok: true, side: "right", yMetres: 0.98, gravityLocal: [0, 1, 0], tiltDeg: 1.2, tiltOk: true },
+  ]);
+  await app.press("id:quick-measure-floor");
+  await app.press("id:quick-measure-knee");
+  await app.press("id:quick-measure-hip");
+  await app.waitFor("id:quick-measure-preview");
+  await app.press("id:quick-measure-apply");
+  await app.waitFor("id:quick-measure-applied");
+  await app.waitFor("text:92.0 cm");
+  await app.waitFor("text:51.0 cm");
 });

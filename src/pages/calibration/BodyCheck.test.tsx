@@ -24,6 +24,7 @@ test("compact VR check starts at the left knee and closing the dialog keeps comp
   expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
 
   // Manual proportions remain directly editable while VR comparison stays active.
+  await app.press("id:proportions-toggle-grouped");
   await app.press(`label:${NativeI18n.format("en", "skeleton_bone-LOWER_LEG")} +1 cm`);
   await app.waitFor("id:proportion-LOWER_LEG >> text:42 cm");
   expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
@@ -51,6 +52,7 @@ test("compact hidden-dialog bar leaves room for proportion rows above the 3D pre
   await app.press("id:body-check-hide");
   await app.waitFor("id:body-check-active-bar");
   expect(app.shows("id:body-check-bar-physical")).toBe(false);
+  await app.press("id:proportions-toggle-grouped");
   const firstRow = app.layout("id:proportion-UPPER_LEG")!;
   expect(firstRow.clipped).toBe(false);
   await app.press(`label:${NativeI18n.format("en", "skeleton_bone-UPPER_LEG")} +1 cm`);
@@ -71,6 +73,7 @@ test("wide VR check docks beside proportions for live editing and survives switc
   // Proportions stay directly editable side-by-side without closing anything.
   await app.host.send("frame", { state: "ready", probeCm: 45.1, targetCm: 47.0, deltaCm: -1.9 });
   await app.clock!.runFor(210);
+  await app.press("id:proportions-toggle-grouped");
   await app.press(`label:${NativeI18n.format("en", "skeleton_bone-LOWER_LEG")} +1 cm`);
   await app.waitFor("id:proportion-LOWER_LEG >> text:42 cm");
   expect(app.shows("id:body-check-panel")).toBe(true);

@@ -754,6 +754,12 @@ export function App(props: AppProps) {
         setBoneProportions: (updates, resetToDefaults, epoch) =>
           nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
         saveHeight: (kind, metres, epoch) => nativeHandle.session.saveHeight(kind, metres, epoch),
+        setMacroProportions: (hipHeightMetres, kneeHeightMetres, epoch) =>
+          nativeHandle.session.setMacroProportions(hipHeightMetres, kneeHeightMetres, epoch),
+        sampleControllerHeight: (preferredSide, referenceGravity) =>
+          nativeHandle.session.sampleControllerHeight(preferredSide, referenceGravity),
+        evaluateQuickLegMeasure: (floor, knee, hip) =>
+          nativeHandle.session.evaluateQuickLegMeasure(floor, knee, hip),
         importProportions: (json, epoch) => nativeHandle.session.importProportions(json, epoch),
         cancelHeightCalibration: () => nativeHandle.session.cancelHeightCalibration(),
         cancelStepMounting: () => nativeHandle.session.cancelStepMounting(),
@@ -1224,6 +1230,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
+            footDistanceMetres={proportions?.measurements()?.find((row) => row.bone === "FOOT_DISTANCE")?.metres ?? null}
             autobone={proportions?.autobone() ?? null}
             onStartAutoBone={proportions?.onStartAutoBone}
             onFinishAutoBone={proportions?.onFinishAutoBone}
@@ -1267,15 +1274,22 @@ export function App(props: AppProps) {
           <BodyProportionsScaledPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             heightMetres={proportions?.standingHeightMetres() ?? null}
             heightCalibration={proportions?.heightCalibration() ?? null}
             eyeHeightMetres={proportions?.eyeHeightMetres()}
+            skeletonEyeHeightMetres={proportions?.skeletonEyeHeightMetres()}
             eyeHeightSource={proportions?.eyeHeightSource()}
             hasStandingHeight={proportions?.hasStandingHeight()}
+            macroProportions={proportions?.macroProportions() ?? null}
             onSaveHeight={proportions?.onSaveHeight}
+            onSetMacroProportions={proportions?.onSetMacroProportions}
+            onSampleControllerHeight={proportions?.onSampleControllerHeight}
+            onEvaluateQuickLegMeasure={proportions?.onEvaluateQuickLegMeasure}
             onResetDefaults={proportions?.onResetDefaults}
             customProportions={proportions?.customProportions() ?? false}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
+            quickMeasureAvailable={proportions?.quickMeasureAvailable() ?? false}
             onApplyHeight={proportions?.onApplyHeight}
             onCancelHeightCalibration={proportions?.onCancelHeightCalibration}
             onChangeProportions={proportions?.onChangeProportions}
