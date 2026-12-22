@@ -25,8 +25,8 @@ export type DialogProps = Omit<BaseDialogProps, "backdropClass" | "backdropStyle
 export function Dialog(props: DialogProps) {
   const [own, rest] = split(props, ["open", "class", "style", "animation", "children"]);
   const isOpen = computed(() => own.open !== false);
-  const hasWidth = /\bw-/.test(own.class ?? "");
-  const hasMaxWidth = /\bmax-w-/.test(own.class ?? "");
+  const hasWidth = /(?:^|\s)(?:[a-z0-9_-]+:)*w-/.test(own.class ?? "");
+  const hasMaxWidth = /(?:^|\s)(?:[a-z0-9_-]+:)*max-w-/.test(own.class ?? "");
   return (
     <BaseDialog
       {...rest}

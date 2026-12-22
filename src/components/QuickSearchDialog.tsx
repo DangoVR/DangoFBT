@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type JSX, type ListRef } from "nsh";
+import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, windowSize, type InputRef, type JSX, type ListRef } from "nsh";
 import { getPlatformCapabilities, isDestinationRouteSupported, supportsSteamVrOutputs } from "../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
@@ -443,6 +443,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
   });
 
   const shortcutLabel = platform.desktop ? (platform.os === "macos" ? "⌘ K" : "Ctrl K") : "";
+  const listHeight = () => Math.min(420, Math.max(220, Math.round(windowSize().height * 0.52)));
 
   return (
     <>
@@ -454,6 +455,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
         />
       )}
       <Dialog
+        testID="quick-search-dialog"
         open={open()}
         onOpen={() => {
           input?.focus();
@@ -462,14 +464,17 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
         onOpenChange={(event) => { if (!event.open) closeSearch(); }}
         accessibilityLabel={props.t(searchTitle)}
         animation={reduceMotion() ? "none" : "fade"}
-        class="max-w-lg"
+        class="w-[92%] max-w-2xl max-h-[85%] p-5"
       >
         <View class="flex-row items-center justify-between gap-2">
-          <Text role="header" class="font-semibold">{props.t(searchTitle)}</Text>
-          <IconButton icon="close" accessibilityLabel={props.t("settings-sidebar-search-close")} onPress={closeSearch} />
+          <Text role="header" class="text-(length:--type-base) font-semibold text-foreground">{props.t(searchTitle)}</Text>
+          <IconButton size="sm" icon="close" accessibilityLabel={props.t("settings-sidebar-search-close")} onPress={closeSearch} />
         </View>
         <Input
+          testID="quick-search-input"
           ref={input}
+          size="lg"
+          class="w-full"
           value={query()}
           accessibilityLabel={props.t(searchTitle)}
           placeholder={props.t("settings-sidebar-search-hint")}
@@ -493,24 +498,27 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
           }}
         />
         <List
+          testID="quick-search-list"
           ref={list}
-          class="h-64"
+          class="min-h-0 w-full shrink"
+          style={{ height: listHeight() }}
           contentClass="gap-1"
           each={results()}
           keyExtractor={(result) => result.id}
           estimatedItemSize={56}
-          empty={<Text class="text-muted-foreground">{props.t("settings-sidebar-search-empty")}</Text>}
+          empty={<Text class="py-4 text-center text-(length:--type-sm) text-muted-foreground">{props.t("settings-sidebar-search-empty")}</Text>}
         >
           {(result) => (
             <Button
               variant={currentResult()?.id === result().id ? "secondary" : "ghost"}
+              selected={currentResult()?.id === result().id}
               accessibilityLabel={`${result().title}: ${result().description}`}
-              class="justify-start"
+              class="w-full justify-start px-3 py-2"
               onPress={() => navigate(result())}
             >
-              <View class="flex-1 gap-1">
-                <Text>{result().title}</Text>
-                <Text class="text-muted-foreground">{result().description}</Text>
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-(length:--type-sm) font-medium text-foreground">{result().title}</Text>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{result().description}</Text>
               </View>
             </Button>
           )}
