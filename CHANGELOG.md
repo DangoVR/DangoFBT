@@ -55,6 +55,11 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   Master-Detail dialog, safe `https://`-only Markdown rendering, Ed25519 feed verification, verified
   disk cache, and atomic read-state persistence) alongside `dangofbt-release sign-announcements` and
   `verify-announcements` commands
+- Plugin Host API 1.1 (`sdk/dango-plugin-api.d.ts`, `examples/plugin-template`, `docs/PLUGINS.md`)
+  with sidebar pages, tracker/dongle detail cards, and settings tabs, plus **Settings → Plugins**
+  extension store management for installing, enabling/disabling, updating, and removing signed
+  `.nshpkg` packages (including file drag-and-drop, root-key verification, and Windows/Linux
+  single-instance launch guards)
 - Release verification and signing tooling (`tools/dangofbt-release`), split-trust GitHub Actions
   release workflow (`.github/workflows/release.yml`), release runbook (`docs/RELEASE_RUNBOOK.md`),
   headless `dangofbt-server` archive packaging, and cross-platform release signing hooks (Windows

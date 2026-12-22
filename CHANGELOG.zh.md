@@ -41,6 +41,7 @@
   种界面语言（内置 Noto Sans SC UI 字体并支持 RTL 布局）
 - 新增桌面端自动更新与交互式更新弹窗（默认开启启动检查：稳定版/测试版冷却 15 分钟，每夜构建版每次启动均检查；弹窗支持 Markdown 更新日志、后台下载进度与一键退出安装并重启），并在**设置 → 关于**支持切换稳定版/测试版/每夜构建版通道及顶栏新版本胶囊：校验 Ed25519 更新清单与 SHA-256 摘要，通过安装目录外的辅助程序以 `/APPUPDATE=1` 静默移交 Windows 安装程序升级，通过 `nsh/updater` 原地更新干净的便携版 ZIP/tar 压缩包，并对包含用户文件、只读或由包管理器维护的安装目录提供手动下载指引
 - 顶栏新增签名**公告中心**（铃铛图标与红底未读数字角标、主从分栏与窄屏切换浏览、仅限 `https://` 链接的安全 Markdown 渲染、Ed25519 验签与本地已验签缓存、原子已读状态持久化），并在 `dangofbt-release` 中提供 `sign-announcements` / `verify-announcements` 命令
+- 插件宿主 API 1.1（`sdk/dango-plugin-api.d.ts`、`examples/plugin-template`、`docs/PLUGINS.md`），支持插件注册侧栏页面、追踪器/接收器详情卡片与设置标签页，并在**设置 → 插件**中提供签名 `.nshpkg` 扩展包的安装、启用/停用、更新与卸载管理（支持拖放安装、根公钥验签以及 Windows/Linux 单实例启动保护）
 - 新增发布校验与清单签名工具（`tools/dangofbt-release`）、分层信任 GitHub Actions 发布流水线
   （`.github/workflows/release.yml`）、发布操作手册（`docs/RELEASE_RUNBOOK.md`）、无界面
   `dangofbt-server` 打包脚本，以及跨平台发布签名钩子（Windows Authenticode 与
