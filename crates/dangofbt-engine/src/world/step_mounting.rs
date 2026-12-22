@@ -149,7 +149,40 @@ pub(super) fn held_step_baseline(
     {
         return false;
     }
-    neutral_raw(input, stamp.0).is_some()
+    neutral_raw(input, stamp.0).is_some() || quiet_held_raw(input, stamp.0)
+}
+
+fn quiet_held_raw(input: &TrackerInput, at: MonoTime) -> bool {
+    let mut anchor: Option<Rotation<SensorSpace, TrackingSpace>> = None;
+    let mut count = 0usize;
+    let mut first = None;
+    let mut last = None;
+    for &(stamp, raw) in &input.raw_rot_history.samples {
+        if !at
+            .checked_since(stamp.0)
+            .is_some_and(|age| age <= MAX_STATIONARY_HOLD)
+        {
+            continue;
+        }
+        let rotation = raw.attitude();
+        if !rotation.xyzw().iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        if let Some(prev) = anchor
+            && prev.angle_between(rotation) > 4.0_f32.to_radians()
+        {
+            return false;
+        }
+        anchor.get_or_insert(rotation);
+        count += 1;
+        first.get_or_insert(stamp.0);
+        last = Some(stamp.0);
+    }
+    count >= 2
+        && first
+            .zip(last)
+            .and_then(|(a, b)| b.checked_since(a))
+            .is_some_and(|span| span >= Duration::from_millis(100))
 }
 
 pub(super) fn fresh_position(input: &TrackerInput, at: MonoTime) -> bool {

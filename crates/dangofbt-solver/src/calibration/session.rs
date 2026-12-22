@@ -8,12 +8,20 @@ const ACTIONS: [StepMotion; 4] = [
 ];
 const HEAD_FRESH: Duration = Duration::from_millis(200);
 const STAND_TIME: Duration = Duration::from_millis(260);
-const MAX_BEND_RISE_METRES: f32 = 0.06;
+const MAX_BEND_RISE_METRES: f32 = 0.10;
 const PREPARE_SECONDS: u8 = 2;
 
 fn reliable_travel(fit: StrideFit) -> bool {
     let distance = fit.tracker_offset.project_xz().length();
     distance >= MIN_HEAD_PATH_METRES && fit.error_metres <= 0.25 * distance
+}
+
+fn leg_cue_agreement(motion: StepMotion) -> f32 {
+    if motion == StepMotion::Heels {
+        HEEL_CUE_AGREEMENT
+    } else {
+        LEG_CUE_AGREEMENT
+    }
 }
 
 fn leg_cue(motion: StepMotion) -> bool {
@@ -273,10 +281,14 @@ impl StepMounting {
             }
         }
         if self.progress.motion == StepMotion::Bend
-            && let [_, peak] = self.head_samples.as_mut_slice()
-            && position.0[1] > peak.position.0[1]
+            && let [_, peak, trough] = self.head_samples.as_mut_slice()
         {
-            *peak = sample;
+            if position.0[1] > peak.position.0[1] {
+                *peak = sample;
+            }
+            if position.0[1] < trough.position.0[1] {
+                *trough = sample;
+            }
         }
         if self.supplementing() || self.progress.prepare_seconds > 0 || at < self.phase_started {
             return;
@@ -398,8 +410,8 @@ impl StepMounting {
                 } else if self.progress.motion == StepMotion::Bend
                     && let Some(start) = self.last_head
                 {
-                    // Only the cue height and highest point are needed to detect a reversed squat.
-                    self.head_samples.extend([start, start]);
+                    // Track cue start, highest point and lowest point to detect a reversed squat.
+                    self.head_samples.extend([start, start, start]);
                 }
                 for m in &mut self.movement {
                     m.begin_action(at);
@@ -592,6 +604,17 @@ impl StepMounting {
         for samples in &mut self.accel_preroll {
             samples.clear();
         }
+        if leg_cue(motion) {
+            for bone in Bone::ALL {
+                let i = bone.index();
+                if functional::supports(bone, motion)
+                    && self.accumulated[i].orientation_weight == 0.0
+                    && matches!(self.estimates[i], StepEstimate::Disputed(p) if p.stride.is_none())
+                {
+                    self.estimates[i] = StepEstimate::Empty;
+                }
+            }
+        }
         self.prepare_motion(at, motion, retry + 1);
         true
     }
@@ -650,17 +673,16 @@ impl StepMounting {
                 let m = &self.movement[i];
                 if m.gap || !m.pose_available(at) {
                     self.progress.bones[i] = Some(StepIssue::Gap);
-                } else if !settled || !m.pose_settled(at) {
+                } else if self.progress.bones[i] != Some(StepIssue::ReadyEstimate)
+                    && (!settled || !m.pose_settled(at))
+                {
                     self.progress.bones[i] = Some(StepIssue::Moving);
                 } else if matches!(
                     self.progress.bones[i],
-                    Some(
-                        StepIssue::Weak
-                            | StepIssue::Inconsistent
-                            | StepIssue::Moving
-                            | StepIssue::ReadyEstimate
-                    )
-                ) {
+                    Some(StepIssue::Weak | StepIssue::Moving | StepIssue::ReadyEstimate)
+                ) || (self.progress.bones[i] == Some(StepIssue::Inconsistent)
+                    && candidate.stride.is_some_and(reliable_travel))
+                {
                     self.results[i] = Some(candidate);
                     self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
                 }
@@ -707,29 +729,69 @@ impl StepMounting {
     fn reconcile_leg_cue(
         &mut self,
         i: usize,
+        motion: StepMotion,
         fit: functional::AxisFit,
     ) -> Result<functional::AxisFit, StepIssue> {
         use functional::AxisFit::{Estimate, Ready};
 
         let (Ready(yaw) | Estimate(yaw)) = fit;
+        let agreement = leg_cue_agreement(motion);
+        let travel_agreement = agreement.max(STRIDE_TRAVEL_AGREEMENT);
         let acc = self.accumulated[i];
-        // The directed cue supplies the sign of a gait hinge, not its plane.
-        let mut delta = if acc.orientation_weight > 0.0 {
+        // Unreliable fallback endpoints must never veto or falsely corroborate a leg cue,
+        // and a clean full-amplitude cue must supersede an earlier uncorroborated shallow Estimate.
+        let unreliable_stride = match self.estimates[i] {
+            StepEstimate::Candidate(prior) | StepEstimate::Disputed(prior) => {
+                prior.stride.is_some_and(|s| !reliable_travel(s))
+            }
+            StepEstimate::Empty => false,
+        };
+        if unreliable_stride {
+            self.estimates[i] = StepEstimate::Empty;
+            if acc.segment_count == 0 {
+                self.accumulated[i] = AccumulatedBone::default();
+            }
+        }
+        let acc = self.accumulated[i];
+        let has_stride_axis = acc.orientation_weight > 0.0
+            && (acc.segment_count == 0 || acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES);
+        // An uncorroborated single-segment stride hinge (no travel and no multi-segment
+        // accumulation) must not veto or override Bend/Heels across retries.
+        let apply_stride_plane = has_stride_axis
+            && (acc.segment_count > 0 || !matches!(self.estimates[i], StepEstimate::Empty));
+        if has_stride_axis && !apply_stride_plane {
+            self.accumulated[i] = AccumulatedBone::default();
+        }
+        let weak_prior = matches!(fit, Ready(_))
+            && matches!(
+                self.estimates[i],
+                StepEstimate::Disputed(prior) if !apply_stride_plane && prior.stride.is_none()
+            );
+        if weak_prior {
+            self.estimates[i] = StepEstimate::Empty;
+        }
+        // The directed cue supplies the sign of a corroborated gait hinge.
+        let mut delta = if apply_stride_plane {
             nearest_axis_delta(acc.direction_sin.atan2(acc.direction_cos), yaw)
         } else {
             0.0
         };
         if let StepEstimate::Candidate(prior) | StepEstimate::Disputed(prior) = self.estimates[i] {
-            if delta.abs() > CUE_AGREEMENT
+            let prior_limit = if prior.stride.is_some() || apply_stride_plane {
+                travel_agreement
+            } else {
+                agreement
+            };
+            if delta.abs() > agreement
                 || prior
                     .heading_alignment
                     .angle_between(crate::yaw_rotation(yaw))
-                    > CUE_AGREEMENT
+                    > prior_limit
             {
                 self.estimates[i] = StepEstimate::Disputed(prior);
                 return Err(StepIssue::Inconsistent);
             }
-            if acc.segment_count == 0 && acc.orientation_weight > 0.0 {
+            if acc.segment_count == 0 && apply_stride_plane {
                 let [_, y, _, w] = prior.heading_alignment.xyzw();
                 let travel = nearest_axis_delta(2.0 * y.atan2(w), yaw);
                 if acc.orientation_weight > 1.0 || (travel - delta).abs() > CUE_AGREEMENT {
@@ -737,12 +799,13 @@ impl StepMounting {
                     delta = 0.0_f32.clamp(delta.min(travel), delta.max(travel));
                 }
             }
-        } else if delta.abs() > CUE_AGREEMENT {
+        } else if apply_stride_plane && delta.abs() > agreement {
             return Err(StepIssue::Inconsistent);
         }
+        let applied_delta = if apply_stride_plane { delta } else { 0.0 };
         Ok(match fit {
-            Ready(_) => Ready(yaw + delta),
-            Estimate(_) => Estimate(yaw + delta),
+            Ready(_) => Ready(yaw + applied_delta),
+            Estimate(_) => Estimate(yaw + applied_delta),
         })
     }
 
@@ -817,8 +880,10 @@ impl StepMounting {
 
         // A rise and return to a crouch passes IMU closure with both leg axes reversed.
         let invalid_bend = motion == StepMotion::Bend
-            && !matches!(self.head_samples.as_slice(), [start, peak]
-                if peak.position.0[1] - start.position.0[1] <= MAX_BEND_RISE_METRES);
+            && !matches!(self.head_samples.as_slice(), [start, peak, trough]
+                if peak.position.0[1] - start.position.0[1] <= MAX_BEND_RISE_METRES
+                    || peak.position.0[1] - start.position.0[1]
+                        <= start.position.0[1] - trough.position.0[1]);
         let mut repeat = false;
         let mut accepted_motion = false;
         for bone in Bone::ALL {
@@ -885,7 +950,7 @@ impl StepMounting {
                     && stride
                         .heading_alignment
                         .angle_between(crate::yaw_rotation(yaw))
-                        > CUE_AGREEMENT
+                        > STRIDE_TRAVEL_AGREEMENT
                 {
                     self.results[i] = None;
                     self.estimates[i] = StepEstimate::Disputed(stride);
@@ -895,7 +960,7 @@ impl StepMounting {
                 continue;
             }
             let estimate = if leg_cue(motion) {
-                estimate.and_then(|fit| self.reconcile_leg_cue(i, fit))
+                estimate.and_then(|fit| self.reconcile_leg_cue(i, motion, fit))
             } else {
                 estimate
             };
@@ -912,10 +977,27 @@ impl StepMounting {
                     let heading_alignment = crate::yaw_rotation(yaw);
                     match self.estimates[i] {
                         StepEstimate::Candidate(prior) | StepEstimate::Disputed(prior) => {
-                            if prior.heading_alignment.angle_between(heading_alignment)
-                                <= CUE_AGREEMENT
-                            {
-                                self.estimates[i] = StepEstimate::Candidate(prior);
+                            let limit = if leg_cue(motion) {
+                                if prior.stride.is_some()
+                                    || self.accumulated[i].orientation_weight > 0.0
+                                {
+                                    leg_cue_agreement(motion).max(STRIDE_TRAVEL_AGREEMENT)
+                                } else {
+                                    leg_cue_agreement(motion)
+                                }
+                            } else {
+                                CUE_AGREEMENT
+                            };
+                            if prior.heading_alignment.angle_between(heading_alignment) <= limit {
+                                let accepted = if leg_cue(motion) && prior.stride.is_some() {
+                                    StepMountingResult {
+                                        heading_alignment,
+                                        stride: None,
+                                    }
+                                } else {
+                                    prior
+                                };
+                                self.estimates[i] = StepEstimate::Candidate(accepted);
                                 self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
                                 continue;
                             }
@@ -983,6 +1065,7 @@ impl StepMounting {
             {
                 continue;
             }
+            let head_len = head.project_xz().length();
             let mut estimate = movement.endpoint(&self.tracker_samples[i], onset, end, head);
             let mut arcs: [functional::StrideArc; 2] = Default::default();
             let axis =
@@ -1012,18 +1095,17 @@ impl StepMounting {
                     self.accumulated[i] = AccumulatedBone::default();
                     continue;
                 }
-                // After the last forward segment keep a hinge even without usable translation.
-                // It carries no distance and cannot by itself produce a signed result.
-                let acc = &mut self.accumulated[i];
-                if let Ok(axis) = axis
-                    && !curved
-                    && acc.segment_count == 0
-                    && (self.total_head_path_metres >= MIN_HEAD_PATH_METRES || self.automatic_retry)
-                {
-                    (acc.direction_sin, acc.direction_cos) = axis.sin_cos();
-                    acc.orientation_weight = 1.0;
-                }
                 if estimate.is_none() {
+                    let acc = &mut self.accumulated[i];
+                    if let Ok(axis) = axis
+                        && !curved
+                        && acc.segment_count == 0
+                        && (self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+                            || self.automatic_retry)
+                    {
+                        (acc.direction_sin, acc.direction_cos) = axis.sin_cos();
+                        acc.orientation_weight = 1.0;
+                    }
                     continue;
                 }
             }
@@ -1041,15 +1123,21 @@ impl StepMounting {
                             if acc.segment_count == 0
                                 && (self.total_head_path_metres >= MIN_HEAD_PATH_METRES
                                     || self.automatic_retry)
-                                && let [Some(a), Some(b)] = arcs.each_ref().map(|arc| arc.yaw())
-                                && nearest_axis_delta(a, b).abs() > CUE_AGREEMENT
                             {
-                                // A longer swing must not drown out the shorter return arc.
-                                let (sa, ca) = a.sin_cos();
-                                let (sb, cb) = b.sin_cos();
-                                acc.direction_sin = sa + sb;
-                                acc.direction_cos = ca + cb;
-                                acc.orientation_weight = 2.0;
+                                if curved
+                                    && let [Some(a), Some(b)] = arcs.each_ref().map(|arc| arc.yaw())
+                                    && nearest_axis_delta(a, b).abs() > CUE_AGREEMENT
+                                {
+                                    // A longer swing must not drown out the shorter return arc.
+                                    let (sa, ca) = a.sin_cos();
+                                    let (sb, cb) = b.sin_cos();
+                                    acc.direction_sin = sa + sb;
+                                    acc.direction_cos = ca + cb;
+                                    acc.orientation_weight = 2.0;
+                                } else if !curved {
+                                    (acc.direction_sin, acc.direction_cos) = axis.sin_cos();
+                                    acc.orientation_weight = 1.0;
+                                }
                             }
                             self.estimates[i] = if moving {
                                 fit.stride = None;
@@ -1060,11 +1148,19 @@ impl StepMounting {
                             continue;
                         }
                         Some(_) if guided && moving => {
+                            let acc = &mut self.accumulated[i];
+                            if acc.segment_count == 0
+                                && (self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+                                    || self.automatic_retry)
+                            {
+                                (acc.direction_sin, acc.direction_cos) = axis.sin_cos();
+                                acc.orientation_weight = 1.0;
+                            }
                             // Vertical noise can keep a planted tracker active. Require quiet XZ travel
                             // and the full gait fit before skipping the directed cue.
                             let delta = nearest_axis_delta(axis, travel);
                             if delta.abs() <= 4_f32.to_radians()
-                                && head.length() >= MIN_HEAD_PATH_METRES
+                                && head_len >= MIN_HEAD_PATH_METRES
                                 && fit.stride.is_some_and(reliable_travel)
                                 && movement
                                     .window(&self.tracker_samples[i], onset, end, bone, true)
@@ -1082,7 +1178,19 @@ impl StepMounting {
                             fit.heading_alignment = crate::yaw_rotation(travel + delta);
                             fit.stride = None;
                         }
-                        Some(yaw) => fit.heading_alignment = crate::yaw_rotation(yaw),
+                        Some(yaw) => {
+                            if guided {
+                                let acc = &mut self.accumulated[i];
+                                if acc.segment_count == 0
+                                    && (self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+                                        || self.automatic_retry)
+                                {
+                                    (acc.direction_sin, acc.direction_cos) = axis.sin_cos();
+                                    acc.orientation_weight = 1.0;
+                                }
+                            }
+                            fit.heading_alignment = crate::yaw_rotation(yaw);
+                        }
                         None if guided => continue,
                         None => {}
                     }
@@ -1433,6 +1541,321 @@ mod tests {
                     assert!(yaw.angle_between(crate::yaw_rotation(0.0)) < 0.01);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn guided_axis_travel_gap_between_14_and_22_deg_resolves_clean_bend() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        for (bone, bend_peak, expected_issue) in [
+            (Bone::LeftUpperLeg, 0.45_f32, StepIssue::Ready),
+            (Bone::LeftLowerLeg, -0.11_f32, StepIssue::ReadyEstimate),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+            let mut cue_start = None;
+            for ms in (0..=16_000).step_by(20) {
+                let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                let phase = std::f32::consts::TAU * t;
+                let z = -0.6 * (t - phase.sin() / std::f32::consts::TAU);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let p = step.progress();
+                let pitch = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let start = *cue_start.get_or_insert(ms);
+                    bend_peak * bend_pulse((ms - start) as f32 * 0.001)
+                } else {
+                    let accel = Vector::Z.scale(-0.6 * std::f32::consts::TAU * phase.sin());
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(18.0_f32.to_radians())
+                                .rotate_vector(accel),
+                        },
+                    );
+                    let swing = if bone == Bone::LeftLowerLeg {
+                        -0.45
+                    } else {
+                        0.50
+                    };
+                    swing * (phase * 0.5).sin()
+                };
+                step.observe_tracker_pose(1, at(ms), Rotation::from_axis_angle(Vector::X, pitch));
+                step.advance(at(ms));
+                if !step.running() {
+                    break;
+                }
+            }
+            assert_eq!(step.progress().retry, 0, "{bone:?}");
+            assert_eq!(
+                step.progress().bones[bone.index()],
+                Some(expected_issue),
+                "{bone:?}"
+            );
+            let fit = step.result(bone).expect("resolved via circular median");
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(0.0))
+                    < 0.02,
+                "{bone:?}: {:?}",
+                fit.heading_alignment
+            );
+        }
+    }
+
+    #[test]
+    fn guided_shallow_bend_attempt_does_not_veto_clean_retry() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let bone = Bone::LeftLowerLeg;
+        let mut step = StepMounting::default();
+        step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+        let mut starts = [None; 2];
+        for ms in (0..=26_000).step_by(20) {
+            let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+            let z = -0.6 * t;
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+            let p = step.progress();
+            let (yaw, pitch) = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                let start = *starts[usize::from(p.retry)].get_or_insert(ms);
+                let pulse = bend_pulse((ms - start) as f32 * 0.001);
+                if p.retry == 0 {
+                    (30.0_f32.to_radians(), -0.11 * pulse)
+                } else {
+                    (0.0, -0.45 * pulse)
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let axis = crate::yaw_rotation(yaw).rotate_vector(Vector::X);
+            step.observe_tracker_pose(
+                1,
+                at(ms),
+                Rotation::from_axis_angle(axis.into_space(), pitch),
+            );
+            step.advance(at(ms));
+            if !step.running() {
+                break;
+            }
+        }
+        assert!(starts[1].is_some());
+        assert_eq!(step.progress().bones[bone.index()], Some(StepIssue::Ready));
+        let fit = step
+            .result(bone)
+            .expect("clean retry overrides shallow estimate");
+        assert!(
+            fit.heading_alignment
+                .angle_between(crate::yaw_rotation(0.0))
+                < 0.02
+        );
+    }
+
+    #[test]
+    fn guided_unreliable_endpoint_does_not_veto_clean_bend_and_is_not_promoted() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let bone = Bone::LeftUpperLeg;
+        for clean_bend in [true, false] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+            let mut starts = [None; 2];
+            for ms in (0..=26_000).step_by(20) {
+                let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                let phase = std::f32::consts::TAU * t;
+                let z = -0.6 * (t - phase.sin() / std::f32::consts::TAU);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let p = step.progress();
+                let (yaw, pitch) = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let start = *starts[usize::from(p.retry)].get_or_insert(ms);
+                    let u = (ms - start) as f32 * 0.001;
+                    let pulse = bend_pulse(u);
+                    if clean_bend {
+                        (0.0, 0.45 * pulse)
+                    } else {
+                        // Direction-reversing bend fails functional consistency.
+                        (
+                            0.0,
+                            0.45 * (std::f32::consts::TAU * ((u - 0.4) / 1.2).clamp(0.0, 1.0))
+                                .sin(),
+                        )
+                    }
+                } else {
+                    // Weak, noisy 10 cm acceleration pointing 60 deg off produces an unreliable endpoint.
+                    let accel = Vector::Z.scale(-0.10 * std::f32::consts::TAU * phase.sin());
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(60.0_f32.to_radians())
+                                .rotate_vector(accel),
+                        },
+                    );
+                    (0.0, 0.0)
+                };
+                let axis = crate::yaw_rotation(yaw).rotate_vector(Vector::X);
+                step.observe_tracker_pose(
+                    1,
+                    at(ms),
+                    Rotation::from_axis_angle(axis.into_space(), pitch),
+                );
+                step.advance(at(ms));
+                if !step.running() {
+                    break;
+                }
+            }
+            if clean_bend {
+                assert_eq!(step.progress().bones[bone.index()], Some(StepIssue::Ready));
+                let fit = step.result(bone).expect("clean bend accepted");
+                assert!(
+                    fit.heading_alignment
+                        .angle_between(crate::yaw_rotation(0.0))
+                        < 0.02
+                );
+            } else {
+                assert_eq!(
+                    step.progress().bones[bone.index()],
+                    Some(StepIssue::Inconsistent)
+                );
+                assert!(step.result(bone).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn guided_ready_estimate_survives_later_cue_sway_and_bend_allows_small_straightening() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            [(Bone::LeftUpperLeg, 1), (Bone::UpperChest, 2)],
+        );
+        let mut bend_start = None;
+        let mut lean_start = None;
+        for ms in (0..=26_000).step_by(20) {
+            let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+            let phase = std::f32::consts::TAU * t;
+            let z = -0.6 * (t - phase.sin() / std::f32::consts::TAU);
+            let p = step.progress();
+            let mut head_y = 1.60;
+            let mut leg_pitch = 0.0;
+            let mut chest_pitch = 0.0;
+            if p.motion == StepMotion::Step {
+                let noise = if ms < 1800 {
+                    0.0
+                } else if ms % 40 == 0 {
+                    0.6
+                } else {
+                    -0.6
+                };
+                let accel = Vector::Z.scale(-0.6 * std::f32::consts::TAU * phase.sin())
+                    + Vector::Y.scale(noise);
+                step.observe_tracker_acceleration(
+                    1,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(0.12).rotate_vector(accel),
+                    },
+                );
+                leg_pitch = 0.50 * (phase * 0.5).sin();
+            } else if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                let start = *bend_start.get_or_insert(ms);
+                let u = (ms - start) as f32 * 0.001;
+                // Rise +7.5 cm (small straightening) before squatting -20 cm (drop > rise).
+                let rise = 0.075 * (std::f32::consts::PI * (u / 0.35).clamp(0.0, 1.0)).sin();
+                let squat = bend_pulse(u);
+                head_y = 1.55 + rise - 0.20 * squat;
+                leg_pitch = 0.11 * squat;
+            } else if p.motion == StepMotion::Lean && p.prepare_seconds == 0 {
+                let start = *lean_start.get_or_insert(ms);
+                let u = (ms - start) as f32 * 0.001;
+                let lean = bend_pulse(u);
+                chest_pitch = -0.45 * lean;
+                // Leg sways slightly while torso leans; ReadyEstimate must not drop to Moving.
+                leg_pitch = 0.08 * (u * 5.0).sin();
+            }
+            step.observe_head_pose(at(ms), Point::new(0.0, head_y, z), Rotation::IDENTITY);
+            step.observe_tracker_pose(1, at(ms), Rotation::from_axis_angle(Vector::X, leg_pitch));
+            step.observe_tracker_pose(2, at(ms), Rotation::from_axis_angle(Vector::X, chest_pitch));
+            step.advance(at(ms));
+            if !step.running() {
+                break;
+            }
+        }
+        assert!(bend_start.is_some());
+        assert!(lean_start.is_some());
+        assert_eq!(
+            step.progress().bones[Bone::LeftUpperLeg.index()],
+            Some(StepIssue::ReadyEstimate)
+        );
+        assert!(step.result(Bone::LeftUpperLeg).is_some());
+        assert_eq!(
+            step.progress().bones[Bone::UpperChest.index()],
+            Some(StepIssue::Ready)
+        );
+    }
+
+    #[test]
+    fn guided_unreliable_endpoint_after_shallow_retry_and_uncorroborated_hinge_do_not_veto_clean_bend()
+     {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let bone = Bone::LeftLowerLeg;
+        // Case 1: unreliable endpoint on Step -> shallow Estimate on retry 0 -> clean Ready on retry 1.
+        // Case 2: uncorroborated single-segment stride hinge (no accel) 28 deg off -> clean Ready on retry 0.
+        for with_unreliable_accel in [true, false] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+            let mut starts = [None; 2];
+            for ms in (0..=26_000).step_by(20) {
+                let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                let phase = std::f32::consts::TAU * t;
+                let z = -0.6 * (t - phase.sin() / std::f32::consts::TAU);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                let p = step.progress();
+                let (yaw, pitch) = if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let start = *starts[usize::from(p.retry)].get_or_insert(ms);
+                    let pulse = bend_pulse((ms - start) as f32 * 0.001);
+                    if with_unreliable_accel && p.retry == 0 {
+                        (0.0, -0.11 * pulse)
+                    } else {
+                        (0.0, -0.45 * pulse)
+                    }
+                } else if with_unreliable_accel {
+                    let accel = Vector::Z.scale(-0.10 * std::f32::consts::TAU * phase.sin());
+                    step.observe_tracker_acceleration(
+                        1,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(60.0_f32.to_radians())
+                                .rotate_vector(accel),
+                        },
+                    );
+                    (60.0_f32.to_radians(), -0.45 * (phase * 0.5).sin())
+                } else {
+                    (28.0_f32.to_radians(), -0.45 * (phase * 0.5).sin())
+                };
+                let axis = crate::yaw_rotation(yaw).rotate_vector(Vector::X);
+                step.observe_tracker_pose(
+                    1,
+                    at(ms),
+                    Rotation::from_axis_angle(axis.into_space(), pitch),
+                );
+                step.advance(at(ms));
+                if !step.running() {
+                    break;
+                }
+            }
+            assert_eq!(
+                step.progress().bones[bone.index()],
+                Some(StepIssue::Ready),
+                "with_unreliable_accel={with_unreliable_accel}"
+            );
+            let fit = step.result(bone).expect("clean bend accepted");
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(0.0))
+                    < 0.02,
+                "with_unreliable_accel={with_unreliable_accel}: {:?}",
+                fit.heading_alignment
+            );
         }
     }
 }

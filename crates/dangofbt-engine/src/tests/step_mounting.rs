@@ -1856,3 +1856,112 @@ fn full_neutral_reference_averages_recent_raw_rotations() {
         "neutral reference followed the final packet: {q:?}"
     );
 }
+
+#[test]
+fn low_rate_quiet_hid_tracker_without_rest_report_seeds_step_baseline_on_full_reset() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let legacy = channel(4, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [9; 6],
+    };
+    rig.advance(
+        3,
+        [
+            command(92, Command::CancelStepMounting),
+            open(legacy, TransportOrigin::HidLegacy),
+            registered(legacy, id.clone(), None),
+        ],
+    );
+    let legacy_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+        .unwrap()
+        .key;
+    rig.advance(
+        4,
+        [command(
+            93,
+            Command::AssignTracker {
+                tracker: legacy_key,
+                bone: Some(Bone::LeftFoot),
+                epoch: ProfileEpoch(0),
+            },
+        )],
+    );
+
+    // Moving low-rate legacy HID tracker (> 4 deg shift) must NOT seed the baseline.
+    let quiet_pose = Basis::from_euler_yxz(0.0, 25.0_f32.to_radians(), 0.0);
+    let moved_pose = Basis::from_euler_yxz(0.0, 35.0_f32.to_radians(), 0.0);
+    rig.advance(
+        100,
+        [
+            rig.head(100, 0.0),
+            input(legacy, 100, 100, Some(quiet_pose), None, None),
+        ],
+    );
+    rig.advance(
+        450,
+        [
+            rig.head(450, 0.0),
+            input(legacy, 450, 450, Some(moved_pose), None, None),
+        ],
+    );
+    rig.advance(
+        700,
+        [
+            rig.head(700, 0.0),
+            command(94, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        710,
+        [
+            rig.head(710, 0.0),
+            command(95, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::LeftFoot.index()],
+        None,
+        "moving low-rate legacy HID tracker must not seed Step Mounting baseline"
+    );
+    rig.advance(720, [command(96, Command::CancelStepMounting)]);
+
+    // Low-rate (350 ms interval) quiet legacy HID tracker without firmware rest report seeds cleanly
+    // even when Full Reset lands 250 ms after the last packet (past MAX_SENSOR_AGE).
+    rig.advance(
+        2100,
+        [
+            rig.head(2100, 0.0),
+            input(legacy, 2100, 2100, Some(moved_pose), None, None),
+        ],
+    );
+    rig.advance(
+        2450,
+        [
+            rig.head(2450, 0.0),
+            input(legacy, 2450, 2450, Some(moved_pose), None, None),
+        ],
+    );
+    rig.advance(
+        2700,
+        [
+            rig.head(2700, 0.0),
+            command(97, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        2710,
+        [
+            rig.head(2710, 0.0),
+            command(98, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(
+        rig.core.calibration_status().step_progress.bones[Bone::LeftFoot.index()].is_some(),
+        "quiet low-rate legacy HID tracker should seed Step Mounting baseline on Full Reset"
+    );
+}

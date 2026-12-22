@@ -586,15 +586,16 @@ impl Ccd<'_> {
             let floor = target.0[1] + (contact.min_y - lower.tail.0[1]).min(0.0);
             let clearance = upper.tail.0[1] - floor - radius;
             support = super::remap(clearance, 0.0, 0.25 * radius, 1.0, 0.0);
-            // A rising heel shortens the hip-ankle axis. Keep the grounded knee as the pivot.
-            if lower.tail.0[1] > lower.head.0[1] {
+            // A rising heel shortens the hip-ankle axis. Keep the grounded knee as the pivot,
+            // unless a horizontal skate target is still blending out.
+            if lower.tail.0[1] > lower.head.0[1] && delta.project_xz() == Vector::ZERO {
                 folded = folded.max(support * deep_fold_weight(upper, lower, folded));
             }
         }
-        if folded == 0.0 && delta.project_xz() != Vector::ZERO {
+        let weight = heel_lift_weight(upper, lower).max(folded);
+        if weight == 0.0 && delta.project_xz() != Vector::ZERO {
             return false;
         }
-        let weight = heel_lift_weight(upper, lower).max(folded);
         if weight == 0.0
             && ((upper.tail - upper.head).0[1].abs() > 0.5 * upper.length.0
                 || (lower.tail - lower.head).0[1].abs() > 0.5 * lower.length.0
@@ -853,12 +854,21 @@ impl Ccd<'_> {
             let lateral = d_dir.cross(pole);
             let x = fk_bend_perp.dot(lateral) * (h / radius.max(h).max(1e-5));
             let z = (h * h - x * x).max(0.0).sqrt();
-            // Measure both floor passes from FK so the second cannot amplify the first.
+            // Measure both floor passes from FK so the second cannot amplify the first,
+            // unless Pass 1 already bent the knee forward for a horizontal skating target.
             let index = usize::from(upper.side() == BoneSide::Right);
+            let horiz = (target - e_pos).project_xz().length();
             let (reach, forward) =
                 *self.knee_bends[index].get_or_insert((fk_reach, fk_bend_perp.dot(pole)));
-            let compression = (reach - d_raw).max(0.0);
-            let adjusted = (forward + MAX_KNEE_TRAVEL_PER_COMPRESSION * compression).clamp(-z, z);
+            let adjusted = if forward < 0.0 {
+                let travel = (reach - d_raw).max(0.0) + horiz;
+                (forward + MAX_KNEE_TRAVEL_PER_COMPRESSION * travel).clamp(-z, z)
+            } else {
+                z
+            };
+            if horiz > ANKLE_TOLERANCE && adjusted >= 0.0 {
+                self.knee_bends[index] = Some((d_raw, adjusted));
+            }
             bend = lateral.scale(x) + pole.scale(adjusted);
         }
         let k_target = h_pos + d_dir.scale(a) + bend;
@@ -2872,6 +2882,147 @@ mod tests {
                     "360-deg sweep must close continuously"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn bent_and_hyperextended_leg_skating_targets_hit_ankle_without_backward_bend() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let thigh = Bone::LeftUpperLeg.index();
+        let shin = Bone::LeftLowerLeg.index();
+        for (thigh_deg, shin_deg, offset, expect_forward_knee) in [
+            (25.0_f32, -25.0_f32, Vector::new(0.04, 0.0, 0.07), true),
+            (-6.0_f32, 6.0_f32, Vector::new(0.03, 0.0, -0.04), true),
+        ] {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[thigh].rotation =
+                Orientation::from_axis_angle(Vector::X, thigh_deg.to_radians());
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::X, shin_deg.to_radians());
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let target = bones[shin].tail + offset;
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                true,
+                JointConstraintMode::Anatomical,
+            );
+            let err = bones[shin].tail.distance(target);
+            assert!(
+                err < 0.0005,
+                "thigh={thigh_deg} shin={shin_deg} ankle missed skating target by {err:.5} m"
+            );
+            if expect_forward_knee {
+                let hip = bones[thigh].head;
+                let knee = bones[thigh].tail;
+                let ankle = bones[shin].tail;
+                let mid_z = 0.5 * (hip.0[2] + ankle.0[2]);
+                assert!(
+                    knee.0[2] < mid_z,
+                    "knee bent backward on skating target: knee_z={}, mid_z={mid_z}",
+                    knee.0[2]
+                );
+            }
+        }
+
+        // Pass 1 horizontal skating on a hyperextended leg followed by Pass 2 vertical floor lift
+        // sharing `knee_bends` must keep the knee forward (no same-frame flip) and hit target.
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        inputs[thigh].rotation = Orientation::from_axis_angle(Vector::X, (-6.0_f32).to_radians());
+        inputs[thigh].rotation_active = true;
+        inputs[shin].rotation = Orientation::from_axis_angle(Vector::X, 6.0_f32.to_radians());
+        inputs[shin].rotation_active = true;
+        build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+        let mut knee_bends = [None; 2];
+        let mut last_poles = [None; 4];
+        let skate_target = bones[shin].tail + Vector::new(0.03, 0.0, -0.04);
+        let mut targets = [None; BONE_COUNT];
+        targets[shin] = Some(skate_target);
+        super::solve_targets(
+            &mut bones,
+            &geometry,
+            &mut inputs,
+            &targets,
+            Position::ORIGIN,
+            IkState {
+                floor_only: [false; 2],
+                constrained: true,
+                constraint_mode: JointConstraintMode::Anatomical,
+                knee_bends: &mut knee_bends,
+                last_poles: &mut last_poles,
+                raw_hand_rotations: [None; 2],
+            },
+        );
+        let pass1_knee = bones[thigh].tail;
+        let floor_target = bones[shin].tail + Vector::Y.scale(0.002);
+        let mut post_targets = [None; BONE_COUNT];
+        post_targets[shin] = Some(floor_target);
+        super::solve_targets(
+            &mut bones,
+            &geometry,
+            &mut inputs,
+            &post_targets,
+            Position::ORIGIN,
+            IkState {
+                floor_only: [true; 2],
+                constrained: true,
+                constraint_mode: JointConstraintMode::Anatomical,
+                knee_bends: &mut knee_bends,
+                last_poles: &mut last_poles,
+                raw_hand_rotations: [None; 2],
+            },
+        );
+        let pass2_knee = bones[thigh].tail;
+        assert!(
+            pass2_knee.0[2] < 0.5 * (bones[thigh].head.0[2] + bones[shin].tail.0[2]),
+            "Pass 2 flipped knee backward: pass1={pass1_knee:?}, pass2={pass2_knee:?}"
+        );
+        assert!(
+            pass2_knee.distance(pass1_knee) < 0.02,
+            "Pass 2 jumped knee from {pass1_knee:?} to {pass2_knee:?}"
+        );
+        assert!(bones[shin].tail.distance(floor_target) < 0.0005);
+
+        // Sub-millimeter horizontal jitter on a hyperextended leg must not pop the knee.
+        let mut prev_knee: Option<Position> = None;
+        for step in 0..=10 {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[thigh].rotation =
+                Orientation::from_axis_angle(Vector::X, (-4.0_f32).to_radians());
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::X, 4.0_f32.to_radians());
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let target = bones[shin].tail + Vector::new(step as f32 * 0.0002, 0.001, 0.0);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                true,
+                JointConstraintMode::Anatomical,
+            );
+            let knee = bones[thigh].tail;
+            if let Some(prev) = prev_knee {
+                assert!(
+                    knee.distance(prev) < 0.010,
+                    "knee popped {:.4} m across 0.2 mm horizontal step {step}",
+                    knee.distance(prev)
+                );
+            }
+            prev_knee = Some(knee);
         }
     }
 }

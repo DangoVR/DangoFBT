@@ -571,6 +571,8 @@ impl ResetsManager {
                 apply_lying_yaw_reset(trackers, reference, yaw_bed, self.options, at);
         } else {
             let upright = matches!(kind, ResetKind::Yaw) && has_upright_torso(trackers);
+            let seated_torso =
+                matches!(kind, ResetKind::Yaw) && has_seated_or_upright_torso(trackers);
             let ref_project_weight =
                 if matches!(kind, ResetKind::Yaw) && !self.options.auto_lying_yaw_reset && !upright
                 {
@@ -578,7 +580,7 @@ impl ResetsManager {
                 } else {
                     0.0
                 };
-            let seated = if upright
+            let seated = if seated_torso
                 && reference.is_some_and(|i| {
                     trackers[i].bone == Some(Bone::Head)
                         && trackers[i].calibration.reliable_reference
@@ -775,6 +777,31 @@ fn has_upright_torso(trackers: &[ResetTracker]) -> bool {
     })
 }
 
+fn has_seated_or_upright_torso(trackers: &[ResetTracker]) -> bool {
+    // Covers upright and reclined-chair torso angles up to ~66 deg, closing the
+    // dead zone between `LYING_TORSO_MAX_UP_Y` (0.55) and `LYING_TORSO_PILLOW_MAX_UP_Y` (0.78).
+    trackers.iter().any(|tracker| {
+        tracker.status.active().is_some()
+            && matches!(
+                tracker.bone,
+                Some(
+                    Bone::UpperChest
+                        | Bone::LowerChest
+                        | Bone::UpperWaist
+                        | Bone::LowerWaist
+                        | Bone::Hip
+                )
+            )
+            && tracker
+                .calibration
+                .calibrated(tracker.raw, 0.0)
+                .into_space::<WorldSpace, WorldSpace>()
+                .rotate_vector(Vector::Y)
+                .0[1]
+                >= 0.40
+    })
+}
+
 fn leg_slot(bone: Bone) -> Option<(usize, usize)> {
     let side = usize::from(bone.side() == BoneSide::Right);
     let segment = crate::skeleton::LEGS[side]
@@ -803,9 +830,11 @@ fn seated_leg_deltas(
     foot_twists: &mut [Option<SupineFootTwist>; 2],
 ) -> [[Option<f32>; 3]; 2] {
     let mut axes = [[None; 3]; 2];
+    let mut shin_up = [None; 2];
+    let mut foot_up = [None; 2];
     let mut foot_sources = [None; 2];
     let mut anchored = [false; 2];
-    let limit = 15.0_f32.to_radians();
+    let elev_limit = 25.0_f32.to_radians();
     for tracker in trackers {
         let Some((side, segment)) = tracker.bone.and_then(leg_slot) else {
             continue;
@@ -820,34 +849,70 @@ fn seated_leg_deltas(
         let rotation = tracker.calibration.calibrated(tracker.raw, 0.0);
         let up = rotation.rotate_vector(Vector::Y);
         let back_y = rotation.rotate_vector(Vector::Z).0[1];
-        if up.0[1].abs() < limit.sin() && back_y < -0.85 {
-            axes[side][segment] = Some(up);
+        if segment == 1 {
+            shin_up[side] = Some(up);
+        } else if segment == 2 {
+            foot_up[side] = Some(up);
         }
-        if segment == 2 || (segment == 1 && foot_sources[side].is_none()) {
-            foot_sources[side] = Some((segment, rotation, back_y));
+        // Gravity-referenced `back_y < -0.50` is world-yaw invariant: it admits forward-extended
+        // chair/couch legs (~50..110 deg pitch, up to ~35 deg natural outward roll) and relaxed
+        // plantarflexed feet (~40..163 deg) while rejecting folded shins (`back_y > 0`).
+        let forward_extended = if segment == 2 {
+            up.0[1] > -0.96 && up.0[1] < 0.77 && back_y < -0.25
+        } else {
+            up.0[1] >= -0.35 && up.0[1] <= 0.65 && back_y < -0.50
+        };
+        if forward_extended {
+            axes[side][segment] = Some(up);
+            if (segment == 2 && back_y < -0.45) || (segment == 1 && foot_sources[side].is_none()) {
+                foot_sources[side] = Some((segment, rotation, back_y));
+            }
         }
     }
     std::array::from_fn(|side| {
-        let [Some(thigh), Some(shin), foot] = axes[side] else {
-            return [None; 3];
-        };
-        // Axial roll shifts Euler heading, but not elevation. Keep opposing axes on the
-        // ordinary reset path rather than treating a folded leg as extended.
-        if anchored[side]
-            || thigh.dot(shin) <= 0.0
-            || (thigh.0[1].asin() - shin.0[1].asin()).abs() > limit
-            || foot.is_some_and(|axis| axis.dot(shin) <= 0.0)
-        {
+        if anchored[side] {
             return [None; 3];
         }
-        if let Some((segment, rotation, back_y)) = foot_sources[side]
-            && axes[side][segment].is_some()
+        let [Some(thigh), shin, foot] = axes[side] else {
+            return [None; 3];
+        };
+        let Some(shin) = shin else {
+            // Seated in a chair with a horizontal thigh and upright bent shin: align the thigh
+            // longitudinally so hip axial roll does not fold into inward yaw.
+            let vertical_shin = shin_up[side].is_none_or(|up| up.0[1] >= 0.65);
+            return if vertical_shin && thigh.0[1] <= 0.50 {
+                [longitudinal_yaw_delta(thigh, facing), None, None]
+            } else {
+                [None; 3]
+            };
+        };
+        // Allow natural seated knee flexion up to 45 deg (`shin` steeper than `thigh`) and minor
+        // hyperextension up to 15 deg, without rejecting independent pre-reset yaw drift.
+        let knee_bend = shin.0[1].asin() - thigh.0[1].asin();
+        if !(-15.0_f32.to_radians()..=45.0_f32.to_radians()).contains(&knee_bend) {
+            return [None; 3];
+        }
+        if knee_bend.abs() <= elev_limit
+            && let Some((segment, rotation, back_y)) = foot_sources[side]
+            && (segment == 2 || foot_up[side].is_none())
         {
             let source = crate::skeleton::LEGS[side][segment];
             foot_twists[side] =
                 toes_up_twist(source, rotation.rotate_vector(Vector::X).0[1], back_y);
         }
-        axes[side].map(|axis| axis.and_then(|up| longitudinal_yaw_delta(up, facing)))
+        let thigh_delta = longitudinal_yaw_delta(thigh, facing);
+        let shin_delta = longitudinal_yaw_delta(shin, facing);
+        let foot_delta = foot
+            .and_then(|up| longitudinal_yaw_delta(up, facing))
+            .or_else(|| {
+                // Only fall back to shin delta if the foot is plantarflexed past 90 deg, where
+                // `euler_heading` flips 180 deg; upright feet on a footrest align independently.
+                foot_up[side]
+                    .is_some_and(|up| up.0[1] < 0.0)
+                    .then_some(shin_delta)
+                    .flatten()
+            });
+        [thigh_delta, shin_delta, foot_delta]
     })
 }
 
@@ -1106,11 +1171,12 @@ fn apply_lying_yaw_reset(
         let (bone_up, is_side_lying, back_y) = calibrated_up_side_and_back_y(tracker);
         let has_horizontal_up = bone_up.0[0].hypot(bone_up.0[2]) >= LYING_MIN_BONE_XZ;
         let points_to_footboard = has_sagittal_ref && sagittal_sign * back_y > 0.0;
-        // Antiparallel folded knee (`pre_thigh_up.dot(shin_up) < 0.0`) or footboard-pointing
-        // supine shin (`points_to_footboard`, e.g. leg raised past 90° hip flexion) inherits
+        // Antiparallel folded knee (`points_to_footboard` for supine/prone sagittal poses, or
+        // `pre_thigh_up.dot(shin_up) < 0.0` only when no sagittal reference exists) inherits
         // parent leg delta instead of flipping 180°, while degenerate vertical shins stay untouched.
         let knee_folded_antiparallel = has_horizontal_up
-            && (points_to_footboard || pre_thigh_up[side].is_some_and(|t| t.dot(bone_up) < 0.0));
+            && (points_to_footboard
+                || (!has_sagittal_ref && pre_thigh_up[side].is_some_and(|t| t.dot(bone_up) < 0.0)));
         let chosen = if is_side_lying {
             let knee_bent = pre_thigh_up[side].is_some_and(|t| t.dot(bone_up) < knee_flex_cos);
             if knee_bent {
@@ -2787,28 +2853,27 @@ mod tests {
     }
 
     #[test]
-    fn seated_yaw_reset_keeps_anchored_and_opposing_axes_on_the_normal_path() {
+    fn seated_yaw_reset_keeps_anchored_and_folded_legs_on_the_normal_path() {
         let forward = Basis::from_axis_angle(Vector::X, FRAC_PI_2);
         let rolled = Basis::from_axis_angle(Vector::X, 78.0_f32.to_radians()) * yaw(0.25);
+        let folded_shin = Basis::from_axis_angle(Vector::X, -78.0_f32.to_radians()) * yaw(0.25);
         for (folded, anchored) in [(true, false), (false, true)] {
             let mut manager = ResetsManager::default();
             manager.mark_restored_full_reset();
-            let mut foot = tracker(Bone::LeftFoot, rolled);
+            let shin_pose = if folded { folded_shin } else { rolled };
+            let mut foot = tracker(Bone::LeftFoot, shin_pose);
             foot.position = anchored.then_some(Point::ORIGIN);
             let mut trackers = [
                 lying_head(0.0, 0.0, 0.0),
                 tracker(Bone::Hip, Basis::IDENTITY),
-                tracker(
-                    Bone::LeftUpperLeg,
-                    if folded { yaw(PI) * forward } else { forward },
-                ),
-                tracker(Bone::LeftLowerLeg, rolled),
+                tracker(Bone::LeftUpperLeg, forward),
+                tracker(Bone::LeftLowerLeg, shin_pose),
                 foot,
             ];
             manager.apply(at(1), &ResetKind::Yaw, &mut trackers);
             let shin = trackers[3];
             let actual = shin.calibration.calibrated(shin.raw, 0.0);
-            let expected = rolled.euler_heading().inverse() * rolled;
+            let expected = shin_pose.euler_heading().inverse() * shin_pose;
             assert!(actual.angle_between(expected.into_space()) < 0.001);
         }
     }
@@ -2884,6 +2949,172 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn seated_and_supine_yaw_reset_aligns_drifted_legs_without_crossing() {
+        let rad = f32::to_radians;
+        let facing_yaw = rad(18.0);
+        let facing = yaw(facing_yaw);
+        let expected_fwd = facing.rotate_vector(Vector::new(0.0, 0.0, -1.0)).0;
+        let expected_az = expected_fwd[0].atan2(-expected_fwd[2]);
+
+        let assert_bone_forward = |tracker: ResetTracker, label: &str| {
+            let solved: Basis = tracker
+                .calibration
+                .calibrated(tracker.raw, 0.0)
+                .into_space();
+            let dir = solved.rotate_vector(Vector::new(0.0, -1.0, 0.0)).0;
+            let az = dir[0].atan2(-dir[2]);
+            let diff_deg = wrap_signed_pi(az - expected_az).abs().to_degrees();
+            assert!(
+                diff_deg < 4.0,
+                "{label} {:?} misaligned after yaw reset: diff={diff_deg:.2} deg",
+                tracker.bone
+            );
+        };
+
+        // 1. Chair-angled (62 deg), reclined-torso (45 deg), and partially bent knee (85/55 deg)
+        //    all align parallel even with large opposing pre-reset yaw drift (+60 / -60 deg).
+        for (label, torso_recline, thigh_pitch, shin_pitch, foot_pitch, foot_drift) in [
+            (
+                "chair_62_plantar",
+                0.0_f32,
+                62.0_f32,
+                62.0_f32,
+                120.0_f32,
+                -45.0_f32,
+            ),
+            ("chair_62_footrest", 0.0, 62.0, 62.0, 20.0, -35.0),
+            ("reclined_45", 45.0, 70.0, 70.0, 110.0, 50.0),
+            ("partial_knee_bend", 15.0, 85.0, 55.0, 95.0, -40.0),
+        ] {
+            let mut manager = ResetsManager {
+                last_full: Some(at(0)),
+                ..Default::default()
+            };
+            let mut hmd = tracker(Bone::Head, facing);
+            hmd.position = Some(Point::new(0.0, 1.2, 0.0));
+            hmd.is_hmd = true;
+            hmd.calibration.reliable_reference = true;
+            let torso = facing * Basis::from_axis_angle(Vector::X, rad(torso_recline));
+            let l_thigh = yaw(rad(60.0))
+                * facing
+                * Basis::from_axis_angle(Vector::X, rad(thigh_pitch))
+                * Basis::from_axis_angle(Vector::Y, rad(-18.0));
+            let r_thigh = yaw(rad(-60.0))
+                * facing
+                * Basis::from_axis_angle(Vector::X, rad(thigh_pitch))
+                * Basis::from_axis_angle(Vector::Y, rad(18.0));
+            let l_shin = yaw(rad(-60.0))
+                * facing
+                * Basis::from_axis_angle(Vector::X, rad(shin_pitch))
+                * Basis::from_axis_angle(Vector::Y, rad(-12.0));
+            let r_shin = yaw(rad(60.0))
+                * facing
+                * Basis::from_axis_angle(Vector::X, rad(shin_pitch))
+                * Basis::from_axis_angle(Vector::Y, rad(12.0));
+            let l_foot =
+                yaw(rad(foot_drift)) * facing * Basis::from_axis_angle(Vector::X, rad(foot_pitch));
+            let mut trackers = [
+                hmd,
+                tracker(Bone::UpperChest, torso),
+                tracker(Bone::Hip, torso),
+                tracker(Bone::LeftUpperLeg, l_thigh),
+                tracker(Bone::RightUpperLeg, r_thigh),
+                tracker(Bone::LeftLowerLeg, l_shin),
+                tracker(Bone::RightLowerLeg, r_shin),
+                tracker(Bone::LeftFoot, l_foot),
+            ];
+            manager.apply(at(1), &ResetKind::Yaw, &mut trackers);
+            for &leg in &trackers[3..=6] {
+                assert_bone_forward(leg, label);
+            }
+            if foot_pitch < 40.0 {
+                // Upright foot on a footrest aligns its own independent heading via euler_heading.
+                let solved: Basis = trackers[7]
+                    .calibration
+                    .calibrated(trackers[7].raw, 0.0)
+                    .into_space();
+                let fwd = solved.rotate_vector(Vector::new(0.0, 0.0, -1.0)).0;
+                let az = fwd[0].atan2(-fwd[2]);
+                let diff_deg = wrap_signed_pi(az - expected_az).abs().to_degrees();
+                assert!(
+                    diff_deg < 4.0,
+                    "{label} upright footrest foot failed to cancel independent drift: diff={diff_deg:.2} deg"
+                );
+            } else {
+                assert_bone_forward(trackers[7], label);
+            }
+        }
+
+        // 2. Seated in a chair with bent knees (vertical 0 deg shins) and rolled horizontal thighs.
+        let mut manager = ResetsManager {
+            last_full: Some(at(0)),
+            ..Default::default()
+        };
+        let mut hmd = tracker(Bone::Head, facing);
+        hmd.position = Some(Point::new(0.0, 1.2, 0.0));
+        hmd.is_hmd = true;
+        hmd.calibration.reliable_reference = true;
+        let mut chair = [
+            hmd,
+            tracker(Bone::UpperChest, facing),
+            tracker(Bone::Hip, facing),
+            tracker(
+                Bone::LeftUpperLeg,
+                yaw(rad(35.0))
+                    * facing
+                    * Basis::from_axis_angle(Vector::X, rad(80.0))
+                    * Basis::from_axis_angle(Vector::Y, rad(-25.0)),
+            ),
+            tracker(
+                Bone::RightUpperLeg,
+                yaw(rad(-35.0))
+                    * facing
+                    * Basis::from_axis_angle(Vector::X, rad(80.0))
+                    * Basis::from_axis_angle(Vector::Y, rad(25.0)),
+            ),
+            tracker(Bone::LeftLowerLeg, yaw(rad(-20.0)) * facing),
+            tracker(Bone::RightLowerLeg, yaw(rad(20.0)) * facing),
+        ];
+        manager.apply(at(1), &ResetKind::Yaw, &mut chair);
+        assert_bone_forward(chair[3], "chair_bent_knee");
+        assert_bone_forward(chair[4], "chair_bent_knee");
+
+        // 3. Supine lying yaw reset with >90 deg relative drift between thigh and shin must not
+        //    treat the extended supine shin as folded/antiparallel.
+        let mut manager = ResetsManager {
+            last_full: Some(at(0)),
+            ..Default::default()
+        };
+        let supine_head = lying_head(facing_yaw, rad(85.0), 0.0);
+        let supine_torso = facing * Basis::from_axis_angle(Vector::X, rad(88.0));
+        let mut supine = [
+            supine_head,
+            tracker(Bone::UpperChest, supine_torso),
+            tracker(Bone::Hip, supine_torso),
+            tracker(
+                Bone::LeftUpperLeg,
+                yaw(rad(60.0)) * facing * Basis::from_axis_angle(Vector::X, rad(88.0)),
+            ),
+            tracker(
+                Bone::RightUpperLeg,
+                yaw(rad(-60.0)) * facing * Basis::from_axis_angle(Vector::X, rad(88.0)),
+            ),
+            tracker(
+                Bone::LeftLowerLeg,
+                yaw(rad(-60.0)) * facing * Basis::from_axis_angle(Vector::X, rad(88.0)),
+            ),
+            tracker(
+                Bone::RightLowerLeg,
+                yaw(rad(60.0)) * facing * Basis::from_axis_angle(Vector::X, rad(88.0)),
+            ),
+        ];
+        manager.apply(at(1), &ResetKind::Yaw, &mut supine);
+        for &leg in &supine[3..=6] {
+            assert_bone_forward(leg, "supine_drifted");
         }
     }
 }

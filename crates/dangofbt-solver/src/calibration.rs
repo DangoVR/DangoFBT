@@ -493,6 +493,9 @@ enum SegmentAccumulation {
 }
 
 const CUE_AGREEMENT: f32 = 14_f32.to_radians();
+const LEG_CUE_AGREEMENT: f32 = 18_f32.to_radians();
+const HEEL_CUE_AGREEMENT: f32 = 22_f32.to_radians();
+const STRIDE_TRAVEL_AGREEMENT: f32 = 22_f32.to_radians();
 
 fn nearest_axis_delta(axis: f32, yaw: f32) -> f32 {
     let diff = 2.0 * (axis - yaw);

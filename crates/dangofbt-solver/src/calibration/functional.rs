@@ -14,7 +14,9 @@ const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;
 pub(super) const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
 const MIN_ACTIVE_SECONDS: f32 = 0.28;
 const MIN_EXCURSION_SECONDS: f32 = 0.12;
-const MAX_CROSS_RATIO: f32 = 0.18;
+const MAX_CURVED_STRIDE_RATIO: f32 = 0.18;
+const MAX_CROSS_RATIO: f32 = 0.24;
+const MIN_OFF_AXIS_FLOOR: f32 = 4.0 * std::f32::consts::PI / 180.0;
 const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_RMS: f32 = 1.5 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
@@ -279,7 +281,11 @@ fn solve_axis(
     let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
     let axis = Vector::new(angle.cos(), 0.0, angle.sin());
     let swing = xx + zz;
-    let purity_energy = if leg_bend || quick_gait { swing } else { total };
+    let purity_energy = if leg_bend || heels || quick_gait {
+        swing
+    } else {
+        total
+    };
     if let Some(r) = report.as_deref_mut()
         && purity_energy > 0.0
     {
@@ -350,8 +356,13 @@ fn solve_axis(
     } else {
         return_limit(bone, motion, peak)
     };
-    let closure_energy = if thigh_bend { swing } else { total };
-    let off_axis = cross_peak > (MAX_CROSS_RATIO * peak).max(MAX_HOLD_DRIFT);
+    let closure_energy = if thigh_bend || heels { swing } else { total };
+    let (cross_ratio, off_axis_floor) = if motion == StepMotion::Step {
+        (MAX_CURVED_STRIDE_RATIO, MAX_HOLD_DRIFT)
+    } else {
+        (MAX_CROSS_RATIO, MIN_OFF_AXIS_FLOOR)
+    };
+    let off_axis = cross_peak > (cross_ratio * peak).max(off_axis_floor);
     let held_heel = matches!(evidence, Evidence::HeelTravel);
     if held_heel {
         // A small pivot on landing can spoil combined closure after a clean, held lift.
@@ -361,7 +372,7 @@ fn solve_axis(
         if !heels
             || closure <= limit
             || estimate
-            || peak_twist > MIN_EXCURSION
+            || peak_twist > 20_f32.to_radians()
             || landing.project_xz().length() > limit
             || landing.0[1].abs() > limit
             || eigenvalue < 0.95 * swing
@@ -397,8 +408,21 @@ fn solve_axis(
         Some((StepIssue::Inconsistent, "axis_purity"))
     } else if off_axis && motion != StepMotion::Step {
         Some((StepIssue::Inconsistent, "unstable_axis"))
-    } else if heels && independent_twist > limit {
-        Some((StepIssue::Inconsistent, "independent_twist"))
+    } else if heels {
+        let twist_limit = limit.max(6_f32.to_radians());
+        if independent_twist > twist_limit {
+            Some((StepIssue::Inconsistent, "independent_twist"))
+        } else if peak_twist <= 12_f32.to_radians() && vertical <= 0.25 * swing {
+            None
+        } else if peak_twist > 20_f32.to_radians() {
+            Some((StepIssue::Inconsistent, "peak_twist"))
+        } else if eigenvalue < 0.95 * swing {
+            Some((StepIssue::Inconsistent, "twist_purity"))
+        } else if vertical > 0.36 * swing {
+            Some((StepIssue::Inconsistent, "twist_energy"))
+        } else {
+            None
+        }
     } else if quick_gait {
         (vertical > 0.5 * swing || peak_twist > 20_f32.to_radians())
             .then_some((StepIssue::Inconsistent, "stride_twist"))
@@ -436,7 +460,7 @@ fn solve_axis(
 
     // A short return can disprove a single hinge without lasting long enough to fit a second.
     let curved_stride = motion == StepMotion::Step
-        && (swing - eigenvalue > MAX_CROSS_RATIO * MAX_CROSS_RATIO * eigenvalue
+        && (swing - eigenvalue > MAX_CURVED_STRIDE_RATIO * MAX_CURVED_STRIDE_RATIO * eigenvalue
             || (off_axis && stride_peaks.into_iter().all(|p| p >= MIN_EXCURSION)));
     let mut arcs = match evidence {
         Evidence::StrideArcs(arcs) if curved_stride => Some(arcs),
@@ -1107,6 +1131,87 @@ mod tests {
         assert_yaw(
             estimate(&samples, Bone::LeftFoot, StepMotion::Step, reference),
             0.8,
+        );
+    }
+
+    #[test]
+    fn heels_accepts_linearly_coupled_subtalar_twist_and_rejects_independent_or_excess_twist() {
+        let reference = Rotation::IDENTITY;
+        let yaw = 0.5_f32;
+        let record = |twist_deg: f32, delay: f32| {
+            pose_recording(0.0, yaw, |t| {
+                pitch((-30.0 * envelope(t)).to_radians())
+                    * crate::yaw_rotation(twist_deg.to_radians() * envelope(t - delay))
+            })
+        };
+        assert_yaw(
+            estimate(
+                &record(11.0, 0.0),
+                Bone::RightFoot,
+                StepMotion::Heels,
+                reference,
+            ),
+            yaw,
+        );
+        assert_yaw(
+            estimate(
+                &record(16.0, 0.0),
+                Bone::RightFoot,
+                StepMotion::Heels,
+                reference,
+            ),
+            yaw,
+        );
+        // 5.5 deg landing closure (> MAX_RETURN) with 10 deg coupled subtalar twist must pass.
+        let with_closure = pose_recording(0.0, yaw, |t| {
+            let offset = 5.5 * ((t - 1.5) / 1.0).clamp(0.0, 1.0);
+            pitch((-38.0 * envelope(t) + offset).to_radians())
+                * crate::yaw_rotation(10.0_f32.to_radians() * envelope(t))
+        });
+        assert_yaw(
+            estimate(&with_closure, Bone::RightFoot, StepMotion::Heels, reference),
+            yaw,
+        );
+        // 16 deg coupled twist combined with quadrature swing wobble (below off_axis) hits twist_purity.
+        let wobbly_twist = pose_recording(0.0, yaw, |t| {
+            let phase = ((t - 0.5) / 2.0).clamp(0.0, 1.0);
+            let env = envelope(t);
+            let wobble = (2.0 * (std::f32::consts::TAU * phase).sin()).clamp(-1.0, 1.0);
+            let v = Vector::new(
+                (-30.0 * env).to_radians(),
+                (16.0 * env).to_radians(),
+                (6.0 * wobble).to_radians(),
+            );
+            let angle = v.length();
+            if angle > 1e-6 {
+                Rotation::from_axis_angle(v.scale(1.0 / angle), angle)
+            } else {
+                Rotation::IDENTITY
+            }
+        });
+        let wobbly_report =
+            diagnose_axis(&wobbly_twist, Bone::RightFoot, StepMotion::Heels, reference);
+        assert_eq!(
+            (wobbly_report.issue, wobbly_report.reason),
+            (StepIssue::Inconsistent, "twist_purity")
+        );
+        assert_eq!(
+            estimate(
+                &record(12.0, 0.4),
+                Bone::RightFoot,
+                StepMotion::Heels,
+                reference
+            ),
+            Err(StepIssue::Inconsistent)
+        );
+        assert_eq!(
+            estimate(
+                &record(24.0, 0.0),
+                Bone::RightFoot,
+                StepMotion::Heels,
+                reference
+            ),
+            Err(StepIssue::Inconsistent)
         );
     }
 }

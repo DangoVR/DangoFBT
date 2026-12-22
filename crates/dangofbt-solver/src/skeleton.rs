@@ -361,8 +361,8 @@ impl SkeletonSolver {
                 upper.rotation_active
                     && lower.rotation_active
                     && samples[Bone::Head.index()].position.is_some()
-                    && a.0[1].abs() < 0.5
-                    && b.0[1].abs() < 0.5
+                    && a.0[1].abs() < 0.68
+                    && b.0[1].abs() < 0.68
                     && a.dot(b) > 0.0
             };
             if source != twist.source
@@ -501,15 +501,13 @@ impl SkeletonSolver {
         }
     }
 
-    /// Infers the floor from a standing headset without replacing an independent measurement.
+    /// Infers the floor from a standing headset, preserving an independent measurement across
+    /// small posture or profile offsets while recovering from upward shifts over 15 cm.
     /// Rejects missing positions, steep head tilts and drops over 25 cm below an inferred floor.
     pub fn reset_floor_level_if_standing(
         &mut self,
         pre_reset_head_rotation: Option<Orientation>,
     ) -> bool {
-        if self.floor_source == FloorSource::Absolute {
-            return false;
-        }
         let head_input = &self.inputs[Bone::Head.index()];
         let Some(head) = head_input.position() else {
             return false;
@@ -521,6 +519,13 @@ impl SkeletonSolver {
             return false;
         }
         let proposed = head.0[1] - self.eye_height;
+        if self.floor_source == FloorSource::Absolute {
+            // Preserve controller-measured floors across small posture or profile differences,
+            // but recover if the playspace floor moved noticeably upward.
+            if proposed <= self.floor + 0.15 {
+                return false;
+            }
+        }
         if self.floor_level_calibrated() && proposed < self.floor - 0.25 {
             return false;
         }
@@ -3032,5 +3037,23 @@ mod tests {
             unclamped_err_deg < 0.5,
             "enforce_constraints=false must not clamp tracked ankle rotation, err={unclamped_err_deg:.2} deg"
         );
+    }
+
+    #[test]
+    fn standing_reset_recovers_measured_floor_after_large_upward_playspace_shift() {
+        let mut solver = solver();
+        let eye_height = solver.eye_height;
+        solver.set_floor_level(Metres(0.02));
+        solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+
+        // Within +0.15 m tolerance, keep controller-measured Absolute floor.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.12, 0.0));
+        assert!(!solver.reset_floor_level_if_standing(None));
+        assert_eq!(solver.floor_level(), Metres(0.02));
+
+        // Upward playspace shift beyond +0.15 m recovers to Inferred floor.
+        solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.30, 0.0));
+        assert!(solver.reset_floor_level_if_standing(None));
+        assert!((solver.floor_level().0 - 0.30).abs() < 1e-5);
     }
 }
