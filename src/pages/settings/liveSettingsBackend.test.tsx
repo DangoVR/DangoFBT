@@ -1,6 +1,9 @@
 import { expect, test } from "nsh/test";
 import { createTestStore, mockStore } from "../../test/fixtures/engineStore";
-import { createNativeSettingsBackend } from "./liveSettingsBackend";
+import {
+  createNativeSettingsBackend,
+  type NativeSettingsAdapter,
+} from "./liveSettingsBackend";
 
 test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, logs, and startOnBoot", async () => {
   const store = mockStore();
@@ -534,4 +537,180 @@ test("liveSettingsBackend hydrates and persists updater preferences (updateChann
   });
   expect(freshBackend.values?.()?.autoCheckUpdates).toBe(true);
   freshStore.dispose();
+});
+
+/** What the backend reads as it is created, for tests that change one thing. */
+function baseAdapter(store: ReturnType<typeof mockStore>): NativeSettingsAdapter {
+  const engineState = {
+    values: { automaticRouting: false, vmcEnabled: true },
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [] as number[],
+    shortcuts: [],
+    routing: {},
+    driverBindings: "waiting" as const,
+    vmcAvatar: null as string | null,
+  };
+  return {
+    store,
+    getPreferences: () => ({ startOnBoot: false }),
+    setPreference: (key, value) => ({ [key]: value }),
+    getEngineSettings: () => engineState,
+    setEngineSetting: () => engineState,
+    createProfile: () => engineState,
+    deleteProfile: () => engineState,
+    setChecklistMuted: () => engineState,
+    readRawConfig: () => "{}",
+  };
+}
+
+test("liveSettingsBackend lists the extension store and keeps it through disabling and uninstalling", async () => {
+  let stored = [
+    { id: "dev.example.enabled", disabled: false },
+    { id: "dev.example.disabled", disabled: true },
+  ];
+  const calls: string[] = [];
+  const store = mockStore();
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listExtensionStore: () => stored,
+    setExtensionDisabled: (id, disabled) => {
+      calls.push(`disable:${id}:${disabled}`);
+      stored = stored.map((entry) => (entry.id === id ? { ...entry, disabled } : entry));
+      return stored;
+    },
+    uninstallExtension: (id) => {
+      calls.push(`uninstall:${id}`);
+      stored = stored.filter((entry) => entry.id !== id);
+      return stored;
+    },
+  });
+
+  expect(backend.extensionStore!()).toEqual([
+    { id: "dev.example.enabled", disabled: false },
+    { id: "dev.example.disabled", disabled: true },
+  ]);
+  expect(backend.extensionStoreError!()).toBeNull();
+
+  await backend.setExtensionDisabled!("dev.example.disabled", false);
+  expect(backend.extensionStore!().map((entry) => entry.disabled)).toEqual([false, false]);
+  await backend.uninstallExtension!("dev.example.enabled");
+  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.disabled", disabled: false }]);
+  expect(calls).toEqual(["disable:dev.example.disabled:false", "uninstall:dev.example.enabled"]);
+  store.dispose();
+});
+
+test("an extension entry is kept only with an id, and counts as disabled only when it says so", () => {
+  const store = mockStore();
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listExtensionStore: () => [
+      { id: "dev.example.off", disabled: true },
+      { id: "dev.example.on", disabled: "yes" },
+      { id: "", disabled: true },
+      { disabled: true },
+      null,
+    ],
+  });
+
+  expect(backend.extensionStore!()).toEqual([
+    { id: "dev.example.off", disabled: true },
+    { id: "dev.example.on", disabled: false },
+  ]);
+  store.dispose();
+});
+
+test("a store the native module cannot list is reported, not shown as empty", () => {
+  const store = mockStore();
+  const reason = "failed to read updates\\extensions: Access is denied. (os error 5)";
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listExtensionStore: () => {
+      throw new Error(reason);
+    },
+  });
+
+  expect(backend.extensionStore!()).toEqual([]);
+  expect(backend.extensionStoreError!()).toBe(reason);
+  store.dispose();
+});
+
+test("liveSettingsBackend reads an extension file once and inspects/installs from bytes", async () => {
+  let stored = [{ id: "dev.example.enabled", disabled: false }];
+  const calls: string[] = [];
+  const store = mockStore();
+  const info = {
+    id: "dev.example.new", name: "New Tools", version: "0.2.0", build: 3, installedBuild: 0,
+    host: "dev.dangovr.dangofbt", api: "1.0", capabilities: null, signer: "1a2b3c4d5e6f7a8b",
+  };
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listExtensionStore: () => stored,
+    readExtensionFile: (path) => {
+      calls.push(`read:${path}`);
+      return new Uint8Array([4, 5, 6, 7]);
+    },
+    inspectExtensionBytes: (bytes) => { calls.push(`inspect-bytes:${bytes.length}`); return info; },
+    installExtensionBytes: (bytes) => {
+      calls.push(`install-bytes:${bytes.length}`);
+      stored = [...stored, { id: "dev.example.bytes", disabled: false }];
+      return stored;
+    },
+  });
+
+  const fileBytes = await backend.readExtensionFile!("C:/me/tools.nshpkg");
+  expect(fileBytes.length).toBe(4);
+  expect(await backend.inspectExtensionBytes!(fileBytes)).toEqual(info);
+  await backend.installExtensionBytes!(fileBytes);
+  expect(backend.extensionStore!().map((entry) => entry.id)).toEqual([
+    "dev.example.enabled", "dev.example.bytes",
+  ]);
+  expect(calls).toEqual([
+    "read:C:/me/tools.nshpkg", "inspect-bytes:4", "install-bytes:4",
+  ]);
+  store.dispose();
+});
+
+test("async listExtensionStore does not overwrite newer mutations when it resolves late", async () => {
+  const store = mockStore();
+  let resolveInitial!: (value: unknown) => void;
+  const initialPromise = new Promise((resolve) => {
+    resolveInitial = resolve;
+  });
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listExtensionStore: () => initialPromise,
+    setExtensionDisabled: async (id, disabled) => [{ id, disabled }],
+  });
+
+  expect(backend.extensionStore!()).toEqual([]);
+
+  // Mutation finishes before the slow initial list resolves.
+  await backend.setExtensionDisabled!("dev.example.tools", true);
+  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.tools", disabled: true }]);
+
+  // Late initial load carries stale data and must be ignored.
+  resolveInitial([{ id: "dev.example.tools", disabled: false }]);
+  await initialPromise;
+  await Promise.resolve();
+  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.tools", disabled: true }]);
+  store.dispose();
+});
+
+test("pickExtensionPackage passes the 64 MiB maxSize limit and surfaces tooLarge as an error", async () => {
+  const store = mockStore();
+  let seenMaxSize: number | null | undefined;
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    inspectExtensionBytes: async () => ({}),
+    installExtensionBytes: async () => [],
+    pickExtensionFiles: async (options) => {
+      seenMaxSize = options?.maxSize;
+      return [{ name: "huge.nshpkg", size: 70 * 1024 * 1024, status: "tooLarge", file: null }] as unknown as Awaited<ReturnType<typeof import("nsh").Picker.pickFiles>>;
+    },
+  });
+
+  await expect(backend.pickExtensionPackage!()).rejects.toThrow("settings-plugins-install-too_large");
+  expect(seenMaxSize).toBe(64 * 1024 * 1024);
+  store.dispose();
 });

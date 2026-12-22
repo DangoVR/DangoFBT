@@ -3,6 +3,7 @@
 mod announcements;
 mod app_updater;
 mod device_firmware;
+mod extension_store;
 mod formatters;
 #[cfg(any(windows, target_os = "linux", test))]
 pub(crate) mod guidance;
@@ -32,7 +33,7 @@ use dangofbt_host::serial_console::SerialConsoleManager;
 use dangofbt_host::{DiscordPresenceClient, GamepadPoller};
 use dangofbt_state::ConfigStore;
 use nsh_core::JsonValue;
-use nsh_core::element::{CallCx, Callback, Instance, Stop, class, module};
+use nsh_core::element::{CallCx, Callback, Instance, Stop, System, class, module};
 use serde_json::Map;
 
 use crate::runtime_singleton::StartupFailure;
@@ -963,6 +964,90 @@ impl DangoFbtEngineSession {
     /// Throws if the directory cannot be created or the file manager cannot be launched.
     pub fn open_config_directory(&self) -> Result<(), String> {
         self.open_config_directory_impl()
+    }
+
+    /// Lists the extension packages NSH installed for the app: `{ id, disabled }`
+    /// for each, enabled and disabled ones.
+    ///
+    /// # Errors
+    /// Throws where the platform has no directory for extension packages, or it cannot be read.
+    pub async fn list_extension_store(this: Instance<Self>) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::list_extension_store_impl().await
+    }
+
+    /// Disables an installed extension, or enables a disabled one. Takes effect
+    /// at the next start: a loaded extension cannot be unloaded. Answers with
+    /// the store as `list_extension_store` lists it.
+    ///
+    /// # Errors
+    /// Throws for an invalid id, when the extension is not installed (or not
+    /// disabled), when its trial build is still running, or when its directory cannot be moved.
+    pub async fn set_extension_disabled(
+        this: Instance<Self>,
+        id: String,
+        disabled: bool,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::set_extension_disabled_impl(id, disabled).await
+    }
+
+    /// Deletes an extension's installed files. Takes effect at the next start.
+    /// Answers with the store as `list_extension_store` lists it.
+    ///
+    /// # Errors
+    /// Throws for an invalid id, when the extension is not installed, when its
+    /// trial build is still running, or when its directory cannot be removed.
+    pub async fn uninstall_extension(
+        this: Instance<Self>,
+        id: String,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::uninstall_extension_impl(id).await
+    }
+
+    /// Reads the raw bytes of an extension package file at `path` so the caller
+    /// can inspect and install the exact same bytes without re-reading disk.
+    ///
+    /// # Errors
+    /// Throws when `path` is a folder, exceeds the size limit, or cannot be read.
+    pub async fn read_extension_file(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<Vec<u8>, String> {
+        let _ = this;
+        Self::read_extension_file_impl(path).await
+    }
+
+    /// Verifies the bytes of an extension package as the next start will run it,
+    /// without installing it. Answers with `id`, `name`, `version`, `build`,
+    /// `installedBuild`, `host`, `api`, `capabilities` and `signer`.
+    ///
+    /// # Errors
+    /// Throws when the bytes are not a signed extension of this app that the
+    /// app's roots certify, or when its build is not newer than the installed one.
+    pub async fn inspect_extension_bytes(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+        sys: System,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::inspect_extension_bytes_impl(bytes, sys).await
+    }
+
+    /// Installs the verified bytes of an extension package, leaving it for the
+    /// next start to run on trial. A disabled extension is enabled. Answers with
+    /// the store as `list_extension_store` lists it.
+    ///
+    /// # Errors
+    /// Throws as `inspect_extension_bytes`, or when the package cannot be written.
+    pub async fn install_extension_bytes(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+        sys: System,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::install_extension_bytes_impl(bytes, sys).await
     }
 
     /// Reads the global, active profile, device, and UI configuration as text.

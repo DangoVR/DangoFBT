@@ -328,6 +328,19 @@ export function extractBlockingReasons(
   return reasons;
 }
 
+export function activityBlockerLabel(
+  t: (key: string, args?: Readonly<Record<string, string | number>>) => string,
+  kind: ActivityBlockerKind,
+): string {
+  switch (kind) {
+    case "bvh": return t("settings-about-updates-blocker-bvh");
+    case "motion": return t("settings-about-updates-blocker-motion");
+    case "calibration": return t("settings-about-updates-blocker-calibration");
+    case "firmware": return t("settings-about-updates-blocker-firmware");
+    case "steamvr": return t("settings-about-updates-blocker-steamvr");
+  }
+}
+
 export function formatByteCount(bytes: number): string {
   const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   if (safe < 1024) return `${Math.trunc(safe)} B`;

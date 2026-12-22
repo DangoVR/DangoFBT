@@ -58,6 +58,7 @@ serde_json = "1"
 nsh-gpu = "=0.10.1"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 dangofbt-host = { path = "../../crates/dangofbt-host", features = ["hid", "serial"] }
+nsh-package = "=0.10.1"
 nsh-updater = "=0.10.1"
 sha2 = "0.11"
 ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
@@ -70,6 +71,10 @@ x11 = { version = "2.21", features = ["xlib"] }
 rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }
+# `updater` + `net`: without both, `UpdaterOverNetwork::host` returns `None`
+# (`network?` in nsh-engine) and installing an extension fails with
+# "this build runs no extension packages". `websocket`: the `websocket` module
+# extensions use to reach a companion app on loopback (`docs/PLUGINS.md`).
 nsh-windows-app = { version = "=0.10.1", default-features = false, optional = true, features = [
     "js", "svg", "media", "webp", "updater", "net", "websocket",
 ] }
@@ -107,3 +112,6 @@ wuff = "0.2.10"
 
 [dev-dependencies]
 dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
+nsh-engine = "=0.10.1"

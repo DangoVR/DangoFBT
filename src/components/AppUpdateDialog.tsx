@@ -1,5 +1,6 @@
 import { computed, Scroll, Text, View, windowSize } from "nsh";
 import {
+  activityBlockerLabel,
   formatByteCount,
   type ActivityBlockerKind,
   type AppUpdateController,
@@ -29,16 +30,6 @@ function channelLabel(t: Translate, channel: UpdateChannel): string {
     case "nightly": return t("settings-about-updates-channel-nightly");
     case "beta": return t("settings-about-updates-channel-beta");
     default: return t("settings-about-updates-channel-stable");
-  }
-}
-
-function blockerLabel(t: Translate, kind: ActivityBlockerKind): string {
-  switch (kind) {
-    case "bvh": return t("settings-about-updates-blocker-bvh");
-    case "motion": return t("settings-about-updates-blocker-motion");
-    case "calibration": return t("settings-about-updates-blocker-calibration");
-    case "firmware": return t("settings-about-updates-blocker-firmware");
-    case "steamvr": return t("settings-about-updates-blocker-steamvr");
   }
 }
 
@@ -112,7 +103,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
   const blockerText = computed<string | null>(() => {
     const activeBlockers = blockers();
     if (activeBlockers.length === 0) return null;
-    const reason = activeBlockers.map((kind) => blockerLabel(props.t, kind)).join(", ");
+    const reason = activeBlockers.map((kind) => activityBlockerLabel(props.t, kind)).join(", ");
     return props.t("settings-about-updates-blocked", { reason });
   });
 
