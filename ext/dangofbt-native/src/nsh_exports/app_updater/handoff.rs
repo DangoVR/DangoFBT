@@ -1,7 +1,10 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(all(
+    not(any(target_os = "android", target_os = "ios")),
+    not(target_os = "windows")
+))]
 use std::process::{Command, Stdio};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -226,27 +229,41 @@ pub(super) fn spawn_detached_helper(
     spec_path: &Path,
     working_dir: &Path,
 ) -> Result<(), String> {
-    let mut command = Command::new(helper_exe);
-    command
-        .arg("--spec")
-        .arg(spec_path)
-        .current_dir(working_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command.spawn().map_err(|err| {
-        format!(
-            "failed to launch updater helper {}: {err}",
-            helper_exe.display()
+        use std::ffi::OsStr;
+
+        super::windows_process::spawn_detached_no_inherit(
+            helper_exe,
+            &[OsStr::new("--spec"), spec_path.as_os_str()],
+            working_dir,
+            true,
         )
-    })?;
-    Ok(())
+        .map_err(|err| {
+            format!(
+                "failed to launch updater helper {}: {err}",
+                helper_exe.display()
+            )
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut command = Command::new(helper_exe);
+        command
+            .arg("--spec")
+            .arg(spec_path)
+            .current_dir(working_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().map_err(|err| {
+            format!(
+                "failed to launch updater helper {}: {err}",
+                helper_exe.display()
+            )
+        })?;
+        Ok(())
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

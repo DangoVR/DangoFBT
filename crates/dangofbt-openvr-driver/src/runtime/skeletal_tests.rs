@@ -123,7 +123,7 @@ fn send(runtime: &DriverRuntime, message: DriverMessage<'_>) {
         .lock()
         .unwrap()
         .handle_server_bundle(&bytes);
-    runtime.shared.dispatch_actions(actions, None);
+    runtime.shared.dispatch_actions(actions);
 }
 
 fn route(runtime: &DriverRuntime, bones: &[Bone]) {
@@ -152,7 +152,7 @@ fn route(runtime: &DriverRuntime, bones: &[Bone]) {
         .lock()
         .unwrap()
         .handle_server_bundle(&bytes);
-    runtime.shared.dispatch_actions(actions, None);
+    runtime.shared.dispatch_actions(actions);
 }
 
 fn start(extensions: DriverExtensions) -> (DriverRuntime, Arc<Host>) {

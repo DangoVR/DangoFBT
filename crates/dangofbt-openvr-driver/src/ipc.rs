@@ -196,8 +196,8 @@ fn connect_candidates(
             && let Ok(stream) = std::os::unix::net::UnixStream::connect_addr(&addr)
             && rustix::net::sockopt::socket_peercred(&stream)
                 .is_ok_and(|cred| cred.uid == rustix::process::geteuid())
+            && let Ok((reader, writer)) = IpcReader::from_socket(PlatformSocket(stream))
         {
-            let (reader, writer) = IpcReader::from_socket(PlatformSocket(stream));
             return Some((reader, writer, None));
         }
         if let Ok((reader, writer)) = IpcReader::connect(&path) {
@@ -245,15 +245,21 @@ pub struct IpcReader {
     read_buf: [u8; 8192],
 }
 
+const IPC_READ_TIMEOUT: Duration = Duration::from_millis(50);
+const IPC_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
 impl IpcReader {
     /// Connects to `path` and returns `(reader, writer)`.
     pub fn connect(path: &Path) -> Result<(Self, IpcWriter), String> {
-        Ok(Self::from_socket(PlatformSocket::connect(path)?))
+        Self::from_socket(PlatformSocket::connect(path)?)
     }
 
-    fn from_socket(socket: PlatformSocket) -> (Self, IpcWriter) {
+    fn from_socket(socket: PlatformSocket) -> Result<(Self, IpcWriter), String> {
         let sock = Arc::new(socket);
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(50)));
+        sock.set_read_timeout(Some(IPC_READ_TIMEOUT))
+            .map_err(|err| format!("failed to configure IPC read timeout: {err}"))?;
+        sock.set_write_timeout(Some(IPC_WRITE_TIMEOUT))
+            .map_err(|err| format!("failed to configure IPC write timeout: {err}"))?;
         let writer = IpcWriter {
             inner: Arc::clone(&sock),
             write_lock: Arc::new(Mutex::new(())),
@@ -263,7 +269,7 @@ impl IpcReader {
             decoder: FrameDecoder::new(),
             read_buf: [0u8; 8192],
         };
-        (reader, writer)
+        Ok((reader, writer))
     }
 
     /// Reads available bytes (up to the 50 ms socket timeout) and invokes `on_frame` for
@@ -308,6 +314,10 @@ impl PlatformSocket {
         self.0.set_read_timeout(timeout)
     }
 
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_write_timeout(timeout)
+    }
+
     fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         use std::io::Read as _;
         (&self.0).read(buf)
@@ -337,6 +347,10 @@ impl PlatformSocket {
         self.0.set_read_timeout(timeout)
     }
 
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_write_timeout(timeout)
+    }
+
     fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf)
     }
@@ -352,7 +366,7 @@ impl PlatformSocket {
 
 #[cfg(windows)]
 mod windows_unix_socket {
-    use std::ffi::c_int;
+    use std::ffi::{c_int, c_void};
     use std::io;
     use std::path::Path;
     use std::sync::OnceLock;
@@ -361,8 +375,12 @@ mod windows_unix_socket {
     const AF_UNIX: c_int = 1;
     const SOCK_STREAM: c_int = 1;
     const SOL_SOCKET: c_int = 0xffff;
+    const SO_SNDTIMEO: c_int = 0x1005;
     const SO_RCVTIMEO: c_int = 0x1006;
     const SD_BOTH: c_int = 2;
+    const WSA_FLAG_OVERLAPPED: u32 = 0x01;
+    const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
+    const WSAETIMEDOUT: c_int = 10060;
     const INVALID_SOCKET: usize = !0usize;
     const SOCKET_ERROR: c_int = -1;
     const UNIX_PATH_MAX: usize = 108;
@@ -373,7 +391,7 @@ mod windows_unix_socket {
     }
 
     #[repr(C)]
-    struct SockAddrUn {
+    pub(super) struct SockAddrUn {
         sun_family: u16,
         sun_path: [u8; UNIX_PATH_MAX],
     }
@@ -381,7 +399,14 @@ mod windows_unix_socket {
     #[link(name = "ws2_32")]
     unsafe extern "system" {
         fn WSAStartup(version: u16, data: *mut WsaData) -> c_int;
-        fn socket(af: c_int, kind: c_int, protocol: c_int) -> usize;
+        fn WSASocketW(
+            af: c_int,
+            kind: c_int,
+            protocol: c_int,
+            protocol_info: *const c_void,
+            group: u32,
+            flags: u32,
+        ) -> usize;
         fn connect(s: usize, name: *const SockAddrUn, namelen: c_int) -> c_int;
         fn recv(s: usize, buf: *mut u8, len: c_int, flags: c_int) -> c_int;
         fn send(s: usize, buf: *const u8, len: c_int, flags: c_int) -> c_int;
@@ -392,9 +417,23 @@ mod windows_unix_socket {
             optval: *const u8,
             optlen: c_int,
         ) -> c_int;
+        #[cfg(test)]
+        fn getsockopt(
+            s: usize,
+            level: c_int,
+            optname: c_int,
+            optval: *mut u8,
+            optlen: *mut c_int,
+        ) -> c_int;
         fn shutdown(s: usize, how: c_int) -> c_int;
         fn closesocket(s: usize) -> c_int;
         fn WSAGetLastError() -> c_int;
+    }
+
+    #[cfg(test)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetHandleInformation(object: *mut c_void, flags: *mut u32) -> c_int;
     }
 
     fn ensure_wsa() -> Result<(), String> {
@@ -425,8 +464,17 @@ mod windows_unix_socket {
                 sun_path: [0; UNIX_PATH_MAX],
             };
             addr.sun_path[..bytes.len()].copy_from_slice(bytes);
-            // SAFETY: Creates a standard Winsock AF_UNIX stream socket.
-            let sock = unsafe { socket(AF_UNIX, SOCK_STREAM, 0) };
+            // SAFETY: Winsock is initialized; null `protocol_info` requests a non-inheritable AF_UNIX stream socket.
+            let sock = unsafe {
+                WSASocketW(
+                    AF_UNIX,
+                    SOCK_STREAM,
+                    0,
+                    std::ptr::null(),
+                    0,
+                    WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+                )
+            };
             if sock == INVALID_SOCKET {
                 return Err("failed to create AF_UNIX socket".to_owned());
             }
@@ -441,24 +489,76 @@ mod windows_unix_socket {
             Ok(stream)
         }
 
-        pub(super) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-            let ms: u32 = timeout
-                .map(|d| d.as_millis().min(u128::from(u32::MAX)) as u32)
-                .unwrap_or(0);
-            // SAFETY: `SO_RCVTIMEO` takes a `DWORD` millisecond timeout on Windows.
+        fn set_timeout_option(
+            &self,
+            optname: c_int,
+            label: &str,
+            timeout: Option<Duration>,
+        ) -> io::Result<()> {
+            let ms: u32 = match timeout {
+                Some(d) => d.as_millis().clamp(1, u128::from(u32::MAX)) as u32,
+                None => 0,
+            };
+            // SAFETY: `SO_RCVTIMEO` and `SO_SNDTIMEO` take a `DWORD` millisecond timeout on Windows.
             let rc = unsafe {
                 setsockopt(
                     self.0,
                     SOL_SOCKET,
-                    SO_RCVTIMEO,
+                    optname,
                     (&raw const ms).cast::<u8>(),
                     std::mem::size_of::<u32>() as c_int,
                 )
             };
             if rc == SOCKET_ERROR {
-                Err(io::Error::other("setsockopt SO_RCVTIMEO failed"))
+                // SAFETY: `WSAGetLastError` reads thread-local Winsock error state.
+                let err = unsafe { WSAGetLastError() };
+                Err(io::Error::other(format!(
+                    "setsockopt {label} failed (WSA {err})"
+                )))
             } else {
                 Ok(())
+            }
+        }
+
+        pub(super) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.set_timeout_option(SO_RCVTIMEO, "SO_RCVTIMEO", timeout)
+        }
+
+        pub(super) fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.set_timeout_option(SO_SNDTIMEO, "SO_SNDTIMEO", timeout)
+        }
+
+        #[cfg(test)]
+        pub(super) fn is_inheritable(&self) -> io::Result<bool> {
+            const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+            let mut flags = 0u32;
+            // SAFETY: `self.0` is a live kernel socket handle owned by `self`.
+            let ok = unsafe { GetHandleInformation(self.0 as *mut c_void, &mut flags) };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok((flags & HANDLE_FLAG_INHERIT) != 0)
+            }
+        }
+
+        #[cfg(test)]
+        pub(super) fn write_timeout_ms(&self) -> io::Result<u32> {
+            let mut ms = 0u32;
+            let mut len = std::mem::size_of::<u32>() as c_int;
+            // SAFETY: `SO_SNDTIMEO` writes a `DWORD` millisecond timeout into `ms`.
+            let rc = unsafe {
+                getsockopt(
+                    self.0,
+                    SOL_SOCKET,
+                    SO_SNDTIMEO,
+                    (&raw mut ms).cast::<u8>(),
+                    &mut len,
+                )
+            };
+            if rc == SOCKET_ERROR {
+                Err(io::Error::other("getsockopt SO_SNDTIMEO failed"))
+            } else {
+                Ok(ms)
             }
         }
 
@@ -469,7 +569,7 @@ mod windows_unix_socket {
             if n == SOCKET_ERROR {
                 // SAFETY: `WSAGetLastError` reads thread-local Winsock error state.
                 let err = unsafe { WSAGetLastError() };
-                if err == 10060 {
+                if err == WSAETIMEDOUT {
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "WSAETIMEDOUT"));
                 }
                 return Err(io::Error::other(format!("recv failed (WSA {err})")));
@@ -483,7 +583,17 @@ mod windows_unix_socket {
                 // SAFETY: `buf` is valid for `chunk` readable bytes.
                 let n = unsafe { send(self.0, buf.as_ptr(), chunk, 0) };
                 if n <= 0 {
-                    return Err(io::Error::other("send failed on AF_UNIX socket"));
+                    // SAFETY: `WSAGetLastError` reads thread-local Winsock error state.
+                    let err = unsafe { WSAGetLastError() };
+                    if err == WSAETIMEDOUT {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "send timed out (WSAETIMEDOUT)",
+                        ));
+                    }
+                    return Err(io::Error::other(format!(
+                        "send failed on AF_UNIX socket (WSA {err})"
+                    )));
                 }
                 buf = &buf[n as usize..];
             }
@@ -496,6 +606,31 @@ mod windows_unix_socket {
                 shutdown(self.0, SD_BOTH);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_raw_socket_for_test(path: &Path) -> (usize, SockAddrUn, c_int) {
+        ensure_wsa().expect("WSAStartup");
+        let bytes = path.as_os_str().as_encoded_bytes();
+        assert!(bytes.len() < UNIX_PATH_MAX);
+        let mut addr = SockAddrUn {
+            sun_family: AF_UNIX as u16,
+            sun_path: [0; UNIX_PATH_MAX],
+        };
+        addr.sun_path[..bytes.len()].copy_from_slice(bytes);
+        // SAFETY: Winsock is initialized and creates an AF_UNIX stream test listener socket.
+        let sock = unsafe {
+            WSASocketW(
+                AF_UNIX,
+                SOCK_STREAM,
+                0,
+                std::ptr::null(),
+                0,
+                WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+            )
+        };
+        assert_ne!(sock, INVALID_SOCKET, "WSASocketW failed");
+        (sock, addr, (2 + bytes.len() + 1) as c_int)
     }
 
     impl Drop for WinUnixSocket {
@@ -577,5 +712,64 @@ mod tests {
             primary_pos < compat_pos,
             "DangoFBTRpc must precede SlimeVRRpc: {paths:?}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_client_socket_is_non_inheritable_and_has_write_timeout() {
+        use std::ffi::c_int;
+
+        #[link(name = "ws2_32")]
+        unsafe extern "system" {
+            fn bind(
+                s: usize,
+                name: *const windows_unix_socket::SockAddrUn,
+                namelen: c_int,
+            ) -> c_int;
+            fn listen(s: usize, backlog: c_int) -> c_int;
+            fn closesocket(s: usize) -> c_int;
+        }
+
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        struct SocketGuard(usize);
+        impl Drop for SocketGuard {
+            fn drop(&mut self) {
+                // SAFETY: `self.0` is a live Winsock handle exclusively owned by this guard.
+                unsafe {
+                    closesocket(self.0);
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("dango-drv-win-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir(dir);
+        let sock_path = dir.0.join("DangoFBTRpc");
+        let (raw_listener, addr, len) = windows_unix_socket::new_raw_socket_for_test(&sock_path);
+        let listener = SocketGuard(raw_listener);
+        // SAFETY: `listener.0` is a live AF_UNIX socket and `addr` has initialized length `len`.
+        assert_eq!(unsafe { bind(listener.0, &addr, len) }, 0, "bind failed");
+        // SAFETY: `listener.0` is bound and live.
+        assert_eq!(unsafe { listen(listener.0, 4) }, 0, "listen failed");
+
+        let (reader, writer) = IpcReader::connect(&sock_path).expect("connect AF_UNIX");
+        assert!(
+            !reader.inner.0.is_inheritable().expect("query inherit flag"),
+            "driver AF_UNIX client socket must not be inheritable"
+        );
+        let timeout_ms = reader
+            .inner
+            .0
+            .write_timeout_ms()
+            .expect("query SO_SNDTIMEO");
+        assert_eq!(timeout_ms, IPC_WRITE_TIMEOUT.as_millis() as u32);
+        writer.shutdown();
     }
 }

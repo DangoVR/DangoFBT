@@ -3,6 +3,8 @@ pub(in crate::nsh_exports) mod ownership;
 #[cfg(test)]
 mod tests;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod windows_process;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(in crate::nsh_exports) mod windows_setup;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -118,25 +118,41 @@ impl SharedState {
         }
     }
 
-    fn dispatch_actions(&self, actions: CoreActions, writer: Option<&IpcWriter>) {
-        for bundle in actions.outbound_bundles {
-            if let Some(w) = writer {
-                let _ = w.send_bundle(&bundle);
-            } else {
-                self.enqueue_outbound(bundle);
-            }
-        }
-        for (bone, pose) in actions.pose_updates {
-            self.host.update_virtual_pose(bone, &pose);
+    fn apply_local_actions(&self, actions: &CoreActions) {
+        for &(bone, ref pose) in &actions.pose_updates {
+            self.host.update_virtual_pose(bone, pose);
         }
         if !actions.battery_updates.is_empty()
             && let Ok(mut pending) = self.pending_batteries.lock()
         {
-            for (bone, pct, charging) in actions.battery_updates {
+            for &(bone, pct, charging) in &actions.battery_updates {
                 pending.batteries[bone.index()] = Some((pct, charging));
                 pending.dirty = true;
             }
         }
+    }
+
+    fn dispatch_actions(&self, actions: CoreActions) {
+        self.apply_local_actions(&actions);
+        for bundle in actions.outbound_bundles {
+            self.enqueue_outbound(bundle);
+        }
+    }
+
+    fn dispatch_actions_with_writer(
+        &self,
+        actions: CoreActions,
+        writer: &IpcWriter,
+    ) -> Result<(), String> {
+        self.apply_local_actions(&actions);
+        for bundle in actions.outbound_bundles {
+            if let Err(err) = writer.send_bundle(&bundle) {
+                self.log(LOG_WARN, &format!("IPC outbound send error: {err}"));
+                writer.shutdown();
+                return Err(err);
+            }
+        }
+        Ok(())
     }
 
     fn flush_hands(
@@ -464,7 +480,7 @@ impl DriverRuntime {
         if let Some(bundle) = handshake_bundle {
             self.shared.enqueue_outbound(bundle);
         }
-        self.shared.dispatch_actions(fb_actions, None);
+        self.shared.dispatch_actions(fb_actions);
         if let Some(models) = models {
             self.shared.host.update_tracker_models(models);
         }
@@ -646,6 +662,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
                 }
             }
 
+            let mut send_failed = false;
             for frame in received_frames {
                 // Decode incoming FlatBuffer outside `core.lock()` so `RunFrame` never blocks on parsing.
                 let rx_ns = shared.recorder.as_ref().map(|_| os_monotonic_ns());
@@ -666,6 +683,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
                 }
                 let (actions, became_ready) = {
                     let Ok(mut core) = shared.core.lock() else {
+                        send_failed = true;
                         break;
                     };
                     let was_ready = core.is_handshake_accepted();
@@ -673,10 +691,19 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
                     let now_ready = core.is_handshake_accepted();
                     (actions, !was_ready && now_ready)
                 };
-                shared.dispatch_actions(actions, Some(&writer));
+                if shared
+                    .dispatch_actions_with_writer(actions, &writer)
+                    .is_err()
+                {
+                    send_failed = true;
+                    break;
+                }
                 if became_ready {
                     shared.wake_all();
                 }
+            }
+            if send_failed {
+                break;
             }
         }
 
@@ -700,7 +727,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             .lock()
             .map(|mut core| core.on_disconnected_with_hold(keep_output))
             .unwrap_or_default();
-        shared.dispatch_actions(disconnect_actions, None);
+        shared.dispatch_actions(disconnect_actions);
 
         if shared.wait_or_stop(RECONNECT_BACKOFF) {
             break;

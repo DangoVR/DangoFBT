@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::{MaybeUninit, offset_of, size_of};
@@ -37,6 +38,9 @@ const FILE_READ_ATTRIBUTES: u32 = 0x80;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
 const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+const WSA_FLAG_OVERLAPPED: u32 = 0x01;
+const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
+const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
 
 #[repr(C)]
 struct SockAddrUn {
@@ -79,7 +83,14 @@ unsafe extern "system" {
     fn WSAStartup(requested_version: u16, data: *mut WsaData) -> i32;
     fn WSAGetLastError() -> i32;
     fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
-    fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+    fn WSASocketW(
+        af: i32,
+        kind: i32,
+        protocol: i32,
+        protocol_info: *const c_void,
+        group: u32,
+        flags: u32,
+    ) -> usize;
     fn bind(socket: usize, address: *const SockAddrUn, len: i32) -> i32;
     fn listen(socket: usize, backlog: i32) -> i32;
     fn accept(socket: usize, address: *mut SockAddrUn, len: *mut i32) -> usize;
@@ -99,6 +110,9 @@ unsafe extern "system" {
         info: *mut FileAttributeTagInfo,
         len: u32,
     ) -> i32;
+    fn SetHandleInformation(object: RawHandle, mask: u32, flags: u32) -> i32;
+    #[cfg(test)]
+    fn GetHandleInformation(object: RawHandle, flags: *mut u32) -> i32;
 }
 
 impl SocketAddress {
@@ -181,8 +195,18 @@ struct Socket {
 impl Socket {
     fn new() -> io::Result<Self> {
         startup()?;
-        // SAFETY: Winsock is initialized, and these constants request an AF_UNIX stream socket.
-        Self::from_result(unsafe { socket(i32::from(AF_UNIX), SOCK_STREAM, 0) })
+        // SAFETY: Winsock is initialized; null `protocol_info` requests the default AF_UNIX stream
+        // provider with `WSA_FLAG_NO_HANDLE_INHERIT` so spawned children cannot hold IPC sockets.
+        Self::from_result(unsafe {
+            WSASocketW(
+                i32::from(AF_UNIX),
+                SOCK_STREAM,
+                0,
+                ptr::null(),
+                0,
+                WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+            )
+        })
     }
 
     fn from_result(raw: usize) -> io::Result<Self> {
@@ -212,8 +236,19 @@ impl Socket {
         // SAFETY: self owns a live listener; both null pointers omit the optional peer address.
         let socket =
             Self::from_result(unsafe { accept(self.raw, ptr::null_mut(), ptr::null_mut()) })?;
+        socket.clear_inherit()?;
         socket.set_nonblocking()?;
         Ok(WinUnixStream { socket })
+    }
+
+    fn clear_inherit(&self) -> io::Result<()> {
+        // SAFETY: `self.raw` is a live kernel socket handle owned by `self`.
+        let ok = unsafe { SetHandleInformation(self.raw as RawHandle, HANDLE_FLAG_INHERIT, 0) };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
     }
 
     fn set_nonblocking(&self) -> io::Result<()> {
@@ -689,5 +724,97 @@ mod tests {
                 .unwrap();
             assert_eq!(ready, (false, true));
         });
+    }
+
+    #[test]
+    fn child_hold_for_inherit_test() {
+        use std::io::{Read as _, Write as _};
+
+        if std::env::var_os("DANGOFBT_WINDOWS_IPC_INHERIT_CHILD").is_none() {
+            return;
+        }
+        let mut stdout = std::io::stdout();
+        writeln!(stdout, "DANGOFBT_CHILD_READY").unwrap();
+        stdout.flush().unwrap();
+        let mut buf = [0u8; 1];
+        let _ = std::io::stdin().read(&mut buf);
+    }
+
+    #[test]
+    fn sockets_are_non_inheritable_across_child_process_spawn() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+        use std::os::windows::io::RawHandle;
+        use std::process::{Command, Stdio};
+
+        let is_inheritable = |raw: usize| -> bool {
+            let mut flags = 0u32;
+            // SAFETY: `raw` is a live socket handle owned by this test.
+            let ok = unsafe { super::GetHandleInformation(raw as RawHandle, &mut flags) };
+            assert_ne!(ok, 0, "GetHandleInformation failed");
+            (flags & super::HANDLE_FLAG_INHERIT) != 0
+        };
+
+        let directory = std::env::temp_dir().join(format!("svr-noinh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir(&directory).unwrap();
+        let directory = TempDir(directory);
+        let path = directory.0.join("sock");
+
+        let ipc = DesktopIpc::bind_paths(path.clone(), None, false).unwrap();
+        assert!(
+            !is_inheritable(ipc.primary.listener.raw),
+            "listener socket must not be inheritable"
+        );
+
+        let mut client = connect_desktop_ipc(&path).unwrap();
+        assert!(
+            !is_inheritable(client.socket.raw),
+            "connected client socket must not be inheritable"
+        );
+        let server_stream = ipc.primary.listener.accept().unwrap();
+        assert!(
+            !is_inheritable(server_stream.socket.raw),
+            "accepted server socket must not be inheritable"
+        );
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows_ipc::tests::child_hold_for_inherit_test",
+                "--nocapture",
+            ])
+            .env("DANGOFBT_WINDOWS_IPC_INHERIT_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut child_stdout = BufReader::new(child.stdout.take().unwrap());
+        let child_stdin = child.stdin.take().unwrap();
+        let mut line = String::new();
+        let mut ready = false;
+        while child_stdout.read_line(&mut line).unwrap() > 0 {
+            if line.contains("DANGOFBT_CHILD_READY") {
+                ready = true;
+                break;
+            }
+            line.clear();
+        }
+        assert!(ready, "child process did not signal readiness");
+
+        // Close server socket + listener while child is still alive; client must see EOF immediately.
+        drop(server_stream);
+        drop(ipc);
+
+        client.set_timeout(Duration::from_millis(500)).unwrap();
+        let mut buf = [0u8; 8];
+        let n = client
+            .read(&mut buf)
+            .expect("peer should receive EOF while child is still running");
+        assert_eq!(n, 0, "expected EOF on peer after server closed");
+
+        drop(child_stdin);
+        let status = child.wait().unwrap();
+        assert!(status.success());
     }
 }

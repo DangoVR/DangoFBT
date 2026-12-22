@@ -12,12 +12,18 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[path = "../nsh_exports/app_updater/windows_process.rs"]
+mod windows_process;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
     use std::ffi::OsString;
     use std::fs::{self, File};
     use std::io::{Read as _, Write as _};
     use std::path::{Path, PathBuf};
-    use std::process::{Command, ExitCode, Stdio};
+    use std::process::ExitCode;
+    #[cfg(not(target_os = "windows"))]
+    use std::process::{Command, Stdio};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde::{Deserialize, Serialize};
@@ -84,26 +90,46 @@ mod desktop {
             args: &[&str],
             working_dir: &Path,
         ) -> Result<Option<i32>, String> {
-            let status = Command::new(setup_exe)
-                .args(args)
-                .current_dir(working_dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|err| format!("failed to execute {}: {err}", setup_exe.display()))?;
-            Ok(status.code())
+            #[cfg(target_os = "windows")]
+            {
+                use std::ffi::OsStr;
+
+                let os_args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+                crate::windows_process::run_and_wait_no_inherit(setup_exe, &os_args, working_dir)
+                    .map(Some)
+                    .map_err(|err| format!("failed to execute {}: {err}", setup_exe.display()))
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let status = Command::new(setup_exe)
+                    .args(args)
+                    .current_dir(working_dir)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map_err(|err| format!("failed to execute {}: {err}", setup_exe.display()))?;
+                Ok(status.code())
+            }
         }
 
         fn launch_app(&self, app_exe: &Path, working_dir: &Path) -> Result<(), String> {
-            Command::new(app_exe)
-                .current_dir(working_dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| format!("failed to launch {}: {err}", app_exe.display()))?;
-            Ok(())
+            #[cfg(target_os = "windows")]
+            {
+                crate::windows_process::spawn_detached_no_inherit(app_exe, &[], working_dir, false)
+                    .map_err(|err| format!("failed to launch {}: {err}", app_exe.display()))
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Command::new(app_exe)
+                    .current_dir(working_dir)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|err| format!("failed to launch {}: {err}", app_exe.display()))?;
+                Ok(())
+            }
         }
 
         fn now_utc_iso(&self) -> String {
