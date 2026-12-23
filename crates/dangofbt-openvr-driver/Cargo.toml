@@ -1,7 +1,7 @@
 [package]
 name = "dangofbt-openvr-driver"
 description = "OpenVR tracker driver (Rust core with thin C++ openvr_driver.h ABI adapter)."
-version = "26.12.0-beta.2"
+version = "26.12.0-beta.3"
 edition.workspace = true
 license.workspace = true
 

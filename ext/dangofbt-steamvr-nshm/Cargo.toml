@@ -3,7 +3,7 @@
 [package]
 name = "dangofbt-steamvr-nshm"
 description = "Native Shell SteamVR overlay, calibration guidance, and OpenVR driver hooks for DangoFBT."
-version = "26.12.0-beta.2"
+version = "26.12.0-beta.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
