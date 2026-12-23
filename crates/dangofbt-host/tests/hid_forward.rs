@@ -232,6 +232,49 @@ fn uri_binds_both_peers_probes_input_only_and_preserves_hid_identity() {
 }
 
 #[test]
+fn invitations_and_machine_trust_stay_out_of_profile_and_device_exports() {
+    let host = Machine::new(false);
+    let relay = Machine::new(false);
+    let profiles = dangofbt_state::ConfigStore::new(&host.path);
+    let devices = host.path.join("devices.json");
+    let before = fs::read(&devices).unwrap();
+    let uri = host.listen();
+    let secret = uri.split_once("&k=").unwrap().1;
+    assert!(
+        !serde_json::to_string(&host.service.status())
+            .unwrap()
+            .contains(secret)
+    );
+    let export = profiles.raw_config().unwrap();
+    assert!(export.contains("[devices.json]"));
+    assert!(!export.contains("hid_forward") && !export.contains(secret));
+
+    relay.service.connect("", Some(&uri), "USB relay").unwrap();
+    wait(&relay.service, |s| s.connected);
+    let peer = &host.service.status().peers[0].fingerprint;
+    assert!(!profiles.raw_config().unwrap().contains(peer));
+    assert!(fs::read(&devices).unwrap() == before);
+    // Loading and saving a different wearable profile must not transfer the
+    // host identity, a certificate pin or a live invitation in either direction.
+    let identity = host.path.join("hid_forward_identity.der");
+    let key = fs::read(&identity).unwrap();
+    let other = dangofbt_state::ConfigStore::new(host.path.join("imported"));
+    other.save(&profiles.load().unwrap()).unwrap();
+    let imported = Forwarding::load(other.directory()).status();
+    assert!(imported.peers.is_empty() && !imported.pairing_available);
+    assert!(!other.directory().join("hid_forward_identity.der").exists());
+    profiles.save(&other.load().unwrap()).unwrap();
+    assert!(fs::read(&identity).unwrap() == key);
+    assert!(
+        Forwarding::load(&host.path)
+            .status()
+            .peers
+            .iter()
+            .any(|p| p.fingerprint == *peer)
+    );
+}
+
+#[test]
 fn wrong_key_never_falls_back_to_a_prompt() {
     let host = Machine::new(false);
     let relay = Machine::new(false);
