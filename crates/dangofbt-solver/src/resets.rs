@@ -1479,6 +1479,9 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw
     } else {
         1.0
     };
+    if matches!(bone, Bone::LeftShoulder | Bone::RightShoulder) {
+        return side * FRAC_PI_2;
+    }
     let foot_yaw_rad = if mounting_foot_yaw_deg.is_finite() {
         mounting_foot_yaw_deg.clamp(0.0, 30.0).to_radians()
     } else {
@@ -1492,18 +1495,10 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw
         | BoneRegion::RightHand => match arms {
             ArmsMountingPose::Forward => 0.0,
             ArmsMountingPose::Side => side * FRAC_PI_2,
-            ArmsMountingPose::Back
-                if !matches!(
-                    bone,
-                    Bone::LeftShoulder
-                        | Bone::RightShoulder
-                        | Bone::LeftUpperArm
-                        | Bone::RightUpperArm
-                ) =>
-            {
-                0.0
+            ArmsMountingPose::Back if matches!(bone, Bone::LeftUpperArm | Bone::RightUpperArm) => {
+                PI
             }
-            ArmsMountingPose::Back => PI,
+            ArmsMountingPose::Back => 0.0,
         },
         _ => PI,
     }
@@ -3115,6 +3110,35 @@ mod tests {
         manager.apply(at(1), &ResetKind::Yaw, &mut supine);
         for &leg in &supine[3..=6] {
             assert_bone_forward(leg, "supine_drifted");
+        }
+    }
+
+    #[test]
+    fn shoulder_pose_mounting_offset_stays_lateral_across_arm_poses() {
+        let cases = [
+            (Bone::LeftShoulder, ArmsMountingPose::Forward, -FRAC_PI_2),
+            (Bone::LeftShoulder, ArmsMountingPose::Side, -FRAC_PI_2),
+            (Bone::LeftShoulder, ArmsMountingPose::Back, -FRAC_PI_2),
+            (Bone::RightShoulder, ArmsMountingPose::Forward, FRAC_PI_2),
+            (Bone::RightShoulder, ArmsMountingPose::Side, FRAC_PI_2),
+            (Bone::RightShoulder, ArmsMountingPose::Back, FRAC_PI_2),
+            (Bone::LeftUpperArm, ArmsMountingPose::Forward, 0.0),
+            (Bone::LeftUpperArm, ArmsMountingPose::Side, -FRAC_PI_2),
+            (Bone::LeftUpperArm, ArmsMountingPose::Back, PI),
+            (Bone::RightUpperArm, ArmsMountingPose::Forward, 0.0),
+            (Bone::RightUpperArm, ArmsMountingPose::Side, FRAC_PI_2),
+            (Bone::RightUpperArm, ArmsMountingPose::Back, PI),
+            (Bone::LeftLowerArm, ArmsMountingPose::Back, 0.0),
+            (Bone::RightHand, ArmsMountingPose::Back, 0.0),
+            (Bone::LeftIndexProximal, ArmsMountingPose::Back, 0.0),
+            (Bone::RightLowerArm, ArmsMountingPose::Side, FRAC_PI_2),
+        ];
+        for (bone, arms_pose, expected) in cases {
+            let actual = pose_yaw_offset(Some(bone), arms_pose, 0.0);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "{bone:?} under {arms_pose:?}: expected {expected}, got {actual}"
+            );
         }
     }
 }
