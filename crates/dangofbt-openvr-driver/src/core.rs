@@ -1156,6 +1156,7 @@ impl DriverCore {
                 }
                 slot.retry_add_after = None;
                 let Some(meta) = get_meta(sample.device_index) else {
+                    slot.retry_add_after = Some(now + Duration::from_millis(500));
                     continue;
                 };
                 let class_blacklisted = meta.device_class <= DEVICE_CLASS_INVALID
@@ -1166,6 +1167,7 @@ impl DriverCore {
                     continue;
                 }
                 if meta.serial.trim().is_empty() {
+                    slot.retry_add_after = Some(now + Duration::from_millis(500));
                     continue;
                 }
                 let model = if meta.model.is_empty() {
@@ -1943,5 +1945,64 @@ mod tests {
                 None
             });
         assert!(batch2.status_updates.is_empty());
+    }
+
+    #[test]
+    fn feeder_meta_missing_or_empty_serial_backs_off_before_retrying() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        let t0 = Instant::now();
+        let sample = FeederPoseSample {
+            device_index: 3,
+            device_class: DEVICE_CLASS_GENERIC_TRACKER,
+            ..tracked_pose()
+        };
+
+        let mut calls = 0;
+        let _ = core.prepare_feeder_batch_at(&[sample], t0, 100_000_000, |_| {
+            calls += 1;
+            None
+        });
+        assert_eq!(calls, 1);
+        assert!(
+            core.feeder_indices_needing_meta(&[sample], t0 + Duration::from_millis(100))
+                .is_empty()
+        );
+        let _ = core.prepare_feeder_batch_at(
+            &[sample],
+            t0 + Duration::from_millis(100),
+            200_000_000,
+            |_| {
+                calls += 1;
+                None
+            },
+        );
+        assert_eq!(calls, 1);
+
+        // After 500 ms, empty serial also backs off rather than retrying on the next 2 ms tick.
+        let t1 = t0 + Duration::from_millis(500);
+        assert_eq!(core.feeder_indices_needing_meta(&[sample], t1), vec![3]);
+        let _ = core.prepare_feeder_batch_at(&[sample], t1, 600_000_000, |_| {
+            calls += 1;
+            Some(FeederDeviceMeta {
+                device_index: 3,
+                device_class: DEVICE_CLASS_GENERIC_TRACKER,
+                controller_role_hint: 0,
+                tracking_system: "lighthouse".to_owned(),
+                serial: "   ".to_owned(),
+                model: "Tracker".to_owned(),
+                manufacturer: "Valve".to_owned(),
+                controller_type: String::new(),
+            })
+        });
+        assert_eq!(calls, 2);
+        assert!(
+            core.feeder_indices_needing_meta(&[sample], t1 + Duration::from_millis(499))
+                .is_empty()
+        );
+        assert_eq!(
+            core.feeder_indices_needing_meta(&[sample], t1 + Duration::from_millis(500)),
+            vec![3]
+        );
     }
 }

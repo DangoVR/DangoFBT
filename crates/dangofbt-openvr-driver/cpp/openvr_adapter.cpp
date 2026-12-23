@@ -1191,8 +1191,8 @@ public:
     }
 
     vr::EVRInitError Activate(uint32_t unObjectId) override {
-        object_id_.store(unObjectId, std::memory_order_release);
         reset_battery_cache();
+        object_id_.store(unObjectId, std::memory_order_release);
         if (unObjectId < 64) {
             g_own_virtual_mask.fetch_or(1ULL << unObjectId, std::memory_order_acq_rel);
         }
@@ -1250,52 +1250,118 @@ public:
         return to_openvr_pose(raw);
     }
 
-    void set_model(const char* model) {
-        {
-            std::lock_guard<std::mutex> lock(model_mutex_);
-            if (model == model_) return;
-            model_ = model;
-        }
-        const auto id = object_id();
-        if (id != vr::k_unTrackedDeviceIndexInvalid) {
-            if (auto* props = vr::VRProperties(); props != nullptr) {
-                props->SetStringProperty(props->TrackedDeviceToPropertyContainer(id),
-                                         vr::Prop_RenderModelName_String, model);
-            }
-        }
+    vr::TrackedDeviceIndex_t update_model_if_changed(const char* model) {
+        std::lock_guard<std::mutex> lock(model_mutex_);
+        if (model == model_) return vr::k_unTrackedDeviceIndexInvalid;
+        model_ = model;
+        return object_id();
     }
 
-    void update_battery_if_changed(
-        vr::CVRPropertyHelpers* props,
-        vr::PropertyContainerHandle_t container,
-        float battery_pct,
-        bool charging) {
-        if (!battery_initialized_) {
-            props->SetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool, true);
-            props->SetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool, charging);
-            props->SetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float, battery_pct);
-            battery_initialized_ = true;
-            last_charging_ = charging;
-            last_battery_pct_ = battery_pct;
+    struct BatteryPropUpdate {
+        vr::TrackedDeviceIndex_t object_id = vr::k_unTrackedDeviceIndexInvalid;
+        bool set_provides = false;
+        bool set_charging = false;
+        bool set_pct = false;
+        bool charging = false;
+        float battery_pct = 0.0f;
+
+        bool any() const {
+            return object_id != vr::k_unTrackedDeviceIndexInvalid &&
+                (set_provides || set_charging || set_pct);
+        }
+    };
+
+    BatteryPropUpdate plan_battery_update(float battery_pct, bool charging) {
+        BatteryPropUpdate update{};
+        std::lock_guard<std::mutex> lock(battery_mutex_);
+        const auto id = object_id();
+        if (id == vr::k_unTrackedDeviceIndexInvalid) {
+            return update;
+        }
+        update.object_id = id;
+        if (!battery_provides_written_) {
+            update.set_provides = true;
+        }
+        if (!battery_charging_written_ || charging != last_charging_) {
+            update.set_charging = true;
+            update.charging = charging;
+        }
+        if (!battery_pct_written_ || std::fabs(battery_pct - last_battery_pct_) >= 0.001f) {
+            update.set_pct = true;
+            update.battery_pct = battery_pct;
+        }
+        return update;
+    }
+
+    void commit_battery_update(const BatteryPropUpdate& applied) {
+        if (!applied.any()) {
             return;
         }
-        if (charging != last_charging_) {
-            props->SetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool, charging);
-            last_charging_ = charging;
+        std::lock_guard<std::mutex> lock(battery_mutex_);
+        if (object_id() != applied.object_id) {
+            return;
         }
-        if (std::fabs(battery_pct - last_battery_pct_) >= 0.001f) {
-            props->SetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float, battery_pct);
-            last_battery_pct_ = battery_pct;
+        if (applied.set_provides) {
+            battery_provides_written_ = true;
+        }
+        if (applied.set_charging) {
+            battery_charging_written_ = true;
+            last_charging_ = applied.charging;
+        }
+        if (applied.set_pct) {
+            battery_pct_written_ = true;
+            last_battery_pct_ = applied.battery_pct;
         }
     }
 
-private:
+    template <typename Props>
+    static BatteryPropUpdate write_battery_props(Props* props, const BatteryPropUpdate& plan) {
+        BatteryPropUpdate applied{};
+        if (props == nullptr || !plan.any()) {
+            return applied;
+        }
+        const auto container = props->TrackedDeviceToPropertyContainer(plan.object_id);
+        if (container == vr::k_ulInvalidPropertyContainer) {
+            return applied;
+        }
+        applied.object_id = plan.object_id;
+        if (plan.set_provides &&
+            props->SetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool, true) ==
+                vr::TrackedProp_Success) {
+            applied.set_provides = true;
+        }
+        if (plan.set_charging &&
+            props->SetBoolProperty(
+                container, vr::Prop_DeviceIsCharging_Bool, plan.charging) ==
+                vr::TrackedProp_Success) {
+            applied.set_charging = true;
+            applied.charging = plan.charging;
+        }
+        if (plan.set_pct &&
+            props->SetFloatProperty(
+                container, vr::Prop_DeviceBatteryPercentage_Float, plan.battery_pct) ==
+                vr::TrackedProp_Success) {
+            applied.set_pct = true;
+            applied.battery_pct = plan.battery_pct;
+        }
+        return applied;
+    }
+
     void reset_battery_cache() {
-        battery_initialized_ = false;
+        std::lock_guard<std::mutex> lock(battery_mutex_);
+        battery_provides_written_ = false;
+        battery_charging_written_ = false;
+        battery_pct_written_ = false;
         last_charging_ = false;
         last_battery_pct_ = -1.0f;
     }
 
+    void set_object_id_for_test(vr::TrackedDeviceIndex_t id) {
+        reset_battery_cache();
+        object_id_.store(id, std::memory_order_release);
+    }
+
+private:
     uint8_t body_part_;
     DangoFbtDriverRuntime* runtime_;
     std::mutex model_mutex_;
@@ -1303,7 +1369,10 @@ private:
     std::atomic<bool>* pending_replay_hint_ = nullptr;
     std::atomic<bool> pending_activation_replay_{false};
     std::atomic<vr::TrackedDeviceIndex_t> object_id_{vr::k_unTrackedDeviceIndexInvalid};
-    bool battery_initialized_ = false;
+    std::mutex battery_mutex_;
+    bool battery_provides_written_ = false;
+    bool battery_charging_written_ = false;
+    bool battery_pct_written_ = false;
     bool last_charging_ = false;
     float last_battery_pct_ = -1.0f;
 };
@@ -1472,16 +1541,6 @@ public:
                         }
                     }
                 }
-                if (!hmd_ready_ && props != nullptr) {
-                    const auto hmd_container =
-                        props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
-                    const int32_t hmd_class =
-                        props->GetInt32Property(hmd_container, vr::Prop_DeviceClass_Int32);
-                    if (hmd_class != vr::TrackedDeviceClass_Invalid) {
-                        hmd_ready_ = true;
-                        candidate_scan_dirty_ = true;
-                    }
-                }
             }
         }
         if (!hmd_ready_ && props != nullptr) {
@@ -1492,6 +1551,7 @@ public:
                     props->GetInt32Property(hmd_container, vr::Prop_DeviceClass_Int32);
                 if (hmd_class != vr::TrackedDeviceClass_Invalid) {
                     hmd_ready_ = true;
+                    candidate_scan_dirty_ = true;
                 }
             }
         }
@@ -1960,10 +2020,27 @@ private:
 
     static void cb_update_tracker_models(void* ctx, uint64_t wifi, uint64_t hid) {
         auto* self = static_cast<OpenVrProvider*>(ctx);
-        std::lock_guard<std::mutex> lock(self->devices_mutex_);
-        self->models_ = {wifi, hid};
-        for (auto& [part, device] : self->devices_) {
-            device->set_model(self->models_.for_part(part));
+        std::vector<std::pair<vr::TrackedDeviceIndex_t, const char*>> updates;
+        {
+            std::lock_guard<std::mutex> lock(self->devices_mutex_);
+            self->models_ = {wifi, hid};
+            for (auto& [part, device] : self->devices_) {
+                const char* model = self->models_.for_part(part);
+                const auto id = device->update_model_if_changed(model);
+                if (id != vr::k_unTrackedDeviceIndexInvalid) {
+                    updates.emplace_back(id, model);
+                }
+            }
+        }
+        if (!updates.empty()) {
+            if (auto* props = vr::VRProperties(); props != nullptr) {
+                for (const auto& [id, model] : updates) {
+                    const auto container = props->TrackedDeviceToPropertyContainer(id);
+                    if (container != vr::k_ulInvalidPropertyContainer) {
+                        props->SetStringProperty(container, vr::Prop_RenderModelName_String, model);
+                    }
+                }
+            }
         }
     }
 
@@ -1980,20 +2057,27 @@ private:
         if (props == nullptr) {
             return;
         }
+        VirtualTrackerDevice::BatteryPropUpdate plan{};
+        {
+            std::lock_guard<std::mutex> lock(self->devices_mutex_);
+            auto it = self->devices_.find(body_part);
+            if (it == self->devices_.end()) {
+                return;
+            }
+            plan = it->second->plan_battery_update(battery_pct, charging != 0);
+        }
+        if (!plan.any()) {
+            return;
+        }
+        const auto applied = VirtualTrackerDevice::write_battery_props(props, plan);
+        if (!applied.any()) {
+            return;
+        }
         std::lock_guard<std::mutex> lock(self->devices_mutex_);
         auto it = self->devices_.find(body_part);
-        if (it == self->devices_.end()) {
-            return;
+        if (it != self->devices_.end()) {
+            it->second->commit_battery_update(applied);
         }
-        const vr::TrackedDeviceIndex_t object_id = it->second->object_id();
-        if (object_id == vr::k_unTrackedDeviceIndexInvalid) {
-            return;
-        }
-        const auto container = props->TrackedDeviceToPropertyContainer(object_id);
-        if (container == vr::k_ulInvalidPropertyContainer) {
-            return;
-        }
-        it->second->update_battery_if_changed(props, container, battery_pct, charging != 0);
     }
 
     static uint32_t cb_get_raw_poses(
@@ -2071,6 +2155,7 @@ private:
             const bool emit_sample = prepare_feeder_slot_for_raw_pose(
                 slot_cache,
                 p.bDeviceIsConnected,
+                now_ns,
                 [&]() { return props->TrackedDeviceToPropertyContainer(index); },
                 [&](vr::PropertyContainerHandle_t c) {
                     return props->GetInt32Property(c, vr::Prop_DeviceClass_Int32);
@@ -2215,7 +2300,10 @@ private:
         bool is_charging = false;
         float battery_percentage = 0.0f;
         uint64_t last_battery_poll_ns = 0;
+        uint64_t retry_prop_after_ns = 0;
     };
+
+    static constexpr uint64_t kFeederPropRetryIntervalNs = 500ULL * 1000ULL * 1000ULL;
 
     static void invalidate_feeder_slot_on_event(
         FeederSlotPropCache& slot_cache,
@@ -2236,15 +2324,25 @@ private:
     static bool prepare_feeder_slot_for_raw_pose(
         FeederSlotPropCache& slot_cache,
         bool is_connected,
+        uint64_t now_ns,
         QueryContainerFn&& query_container,
         QueryClassFn&& query_class) {
         if (!is_connected && !slot_cache.ever_connected) {
+            slot_cache.retry_prop_after_ns = 0;
             return false;
         }
         if (is_connected) {
+            const bool reconnected = !slot_cache.last_connected;
             if (slot_cache.container == vr::k_ulInvalidPropertyContainer ||
                 slot_cache.device_class == vr::TrackedDeviceClass_Invalid ||
-                is_connected != slot_cache.last_connected) {
+                reconnected) {
+                if (!reconnected &&
+                    (slot_cache.container == vr::k_ulInvalidPropertyContainer ||
+                     slot_cache.device_class == vr::TrackedDeviceClass_Invalid) &&
+                    slot_cache.retry_prop_after_ns != 0 &&
+                    now_ns < slot_cache.retry_prop_after_ns) {
+                    return false;
+                }
                 const vr::PropertyContainerHandle_t container = query_container();
                 if (container == vr::k_ulInvalidPropertyContainer) {
                     const bool had_connected = slot_cache.ever_connected;
@@ -2252,6 +2350,8 @@ private:
                     slot_cache = FeederSlotPropCache{};
                     slot_cache.ever_connected = had_connected;
                     slot_cache.device_class = prev_class;
+                    slot_cache.last_connected = true;
+                    slot_cache.retry_prop_after_ns = now_ns + kFeederPropRetryIntervalNs;
                     return false;
                 }
                 if (slot_cache.container != container ||
@@ -2265,19 +2365,31 @@ private:
                 slot_cache.last_connected = true;
             }
             if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                slot_cache.retry_prop_after_ns = now_ns + kFeederPropRetryIntervalNs;
                 return false;
             }
+            slot_cache.retry_prop_after_ns = 0;
             slot_cache.ever_connected = true;
             return true;
         }
 
         slot_cache.last_connected = false;
         if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+            if (slot_cache.retry_prop_after_ns != 0 && now_ns < slot_cache.retry_prop_after_ns) {
+                return false;
+            }
             const vr::PropertyContainerHandle_t container = query_container();
             if (container != vr::k_ulInvalidPropertyContainer) {
                 slot_cache.container = container;
                 slot_cache.device_class = query_class(container);
             }
+            if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                slot_cache.retry_prop_after_ns = now_ns + kFeederPropRetryIntervalNs;
+            } else {
+                slot_cache.retry_prop_after_ns = 0;
+            }
+        } else {
+            slot_cache.retry_prop_after_ns = 0;
         }
         return slot_cache.device_class != vr::TrackedDeviceClass_Invalid;
     }
@@ -2389,11 +2501,13 @@ private:
     static int test_feeder_slot_deactivation() {
         FeederSlotPropCache slot{};
         int prop_calls = 0;
+        uint64_t now_ns = 1000ULL * 1000ULL * 1000ULL;
 
         // 1. Never-connected slot must be skipped with zero VRProperties queries.
         if (prepare_feeder_slot_for_raw_pose(
                 slot,
                 false,
+                now_ns,
                 [&]() -> vr::PropertyContainerHandle_t {
                     ++prop_calls;
                     return 10;
@@ -2412,6 +2526,7 @@ private:
         if (!prepare_feeder_slot_for_raw_pose(
                 slot,
                 true,
+                now_ns,
                 [&]() -> vr::PropertyContainerHandle_t { return 42; },
                 [&](vr::PropertyContainerHandle_t) -> int32_t {
                     return vr::TrackedDeviceClass_Controller;
@@ -2430,6 +2545,7 @@ private:
         if (!prepare_feeder_slot_for_raw_pose(
                 slot,
                 false,
+                now_ns,
                 [&]() -> vr::PropertyContainerHandle_t { return vr::k_ulInvalidPropertyContainer; },
                 [&](vr::PropertyContainerHandle_t) -> int32_t {
                     return vr::TrackedDeviceClass_Invalid;
@@ -2445,6 +2561,7 @@ private:
         if (!prepare_feeder_slot_for_raw_pose(
                 slot,
                 true,
+                now_ns,
                 [&]() -> vr::PropertyContainerHandle_t { return 77; },
                 [&](vr::PropertyContainerHandle_t) -> int32_t {
                     return vr::TrackedDeviceClass_GenericTracker;
@@ -2453,6 +2570,171 @@ private:
         }
         if (slot.device_class != vr::TrackedDeviceClass_GenericTracker || slot.battery_checked) {
             return 8;
+        }
+
+        // 5. Invalid container / invalid device class backs off for 500 ms and resets on device events.
+        FeederSlotPropCache failing{};
+        int container_calls = 0;
+        int class_calls = 0;
+        if (prepare_feeder_slot_for_raw_pose(
+                failing,
+                true,
+                now_ns,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++container_calls;
+                    return vr::k_ulInvalidPropertyContainer;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++class_calls;
+                    return vr::TrackedDeviceClass_Invalid;
+                })) {
+            return 11;
+        }
+        if (prepare_feeder_slot_for_raw_pose(
+                failing,
+                true,
+                now_ns + 100ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++container_calls;
+                    return 88;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++class_calls;
+                    return vr::TrackedDeviceClass_GenericTracker;
+                })) {
+            return 12;
+        }
+        if (container_calls != 1 || class_calls != 0) {
+            return 13;
+        }
+        if (prepare_feeder_slot_for_raw_pose(
+                failing,
+                true,
+                now_ns + kFeederPropRetryIntervalNs,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++container_calls;
+                    return 88;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++class_calls;
+                    return vr::TrackedDeviceClass_Invalid;
+                })) {
+            return 14;
+        }
+        if (prepare_feeder_slot_for_raw_pose(
+                failing,
+                true,
+                now_ns + kFeederPropRetryIntervalNs + 100ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++container_calls;
+                    return 88;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++class_calls;
+                    return vr::TrackedDeviceClass_GenericTracker;
+                })) {
+            return 15;
+        }
+        if (container_calls != 2 || class_calls != 1) {
+            return 16;
+        }
+        invalidate_feeder_slot_on_event(failing, vr::VREvent_TrackedDeviceActivated);
+        if (!prepare_feeder_slot_for_raw_pose(
+                failing,
+                true,
+                now_ns + kFeederPropRetryIntervalNs + 100ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++container_calls;
+                    return 88;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++class_calls;
+                    return vr::TrackedDeviceClass_GenericTracker;
+                })) {
+            return 17;
+        }
+        if (container_calls != 3 || class_calls != 2) {
+            return 18;
+        }
+
+        // 6. Previously connected slot failing container lookup recovers immediately on
+        //    disconnect -> reconnect within 500 ms without waiting out stale backoff.
+        FeederSlotPropCache reconnect{};
+        int reconnect_calls = 0;
+        if (!prepare_feeder_slot_for_raw_pose(
+                reconnect,
+                true,
+                now_ns,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++reconnect_calls;
+                    return 91;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Controller;
+                })) {
+            return 19;
+        }
+        // Simulate property container temporarily vanishing while connected (e.g. after role event).
+        invalidate_feeder_slot_on_event(reconnect, vr::VREvent_TrackedDeviceRoleChanged);
+        if (prepare_feeder_slot_for_raw_pose(
+                reconnect,
+                true,
+                now_ns + 10ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++reconnect_calls;
+                    return vr::k_ulInvalidPropertyContainer;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Invalid;
+                })) {
+            return 20;
+        }
+        // Still connected within 500 ms stays backed off.
+        if (prepare_feeder_slot_for_raw_pose(
+                reconnect,
+                true,
+                now_ns + 50ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++reconnect_calls;
+                    return 92;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Controller;
+                })) {
+            return 21;
+        }
+        if (reconnect_calls != 2) {
+            return 22;
+        }
+        // Disconnect emits sample and clears stale backoff; reconnect at 200 ms probes immediately.
+        if (!prepare_feeder_slot_for_raw_pose(
+                reconnect,
+                false,
+                now_ns + 100ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++reconnect_calls;
+                    return vr::k_ulInvalidPropertyContainer;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Invalid;
+                })) {
+            return 23;
+        }
+        if (!prepare_feeder_slot_for_raw_pose(
+                reconnect,
+                true,
+                now_ns + 200ULL * 1000ULL * 1000ULL,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++reconnect_calls;
+                    return 92;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Controller;
+                })) {
+            return 24;
+        }
+        if (reconnect_calls != 3 || reconnect.container != 92) {
+            return 25;
         }
 
         CachedCandidate left{0, 1, 3, "left"};
@@ -2628,6 +2910,94 @@ extern "C" int adapter_test_native_hook_lifecycle() {
 
 extern "C" int adapter_test_feeder_slot_deactivation() {
     return OpenVrProvider::test_feeder_slot_deactivation();
+}
+
+extern "C" int adapter_test_virtual_battery_commit_order() {
+    struct FakeProps {
+        vr::PropertyContainerHandle_t container = vr::k_ulInvalidPropertyContainer;
+        vr::ETrackedPropertyError pct_err = vr::TrackedProp_Success;
+        int provides_writes = 0;
+        int charging_writes = 0;
+        int pct_writes = 0;
+        bool last_charging = false;
+        float last_pct = -1.0f;
+
+        vr::PropertyContainerHandle_t TrackedDeviceToPropertyContainer(vr::TrackedDeviceIndex_t) {
+            return container;
+        }
+        vr::ETrackedPropertyError SetBoolProperty(
+            vr::PropertyContainerHandle_t, vr::ETrackedDeviceProperty prop, bool val) {
+            if (prop == vr::Prop_DeviceProvidesBatteryStatus_Bool) {
+                ++provides_writes;
+            } else if (prop == vr::Prop_DeviceIsCharging_Bool) {
+                ++charging_writes;
+                last_charging = val;
+            }
+            return vr::TrackedProp_Success;
+        }
+        vr::ETrackedPropertyError SetFloatProperty(
+            vr::PropertyContainerHandle_t, vr::ETrackedDeviceProperty prop, float val) {
+            if (prop == vr::Prop_DeviceBatteryPercentage_Float) {
+                if (pct_err != vr::TrackedProp_Success) {
+                    return pct_err;
+                }
+                ++pct_writes;
+                last_pct = val;
+            }
+            return vr::TrackedProp_Success;
+        }
+    } props;
+
+    std::atomic<bool> hint{false};
+    VirtualTrackerDevice dev(1, nullptr, "model", &hint);
+    dev.set_object_id_for_test(5);
+
+    auto run = [&](float pct, bool charging) {
+        const auto plan = dev.plan_battery_update(pct, charging);
+        if (!plan.any()) return;
+        const auto applied = VirtualTrackerDevice::write_battery_props(&props, plan);
+        if (applied.any()) {
+            dev.commit_battery_update(applied);
+        }
+    };
+
+    // 1. Invalid container must not commit cache; next identical update retries all 3 properties.
+    props.container = vr::k_ulInvalidPropertyContainer;
+    run(0.8f, false);
+    if (props.provides_writes != 0 || props.charging_writes != 0 || props.pct_writes != 0) {
+        return 1;
+    }
+
+    // 2. Partial write failure (pct fails) commits provides+charging and retries pct on next call.
+    props.container = 77;
+    props.pct_err = vr::TrackedProp_NotYetAvailable;
+    run(0.8f, false);
+    if (props.provides_writes != 1 || props.charging_writes != 1 || props.pct_writes != 0) {
+        return 2;
+    }
+    props.pct_err = vr::TrackedProp_Success;
+    run(0.8f, false);
+    if (props.provides_writes != 1 || props.charging_writes != 1 || props.pct_writes != 1 ||
+        std::fabs(props.last_pct - 0.8f) > 0.0001f) {
+        return 3;
+    }
+
+    // 3. Identical values after full commit emit zero writes.
+    run(0.8f, false);
+    if (props.provides_writes != 1 || props.charging_writes != 1 || props.pct_writes != 1) {
+        return 4;
+    }
+
+    // 4. Reactivation resets cache and ignores a stale commit from the prior object_id,
+    //    so even the exact same (0.5f, true) values still re-emit all 3 properties.
+    const auto stale_plan = dev.plan_battery_update(0.5f, true);
+    dev.set_object_id_for_test(6);
+    dev.commit_battery_update(stale_plan);
+    run(0.5f, true);
+    if (props.provides_writes != 2 || props.charging_writes != 2 || props.pct_writes != 2) {
+        return 5;
+    }
+    return 0;
 }
 
 extern "C" int adapter_test_native_hands_reentrancy_and_drain() {

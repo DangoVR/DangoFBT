@@ -633,6 +633,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn adapter_test_feeder_slot_deactivation() -> c_int;
     #[cfg(test)]
+    fn adapter_test_virtual_battery_commit_order() -> c_int;
+    #[cfg(test)]
     fn adapter_test_native_hands_reentrancy_and_drain() -> c_int;
     #[cfg(test)]
     fn adapter_test_hand_ranges(bones: *const crate::BoneTransform) -> c_int;
@@ -663,6 +665,7 @@ pub unsafe extern "C" fn HmdDriverFactory(
 mod tests {
     use super::{
         adapter_test_feeder_slot_deactivation, adapter_test_native_hands_reentrancy_and_drain,
+        adapter_test_virtual_battery_commit_order,
     };
 
     #[test]
@@ -747,6 +750,16 @@ mod tests {
         assert_eq!(
             rc, 0,
             "C++ FeederSlotPropCache deactivation regression check failed at step {rc}"
+        );
+    }
+
+    #[test]
+    fn cpp_virtual_battery_only_commits_cache_after_property_writes_succeed() {
+        // SAFETY: Pure self-contained stack test in `openvr_adapter.cpp` taking no arguments.
+        let rc = unsafe { adapter_test_virtual_battery_commit_order() };
+        assert_eq!(
+            rc, 0,
+            "C++ VirtualTrackerDevice battery commit order regression check failed at step {rc}"
         );
     }
 
