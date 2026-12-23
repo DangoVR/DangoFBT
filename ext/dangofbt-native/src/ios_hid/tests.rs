@@ -73,11 +73,13 @@ fn invalid_framing_and_transport_errors_never_look_like_success() {
         .read_report(&mut buf, Duration::from_millis(100))
         .unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    assert_eq!(
-        device.write_report(&buf).unwrap_err().kind(),
-        io::ErrorKind::BrokenPipe
-    );
-    for bad in [&buf[1..], &[1; HID_REPORT_SIZE]] {
+    for valid in [&buf[..], &[1; HID_REPORT_SIZE][..]] {
+        assert_eq!(
+            device.write_report(valid).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
+    for bad in [&buf[1..], &[0; HID_REPORT_SIZE + 1][..]] {
         assert_eq!(
             device.write_report(bad).unwrap_err().kind(),
             io::ErrorKind::InvalidInput

@@ -1,6 +1,6 @@
 //! A single stationary SlimeNRF tracker, only on an explicit simulator launch.
 
-use dangofbt_protocol::hid::Command;
+use dangofbt_protocol::hid::HID_REPORT_SIZE;
 
 use super::{Duration, Method, UserClient, io, thread};
 
@@ -20,11 +20,22 @@ impl UserClient for Receiver {
         let response: &[u8] = match method {
             Method::Describe => b"\x01\x09\x12\x90\x76SIM-HID",
             Method::Write => {
-                *self = match self {
-                    Self::WaitingForHello if input == Command::ServerHello.encode() => Self::Dongle,
-                    Self::WaitingForList if input == Command::SendTrackersList.encode() => {
-                        Self::Registration
-                    }
+                if input.len() != HID_REPORT_SIZE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "invalid HID command length",
+                    ));
+                }
+                let is_hello = input[1] == 204 && input[2] == 3 && input[3] == 1;
+                let is_list = input[1] == 207;
+                let is_keepalive_or_tracker = is_hello || is_list || input[1] == 50;
+                *self = match *self {
+                    Self::WaitingForHello if is_hello => Self::Dongle,
+                    Self::Dongle if is_hello => Self::Dongle,
+                    Self::WaitingForList if is_list => Self::Registration,
+                    Self::WaitingForList if is_hello => Self::WaitingForList,
+                    Self::Registration if is_keepalive_or_tracker => Self::Registration,
+                    Self::Streaming(seq) if is_keepalive_or_tracker => Self::Streaming(seq),
                     _ => {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -53,7 +64,7 @@ impl UserClient for Receiver {
                         }
                         // Q15 identity quaternion for slot 3.
                         rotation = [*seq, 9, 3, 0, 0, 0, 0, 0, 0, 255, 127];
-                        *seq = seq.wrapping_add(1).max(1);
+                        *seq = seq.wrapping_add(1);
                         &rotation
                     }
                     _ => {

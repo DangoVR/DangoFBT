@@ -44,7 +44,7 @@ static void userClient() {
 }
 
 static void writeReport() {
-    uint8_t hello[64] = {0, 204, 3, 1, 0};
+    uint8_t hello[64] = {1, 204, 3, 1, 1};
     assert(validRequest(2, hello, sizeof(hello), 0));
     assert(!validRequest(2, hello, 63, 0));
     assert(!validRequest(2, hello, 64, 1));
@@ -52,10 +52,12 @@ static void writeReport() {
     uint8_t usb[64];
     memset(usb, 0xff, sizeof(usb));
     outputReport(usb, hello);
-    const uint8_t expected[64] = {204, 3, 1, 0};
+    const uint8_t expected[64] = {1, 204, 3, 1, 1};
     assert(memcmp(usb, expected, sizeof(usb)) == 0);
-    hello[0] = 1;
-    assert(!validRequest(2, hello, 64, 0));
+    uint8_t fwQuery[64] = {0xF0, 0xFE};
+    assert(validRequest(2, fwQuery, sizeof(fwQuery), 0));
+    outputReport(usb, fwQuery);
+    assert(usb[0] == 0xF0 && usb[1] == 0xFE && usb[63] == 0);
 }
 
 int main() {

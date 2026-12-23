@@ -90,13 +90,13 @@ impl<C: UserClient> HidDeviceTransport for HidHandle<C> {
     }
 
     fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.len() != HID_REPORT_SIZE || buf[0] != 0 {
+        if buf.len() != HID_REPORT_SIZE {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid HID command",
             ));
         }
-        // The driver accepts the whole command (including report ID zero) or fails.
+        // The driver accepts the full 64-byte USB output payload or fails.
         self.client.call(Method::Write, buf, &mut [])?;
         Ok(buf.len())
     }

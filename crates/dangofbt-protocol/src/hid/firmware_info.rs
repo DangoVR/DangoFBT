@@ -141,8 +141,8 @@ mod tests {
     fn queries_only_the_selected_device() {
         for target in [3, RECEIVER_OTA_ID] {
             let report = Command::QueryFirmwareInfo { target }.encode();
-            assert_eq!(report[..3], [0, 0xF0, target]);
-            assert!(report[3..].iter().all(|&b| b == 0));
+            assert_eq!(report[..2], [0xF0, target]);
+            assert!(report[2..].iter().all(|&b| b == 0));
         }
     }
 

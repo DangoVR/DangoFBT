@@ -1,13 +1,17 @@
 //! Per-connection SlimeNRF HID receiver negotiation, polling, and engine ingress.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use dangofbt_domain::{DongleHardwareMeta, DongleId, IngressEvent, MonoTime, TransportOrigin};
+use dangofbt_domain::{
+    CaptureTime, DongleHardwareMeta, DongleId, IngressEvent, MonoTime, TransportOrigin,
+};
 use dangofbt_protocol::hid::{
-    Command, HID_REPORT_SIZE, HidProtocolVersion, ReportPackets, SlimeHidDecoder,
-    TRACKER_EVENT_MASK_ALL, TRACKER_EVENT_STATUS_ENOENT, TRACKER_EVENT_STATUS_OK, TrackerEventsAck,
+    Command, HID_REPORT_SIZE, HidProtocolVersion, SlimeHidDecoder, TRACKER_EVENT_MASK_ALL,
+    TRACKER_EVENT_STATUS_ENOENT, TRACKER_EVENT_STATUS_OK, TrackerEventsAck, is_v3_non_basic_report,
+    v3_basic_dongle_protocol_version,
 };
 
 use crate::{IngressError, IngressPort, RunningServer};
@@ -18,11 +22,153 @@ pub(crate) use firmware::FirmwareRoutes;
 /// Number of consecutive empty reads before the receiver must be reopened.
 pub const REOPEN_EMPTY_READ_THRESHOLD: u8 = 30;
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
+const HELLO_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const LEGACY_NEGOTIATION_GRACE: Duration = Duration::from_secs(1);
+const V3_HELLO_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const HELLO_TRACKER_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const MAX_BUFFERED_LEGACY_REPORTS: usize = 256;
+const LEGACY_PACKET_SIZE: usize = 16;
 const TRACKER_EVENTS_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const TRACKER_EVENTS_DEFAULT_LEASE_MS: u16 = 15_000;
 const TRACKER_EVENTS_RESUBSCRIBE_BACKOFF: Duration = Duration::from_secs(2);
 
 type DecoderSession<'a> = (SlimeHidDecoder, &'a IngressPort);
+
+fn system_unix_time_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+#[derive(Debug)]
+struct V3ControlClient {
+    next_seq: u8,
+    next_hello_at: MonoTime,
+    hello_tracker_next: [Option<MonoTime>; 256],
+}
+
+impl V3ControlClient {
+    const fn new(now: MonoTime) -> Self {
+        Self {
+            next_seq: 0,
+            next_hello_at: now,
+            hello_tracker_next: [None; 256],
+        }
+    }
+
+    fn alloc_seq(&mut self) -> u8 {
+        let seq = self.next_seq;
+        self.next_seq = seq.wrapping_add(1);
+        seq
+    }
+
+    fn send_hello_dongle(
+        &mut self,
+        device: &mut impl HidDeviceTransport,
+        send_all: bool,
+        now: MonoTime,
+        next_interval: Duration,
+    ) -> io::Result<()> {
+        let seq = self.alloc_seq();
+        send_command(
+            device,
+            Command::HelloDongle {
+                seq,
+                send_all,
+                server_time_ms: system_unix_time_ms(),
+            },
+        )?;
+        self.next_hello_at = MonoTime::from_elapsed(now.as_duration() + next_interval);
+        Ok(())
+    }
+
+    fn send_trackers_list(&mut self, device: &mut impl HidDeviceTransport) -> io::Result<()> {
+        let seq = self.alloc_seq();
+        send_command(device, Command::SendTrackersList { seq })
+    }
+
+    fn schedule_keepalive(&mut self, now: MonoTime) {
+        self.next_hello_at =
+            MonoTime::from_elapsed(now.as_duration() + V3_HELLO_KEEPALIVE_INTERVAL);
+    }
+
+    fn tick_negotiating(
+        &mut self,
+        device: &mut impl HidDeviceTransport,
+        now: MonoTime,
+    ) -> io::Result<()> {
+        if now >= self.next_hello_at {
+            self.send_hello_dongle(device, true, now, HELLO_RETRY_INTERVAL)?;
+        }
+        Ok(())
+    }
+
+    fn tick_v3(
+        &mut self,
+        device: &mut impl HidDeviceTransport,
+        decoder: &SlimeHidDecoder,
+        now: MonoTime,
+    ) -> io::Result<()> {
+        if now >= self.next_hello_at {
+            self.send_hello_dongle(device, false, now, V3_HELLO_KEEPALIVE_INTERVAL)?;
+        }
+        let mut pending = [false; 256];
+        for tracker in decoder.pending_hello_trackers() {
+            pending[usize::from(tracker)] = true;
+        }
+        for (index, slot_due) in self.hello_tracker_next.iter_mut().enumerate() {
+            if !pending[index] {
+                *slot_due = None;
+                continue;
+            }
+            if slot_due.is_none_or(|due| now >= due) {
+                let seq = self.next_seq;
+                self.next_seq = seq.wrapping_add(1);
+                send_command(
+                    device,
+                    Command::HelloTracker {
+                        seq,
+                        tracker: index as u8,
+                        server_time_ms: system_unix_time_ms(),
+                    },
+                )?;
+                *slot_due = Some(MonoTime::from_elapsed(
+                    now.as_duration() + HELLO_TRACKER_RETRY_INTERVAL,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+struct BufferedReport {
+    bytes: [u8; HID_REPORT_SIZE],
+    len: usize,
+    captured_at: CaptureTime,
+}
+
+#[derive(Default)]
+struct NegotiatingState {
+    legacy_deadline: Option<MonoTime>,
+    buffered: VecDeque<BufferedReport>,
+}
+
+impl NegotiatingState {
+    fn push_legacy(&mut self, report: &[u8], captured_at: CaptureTime) {
+        if self.buffered.len() >= MAX_BUFFERED_LEGACY_REPORTS {
+            self.buffered.pop_front();
+        }
+        let mut bytes = [0u8; HID_REPORT_SIZE];
+        bytes[..report.len()].copy_from_slice(report);
+        self.buffered.push_back(BufferedReport {
+            bytes,
+            len: report.len(),
+            captured_at,
+        });
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LegacyEventsState {
@@ -221,7 +367,7 @@ pub trait HidDeviceTransport {
         timeout: Duration,
     ) -> io::Result<usize>;
 
-    /// Writes one output report, including its leading report ID byte.
+    /// Writes one 64-byte USB output report payload (transports prepend report ID 0 if required).
     ///
     /// # Errors
     ///
@@ -314,6 +460,9 @@ pub struct HidReceiverLoop {
     legacy_ingress: IngressPort,
     v3_ingress: IngressPort,
     empty_read_limit: Option<u8>,
+    legacy_negotiation_grace: Duration,
+    #[cfg(test)]
+    test_clock_ms: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl HidReceiverLoop {
@@ -328,6 +477,9 @@ impl HidReceiverLoop {
             v3_ingress: legacy_ingress.with_origin(TransportOrigin::HidV3),
             legacy_ingress,
             empty_read_limit: Some(REOPEN_EMPTY_READ_THRESHOLD),
+            legacy_negotiation_grace: LEGACY_NEGOTIATION_GRACE,
+            #[cfg(test)]
+            test_clock_ms: None,
         }
     }
 
@@ -336,6 +488,27 @@ impl HidReceiverLoop {
     pub const fn with_empty_read_limit(mut self, empty_read_limit: Option<u8>) -> Self {
         self.empty_read_limit = empty_read_limit;
         self
+    }
+
+    #[cfg(test)]
+    const fn with_legacy_negotiation_grace(mut self, grace: Duration) -> Self {
+        self.legacy_negotiation_grace = grace;
+        self
+    }
+
+    #[cfg(test)]
+    fn with_test_clock(mut self, clock_ms: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.test_clock_ms = Some(clock_ms);
+        self
+    }
+
+    fn now(&self) -> CaptureTime {
+        #[cfg(test)]
+        if let Some(clock_ms) = &self.test_clock_ms {
+            let ms = clock_ms.load(std::sync::atomic::Ordering::Relaxed);
+            return CaptureTime(MonoTime::from_elapsed(Duration::from_millis(ms)));
+        }
+        self.legacy_ingress.now()
     }
 
     /// Negotiates, reads until stopped or stalled, then drops the device and closes its session.
@@ -366,24 +539,118 @@ impl HidReceiverLoop {
         result
     }
 
+    fn decode_and_dispatch(
+        decoder: &mut SlimeHidDecoder,
+        ingress: &IngressPort,
+        device: &impl HidDeviceTransport,
+        report: &[u8],
+        captured_at: CaptureTime,
+    ) -> Result<(), IngressError> {
+        let mut result = Ok(());
+        let _ = decoder.decode_report_bytes(report, captured_at, |event| {
+            if result.is_ok() {
+                result = match event {
+                    // `open_session` already submitted this before processing the report.
+                    IngressEvent::SessionOpened { .. } => Ok(()),
+                    IngressEvent::Sample { channel, sample } => {
+                        match ingress.try_push_sample(channel, sample) {
+                            Err(IngressError::QueueFull) => Ok(()),
+                            other => other,
+                        }
+                    }
+                    IngressEvent::DongleAttached {
+                        session,
+                        dongle,
+                        meta,
+                    } => ingress.push_lifecycle(IngressEvent::DongleAttached {
+                        session,
+                        dongle,
+                        meta: with_usb_descriptors(device, meta),
+                    }),
+                    other => ingress.push_lifecycle(other),
+                };
+            }
+        });
+        result
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy confirmation updates the caller's live session and protocol clients in place"
+    )]
+    fn confirm_legacy<'a>(
+        &'a self,
+        device: &mut impl HidDeviceTransport,
+        input_only: bool,
+        now: MonoTime,
+        negotiating: &mut NegotiatingState,
+        session: &mut Option<DecoderSession<'a>>,
+        events_client: &mut LegacyEventsClient,
+        firmware: &mut Option<firmware::Client<'a>>,
+    ) -> Result<(), HidReceiverError> {
+        let ingress = &self.legacy_ingress;
+        let id = ingress.open_session()?;
+        *session = Some((
+            SlimeHidDecoder::with_version(id, HidProtocolVersion::LegacyV2),
+            ingress,
+        ));
+        if let Some(serial) = device.serial_number() {
+            if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
+                *firmware = ingress.hid_firmware().register(serial);
+            }
+            ingress.push_lifecycle(IngressEvent::DongleAttached {
+                session: id,
+                dongle: DongleId(serial.into()),
+                meta: with_usb_descriptors(
+                    device,
+                    DongleHardwareMeta {
+                        protocol_version: Some(2),
+                        ..Default::default()
+                    },
+                ),
+            })?;
+        }
+        if !input_only {
+            events_client.start_probe(device, now)?;
+        }
+        let Some((decoder, ingress)) = session.as_mut() else {
+            return Ok(());
+        };
+        while let Some(buffered) = negotiating.buffered.pop_front() {
+            let report = &buffered.bytes[..buffered.len];
+            Self::decode_and_dispatch(decoder, ingress, device, report, buffered.captured_at)?;
+            if let Some(ack) = decoder.take_events_ack() {
+                events_client.on_ack(device, ack, buffered.captured_at.0)?;
+            }
+            if let Some(client) = firmware.as_mut() {
+                client.poll(device, decoder, report, buffered.captured_at.0);
+            }
+        }
+        events_client.tick(device, now)?;
+        Ok(())
+    }
+
     fn read_device<'a>(
         &'a self,
         device: &mut impl HidDeviceTransport,
         mut should_stop: impl FnMut() -> bool,
         session: &mut Option<DecoderSession<'a>>,
     ) -> Result<HidReceiverExit, HidReceiverError> {
+        let open_time = self.now().0;
+        let mut v3_client = V3ControlClient::new(open_time);
         // Older Zephyr receivers stream v2 reports but stall HID SET_REPORT.
-        // Only that explicit rejection permits passive reads. V3 still requires
-        // a successful tracker list request once its first report arrives.
-        let input_only = match send_command(device, Command::ServerHello) {
-            Ok(()) => false,
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
-            Err(error) => return Err(error.into()),
-        };
+        // Only that explicit rejection permits passive reads.
+        let input_only =
+            match v3_client.send_hello_dongle(device, true, open_time, HELLO_RETRY_INTERVAL) {
+                Ok(()) => false,
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
+                Err(error) => return Err(error.into()),
+            };
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
+        let mut negotiating = NegotiatingState::default();
         let mut events_client = LegacyEventsClient::new();
-        let mut firmware: Option<firmware::Client<'_>> = None;
+        let mut firmware: Option<firmware::Client<'a>> = None;
         while !should_stop() {
             let len = match device.read_report(&mut buf, READ_TIMEOUT) {
                 Ok(len) => len,
@@ -406,14 +673,39 @@ impl HidReceiverLoop {
                 {
                     return Ok(HidReceiverExit::Reopen);
                 }
-                let now = self.legacy_ingress.now().0;
-                events_client.tick(device, now)?;
-                if let (Some(client), Some((decoder, _))) = (&mut firmware, &*session) {
-                    client.poll(device, decoder, &[], now);
+                let now = self.now().0;
+                if session.is_none() {
+                    if negotiating
+                        .legacy_deadline
+                        .is_some_and(|deadline| now >= deadline)
+                    {
+                        self.confirm_legacy(
+                            device,
+                            input_only,
+                            now,
+                            &mut negotiating,
+                            session,
+                            &mut events_client,
+                            &mut firmware,
+                        )?;
+                    } else if !input_only {
+                        v3_client.tick_negotiating(device, now)?;
+                    }
+                } else if let Some((decoder, _)) = &*session {
+                    if decoder.version() == HidProtocolVersion::V3 {
+                        if !input_only {
+                            v3_client.tick_v3(device, decoder, now)?;
+                        }
+                    } else {
+                        events_client.tick(device, now)?;
+                        if let Some(client) = &mut firmware {
+                            client.poll(device, decoder, &[], now);
+                        }
+                    }
                 }
                 continue;
             }
-            let captured_at = self.legacy_ingress.now();
+            let captured_at = self.now();
             empty_reads = 0;
             let report = buf.get(..len).ok_or_else(|| {
                 io::Error::new(
@@ -423,79 +715,118 @@ impl HidReceiverLoop {
             })?;
 
             if session.is_none() {
-                if ReportPackets::new(HidProtocolVersion::DetectingFirstReport, report).is_err() {
+                if let Some(declared_version) = v3_basic_dongle_protocol_version(report) {
+                    if declared_version >= 3 {
+                        negotiating.buffered.clear();
+                        let ingress = &self.v3_ingress;
+                        let id = ingress.open_session()?;
+                        *session = Some((
+                            SlimeHidDecoder::with_version(id, HidProtocolVersion::V3),
+                            ingress,
+                        ));
+                        if !input_only {
+                            v3_client.send_trackers_list(device)?;
+                            v3_client.schedule_keepalive(captured_at.0);
+                        }
+                    } else if declared_version == 2 {
+                        self.confirm_legacy(
+                            device,
+                            input_only,
+                            captured_at.0,
+                            &mut negotiating,
+                            session,
+                            &mut events_client,
+                            &mut firmware,
+                        )?;
+                        continue;
+                    } else {
+                        if !input_only {
+                            v3_client.tick_negotiating(device, captured_at.0)?;
+                        }
+                        continue;
+                    }
+                } else if is_v3_non_basic_report(report) {
+                    // Unambiguous v3 traffic (e.g. RSSI padding or TrackerList) before Basic
+                    // supersedes any prior transitional Legacy grace timer and keeps negotiating.
+                    negotiating.legacy_deadline = None;
+                    negotiating.buffered.clear();
+                    if !input_only {
+                        v3_client.tick_negotiating(device, captured_at.0)?;
+                    }
+                    continue;
+                } else if report.len().is_multiple_of(LEGACY_PACKET_SIZE) {
+                    negotiating.push_legacy(report, captured_at);
+                    let deadline = *negotiating.legacy_deadline.get_or_insert_with(|| {
+                        if input_only {
+                            captured_at.0
+                        } else {
+                            MonoTime::from_elapsed(
+                                captured_at.0.as_duration() + self.legacy_negotiation_grace,
+                            )
+                        }
+                    });
+                    if captured_at.0 >= deadline {
+                        self.confirm_legacy(
+                            device,
+                            input_only,
+                            captured_at.0,
+                            &mut negotiating,
+                            session,
+                            &mut events_client,
+                            &mut firmware,
+                        )?;
+                    } else if !input_only {
+                        v3_client.tick_negotiating(device, captured_at.0)?;
+                    }
+                    continue;
+                } else {
+                    if !input_only {
+                        v3_client.tick_negotiating(device, captured_at.0)?;
+                    }
                     continue;
                 }
-                let is_v3 = report.get(1) == Some(&205);
-                let ingress = if is_v3 {
-                    &self.v3_ingress
-                } else {
-                    &self.legacy_ingress
-                };
+            } else if session
+                .as_ref()
+                .is_some_and(|(decoder, _)| decoder.version() == HidProtocolVersion::LegacyV2)
+                && let Some(declared_version) = v3_basic_dongle_protocol_version(report)
+                && declared_version >= 3
+            {
+                // A late Basic 205 response after the grace timer elapsed upgrades cleanly to V3.
+                events_client.unsubscribe_best_effort(device);
+                firmware = None;
+                if let Some((old_decoder, old_ingress)) = session.take() {
+                    old_ingress.push_lifecycle(IngressEvent::SessionClosed {
+                        session: old_decoder.session(),
+                    })?;
+                }
+                let ingress = &self.v3_ingress;
                 let id = ingress.open_session()?;
-                *session = Some((SlimeHidDecoder::new(id), ingress));
-                if is_v3 {
-                    send_command(device, Command::SendTrackersList)?;
-                } else {
-                    if let Some(serial) = device.serial_number() {
-                        if !input_only
-                            && device.usb_ids() == Some((0x1209, 0x7690))
-                            && !serial.is_empty()
-                        {
-                            firmware = ingress.hid_firmware().register(serial);
-                        }
-                        ingress.push_lifecycle(IngressEvent::DongleAttached {
-                            session: id,
-                            dongle: DongleId(serial.into()),
-                            meta: with_usb_descriptors(
-                                device,
-                                DongleHardwareMeta {
-                                    protocol_version: Some(2),
-                                    ..Default::default()
-                                },
-                            ),
-                        })?;
-                    }
-                    if !input_only {
-                        events_client.start_probe(device, captured_at.0)?;
-                    }
+                *session = Some((
+                    SlimeHidDecoder::with_version(id, HidProtocolVersion::V3),
+                    ingress,
+                ));
+                if !input_only {
+                    v3_client.send_trackers_list(device)?;
+                    v3_client.schedule_keepalive(captured_at.0);
                 }
             }
+
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            let mut result = Ok(());
-            let _ = decoder.decode_report_bytes(report, captured_at, |event| {
-                if result.is_ok() {
-                    result = match event {
-                        // `open_session` already submitted this before processing the report.
-                        IngressEvent::SessionOpened { .. } => Ok(()),
-                        IngressEvent::Sample { channel, sample } => {
-                            match ingress.try_push_sample(channel, sample) {
-                                Err(IngressError::QueueFull) => Ok(()),
-                                other => other,
-                            }
-                        }
-                        IngressEvent::DongleAttached {
-                            session,
-                            dongle,
-                            meta,
-                        } => ingress.push_lifecycle(IngressEvent::DongleAttached {
-                            session,
-                            dongle,
-                            meta: with_usb_descriptors(device, meta),
-                        }),
-                        other => ingress.push_lifecycle(other),
-                    };
+            Self::decode_and_dispatch(decoder, ingress, device, report, captured_at)?;
+            if decoder.version() == HidProtocolVersion::V3 {
+                if !input_only {
+                    v3_client.tick_v3(device, decoder, captured_at.0)?;
                 }
-            });
-            result?;
-            if let Some(ack) = decoder.take_events_ack() {
-                events_client.on_ack(device, ack, captured_at.0)?;
-            }
-            events_client.tick(device, captured_at.0)?;
-            if let Some(client) = &mut firmware {
-                client.poll(device, decoder, report, captured_at.0);
+            } else {
+                if let Some(ack) = decoder.take_events_ack() {
+                    events_client.on_ack(device, ack, captured_at.0)?;
+                }
+                events_client.tick(device, captured_at.0)?;
+                if let Some(client) = &mut firmware {
+                    client.poll(device, decoder, report, captured_at.0);
+                }
             }
         }
         events_client.unsubscribe_best_effort(device);
@@ -522,9 +853,14 @@ mod tests {
     use std::time::Instant;
 
     use dangofbt_domain::{HardwareTrackerId, TrackerIdentity, TrackerStatus};
-    use dangofbt_protocol::hid::SLIME_HID_SERVER_HELLO;
 
     use crate::HostOptions;
+
+    fn assert_hello_dongle(frame: &[u8], seq: u8, send_all: bool) {
+        assert_eq!(frame.len(), HID_REPORT_SIZE);
+        assert_eq!(&frame[..5], &[seq, 204, 3, 1, u8::from(send_all)]);
+        assert!(frame[13..].iter().all(|&byte| byte == 0));
+    }
 
     struct MockDevice<'a, F> {
         writes: &'a mut Vec<Vec<u8>>,
@@ -596,7 +932,7 @@ mod tests {
     #[test]
     fn sends_hello_and_reopens_after_thirty_consecutive_empty_reads() {
         let (_dir, server) = test_server("reopen");
-        let runtime = HidReceiverLoop::new(&server);
+        let runtime = HidReceiverLoop::new(&server).with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut reads = 0;
         let device = MockDevice {
@@ -620,9 +956,7 @@ mod tests {
         );
         assert_eq!(reads, 60);
         assert_eq!(writes.len(), 2);
-        assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
-        assert_eq!(writes[0].len(), HID_REPORT_SIZE);
-        assert!(writes[0][5..].iter().all(|&byte| byte == 0));
+        assert_hello_dongle(&writes[0], 0, true);
         assert_eq!(&writes[1], &Command::query_tracker_events(1).encode());
     }
 
@@ -657,7 +991,7 @@ mod tests {
         const TRACKER: Option<(u8, [u8; 6])> = Some((3, [6, 5, 4, 3, 2, 1]));
         let (_dir, server) = test_server("firmware");
         let engine = server.handle();
-        let runtime = HidReceiverLoop::new(&server);
+        let runtime = HidReceiverLoop::new(&server).with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut tracker = None;
         let mut receiver = None;
@@ -712,15 +1046,15 @@ mod tests {
         ));
         assert!(!engine.supports_hid_firmware(SERIAL));
         assert_eq!(writes.len(), 4);
-        assert_eq!(&writes[2][..3], &[0, 0xf0, 3]);
-        assert_eq!(&writes[3][..3], &[0, 0xf0, 0xfe]);
+        assert_eq!(&writes[2][..2], &[0xf0, 3]);
+        assert_eq!(&writes[3][..2], &[0xf0, 0xfe]);
     }
 
     #[test]
     fn firmware_queries_reject_changed_slots_and_active_ota() {
         let (_dir, server) = test_server("firmware-guard");
         let engine = server.handle();
-        let runtime = HidReceiverLoop::new(&server);
+        let runtime = HidReceiverLoop::new(&server).with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut replies = Vec::new();
         let step = std::cell::Cell::new(0);
@@ -768,7 +1102,7 @@ mod tests {
         };
         runtime.run(device, || step.get() == 6).unwrap();
         assert_eq!(writes.len(), 3);
-        assert_eq!(&writes[2][..3], &[0, 0xf0, 3]);
+        assert_eq!(&writes[2][..2], &[0xf0, 3]);
     }
 
     #[test]
@@ -793,7 +1127,7 @@ mod tests {
             }
 
             fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
-                assert_eq!(buf, Command::ServerHello.encode());
+                assert_hello_dongle(buf, 0, true);
                 Err(self.failure.into())
             }
 
@@ -835,7 +1169,7 @@ mod tests {
     #[test]
     fn decodes_legacy_and_v3_reports_and_closes_each_ingress_session() {
         let (_dir, server) = test_server("reports");
-        let runtime = HidReceiverLoop::new(&server);
+        let runtime = HidReceiverLoop::new(&server).with_legacy_negotiation_grace(Duration::ZERO);
         let mut legacy = [254; HID_REPORT_SIZE];
         legacy[..8].copy_from_slice(&[255, 4, 1, 2, 3, 4, 5, 6]);
         legacy[16..32].copy_from_slice(&[0, 4, 88, 100, 0, 1, 2, 0, 1, 0, 0, 0, 1, 2, 3, 39]);
@@ -848,8 +1182,9 @@ mod tests {
             11, 8, 3, 36, // RSSI
         ];
         let details = [
-            12, 15, 3, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 0, 0, 0x7b, 0x0d, 1, 3, 4, 13, 17, 3, 0,
-            16, 0, 0, 0, 0,
+            12, 15, 3, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 0, 0, 0x7b, 0x0d, 1, 3, 4,
+            1, // DeviceInfo (22B)
+            13, 17, 3, 0, 16, 0, 0, 0, 0, 0, 0, // SensorInfo (11B)
         ];
         let legacy_reports = [&legacy[..]];
         let v3_reports = [&v3[..], &details[..]];
@@ -858,7 +1193,10 @@ mod tests {
                 &legacy_reports[..],
                 Command::query_tracker_events(1).encode(),
             ),
-            (&v3_reports[..], Command::SendTrackersList.encode()),
+            (
+                &v3_reports[..],
+                Command::SendTrackersList { seq: 1 }.encode(),
+            ),
         ] {
             let next = std::cell::Cell::new(0);
             let mut writes = Vec::new();
@@ -879,7 +1217,7 @@ mod tests {
                 HidReceiverExit::Stopped
             );
             assert_eq!(writes.len(), 2);
-            assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
+            assert_hello_dongle(&writes[0], 0, true);
             assert_eq!(&writes[1], &second_write);
         }
 
@@ -949,7 +1287,7 @@ mod tests {
         };
 
         let (_dir, server) = test_server("events-sub");
-        let runtime = HidReceiverLoop::new(&server);
+        let runtime = HidReceiverLoop::new(&server).with_legacy_negotiation_grace(Duration::ZERO);
 
         let mut keepalive = [254u8; HID_REPORT_SIZE];
         keepalive[..8].copy_from_slice(&[255, 0, 1, 2, 3, 4, 5, 6]);
@@ -997,7 +1335,7 @@ mod tests {
             HidReceiverExit::Stopped
         );
         assert_eq!(writes.len(), 4);
-        assert_eq!(&writes[0][..5], &SLIME_HID_SERVER_HELLO);
+        assert_hello_dongle(&writes[0], 0, true);
         assert_eq!(&writes[1], &Command::query_tracker_events(1).encode());
         assert_eq!(
             &writes[2],
@@ -1105,5 +1443,292 @@ mod tests {
             device.writes[3],
             Command::subscribe_tracker_events(4, TRACKER_EVENT_MASK_ALL).encode()
         );
+    }
+
+    #[test]
+    fn negotiation_retries_hello_accepts_v3_during_grace_and_drives_keepalive_and_hello_tracker() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let (_dir, server) = test_server("v3-negotiate");
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let runtime = HidReceiverLoop::new(&server).with_test_clock(Arc::clone(&clock));
+
+        let mut writes = Vec::new();
+        let step = std::cell::Cell::new(0usize);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                let s = step.get();
+                step.set(s + 1);
+                match s {
+                    // t=1000: queued Legacy REGISTER from transitional dongle starts 1s grace window
+                    0 => {
+                        buf[..12].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6, 0xB1, 0, 11, 1]);
+                        Ok(64)
+                    }
+                    // t=1500: 500ms passes -> retries HelloDongle(send_all=true) without locking Legacy
+                    1 => {
+                        clock.store(1_500, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    // t=1600: dongle switches to v3 and sends standalone 64B Basic(13B, proto=3)
+                    2 => {
+                        clock.store(1_600, Ordering::Relaxed);
+                        buf.fill(0xCC);
+                        buf[..17].copy_from_slice(&[
+                            0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 3,
+                        ]);
+                        Ok(64)
+                    }
+                    // t=1700: TrackerList reports slot 2 connected (state=1) -> triggers HelloTracker(50)
+                    3 => {
+                        clock.store(1_700, Ordering::Relaxed);
+                        buf[..13].copy_from_slice(&[0, 208, 2, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1]);
+                        Ok(13)
+                    }
+                    // t=2200: 500ms without DeviceInfo -> retries HelloTracker(50)
+                    4 => {
+                        clock.store(2_200, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    // t=2300: DeviceInfo(sensor_count=1) arrives, SensorInfo dropped -> keeps retrying
+                    5 => {
+                        clock.store(2_300, Ordering::Relaxed);
+                        buf[..22].copy_from_slice(&[
+                            1, 15, 2, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 1,
+                        ]);
+                        Ok(22)
+                    }
+                    // t=2700: 500ms since last HelloTracker -> retries HelloTracker until SensorInfo
+                    6 => {
+                        clock.store(2_700, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    // t=2800: SensorInfo arrives for slot 2 -> stops HelloTracker retries
+                    7 => {
+                        clock.store(2_800, Ordering::Relaxed);
+                        buf[..11].copy_from_slice(&[2, 17, 2, 0, 16, 2, 1, 0, 100, 0, 0]);
+                        Ok(11)
+                    }
+                    // t=11_600: 10s since V3 confirmation -> sends keepalive HelloDongle(send_all=false)
+                    8 => {
+                        clock.store(11_600, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    _ => Ok(0),
+                }
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || step.get() >= 9).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        // Never registered Legacy firmware route.
+        assert!(!server.handle().supports_hid_firmware("test-receiver"));
+        assert_eq!(writes.len(), 7, "unexpected writes: {writes:?}");
+        assert_hello_dongle(&writes[0], 0, true); // open
+        assert_hello_dongle(&writes[1], 1, true); // 500ms retry
+        assert_eq!(&writes[2][..2], &[2, 207]); // SendTrackersList on V3 confirm
+        assert_eq!(&writes[3][..6], &[3, 50, 2, 3, 1, 0x80]); // initial HelloTracker
+        assert_eq!(&writes[4][..6], &[4, 50, 2, 3, 1, 0x80]); // 500ms HelloTracker retry
+        assert_eq!(&writes[5][..6], &[5, 50, 2, 3, 1, 0x80]); // retry after DeviceInfo without SensorInfo
+        assert_hello_dongle(&writes[6], 6, false); // 10s keepalive (send_all=false)
+    }
+
+    #[test]
+    fn negotiation_does_not_misclassify_sustained_v3_rssi_padding_as_legacy() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let (_dir, server) = test_server("v3-rssi-padding");
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let runtime = HidReceiverLoop::new(&server).with_test_clock(Arc::clone(&clock));
+
+        let mut writes = Vec::new();
+        let step = std::cell::Cell::new(0usize);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                let s = step.get();
+                step.set(s + 1);
+                match s {
+                    // t=1000: queued Legacy REGISTER starts 1s grace window (deadline t=2000).
+                    0 => {
+                        buf.fill(0);
+                        buf[..8].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6]);
+                        Ok(64)
+                    }
+                    // t=1600: dongle switches to V3 and sends 64B RSSI padding -> cancels Legacy grace timer.
+                    1 => {
+                        clock.store(1_600, Ordering::Relaxed);
+                        for (i, chunk) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            *chunk = [0, 8, i as u8, 42];
+                        }
+                        Ok(64)
+                    }
+                    // t=2200: past the original t=2000 deadline, an empty read must NOT lock Legacy
+                    // and must keep retrying HelloDongle.
+                    2 => {
+                        clock.store(2_200, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    // t=2500: Basic 205 finally arrives -> locks V3 without ever probing Legacy.
+                    3 => {
+                        clock.store(2_500, Ordering::Relaxed);
+                        buf.fill(0xAA);
+                        buf[..17].copy_from_slice(&[
+                            0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 3,
+                        ]);
+                        Ok(64)
+                    }
+                    _ => Ok(0),
+                }
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || step.get() >= 4).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert!(!server.handle().supports_hid_firmware("test-receiver"));
+        // Never sent Legacy TRACKER_EVENTS (0xFE) probe; kept retrying HelloDongle then sent SendTrackersList.
+        assert!(!writes.iter().any(|w| w[0] == 254));
+        assert!(writes.iter().filter(|w| w[1] == 204 && w[4] == 1).count() >= 3);
+        assert!(writes.iter().any(|w| w[1] == 207));
+    }
+
+    #[test]
+    fn late_v3_basic_upgrades_out_of_legacy_fallback_cleanly() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let (_dir, server) = test_server("late-basic-upgrade");
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let runtime = HidReceiverLoop::new(&server).with_test_clock(Arc::clone(&clock));
+
+        let mut writes = Vec::new();
+        let step = std::cell::Cell::new(0usize);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                let s = step.get();
+                step.set(s + 1);
+                match s {
+                    0 => {
+                        buf[..8].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6]);
+                        Ok(64)
+                    }
+                    // Grace expires -> confirms Legacy and registers firmware route.
+                    1 => {
+                        clock.store(2_100, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    // Late Basic 205 arrives after Legacy fallback -> upgrades to V3 and drops Legacy firmware route.
+                    2 => {
+                        assert!(server.handle().supports_hid_firmware("test-receiver"));
+                        clock.store(2_200, Ordering::Relaxed);
+                        buf.fill(0xAA);
+                        buf[..17].copy_from_slice(&[
+                            0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 3,
+                        ]);
+                        Ok(64)
+                    }
+                    3 => {
+                        assert!(!server.handle().supports_hid_firmware("test-receiver"));
+                        Ok(0)
+                    }
+                    _ => Ok(0),
+                }
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || step.get() >= 4).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert!(writes.iter().any(|w| w[1] == 207));
+    }
+
+    #[test]
+    fn negotiation_falls_back_to_legacy_after_grace_and_replays_buffered_reports() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let (_dir, server) = test_server("legacy-grace");
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let runtime = HidReceiverLoop::new(&server).with_test_clock(Arc::clone(&clock));
+
+        let mut writes = Vec::new();
+        let step = std::cell::Cell::new(0usize);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                let s = step.get();
+                step.set(s + 1);
+                match s {
+                    // t=1000: Legacy REGISTER (with 0xB1 UF2 version) + LegacyInfo + Rotation
+                    0 => {
+                        buf[..12].copy_from_slice(&[255, 4, 1, 2, 3, 4, 5, 6, 0xB1, 0, 11, 1]);
+                        buf[16..32].copy_from_slice(&[
+                            0, 4, 88, 100, 0, 24, 9, 0, 16, 0, 0, 0, 1, 2, 3, 39,
+                        ]);
+                        buf[32..48]
+                            .copy_from_slice(&[1, 4, 0, 0, 0, 0, 0, 0, 255, 127, 0, 0, 0, 0, 0, 0]);
+                        Ok(64)
+                    }
+                    // t=1500: still in grace window -> retries HelloDongle, not Legacy yet
+                    1 => {
+                        clock.store(1_500, Ordering::Relaxed);
+                        assert!(!server.handle().supports_hid_firmware("test-receiver"));
+                        Ok(0)
+                    }
+                    // t=2000: 1s grace expires on empty read -> confirms Legacy & replays buffered report
+                    2 => {
+                        clock.store(2_000, Ordering::Relaxed);
+                        Ok(0)
+                    }
+                    3 => {
+                        assert!(server.handle().supports_hid_firmware("test-receiver"));
+                        Ok(0)
+                    }
+                    _ => Ok(0),
+                }
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || step.get() >= 4).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert_eq!(writes.len(), 3);
+        assert_hello_dongle(&writes[0], 0, true);
+        assert_hello_dongle(&writes[1], 1, true);
+        assert_eq!(&writes[2], &Command::query_tracker_events(1).encode());
+
+        let engine = server.handle();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let expected_id = TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {
+            wireless_addr: [6, 5, 4, 3, 2, 1],
+        });
+        loop {
+            let overview = engine.overview_snapshot();
+            if let Some(tracker) = overview.trackers.iter().find(|t| t.identity == expected_id) {
+                assert_eq!(
+                    tracker.hardware.as_ref().and_then(|h| h.bootloader_version),
+                    Some([0, 11, 1])
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "buffered legacy tracker was not replayed: {overview:?}"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 }

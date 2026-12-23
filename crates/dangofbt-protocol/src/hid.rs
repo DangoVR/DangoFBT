@@ -35,10 +35,12 @@ pub const TRACKER_EVENT_STATUS_OK: u8 = 0;
 pub const TRACKER_EVENT_STATUS_ENOENT: u8 = 4;
 const LEGACY_PACKET_SIZE: usize = 16;
 const ALL_TRACKERS: u8 = 255;
+const HID_TIME_UNKNOWN: u64 = u32::MAX as u64;
+const SEQ_LATE_WINDOW: u8 = 32;
 const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(1);
 const TRACKER_EVENT_WOM_ADVANCE: Duration = Duration::from_secs(5);
 
-/// Negotiation is decided by byte 1 of the first nonempty report.
+/// Protocol version selected by host negotiation or first-report auto-detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HidProtocolVersion {
     DetectingFirstReport,
@@ -46,17 +48,31 @@ pub enum HidProtocolVersion {
     V3,
 }
 
-/// Server-to-dongle HID commands, padded to a full report.
+/// Server-to-dongle HID commands encoded as a pure 64-byte USB output payload.
+/// Transports that require a leading HID report ID byte prepend `0` themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    /// Legacy fixed 5-byte hello template (`seq = 0`, `flags = 0`, `time = 0`).
     ServerHello,
-    SendTrackersList,
-    QueryFirmwareInfo {
-        target: u8,
+    /// V3 `HELLO_DONGLE` (packet 204): command sequence, `send_all` flag, and Unix ms timestamp.
+    HelloDongle {
+        seq: u8,
+        send_all: bool,
+        server_time_ms: u64,
     },
-    ClearPairing {
-        tracker: Option<u8>,
+    /// V3 `HELLO_TRACKER` (packet 50): asks a connected tracker for DeviceInfo/SensorInfo.
+    HelloTracker {
+        seq: u8,
+        tracker: u8,
+        server_time_ms: u64,
     },
+    /// V3 `SEND_TRACKERS_LIST` (packet 207).
+    SendTrackersList { seq: u8 },
+    /// Legacy OTA/firmware info query (`0xF0`, target slot or `RECEIVER_OTA_ID`).
+    QueryFirmwareInfo { target: u8 },
+    /// V3 `CLEAR_PAIRING` (packet 206).
+    ClearPairing { seq: u8, tracker: Option<u8> },
+    /// Legacy extended `TRACKER_EVENTS` control envelope (`RCV_HID_TYPE_CMD`).
     TrackerEventsControl {
         seq: u8,
         action: u8,
@@ -111,9 +127,38 @@ impl Command {
         let mut bytes = [0; HID_REPORT_SIZE];
         match self {
             Self::ServerHello => bytes[..5].copy_from_slice(&SLIME_HID_SERVER_HELLO),
-            Self::SendTrackersList => bytes[1] = 207,
-            Self::QueryFirmwareInfo { target } => bytes[1..3].copy_from_slice(&[0xF0, target]),
-            Self::ClearPairing { tracker } => {
+            Self::HelloDongle {
+                seq,
+                send_all,
+                server_time_ms,
+            } => {
+                bytes[0] = seq;
+                bytes[1] = 204;
+                bytes[2] = 3;
+                bytes[3] = 1;
+                bytes[4] = u8::from(send_all);
+                bytes[5..13].copy_from_slice(&server_time_ms.to_le_bytes());
+            }
+            Self::HelloTracker {
+                seq,
+                tracker,
+                server_time_ms,
+            } => {
+                bytes[0] = seq;
+                bytes[1] = 50;
+                bytes[2] = tracker;
+                bytes[3] = 3;
+                bytes[4] = 1;
+                bytes[5] = 0x80;
+                bytes[6..14].copy_from_slice(&server_time_ms.to_le_bytes());
+            }
+            Self::SendTrackersList { seq } => {
+                bytes[0] = seq;
+                bytes[1] = 207;
+            }
+            Self::QueryFirmwareInfo { target } => bytes[0..2].copy_from_slice(&[0xF0, target]),
+            Self::ClearPairing { seq, tracker } => {
+                bytes[0] = seq;
                 bytes[1] = 206;
                 bytes[2] = tracker.unwrap_or(ALL_TRACKERS);
             }
@@ -123,14 +168,14 @@ impl Command {
                 target,
                 mask,
             } => {
-                bytes[1] = RCV_HID_TYPE_CMD;
-                bytes[2] = seq;
-                bytes[3] = RCV_HID_OP_TRACKER_EVENTS;
-                bytes[4] = 0;
-                bytes[5] = TRACKER_EVENT_VERSION;
-                bytes[6] = action;
-                bytes[7] = target;
-                bytes[8] = mask;
+                bytes[0] = RCV_HID_TYPE_CMD;
+                bytes[1] = seq;
+                bytes[2] = RCV_HID_OP_TRACKER_EVENTS;
+                bytes[3] = 0;
+                bytes[4] = TRACKER_EVENT_VERSION;
+                bytes[5] = action;
+                bytes[6] = target;
+                bytes[7] = mask;
             }
         }
         bytes
@@ -166,6 +211,7 @@ pub enum DongleInfo<'a> {
         hardware_id: u64,
         hardware_type: u8,
         hardware_revision: u8,
+        protocol_version: Option<u8>,
     },
     Model(Cow<'a, str>),
     Manufacturer(Cow<'a, str>),
@@ -268,21 +314,23 @@ pub enum TrackerData<'a> {
         board_revision: u8,
         device_type: u8,
         tracker: TrackerInfo,
+        sensor_count: u8,
     },
     CustomBoardId(Cow<'a, str>),
     SensorInfo {
         sensor: u8,
         info: SensorInfo,
+        target_tps: u16,
     },
     DeviceState {
         telemetry: Telemetry,
         device_temp_c: Option<f32>,
         state: u8,
-        runtime_seconds: Option<u32>,
+        runtime_seconds: Option<u64>,
     },
     Timeout {
         reason: u8,
-        seconds: Option<u32>,
+        milliseconds: Option<u64>,
     },
     Button {
         id: u8,
@@ -295,7 +343,7 @@ pub enum TrackerData<'a> {
     },
 }
 
-/// Decoded packet in report order. A sequence of zero is not counted for loss.
+/// Decoded packet in report order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Packet<'a> {
     Tracker {
@@ -595,6 +643,7 @@ fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
             hardware_id: read_u64(bytes),
             hardware_type: bytes[10],
             hardware_revision: bytes[11],
+            protocol_version: bytes.get(12).copied(),
         },
         2 => DongleInfo::Model(text()),
         3 => DongleInfo::Manufacturer(text()),
@@ -608,17 +657,29 @@ fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
 }
 
 fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
-    Some(match *bytes.get(1)? {
+    let id = *bytes.get(1)?;
+    if id == 0
+        && bytes
+            .get(..17)
+            .is_some_and(|pkt| pkt.iter().all(|&b| b == 0))
+    {
+        return None;
+    }
+    Some(match id {
+        0..=7 => 17,
         8 => 4,
         9 => 11,
-        10 | 11 | 17 => 9,
-        12 | 18 => 12,
+        10 | 11 => 9,
+        12 => 12,
         13 | 14 => 10,
-        15 => 21,
+        15 => 22,
         16 => 16,
-        19 => 8,
-        20 | 204 => 5,
-        21 | 208 | 209 => 13,
+        17 => 11,
+        18 => 16,
+        19 => 12,
+        20 => 5,
+        21 | 204 | 208 | 209 => 13,
+        50 => 14,
         205 => 4 + usize::from(*bytes.get(3)?),
         206 => 3,
         207 => 2,
@@ -628,12 +689,13 @@ fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
 
 fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
     let id = raw[1];
-    let time = |offset| match read_u32(&raw[offset..]) {
-        u32::MAX => None,
+    let time = |offset| match read_u64(&raw[offset..]) {
+        HID_TIME_UNKNOWN => None,
         value => Some(value),
     };
     let temp = |offset: usize| (raw[offset] != 0).then(|| f32::from(raw[offset] as i8));
     Some(match id {
+        0..=7 => return legacy_data(&raw[1..17]),
         8 => TrackerData::Rssi(-i16::from(raw[3])),
         9..=14 => {
             let sensor = (id >= 12).then(|| raw[3]);
@@ -660,6 +722,7 @@ fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
                 firmware_version: [raw[18], raw[19], raw[20]],
                 firmware_date_packed: u16::from_le_bytes([raw[16], raw[17]]),
             },
+            sensor_count: raw[21],
         },
         16 => {
             let bytes = &raw[3..];
@@ -690,6 +753,7 @@ fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
                 state: raw[6],
                 default_body_position: raw[7],
             },
+            target_tps: u16::from_le_bytes([raw[8], raw[9]]),
         },
         18 => TrackerData::DeviceState {
             telemetry: Telemetry {
@@ -704,7 +768,7 @@ fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
         },
         19 => TrackerData::Timeout {
             reason: raw[3],
-            seconds: time(4),
+            milliseconds: time(4),
         },
         20 => TrackerData::Button {
             id: raw[3],
@@ -719,11 +783,86 @@ fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
     })
 }
 
+/// Inspects a report for a valid v3 `DongleInfo::Basic` (packet 205, subtype 1)
+/// and returns its declared protocol version (defaulting to 3 for 12-byte Basic packets).
+#[must_use]
+pub fn v3_basic_dongle_protocol_version(report: &[u8]) -> Option<u8> {
+    if report.get(1) != Some(&205) || report.get(2) != Some(&1) {
+        return None;
+    }
+    let mut packets = ReportPackets::new(HidProtocolVersion::V3, report).ok()?;
+    match packets.next()? {
+        Packet::Dongle {
+            info: DongleInfo::Basic {
+                protocol_version, ..
+            },
+            ..
+        } => Some(protocol_version.unwrap_or(3)),
+        _ => None,
+    }
+}
+
+fn has_legacy_register_slot(report: &[u8]) -> bool {
+    report.len().is_multiple_of(LEGACY_PACKET_SIZE)
+        && report
+            .as_chunks::<LEGACY_PACKET_SIZE>()
+            .0
+            .iter()
+            .any(|slot| {
+                slot[0] == 255
+                    && (slot[8..16] == [0; 8]
+                        || (slot[8] == 0xB1 && slot[12..16] == [0; 4])
+                        || slot[8..16] == [254; 8])
+            })
+}
+
+/// Returns `true` when `report` unambiguously matches non-Basic v3 traffic
+/// (non-Basic `DongleInfo`, `TrackerList`, or a v3 bundle padded with `seq=0` RSSI
+/// packets) so host negotiation does not misclassify an active v3 stream as Legacy.
+#[must_use]
+pub fn is_v3_non_basic_report(report: &[u8]) -> bool {
+    if report.is_empty() || report.len() > HID_REPORT_SIZE || has_legacy_register_slot(report) {
+        return false;
+    }
+    if report.get(1) == Some(&205)
+        && let Some(len) = v3_packet_len(report)
+        && let Some(raw) = report.get(..len)
+        && dongle_info(raw).is_some()
+    {
+        return true;
+    }
+    if report.get(1) == Some(&208) && report.len() >= 13 && report[12] <= 2 {
+        return true;
+    }
+    let mut bytes = report;
+    let mut rssi_padding_count = 0usize;
+    let mut has_v3_non_rssi = false;
+    while !bytes.is_empty() {
+        let Some((raw, rest)) = v3_packet_len(bytes).and_then(|len| bytes.split_at_checked(len))
+        else {
+            break;
+        };
+        match raw[1] {
+            8 if raw[0] == 0 => rssi_padding_count += 1,
+            8 => {}
+            0..=7 => {}
+            9..=20 | 208 => has_v3_non_rssi = true,
+            205 if dongle_info(raw).is_some() => has_v3_non_rssi = true,
+            _ => return false,
+        }
+        bytes = rest;
+    }
+    (rssi_padding_count >= 2 || (rssi_padding_count >= 1 && has_v3_non_rssi))
+        && bytes.len() < 4
+        && bytes.iter().all(|&b| b == 0)
+}
+
 /// Allocation-free walker over the supported packet types of one report.
 #[derive(Debug, Clone)]
 pub struct ReportPackets<'a> {
     version: HidProtocolVersion,
     bytes: &'a [u8],
+    at_full_report_start: bool,
 }
 
 impl<'a> ReportPackets<'a> {
@@ -742,7 +881,11 @@ impl<'a> ReportPackets<'a> {
         {
             return Err(DecodeError("invalid HID report length"));
         }
-        Ok(Self { version, bytes })
+        Ok(Self {
+            version,
+            bytes,
+            at_full_report_start: bytes.len() == HID_REPORT_SIZE,
+        })
     }
 }
 
@@ -751,6 +894,7 @@ impl<'a> Iterator for ReportPackets<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         while !self.bytes.is_empty() {
+            let at_full_report_start = std::mem::replace(&mut self.at_full_report_start, false);
             if self.version == HidProtocolVersion::LegacyV2 {
                 let (raw, rest) = self.bytes.split_at(LEGACY_PACKET_SIZE);
                 self.bytes = rest;
@@ -776,11 +920,15 @@ impl<'a> Iterator for ReportPackets<'a> {
                 let Some((raw, rest)) =
                     v3_packet_len(self.bytes).and_then(|len| self.bytes.split_at_checked(len))
                 else {
-                    // Reserved IDs and an incomplete suffix end a v3 bundle.
+                    // Reserved IDs, zero padding, and an incomplete suffix end a v3 bundle.
                     self.bytes = &[];
                     return None;
                 };
-                self.bytes = rest;
+                // Upstream Butterfly receivers transmit `packet_dongle_info_t` as a fixed 64B
+                // struct without zeroing trailing bytes after the 13B Basic payload.
+                let standalone_v3_basic =
+                    at_full_report_start && raw[1] == 205 && raw[2] == 1 && raw[3] >= 13;
+                self.bytes = if standalone_v3_basic { &[] } else { rest };
                 if raw[1] == 205 {
                     if let Some(info) = dongle_info(raw) {
                         return Some(Packet::Dongle {
@@ -864,24 +1012,40 @@ struct TrackerSlot {
     protocol: Option<u8>,
     custom_board: Option<Box<str>>,
     sensor: SensorInfo,
-    last_sequence: u8,
+    last_sequence: Option<u8>,
     loss_window: PacketLossWindow,
     buttons: u8,
+    cached_rssi_dbm: Option<i16>,
+    last_emitted_rssi_dbm: Option<i16>,
+    has_device_info: bool,
+    expected_sensor_count: Option<u8>,
+    has_v3_sensor_info: bool,
+    needs_hello_tracker: bool,
     seen_data: bool,
     registered: bool,
 }
 
 impl TrackerSlot {
+    const fn handshake_complete(&self) -> bool {
+        self.has_device_info
+            && match self.expected_sensor_count {
+                Some(0) => true,
+                Some(_) => self.has_v3_sensor_info,
+                None => false,
+            }
+    }
+
     fn sequence_loss(&mut self, sequence: u8) -> Option<u8> {
-        if sequence == 0 || sequence == self.last_sequence {
+        let Some(previous) = self.last_sequence else {
+            self.last_sequence = Some(sequence);
+            return Some(0);
+        };
+        let step = sequence.wrapping_sub(previous);
+        if step == 0 || previous.wrapping_sub(sequence) <= SEQ_LATE_WINDOW {
             return None;
         }
-        let previous = std::mem::replace(&mut self.last_sequence, sequence);
-        Some(if previous == 0 {
-            0
-        } else {
-            sequence.wrapping_sub(previous).wrapping_sub(1)
-        })
+        self.last_sequence = Some(sequence);
+        Some(step - 1)
     }
 
     fn attach(&mut self, hardware_id: HardwareId) -> bool {
@@ -947,10 +1111,12 @@ impl TrackerSlot {
 pub struct SlimeHidDecoder {
     session: SessionId,
     version: HidProtocolVersion,
+    session_opened: bool,
     slots: [TrackerSlot; 256],
     dongle_id: Option<u64>,
     hardware_type: Option<u8>,
     hardware_revision: Option<u8>,
+    dongle_protocol_version: Option<u8>,
     custom_hardware_type: Option<Box<str>>,
     firmware: Option<Box<str>>,
     model: Option<Box<str>>,
@@ -962,6 +1128,11 @@ pub struct SlimeHidDecoder {
 impl SlimeHidDecoder {
     #[must_use]
     pub const fn new(session: SessionId) -> Self {
+        Self::with_version(session, HidProtocolVersion::DetectingFirstReport)
+    }
+
+    #[must_use]
+    pub const fn with_version(session: SessionId, version: HidProtocolVersion) -> Self {
         const SLOT: TrackerSlot = TrackerSlot {
             hardware_id: None,
             bootloader_version: None,
@@ -974,19 +1145,27 @@ impl SlimeHidDecoder {
                 state: 0,
                 default_body_position: 0,
             },
-            last_sequence: 0,
+            last_sequence: None,
             loss_window: PacketLossWindow::EMPTY,
             buttons: 0,
+            cached_rssi_dbm: None,
+            last_emitted_rssi_dbm: None,
+            has_device_info: false,
+            expected_sensor_count: None,
+            has_v3_sensor_info: false,
+            needs_hello_tracker: false,
             seen_data: false,
             registered: false,
         };
         Self {
             session,
-            version: HidProtocolVersion::DetectingFirstReport,
+            version,
+            session_opened: false,
             slots: [SLOT; 256],
             dongle_id: None,
             hardware_type: None,
             hardware_revision: None,
+            dongle_protocol_version: None,
             custom_hardware_type: None,
             firmware: None,
             model: None,
@@ -999,6 +1178,14 @@ impl SlimeHidDecoder {
     #[must_use]
     pub const fn take_events_ack(&mut self) -> Option<TrackerEventsAck> {
         self.last_events_ack.take()
+    }
+
+    /// Returns tracker slots that reported connected in `TrackerList` and still need `HELLO_TRACKER`.
+    pub fn pending_hello_trackers(&self) -> impl Iterator<Item = u8> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| slot.needs_hello_tracker.then_some(index as u8))
     }
 
     #[must_use]
@@ -1043,6 +1230,9 @@ impl SlimeHidDecoder {
         let packets = ReportPackets::new(self.version, report)?;
         if self.version == HidProtocolVersion::DetectingFirstReport {
             self.version = packets.version;
+        }
+        if !self.session_opened {
+            self.session_opened = true;
             let origin = if self.version == HidProtocolVersion::V3 {
                 TransportOrigin::HidV3
             } else {
@@ -1075,13 +1265,16 @@ impl SlimeHidDecoder {
                 hardware_id,
                 hardware_type,
                 hardware_revision,
+                protocol_version,
             } if self.dongle_id != Some(hardware_id)
                 || self.hardware_type != Some(hardware_type)
-                || self.hardware_revision != Some(hardware_revision) =>
+                || self.hardware_revision != Some(hardware_revision)
+                || self.dongle_protocol_version != protocol_version =>
             {
                 self.dongle_id = Some(hardware_id);
                 self.hardware_type = Some(hardware_type);
                 self.hardware_revision = Some(hardware_revision);
+                self.dongle_protocol_version = protocol_version;
             }
             DongleInfo::FirmwareVersion(version)
                 if Some(version.as_ref()) != self.firmware.as_deref() =>
@@ -1114,7 +1307,7 @@ impl SlimeHidDecoder {
                 dongle: DongleId(format!("{hardware_id:016X}").into_boxed_str()),
                 meta: DongleHardwareMeta {
                     firmware: self.firmware.as_deref().unwrap_or_default().into(),
-                    protocol_version: Some(3),
+                    protocol_version: Some(u32::from(self.dongle_protocol_version.unwrap_or(3))),
                     firmware_date_unix: self.firmware_date_unix,
                     model: self
                         .model
@@ -1143,34 +1336,60 @@ impl SlimeHidDecoder {
             session: self.session,
             channel: ChannelIndex(u16::from(id)),
         };
-        if let TrackerData::TrackerList { hardware_id, .. } = data
-            && id == ALL_TRACKERS
+        if let TrackerData::TrackerList {
+            hardware_id, state, ..
+        } = data
         {
-            if let Some(index) = self
-                .slots
-                .iter()
-                .position(|slot| slot.hardware_id == Some(HardwareId::V3(hardware_id)))
-            {
-                self.slots[index] = TrackerSlot::default();
-                emit(IngressEvent::TrackerUnpaired {
-                    channel: LiveChannel {
-                        channel: ChannelIndex(index as u16),
-                        ..channel
-                    },
-                });
+            if id == ALL_TRACKERS {
+                if let Some(index) = self
+                    .slots
+                    .iter()
+                    .position(|slot| slot.hardware_id == Some(HardwareId::V3(hardware_id)))
+                {
+                    self.slots[index] = TrackerSlot::default();
+                    emit(IngressEvent::TrackerUnpaired {
+                        channel: LiveChannel {
+                            channel: ChannelIndex(index as u16),
+                            ..channel
+                        },
+                    });
+                }
+                return;
+            }
+            if hardware_id == 0 {
+                if state == 0 {
+                    let slot = &mut self.slots[usize::from(id)];
+                    let was_registered = slot.registered;
+                    *slot = TrackerSlot::default();
+                    if was_registered {
+                        emit(IngressEvent::TrackerUnpaired { channel });
+                    }
+                }
+                return;
+            }
+        }
+        let is_rssi_padding = matches!(data, TrackerData::Rssi(_)) && sequence == 0;
+        let slot = &mut self.slots[usize::from(id)];
+        if is_rssi_padding {
+            if let TrackerData::Rssi(rssi_dbm) = data {
+                slot.cached_rssi_dbm = Some(rssi_dbm);
             }
             return;
         }
-        let slot = &mut self.slots[usize::from(id)];
         let v3_identity_changed = match &data {
             TrackerData::DeviceInfo { hardware_id, .. } => {
                 slot.attach(HardwareId::V3(*hardware_id))
             }
             _ => false,
         };
-        if !matches!(data, TrackerData::TrackerList { .. })
-            && let Some(lost) = slot.sequence_loss(sequence)
-        {
+        let counts_v3_sequence = self.version == HidProtocolVersion::V3
+            && !matches!(
+                data,
+                TrackerData::TrackerList { .. }
+                    | TrackerData::LegacyRegister { .. }
+                    | TrackerData::LegacyTrackerEvent(_)
+            );
+        if counts_v3_sequence && let Some(lost) = slot.sequence_loss(sequence) {
             if let Some(dropped_packets) = NonZeroU16::new(u16::from(lost)) {
                 emit(IngressEvent::ContinuityGap {
                     session: self.session,
@@ -1182,6 +1401,7 @@ impl SlimeHidDecoder {
                 emit(event);
             }
         }
+        let mut became_registered = false;
         let is_data_packet = !matches!(
             data,
             TrackerData::LegacyRegister { .. }
@@ -1201,6 +1421,7 @@ impl SlimeHidDecoder {
                 && let Some(event) = slot.registration(channel, self.version)
             {
                 slot.registered = true;
+                became_registered = true;
                 emit(event);
             }
         }
@@ -1221,15 +1442,40 @@ impl SlimeHidDecoder {
                 sensor,
                 telemetry,
             } => {
-                registration_changed =
-                    !slot.registered || slot.info != Some(tracker) || slot.sensor != sensor;
-                slot.info = Some(tracker);
-                slot.sensor = sensor;
+                let info_changed = if self.version == HidProtocolVersion::V3 && slot.has_device_info
+                {
+                    false
+                } else {
+                    let changed = slot.info != Some(tracker);
+                    slot.info = Some(tracker);
+                    changed
+                };
+                let sensor_changed =
+                    if self.version == HidProtocolVersion::V3 && slot.has_v3_sensor_info {
+                        false
+                    } else if self.version == HidProtocolVersion::V3 {
+                        let changed = slot.sensor.imu_type != sensor.imu_type
+                            || slot.sensor.mag_status != sensor.mag_status;
+                        slot.sensor.imu_type = sensor.imu_type;
+                        slot.sensor.mag_status = sensor.mag_status;
+                        changed
+                    } else {
+                        let changed = slot.sensor != sensor;
+                        slot.sensor = sensor;
+                        changed
+                    };
+                registration_changed = !slot.registered || info_changed || sensor_changed;
                 if registration_changed
                     && let Some(event) = slot.registration(channel, self.version)
                 {
                     slot.registered = true;
                     emit(event);
+                }
+                if telemetry.rssi_dbm.is_some() {
+                    slot.cached_rssi_dbm = telemetry.rssi_dbm;
+                    if slot.registered {
+                        slot.last_emitted_rssi_dbm = telemetry.rssi_dbm;
+                    }
                 }
                 emit(telemetry_event(channel, captured_at, telemetry));
                 return;
@@ -1240,6 +1486,10 @@ impl SlimeHidDecoder {
                 received,
                 lost,
             } => {
+                slot.cached_rssi_dbm = Some(rssi_dbm);
+                if slot.registered {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                }
                 emit(telemetry_event(
                     channel,
                     captured_at,
@@ -1248,15 +1498,21 @@ impl SlimeHidDecoder {
                         ..Telemetry::default()
                     },
                 ));
-                emit(IngressEvent::PacketLoss {
-                    channel,
-                    captured_at,
-                    received: u32::from(received),
-                    lost: u32::from(lost),
-                });
+                if self.version == HidProtocolVersion::LegacyV2 {
+                    emit(IngressEvent::PacketLoss {
+                        channel,
+                        captured_at,
+                        received: u32::from(received),
+                        lost: u32::from(lost),
+                    });
+                }
                 status_update = svr_status_to_tracker_status(status);
             }
             TrackerData::Rssi(rssi_dbm) => {
+                slot.cached_rssi_dbm = Some(rssi_dbm);
+                if slot.registered {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                }
                 emit(telemetry_event(
                     channel,
                     captured_at,
@@ -1273,13 +1529,36 @@ impl SlimeHidDecoder {
             } => {
                 emit(sample_event(channel, captured_at, motion));
                 if let Some(telemetry) = telemetry {
+                    if telemetry.rssi_dbm.is_some() {
+                        slot.cached_rssi_dbm = telemetry.rssi_dbm;
+                        if slot.registered {
+                            slot.last_emitted_rssi_dbm = telemetry.rssi_dbm;
+                        }
+                    }
                     emit(telemetry_event(channel, captured_at, telemetry));
+                } else if slot.registered
+                    && let Some(rssi_dbm) = slot.cached_rssi_dbm
+                    && slot.last_emitted_rssi_dbm != Some(rssi_dbm)
+                {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                    emit(telemetry_event(
+                        channel,
+                        captured_at,
+                        Telemetry {
+                            rssi_dbm: Some(rssi_dbm),
+                            ..Telemetry::default()
+                        },
+                    ));
                 }
                 if let Some(action) = action {
                     legacy_action(slot, action, channel, captured_at, emit);
                 }
             }
             TrackerData::LegacyAction { action, rssi_dbm } => {
+                slot.cached_rssi_dbm = Some(rssi_dbm);
+                if slot.registered {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                }
                 emit(telemetry_event(
                     channel,
                     captured_at,
@@ -1315,10 +1594,27 @@ impl SlimeHidDecoder {
                 });
             }
             TrackerData::Motion(motion) if motion.sensor.is_none() => {
-                emit(sample_event(channel, captured_at, motion))
+                emit(sample_event(channel, captured_at, motion));
+                if slot.registered
+                    && let Some(rssi_dbm) = slot.cached_rssi_dbm
+                    && slot.last_emitted_rssi_dbm != Some(rssi_dbm)
+                {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                    emit(telemetry_event(
+                        channel,
+                        captured_at,
+                        Telemetry {
+                            rssi_dbm: Some(rssi_dbm),
+                            ..Telemetry::default()
+                        },
+                    ));
+                }
             }
             TrackerData::DeviceInfo {
-                tracker, protocol, ..
+                tracker,
+                protocol,
+                sensor_count,
+                ..
             } => {
                 registration_changed = !slot.registered
                     || v3_identity_changed
@@ -1326,6 +1622,11 @@ impl SlimeHidDecoder {
                     || slot.protocol != Some(protocol);
                 slot.protocol = Some(protocol);
                 slot.info = Some(tracker);
+                slot.has_device_info = true;
+                slot.expected_sensor_count = Some(sensor_count);
+                if slot.handshake_complete() {
+                    slot.needs_hello_tracker = false;
+                }
             }
             TrackerData::CustomBoardId(name) => {
                 let changed = slot.custom_board.as_deref() != Some(name.as_ref());
@@ -1334,32 +1635,64 @@ impl SlimeHidDecoder {
                 }
                 registration_changed = !slot.registered || changed;
             }
-            TrackerData::TrackerList { hardware_id, .. } => {
+            TrackerData::TrackerList {
+                hardware_id, state, ..
+            } => {
                 registration_changed = slot.attach(HardwareId::V3(hardware_id)) && slot.seen_data;
+                if state == 1 {
+                    if !slot.handshake_complete() {
+                        slot.needs_hello_tracker = true;
+                    }
+                } else if state == 0 {
+                    slot.needs_hello_tracker = false;
+                }
             }
-            TrackerData::SensorInfo { sensor: 0, info } => {
+            TrackerData::SensorInfo {
+                sensor: 0, info, ..
+            } => {
                 registration_changed = !slot.registered || slot.sensor != info;
                 slot.sensor = info;
+                slot.has_v3_sensor_info = true;
+                if slot.handshake_complete() {
+                    slot.needs_hello_tracker = false;
+                }
                 status_update = svr_status_to_tracker_status(info.state);
             }
             TrackerData::DeviceState {
-                telemetry,
+                mut telemetry,
                 runtime_seconds,
                 ..
             } => {
+                if telemetry.rssi_dbm.is_none() {
+                    telemetry.rssi_dbm = slot.cached_rssi_dbm;
+                }
+                if slot.registered && telemetry.rssi_dbm.is_some() {
+                    slot.last_emitted_rssi_dbm = telemetry.rssi_dbm;
+                }
                 emit(telemetry_event(channel, captured_at, telemetry));
                 if let Some(secs) = runtime_seconds {
-                    emit(IngressEvent::BatteryRuntime {
-                        channel,
-                        captured_at,
-                        runtime_us: (secs > 0).then(|| i64::from(secs) * 1_000_000),
-                    });
+                    if secs == 0 {
+                        emit(IngressEvent::BatteryRuntime {
+                            channel,
+                            captured_at,
+                            runtime_us: None,
+                        });
+                    } else if let Some(runtime_us) = i64::try_from(secs)
+                        .ok()
+                        .and_then(|s| s.checked_mul(1_000_000))
+                    {
+                        emit(IngressEvent::BatteryRuntime {
+                            channel,
+                            captured_at,
+                            runtime_us: Some(runtime_us),
+                        });
+                    }
                 }
             }
-            TrackerData::Timeout { seconds, .. } => emit(sleep_event(
+            TrackerData::Timeout { milliseconds, .. } => emit(sleep_event(
                 channel,
                 captured_at,
-                seconds.map(|value| Duration::from_secs(u64::from(value))),
+                milliseconds.map(Duration::from_millis),
             )),
             TrackerData::Button { id, .. } => emit(IngressEvent::ButtonAction {
                 channel,
@@ -1379,8 +1712,25 @@ impl SlimeHidDecoder {
             TrackerData::Motion(_) | TrackerData::SensorInfo { .. } => (),
         }
         if registration_changed && let Some(event) = slot.registration(channel, self.version) {
+            if !slot.registered {
+                became_registered = true;
+            }
             slot.registered = true;
             emit(event);
+        }
+        if became_registered
+            && let Some(rssi_dbm) = slot.cached_rssi_dbm
+            && slot.last_emitted_rssi_dbm != Some(rssi_dbm)
+        {
+            slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+            emit(telemetry_event(
+                channel,
+                captured_at,
+                Telemetry {
+                    rssi_dbm: Some(rssi_dbm),
+                    ..Telemetry::default()
+                },
+            ));
         }
         if let Some(status) = status_update {
             emit(IngressEvent::TrackerStatusUpdated {
@@ -1557,10 +1907,27 @@ mod tests {
     fn v3_mixed_packets_count_lost_sequences_per_tracker() {
         let mut codec = decoder();
         let mut events = Vec::new();
-        // Dongle model, RSSI for 3/4, wrap, duplicate, ignored zero, a real gap, terminator.
-        let raw = b"\0\xcd\x02\x05Relay\xfe\x08\x03\x28\x1e\x08\x04\x20\xff\x08\x03\x20\x01\x08\x03\x20\x01\x08\x03\x20\0\x08\x03\x20\x05\x08\x03\x1e\0\0";
+        // Dongle model, Button packets for slots 3/4:
+        // slot 3: 254 -> 255 (0 lost) -> 0 (0 lost) -> 1 (0 lost) -> 1 (dup, ignored)
+        //      -> 0 (late, ignored) -> 5 (3 lost), plus interleaved seq=0 RSSI padding (ignored).
+        // slot 4: 30 (baseline).
+        let raw = [
+            0, 205, 2, 5, b'R', b'e', b'l', b'a', b'y', // Dongle Model
+            254, 20, 3, 0, 1, // slot 3 seq 254 (baseline)
+            30, 20, 4, 0, 1, // slot 4 seq 30 (baseline)
+            255, 20, 3, 0, 1, // slot 3 seq 255 (0 lost)
+            0, 8, 3, 30, // slot 3 RSSI padding seq=0 (ignored for loss & telemetry)
+            0, 20, 3, 0, 1, // slot 3 seq 0 (wrap, 0 lost)
+            1, 20, 3, 0, 1, // slot 3 seq 1 (0 lost)
+            1, 20, 3, 0, 1, // slot 3 seq 1 (duplicate, ignored)
+            0, 20, 3, 0, 1, // slot 3 seq 0 (late within 32, ignored)
+            5, 20, 3, 0, 1, // slot 3 seq 5 (3 lost: 2, 3, 4)
+            0, 0, // terminator
+        ];
         codec
-            .decode_report_bytes(raw, CaptureTime(MonoTime::ZERO), |event| events.push(event))
+            .decode_report_bytes(&raw, CaptureTime(MonoTime::ZERO), |event| {
+                events.push(event)
+            })
             .unwrap();
         assert_eq!(codec.version(), HidProtocolVersion::V3);
         let gaps: Vec<_> = events
@@ -1572,23 +1939,22 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(gaps, [1, 3]);
-        assert!(matches!(
-            events.last(),
-            Some(IngressEvent::Telemetry {
-                rssi_dbm: Some(-30),
-                ..
-            })
-        ));
+        assert_eq!(gaps, [3]);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::Telemetry { .. }))
+        );
+
         events.clear();
         let at = |second| CaptureTime(MonoTime::from_elapsed(Duration::from_secs(second)));
         codec
-            .decode_report_bytes(b"\x06\x08\x03\x20\x1f\x08\x04\x20", at(1), |event| {
+            .decode_report_bytes(&[6, 20, 3, 0, 1, 31, 20, 4, 0, 1], at(1), |event| {
                 events.push(event)
             })
             .unwrap();
         codec
-            .decode_report_bytes(b"\x07\x08\x03\x20", at(2), |event| events.push(event))
+            .decode_report_bytes(&[7, 20, 3, 0, 1], at(2), |event| events.push(event))
             .unwrap();
         let loss: Vec<_> = events
             .iter()
@@ -1602,7 +1968,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(loss, [(3, 5, 4), (4, 2, 0), (3, 1, 0)]);
+        // Slot 3 in first window: seq 254, 255, 0, 1, 5, 6 = 6 received, 3 lost.
+        // Slot 4 in first window: seq 30, 31 = 2 received, 0 lost.
+        // Slot 3 in second window: seq 7 = 1 received, 0 lost.
+        assert_eq!(loss, [(3, 6, 3), (4, 2, 0), (3, 1, 0)]);
         assert_eq!(&Command::ServerHello.encode()[..6], b"\0\xcc\x03\x01\0\0");
     }
 
@@ -1620,7 +1989,8 @@ mod tests {
                     info: DongleInfo::Basic {
                         hardware_id: 0x0807_0605_0403_0201,
                         hardware_type: 4,
-                        hardware_revision: 5
+                        hardware_revision: 5,
+                        protocol_version: None,
                     }
                 },
                 Packet::Tracker {
@@ -1647,10 +2017,10 @@ mod tests {
             let raw = vec![
                 // Dongle Model packet negotiates V3 (seq=0, id=205, type=2, len=1, "R")
                 0, 205, 2, 1, b'R',
-                // DeviceInfo (len=21): seq=1, id=15, slot=2, hw_id[8], proto=3, board=24, mcu=9, rev=1, dev=0, date=0, ver=1.0.0
-                1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0,
-                // SensorInfo (len=9): seq=2, id=17, slot=2, sensor=0, imu=16, mag_status, state=1, body_pos=0, pad=0
-                2, 17, 2, 0, 16, mag_status, 1, 0, 0,
+                // DeviceInfo (len=22): seq=1, id=15, slot=2, hw_id[8], proto=3, board=24, mcu=9, rev=1, dev=0, date=0, ver=1.0.0, sensors=1
+                1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 1,
+                // SensorInfo (len=11): seq=2, id=17, slot=2, sensor=0, imu=16, mag_status, state=1, body_pos=0, tps=100, resv=0
+                2, 17, 2, 0, 16, mag_status, 1, 0, 100, 0, 0,
             ];
             codec
                 .decode_report_bytes(&raw, at, |event| events.push(event))
@@ -1680,9 +2050,9 @@ mod tests {
         let mut events = Vec::new();
         let v3_generic = [
             0, 205, 2, 1, b'R', // Dongle Model negotiates V3
-            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0,
-            0, // DeviceInfo (slot 2)
-            2, 17, 2, 0, 16, 0, 1, 0, 0, // SensorInfo (slot 2)
+            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0,
+            1, // DeviceInfo (slot 2)
+            2, 17, 2, 0, 16, 0, 1, 0, 0, 0, 0, // SensorInfo (slot 2)
         ];
         v3.decode_report_bytes(&v3_generic, at, |event| events.push(event))
             .unwrap();
@@ -1701,8 +2071,8 @@ mod tests {
         let mut v3_official = decoder();
         let mut official_events = Vec::new();
         let v3_official_bytes = [
-            0, 205, 2, 1, b'R', 1, 15, 4, 1, 2, 3, 4, 5, 6, 7, 9, 3, 25, 9, 1, 0, 0, 0, 1, 0, 0, 2,
-            17, 4, 0, 16, 0, 1, 0, 0,
+            0, 205, 2, 1, b'R', 1, 15, 4, 1, 2, 3, 4, 5, 6, 7, 9, 3, 25, 9, 1, 0, 0, 0, 1, 0, 0, 1,
+            2, 17, 4, 0, 16, 0, 1, 0, 0, 0, 0,
         ];
         v3_official
             .decode_report_bytes(&v3_official_bytes, at, |event| official_events.push(event))
@@ -1924,8 +2294,8 @@ mod tests {
         let at = CaptureTime(MonoTime::ZERO);
         let raw = [
             0, 205, 2, 1, b'R', // Dongle Model negotiates V3
-            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, // DeviceInfo
-            2, 17, 2, 0, 0, 0, 3, 0, 0, // SensorInfo: imu=0, state=3 (Error)
+            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 1, // DeviceInfo
+            2, 17, 2, 0, 0, 0, 3, 0, 0, 0, 0, // SensorInfo: imu=0, state=3 (Error)
         ];
         let mut events = Vec::new();
         codec
@@ -1955,9 +2325,8 @@ mod tests {
     fn encodes_tracker_events_control_commands() {
         let query = Command::query_tracker_events(1).encode();
         assert_eq!(
-            &query[..10],
+            &query[..9],
             &[
-                0,
                 RCV_HID_TYPE_CMD,
                 1,
                 RCV_HID_OP_TRACKER_EVENTS,
@@ -1969,13 +2338,12 @@ mod tests {
                 0,
             ]
         );
-        assert!(query[10..].iter().all(|&b| b == 0));
+        assert!(query[9..].iter().all(|&b| b == 0));
 
         let sub = Command::subscribe_tracker_events(2, TRACKER_EVENT_MASK_ALL).encode();
         assert_eq!(
-            &sub[..9],
+            &sub[..8],
             &[
-                0,
                 RCV_HID_TYPE_CMD,
                 2,
                 RCV_HID_OP_TRACKER_EVENTS,
@@ -1988,12 +2356,534 @@ mod tests {
         );
 
         let renew = Command::renew_tracker_events(3, TRACKER_EVENT_MASK_ALL).encode();
-        assert_eq!(renew[6], TRACKER_EVENT_ACTION_RENEW);
-        assert_eq!(renew[8], TRACKER_EVENT_MASK_ALL);
+        assert_eq!(renew[5], TRACKER_EVENT_ACTION_RENEW);
+        assert_eq!(renew[7], TRACKER_EVENT_MASK_ALL);
 
         let unsub = Command::unsubscribe_tracker_events(4).encode();
-        assert_eq!(unsub[6], TRACKER_EVENT_ACTION_UNSUBSCRIBE);
-        assert_eq!(unsub[8], 0);
+        assert_eq!(unsub[5], TRACKER_EVENT_ACTION_UNSUBSCRIBE);
+        assert_eq!(unsub[7], 0);
+    }
+
+    #[test]
+    fn encodes_v3_commands_with_pure_usb_payload_framing() {
+        let ts: u64 = 0x0123_4567_89ab_cdef;
+        let hello = Command::HelloDongle {
+            seq: 7,
+            send_all: true,
+            server_time_ms: ts,
+        }
+        .encode();
+        assert_eq!(&hello[..5], &[7, 204, 3, 1, 1]);
+        assert_eq!(&hello[5..13], &ts.to_le_bytes());
+        assert!(hello[13..].iter().all(|&b| b == 0));
+
+        let tracker_hello = Command::HelloTracker {
+            seq: 8,
+            tracker: 5,
+            server_time_ms: ts,
+        }
+        .encode();
+        assert_eq!(&tracker_hello[..6], &[8, 50, 5, 3, 1, 0x80]);
+        assert_eq!(&tracker_hello[6..14], &ts.to_le_bytes());
+        assert!(tracker_hello[14..].iter().all(|&b| b == 0));
+
+        let list = Command::SendTrackersList { seq: 9 }.encode();
+        assert_eq!(&list[..2], &[9, 207]);
+        assert!(list[2..].iter().all(|&b| b == 0));
+
+        let clear = Command::ClearPairing {
+            seq: 10,
+            tracker: Some(2),
+        }
+        .encode();
+        assert_eq!(&clear[..3], &[10, 206, 2]);
+        assert!(clear[3..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn v3_sequence_loss_handles_zero_wrap_and_late_window() {
+        let mut slot = TrackerSlot::default();
+        assert_eq!(slot.sequence_loss(0), Some(0));
+        assert_eq!(slot.sequence_loss(1), Some(0));
+
+        let mut wrap = TrackerSlot::default();
+        assert_eq!(wrap.sequence_loss(254), Some(0));
+        assert_eq!(wrap.sequence_loss(255), Some(0));
+        assert_eq!(wrap.sequence_loss(0), Some(0));
+        assert_eq!(wrap.sequence_loss(1), Some(0));
+
+        let mut drop_to_zero = TrackerSlot::default();
+        assert_eq!(drop_to_zero.sequence_loss(250), Some(0));
+        assert_eq!(drop_to_zero.sequence_loss(0), Some(5));
+
+        let mut drop_across_zero = TrackerSlot::default();
+        assert_eq!(drop_across_zero.sequence_loss(255), Some(0));
+        assert_eq!(drop_across_zero.sequence_loss(1), Some(1));
+
+        let mut late = TrackerSlot::default();
+        assert_eq!(late.sequence_loss(100), Some(0));
+        assert_eq!(late.sequence_loss(100), None);
+        assert_eq!(late.sequence_loss(99), None);
+        assert_eq!(late.sequence_loss(68), None); // exactly 32 behind -> late
+        assert_eq!(late.sequence_loss(101), Some(0));
+
+        let mut wrap_late = TrackerSlot::default();
+        assert_eq!(wrap_late.sequence_loss(1), Some(0));
+        assert_eq!(wrap_late.sequence_loss(255), None);
+        assert_eq!(wrap_late.sequence_loss(2), Some(0));
+    }
+
+    #[test]
+    fn v3_basic_13b_reads_protocol_version_and_ignores_64b_struct_garbage() {
+        let mut report = [0xAA; HID_REPORT_SIZE];
+        report[..17].copy_from_slice(&[0x42, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 4]);
+        // Inject a fake LegacyInfo header right after the 13B Basic payload to verify it is ignored.
+        report[17] = 1;
+        report[18] = 0;
+        report[19] = 3;
+        assert_eq!(v3_basic_dongle_protocol_version(&report), Some(4));
+
+        let mut codec =
+            SlimeHidDecoder::with_version(SessionId(NonZeroU64::MIN), HidProtocolVersion::V3);
+        let mut events = Vec::new();
+        codec
+            .decode_report(&report, CaptureTime(MonoTime::ZERO), |e| events.push(e))
+            .unwrap();
+        assert_eq!(events.len(), 2); // SessionOpened + DongleAttached only
+        assert!(matches!(
+            &events[1],
+            IngressEvent::DongleAttached { meta, .. } if meta.protocol_version == Some(4)
+        ));
+
+        // Follow-up Model update retains the cached protocol version (4).
+        events.clear();
+        codec
+            .decode_report_bytes(
+                &[0, 205, 2, 3, b'B', b'T', b'F'],
+                CaptureTime(MonoTime::ZERO),
+                |e| events.push(e),
+            )
+            .unwrap();
+        assert!(matches!(
+            &events[..],
+            [IngressEvent::DongleAttached { meta, .. }]
+                if meta.protocol_version == Some(4) && meta.model.as_deref() == Some("BTF")
+        ));
+    }
+
+    #[test]
+    fn v3_timeout_ms_and_device_state_64bit_runtime() {
+        let mut codec =
+            SlimeHidDecoder::with_version(SessionId(NonZeroU64::MIN), HidProtocolVersion::V3);
+        let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(10)));
+        let encode_timeout = |seq: u8, ms: u64| {
+            let mut pkt = [0u8; 12];
+            pkt[0] = seq;
+            pkt[1] = 19;
+            pkt[2] = 2;
+            pkt[3] = 1;
+            pkt[4..12].copy_from_slice(&ms.to_le_bytes());
+            pkt
+        };
+        let mut deadlines = Vec::new();
+        for (seq, ms) in [
+            (1, 0u64),
+            (2, 1),
+            (3, 1_500),
+            (4, HID_TIME_UNKNOWN),
+            (5, 0x0000_0001_0000_0001),
+        ] {
+            codec
+                .decode_report_bytes(&encode_timeout(seq, ms), at, |e| {
+                    if let IngressEvent::WakeOnMotion { deadline, .. } = e {
+                        deadlines.push(deadline.map(MonoTime::as_duration));
+                    }
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            deadlines,
+            [
+                Some(Duration::from_secs(10)),
+                Some(Duration::from_millis(10_001)),
+                Some(Duration::from_millis(11_500)),
+                None,
+                Some(Duration::from_secs(10) + Duration::from_millis(0x0000_0001_0000_0001)),
+            ]
+        );
+
+        let mut state_pkt = [0u8; 16];
+        state_pkt[..8].copy_from_slice(&[6, 18, 2, 80, 120, 30, 31, 1]);
+        state_pkt[8..16].copy_from_slice(&3_600u64.to_le_bytes());
+        let mut runtimes = Vec::new();
+        codec
+            .decode_report_bytes(&state_pkt, at, |e| {
+                if let IngressEvent::BatteryRuntime { runtime_us, .. } = e {
+                    runtimes.push(runtime_us);
+                }
+            })
+            .unwrap();
+        assert_eq!(runtimes, [Some(3_600_000_000)]);
+    }
+
+    #[test]
+    fn v3_legacy_encapsulation_avoids_duplicate_loss_and_preserves_v3_sensor_meta() {
+        let mut codec =
+            SlimeHidDecoder::with_version(SessionId(NonZeroU64::MIN), HidProtocolVersion::V3);
+        let at = CaptureTime(MonoTime::ZERO);
+        let mut setup = Vec::new();
+        // DeviceInfo (22B) + SensorInfo (11B, state=1, body_pos=4/Waist) for slot 2.
+        setup.extend_from_slice(&[
+            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 25, 9, 1, 0, 0, 0, 2, 0, 0, 1,
+        ]);
+        setup.extend_from_slice(&[2, 17, 2, 0, 16, 2, 1, 4, 100, 0, 0]);
+        codec.decode_report_bytes(&setup, at, |_| {}).unwrap();
+
+        // Encapsulated LegacyInfo (ID 0, seq=0 valid!) + LegacyStatus (ID 3, seq=3) + zero tail.
+        let mut bundle = [0u8; HID_REPORT_SIZE];
+        // LegacyInfo: seq=0 (will be ignored as late after seq 2, that's fine; test seq=3 next)
+        bundle[0..17].copy_from_slice(&[3, 0, 2, 80, 100, 128, 1, 2, 0, 5, 0, 0, 0, 0, 1, 0, 42]);
+        // LegacyStatus: seq=4, id=3, slot=2, status=1, received=99, lost=7, rssi=40
+        bundle[17..34].copy_from_slice(&[4, 3, 2, 1, 0, 99, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40]);
+        let mut events = Vec::new();
+        codec
+            .decode_report(&bundle, at, |e| events.push(e))
+            .unwrap();
+
+        // No duplicate PacketLoss from LegacyStatus in V3, and no bogus TrackerRegistered clobbering v3 metadata.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::PacketLoss { .. }))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::Telemetry {
+                rssi_dbm: Some(-40),
+                ..
+            }
+        )));
+        // Verify seq=0 LegacyInfo works when non-zero bytes are present, while trailing zero padding stops cleanly.
+        let mut zero_seq_info = [0u8; 34];
+        zero_seq_info[0..17]
+            .copy_from_slice(&[0, 0, 5, 80, 100, 128, 24, 9, 0, 16, 1, 0, 0, 1, 2, 3, 45]);
+        let packets: Vec<_> = ReportPackets::new(HidProtocolVersion::V3, &zero_seq_info)
+            .unwrap()
+            .collect();
+        assert_eq!(packets.len(), 1);
+        assert!(matches!(
+            packets[0],
+            Packet::Tracker {
+                slot: 5,
+                sequence: 0,
+                data: TrackerData::LegacyInfo { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn v3_rssi_padding_does_not_surface_offline_tracker_and_unpair_clears_slot() {
+        let mut codec =
+            SlimeHidDecoder::with_version(SessionId(NonZeroU64::MIN), HidProtocolVersion::V3);
+        let at = CaptureTime(MonoTime::ZERO);
+
+        // Paired but offline tracker in TrackerList(state=0), followed by seq=0 RSSI padding.
+        let report = [
+            0, 208, 2, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, // TrackerList slot 2, disconnected
+            0, 8, 2, 41, // Receiver RSSI padding seq=0
+        ];
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&report, at, |e| events.push(e))
+            .unwrap();
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            IngressEvent::TrackerRegistered { .. } | IngressEvent::Telemetry { .. }
+        )));
+        assert!(codec.pending_hello_trackers().next().is_none());
+
+        // Tracker connects (state=1) -> requests HELLO_TRACKER.
+        codec
+            .decode_report_bytes(&[0, 208, 2, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1], at, |_| {})
+            .unwrap();
+        assert_eq!(codec.pending_hello_trackers().collect::<Vec<_>>(), [2]);
+
+        // Live motion registers tracker and flushes the cached RSSI (-41) once.
+        events.clear();
+        codec
+            .decode_report_bytes(&[1, 9, 2, 0, 0, 0, 0, 0, 0, 255, 127], at, |e| {
+                events.push(e)
+            })
+            .unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IngressEvent::Telemetry {
+                rssi_dbm: Some(-41),
+                ..
+            }
+        )));
+
+        // DeviceInfo(sensor_count=1) alone keeps HELLO_TRACKER pending until SensorInfo arrives.
+        codec
+            .decode_report_bytes(
+                &[
+                    2, 15, 2, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 1,
+                ],
+                at,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(codec.pending_hello_trackers().collect::<Vec<_>>(), [2]);
+
+        // SensorInfo(sensor=0) completes the handshake and clears pending HELLO_TRACKER.
+        codec
+            .decode_report_bytes(&[3, 17, 2, 0, 16, 2, 1, 0, 100, 0, 0], at, |_| {})
+            .unwrap();
+        assert!(codec.pending_hello_trackers().next().is_none());
+
+        // Unpair via hardware_id == 0 && state == 0 emits TrackerUnpaired and clears slot.
+        events.clear();
+        codec
+            .decode_report_bytes(&[0, 208, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at, |e| {
+                events.push(e)
+            })
+            .unwrap();
+        assert!(matches!(
+            &events[..],
+            [IngressEvent::TrackerUnpaired {
+                channel: LiveChannel {
+                    channel: ChannelIndex(2),
+                    ..
+                }
+            }]
+        ));
+        assert!(codec.slots[2].hardware_id.is_none());
+    }
+
+    #[test]
+    fn v3_nonzero_rssi_advances_sequence_and_pre_registration_rssi_flushes_on_register() {
+        let mut codec =
+            SlimeHidDecoder::with_version(SessionId(NonZeroU64::MIN), HidProtocolVersion::V3);
+        let at = CaptureTime(MonoTime::ZERO);
+
+        // 1. Pre-registration RSSI padding + Motion arrives before TrackerList:
+        //    must NOT swallow RSSI before registration; flushes when TrackerList registers slot 4.
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(
+                &[0, 8, 4, 43, 10, 9, 4, 0, 0, 0, 0, 0, 0, 255, 127],
+                at,
+                |e| events.push(e),
+            )
+            .unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::Telemetry { .. }))
+        );
+
+        events.clear();
+        codec
+            .decode_report_bytes(&[0, 208, 4, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1], at, |e| {
+                events.push(e)
+            })
+            .unwrap();
+        let reg_pos = events
+            .iter()
+            .position(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+            .expect("registered on TrackerList");
+        let rssi_pos = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    IngressEvent::Telemetry {
+                        rssi_dbm: Some(-43),
+                        ..
+                    }
+                )
+            })
+            .expect("cached RSSI flushed after registration");
+        assert!(rssi_pos > reg_pos);
+
+        // 2. Non-zero air RSSI (seq=11) advances sequence cleanly (10 -> 11 -> 12 = 0 drops),
+        //    and seq=0 padding between 12 and 13 also causes 0 drops.
+        events.clear();
+        codec
+            .decode_report_bytes(
+                &[
+                    11, 8, 4, 38, // air RSSI seq=11
+                    12, 20, 4, 0, 1, // button seq=12
+                    0, 8, 4, 37, // padding RSSI seq=0
+                    13, 20, 4, 0, 1, // button seq=13
+                ],
+                at,
+                |e| events.push(e),
+            )
+            .unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::ContinuityGap { .. }))
+        );
+
+        // 3. Empty-slot unpair clears pre-identity Motion state so a later offline tracker
+        //    assigned to the same slot does not inherit `seen_data` or `last_sequence`.
+        codec
+            .decode_report_bytes(&[100, 9, 5, 0, 0, 0, 0, 0, 0, 255, 127], at, |_| {})
+            .unwrap();
+        assert!(codec.slots[5].seen_data);
+        codec
+            .decode_report_bytes(&[0, 208, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at, |_| {})
+            .unwrap();
+        assert!(!codec.slots[5].seen_data);
+        assert_eq!(codec.slots[5].last_sequence, None);
+
+        events.clear();
+        codec
+            .decode_report_bytes(&[0, 208, 5, 9, 9, 9, 9, 9, 9, 9, 9, 1, 0], at, |e| {
+                events.push(e)
+            })
+            .unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+        );
+
+        // 4. Early-registration packet without its own RSSI (e.g. Button) flushes cached RSSI once.
+        events.clear();
+        codec
+            .decode_report_bytes(
+                &[
+                    0, 208, 6, 6, 6, 6, 6, 6, 6, 6, 6, 1, 1, // TrackerList slot 6
+                    0, 8, 6, 43, // cached RSSI padding (-43)
+                    1, 20, 6, 0, 1, // Button triggers early registration
+                ],
+                at,
+                |e| events.push(e),
+            )
+            .unwrap();
+        let reg_pos = events
+            .iter()
+            .position(|e| matches!(e, IngressEvent::TrackerRegistered { .. }))
+            .expect("registered on Button");
+        let rssi_events: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                matches!(
+                    e,
+                    IngressEvent::Telemetry {
+                        rssi_dbm: Some(-43),
+                        ..
+                    }
+                )
+            })
+            .collect();
+        assert_eq!(rssi_events.len(), 1);
+        assert!(rssi_events[0].0 > reg_pos);
+
+        // 5. Handshake completion supports SensorInfo before DeviceInfo AND sensor_count == 0.
+        codec
+            .decode_report_bytes(&[0, 208, 7, 7, 7, 7, 7, 7, 7, 7, 7, 1, 1], at, |_| {})
+            .unwrap();
+        assert!(codec.pending_hello_trackers().any(|s| s == 7));
+        codec
+            .decode_report_bytes(&[1, 17, 7, 0, 16, 0, 1, 0, 100, 0, 0], at, |_| {})
+            .unwrap();
+        assert!(codec.pending_hello_trackers().any(|s| s == 7));
+        codec
+            .decode_report_bytes(
+                &[
+                    2, 15, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 1,
+                ],
+                at,
+                |_| {},
+            )
+            .unwrap();
+        assert!(!codec.pending_hello_trackers().any(|s| s == 7));
+
+        codec
+            .decode_report_bytes(&[0, 208, 8, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1], at, |_| {})
+            .unwrap();
+        assert!(codec.pending_hello_trackers().any(|s| s == 8));
+        codec
+            .decode_report_bytes(
+                &[
+                    1, 15, 8, 8, 8, 8, 8, 8, 8, 8, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0, 0,
+                ],
+                at,
+                |_| {},
+            )
+            .unwrap();
+        assert!(!codec.pending_hello_trackers().any(|s| s == 8));
+    }
+
+    #[test]
+    fn v3_non_basic_classifier_distinguishes_v3_padding_from_legacy_slots() {
+        let mut rssi_padding = [0u8; HID_REPORT_SIZE];
+        for (i, chunk) in rssi_padding.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *chunk = [0, 8, i as u8, 40];
+        }
+        assert!(is_v3_non_basic_report(&rssi_padding));
+
+        // 5 * Rotation (55B) + 1 * Button (5B) + 1 * seq=0 RSSI padding (4B) = 64B valid v3 bundle.
+        let mut packed_v3 = [0u8; HID_REPORT_SIZE];
+        for i in 0..5 {
+            let start = i * 11;
+            packed_v3[start..start + 11].copy_from_slice(&[
+                (i + 1) as u8,
+                9,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                255,
+                127,
+            ]);
+        }
+        packed_v3[55..60].copy_from_slice(&[6, 20, 1, 0, 1]);
+        packed_v3[60..64].copy_from_slice(&[0, 8, 1, 40]);
+        assert!(is_v3_non_basic_report(&packed_v3));
+
+        let tracker_list = [0, 208, 2, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1];
+        assert!(is_v3_non_basic_report(&tracker_list));
+
+        let dongle_model = [0, 205, 2, 3, b'B', b'T', b'F'];
+        assert!(is_v3_non_basic_report(&dongle_model));
+
+        // Legacy slot 16 motion packet (16B) must NOT look like v3 CustomBoardId (id=16).
+        let mut legacy_slot16 = [0u8; 16];
+        legacy_slot16[0] = 1;
+        legacy_slot16[1] = 16;
+        legacy_slot16[8] = 255;
+        legacy_slot16[9] = 127;
+        assert!(!is_v3_non_basic_report(&legacy_slot16));
+
+        // Legacy REGISTER for slot 8 must NOT look like v3.
+        let mut legacy_reg = [0u8; HID_REPORT_SIZE];
+        legacy_reg[..8].copy_from_slice(&[255, 8, 1, 2, 3, 4, 5, 6]);
+        assert!(!is_v3_non_basic_report(&legacy_reg));
+
+        // Legacy padding (`0xF8` / `254`) must NOT look like v3.
+        let mut legacy_pad = [0u8; HID_REPORT_SIZE];
+        legacy_pad[0] = 0xF8;
+        assert!(!is_v3_non_basic_report(&legacy_pad));
+        assert!(!is_v3_non_basic_report(&[254u8; 16]));
     }
 
     #[test]

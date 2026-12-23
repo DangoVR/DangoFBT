@@ -13,7 +13,7 @@ inline bool validRequest(uint64_t selector, const uint8_t *input, uint64_t size,
     switch (selector) {
         case Describe: return !size && capacity == ReportSize;
         case Read: return input && size == 4 && capacity == ReportSize;
-        case Write: return input && size == ReportSize && !input[0] && !capacity;
+        case Write: return input && size == ReportSize && !capacity;
         default: return false;
     }
 }
@@ -24,9 +24,8 @@ inline uint32_t readTimeoutMs(const uint8_t *input) {
 }
 
 inline void outputReport(uint8_t *dest, const uint8_t *command) {
-    // Like hidapi, drop the synthetic report ID for an unnumbered USB report.
-    memcpy(dest, command + 1, ReportSize - 1);
-    dest[ReportSize - 1] = 0;
+    // Commands already carry the pure 64-byte unnumbered USB output report payload.
+    memcpy(dest, command, ReportSize);
 }
 
 inline uint32_t describe(uint8_t *dest, uint16_t vendor, uint16_t product,

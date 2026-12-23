@@ -55,7 +55,7 @@ On Windows and Linux, the `panel` feature of `dangofbt-overlay` uses [vr-overlay
 ### 3.1 Four Strictly Decoupled Clocks
 1. **Hardware Arrival Clock (`CaptureTime`)**: Stamped as soon as a UDP datagram or 64-byte USB HID report arrives, *before* channel queuing. Drives **Transport Liveness & WOM**:
      - UDP (`6969` big-endian): `5 s` silence → `TimedOut`; `15 s` configurable → `Disconnected`.
-     - SlimeNRF HID (`1209:7690`, `4E76:D2xx`; `SERVER_HELLO` `00 CC 03 01 00`; byte 1 == `205` selects v3 variable bundle, else legacy 16B×4): after `2 s` packet silence, classify as `Sleeping` iff last packet arrived within `[wom_deadline - 3 s, ∞)`, else `TimedOut`.
+     - SlimeNRF HID (`1209:7690`, `4E76:D2xx`; `HELLO_DONGLE` packet 204 with 500 ms negotiation retry, 1 s legacy fallback grace, and 10 s v3 keepalive; `Basic` 205 negotiates the protocol version — `>= 3` for v3 variable bundles, `2` for legacy — while buffered legacy reports fall back after the negotiation grace period): after `2 s` packet silence, classify as `Sleeping` iff last packet arrived within `[wom_deadline - 3 s, ∞)`, else `TimedOut`.
 2. **Skeleton Solver Clock (`PoseTime`, 500 Hz Active / 10 Hz Idle)**:
    - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Windows waits for either new input or a one-shot high-resolution timer, falling back to a condition variable if the timer is unavailable. Timer-only wakes align to the most recent slot. Input batches that miss a slot by `> 0.5 ms` skip it without a catch-up burst. The engine replay API can reproduce recorded admission batches; the headless daemon does not write a replay journal.
    - Ordered zero-allocation passes over `[BoneState; 61]`:

@@ -250,25 +250,18 @@ public final class UsbOtgBridge {
         if (entry.outEndpoint != null) {
             return entry.connection.bulkTransfer(entry.outEndpoint, data, data.length, 250);
         }
-        // Fallback: HID class SET_REPORT (Output report type = 0x02).
-        int reportId = data[0] & 0xFF;
-        byte[] payload;
-        if (reportId == 0 && data.length > 1) {
-            payload = new byte[data.length - 1];
-            System.arraycopy(data, 1, payload, 0, payload.length);
-        } else {
-            payload = data;
-        }
+        // Fallback: HID class SET_REPORT (Output report type = 0x02, unnumbered report ID 0).
+        // `data` is already the pure 64-byte USB output payload.
         int transferred = entry.connection.controlTransfer(
             0x21,
             0x09,
-            0x0200 | reportId,
+            0x0200,
             entry.usbInterface.getId(),
-            payload,
-            payload.length,
+            data,
+            data.length,
             250
         );
-        return transferred >= 0 ? data.length : -1;
+        return transferred >= 0 ? transferred : -1;
     }
 
     public static void closeDevice(int handle) {

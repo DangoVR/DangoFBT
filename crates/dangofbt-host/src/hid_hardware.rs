@@ -164,13 +164,17 @@ fn copy_input_report(raw: &[u8], buf: &mut [u8; HID_REPORT_SIZE]) -> io::Result<
 }
 
 fn padded_output_report(buf: &[u8]) -> io::Result<[u8; HIDAPI_REPORT_SIZE]> {
-    // Commands already contain report ID 0. Windows WriteFile needs room for the
-    // ID and all 64 payload bytes; HIDAPI accepts the same framing on Linux.
+    // Commands are pure 64-byte USB payloads. Prepend synthetic report ID 0 for
+    // HIDAPI's unnumbered output report (Windows WriteFile and Linux/macOS hidapi
+    // strip report[0] and transmit report[1..65]).
+    if buf.len() > HID_REPORT_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "HID output report is too long",
+        ));
+    }
     let mut report = [0; HIDAPI_REPORT_SIZE];
-    let out = report.get_mut(..buf.len()).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "HID output report is too long")
-    })?;
-    out.copy_from_slice(buf);
+    report[1..1 + buf.len()].copy_from_slice(buf);
     Ok(report)
 }
 
@@ -411,11 +415,38 @@ mod tests {
     }
 
     #[test]
-    fn pads_hello_after_the_existing_report_id() {
-        let report = padded_output_report(&Command::ServerHello.encode()).unwrap();
-        assert_eq!(report.len(), 65);
-        assert_eq!(&report[..5], &SLIME_HID_SERVER_HELLO);
-        assert!(report[5..].iter().all(|byte| *byte == 0));
+    fn prepends_report_id_zero_before_usb_payload() {
+        let legacy_hello = padded_output_report(&Command::ServerHello.encode()).unwrap();
+        assert_eq!(legacy_hello.len(), 65);
+        assert_eq!(legacy_hello[0], 0);
+        assert_eq!(&legacy_hello[1..6], &SLIME_HID_SERVER_HELLO);
+        assert!(legacy_hello[6..].iter().all(|byte| *byte == 0));
+
+        let ts: u64 = 1_770_000_000_000;
+        let v3_hello = padded_output_report(
+            &Command::HelloDongle {
+                seq: 3,
+                send_all: true,
+                server_time_ms: ts,
+            }
+            .encode(),
+        )
+        .unwrap();
+        assert_eq!(v3_hello[0], 0);
+        assert_eq!(&v3_hello[1..6], &[3, 204, 3, 1, 1]);
+        assert_eq!(&v3_hello[6..14], &ts.to_le_bytes());
+        assert!(v3_hello[14..].iter().all(|byte| *byte == 0));
+
+        let fw_query =
+            padded_output_report(&Command::QueryFirmwareInfo { target: 0xFE }.encode()).unwrap();
+        assert_eq!(&fw_query[..3], &[0, 0xF0, 0xFE]);
+        assert!(fw_query[3..].iter().all(|byte| *byte == 0));
+
+        let oversized = [0u8; HID_REPORT_SIZE + 1];
+        assert_eq!(
+            padded_output_report(&oversized).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+        );
     }
 
     #[test]
