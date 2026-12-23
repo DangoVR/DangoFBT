@@ -1,3 +1,5 @@
+import { RemoteHidLink } from "../../components/RemoteHidLink";
+import { remoteReceiver } from "../../store/hidForward";
 import { cleanup, computed, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
 import { dongleRoute, trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
@@ -909,6 +911,13 @@ function TrackerGroupSection(props: GroupProps) {
           />
         </View>
       </View>
+      <If when={remoteReceiver(props.store.hidForward?.status(), props.group.dongleId)}>
+        {(device) => (
+          <View class="min-w-0 pl-1" style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined}>
+            <RemoteHidLink device={device()} t={props.store.t} />
+          </View>
+        )}
+      </If>
       <If when={!props.collapsed && props.group.trackerKeys.length > 0}>
         <View class={`${props.compact ? compactGroupInset : groupInset} gap-1.5 border-dashed border-border py-1`}>
           <If when={sections().assigned.length > 0}>

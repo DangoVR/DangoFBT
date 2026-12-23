@@ -1,4 +1,5 @@
 import { batch, computed, signal, untracked, type Signal } from "nsh";
+import type { HidForwardController, HidForwardStatus } from "./hidForward";
 import { DEFAULT_THEME_ID, normalizeThemeId } from "../themes/presets";
 import {
   trackerKeyId,
@@ -13,6 +14,7 @@ const FALLBACK_LOCALES: readonly string[] = ["en", "zh-Hans"];
 type TrackerCell = Signal<TrackerSummary>;
 
 export interface EngineStore {
+  readonly hidForward?: HidForwardController;
   applyDelta: (delta: OverviewDelta) => void;
   tracker: (key: TrackerKey | TrackerKeyId) => TrackerSummary | undefined;
   trackerKeys: () => readonly TrackerKeyId[];
@@ -159,16 +161,22 @@ export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
     });
   }
 
+  const hid = bridge.hidForward;
+  const status = signal<HidForwardStatus | undefined>(undefined);
+  let stopForwarding: Stop | undefined;
   const stopOverview = bridge.onOverview(applyDelta);
   let stopUiState: Stop;
   try {
+    stopForwarding = hid?.subscribe((next) => { if (!disposed) status.set(next); });
     stopUiState = bridge.onUiState(applyUiState);
   } catch (error) {
     stopOverview();
+    stopForwarding?.();
     throw error;
   }
 
   return {
+    hidForward: hid && { status, run: (action) => hid.run(action) },
     applyDelta,
     tracker,
     trackerKeys,
@@ -227,6 +235,7 @@ export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
       disposed = true;
       stopOverview();
       stopUiState();
+      stopForwarding?.();
     },
   };
 }
