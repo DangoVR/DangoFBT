@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(ipc.path(), fallback);
         assert_eq!(ipc.compat_path(), Some(compat.as_path()));
         let occupied = || {
-            let error = bind().err().expect("fallback already occupied");
+            let error = bind().expect_err("fallback already occupied");
             assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
             assert!(error.to_string().contains(&fallback.display().to_string()));
         };
