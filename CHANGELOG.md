@@ -37,7 +37,8 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   lifecycle options, and Windows/Linux SteamVR dashboard and in-headset calibration overlay
 - VRChat OSC (`9000`/`9001`) with OSCQuery/mDNS discovery and avatar info, VMC (`39539`/`39540`)
   with a multi-VRM avatar library, SolarXR WebSocket (`:21115` with `:21110` compatibility), and
-  local IPC (`DangoFBTRpc` with `SlimeVRRpc` compatibility)
+  local IPC (`DangoFBTRpc` with `SlimeVRRpc` and Linux `@SlimeVRRpc` abstract namespace socket
+  compatibility)
 - Demand-driven 3D skeleton, IMU, and calibration guide viewports with bounded software fallback
 - Motion recordings (`.dangofbt_rec`) with offline replay, timeline markers, and clip export, plus
   BVH animation export
@@ -89,6 +90,14 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   adds 5-segment torso-lean coverage (unlocking early finish at 16 s after half-squats and
   straight-leg forward leans) with floor-relative hip/knee summary rows and collapsible 9-bone
   details.
+- **Tracker Details** now displays each tracker's mounting status (calibrated, manual, or
+  uncalibrated) with contextual hints, a quick lock/unlock mounting toggle, and clearer
+  manual-mounting action labels.
+- BVH exports now downsample motion recordings to 125 Hz and prepend an initial rest T-pose frame
+  matching the recording's active body proportions.
+- Aligned SlimeNRF Butterfly v3 USB HID wire format, bounded protocol negotiation, and unified
+  64-byte USB output framing across desktop and Android USB OTG.
+- The bundled SteamVR OpenVR driver now truncates its log file on startup when it exceeds 12 MB.
 
 ### Fixed
 
@@ -116,3 +125,13 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Fixed shared `Dialog` width detection so dialogs specifying `max-w-*` keep their responsive width
   instead of shrinking to minimum content width, and widened **Search settings and pages** with an
   adaptive-height results list.
+- Fixed pose-based shoulder mounting yaw estimation so shoulder orientation stays laterally aligned
+  across arm poses.
+- Replaced the "remember my choice" checkbox on the connected-trackers exit warning with a dedicated
+  "Don't warn me again when trackers are connected" toggle so dismissing the warning does not
+  overwrite the close-to-tray preference.
+- Throttled OpenVR driver tracker property retry bursts and moved `VRProperties` writes outside the
+  devices mutex to reduce SteamVR lock contention.
+- Improved SteamVR overlay stability: capped Windows desktop mirror capture to 30 Hz, kept the 3D
+  calibration guide viewport mounted across steps, added span hysteresis to VR skeleton comparison
+  bone rendering, and captured overlay stderr to a size-capped log file.
