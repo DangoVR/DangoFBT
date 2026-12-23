@@ -1,7 +1,7 @@
 import { appInfo, Clipboard, cleanup, computed, effect, ErrorBoundary, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { AppUpdateDialog } from "./src/components";
-import { Application, currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
+import { Application, currentWindow, FileDialog, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { setLocale as setNshLocale } from "nsh/i18n";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
@@ -274,7 +274,7 @@ export function App(props: AppProps) {
     void activateHostExtensions(store);
   }
   const chooseBvhPath = nativeHandle && capabilities.desktopFileDialogs
-    ? () => pickSavePath({
+    ? () => FileDialog.saveFile({
         title: store.t("bvh-save_title"),
         fileName: "dangofbt-recording.bvh",
         filters: [{ name: "BVH", extensions: ["bvh"] }],
@@ -778,7 +778,7 @@ export function App(props: AppProps) {
         cancelAutoBone: (jobId) => nativeHandle.session.cancelAutobone(jobId),
         applyAutoBone: (jobId, epoch) => nativeHandle.session.applyAutobone(jobId, epoch),
         pickExportFile: capabilities.desktopFileDialogs
-          ? ({ suggestedName }) => pickSavePath({
+          ? ({ suggestedName }) => FileDialog.saveFile({
               title: store.t("calibration-proportions-export_title"),
               fileName: suggestedName,
               filters: [{ name: "JSON", extensions: ["json"] }],

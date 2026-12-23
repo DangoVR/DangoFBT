@@ -1,12 +1,6 @@
-//! Installing, disabling and uninstalling the extension packages NSH runs for
-//! the app. NSH has no API for any of the three: it runs what the app ships or
-//! downloads, and at each start its launcher takes every directory under
-//! `<data>/updates/extensions/` for an installed extension and runs what
-//! verifies there (`nsh_engine::updates::extensions_to_run`). So a package from
-//! a file is verified as that launcher will and left where it tries a download
-//! (`next.nshpkg`), a disabled extension is one moved beside that directory,
-//! and an uninstalled one a deleted directory. QuickJS cannot unload a module,
-//! so every change takes effect at the next start.
+//! DangoFBT stages verified extensions in `next.nshpkg` for the next launch.
+//! Disabled packages live outside `updates/extensions/`. Keep the running
+//! session's assets and trials in place until NSH has finished with them.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
@@ -31,7 +25,7 @@ mod desktop {
     const NEXT: &str = "next.nshpkg";
     const TRYING: &str = "trying.nshpkg";
     const CURRENT: &str = "current.nshpkg";
-    const PACKAGE_FILES: [&str; 3] = [CURRENT, NEXT, TRYING];
+    const PACKAGE_FILES: [&str; 2] = [CURRENT, NEXT];
 
     /// Beside `extensions`, where the launcher does not look.
     const DISABLED: &str = "extensions-disabled";
@@ -166,17 +160,32 @@ mod desktop {
     /// Treating empty leftover folders as installed entries would show ghost
     /// rows or drop a real disabled package when enabling.
     fn has_any_package(dir: &Path) -> bool {
-        [CURRENT, NEXT, TRYING]
-            .into_iter()
-            .any(|name| dir.join(name).is_file())
+        PACKAGE_FILES.iter().any(|name| dir.join(name).is_file())
+            || trial_files(dir).next().is_some()
     }
 
-    /// Whether an enabled extension still has an active `trying.nshpkg` on disk.
-    /// Moving or deleting its directory while NSH's background `ExtensionTrial`
-    /// can still run `healthy()` or `failed()` races with receipt acceptance and
-    /// rollback cleanup.
-    fn has_active_trial(updates: &Path, id: &str) -> bool {
-        updates.join(EXTENSIONS).join(id).join(TRYING).is_file()
+    /// NSH owns both the launch trial and each digest-scoped runtime trial.
+    fn trial_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry.file_name().to_str().is_some_and(|name| {
+                    name == TRYING || (name.starts_with("trying-") && name.ends_with(".nshpkg"))
+                })
+            })
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+    }
+
+    fn require_finished_trials(dir: &Path, id: &str) -> Result<(), String> {
+        if trial_files(dir).next().is_some() {
+            return Err(format!(
+                "extension {id} is still on trial; wait a few seconds and try again"
+            ));
+        }
+        Ok(())
     }
 
     /// The extension ids that hold at least one package under `dir`, sorted.
@@ -352,11 +361,7 @@ mod desktop {
         }
         let installed = updates.join(EXTENSIONS).join(id);
         let disabled = updates.join(DISABLED).join(id);
-        if disable && has_active_trial(updates, id) {
-            return Err(format!(
-                "extension {id} is still finishing its startup trial; wait a few seconds and try again"
-            ));
-        }
+        require_finished_trials(&installed, id)?;
         let (from, to) = if disable {
             (&installed, &disabled)
         } else {
@@ -390,12 +395,8 @@ mod desktop {
         if !is_safe_plugin_id(id) {
             return Err(format!("invalid extension id: {id}"));
         }
-        if has_active_trial(updates, id) {
-            return Err(format!(
-                "extension {id} is still finishing its startup trial; wait a few seconds and try again"
-            ));
-        }
         let installed = updates.join(EXTENSIONS).join(id);
+        require_finished_trials(&installed, id)?;
         let disabled = updates.join(DISABLED).join(id);
         let installed_empty_leftover =
             installed.exists() && !has_any_package(&installed) && !installed.join(ASSETS).exists();
@@ -464,9 +465,9 @@ mod desktop {
     /// The newest build present in `dir`: on trial, installed, or already staged
     /// for the next start; 0 when it has none.
     fn installed_build(dir: &Path) -> u64 {
-        [TRYING, CURRENT, NEXT]
-            .into_iter()
-            .filter_map(|name| fs::read(dir.join(name)).ok())
+        trial_files(dir)
+            .chain(PACKAGE_FILES.map(|name| dir.join(name)))
+            .filter_map(|path| fs::read(path).ok())
             .filter_map(|bytes| nsh_package::verify_signature(&bytes).ok())
             .map(|header| header.app().build)
             .max()
@@ -1056,10 +1057,32 @@ mod desktop {
             fs::write(dir.join(TRYING), b"on trial").unwrap();
 
             let disable_err = set_disabled(&root.0, "dev.example.tools", true).unwrap_err();
-            assert!(disable_err.contains("startup trial"), "{disable_err}");
+            assert!(disable_err.contains("trial"), "{disable_err}");
             let uninstall_err = uninstall(&root.0, "dev.example.tools").unwrap_err();
-            assert!(uninstall_err.contains("startup trial"), "{uninstall_err}");
+            assert!(uninstall_err.contains("trial"), "{uninstall_err}");
             assert!(dir.join(TRYING).is_file());
+        }
+
+        #[test]
+        fn runtime_trial_counts_as_installed_until_nsh_finishes_it() {
+            let app = App::new("runtime-trial");
+            let id = extension_id();
+            let updates = app.updates();
+            let dir = updates.join(EXTENSIONS).join(&id);
+            fs::create_dir_all(&dir).unwrap();
+            let bytes = app.package(&id, crate::APP_ID, (1, 0), 3);
+            let trial = dir.join(format!("trying-{}.nshpkg", "a".repeat(64)));
+            fs::write(&trial, &bytes).unwrap();
+
+            assert_eq!(list(&updates).unwrap(), [entry(&id, false)]);
+            assert_eq!(super::installed_build(&dir), 3);
+            assert!(set_disabled(&updates, &id, true).is_err());
+            assert!(uninstall(&updates, &id).is_err());
+            assert_eq!(fs::read(&trial).unwrap(), bytes);
+
+            fs::rename(trial, dir.join(CURRENT)).unwrap();
+            set_disabled(&updates, &id, true).unwrap();
+            assert_eq!(list(&updates).unwrap(), [entry(&id, true)]);
         }
 
         /// The app as `nsh package` writes it and as its engine gives it to
@@ -1341,6 +1364,30 @@ mod desktop {
                 "inspect must never create updates/extensions/"
             );
             assert_eq!(list(&app.updates()).unwrap(), Vec::new());
+        }
+
+        #[test]
+        fn second_desktop_launch_leaves_pending_and_running_extensions_alone() {
+            let app = App::new("second-launch");
+            fs::write(app.resources.join("app.json"), r#"{"singleInstance":true}"#).unwrap();
+            let pending = extension_id();
+            let running = format!("{}.running", crate::APP_ID);
+            for id in [&pending, &running] {
+                install_bytes(&app, &app.package(id, crate::APP_ID, (1, 0), 2)).unwrap();
+            }
+            let dir = app.updates().join(EXTENSIONS).join(&running);
+            fs::rename(dir.join(NEXT), dir.join(TRYING)).unwrap();
+            let primary = fs::File::create(app.updates().join("lock")).unwrap();
+            primary.lock().unwrap();
+
+            assert!(app.launched_ids().is_empty());
+            assert_eq!(app.files_of(&pending), [NEXT]);
+            assert_eq!(app.files_of(&running), [TRYING]);
+
+            drop(primary);
+            app.launch_and_accept_trial(&pending);
+            assert_eq!(app.files_of(&pending), [CURRENT]);
+            assert!(!dir.join(TRYING).exists());
         }
 
         #[test]

@@ -649,14 +649,11 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) async fn pick_path_impl(
-        this: Instance<Self>,
+        _this: Instance<Self>,
         title: String,
         picker: Picker,
     ) -> Result<Option<String>, String> {
-        let _ = &this;
-        blocking(move || pick_path_in_os(&title, picker))
-            .await
-            .map_err(|err| err.to_string())?
+        pick_path_in_os(title, picker).await
     }
 
     pub(super) fn poll_gamepad_actions_impl(&self) -> Vec<String> {

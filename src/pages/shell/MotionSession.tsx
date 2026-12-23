@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, linkedSignal, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
-import { pickSavePath } from "nsh/desktop";
+import { FileDialog } from "nsh/desktop";
 import { createViewportCamera, Viewport3D } from "../../components/Viewport3D";
 import { formatLocalDateTime, type DateFormatPreference } from "../../lib/dateFormat";
 import type { AppRouter, ProfileEpoch, Translate } from "../../store";
@@ -72,7 +72,7 @@ export function createMotionSession(
   t: Translate,
   request: (action: string, path: string, value: number, end: number) => unknown,
   pick: (title: string) => Promise<string | null>,
-  save = pickSavePath,
+  save: (options: Parameters<typeof FileDialog.saveFile>[0]) => Promise<string | null> = (options) => FileDialog.saveFile(options),
 ): MotionSession {
   const visible = signal(false);
   const markers = signal<readonly MotionMarker[]>([]);

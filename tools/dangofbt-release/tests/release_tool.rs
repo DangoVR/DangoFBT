@@ -1967,7 +1967,7 @@ fn unix_app_json_without_build_matches_real_nsh_output() {
     let ver = "27.1.0";
     let build = 10;
 
-    // Linux tar.gz where nsh/app.json omits "build" (as real `nsh package` 0.10.1 does).
+    // `nsh package` omits "build" from the Linux archive's nsh/app.json.
     let mut linux_files =
         base_package_files(Platform::LinuxX86_64, id, ver, build, Some(&pk), true);
     let nsh_shaped_app_json = serde_json::to_vec_pretty(&json!({

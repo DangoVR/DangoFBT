@@ -434,7 +434,7 @@ src="$1"
 printf 'fake-ttf' > "${src%.woff2}.ttf"
 """,
         )
-        # Reproduce real NSH 0.10.1 app.json output: omits "build", uses --id when passed.
+        # Reproduce real NSH app.json output: omits "build", uses --id when passed.
         write_stub_executable(
             bin_dir / "nsh",
             f"""#!/usr/bin/env bash

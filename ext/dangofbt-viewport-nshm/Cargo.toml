@@ -26,15 +26,15 @@ dangofbt-native-core = { path = "../../crates/dangofbt-native-core" }
 dangofbt-state = { path = "../../crates/dangofbt-state" }
 dangofbt-viewport = { path = "../../crates/dangofbt-viewport", features = ["gpu"] }
 # Match the registry crates linked by the release CLI's generated runner.
-nsh-core = "=0.10.1"
+nsh-core = "=0.11.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(windows))'.dependencies]
-nsh-gpu = "=0.10.1"
+nsh-gpu = "=0.11.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.10.1", default-features = false }
+nsh-platform-windows = { version = "=0.11.0", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",

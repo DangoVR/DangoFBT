@@ -336,9 +336,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-package"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c710d737f614acb39e14c3ddc0526c0cc491471e456f0c1e9d1307293a7298e"
+checksum = "e291a08562685770200b63576f1406ec44ffb5367c8bb7c00495111521b348e6"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -347,13 +347,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "zstd",
 ]
 
 [[package]]
 name = "nsh-updater"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ead79b100d931ac19e5f5fd4a0b5e95b2ef9494c99d2bccf1736c4fa7539d4bd"
+checksum = "76a06bbe629e5f53ac734da209ab420263efc52c0f2e4d32275010000c9aa2de"
 dependencies = [
  "base64",
  "ed25519-dalek",

@@ -177,10 +177,11 @@ export type InputProps = BaseInputProps & { size?: ControlSize };
 
 /** NSH's native input, with the same dimensions and focus treatment as other fields. */
 export function Input(props: InputProps) {
-  const [own, rest] = split(props, ["class", "size"]);
+  const [own, rest] = split(props, ["class", "size", "autoCorrect"]);
   return (
     <BaseInput
       {...rest}
+      autoCorrect={own.autoCorrect ?? false}
       class={`${fieldSurface} ${controlSize[own.size ?? "md"]} ${focusRing} disabled:opacity-50 placeholder:text-muted-foreground caret-ring ${own.class ?? ""}`}
     />
   );

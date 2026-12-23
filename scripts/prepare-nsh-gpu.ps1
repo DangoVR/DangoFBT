@@ -9,8 +9,7 @@ try {
     $crates = 'nsh-engine', 'nsh-platform-windows'
     $patches = @(
         'scripts/patches/nsh-gpu-memory.patch',
-        'scripts/patches/nsh-windows-font.patch',
-        'scripts/patches/nsh-windows-redraw.patch'
+        'scripts/patches/nsh-windows-font.patch'
     )
     $inputs = @($PSCommandPath, 'ext/dangofbt-native/Cargo.toml', 'ext/dangofbt-native/Cargo.lock') + $patches
     $fresh = Test-Path -LiteralPath $stamp -PathType Leaf
@@ -43,6 +42,9 @@ try {
             $dest = "$root/$name"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item "$src/src" -Destination $dest -Recurse -Force
+            if (Test-Path -LiteralPath "$src/build.rs" -PathType Leaf) {
+                Copy-Item "$src/build.rs" -Destination $dest -Force
+            }
             $package = Get-Content "$src/Cargo.toml" -Raw -Encoding UTF8
             [IO.File]::WriteAllText("$PWD/$dest/Cargo.toml", "$package`n[workspace]`n")
         }
@@ -50,8 +52,6 @@ try {
         if ($LASTEXITCODE) { throw 'Update the GpuView patch for this NSH revision' }
         git apply --no-index --directory=$root scripts/patches/nsh-windows-font.patch
         if ($LASTEXITCODE) { throw 'Update the file-backed font patch for this NSH revision' }
-        git apply --no-index --directory=$root scripts/patches/nsh-windows-redraw.patch
-        if ($LASTEXITCODE) { throw 'Update the native component redraw patch for this NSH revision' }
         [IO.File]::WriteAllText("$PWD/$stamp", "ok`n")
     }
     [IO.File]::WriteAllText("$PWD/$config", "paths = [$($paths -join ', ')]")

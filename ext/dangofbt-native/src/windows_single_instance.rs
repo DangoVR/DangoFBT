@@ -1,14 +1,8 @@
-//! Checks for an already-running desktop instance before NSH's packaged launcher
-//! processes `updates/extensions/*/next.nshpkg` or `trying.nshpkg`.
-//!
-//! In NSH 0.10.1, `nsh-windows-app::main()` calls `nsh_engine::updates::launch`
-//! before `nsh-platform-windows` performs single-instance coordination or waits
-//! for a restarted predecessor PID. Without this pre-check, a second launch or
-//! restart race on Windows could transition or discard pending extension trials
-//! before single-instance forwarding happens.
+//! NSH locks package trials before electing the primary and can open a second
+//! window if forwarding times out. Keep selection and the tracking server in
+//! one process, even while a previous instance is busy.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -167,13 +161,8 @@ fn send_copy_data(window: HWND, payload: &[u8]) -> bool {
 }
 
 fn configured_single_instance_id(fallback_app_id: &str) -> Option<String> {
-    let dir = match std::env::var_os("NSH_APP_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|parent| parent.join("nsh")))
-            .unwrap_or_default(),
-    };
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("nsh");
     let text = std::fs::read_to_string(dir.join("app.json")).ok()?;
     let json = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     if !json
@@ -319,9 +308,7 @@ pub(crate) fn try_forward(app_id: &str) -> bool {
     if std::env::args_os().any(|arg| arg == "--overlay") {
         return false;
     }
-    if nsh_core::restart::wait_for_pid().is_some() {
-        wait_for_restarted_predecessor();
-    }
+    wait_for_restarted_predecessor();
     let Some(effective_id) = configured_single_instance_id(app_id) else {
         return false;
     };

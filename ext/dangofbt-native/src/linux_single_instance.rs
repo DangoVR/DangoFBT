@@ -1,12 +1,5 @@
-//! Enforces single-instance startup ownership on Linux before `nsh-linux-app`
-//! runs `nsh_engine::updates::launch()`.
-//!
-//! In NSH 0.10.1, `nsh-linux-app::main()` executes `updates::launch()` (which
-//! promotes `next.nshpkg` -> `trying.nshpkg` and discards abandoned trials)
-//! before GTK's `GApplication` single-instance coordination runs. The generated
-//! runner registers native modules (`__nsh_native_module()`) before calling
-//! `nsh_linux_app::main()`, so acquiring a kernel `flock` lock here serializes
-//! cold starts and prevents secondary launches from touching `updates/extensions/`.
+//! NSH locks package trials before GTK elects the primary. Serialize cold
+//! starts so the process that selects a pending plugin also opens the window.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -15,7 +8,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gtk4::gio::prelude::ToVariant;
-use rustix::fs::{FlockOperation, flock};
 
 const WAIT_STEPS: u32 = 50;
 const WAIT_STEP: Duration = Duration::from_millis(100);
@@ -71,10 +63,6 @@ fn packaged_single_instance_id_in(app_dir: &Path, fallback_app_id: &str) -> Opti
 }
 
 fn configured_packaged_single_instance_id(fallback_app_id: &str) -> Option<String> {
-    // Development and test runs set `NSH_APP_DIR` and do not run `nsh-linux-app`.
-    if std::env::var_os("NSH_APP_DIR").is_some() {
-        return None;
-    }
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let app_dir = exe.parent()?.join("nsh");
     packaged_single_instance_id_in(&app_dir, fallback_app_id)
@@ -111,10 +99,10 @@ fn try_acquire_lock(path: &Path) -> Result<Option<File>, std::io::Error> {
         .write(true)
         .truncate(false)
         .open(path)?;
-    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+    match file.try_lock() {
         Ok(()) => Ok(Some(file)),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(err) => Err(std::io::Error::from_raw_os_error(err.raw_os_error())),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(err)) => Err(err),
     }
 }
 
@@ -195,9 +183,7 @@ pub(crate) fn enforce_before_launch(fallback_app_id: &str) {
     let Some(effective_id) = configured_packaged_single_instance_id(fallback_app_id) else {
         return;
     };
-    if nsh_core::restart::wait_for_pid().is_some() {
-        wait_for_restarted_predecessor();
-    }
+    wait_for_restarted_predecessor();
     let Some(lock_path) = lock_file_path(&effective_id) else {
         eprintln!(
             "dangofbt: cannot determine linux single-instance lock path for {effective_id}; aborting startup"

@@ -16,6 +16,7 @@ path = "src/bin/updater_helper.rs"
 [features]
 windows-desktop = [
     "dep:nsh-base",
+    "dep:nsh-platform-windows",
     "dep:nsh-windows-app",
     "dep:dangofbt-viewport-nshm",
     "dep:dangofbt-steamvr-nshm",
@@ -81,7 +82,7 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "config-import",
 ] }
 # Match the registry crates linked by the release CLI's generated runner.
-nsh-core = "=0.10.1"
+nsh-core = "=0.11.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -93,8 +94,8 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "discord-rpc",
     "gamepad",
 ] }
-nsh-package = "=0.10.1"
-nsh-updater = "=0.10.1"
+nsh-package = "=0.11.0"
+nsh-updater = "=0.11.0"
 sha2 = "0.11"
 ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
 
@@ -105,38 +106,34 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
 gtk4 = { version = "0.11", features = ["v4_14"] }
 libloading = "0.8"
 x11 = { version = "2.21", features = ["xlib"] }
-rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 dangofbt-viewport-nshm = { path = "../dangofbt-viewport-nshm", optional = true }
 dangofbt-steamvr-nshm = { path = "../dangofbt-steamvr-nshm", optional = true }
-nsh-base = { version = "=0.10.1", default-features = false, optional = true }
+nsh-base = { version = "=0.11.0", default-features = false, optional = true }
 # `updater` + `net`: without both, `UpdaterOverNetwork::host` returns `None`
 # (`network?` in nsh-engine) and installing an extension fails with
 # "this build runs no extension packages". `websocket`: the `websocket` module
 # extensions use to reach a companion app on loopback (`docs/PLUGINS.md`).
-nsh-windows-app = { version = "=0.10.1", default-features = false, optional = true, features = [
+nsh-windows-app = { version = "=0.11.0", default-features = false, optional = true, features = [
     "js", "svg", "media", "webp", "updater", "net", "websocket",
 ] }
-nsh-platform-windows = { version = "=0.10.1", default-features = false }
+nsh-platform-windows = { version = "=0.11.0", default-features = false, optional = true }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Security",
-    "Win32_System_Com",
     "Win32_System_Registry",
     "Win32_System_Threading",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
 ndk-context = "0.1"
-nsh_platform_android = { package = "nsh-platform-android", version = "=0.10.1", default-features = false }
+nsh_platform_android = { package = "nsh-platform-android", version = "=0.11.0", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 wuff = "0.2.10"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
-nsh-engine = "=0.10.1"
+nsh-engine = "=0.11.0"

@@ -21,7 +21,7 @@ undocumented_unsafe_blocks = "warn"
 
 [dependencies]
 # Match the registry crates linked by the release CLI's generated runner.
-nsh-core = "=0.10.1"
+nsh-core = "=0.11.0"
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 dangofbt-domain = { path = "../../crates/dangofbt-domain" }
