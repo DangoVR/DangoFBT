@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use dangofbt_host_core::brand::APP_NAME;
+#[cfg(any(not(target_os = "ios"), test))]
+use dangofbt_host_core::mdns::{bind_shared, local_ipv4};
 use dangofbt_host_core::{
     Control, CoreHandle, HttpConnection, MAX_HTTP_REQUEST, ServerLogBuffer, bind_tcp, serve_tcp,
 };
 use dangofbt_protocol::osc::{mdns, oscquery, vrchat};
-#[cfg(any(not(target_os = "ios"), test))]
-use socket2::{Domain, Socket, Type};
 
 use crate::osc::VrchatOscSharedState;
 use crate::pose::VrchatOscBridgeConfig;
@@ -732,36 +732,15 @@ struct MdnsResponder {
 
 #[cfg(any(not(target_os = "ios"), test))]
 impl MdnsResponder {
-    fn bind_shared(addr: SocketAddrV4) -> io::Result<UdpSocket> {
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
-        // VRChat, the system responder and other OSC apps share multicast port 5353.
-        socket.set_reuse_address(true)?;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        socket.set_reuse_port(true)?;
-        socket.bind(&addr.into())?;
-        Ok(socket.into())
-    }
-
     fn bind(http_port: u16, osc_port: u16, discover: bool) -> io::Result<Self> {
-        let route = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        // On macOS a VPN can own the multicast route while IPv4 link-local
-        // still routes over the LAN. UDP connect only looks up a route here.
+        let local = local_ipv4()?;
+        let socket = bind_shared(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT))?;
         #[cfg(target_os = "macos")]
-        route
-            .connect((Ipv4Addr::new(169, 254, 1, 1), mdns::PORT))
-            .or_else(|_| route.connect(MULTICAST))?;
-        #[cfg(not(target_os = "macos"))]
-        route.connect(MULTICAST)?;
-        let SocketAddr::V4(local) = route.local_addr()? else {
-            return Err(io::Error::other("mDNS needs an IPv4 route"));
-        };
-        let socket = Self::bind_shared(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT))?;
-        #[cfg(target_os = "macos")]
-        socket2::SockRef::from(&socket).set_multicast_if_v4(local.ip())?;
-        socket.join_multicast_v4(&mdns::MULTICAST_ADDRESS, local.ip())?;
+        socket2::SockRef::from(&socket).set_multicast_if_v4(&local)?;
+        socket.join_multicast_v4(&mdns::MULTICAST_ADDRESS, &local)?;
         socket.set_multicast_ttl_v4(255)?;
         socket.set_nonblocking(true)?;
-        Self::on_interface(socket, *local.ip(), http_port, osc_port, discover)
+        Self::on_interface(socket, local, http_port, osc_port, discover)
     }
 
     fn on_interface(
@@ -935,8 +914,7 @@ mod tests {
             .unwrap()
             .local_addr()
             .unwrap();
-        let peer =
-            MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, mdns::PORT)).unwrap();
+        let peer = bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, mdns::PORT)).unwrap();
         let reply = test_service("VRChat-Client-direct", Ipv4Addr::LOCALHOST, 9012)
             .announcement()
             .unwrap();
@@ -957,12 +935,10 @@ mod tests {
 
     #[test]
     fn mdns_can_coexist_with_another_responder() {
-        let first = MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let first = bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = first.local_addr().unwrap();
         assert!(addr.ip().is_loopback());
-        let second =
-            MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, addr.port()))
-                .unwrap();
+        let second = bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, addr.port())).unwrap();
         assert_eq!(second.local_addr().unwrap(), addr);
     }
 

@@ -863,7 +863,6 @@ dependencies = [
 name = "dangofbt-bridge-osc"
 version = "26.12.0-beta.3"
 dependencies = [
- "cc",
  "dangofbt-domain",
  "dangofbt-host-core",
  "dangofbt-protocol",
@@ -947,13 +946,16 @@ name = "dangofbt-host-core"
 version = "26.12.0-beta.3"
 dependencies = [
  "bincode",
+ "cc",
  "dangofbt-domain",
  "dangofbt-engine",
  "dangofbt-protocol",
  "dangofbt-solver",
  "dangofbt-state",
  "flate2",
+ "mdns-sd",
  "serde_json",
+ "socket2",
  "windows-sys 0.52.0",
 ]
 
