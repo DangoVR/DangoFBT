@@ -2155,6 +2155,7 @@ exit_warning-description = 当前有 { $count } 个追踪器已连接。关闭 {
 exit_warning-confirm = 仍然退出
 exit_warning-minimize = 最小化到托盘
 exit_warning-cancel = 取消
+exit_warning-disable = 以后不再提示追踪器仍已连接
 settings-continuous_calibration-unavailable = 不可用
 settings-continuous_calibration-use_pose = 启用此姿势
 settings-continuous_calibration-reset_pose = 重置姿势

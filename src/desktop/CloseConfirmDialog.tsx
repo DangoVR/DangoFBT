@@ -7,10 +7,12 @@ export interface CloseConfirmDialogProps {
   prompt: () => ClosePromptState | null;
   remember: () => boolean;
   onRememberChange: (remember: boolean) => void;
+  disableWarning: () => boolean;
+  onDisableWarningChange: (disable: boolean) => void;
   onResolve: (action: ClosePromptAction) => void;
 }
 
-/** Desktop close/quit confirmation modal with an optional "remember my choice" preference checkbox. */
+/** Desktop close/quit confirmation modal with mode-specific preference checkboxes. */
 export function CloseConfirmDialog(props: CloseConfirmDialogProps) {
   const title = () => {
     const active = props.prompt();
@@ -70,6 +72,14 @@ export function CloseConfirmDialog(props: CloseConfirmDialogProps) {
           checked={props.remember()}
           onChange={({ checked }) => props.onRememberChange(checked)}
           label={props.t("tray_first_close-remember")}
+        />
+      </If>
+      <If when={Boolean(props.prompt()?.canDisableWarning)}>
+        <Checkbox
+          testID="close-confirm-disable-warning"
+          checked={props.disableWarning()}
+          onChange={({ checked }) => props.onDisableWarningChange(checked)}
+          label={props.t("exit_warning-disable")}
         />
       </If>
       <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">

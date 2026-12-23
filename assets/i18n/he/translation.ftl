@@ -2220,6 +2220,7 @@ exit_warning-description =
 exit_warning-confirm = צא בכל זאת
 exit_warning-minimize = מזער למגש המערכת
 exit_warning-cancel = ביטול
+exit_warning-disable = אל תתריע שוב כשגששים מחוברים
 settings-continuous_calibration-unavailable = לא זמין
 settings-continuous_calibration-use_pose = השתמש בתנוחה
 settings-continuous_calibration-reset_pose = אפס תנוחה

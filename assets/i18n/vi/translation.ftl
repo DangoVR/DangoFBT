@@ -2171,6 +2171,7 @@ exit_warning-description = Hiện có { $count } tracker đang kết nối. Đó
 exit_warning-confirm = Vẫn thoát
 exit_warning-minimize = Thu nhỏ xuống khay hệ thống
 exit_warning-cancel = Hủy
+exit_warning-disable = Không cảnh báo lại khi vẫn còn tracker đang kết nối
 settings-continuous_calibration-unavailable = Không khả dụng
 settings-continuous_calibration-use_pose = Dùng tư thế này
 settings-continuous_calibration-reset_pose = Đặt lại tư thế

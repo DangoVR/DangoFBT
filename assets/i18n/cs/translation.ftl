@@ -2253,6 +2253,7 @@ exit_warning-description =
 exit_warning-confirm = Přesto ukončit
 exit_warning-minimize = Minimalizovat do oznamovací oblasti
 exit_warning-cancel = Zrušit
+exit_warning-disable = Příště mě při připojených trackerech nevarovat
 settings-continuous_calibration-unavailable = Nedostupné
 settings-continuous_calibration-use_pose = Použít pózu
 settings-continuous_calibration-reset_pose = Resetovat pózu

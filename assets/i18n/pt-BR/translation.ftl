@@ -2210,6 +2210,7 @@ exit_warning-description =
 exit_warning-confirm = Sair mesmo assim
 exit_warning-minimize = Minimizar para a bandeja
 exit_warning-cancel = Cancelar
+exit_warning-disable = Não avisar novamente quando houver rastreadores conectados
 settings-continuous_calibration-unavailable = Indisponível
 settings-continuous_calibration-use_pose = Usar pose
 settings-continuous_calibration-reset_pose = Redefinir pose

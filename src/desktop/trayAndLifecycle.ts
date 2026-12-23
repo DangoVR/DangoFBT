@@ -93,6 +93,7 @@ export interface ClosePromptState {
   readonly mode: ClosePromptMode;
   readonly allowMinimize: boolean;
   readonly canRemember: boolean;
+  readonly canDisableWarning: boolean;
   readonly connectedCount: number;
 }
 
@@ -107,6 +108,7 @@ export interface DesktopIntegrationOptions {
   /** Runs after SteamVR exits and before `closeWithSteamVr` shuts down the app (e.g. deferred driver registration). */
   beforeSteamVrClose?: () => Promise<void>;
   onChooseMinimizeToTray?: (minimizeToTray: boolean) => void | Promise<void>;
+  onDisableConnectedTrackersWarning?: () => void | Promise<void>;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
   shortcutRecording: () => boolean;
@@ -132,6 +134,8 @@ export interface DesktopIntegrationHandle {
   closePrompt(): ClosePromptState | null;
   closePromptRemember(): boolean;
   setClosePromptRemember(remember: boolean): void;
+  closePromptDisableWarning(): boolean;
+  setClosePromptDisableWarning(disable: boolean): void;
   resolveClosePrompt(action: ClosePromptAction): void;
   triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void>;
   triggerTogglePause(): Promise<void>;
@@ -160,15 +164,18 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   let disposed = false;
   let lastBadge = 0;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+  const desktopDisposers: (() => void)[] = [];
   const closePromptState = signal<ClosePromptState | null>(null);
   const closePromptRemember = signal(false);
-  let resolvePendingPrompt: ((result: { action: ClosePromptAction; remember: boolean }) => void) | null = null;
+  const closePromptDisableWarning = signal(false);
+  let resolvePendingPrompt: ((result: { action: ClosePromptAction; remember: boolean; disableWarning: boolean }) => void) | null = null;
 
-  function openClosePrompt(state: ClosePromptState): Promise<{ action: ClosePromptAction; remember: boolean }> {
+  function openClosePrompt(state: ClosePromptState): Promise<{ action: ClosePromptAction; remember: boolean; disableWarning: boolean }> {
     return new Promise((resolve) => {
       resolvePendingPrompt = resolve;
       batch(() => {
         closePromptRemember.set(false);
+        closePromptDisableWarning.set(false);
         closePromptState.set(state);
       });
     });
@@ -180,17 +187,29 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     closePromptRemember.set(remember);
   }
 
+  function setClosePromptDisableWarning(disable: boolean) {
+    const current = untracked(() => closePromptState());
+    if (!current || !current.canDisableWarning) return;
+    closePromptDisableWarning.set(disable);
+  }
+
   function resolveClosePrompt(action: ClosePromptAction) {
     const current = untracked(() => closePromptState());
     const remembered = untracked(() => closePromptRemember());
+    const disableWarning = untracked(() => closePromptDisableWarning());
     const resolver = resolvePendingPrompt;
     resolvePendingPrompt = null;
     batch(() => {
       closePromptState.set(null);
       closePromptRemember.set(false);
+      closePromptDisableWarning.set(false);
     });
     if (resolver) {
-      resolver({ action, remember: Boolean(current?.canRemember && remembered) });
+      resolver({
+        action,
+        remember: Boolean(current?.canRemember && remembered),
+        disableWarning: Boolean(current?.canDisableWarning && disableWarning),
+      });
     }
   }
 
@@ -238,6 +257,9 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   }
 
   function hideMainWindow() {
+    if (resolvePendingPrompt) {
+      resolveClosePrompt("cancel");
+    }
     options.getWindow()?.hide();
   }
 
@@ -378,7 +400,12 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   }
 
   async function confirmQuit(allowMinimize: boolean, fromQuitRequest = false) {
-    if (promptOpen || quitting) return;
+    if (promptOpen || quitting) {
+      if (fromQuitRequest && !quitting) {
+        Application.cancelQuitRequest();
+      }
+      return;
+    }
     const connected = countConnectedTrackers(store);
     if (!options.connectedTrackersWarning() || connected === 0) {
       await performQuit();
@@ -392,19 +419,17 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       const choice = await openClosePrompt({
         mode: "connected-warning",
         allowMinimize: allowMin,
-        canRemember: allowMin && !fromQuitRequest && Boolean(options.onChooseMinimizeToTray),
+        canRemember: false,
+        canDisableWarning: Boolean(options.onDisableConnectedTrackersWarning),
         connectedCount: connected,
       });
       if (choice.action === "quit") {
         approved = true;
-        if (choice.remember) {
-          await options.onChooseMinimizeToTray?.(false);
+        if (choice.disableWarning) {
+          await options.onDisableConnectedTrackersWarning?.();
         }
         await performQuit();
       } else if (choice.action === "minimize") {
-        if (choice.remember) {
-          await options.onChooseMinimizeToTray?.(true);
-        }
         hideMainWindow();
       }
     } finally {
@@ -431,6 +456,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         mode: "choose",
         allowMinimize: true,
         canRemember: Boolean(options.onChooseMinimizeToTray),
+        canDisableWarning: false,
         connectedCount,
       });
       if (choice.action === "minimize") {
@@ -450,8 +476,16 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   }
 
   function handleWindowCloseRequest() {
-    if (!isDesktopAvailable) return;
+    if (!isDesktopAvailable || quitting) return;
     const behavior = effectiveCloseBehavior();
+    if (promptOpen) {
+      if (behavior === "minimize") {
+        hideMainWindow();
+      } else {
+        showMainWindow();
+      }
+      return;
+    }
     if (behavior === "ask") {
       void promptCloseChoice();
       return;
@@ -484,22 +518,18 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   }
 
   if (isDesktopAvailable) {
-    const stopReopen = Application.on("reopen", () => showMainWindow());
-    const stopSecond = Application.on("secondInstance", () => showMainWindow());
-    const stopQuit = Application.on("quit", () => {
-      if (quitting) return;
-      quitting = true;
-      return runBeforeQuitOnce();
-    });
-    const stopQuitRequest = Application.on("quitRequest", () => {
-      void confirmQuit(options.minimizeToTray(), true);
-    });
-    cleanup(() => {
-      stopReopen();
-      stopSecond();
-      stopQuit();
-      stopQuitRequest();
-    });
+    desktopDisposers.push(
+      Application.on("reopen", () => showMainWindow()),
+      Application.on("secondInstance", () => showMainWindow()),
+      Application.on("quit", () => {
+        if (quitting) return;
+        quitting = true;
+        return runBeforeQuitOnce();
+      }),
+      Application.on("quitRequest", () => {
+        void confirmQuit(options.minimizeToTray(), true);
+      }),
+    );
 
     effect(() => {
       const interceptSystem = Boolean(options.connectedTrackersWarning() && countConnectedTrackers(store) > 0);
@@ -613,8 +643,10 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   }
 
   const dispose = () => {
+    if (disposed) return;
     disposed = true;
     resolveClosePrompt("cancel");
+    for (const stop of desktopDisposers.splice(0)) stop();
     for (const timer of activeTimers) clearTimeout(timer);
     activeTimers.clear();
     if (isDesktopAvailable) {
@@ -634,6 +666,8 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     closePrompt: () => closePromptState(),
     closePromptRemember: () => closePromptRemember(),
     setClosePromptRemember,
+    closePromptDisableWarning: () => closePromptDisableWarning(),
+    setClosePromptDisableWarning,
     resolveClosePrompt,
     triggerReset,
     triggerTogglePause,

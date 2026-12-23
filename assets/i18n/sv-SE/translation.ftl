@@ -2217,6 +2217,7 @@ exit_warning-description =
 exit_warning-confirm = Avsluta ändå
 exit_warning-minimize = Minimera till systemfältet
 exit_warning-cancel = Avbryt
+exit_warning-disable = Varna mig inte igen när spårare är anslutna
 settings-continuous_calibration-unavailable = Inte tillgänglig
 settings-continuous_calibration-use_pose = Använd pose
 settings-continuous_calibration-reset_pose = Återställ pose

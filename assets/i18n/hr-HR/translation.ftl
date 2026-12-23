@@ -2236,6 +2236,7 @@ exit_warning-description =
 exit_warning-confirm = Ipak zatvori
 exit_warning-minimize = Minimiziraj u sistemsku traku
 exit_warning-cancel = Odustani
+exit_warning-disable = Ne upozoravaj me ponovno dok su trackeri povezani
 settings-continuous_calibration-unavailable = Nedostupno
 settings-continuous_calibration-use_pose = Koristi pozu
 settings-continuous_calibration-reset_pose = Resetiraj pozu

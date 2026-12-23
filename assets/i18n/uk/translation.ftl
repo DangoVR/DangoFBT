@@ -2262,6 +2262,7 @@ exit_warning-description =
 exit_warning-confirm = Усе одно вийти
 exit_warning-minimize = Згорнути в трей
 exit_warning-cancel = Скасувати
+exit_warning-disable = Більше не попереджати, коли підключені трекери
 settings-continuous_calibration-unavailable = Недоступно
 settings-continuous_calibration-use_pose = Використовувати позу
 settings-continuous_calibration-reset_pose = Скинути позу

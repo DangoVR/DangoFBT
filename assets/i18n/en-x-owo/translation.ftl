@@ -2223,6 +2223,7 @@ exit_warning-description =
 exit_warning-confirm = Quit anyway
 exit_warning-minimize = Minimize to tway
 exit_warning-cancel = Cancew
+exit_warning-disable = Don't wawn me again when twackews awe connected
 settings-continuous_calibration-unavailable = Unavaiwabwe
 settings-continuous_calibration-use_pose = Use pose
 settings-continuous_calibration-reset_pose = Weset pose

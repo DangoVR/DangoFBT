@@ -2280,6 +2280,7 @@ exit_warning-description = { $count ->
 exit_warning-confirm = Quit anyway
 exit_warning-minimize = Minimize to tray
 exit_warning-cancel = Cancel
+exit_warning-disable = Don't warn me again when trackers are connected
 
 settings-continuous_calibration-unavailable = Unavailable
 settings-continuous_calibration-use_pose = Use pose

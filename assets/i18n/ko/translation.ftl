@@ -2161,6 +2161,7 @@ exit_warning-description = 현재 트래커 { $count }개가 연결되어 있습
 exit_warning-confirm = 그래도 종료
 exit_warning-minimize = 트레이로 최소화
 exit_warning-cancel = 취소
+exit_warning-disable = 트래커가 연결되어 있을 때 다시 경고하지 않기
 settings-continuous_calibration-unavailable = 사용 불가
 settings-continuous_calibration-use_pose = 포즈 사용
 settings-continuous_calibration-reset_pose = 포즈 초기화

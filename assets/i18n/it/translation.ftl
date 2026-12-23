@@ -2220,6 +2220,7 @@ exit_warning-description =
 exit_warning-confirm = Esci comunque
 exit_warning-minimize = Riduci nell'area di notifica
 exit_warning-cancel = Annulla
+exit_warning-disable = Non avvisarmi più quando ci sono tracker connessi
 settings-continuous_calibration-unavailable = Non disponibile
 settings-continuous_calibration-use_pose = Usa posa
 settings-continuous_calibration-reset_pose = Reimposta posa

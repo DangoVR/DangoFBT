@@ -2163,6 +2163,7 @@ exit_warning-description = 目前有 { $count } 個追蹤器處於連線狀態�
 exit_warning-confirm = 仍要結束
 exit_warning-minimize = 最小化至系統匣
 exit_warning-cancel = 取消
+exit_warning-disable = 以後不再提示追蹤器仍已連線
 settings-continuous_calibration-unavailable = 不可用
 settings-continuous_calibration-use_pose = 使用此姿勢
 settings-continuous_calibration-reset_pose = 重設姿勢

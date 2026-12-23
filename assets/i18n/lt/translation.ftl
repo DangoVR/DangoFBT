@@ -2257,6 +2257,7 @@ exit_warning-description =
 exit_warning-confirm = Vis tiek išeiti
 exit_warning-minimize = Sumažinti į dėklą
 exit_warning-cancel = Atšaukti
+exit_warning-disable = Daugiau nebeįspėti, kai prijungti sekikliai
 settings-continuous_calibration-unavailable = Nepasiekiama
 settings-continuous_calibration-use_pose = Naudoti pozą
 settings-continuous_calibration-reset_pose = Atstatyti pozą

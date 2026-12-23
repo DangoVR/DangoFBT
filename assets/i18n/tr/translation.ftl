@@ -2220,6 +2220,7 @@ exit_warning-description =
 exit_warning-confirm = Yine de çık
 exit_warning-minimize = Tepsiye küçült
 exit_warning-cancel = İptal
+exit_warning-disable = Takipçiler bağlıyken beni bir daha uyarma
 settings-continuous_calibration-unavailable = Kullanılamıyor
 settings-continuous_calibration-use_pose = Pozu kullan
 settings-continuous_calibration-reset_pose = Pozu sıfırla

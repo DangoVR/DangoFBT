@@ -2225,6 +2225,7 @@ exit_warning-description =
 exit_warning-confirm = Sulge ikkagi
 exit_warning-minimize = Minimeeri süsteemisalve
 exit_warning-cancel = Tühista
+exit_warning-disable = Ära hoiata mind enam, kui jälgijad on ühendatud
 settings-continuous_calibration-unavailable = Pole saadaval
 settings-continuous_calibration-use_pose = Kasuta poosi
 settings-continuous_calibration-reset_pose = Lähtesta poos

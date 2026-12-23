@@ -652,8 +652,17 @@ export function App(props: AppProps) {
         onChooseMinimizeToTray: async (minimize) => {
           try {
             await settings?.set?.("closeBehavior", minimize ? "minimize" : "quit", store.profileEpoch());
-          } catch {
+          } catch (error) {
             // Best-effort persistence: never block closing/hiding if settings save fails.
+            console.warn("Failed to persist closeBehavior preference", error);
+          }
+        },
+        onDisableConnectedTrackersWarning: async () => {
+          try {
+            await settings?.set?.("connectedTrackersWarning", false, store.profileEpoch());
+          } catch (error) {
+            // Best-effort persistence: never block quitting if settings save fails.
+            console.warn("Failed to persist connectedTrackersWarning preference", error);
           }
         },
         connectedTrackersWarning: () => settings?.values?.()?.connectedTrackersWarning !== false,
@@ -1872,6 +1881,8 @@ export function App(props: AppProps) {
           prompt={() => desktop?.closePrompt() ?? null}
           remember={() => desktop?.closePromptRemember() ?? false}
           onRememberChange={(remember) => desktop?.setClosePromptRemember(remember)}
+          disableWarning={() => desktop?.closePromptDisableWarning() ?? false}
+          onDisableWarningChange={(disable) => desktop?.setClosePromptDisableWarning(disable)}
           onResolve={(action) => desktop?.resolveClosePrompt(action)}
         />
       </If>

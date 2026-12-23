@@ -33,13 +33,15 @@ test("nsh.json selects the square icon for iPad and the rounded icon elsewhere",
   expect(iconIcnsUrl).toMatch(/\.icns$/);
 });
 
-test("tray actions have English and Simplified Chinese labels", () => {
+test("tray actions and connected-warning disable option have English and Simplified Chinese labels", () => {
   expect(NativeI18n.format("en", "tray_menu-show")).toBe("Show");
   expect(NativeI18n.format("en", "tray_menu-hide")).toBe("Hide");
   expect(NativeI18n.format("en", "tray_menu-quit")).toBe("Quit");
+  expect(NativeI18n.format("en", "exit_warning-disable")).toBe("Don't warn me again when trackers are connected");
   expect(NativeI18n.format("zh-Hans", "tray_menu-show")).toBe("显示窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-hide")).toBe("隐藏窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe(`退出 ${APP_NAME}`);
+  expect(NativeI18n.format("zh-Hans", "exit_warning-disable")).toBe("以后不再提示追踪器仍已连接");
 });
 
 test("desktop shortcut formatter and connected tracker counter", () => {
@@ -178,21 +180,242 @@ test("close confirmation dialog remembers minimize preference only when checked 
 });
 
 test("close confirmation dialog remembers quit preference when checked", async () => {
-  const app = await open("./fixtures/closePromptApp.tsx", {
+  const app = await open("./fixtures/connectedWarningFixture.tsx", {
     platform: "windows",
     locale: "en-US",
-    width: 1280,
-    height: 800,
+    width: 1100,
+    height: 760,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": () => {},
+        "Application.setQuitMode": () => {},
+        "Application.setQuitRequestOptions": () => {},
+      },
+    },
   });
-  await app.waitFor("main-layout");
+  await app.waitFor("id:connected-warning-fixture");
   const mainWin = app.window("main");
 
+  await app.press("id:mode-ask");
   await mainWin.pressClose();
   await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(true);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(false);
   await app.press("id:close-confirm-remember");
   await app.press("id:close-confirm-quit");
-  await app.waitUntil(() => app.quit());
-  expect(app.quit()).toBe(true);
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:1"));
+  expect(app.shows("id:state-close-behavior >> text:quit")).toBe(true);
+  expect(app.shows("id:state-choose-calls >> text:quit")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:0")).toBe(true);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+});
+
+test("connected-warning dialog hides remember-choice and only disables warning when checked on quit", async () => {
+  const app = await open("./fixtures/connectedWarningFixture.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1100,
+    height: 760,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": () => {},
+        "Application.setQuitMode": () => {},
+        "Application.setQuitRequestOptions": () => {},
+      },
+    },
+  });
+  await app.waitFor("id:connected-warning-fixture");
+  const mainWin = app.window("main");
+
+  // 1. Connected-warning hides "Remember my choice" and shows the dedicated disable-warning checkbox.
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(true);
+  expect(app.shows("id:close-confirm-minimize")).toBe(true);
+
+  // Even a direct programmatic call to setClosePromptRemember(true) is ignored on connected-warning.
+  await app.host.send("try-set-remember");
+
+  // Checking disable-warning and cancelling must NOT persist anything.
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:close-confirm-dialog"));
+  expect(app.shows("id:state-remember-value >> text:false")).toBe(true);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:0")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+
+  // 2. Checking disable-warning and minimizing hides the window without disabling warning or overwriting closeBehavior.
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-minimize");
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+
+  // 3. Reopen, verify nothing was persisted on minimize, then check disable-warning and quit -> persists false and quits.
+  await app.reopen();
+  await app.waitUntil(() => mainWin.state()?.visible === true);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:0")).toBe(true);
+  expect(app.shows("id:state-close-behavior >> text:quit")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:1"));
+  expect(app.shows("id:state-warning-enabled >> text:false")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:1")).toBe(true);
+  expect(app.shows("id:state-close-behavior >> text:quit")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+});
+
+test("connected-warning dialog supports disabling warning from tray quit and OS quitRequest, and cancels pending quitRequest on minimize or re-entry", async () => {
+  let cancelQuitRequests = 0;
+
+  const app = await open("./fixtures/connectedWarningFixture.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1100,
+    height: 760,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": () => {},
+        "Application.setQuitMode": () => {},
+        "Application.setQuitRequestOptions": () => {},
+        "Application.cancelQuitRequest": () => {
+          cancelQuitRequests += 1;
+        },
+      },
+    },
+  });
+  await app.waitFor("id:connected-warning-fixture");
+  const mainWin = app.window("main");
+
+  // 1. OS quitRequest opens connected-warning; a re-entrant quitRequest while open cancels immediately.
+  await app.quitRequest();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(true);
+  await app.quitRequest();
+  expect(cancelQuitRequests).toBe(1);
+  await app.press("id:close-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:close-confirm-dialog"));
+  expect(cancelQuitRequests).toBe(2);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+
+  // 2. When closeBehavior is "minimize", OS quitRequest allows minimize (cancelling quitRequest without persisting)
+  //    and pressing window close while the prompt is open cancels the pending quitRequest before hiding.
+  await app.press("id:mode-minimize");
+  await app.quitRequest();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-minimize")).toBe(true);
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-minimize");
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+  expect(cancelQuitRequests).toBe(3);
+  await app.reopen();
+  await app.waitUntil(() => mainWin.state()?.visible === true);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:0")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+
+  await app.quitRequest();
+  await app.waitFor("id:close-confirm-dialog");
+  await mainWin.pressClose();
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+  expect(cancelQuitRequests).toBe(4);
+  await app.reopen();
+  await app.waitUntil(() => mainWin.state()?.visible === true);
+  expect(app.shows("id:close-confirm-dialog")).toBe(false);
+
+  // 3. When choose dialog is already open, an OS quitRequest cancels immediately and preserves choose.
+  await app.press("id:mode-ask");
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(true);
+  await app.quitRequest();
+  expect(cancelQuitRequests).toBe(5);
+  expect(app.shows("id:close-confirm-remember")).toBe(true);
+  await app.press("id:close-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:close-confirm-dialog"));
+
+  // 4. OS quitRequest -> check disable-warning -> confirm quit disables warning without cancelling quitRequest.
+  await app.press("id:mode-quit");
+  await app.quitRequest();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(true);
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:1"));
+  expect(cancelQuitRequests).toBe(5);
+  expect(app.shows("id:state-warning-enabled >> text:false")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:1")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+
+  // 5. Re-enable warning in a fresh integration instance, then verify Tray Quit hides minimize button
+  //    and persists connectedTrackersWarning = false when checked + quit.
+  await app.press("id:enable-warning");
+  await app.press("id:restart-session");
+  await app.press("id:trigger-tray-quit");
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  expect(app.shows("id:close-confirm-minimize")).toBe(false);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(true);
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:2"));
+  expect(app.shows("id:state-warning-enabled >> text:false")).toBe(true);
+  expect(app.shows("id:state-disable-calls >> text:2")).toBe(true);
+  expect(app.shows("id:state-choose-count >> text:0")).toBe(true);
+});
+
+test("connected-warning quit without checking disable-warning keeps warning enabled and skips prompt once disabled", async () => {
+  const app = await open("./fixtures/connectedWarningFixture.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1100,
+    height: 760,
+    modules: {
+      "nsh/desktop": {
+        "Tray.set": () => {},
+        "Application.setQuitMode": () => {},
+        "Application.setQuitRequestOptions": () => {},
+      },
+    },
+  });
+  await app.waitFor("id:connected-warning-fixture");
+  const mainWin = app.window("main");
+
+  // 1. Unchecked quit keeps connectedTrackersWarning enabled (and setClosePromptRemember is ignored).
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(false);
+  expect(app.shows("id:close-confirm-disable-warning")).toBe(true);
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:1"));
+  expect(app.shows("id:state-disable-calls >> text:0")).toBe(true);
+  expect(app.shows("id:state-warning-enabled >> text:true")).toBe(true);
+
+  // 2. In a fresh session with the same preferences, closing still warns; checking disable-warning + quit persists false.
+  await app.press("id:restart-session");
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-disable-warning");
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:2"));
+  expect(app.shows("id:state-disable-calls >> text:1")).toBe(true);
+  expect(app.shows("id:state-warning-enabled >> text:false")).toBe(true);
+
+  // 3. In the next session, warning is disabled so closing quits directly without reopening the dialog.
+  await app.press("id:restart-session");
+  await mainWin.pressClose();
+  await app.waitUntil(() => app.shows("id:state-quit-calls >> text:3"));
+  expect(app.shows("id:close-confirm-dialog")).toBe(false);
 });
 
 test("formatLocalLogTimestamp converts UTC/offset timestamps to local time and preserves timezone-less strings", () => {

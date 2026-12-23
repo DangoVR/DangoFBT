@@ -2224,6 +2224,7 @@ exit_warning-description =
 exit_warning-confirm = Έξοδος ούτως ή άλλως
 exit_warning-minimize = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
 exit_warning-cancel = Ακύρωση
+exit_warning-disable = Να μην εμφανίζεται ξανά προειδοποίηση όταν υπάρχουν συνδεδεμένοι ιχνηλάτες
 settings-continuous_calibration-unavailable = Μη διαθέσιμο
 settings-continuous_calibration-use_pose = Χρήση στάσης
 settings-continuous_calibration-reset_pose = Επαναφορά στάσης

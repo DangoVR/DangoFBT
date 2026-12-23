@@ -2154,6 +2154,7 @@ exit_warning-description = ขณะนี้มีแทร็กเกอร�
 exit_warning-confirm = ยืนยันที่จะออก
 exit_warning-minimize = ย่อไปยังถาดระบบ
 exit_warning-cancel = ยกเลิก
+exit_warning-disable = ไม่ต้องเตือนอีกเมื่อยังมีแทร็กเกอร์เชื่อมต่ออยู่
 settings-continuous_calibration-unavailable = ไม่พร้อมใช้งาน
 settings-continuous_calibration-use_pose = ใช้ท่าทางนี้
 settings-continuous_calibration-reset_pose = รีเซ็ตท่าทาง

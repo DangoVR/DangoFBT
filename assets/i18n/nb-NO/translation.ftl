@@ -2221,6 +2221,7 @@ exit_warning-description =
 exit_warning-confirm = Avslutt likevel
 exit_warning-minimize = Minimer til systemstatusfeltet
 exit_warning-cancel = Avbryt
+exit_warning-disable = Ikke advar meg igjen når sporere er tilkoblet
 settings-continuous_calibration-unavailable = Ikke tilgjengelig
 settings-continuous_calibration-use_pose = Bruk stilling
 settings-continuous_calibration-reset_pose = Tilbakestill stilling

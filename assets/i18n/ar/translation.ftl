@@ -2292,6 +2292,7 @@ exit_warning-description =
 exit_warning-confirm = الإنهاء على أي حال
 exit_warning-minimize = تصغير إلى شريط النظام
 exit_warning-cancel = إلغاء
+exit_warning-disable = عدم التحذير مرة أخرى عند اتصال المتتبعات
 settings-continuous_calibration-unavailable = غير متاح
 settings-continuous_calibration-use_pose = استخدام الوضعية
 settings-continuous_calibration-reset_pose = إعادة تعيين الوضعية

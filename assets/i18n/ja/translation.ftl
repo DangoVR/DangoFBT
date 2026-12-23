@@ -2146,6 +2146,7 @@ exit_warning-description = { $count } 台のトラッカーが現在接続され
 exit_warning-confirm = そのまま終了
 exit_warning-minimize = トレイに最小化
 exit_warning-cancel = キャンセル
+exit_warning-disable = トラッカー接続中の終了時に次回から警告しない
 settings-continuous_calibration-unavailable = 利用不可
 settings-continuous_calibration-use_pose = このポーズを使用
 settings-continuous_calibration-reset_pose = ポーズをリセット

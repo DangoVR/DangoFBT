@@ -2215,6 +2215,7 @@ exit_warning-description =
 exit_warning-confirm = Toch afsluiten
 exit_warning-minimize = Minimaliseren naar systeemvak
 exit_warning-cancel = Annuleren
+exit_warning-disable = Waarschuw mij niet opnieuw wanneer er trackers verbonden zijn
 settings-continuous_calibration-unavailable = Niet beschikbaar
 settings-continuous_calibration-use_pose = Houding gebruiken
 settings-continuous_calibration-reset_pose = Houding resetten

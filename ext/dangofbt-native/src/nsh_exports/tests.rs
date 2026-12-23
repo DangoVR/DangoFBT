@@ -1595,6 +1595,30 @@ fn overlay_preferences_are_independent_and_gui_reset_restores_both() {
 }
 
 #[test]
+fn close_behavior_and_connected_trackers_warning_persist_across_sessions() {
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    session
+        .set_preference("closeBehavior".into(), json!("quit"))
+        .unwrap();
+    session
+        .set_preference("trayBehaviorConfigured".into(), json!(true))
+        .unwrap();
+    session
+        .set_preference("minimizeToTray".into(), json!(false))
+        .unwrap();
+    session
+        .set_preference("connectedTrackersWarning".into(), json!(false))
+        .unwrap();
+
+    let reloaded = directory.session().get_preferences();
+    assert_eq!(reloaded["closeBehavior"], json!("quit"));
+    assert_eq!(reloaded["trayBehaviorConfigured"], json!(true));
+    assert_eq!(reloaded["minimizeToTray"], json!(false));
+    assert_eq!(reloaded["connectedTrackersWarning"], json!(false));
+}
+
+#[test]
 fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure() {
     let directory = TestConfigDir::new();
     fs::write(

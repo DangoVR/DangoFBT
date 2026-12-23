@@ -2221,6 +2221,7 @@ exit_warning-description =
 exit_warning-confirm = Lopeta silti
 exit_warning-minimize = Pienennä ilmoitusalueelle
 exit_warning-cancel = Peruuta
+exit_warning-disable = Älä varoita uudelleen, kun paikantimia on yhdistettynä
 settings-continuous_calibration-unavailable = Ei käytettävissä
 settings-continuous_calibration-use_pose = Käytä asentoa
 settings-continuous_calibration-reset_pose = Nollaa asento
