@@ -3,6 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -41,10 +43,23 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let builder = RunningServer::builder(options);
     #[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
     let builder = if let Some(target) = &relay.target {
-        let mut line = String::new();
+        let line;
         let uri = match relay.uri.as_deref() {
             Some("-") => {
-                io::stdin().read_line(&mut line)?;
+                let input = relay_input()?;
+                eprintln!("Waiting for HID pairing link on stdin…");
+                line = loop {
+                    if STOP.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    match input.recv_timeout(Duration::from_millis(50)) {
+                        Ok(result) => break result?,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(invalid_arg("HID pairing input disconnected").into());
+                        }
+                    }
+                };
                 if line.trim().is_empty() {
                     return Err(invalid_arg("missing pairing link on stdin").into());
                 }
@@ -75,7 +90,21 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     server.shutdown()
 }
 
-/// Keep signal handling responsive even if the operator has not entered the code.
+/// Stdin may be a pipe that stays open without writing anything. Only read
+/// one line at a time and let the main thread respond to shutdown signals.
+#[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
+fn relay_input() -> io::Result<mpsc::Receiver<io::Result<String>>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("hid-relay-input".into())
+        .spawn(move || {
+            let mut line = String::new();
+            let result = io::stdin().read_line(&mut line).map(|_| line);
+            let _ = tx.send(result);
+        })?;
+    Ok(rx)
+}
+
 #[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
 fn monitor_relay(service: &dangofbt_host::hid_forward::Forwarding) -> io::Result<()> {
     let mut input = None;
@@ -107,22 +136,15 @@ fn monitor_relay(service: &dangofbt_host::hid_forward::Forwarding) -> io::Result
                     "Pairing with {}. Compare {} on both devices. Type the matching code or 'no' to reject.",
                     request.name, request.sas
                 );
-                input.get_or_insert_with(|| {
-                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-                    thread::spawn(move || {
-                        for line in io::stdin().lines().map_while(Result::ok) {
-                            if tx.send(line).is_err() {
-                                break;
-                            }
-                        }
-                    });
-                    rx
-                });
+                if input.is_none() {
+                    input = Some(relay_input()?);
+                }
             }
             if let Some(rx) = &input
                 && let Ok(line) = rx.try_recv()
             {
-                let approved = line.trim() == request.sas;
+                input = None;
+                let approved = line?.trim() == request.sas;
                 if !approved {
                     eprintln!("HID pairing rejected")
                 }

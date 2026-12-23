@@ -464,11 +464,11 @@ fn discover_and_pair_without_oscquery() {
 }
 
 #[cfg(all(feature = "hid", unix))]
-#[test]
-#[ignore = "opens physical receivers in a separate process"]
-fn headless_usb_relay_pairs_from_stdin_and_shuts_down() {
-    use std::io::Write;
+mod headless {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
     use std::process::{Child, Command, Stdio};
+
     struct Process(Child);
     impl Drop for Process {
         fn drop(&mut self) {
@@ -476,54 +476,84 @@ fn headless_usb_relay_pairs_from_stdin_and_shuts_down() {
             let _ = self.0.wait();
         }
     }
-    let host = Machine::new(false);
-    let uri = host.listen();
-    let dir = host.path.join("headless");
-    let addr = format!("127.0.0.1:{}", host.service.status().port);
-    let mut relay = Process(
-        Command::new(env!("CARGO_BIN_EXE_dangofbt-server"))
-            .arg("--config-dir")
-            .arg(&dir)
-            .args([
-                "--forward-hid",
-                &addr,
-                "--pairing-uri",
-                "-",
-                "--relay-name",
-                "Headless",
-            ])
-            .env("DANGOFBT_BIND_LOOPBACK", "1")
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    writeln!(relay.0.stdin.take().unwrap(), "{uri}").unwrap();
-    wait(&host.service, |s| {
-        s.connected && s.devices.iter().any(|d| d.reliable > 0 && d.motion > 0)
-    });
-    let stored = Forwarding::load(&dir).status();
-    assert_eq!(stored.mode, Mode::Off);
-    assert_eq!(stored.peers.len(), 1);
-    assert!(
-        Command::new("kill")
-            .args(["-TERM", &relay.0.id().to_string()])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let t = Instant::now();
-    loop {
-        if let Some(status) = relay.0.try_wait().unwrap() {
-            assert!(status.success());
-            break;
+
+    impl Process {
+        fn terminate(&mut self) {
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &self.0.id().to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let t = Instant::now();
+            loop {
+                if let Some(status) = self.0.try_wait().unwrap() {
+                    assert!(status.success());
+                    break;
+                }
+                assert!(
+                    t.elapsed() < Duration::from_secs(5),
+                    "SIGTERM did not drain relay"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
         }
-        assert!(
-            t.elapsed() < Duration::from_secs(5),
-            "SIGTERM did not drain relay"
-        );
-        thread::sleep(Duration::from_millis(20));
     }
-    wait(&host.service, |s| !s.connected && s.devices.is_empty());
+
+    #[test]
+    fn headless_relay_can_stop_while_stdin_is_still_open() {
+        let mut relay = Process(
+            Command::new(env!("CARGO_BIN_EXE_dangofbt-server"))
+                .args(["--forward-hid", "127.0.0.1:21120", "--pairing-uri", "-"])
+                .env("DANGOFBT_DISABLE_HID", "1")
+                .stdin(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(relay.0.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert!(line.contains("stdin"));
+        relay.terminate();
+    }
+
+    #[test]
+    #[ignore = "opens physical receivers in a separate process"]
+    fn headless_usb_relay_pairs_from_stdin_and_shuts_down() {
+        let host = Machine::new(false);
+        let uri = host.listen();
+        let dir = host.path.join("headless");
+        let addr = format!("127.0.0.1:{}", host.service.status().port);
+        let mut relay = Process(
+            Command::new(env!("CARGO_BIN_EXE_dangofbt-server"))
+                .arg("--config-dir")
+                .arg(&dir)
+                .args([
+                    "--forward-hid",
+                    &addr,
+                    "--pairing-uri",
+                    "-",
+                    "--relay-name",
+                    "Headless",
+                ])
+                .env("DANGOFBT_BIND_LOOPBACK", "1")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        writeln!(relay.0.stdin.take().unwrap(), "{uri}").unwrap();
+        wait(&host.service, |s| {
+            s.connected && s.devices.iter().any(|d| d.reliable > 0 && d.motion > 0)
+        });
+        let stored = Forwarding::load(&dir).status();
+        assert_eq!(stored.mode, Mode::Off);
+        assert_eq!(stored.peers.len(), 1);
+        relay.terminate();
+        wait(&host.service, |s| !s.connected && s.devices.is_empty());
+    }
 }
 
 struct Writable {
