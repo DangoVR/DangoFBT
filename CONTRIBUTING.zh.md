@@ -49,9 +49,9 @@ DangoFBT 需要在桌面端和 Android 上与 VR 运行时、游戏和推流软�
 
 完整规则见 [AGENTS.md](AGENTS.md)，核心红线包括：
 
-- **Rust 与 TSX 职责划分：** Rust（`crates/*`、`ext/dangofbt-native`）负责领域状态、I/O、数学计算、3D 渲染、`.ftl` 解析与持久化；TSX（`App.tsx`、`src/*`）仅负责页面编排、导航、瞬态表单草稿以及只读 NSH `signal()` 镜像。NSH TSX 中禁止使用 React hooks（`useState`、`useEffect` 等）与浏览器 DOM 全局对象（`window`、`document`），也不要在组件参数位置直接解构 `props`。
-- **核心 crate 保持 Sans-I/O：** `dangofbt-domain`、`dangofbt-solver`、`dangofbt-engine` 与 `dangofbt-protocol` 不得包含套接字、文件系统 I/O、`std::process::Command`、异步运行时或手写 `unsafe`。I/O 留在 `dangofbt-host`，本地配置持久化留在 `dangofbt-state`。
-- **外部协议与硬件兼容：** 保持主 `AF_UNIX` 端点 `DangoFBTRpc` 及兼容端点 `SlimeVRRpc`、SolarXR WebSocket `:21115` 及兼容 `:21110`、UDP `6969`、发现端口 `35903`、OTA `8266`、SlimeNRF HID v2/v3（`1209:7690`、`1209:7692`、`4E76:D2xx`）、VRChat OSC `9000/9001` + OSCQuery/mDNS、VMC `39539/39540`、Windows 非 ESP 串口保留 DTR/RTS（`crates/dangofbt-host/src/windows_serial.rs`）以及 SlimeVR 配置只读导入。
+- **Rust 与 TSX 职责划分：** Rust（`crates/*` 及三个粗粒度 `ext/*` `nshm` 模块：`ext/dangofbt-native`、`ext/dangofbt-viewport-nshm`、`ext/dangofbt-steamvr-nshm`）负责领域状态、I/O、数学计算、3D 渲染、`.ftl` 解析与持久化；TSX（`App.tsx`、`src/*`）仅负责页面编排、导航、瞬态表单草稿以及只读 NSH `signal()` 镜像。NSH TSX 中禁止使用 React hooks（`useState`、`useEffect` 等）与浏览器 DOM 全局对象（`window`、`document`），也不要在组件参数位置直接解构 `props`。
+- **核心 crate 保持 Sans-I/O：** `dangofbt-domain`、`dangofbt-solver`、`dangofbt-engine` 与 `dangofbt-protocol` 不得包含套接字、文件系统 I/O、`std::process::Command`、异步运行时或手写 `unsafe`。I/O 留在 `dangofbt-host-core`、各 `dangofbt-{transport,bridge,device-tools,steamvr}*` 领域 crate 及 `dangofbt-host`，本地配置持久化留在 `dangofbt-state`。
+- **外部协议与硬件兼容：** 保持主 `AF_UNIX` 端点 `DangoFBTRpc` 及兼容端点 `SlimeVRRpc`、SolarXR WebSocket `:21115` 及兼容 `:21110`、UDP `6969`、发现端口 `35903`、OTA `8266`、SlimeNRF HID v2/v3（`1209:7690`、`1209:7692`、`4E76:D2xx`）、VRChat OSC `9000/9001` + OSCQuery/mDNS、VMC `39539/39540`、Windows 非 ESP 串口保留 DTR/RTS（`crates/dangofbt-device-tools/src/windows_serial.rs`）以及 SlimeVR 配置只读导入。
 - **界面样式与本地化：** 使用 `theme.json` 中的语义色标与 `src/ui/` 中的封装控件（业务页面中禁止直接写十六进制色值或直接导入 `nsh/base`）。所有面向用户的文案写入 `assets/i18n/` 下的 Fluent `.ftl` 文件，并保持布局兼容 RTL 语言。
 
 ## 本地开发与测试
@@ -81,7 +81,7 @@ scripts/verify.sh --package # 额外构建当前平台的发布包
 
 ### 分项本地检查指令
 
-`ext/dangofbt-native` 使用独立的 Cargo 工作区。Cargo 从 [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs) 拉取叠加层、桌面捕获和输入库。请按实际修改范围运行对应指令：
+每个 `ext/*` crate（`ext/dangofbt-native`、`ext/dangofbt-viewport-nshm`、`ext/dangofbt-steamvr-nshm`）均使用独立的 Cargo 工作区。Cargo 从 [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs) 拉取叠加层、桌面捕获和输入库。请按实际修改范围运行对应指令：
 
 ```sh
 # 核心 Rust 工作区
@@ -90,9 +90,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p dangofbt-host --features hid,serial
 
-# NSH 原生桥接（修改 ext/dangofbt-native 或共享 Rust crate 后运行）
-cargo clippy --manifest-path ext/dangofbt-native/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path ext/dangofbt-native/Cargo.toml
+# NSH 原生模块（修改 ext/* 或共享 Rust crate 后运行）
+for manifest in ext/*/Cargo.toml; do
+  cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest"
+done
 
 # 架构边界与 Fluent 翻译检查
 python3 -m unittest scripts/test_check_boundaries.py
@@ -141,7 +143,7 @@ rustfmt --config-path rustfmt.toml --emit stdout < "$f" > "$f.tmp" && mv "$f.tmp
 DANGOFBT_WIN_MIRROR=/mnt/d/path-to-win-mirror scripts/sync-and-verify-win.sh
 ```
 
-常用参数：`--no-package`（仅同步并验证，不打包安装器）、`--sync-only`（纯文档变更）、`--clear-ffi`（修改 `ext/dangofbt-native/src/nsh_exports.rs` 导出后使用）。若 `.nsh\out\DangoFBT\` 被运行中的 `DangoFBT.exe` 占用，请先关闭应用再重新构建。
+常用参数：`--no-package`（仅同步并验证，不打包安装器）、`--sync-only`（纯文档变更）、`--clear-ffi`（修改任意 `ext/*/src/` 下的原生导出后使用）。若 `.nsh\out\DangoFBT\` 被运行中的 `DangoFBT.exe` 占用，请先关闭应用再重新构建。
 
 ## 提交、Pull Request 与文档
 

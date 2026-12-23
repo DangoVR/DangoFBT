@@ -49,9 +49,9 @@ If a pull request modifies a hot path, memory footprint, startup path, or GPU re
 
 Check [AGENTS.md](AGENTS.md) for the full list. The highest-priority guardrails are:
 
-- **Rust vs. TSX ownership:** Rust (`crates/*`, `ext/dangofbt-native`) owns domain state, I/O, math, 3D rendering, `.ftl` parsing, and persistence. TSX (`App.tsx`, `src/*`) owns layout, navigation, transient drafts, and read-only NSH `signal()` mirrors. Do not use React hooks (`useState`, `useEffect`, etc.) or browser DOM globals (`window`, `document`) in NSH TSX, and do not destructure component props in function parameters.
-- **Sans-I/O core crates:** `dangofbt-domain`, `dangofbt-solver`, `dangofbt-engine`, and `dangofbt-protocol` stay free of sockets, filesystem I/O, `std::process::Command`, async runtimes, and handwritten `unsafe`. Keep I/O in `dangofbt-host` and local config persistence in `dangofbt-state`.
-- **Protocol and hardware compatibility:** Preserve primary `AF_UNIX` `DangoFBTRpc` + compatibility `SlimeVRRpc`, SolarXR WebSocket `:21115` + `:21110`, UDP `6969`, discovery `35903`, OTA `8266`, SlimeNRF HID v2/v3 (`1209:7690`, `1209:7692`, `4E76:D2xx`), VRChat OSC `9000/9001` + OSCQuery/mDNS, VMC `39539/39540`, Windows Win32 serial DTR/RTS preservation (`crates/dangofbt-host/src/windows_serial.rs`), and read-only SlimeVR configuration import.
+- **Rust vs. TSX ownership:** Rust (`crates/*` and the three coarse-grained `ext/*` `nshm` modules: `ext/dangofbt-native`, `ext/dangofbt-viewport-nshm`, `ext/dangofbt-steamvr-nshm`) owns domain state, I/O, math, 3D rendering, `.ftl` parsing, and persistence. TSX (`App.tsx`, `src/*`) owns layout, navigation, transient drafts, and read-only NSH `signal()` mirrors. Do not use React hooks (`useState`, `useEffect`, etc.) or browser DOM globals (`window`, `document`) in NSH TSX, and do not destructure component props in function parameters.
+- **Sans-I/O core crates:** `dangofbt-domain`, `dangofbt-solver`, `dangofbt-engine`, and `dangofbt-protocol` stay free of sockets, filesystem I/O, `std::process::Command`, async runtimes, and handwritten `unsafe`. Keep I/O in `dangofbt-host-core`, the `dangofbt-{transport,bridge,device-tools,steamvr}*` domain crates, and `dangofbt-host`, and local config persistence in `dangofbt-state`.
+- **Protocol and hardware compatibility:** Preserve primary `AF_UNIX` `DangoFBTRpc` + compatibility `SlimeVRRpc`, SolarXR WebSocket `:21115` + `:21110`, UDP `6969`, discovery `35903`, OTA `8266`, SlimeNRF HID v2/v3 (`1209:7690`, `1209:7692`, `4E76:D2xx`), VRChat OSC `9000/9001` + OSCQuery/mDNS, VMC `39539/39540`, Windows Win32 serial DTR/RTS preservation (`crates/dangofbt-device-tools/src/windows_serial.rs`), and read-only SlimeVR configuration import.
 - **UI styling and localization:** Use semantic tokens from `theme.json` and shared controls in `src/ui/` (no raw hex colors or direct `nsh/base` imports in feature pages). Add user-facing strings to Fluent `.ftl` catalogs under `assets/i18n/` and keep layouts RTL-safe.
 
 ## Local Development and Testing
@@ -81,7 +81,7 @@ Flags combine (for example, `scripts/verify.sh --nsh --fmt`).
 
 ### Targeted local commands
 
-`ext/dangofbt-native` has its own Cargo workspace. Cargo fetches the shared overlay, desktop capture and input crates from [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs). Run the commands covering every area you modified:
+Each `ext/*` crate (`ext/dangofbt-native`, `ext/dangofbt-viewport-nshm`, `ext/dangofbt-steamvr-nshm`) has its own Cargo workspace. Cargo fetches the shared overlay, desktop capture and input crates from [vr-overlay-rs](https://github.com/DangoVR/vr-overlay-rs). Run the commands covering every area you modified:
 
 ```sh
 # Core Rust workspace
@@ -90,9 +90,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p dangofbt-host --features hid,serial
 
-# Native NSH bridge (required after changing ext/dangofbt-native or shared Rust crates)
-cargo clippy --manifest-path ext/dangofbt-native/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path ext/dangofbt-native/Cargo.toml
+# Native NSH modules (required after changing ext/* or shared Rust crates)
+for manifest in ext/*/Cargo.toml; do
+  cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest"
+done
 
 # Architecture boundary and Fluent translation checks
 python3 -m unittest scripts/test_check_boundaries.py
@@ -141,7 +143,7 @@ Point `DANGOFBT_WIN_MIRROR` at an empty, dedicated directory on a Windows drive 
 DANGOFBT_WIN_MIRROR=/mnt/d/path-to-win-mirror scripts/sync-and-verify-win.sh
 ```
 
-Useful flags: `--no-package` (sync and verify without building the installer), `--sync-only` (documentation-only changes), and `--clear-ffi` (required after changing native exports in `ext/dangofbt-native/src/nsh_exports.rs`). Close `DangoFBT.exe` before rebuilding if it locks `.nsh\out\DangoFBT\`.
+Useful flags: `--no-package` (sync and verify without building the installer), `--sync-only` (documentation-only changes), and `--clear-ffi` (required after changing native exports in any `ext/*/src/`). Close `DangoFBT.exe` before rebuilding if it locks `.nsh\out\DangoFBT\`.
 
 ## Commits, Pull Requests, and Documentation
 

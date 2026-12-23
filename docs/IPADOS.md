@@ -40,7 +40,7 @@ A stalled control SET_REPORT during the initial hello permits passive v2 reads f
 
 ## OSCQuery on the local network
 
-Allow DangoFBT access to the local network on the iPad. The app declares `_oscjson._tcp` and `_osc._udp` in [nsh.json](../nsh.json). The iPad [Bonjour adapter](../crates/dangofbt-host/src/oscquery_http/bonjour.rs) uses [Apple DNS-SD](../crates/dangofbt-host/src/oscquery_http/bonjour.c) to publish these services and browse for VRChat clients. It resolves each client on the interface that found it, handles service removal and retries after permission changes. OSCQuery clients supply the OSC port through `/?HOST_INFO`. OSC UDP services advertise their port directly. The app can discover clients while tracker output is disabled.
+Allow DangoFBT access to the local network on the iPad. The app declares `_oscjson._tcp` and `_osc._udp` in [nsh.json](../nsh.json). The iPad [Bonjour adapter](../crates/dangofbt-bridge-osc/src/oscquery_http/bonjour.rs) uses [Apple DNS-SD](../crates/dangofbt-bridge-osc/src/oscquery_http/bonjour.c) to publish these services and browse for VRChat clients. It resolves each client on the interface that found it, handles service removal and retries after permission changes. OSCQuery clients supply the OSC port through `/?HOST_INFO`. OSC UDP services advertise their port directly. The app can discover clients while tracker output is disabled.
 
 These declared Bonjour services work without a raw multicast grant. [Apple requires a separate entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) for raw IP multicast and UDP broadcast, including Wi-Fi trackers that rely on broadcast discovery. Packaging retains it when the app profile grants it. For other profiles configure a Wi-Fi tracker to send directly to the iPad's LAN address on UDP 6969 if its firmware supports this. Radio trackers paired to a USB receiver use DriverKit independently of LAN permissions.
 
@@ -56,10 +56,11 @@ Direct USB trackers, physical v3 receivers, background operation and screen lock
 
 ```sh
 cargo clippy --manifest-path ext/dangofbt-native/Cargo.toml --target aarch64-apple-ios --lib -- -D warnings
+cargo clippy --manifest-path ext/dangofbt-viewport-nshm/Cargo.toml --target aarch64-apple-ios --lib -- -D warnings
 scripts/package-ipados.sh device
 ```
 
-Without signing inputs, inspect `.nsh/out/ios-device/DangoFBT.app/SystemExtensions/dev.dangovr.dangofbt.SlimeNRF.dext`. The arm64 DriverKit 22 binary and the arm64 iOS app can be checked locally. Installation requires provisioning both targets for the same development team.
+`dangofbt-steamvr-nshm` is omitted on iOS via `targets` in [nsh.json](../nsh.json). Without signing inputs, inspect `.nsh/out/ios-device/DangoFBT.app/SystemExtensions/dev.dangovr.dangofbt.SlimeNRF.dext`. The arm64 DriverKit 22 binary and the arm64 iOS app can be checked locally. Installation requires provisioning both targets for the same development team.
 
 ### Local development signing
 
