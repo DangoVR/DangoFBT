@@ -412,6 +412,8 @@ impl EgressBridge for OscSupervisorBridge {
 /// Configures optional session trials, ingress transports, and egress bridges before startup.
 pub struct ServerBuilder {
     options: HostOptions,
+    #[cfg(feature = "transport-hid-forward")]
+    forwarding: Option<Arc<crate::hid_forward::Forwarding>>,
     #[cfg(feature = "bridge-osc")]
     trial: Option<Arc<vrchat_trial::Trial>>,
     ingress: Vec<Box<dyn IngressTransport>>,
@@ -436,6 +438,8 @@ impl ServerBuilder {
     fn new(options: HostOptions) -> Self {
         Self {
             options,
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding: None,
             #[cfg(feature = "bridge-osc")]
             trial: None,
             ingress: Vec::new(),
@@ -452,6 +456,30 @@ impl ServerBuilder {
     ) -> Self {
         self.trial = trial.into();
         self
+    }
+
+    /// Configure exclusive USB relay mode before starting the physical watcher.
+    #[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
+    pub fn with_hid_relay(
+        mut self,
+        target: &str,
+        uri: Option<&str>,
+        name: &str,
+    ) -> io::Result<Self> {
+        self.forwarding = Some(Arc::new(crate::hid_forward::Forwarding::headless(
+            &self.options.config_dir,
+            target,
+            uri,
+            name,
+        )?));
+        self.options.enable_hid = true;
+        self.options.enable_desktop_ipc = false;
+        self.options.solarxr_ws_port = None;
+        self.options.solarxr_ws_compat_port = None;
+        self.options.udp_tracker_port = 0;
+        self.options.auto_allow_unknown_udp = false;
+        self.options.bindings_provider_auto_start = false;
+        Ok(self)
     }
 
     /// Registers an additional ingress transport to spawn during startup.
@@ -475,6 +503,8 @@ impl ServerBuilder {
     pub fn start(self) -> HostResult<RunningServer> {
         let Self {
             options,
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding,
             #[cfg(feature = "bridge-osc")]
             trial,
             ingress: custom_ingress,
@@ -603,6 +633,10 @@ impl ServerBuilder {
             .set_hid_firmware_hook(Arc::clone(&hid_firmware) as Arc<dyn HidFirmwareBridge>);
 
         let services = Arc::new(HostServices {
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding: forwarding.unwrap_or_else(|| {
+                Arc::new(crate::hid_forward::Forwarding::load(&options.config_dir))
+            }),
             #[cfg(feature = "bridge-osc")]
             vrc_osc,
             #[cfg(feature = "bridge-vmc")]
@@ -832,6 +866,8 @@ impl RunningServer {
                 .with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
             #[cfg(not(feature = "transport-slimenrf-legacy-ext"))]
             let transport = SlimeNrfHidTransport::new();
+            #[cfg(feature = "transport-hid-forward")]
+            let transport = transport.with_routing(self.handle.hid_forwarding());
             self.spawn_ingress(Box::new(transport))?;
         }
         #[cfg(not(all(
@@ -842,6 +878,12 @@ impl RunningServer {
             )
         )))]
         let _ = enable_hid;
+
+        #[cfg(feature = "transport-hid-forward")]
+        self.spawn_ingress(Box::new(crate::hid_forward::HidForwardTransport {
+            service: self.handle.hid_forwarding(),
+            firmware: Arc::clone(&self.handle.services.hid_firmware),
+        }))?;
 
         if run_host_checklist {
             let engine = self.handle();
@@ -1054,6 +1096,10 @@ impl RunningServer {
             return Ok(());
         }
         self.signal_shutdown();
+        #[cfg(feature = "transport-hid-forward")]
+        if let Some(worker) = self.handle.services.forwarding.take_shutdown_worker() {
+            self.workers.push(worker);
+        }
         let result = self.join_workers();
         #[cfg(feature = "device-ota")]
         self.handle.services.firmware.shutdown();

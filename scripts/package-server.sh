@@ -135,7 +135,7 @@ main() {
   trap cleanup_server_work EXIT
 
   local cargo_args=(
-    build --locked --release -p dangofbt-host --features hid,serial
+    build --locked --release -p dangofbt-host --features hid,serial,transport-hid-forward
     --bin dangofbt-server --message-format=json-render-diagnostics
   )
   if [ -n "$rust_target" ]; then

@@ -42,6 +42,8 @@ use dangofbt_transport_slimenrf::FirmwareRoutes;
 /// Feature-gated optional host service state attached to [`EngineHandle`].
 #[derive(Debug)]
 pub(super) struct HostServices {
+    #[cfg(feature = "transport-hid-forward")]
+    pub(super) forwarding: Arc<crate::hid_forward::Forwarding>,
     #[cfg(feature = "bridge-osc")]
     pub(super) vrc_osc: Arc<VrchatOscSharedState>,
     #[cfg(feature = "bridge-vmc")]
@@ -68,6 +70,12 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
+    /// Per-machine forwarding is kept out of the recorded engine and profiles.
+    #[cfg(feature = "transport-hid-forward")]
+    pub fn hid_forwarding(&self) -> Arc<crate::hid_forward::Forwarding> {
+        Arc::clone(&self.services.forwarding)
+    }
+
     /// Returns the underlying protocol-agnostic [`CoreHandle`].
     #[inline]
     #[must_use]

@@ -1,0 +1,372 @@
+//! Each USB handle is owned by one blocking thread. Only bounded messages
+//! and a wakeup cross into the network loop. No write survives a reconnect.
+use dangofbt_domain::{CaptureTime, MonoTime, PoseTime};
+use dangofbt_host_core::IngressPort;
+use dangofbt_protocol::hid::{HID_REPORT_SIZE, HidProtocolVersion};
+use dangofbt_protocol::hid_forward::{Descriptor, Frame, Report, WriteStatus};
+use dangofbt_transport_slimenrf::{
+    DongleLease, FirmwareRoutes, HidDeviceTransport, HidReceiverLoop, HidRouting, ReportTiming,
+};
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, SyncSender, TryRecvError},
+};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::Forwarding;
+
+pub(crate) const MAX_UNACKED: usize = 8;
+const POLL: Duration = Duration::from_millis(2);
+const ACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(crate) fn micros(duration: Duration) -> u64 {
+    duration.as_micros().try_into().unwrap_or(u64::MAX)
+}
+pub(crate) fn time(us: u64) -> MonoTime {
+    MonoTime::from_elapsed(Duration::from_micros(us))
+}
+
+pub(crate) enum UsbEvent {
+    Input(Report),
+    Ack(u32, WriteStatus),
+    Detach(u8),
+}
+pub(crate) struct UsbOpen {
+    pub descriptor: Descriptor,
+    pub events: Receiver<UsbEvent>,
+    pub writes: SyncSender<(u32, [u8; 64])>,
+    pub stopped: Arc<AtomicBool>,
+}
+
+impl Drop for UsbOpen {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+}
+
+impl HidRouting for Forwarding {
+    fn forwarding(&self) -> bool {
+        self.relay.load(Ordering::Acquire)
+    }
+    fn local_lease(&self) -> DongleLease {
+        self.owners.local()
+    }
+
+    fn forward(
+        &self,
+        device: &mut dyn HidDeviceTransport,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> io::Result<()> {
+        let (vid, pid) = device
+            .usb_ids()
+            .ok_or_else(|| io::Error::other("missing HID USB IDs"))?;
+        let descriptor = Descriptor {
+            vid,
+            pid,
+            serial: device.serial_number().map(str::to_owned),
+            product: device.product_string().map(str::to_owned),
+            manufacturer: device.manufacturer_string().map(str::to_owned),
+        };
+        if !descriptor.supported(true) {
+            return Err(io::Error::other("unsupported HID device"));
+        }
+        let direct = descriptor.direct();
+        let (tx, events) = mpsc::sync_channel(128);
+        let (writes, rx) = mpsc::sync_channel(MAX_UNACKED);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let usb = UsbOpen {
+            descriptor,
+            events,
+            writes,
+            stopped: stopped.clone(),
+        };
+        let mut usb = Some(usb);
+        // Do not even start reading until the host has been authenticated.
+        while !stop() {
+            let sender = self.lock().usb.clone();
+            if let Some(sender) = sender {
+                if sender.try_send(usb.take().expect("first attach")).is_err() {
+                    return Ok(());
+                }
+                self.wake();
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        let send = |event| -> io::Result<()> {
+            tx.try_send(event).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "HID relay queue disconnected or full",
+                )
+            })?;
+            self.wake();
+            Ok(())
+        };
+        let mut last = Instant::now();
+        let mut ota_until = last;
+        let mut buf = [0; HID_REPORT_SIZE];
+        let mut last_seq = 0;
+        'device: while !stop() && !stopped.load(Ordering::Acquire) {
+            while let Ok((seq, bytes)) = rx.try_recv() {
+                if stopped.load(Ordering::Acquire) || stop() {
+                    break 'device;
+                }
+                if seq <= last_seq {
+                    return Err(io::Error::other("repeated USB write sequence"));
+                }
+                last_seq = seq;
+                let status = match device.write_report(&bytes) {
+                    Ok(HID_REPORT_SIZE) => WriteStatus::Ok,
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => WriteStatus::Unsupported,
+                    _ => WriteStatus::IoError,
+                };
+                send(UsbEvent::Ack(seq, status))?;
+                if status == WriteStatus::IoError {
+                    send(UsbEvent::Detach(1))?;
+                    return Ok(());
+                }
+            }
+            let len = match device.read_report(&mut buf, POLL) {
+                Ok(n) => n,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    0
+                }
+                Err(e) => {
+                    let _ = send(UsbEvent::Detach(0));
+                    return Err(e);
+                }
+            };
+            let now = Instant::now();
+            if len == 0 {
+                if !direct && now >= ota_until && now.duration_since(last) >= Duration::from_secs(3)
+                {
+                    break;
+                }
+                continue;
+            }
+            let bytes = buf
+                .get(..len)
+                .ok_or_else(|| io::Error::other("oversized USB report"))?;
+            if bytes.chunks(16).any(|slot| slot.first() == Some(&0xf4)) {
+                ota_until = now + Duration::from_secs(15);
+            }
+            last = now;
+            let report = Report::new(micros(now.duration_since(self.started)), bytes)
+                .map_err(io::Error::other)?;
+            send(UsbEvent::Input(report))?;
+        }
+        let _ = send(UsbEvent::Detach(if stop() { 2 } else { 0 }));
+        Ok(())
+    }
+}
+
+pub(crate) struct InReport {
+    pub report: Report,
+    pub timing: ReportTiming,
+}
+
+impl InReport {
+    pub(crate) fn new(report: Report, arrival: u64, pose: Option<u64>) -> Self {
+        Self {
+            report,
+            timing: ReportTiming {
+                captured_at: CaptureTime(time(arrival)),
+                pose_time: pose.map(|us| PoseTime(time(us))),
+            },
+        }
+    }
+}
+
+pub(crate) enum HostEvent {
+    Write(Frame),
+    Identified(String),
+}
+
+pub(crate) struct HostPort {
+    pub lease: DongleLease,
+    pub inputs: SyncSender<InReport>,
+    pub acks: SyncSender<(u32, WriteStatus)>,
+    pub events: Receiver<HostEvent>,
+}
+
+impl HostPort {
+    pub(crate) fn start(
+        service: &Arc<Forwarding>,
+        descriptor: Descriptor,
+        ingress: IngressPort,
+        firmware: Arc<FirmwareRoutes>,
+    ) -> io::Result<Self> {
+        let (inputs, rx) = mpsc::sync_channel(256);
+        let (acks, ack) = mpsc::sync_channel(MAX_UNACKED);
+        let (tx, events) = mpsc::sync_channel(32);
+        let waker = service.waker.lock().expect("HID waker").clone();
+        let lease = service.owners.spawn_remote(move |lease| {
+            let transport = RemoteHidTransport {
+                descriptor,
+                rx,
+                ack,
+                tx,
+                waker,
+                seq: 0,
+                lease: lease.clone(),
+            };
+            let _ = HidReceiverLoop::from_ingress(ingress)
+                .with_empty_read_limit(None)
+                .with_ownership(lease)
+                .with_firmware_routes(firmware)
+                .run(transport, || false);
+        })?;
+        Ok(Self {
+            lease,
+            inputs,
+            acks,
+            events,
+        })
+    }
+}
+
+/// A remote USB session uses exactly the same decoder and firmware routes as
+/// a local device. One synchronous outstanding write is a strict bound on
+/// *unacknowledged* writes and also probes input-only v2 receivers correctly.
+pub(crate) struct RemoteHidTransport {
+    descriptor: Descriptor,
+    rx: Receiver<InReport>,
+    ack: Receiver<(u32, WriteStatus)>,
+    tx: SyncSender<HostEvent>,
+    waker: Option<Arc<mio::Waker>>,
+    seq: u32,
+    lease: DongleLease,
+}
+
+fn disconnected() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "HID link lost, outstanding write outcome indeterminate",
+    )
+}
+
+impl RemoteHidTransport {
+    fn send(&self, event: HostEvent) -> io::Result<()> {
+        if self.lease.stopped() {
+            return Err(disconnected());
+        }
+        self.tx.try_send(event).map_err(|_| disconnected())?;
+        if let Some(waker) = &self.waker {
+            waker.wake()?;
+        }
+        Ok(())
+    }
+
+    fn next(
+        &self,
+        buf: &mut [u8; 64],
+        timeout: Duration,
+    ) -> io::Result<Option<(usize, ReportTiming)>> {
+        if self.lease.stopped() {
+            return Err(disconnected());
+        }
+        match self.rx.recv_timeout(timeout) {
+            Ok(input) if !self.lease.stopped() => {
+                let bytes = input.report.bytes();
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(Some((bytes.len(), input.timing)))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            _ => Err(disconnected()),
+        }
+    }
+}
+
+impl HidDeviceTransport for RemoteHidTransport {
+    fn read_report(&mut self, buf: &mut [u8; 64], timeout: Duration) -> io::Result<usize> {
+        Ok(self.next(buf, timeout)?.map_or(0, |v| v.0))
+    }
+
+    fn read_report_timed(
+        &mut self,
+        buf: &mut [u8; 64],
+        timeout: Duration,
+        now: &dyn Fn() -> CaptureTime,
+    ) -> io::Result<(usize, ReportTiming)> {
+        Ok(self
+            .next(buf, timeout)?
+            .unwrap_or_else(|| (0, now().into())))
+    }
+
+    fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let bytes = buf.try_into().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a 64-byte USB output report",
+            )
+        })?;
+        self.seq = self.seq.checked_add(1).ok_or_else(disconnected)?;
+        self.send(HostEvent::Write(Frame::Out {
+            seq: self.seq,
+            bytes,
+        }))?;
+        let deadline = Instant::now() + ACK_TIMEOUT;
+        while !self.lease.stopped() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.lease.stop();
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "USB write outcome indeterminate",
+                ));
+            }
+            match self
+                .ack
+                .recv_timeout(remaining.min(Duration::from_millis(20)))
+            {
+                Ok((seq, status)) if seq == self.seq => {
+                    return match status {
+                        WriteStatus::Ok => Ok(64),
+                        WriteStatus::Unsupported => Err(io::ErrorKind::Unsupported.into()),
+                        WriteStatus::IoError => Err(io::Error::other("remote USB output failed")),
+                    };
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                _ => break,
+            }
+        }
+        Err(disconnected())
+    }
+    fn set_protocol_mode(&mut self, mode: HidProtocolVersion) -> io::Result<()> {
+        self.send(HostEvent::Write(Frame::Mode(mode)))
+    }
+    fn dongle_identified(&self, id: &str) {
+        let _ = self.send(HostEvent::Identified(id.to_owned()));
+    }
+    fn usb_ids(&self) -> Option<(u16, u16)> {
+        Some((self.descriptor.vid, self.descriptor.pid))
+    }
+    fn serial_number(&self) -> Option<&str> {
+        self.descriptor.serial.as_deref()
+    }
+    fn product_string(&self) -> Option<&str> {
+        self.descriptor.product.as_deref()
+    }
+    fn manufacturer_string(&self) -> Option<&str> {
+        self.descriptor.manufacturer.as_deref()
+    }
+}
+
+pub(crate) fn next_usb(usb: &UsbOpen) -> io::Result<Option<UsbEvent>> {
+    match usb.events.try_recv() {
+        Ok(event) => Ok(Some(event)),
+        Err(TryRecvError::Empty) => Ok(None),
+        Err(TryRecvError::Disconnected) => Err(disconnected()),
+    }
+}

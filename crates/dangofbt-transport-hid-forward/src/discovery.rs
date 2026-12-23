@@ -1,0 +1,203 @@
+//! Discovery is independent of both the VRChat bridge and QUIC timers.
+//! No TXT key (including the fingerprint) is passed to the trust store.
+use std::collections::BTreeMap;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::{
+    Discovered, Forwarding, Mode, driver,
+    identity::{decode, encode},
+    session::Resources,
+    settings::valid_name,
+};
+use dangofbt_host_core::{
+    CoreHandle,
+    mdns::{Announcement, Discovery, Resolved, local_ipv4},
+};
+
+const SERVICE: &str = "_dangofbt-hid._udp.local.";
+
+pub(crate) fn with_discovery(shared: Resources, core: CoreHandle) -> io::Result<()> {
+    if shared.control.bind_loopback_only() {
+        return driver::run(shared, core);
+    }
+    let service = shared.service.clone();
+    thread::scope(|scope| {
+        let (stop, done) = mpsc::channel::<()>();
+        thread::Builder::new()
+            .name("dangofbt-hid-discovery".into())
+            .spawn_scoped(scope, move || run(&service, &done))?;
+        // A panic also drops this sender before the scope joins the browser.
+        let _stop = stop;
+        driver::run(shared, core)
+    })
+}
+
+fn advertised(name: &str, port: u16, fp: &[u8; 32]) -> Announcement {
+    let id = u64::from_be_bytes(fp[..8].try_into().expect("prefix"));
+    Announcement {
+        instance: format!("DangoFBT-{id:016x}"),
+        port,
+        txt: vec![
+            ("v".into(), "1".into()),
+            ("name".into(), name.into()),
+            ("fp".into(), encode(fp)),
+        ],
+    }
+}
+
+fn resolve(rows: Vec<Resolved>, own: Option<&str>) -> Vec<Discovered> {
+    let mut targets = BTreeMap::new();
+    for row in rows {
+        let text = |k: &str| row.txt.get(k).and_then(|v| std::str::from_utf8(v).ok());
+        let Some(fp) = text("fp") else { continue };
+        let ip = row.address.ip();
+        if text("v") != Some("1")
+            || decode::<32>(fp).is_err()
+            || own == Some(fp)
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || row.address.port() == 0
+        {
+            continue;
+        }
+        let Ok(name) = valid_name(text("name").unwrap_or(&row.instance)) else {
+            continue;
+        };
+        // Prefer routable IPv4 for dual-stack peers. Keep IPv6 scopes intact.
+        let priority = match ip {
+            std::net::IpAddr::V4(ip) if !ip.is_link_local() => 0,
+            std::net::IpAddr::V6(ip) if !ip.is_unicast_link_local() => 1,
+            _ => 2,
+        };
+        let key = (priority, row.address, name);
+        targets
+            .entry(fp.to_owned())
+            .and_modify(|old| {
+                if key < *old {
+                    *old = key.clone()
+                }
+            })
+            .or_insert(key);
+    }
+    targets
+        .into_iter()
+        .take(64)
+        .map(|(fingerprint, (_, address, name))| Discovered {
+            fingerprint,
+            address: address.to_string(),
+            name,
+        })
+        .collect()
+}
+
+fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
+    let mut active = None;
+    let mut last = (None, false);
+    let mut retry = Instant::now();
+    let mut refresh = Instant::now();
+    loop {
+        let (advert, browse, own) = {
+            let state = service.lock();
+            let id = state.identity.as_ref();
+            let advert = if state.config.mode == Mode::Host && state.status.listening {
+                id.map(|id| advertised(&state.config.name, state.config.port, &id.fp))
+            } else {
+                None
+            };
+            (advert, state.status.browsing, id.map(|id| encode(&id.fp)))
+        };
+        let now = Instant::now();
+        if last.0 != advert || last.1 != browse {
+            active = None;
+            last = (advert.clone(), browse);
+            retry = now;
+            refresh = now;
+            let mut state = service.lock();
+            state.status.discovered.clear();
+            state.status.discovery_error = None;
+            state.status.local_address = None;
+        }
+        let enabled = advert.is_some() || browse;
+        if now >= refresh
+            && let Some(advert) = &advert
+        {
+            let addr = local_ipv4()
+                .ok()
+                .map(|ip| SocketAddr::from((ip, advert.port)).to_string());
+            service.lock().status.local_address = addr;
+            refresh = now + Duration::from_secs(5);
+        }
+        if enabled && now >= retry {
+            let update = (|| -> io::Result<Vec<Resolved>> {
+                if active.is_none() {
+                    active = Some(Discovery::open(SERVICE, advert.as_ref(), browse)?)
+                }
+                active.as_mut().expect("open browser").snapshot()
+            })();
+            match update {
+                Ok(rows) => {
+                    let found = resolve(rows, own.as_deref());
+                    let mut state = service.lock();
+                    state.status.discovery_error = None;
+                    if state.status.browsing {
+                        state.status.discovered = found
+                    }
+                }
+                Err(e) => {
+                    active = None;
+                    retry = now + Duration::from_secs(5);
+                    let mut state = service.lock();
+                    state.status.discovered.clear();
+                    state.status.discovery_error = Some(e.to_string());
+                }
+            }
+        }
+        let delay = if enabled { 200 } else { 500 };
+        if !matches!(
+            done.recv_timeout(Duration::from_millis(delay)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn row(addr: &str, fp: u8) -> Resolved {
+        let a = advertised("Hôte", 21120, &[fp; 32]);
+        Resolved {
+            instance: a.instance,
+            address: addr.parse().unwrap(),
+            txt: a
+                .txt
+                .into_iter()
+                .map(|(k, v)| (k, v.into_bytes()))
+                .collect(),
+            slot: 0,
+        }
+    }
+    #[test]
+    fn discovery_deduplicates_and_filters_unusable_and_self_records() {
+        let mut invalid = row("192.0.2.3:66", 2);
+        invalid.txt.insert("fp".into(), vec![255]);
+        let rows = vec![
+            row("[2001:db8::5]:99", 1),
+            row("192.0.2.3:66", 1),
+            invalid,
+            row("[fe80::2%4]:99", 3),
+            row("224.0.0.1:123", 5),
+            row("192.0.2.1:88", 4),
+        ];
+        let found = resolve(rows, Some(&encode(&[4; 32])));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "Hôte");
+        assert!(found.iter().any(|r| r.address == "[fe80::2%4]:99"));
+        assert!(found.iter().any(|r| r.address == "192.0.2.3:66"));
+    }
+}
