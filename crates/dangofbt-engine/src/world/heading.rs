@@ -31,11 +31,12 @@ impl World {
         if global_enabled && self.continuous_calibration_bypassed {
             return;
         }
-        if self.last_heading_slot_at.is_some()
-            && self.heading.last_step_at().is_some_and(|prev| {
-                at.checked_since(prev)
-                    .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
-            })
+        // Full reset clears the estimator's clock between slots. Keep pacing
+        // from the previous slot until the estimator has stepped again.
+        if let Some(slot) = self.last_heading_slot_at
+            && at
+                .checked_since(self.heading.last_step_at().unwrap_or(slot))
+                .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
         {
             return;
         }

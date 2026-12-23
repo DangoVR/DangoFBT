@@ -94,6 +94,23 @@ fn active_hip() -> (World, SkeletonSolver, TrackerKey, LiveChannel) {
 }
 
 #[test]
+fn full_reset_preserves_the_local_heading_slot_cadence() {
+    let (mut world, mut solver, _, _) = active_hip();
+    let mut sink = NoopSink;
+    let ms = |n| MonoTime::from_elapsed(Duration::from_millis(n));
+    world.step_heading_slot(ms(100), &mut solver, &mut sink);
+    world.heading.on_full_reset();
+    // Full reset clears the estimator's derivatives between two 50 Hz slots.
+    // The 250 Hz engine tick must not start another slot four ms later.
+    world.step_heading_slot(ms(104), &mut solver, &mut sink);
+    assert_eq!(world.last_heading_slot_at, Some(ms(100)));
+    assert!(world.heading.last_step_at().is_none());
+    world.step_heading_slot(ms(120), &mut solver, &mut sink);
+    assert_eq!(world.last_heading_slot_at, Some(ms(120)));
+    assert_eq!(world.heading.last_step_at(), Some(ms(120)));
+}
+
+#[test]
 fn hid_heading_delay_never_rewinds_and_ignores_unassigned_receivers() {
     let (mut world, mut solver, _, hip) = active_hip();
     let mut sink = NoopSink;
