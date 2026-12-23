@@ -19,7 +19,9 @@ Use a SlimeNRF receiver on a different computer or Android device from the one r
 
 Check the host's **Network address** before choosing **Copy pairing link**. Replace the suggested address if the relay reaches a different interface, VPN name or mapped port. Transfer the entire `dhid://` link privately and paste it into **Host address or pairing link** on the relay. The link includes a secret. Avoid putting it in screenshots, logs or issue reports. Successful use, a new link, cancellation or stopping the listener invalidates it. Once paired, both devices remember the peer.
 
-DNS-SD discovery uses `_dangofbt-hid._udp.local.` independently of OSCQuery. Networks that filter multicast can still use a manual address. Across networks, use a reachable VPN address, direct IPv6 or an appropriate UDP mapping. The app does not provide a public rendezvous or relay service.
+DNS-SD discovery uses `_dangofbt-hid._udp.local.` independently of OSCQuery. On a Linux host with several adapters, announcements use the interface selected by the IPv4 multicast route if it can join the group. Both IPv4 and IPv6 addresses on that link are eligible. The host checks for route changes every five seconds.
+
+If **Find hosts** stays empty, check that the devices share a LAN and that multicast is allowed. To connect through another interface or a network that filters multicast, enter the host’s reachable address and UDP port manually. Across networks, use a VPN address, direct IPv6 or an appropriate UDP mapping. The app does not provide a public rendezvous or relay service.
 
 ### Headless relay
 
@@ -58,7 +60,13 @@ cargo test -p dangofbt-transport-hid-forward
 cargo test -p dangofbt-host --features hid,serial,transport-hid-forward --test hid_forward
 ```
 
-With the receiver free and a local network available, the ignored tests exercise discovery, a real receiver, metadata requests, local handback and the headless CLI. They use temporary configurations. Close any app that already owns the USB device first.
+To check discovery and two-sided approval on a LAN without a receiver, run the following test. It briefly advertises a host, resolves it and completes a QUIC connection.
+
+```sh
+cargo test -p dangofbt-host --features transport-hid-forward --test hid_forward discover_and_pair_without_oscquery -- --ignored --nocapture
+```
+
+With the receiver free and a local network available, run all the ignored tests to also exercise the physical receiver, metadata requests, local handback and the headless CLI. They use temporary configurations. Close any app that already owns the USB device first.
 
 ```sh
 cargo test -p dangofbt-host --features hid,serial,transport-hid-forward --test hid_forward -- --ignored --test-threads=1 --nocapture
