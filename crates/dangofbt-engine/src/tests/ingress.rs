@@ -525,3 +525,56 @@ fn hid_tracker_without_imu_or_rotation_keeps_error_status_across_rssi_telemetry(
     assert_eq!(row.rotation_deg, None);
     assert_eq!(row.hardware.as_ref().map(|h| h.imu_type), Some(0));
 }
+
+#[test]
+fn hid_freshness_is_per_channel_and_late_motion_does_not_refresh_watchdog() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let tracker = channel(1, 0);
+    admit(&mut ring, 0, open(tracker, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            tracker,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [3; 8],
+            },
+            None,
+        ),
+    );
+    let mut push = |arrival, pose, rot: Option<f32>, accel: Option<f32>| {
+        admit(
+            &mut ring,
+            arrival,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: tracker,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(arrival)),
+                    pose_time: PoseTime(ms(pose)),
+                    rotation: rot
+                        .map(|y| RawRotation::from_wire_xyzw([0.0, y, 0.0, (1.0 - y * y).sqrt()])),
+                    accel_mps2: accel.map(|x| Vector::new(x, 0.0, 0.0)),
+                    position: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+    };
+    push(100, 90, Some(0.0), Some(0.1));
+    push(130, 120, None, Some(1.0));
+    push(140, 110, Some(0.5), Some(8.0));
+    push(1950, 100, Some(0.25), None);
+    core.advance(ring.seal(ms(1950)), &mut out);
+    let overview = core.project_overview();
+    let row = &overview.trackers[0];
+    assert_eq!(row.rotation_xyzw.unwrap()[1], 0.5);
+    assert_eq!(row.accel_mps2, Some([1.0, 0.0, 0.0]));
+    assert_eq!(out.imu_samples.len(), 3);
+    core.advance(ring.seal(ms(2150)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+}

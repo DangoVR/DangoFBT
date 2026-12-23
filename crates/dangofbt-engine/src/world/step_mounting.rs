@@ -429,6 +429,29 @@ impl World {
         }
     }
 
+    /// Retain the diagnostic marker paired with the raw wire record, without
+    /// rewinding the guided attempt or invalidating a newer live pose.
+    pub(super) fn record_late_step_sample(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        sample: &RawSample,
+    ) {
+        if (!fresh(at, sample.pose_time.0) || !fresh(at, sample.captured_at.0))
+            && self.calibration.resets.lifecycle() == ResetLifecycle::Running
+            && !self.calibration.resets.step_mounting.paused()
+            && let Some(bone) = self
+                .calibration
+                .step_cursors
+                .get(&key)
+                .and_then(|cursor| cursor.recorded_bone)
+        {
+            self.calibration
+                .step_recorder
+                .push(StepEvent::Gap(at, bone, StepGap::Stale));
+        }
+    }
+
     pub(super) fn update_step_recording(&mut self, at: MonoTime) {
         let recorder = &mut self.calibration.step_recorder;
         if recorder.current.is_none() {

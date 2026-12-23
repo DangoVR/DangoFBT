@@ -31,21 +31,58 @@ impl World {
         if global_enabled && self.continuous_calibration_bypassed {
             return;
         }
-        if self.last_heading_slot_at.is_some_and(|prev| {
-            at.checked_since(prev)
-                .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
-        }) {
+        if self.last_heading_slot_at.is_some()
+            && self.heading.last_step_at().is_some_and(|prev| {
+                at.checked_since(prev)
+                    .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
+            })
+        {
             return;
         }
-        let previous_target = self.last_heading_slot_at.replace(at).map(|prev| {
+        // Store the aligned slot relative to the original 60 ms lag. For local
+        // input this is exactly the v3 checkpoint value. The estimator already
+        // records the actual step time, so no new replay state is needed.
+        let extra = self
+            .trackers
+            .iter()
+            .filter_map(|row| {
+                let bone = row.assigned_bone?;
+                let input = self.inputs.get(&row.key)?;
+                if row.fallback_active
+                    || row.status != super::OK
+                    || !matches!(
+                        input.origin,
+                        dangofbt_domain::TransportOrigin::HidLegacy
+                            | dangofbt_domain::TransportOrigin::HidV3
+                    )
+                    || dangofbt_state::hand_side_for_bone(bone)
+                        .is_some_and(|side| self.trackers.hand_controller(side) == Some(row.key))
+                {
+                    return None;
+                }
+                let captured = input.last_rotation_at?.0;
+                if at.checked_since(captured)? > ROTATION_FRESH_HOLD_MAX {
+                    return None;
+                }
+                let delay = captured.checked_since(input.raw?.0.0)?;
+                Some(
+                    (delay.min(Duration::from_millis(200)) + HEADING_SLOT_INTERVAL)
+                        .saturating_sub(ALIGN_LAG),
+                )
+            })
+            .max()
+            .unwrap_or_default();
+        let aligned = MonoTime::from_elapsed(at.as_duration().saturating_sub(extra));
+        let slot = self
+            .last_heading_slot_at
+            .map_or(aligned, |prev| aligned.max(prev));
+        let target_at = |slot: MonoTime| {
             PoseTime(MonoTime::from_elapsed(
-                prev.as_duration().saturating_sub(ALIGN_LAG),
+                slot.as_duration().saturating_sub(ALIGN_LAG),
             ))
-        });
-
-        let target = PoseTime(MonoTime::from_elapsed(
-            at.as_duration().saturating_sub(ALIGN_LAG),
-        ));
+        };
+        let previous_target = self.last_heading_slot_at.replace(slot).map(target_at);
+        let target = target_at(slot);
 
         self.heading_scratch.clear();
         let mut slot_keys: [Option<(TrackerKey, bool, ActiveStatus)>; BONE_COUNT] =
@@ -570,188 +607,5 @@ fn sampled_raw_for_heading(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use dangofbt_domain::{
-        BoneState, CaptureTime, ChannelIndex, Command, HardwareTrackerId, IngressEvent,
-        LiveChannel, PoseFrame, RawSample, Revision, SessionId, TrackerHardwareMeta,
-        TransportOrigin, Vector,
-    };
-    use dangofbt_state::{PersistentSnapshot, SettingsProfile};
-
-    #[derive(Default)]
-    struct NoopSink;
-    impl EngineSink for NoopSink {
-        fn on_pose_solved(&mut self, _frame: &PoseFrame) {}
-        fn on_effect(&mut self, _effect: crate::EngineEffect) {}
-    }
-
-    fn active_hip() -> (World, SkeletonSolver, TrackerKey, LiveChannel) {
-        let mut settings = SettingsProfile::default();
-        settings.set_continuous_calibration_enabled(true);
-        let mut snapshot = PersistentSnapshot::new(Revision(0));
-        snapshot = PersistentSnapshot::from_profiles(
-            Revision(0),
-            snapshot.global().clone(),
-            settings,
-            snapshot.user().clone(),
-            snapshot.devices().clone(),
-        );
-        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
-        let mut world = World::new(&snapshot);
-        let mut sink = NoopSink;
-
-        let channel = LiveChannel {
-            session: SessionId(std::num::NonZeroU64::MIN),
-            channel: ChannelIndex(0),
-        };
-        let id = HardwareTrackerId::HidRadioV3 {
-            hardware_id: [0x61; 8],
-        };
-        let at = MonoTime::from_elapsed(Duration::from_millis(100));
-        world.ingress(
-            at,
-            &IngressEvent::SessionOpened {
-                session: channel.session,
-                origin: TransportOrigin::HidV3,
-            },
-            &mut solver,
-            &mut sink,
-        );
-        world.ingress(
-            at,
-            &IngressEvent::TrackerRegistered {
-                channel,
-                identity: TrackerIdentity::Persistent(id),
-                meta: TrackerHardwareMeta {
-                    imu_type: 3,
-                    intended_role: Some(Bone::Hip),
-                    ..TrackerHardwareMeta::default()
-                },
-            },
-            &mut solver,
-            &mut sink,
-        );
-        let key = world.trackers.iter().next().unwrap().key;
-        let epoch = world.profile_epoch();
-        world.command(
-            at,
-            std::num::NonZeroU64::MIN,
-            &Command::AssignTracker {
-                tracker: key,
-                epoch,
-                bone: Some(Bone::Hip),
-            },
-            &mut solver,
-            &mut sink,
-        );
-
-        world.ingress(
-            at,
-            &IngressEvent::Sample {
-                channel,
-                sample: RawSample {
-                    captured_at: CaptureTime(at),
-                    pose_time: PoseTime(at),
-                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
-                    position: None,
-                    accel_mps2: Some(Vector::new(1.0, 0.0, 0.0)),
-                    mag_ut: None,
-                },
-            },
-            &mut solver,
-            &mut sink,
-        );
-
-        (world, solver, key, channel)
-    }
-
-    #[test]
-    fn reset_statistics_do_not_change_the_heading_response() {
-        let (mut world, mut solver, key, channel) = active_hip();
-        let mut sink = NoopSink;
-        let mut replay = |with_history: bool| {
-            if with_history {
-                let drift = world.telemetry.drift_estimators.get_mut(&key).unwrap();
-                drift.record(MonoTime::from_elapsed(Duration::ZERO), 0.0);
-                assert!(drift.record(MonoTime::from_elapsed(Duration::from_secs(60)), 30.0));
-            }
-            world.heading.reset_all();
-            let start = if with_history { 70_000 } else { 65_000 };
-            for tick in 0..=160 {
-                let at = MonoTime::from_elapsed(Duration::from_millis(start + tick * 20));
-                let yaw = ((tick as f32 - 65.0).max(0.0) * 0.012).to_radians();
-                let q = dangofbt_solver::yaw_rotation(yaw);
-                world.ingress(
-                    at,
-                    &IngressEvent::Sample {
-                        channel,
-                        sample: RawSample {
-                            captured_at: CaptureTime(at),
-                            pose_time: PoseTime(at),
-                            rotation: Some(RawRotation::from_wire_xyzw(q.xyzw())),
-                            position: None,
-                            accel_mps2: None,
-                            mag_ut: None,
-                        },
-                    },
-                    &mut solver,
-                    &mut sink,
-                );
-                world.step_heading_slot(at, &mut solver, &mut sink);
-            }
-            world.inputs[&key].heading_yaw_rad.to_degrees()
-        };
-        let before = replay(false);
-        let after = replay(true);
-        assert!(
-            before < -0.5 && (after - before).abs() < 0.01,
-            "{before} vs {after}"
-        );
-    }
-
-    #[test]
-    fn bypass_toggle_with_zero_new_packets_updates_solver_world_acceleration_and_keeps_raw_row_accel()
-     {
-        let (mut world, mut solver, key, _) = active_hip();
-        let mut sink = NoopSink;
-        // Simulate a learned 90 deg yaw correction and project with Continuous Calibration active.
-        let yaw_rad = std::f32::consts::FRAC_PI_2;
-        world.inputs.get_mut(&key).unwrap().heading_yaw_rad = yaw_rad;
-        world.apply_continuous_calibration_projection(&mut solver);
-        let active_accel = world.inputs[&key].last_sent_acceleration.unwrap();
-        assert!(
-            active_accel.0[0].abs() < 1e-4 && (active_accel.0[2] + 1.0).abs() < 1e-4,
-            "expected active solver world accel ~(0, 0, -1), got {active_accel:?}"
-        );
-        assert_eq!(
-            world.trackers.get(key).unwrap().accel_mps2,
-            Some([1.0, 0.0, 0.0])
-        );
-
-        // Toggle bypass ON with ZERO new packets: solver world accel rotates to unadjusted (1, 0, 0),
-        // while UI row.accel_mps2 remains raw sensor accel (1, 0, 0).
-        world
-            .cmd_set_continuous_calibration_bypass(true, &mut solver, &mut sink)
-            .unwrap();
-        let bypassed_accel = world.inputs[&key].last_sent_acceleration.unwrap();
-        assert!(
-            (bypassed_accel.0[0] - 1.0).abs() < 1e-4 && bypassed_accel.0[2].abs() < 1e-4,
-            "expected unadjusted solver world accel ~(1, 0, 0) while bypassed, got {bypassed_accel:?}"
-        );
-        assert_eq!(
-            world.trackers.get(key).unwrap().accel_mps2,
-            Some([1.0, 0.0, 0.0])
-        );
-
-        // Toggle bypass OFF with ZERO new packets: solver world accel rotates back to (0, 0, -1).
-        world
-            .cmd_set_continuous_calibration_bypass(false, &mut solver, &mut sink)
-            .unwrap();
-        let resumed_accel = world.inputs[&key].last_sent_acceleration.unwrap();
-        assert!(
-            resumed_accel.0[0].abs() < 1e-4 && (resumed_accel.0[2] + 1.0).abs() < 1e-4,
-            "expected calibrated solver world accel ~(0, 0, -1) after resume, got {resumed_accel:?}"
-        );
-    }
-}
+#[path = "../tests/heading_slots.rs"]
+mod tests;

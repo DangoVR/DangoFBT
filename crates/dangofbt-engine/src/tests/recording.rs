@@ -207,3 +207,84 @@ fn checkpoint_keeps_pending_profile_and_live_channels_without_private_names() {
         assert_frame_bits(out.poses.last().unwrap(), replay.poses.last().unwrap());
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn hid_clock_changes_and_late_samples_replay_identically_after_seek() {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let mut core = engine();
+            let mut out = Collect::default();
+            let mut ring = AdmissionRing::new(64, 8);
+            let ch = channel(1, 0);
+            admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+            admit(
+                &mut ring,
+                0,
+                registered(
+                    ch,
+                    HardwareTrackerId::HidRadioV3 {
+                        hardware_id: [5; 8],
+                    },
+                    Some(Bone::Hip),
+                ),
+            );
+            admit(&mut ring, 0, sample(ch, 0, 0.01));
+            core.advance(ring.seal(ms(0)), &mut out);
+            let snapshot = core.project_overview();
+            admit(
+                &mut ring,
+                1,
+                command(
+                    1,
+                    Command::AssignTracker {
+                        tracker: snapshot.trackers[0].key,
+                        epoch: snapshot.profile_epoch,
+                        bone: Some(Bone::Hip),
+                    },
+                ),
+            );
+            let delayed = |arrival: u64, pose| {
+                let mut event = sample(ch, pose, pose as f32 * 0.002);
+                if let WorldInput::Ingress(IngressEvent::Sample { sample, .. }) = &mut event {
+                    sample.captured_at = CaptureTime(ms(arrival));
+                }
+                event
+            };
+            for t in (20..=300).step_by(20) {
+                admit(&mut ring, t, delayed(t, t - 10));
+                core.advance(ring.seal(ms(t)), &mut out);
+            }
+            let mut checkpoint = core.recording_checkpoint();
+            let mut aliases = RecordingAliases::default();
+            checkpoint.redact_recording(&mut aliases);
+            let cfg = bincode::config::standard();
+            let bytes = bincode::encode_to_vec(checkpoint, cfg).unwrap();
+            let (mut restored, _) =
+                bincode::decode_from_slice::<TrackingCore, _>(&bytes, cfg).unwrap();
+            restored.validate_recording().unwrap();
+            let mut replay = Collect::default();
+            for t in (320..=1_000).step_by(20) {
+                let lag = if t < 740 { 125 } else { 7 };
+                admit(&mut ring, t, delayed(t, t - lag));
+                if t % 80 == 0 {
+                    admit(&mut ring, t, delayed(t, t - lag - 53));
+                }
+                let sealed = ring.seal(ms(t));
+                let mut batch = ReplayBatch {
+                    horizon: sealed.horizon,
+                    events: sealed.events.to_vec(),
+                };
+                out.poses.clear();
+                replay.poses.clear();
+                core.advance(sealed, &mut out);
+                batch.redact_recording(&mut aliases);
+                restored.advance(batch.as_advance(), &mut replay);
+                assert_eq!(out.poses.len(), replay.poses.len());
+                assert_frame_bits(out.poses.last().unwrap(), replay.poses.last().unwrap());
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
