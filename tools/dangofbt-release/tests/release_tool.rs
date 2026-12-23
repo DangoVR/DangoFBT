@@ -699,6 +699,319 @@ fn check_inputs_rejects_mismatched_versions_workspace_independent_crate_and_miss
     assert!(err.to_string().contains("dangofbt-native/Cargo.toml"));
 }
 
+#[test]
+fn check_inputs_validates_multiple_ext_crates_and_rejects_sibling_drift() {
+    let tmp = TempDir::new("inputs-multi-ext");
+    let repo = tmp.path().join("repo");
+    let app_ver = "27.1.0";
+    let stale_ver = "26.12.0-beta.2";
+    create_synthetic_repo(
+        &repo,
+        app_ver,
+        5,
+        stale_ver,
+        "## [27.1.0]\n- Release.\n",
+        "## [27.1.0]\n- 发布。\n",
+    );
+
+    let opts = CheckInputsOptions {
+        repo_root: repo.clone(),
+        channel: Some(Channel::Stable),
+        expected_version: Some(app_ver.into()),
+        previous_version: Some(stale_ver.into()),
+        previous_build: Some(4),
+        require_notes: true,
+        allow_unreleased: false,
+        out_notes_dir: None,
+    };
+
+    let valid_nsh_json = serde_json::to_string_pretty(&json!({
+        "name": "DangoFBT",
+        "id": "dev.dangovr.dangofbt",
+        "version": app_ver,
+        "build": 5,
+        "dependencies": {
+            "dangofbt-native": {
+                "path": "ext/dangofbt-native",
+                "version": format!("={app_ver}")
+            },
+            "dangofbt-viewport-nshm": {
+                "path": "ext/dangofbt-viewport-nshm",
+                "version": format!("={app_ver}")
+            },
+            "external-nshm": {
+                "version": "1.0.0"
+            }
+        }
+    }))
+    .expect("nsh.json");
+    let valid_nsh_lock = serde_json::to_string_pretty(&json!({
+        "version": 2,
+        "packages": [
+            {
+                "name": "dangofbt-native",
+                "version": app_ver,
+                "path": "ext/dangofbt-native",
+                "module": "dangofbt-native"
+            },
+            {
+                "name": "dangofbt-viewport-nshm",
+                "version": app_ver,
+                "path": "ext/dangofbt-viewport-nshm",
+                "module": "dangofbt-viewport-nshm"
+            }
+        ]
+    }))
+    .expect("nsh.lock");
+    let valid_sibling_cargo = format!(
+        "[package]\nname = \"dangofbt-viewport-nshm\"\nversion = \"{app_ver}\"\nedition = \"2024\"\n"
+    );
+    let valid_sibling_lock = format!(
+        r#"version = 4
+
+[[package]]
+name = "dangofbt-viewport-nshm"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-domain"
+version = "{stale_ver}"
+
+[[package]]
+name = "dangofbt-host"
+version = "{app_ver}"
+"#
+    );
+    let valid_native_lock = format!(
+        r#"version = 4
+
+[[package]]
+name = "dangofbt-native"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-viewport-nshm"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-domain"
+version = "{stale_ver}"
+
+[[package]]
+name = "dangofbt-host"
+version = "{app_ver}"
+"#
+    );
+
+    let valid_native_cargo = format!(
+        r#"[package]
+name = "dangofbt-native"
+version = "{app_ver}"
+edition = "2024"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+dangofbt-viewport-nshm = {{ path = "../dangofbt-viewport-nshm", optional = true }}
+"#
+    );
+
+    write_file(&repo.join("nsh.json"), valid_nsh_json.as_bytes());
+    write_file(&repo.join("nsh.lock"), valid_nsh_lock.as_bytes());
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.toml"),
+        valid_native_cargo.as_bytes(),
+    );
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.toml"),
+        valid_sibling_cargo.as_bytes(),
+    );
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.lock"),
+        valid_sibling_lock.as_bytes(),
+    );
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.lock"),
+        valid_native_lock.as_bytes(),
+    );
+
+    check_inputs(&opts).expect("multi-ext repo with aligned versions should pass");
+
+    // 1. Stale sibling version in nsh.json must fail.
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_string_pretty(&json!({
+            "name": "DangoFBT",
+            "id": "dev.dangovr.dangofbt",
+            "version": app_ver,
+            "build": 5,
+            "dependencies": {
+                "dangofbt-native": {
+                    "path": "ext/dangofbt-native",
+                    "version": format!("={app_ver}")
+                },
+                "dangofbt-viewport-nshm": {
+                    "path": "ext/dangofbt-viewport-nshm",
+                    "version": format!("={stale_ver}")
+                }
+            }
+        }))
+        .expect("stale nsh.json")
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts).expect_err("stale sibling version in nsh.json must fail");
+    assert!(err.to_string().contains("dangofbt-viewport-nshm"));
+    write_file(&repo.join("nsh.json"), valid_nsh_json.as_bytes());
+
+    // 2. Stale sibling version in nsh.lock must fail.
+    write_file(
+        &repo.join("nsh.lock"),
+        serde_json::to_string_pretty(&json!({
+            "version": 2,
+            "packages": [
+                {
+                    "name": "dangofbt-native",
+                    "version": app_ver,
+                    "path": "ext/dangofbt-native",
+                    "module": "dangofbt-native"
+                },
+                {
+                    "name": "dangofbt-viewport-nshm",
+                    "version": stale_ver,
+                    "path": "ext/dangofbt-viewport-nshm",
+                    "module": "dangofbt-viewport-nshm"
+                }
+            ]
+        }))
+        .expect("stale nsh.lock")
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts).expect_err("stale sibling version in nsh.lock must fail");
+    assert!(err.to_string().contains("nsh.lock"));
+    assert!(err.to_string().contains("dangofbt-viewport-nshm"));
+    write_file(&repo.join("nsh.lock"), valid_nsh_lock.as_bytes());
+
+    // 3. Stale sibling Cargo.toml version must fail.
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.toml"),
+        format!(
+            "[package]\nname = \"dangofbt-viewport-nshm\"\nversion = \"{stale_ver}\"\nedition = \"2024\"\n"
+        )
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts).expect_err("stale sibling Cargo.toml must fail");
+    assert!(
+        err.to_string()
+            .contains("ext/dangofbt-viewport-nshm/Cargo.toml")
+    );
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.toml"),
+        valid_sibling_cargo.as_bytes(),
+    );
+
+    // 4. Stale sibling Cargo.lock entry must fail.
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.lock"),
+        valid_sibling_lock
+            .replacen(app_ver, stale_ver, 1)
+            .as_bytes(),
+    );
+    let err = check_inputs(&opts).expect_err("stale sibling Cargo.lock must fail");
+    assert!(err.to_string().contains("dangofbt-viewport-nshm"));
+    assert!(err.to_string().contains("Cargo.lock"));
+    write_file(
+        &repo.join("ext/dangofbt-viewport-nshm/Cargo.lock"),
+        valid_sibling_lock.as_bytes(),
+    );
+
+    // 5. Stale sibling entry inside ext/dangofbt-native/Cargo.lock must fail.
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.lock"),
+        format!(
+            r#"version = 4
+
+[[package]]
+name = "dangofbt-native"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-viewport-nshm"
+version = "{stale_ver}"
+
+[[package]]
+name = "dangofbt-domain"
+version = "{stale_ver}"
+
+[[package]]
+name = "dangofbt-host"
+version = "{app_ver}"
+"#
+        )
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts)
+        .expect_err("stale sibling entry in ext/dangofbt-native/Cargo.lock must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("dangofbt-native"));
+    assert!(msg.contains("Cargo.lock"));
+    assert!(msg.contains("dangofbt-viewport-nshm"));
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.lock"),
+        valid_native_lock.as_bytes(),
+    );
+
+    // 5b. Missing declared sibling entry inside ext/dangofbt-native/Cargo.lock must fail.
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.lock"),
+        format!(
+            r#"version = 4
+
+[[package]]
+name = "dangofbt-native"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-domain"
+version = "{stale_ver}"
+
+[[package]]
+name = "dangofbt-host"
+version = "{app_ver}"
+"#
+        )
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts)
+        .expect_err("missing declared sibling entry in ext/dangofbt-native/Cargo.lock must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("dangofbt-native"));
+    assert!(msg.contains("Cargo.lock"));
+    assert!(msg.contains("dangofbt-viewport-nshm"));
+    write_file(
+        &repo.join("ext/dangofbt-native/Cargo.lock"),
+        valid_native_lock.as_bytes(),
+    );
+
+    // 6. dangofbt-native remains required in nsh.json even when another ext/* crate is present.
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_string_pretty(&json!({
+            "name": "DangoFBT",
+            "id": "dev.dangovr.dangofbt",
+            "version": app_ver,
+            "build": 5,
+            "dependencies": {
+                "dangofbt-viewport-nshm": {
+                    "path": "ext/dangofbt-viewport-nshm",
+                    "version": format!("={app_ver}")
+                }
+            }
+        }))
+        .expect("missing native nsh.json")
+        .as_bytes(),
+    );
+    let err = check_inputs(&opts).expect_err("missing dangofbt-native must still fail");
+    assert!(err.to_string().contains("dangofbt-native"));
+}
+
 // ============================================================================
 // U1 Updater Config & Archive Inspection Tests
 // ============================================================================

@@ -10,7 +10,7 @@ use dangofbt_overlay::{Prompt, Surface};
 use dangofbt_state::{OverviewSnapshot, TrackerSummary};
 
 use super::Panel;
-use crate::nsh_exports::guidance::{part_name, text};
+use crate::guidance::{part_name, text};
 
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const DWELL: Duration = Duration::from_secs(5);

@@ -35,7 +35,7 @@ try {
     if (-not $fresh) {
         if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Force }
         if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
-        $metadata = & $CargoExe metadata --format-version 1 --locked --manifest-path ext/dangofbt-native/Cargo.toml
+        $metadata = & $CargoExe metadata --format-version 1 --locked --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop
         if ($LASTEXITCODE) { throw 'Cannot resolve the pinned NSH source' }
         $packages = ($metadata | ConvertFrom-Json).packages
         foreach ($name in $crates) {

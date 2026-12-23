@@ -1,5 +1,5 @@
 import { computed, effect, gpuView, linkedSignal, nativeComponent, platform, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
-import { SoftwareViewport } from "dangofbt-native";
+import { SoftwareViewport } from "dangofbt-viewport-nshm";
 import type { Bone, Translate } from "../store/types";
 
 export type GuideMotion =

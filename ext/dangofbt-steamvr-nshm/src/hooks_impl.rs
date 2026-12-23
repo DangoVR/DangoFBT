@@ -1,19 +1,102 @@
+//! Implementations of `dangofbt-native-core` SteamVR overlay and driver maintenance hooks.
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use dangofbt_host::steamvr_driver::{
+use dangofbt_host::{EngineHandle, RunningServer};
+use dangofbt_native_core::hooks::{
+    OverlayController, OverlayRuntimeHooks, SteamVrPlatformHooks, register_overlay_hooks,
+    register_steamvr_hooks,
+};
+use dangofbt_native_core::runtime_singleton::env_flag_present;
+use dangofbt_native_core::ui_prefs::OverlayPreferences;
+use dangofbt_steamvr::steamvr_driver::{
     DriverUpdate, clear_driver_install_request, inspect_steamvr_driver_paths,
     register_bundled_driver_clean, set_steamvr_driver_provider_in, unregister_all_bundled_drivers,
     update_bundled_driver,
 };
-use dangofbt_host::steamvr_status::{
+use dangofbt_steamvr::steamvr_status::{
     BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, STEAMVR_WEB_ADDR, SteamVrDriverProvider,
-    disable_steamvr_driver_at, select_steamvr_driver_at,
+    UPSTREAM_DRIVER_ID, disable_steamvr_driver_at, enable_steamvr_driver, fetch_steamvr_drivers,
+    is_steamvr_process_running, select_steamvr_driver_at,
 };
-use nsh_core::JsonValue;
+use serde_json::{Value as JsonValue, json};
+
+use crate::overlay::Supervisor;
 
 const DRIVER_OPT_OUT_FILE: &str = "steamvr-driver.disabled";
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Supervisor>();
+};
+
+impl OverlayController for Supervisor {
+    fn update_preferences(&self, prefs: OverlayPreferences) {
+        self.update(prefs);
+    }
+
+    fn body_check(&self, engine: &EngineHandle, action: &str, options: JsonValue) -> JsonValue {
+        Supervisor::body_check(self, engine, action, options)
+    }
+}
+
+struct DesktopOverlayHooks;
+
+impl OverlayRuntimeHooks for DesktopOverlayHooks {
+    fn start_supervisor(&self, server: &RunningServer) -> Option<Box<dyn OverlayController>> {
+        Supervisor::start(server)
+            .map(|supervisor| -> Box<dyn OverlayController> { Box::new(supervisor) })
+    }
+}
+
+struct DesktopSteamVrHooks;
+
+impl SteamVrPlatformHooks for DesktopSteamVrHooks {
+    fn is_autolaunch_supported(&self) -> bool {
+        crate::steamvr_autolaunch::is_supported()
+    }
+
+    fn is_steamvr_process_running(&self) -> bool {
+        is_steamvr_process_running()
+    }
+
+    fn read_start_with_steamvr(
+        &self,
+        config_dir: &Path,
+        exe_path: &Path,
+    ) -> Result<Option<bool>, String> {
+        crate::steamvr_autolaunch::read_and_refresh_autolaunch(config_dir, exe_path)
+    }
+
+    fn sync_start_with_steamvr(
+        &self,
+        config_dir: &Path,
+        exe_path: &Path,
+        enabled: bool,
+    ) -> Result<(), String> {
+        crate::steamvr_autolaunch::sync_autolaunch(config_dir, exe_path, enabled)
+    }
+
+    fn enable_steamvr_driver(&self) -> Result<(), String> {
+        enable_steamvr_driver()
+    }
+
+    fn steamvr_driver_action(&self, config_dir: &Path, action: &str) -> Result<String, String> {
+        run_steamvr_driver_action(config_dir, action)
+    }
+
+    fn steamvr_maintenance_json(&self, engine: Option<&EngineHandle>) -> JsonValue {
+        steamvr_maintenance_json(engine)
+    }
+}
+
+pub(crate) fn register() {
+    let _ = register_overlay_hooks(Arc::new(DesktopOverlayHooks));
+    let _ = register_steamvr_hooks(Arc::new(DesktopSteamVrHooks));
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ManualDriverAction {
@@ -80,10 +163,7 @@ fn set_driver_update_ignored(config_dir: &Path, ignored: bool) -> Result<(), Str
     }
 }
 
-pub(super) fn read_steamvr_settings_driver_state(
-    path: &std::path::Path,
-    driver_id: &str,
-) -> (Option<bool>, bool) {
+fn read_steamvr_settings_driver_state(path: &Path, driver_id: &str) -> (Option<bool>, bool) {
     let Ok(raw) = fs::read_to_string(path) else {
         return (None, false);
     };
@@ -111,10 +191,9 @@ fn disable_bundled_drivers() -> Result<(), String> {
     bundled.and(legacy)
 }
 
-pub(super) fn run_steamvr_driver_action(config_dir: &Path, action: &str) -> Result<String, String> {
+fn run_steamvr_driver_action(config_dir: &Path, action: &str) -> Result<String, String> {
     if action == "startup" {
-        if crate::runtime_singleton::env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC")
-        {
+        if env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC") {
             return Ok(String::new());
         }
         #[cfg(target_os = "linux")]
@@ -236,6 +315,74 @@ fn apply_manual_driver_action(action: ManualDriverAction) -> Result<String, Stri
         Bundled => Ok(format!("Switched to {BUNDLED_DRIVER_ID} ({mode})")),
         Upstream => Ok(format!("Switched to SlimeVR ({mode})")),
     }
+}
+
+fn steamvr_maintenance_json(engine: Option<&EngineHandle>) -> JsonValue {
+    #[cfg(target_os = "linux")]
+    let (paths, flatpak) = crate::flatpak_driver::Installation::detect()
+        .map(|app| app.inspect())
+        .unwrap_or_else(|| (inspect_steamvr_driver_paths(), JsonValue::Null));
+    #[cfg(not(target_os = "linux"))]
+    let (paths, flatpak) = (inspect_steamvr_driver_paths(), JsonValue::Null);
+    // Flatpak cannot enumerate vrserver in another PID namespace.
+    let process_visible = is_steamvr_process_running();
+    let live_report = if process_visible || !flatpak.is_null() {
+        fetch_steamvr_drivers().ok()
+    } else {
+        None
+    };
+    let (bundled_disk_en, bundled_disk_blocked) = paths
+        .steamvr_settings_file
+        .as_deref()
+        .map(|p| read_steamvr_settings_driver_state(p, BUNDLED_DRIVER_ID))
+        .unwrap_or((None, false));
+    let (official_disk_en, official_disk_blocked) = paths
+        .steamvr_settings_file
+        .as_deref()
+        .map(|p| read_steamvr_settings_driver_state(p, UPSTREAM_DRIVER_ID))
+        .unwrap_or((None, false));
+
+    let bundled_registered = !paths.bundled_registered_paths.is_empty()
+        || (flatpak.is_null() && live_report.is_some_and(|r| r.bundled_installed));
+    let official_detected = !paths.official_detected_paths.is_empty()
+        || live_report.is_some_and(|r| r.upstream_installed);
+    let bundled_enabled = live_report
+        .filter(|r| r.bundled_installed)
+        .map(|r| r.bundled_enabled)
+        .or(bundled_disk_en);
+    let bundled_blocked =
+        live_report.map_or(bundled_disk_blocked, |r| r.bundled_blocked_by_safe_mode);
+    let official_enabled = live_report
+        .filter(|r| r.upstream_installed)
+        .map(|r| r.upstream_enabled)
+        .or(official_disk_en);
+    let official_blocked =
+        live_report.map_or(official_disk_blocked, |r| r.upstream_blocked_by_safe_mode);
+    let conflict_both_enabled = live_report.map_or(
+        bundled_registered
+            && official_detected
+            && bundled_enabled.unwrap_or(true)
+            && official_enabled.unwrap_or(true),
+        |r| r.conflict_both_enabled,
+    );
+    let driver_connected = engine.is_some_and(|e| e.calibration_status().driver_connected);
+
+    json!({
+        "running": process_visible || live_report.is_some(),
+        "flatpak": flatpak,
+        "openvrFound": paths.openvr_paths_file.is_some(),
+        "bundledDirFound": paths.bundled_dir.is_some(),
+        "bundledRegistered": bundled_registered,
+        "bundledPaths": paths.bundled_registered_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "bundledEnabled": bundled_enabled,
+        "bundledBlocked": bundled_blocked,
+        "officialDetected": official_detected,
+        "officialPaths": paths.official_detected_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "officialEnabled": official_enabled,
+        "officialBlocked": official_blocked,
+        "driverConnected": driver_connected,
+        "conflictBothEnabled": conflict_both_enabled && (flatpak.is_null() || live_report.is_some()),
+    })
 }
 
 #[cfg(test)]

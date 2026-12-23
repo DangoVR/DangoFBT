@@ -72,6 +72,15 @@ class CheckBoundariesTests(unittest.TestCase):
         self.assertEqual(len(violations), 2)
         self.assertTrue(all("[no-rust-glob-reexport]" in v for v in violations))
 
+    def test_catches_rust_glob_reexport_in_sibling_ext_crate(self) -> None:
+        violations = self._run_on_tree({
+            "ext/dangofbt-native/src/lib.rs": "pub use crate::api::Entry;\n",
+            "ext/dangofbt-viewport-nshm/src/lib.rs": "pub use inner::*;\n",
+        })
+        self.assertEqual(len(violations), 1)
+        self.assertIn("ext/dangofbt-viewport-nshm/src/lib.rs", violations[0])
+        self.assertIn("[no-rust-glob-reexport]", violations[0])
+
     def test_catches_sans_io_violation_but_allows_ip_value_types_and_state_fs(self) -> None:
         violations = self._run_on_tree({
             "crates/dangofbt-domain/src/id.rs": "use std::net::Ipv6Addr;\n",

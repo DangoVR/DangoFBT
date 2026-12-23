@@ -1,10 +1,17 @@
 use std::rc::Rc;
 
 use dangofbt_domain::{Command, CommandReceipt};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use dangofbt_host::DiscordActivity;
 use dangofbt_host::{
-    BindingsProviderCommand, BindingsProviderState, ConnectionEventReason, DiscordActivity,
-    LogLevel, external_logs_fingerprint, install_local_crash_hook, list_external_log_files,
-    list_log_files, merge_logs_chronologically, read_log_file_full, read_log_file_tail_since,
+    BindingsProviderCommand, BindingsProviderState, ConnectionEventReason, LogLevel,
+    external_logs_fingerprint, install_local_crash_hook, list_external_log_files, list_log_files,
+    merge_logs_chronologically, read_log_file_full, read_log_file_tail_since,
+};
+use dangofbt_host_core::RetryState;
+use dangofbt_native_core::hooks;
+use dangofbt_native_core::runtime_singleton::{
+    config_dir, retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
 };
 use dangofbt_state::ConfigStore;
 use nsh_core::JsonValue;
@@ -12,16 +19,12 @@ use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking};
 use serde_json::{Map, json};
 
 use crate::engine_bridge::{EngineBridge, OverviewDelta};
-use crate::runtime_singleton::{
-    config_dir, retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
-};
 
 use super::DangoFbtEngineSession;
 use super::os_dialogs::{
     Picker, discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
     open_file_in_os, pick_path_in_os,
 };
-use super::steamvr::{read_steamvr_settings_driver_state, run_steamvr_driver_action};
 use super::ui_state::{CHECKLIST_NAMES, UiCommand, overview_rate, sleep_or_wake};
 use super::wire::{WireTrackerKey, overview_json, parse_command, receipt_json, wire_object};
 
@@ -37,85 +40,11 @@ fn parse_min_log_level(min_level: Option<&str>) -> Result<Option<LogLevel>, Stri
     }
 }
 
-fn steamvr_maintenance_json(engine: Option<&dangofbt_host::EngineHandle>) -> JsonValue {
-    use dangofbt_host::steamvr_driver::inspect_steamvr_driver_paths;
-    use dangofbt_host::steamvr_status::{
-        BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID, fetch_steamvr_drivers, is_steamvr_process_running,
-    };
-
-    #[cfg(target_os = "linux")]
-    let (paths, flatpak) = crate::flatpak_driver::Installation::detect()
-        .map(|app| app.inspect())
-        .unwrap_or_else(|| (inspect_steamvr_driver_paths(), JsonValue::Null));
-    #[cfg(not(target_os = "linux"))]
-    let (paths, flatpak) = (inspect_steamvr_driver_paths(), JsonValue::Null);
-    // Flatpak cannot enumerate vrserver in another PID namespace.
-    let process_visible = is_steamvr_process_running();
-    let live_report = if process_visible || !flatpak.is_null() {
-        fetch_steamvr_drivers().ok()
-    } else {
-        None
-    };
-    let (bundled_disk_en, bundled_disk_blocked) = paths
-        .steamvr_settings_file
-        .as_deref()
-        .map(|p| read_steamvr_settings_driver_state(p, BUNDLED_DRIVER_ID))
-        .unwrap_or((None, false));
-    let (official_disk_en, official_disk_blocked) = paths
-        .steamvr_settings_file
-        .as_deref()
-        .map(|p| read_steamvr_settings_driver_state(p, UPSTREAM_DRIVER_ID))
-        .unwrap_or((None, false));
-
-    let bundled_registered = !paths.bundled_registered_paths.is_empty()
-        || (flatpak.is_null() && live_report.is_some_and(|r| r.bundled_installed));
-    let official_detected = !paths.official_detected_paths.is_empty()
-        || live_report.is_some_and(|r| r.upstream_installed);
-    let bundled_enabled = live_report
-        .filter(|r| r.bundled_installed)
-        .map(|r| r.bundled_enabled)
-        .or(bundled_disk_en);
-    let bundled_blocked =
-        live_report.map_or(bundled_disk_blocked, |r| r.bundled_blocked_by_safe_mode);
-    let official_enabled = live_report
-        .filter(|r| r.upstream_installed)
-        .map(|r| r.upstream_enabled)
-        .or(official_disk_en);
-    let official_blocked =
-        live_report.map_or(official_disk_blocked, |r| r.upstream_blocked_by_safe_mode);
-    let conflict_both_enabled = live_report.map_or(
-        bundled_registered
-            && official_detected
-            && bundled_enabled.unwrap_or(true)
-            && official_enabled.unwrap_or(true),
-        |r| r.conflict_both_enabled,
-    );
-    let driver_connected = engine.is_some_and(|e| e.calibration_status().driver_connected);
-
-    json!({
-        "running": process_visible || live_report.is_some(),
-        "flatpak": flatpak,
-        "openvrFound": paths.openvr_paths_file.is_some(),
-        "bundledDirFound": paths.bundled_dir.is_some(),
-        "bundledRegistered": bundled_registered,
-        "bundledPaths": paths.bundled_registered_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "bundledEnabled": bundled_enabled,
-        "bundledBlocked": bundled_blocked,
-        "officialDetected": official_detected,
-        "officialPaths": paths.official_detected_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "officialEnabled": official_enabled,
-        "officialBlocked": official_blocked,
-        "driverConnected": driver_connected,
-        "conflictBothEnabled": conflict_both_enabled && (flatpak.is_null() || live_report.is_some()),
-    })
-}
-
 fn bindings_provider_maintenance_json(engine: Option<&dangofbt_host::EngineHandle>) -> JsonValue {
     let bp_health = engine
         .map(|e| e.bindings_provider_health())
         .unwrap_or_default();
     let bp_auto_start = engine.is_none_or(|e| e.bindings_provider_auto_start());
-    use dangofbt_host::bindings_provider::RetryState;
     let (state, error, retry) = match bp_health.state {
         BindingsProviderState::Disabled => ("disabled", None, None),
         BindingsProviderState::Stopped => ("stopped", None, None),
@@ -176,6 +105,7 @@ impl DangoFbtEngineSession {
                     self.window_visible,
                     self.window_focused,
                 ));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 self.discord
                     .set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
                 {
@@ -560,7 +490,7 @@ impl DangoFbtEngineSession {
 
     pub(super) async fn enable_steamvr_driver_impl(this: Instance<Self>) -> Result<(), String> {
         let _ = &this;
-        blocking(dangofbt_host::steamvr_status::enable_steamvr_driver)
+        blocking(hooks::enable_steamvr_driver)
             .await
             .map_err(|err| err.to_string())?
     }
@@ -581,7 +511,7 @@ impl DangoFbtEngineSession {
             };
             json!({
                 "platform": platform,
-                "steamvr": steamvr_maintenance_json(engine.as_ref()),
+                "steamvr": hooks::steamvr_maintenance_json(engine.as_ref()),
                 "bindingsProvider": bindings_provider_maintenance_json(engine.as_ref()),
                 "tools": tools_maintenance_json(),
             })
@@ -595,7 +525,7 @@ impl DangoFbtEngineSession {
         action: String,
     ) -> Result<String, String> {
         let dir = this.with(|session| session.config.directory().to_path_buf());
-        blocking(move || run_steamvr_driver_action(&dir, &action))
+        blocking(move || hooks::steamvr_driver_action(&dir, &action))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -614,7 +544,7 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) fn steamvr_lifecycle_supported_impl(&self) -> bool {
-        crate::steamvr_autolaunch::is_supported()
+        hooks::is_steamvr_autolaunch_supported()
     }
 
     pub(super) async fn read_start_with_steamvr_impl(
@@ -624,7 +554,7 @@ impl DangoFbtEngineSession {
         blocking(move || {
             let exe = std::env::current_exe()
                 .map_err(|err| format!("could not resolve current executable path: {err}"))?;
-            crate::steamvr_autolaunch::read_and_refresh_autolaunch(&dir, &exe)
+            hooks::read_start_with_steamvr(&dir, &exe)
         })
         .await
         .map_err(|err| err.to_string())?
@@ -643,7 +573,7 @@ impl DangoFbtEngineSession {
         let result = blocking(move || {
             let exe = std::env::current_exe()
                 .map_err(|err| format!("could not resolve current executable path: {err}"))?;
-            crate::steamvr_autolaunch::sync_autolaunch(&dir, &exe, enabled)
+            hooks::sync_start_with_steamvr(&dir, &exe, enabled)
         })
         .await
         .map_err(|err| err.to_string())?;
@@ -691,26 +621,31 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) fn sync_discord_presence_impl(&self, enabled: bool, activity: Option<String>) {
-        if !enabled || !self.is_attached() {
-            self.discord.set_activity(None);
-            return;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            if !enabled || !self.is_attached() {
+                self.discord.set_activity(None);
+                return;
+            }
+            let logs = self
+                .overview
+                .borrow()
+                .bridge
+                .engine()
+                .map(|e| e.log_buffer());
+            self.discord.set_log_buffer(logs);
+            let text = activity.unwrap_or_default();
+            self.discord.set_activity(Some(DiscordActivity {
+                state_text: text,
+                large_image_text: format!(
+                    "{} {}",
+                    env!("DANGOFBT_APP_NAME"),
+                    env!("DANGOFBT_APP_VERSION")
+                ),
+            }));
         }
-        let logs = self
-            .overview
-            .borrow()
-            .bridge
-            .engine()
-            .map(|e| e.log_buffer());
-        self.discord.set_log_buffer(logs);
-        let text = activity.unwrap_or_default();
-        self.discord.set_activity(Some(DiscordActivity {
-            state_text: text,
-            large_image_text: format!(
-                "{} {}",
-                env!("DANGOFBT_APP_NAME"),
-                env!("DANGOFBT_APP_VERSION")
-            ),
-        }));
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = (enabled, activity);
     }
 
     pub(super) async fn pick_path_impl(
@@ -725,14 +660,19 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) fn poll_gamepad_actions_impl(&self) -> Vec<String> {
-        let Ok(mut poller) = self.gamepad.lock() else {
-            return Vec::new();
-        };
-        poller
-            .poll()
-            .into_iter()
-            .map(|action| action.as_str().to_owned())
-            .collect()
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let Ok(mut poller) = self.gamepad.lock() else {
+                return Vec::new();
+            };
+            poller
+                .poll()
+                .into_iter()
+                .map(|action| action.as_str().to_owned())
+                .collect()
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        Vec::new()
     }
 
     pub(super) fn check_linux_udev_rules_impl(&self) -> bool {

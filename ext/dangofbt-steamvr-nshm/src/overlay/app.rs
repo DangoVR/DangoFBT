@@ -8,7 +8,7 @@ use dangofbt_state::ConfigStore;
 use super::{
     Action, Click, Panel, Update, actions::Session, display::Display, notifications::Notifications,
 };
-use crate::nsh_exports::guidance::{self, Measurement};
+use crate::guidance::{self, Measurement};
 
 pub(super) struct App {
     display: Display,

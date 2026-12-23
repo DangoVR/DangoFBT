@@ -1,14 +1,27 @@
 use std::env;
-use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(windows)]
-#[path = "build/windows_shaders.rs"]
-mod windows_shaders;
+fn crate_dir() -> PathBuf {
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let source_marker = PathBuf::from(&manifest).join("nsh-source-dir");
+    match fs::read_to_string(&source_marker) {
+        Ok(dir) => {
+            println!("cargo:rerun-if-changed={}", source_marker.display());
+            PathBuf::from(dir.trim())
+        }
+        Err(_) => PathBuf::from(manifest),
+    }
+}
+
+fn repo_root_from(crate_dir: &Path) -> PathBuf {
+    crate_dir
+        .parent()
+        .and_then(Path::parent)
+        .map_or_else(|| crate_dir.join("../.."), PathBuf::from)
+}
 
 fn format_utc_iso_secs(now: SystemTime) -> String {
     let secs = now
@@ -180,14 +193,14 @@ fn emit_git_rerun_watches(git_dir: &Path, common_dir: &Path) {
     }
 }
 
-fn emit_build_metadata(manifest_dir: &Path) {
+fn emit_build_metadata(repo_root: &Path) {
     println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_GIT_SHA");
     println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_TIME_UTC");
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_GIT_SHA");
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_TIME_UTC");
-    println!("cargo:rerun-if-changed=../../nsh.json");
-    let repo_root = manifest_dir.join("../..");
-    let nsh_json = fs::read_to_string(repo_root.join("nsh.json")).ok();
+    let nsh_json_path = repo_root.join("nsh.json");
+    println!("cargo:rerun-if-changed={}", nsh_json_path.display());
+    let nsh_json = fs::read_to_string(&nsh_json_path).ok();
     let app_name = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "name"))
@@ -219,13 +232,13 @@ fn emit_build_metadata(manifest_dir: &Path) {
     println!("cargo:rustc-env=DANGOFBT_APP_BUILD={app_build}");
     println!("cargo:rustc-env=DANGOFBT_UPDATER_URL={updater_url}");
     println!("cargo:rustc-env=DANGOFBT_UPDATER_PUBLIC_KEY={updater_public_key}");
-    let git_dirs = resolve_git_dirs(&repo_root);
+    let git_dirs = resolve_git_dirs(repo_root);
     if let Some((git_dir, common_dir)) = &git_dirs {
         emit_git_rerun_watches(git_dir, common_dir);
     }
     let sha_file = repo_root.join(".dangofbt-git-sha");
     if sha_file.is_file() {
-        println!("cargo:rerun-if-changed=../../.dangofbt-git-sha");
+        println!("cargo:rerun-if-changed={}", sha_file.display());
     }
 
     let git_sha = env::var("DANGOFBT_BUILD_GIT_SHA")
@@ -242,7 +255,7 @@ fn emit_build_metadata(manifest_dir: &Path) {
             git_dirs.as_ref()?;
             Command::new("git")
                 .args(["rev-parse", "--short", "HEAD"])
-                .current_dir(&repo_root)
+                .current_dir(repo_root)
                 .output()
                 .ok()
                 .filter(|out| out.status.success())
@@ -275,56 +288,20 @@ fn emit_build_metadata(manifest_dir: &Path) {
 }
 
 fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    emit_build_metadata(&manifest_dir);
-    let i18n_root = manifest_dir.join("../../assets/i18n");
-    println!("cargo:rerun-if-changed=../../assets/i18n");
-
-    let mut locales = Vec::new();
-    if let Ok(entries) = fs::read_dir(&i18n_root) {
-        for entry in entries.flatten() {
-            let ftl = entry.path().join("translation.ftl");
-            if ftl.is_file()
-                && let Ok(name) = entry.file_name().into_string()
-            {
-                println!("cargo:rerun-if-changed=../../assets/i18n/{name}/translation.ftl");
-                locales.push(name);
-            }
-        }
-    }
-    locales.sort_unstable();
-
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let mut out = String::from("const EMBEDDED_I18N_CATALOGS: &[(&str, EmbeddedSource)] = &[\n");
-    for locale in &locales {
-        let source = fs::read_to_string(i18n_root.join(locale).join("translation.ftl"))
-            .unwrap_or_else(|err| panic!("read {locale}/translation.ftl: {err}"));
-        let filename = format!("{locale}.ftl.deflate");
-        let file = fs::File::create(out_dir.join(&filename)).expect("create compressed catalog");
-        let mut encoder = flate2::write::DeflateEncoder::new(file, flate2::Compression::fast());
-        encoder
-            .write_all(source.as_bytes())
-            .expect("compress catalog");
-        encoder.finish().expect("finish compressed catalog");
-        let _ = writeln!(
-            out,
-            "    ({locale:?}, EmbeddedSource {{ deflated: include_bytes!({filename:?}), len: {} }}),",
-            source.len()
-        );
-    }
-    out.push_str("];\n");
+    let dir = crate_dir();
+    println!("cargo:rerun-if-changed={}", dir.join("build.rs").display());
+    let repo_root = repo_root_from(&dir);
+    emit_build_metadata(&repo_root);
 
     #[cfg(windows)]
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        windows_shaders::build(&out_dir);
         println!("cargo:rerun-if-env-changed=DANGOFBT_PACKAGE_TTF");
         if let Some(path) = env::var_os("DANGOFBT_PACKAGE_TTF") {
-            const FONT: &str = "../../assets/fonts/NotoSansSC-UI[wght].woff2";
-            println!("cargo:rerun-if-changed={FONT}");
-            let font = fs::read(manifest_dir.join(FONT)).expect("read Noto Sans SC");
+            let font_path = repo_root.join("assets/fonts/NotoSansSC-UI[wght].woff2");
+            println!("cargo:rerun-if-changed={}", font_path.display());
+            let font = fs::read(&font_path).expect("read Noto Sans SC");
             let ttf = wuff::decompress_woff2(&font).expect("decode Noto Sans SC");
             fs::write(path, ttf).expect("stage Noto Sans SC for DirectWrite");
         }
     }
-    fs::write(out_dir.join("embedded_i18n.rs"), out).expect("write embedded_i18n.rs");
 }

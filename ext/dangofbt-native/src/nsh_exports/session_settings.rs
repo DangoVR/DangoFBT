@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Mutex;
 
 use dangofbt_domain::{
@@ -11,9 +12,18 @@ use dangofbt_domain::{
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use dangofbt_host::{DiscordPresenceClient, GamepadPoller};
 use dangofbt_host::{
-    DiscordPresenceClient, GamepadPoller, LogLevel, discover_official_configs,
-    import_official_config_from_path, import_official_config_from_str,
+    LogLevel, discover_official_configs, import_official_config_from_path,
+    import_official_config_from_str,
+};
+use dangofbt_native_core::runtime_singleton::{
+    StartupFailure, config_dir, try_shared_engine_handle, update_overlay_preferences,
+};
+use dangofbt_native_core::ui_prefs::{
+    DEFAULT_PREFERENCE_KEYS, OverlayPreferences, UPDATE_CHANNEL, load_preferences,
+    normalized_preference,
 };
 use dangofbt_protocol::solarxr::{
     FallbackActiveMode, FallbackHandReason, FallbackHandState, FallbackHookStatus,
@@ -25,8 +35,6 @@ use nsh_core::element::{Instance, blocking};
 use serde_json::{Map, json};
 
 use crate::engine_bridge::EngineBridge;
-use crate::runtime_singleton::{StartupFailure, config_dir, try_shared_engine_handle};
-use crate::viewport_presenter::ViewportPresenter;
 
 use super::DangoFbtEngineSession;
 use super::formatters::{
@@ -41,8 +49,7 @@ use super::media_storage::{
 };
 use super::os_dialogs::open_directory_in_os;
 use super::ui_state::{
-    ACTIVE_OVERVIEW, CHECKLIST_NAMES, DEFAULT_PREFERENCE_KEYS, OverviewListeners, UPDATE_CHANNEL,
-    UiCommand, UiState, configured_sentry_dsn, load_preferences, normalized_preference,
+    ACTIVE_OVERVIEW, CHECKLIST_NAMES, OverviewListeners, UiCommand, UiState, configured_sentry_dsn,
     notify_active_overview, overview_rate,
 };
 use super::wire::{WireBone, wire_object};
@@ -70,8 +77,12 @@ impl DangoFbtEngineSession {
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();
         bridge.set_rate(overview_rate(ui.borrow().fast_mode, true, true));
-        let discord = DiscordPresenceClient::default();
-        discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let discord = {
+            let discord = DiscordPresenceClient::default();
+            discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
+            discord
+        };
         let overview = Rc::new(RefCell::new(OverviewListeners::new(
             bridge,
             &config,
@@ -88,7 +99,9 @@ impl DangoFbtEngineSession {
             config,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             serial: SerialConsoleManager::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             discord,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             logs_clear_generation: Cell::new(0),
@@ -100,7 +113,6 @@ impl DangoFbtEngineSession {
             motion: Default::default(),
             window_visible: true,
             window_focused: true,
-            presenter: ViewportPresenter::default(),
             announcements: std::sync::Arc::new(super::announcements::AnnouncementsStore::new()),
         }
     }
@@ -290,14 +302,11 @@ impl DangoFbtEngineSession {
         if matches!(changed_key, None | Some(UPDATE_CHANNEL)) {
             self.invalidate_windows_setup_offer_impl();
         }
-        #[cfg(any(windows, target_os = "linux"))]
         if matches!(
             changed_key,
             None | Some("locale" | "steamVrOverlay" | "steamVrCalibrationGuide")
         ) {
-            crate::runtime_singleton::update_overlay_preferences(
-                super::guidance::OverlayPreferences::from_preferences(&self.preferences),
-            );
+            update_overlay_preferences(OverlayPreferences::from_preferences(&self.preferences));
         }
         let theme = self.preferences["themeId"]
             .as_str()

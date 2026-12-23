@@ -163,7 +163,8 @@ impl ViewportPresenter {
         self.preferences = preferences;
     }
 
-    pub(crate) fn set_guide_motion(&mut self, name: Option<&str>) -> bool {
+    /// Selects or clears the animated calibration guide clip.
+    pub fn set_guide_motion(&mut self, name: Option<&str>) -> bool {
         let motion = name.and_then(GuideMotion::parse);
         if motion == self.guide {
             return false;
@@ -174,7 +175,8 @@ impl ViewportPresenter {
         true
     }
 
-    pub(crate) fn set_guide_view(&mut self, name: Option<&str>) -> bool {
+    /// Selects the framing angle for calibration guide clips (`"front"`, `"side"`, `"feet"`, or three-quarter).
+    pub fn set_guide_view(&mut self, name: Option<&str>) -> bool {
         let view = match name {
             Some("front") => GuideView::Front,
             Some("side") => GuideView::Side,
@@ -188,11 +190,14 @@ impl ViewportPresenter {
         self.guide.is_some()
     }
 
-    pub(crate) fn guide_camera(&self) -> OrbitCamera {
+    /// Returns the orbit camera configured for the active calibration guide view.
+    #[must_use]
+    pub fn guide_camera(&self) -> OrbitCamera {
         OrbitCamera::new_guide(self.guide_view)
     }
 
-    pub(crate) fn set_guide_run(&mut self, id: Option<f64>) -> bool {
+    /// Joins sibling guide viewports onto one shared start timestamp when `id` is positive.
+    pub fn set_guide_run(&mut self, id: Option<f64>) -> bool {
         let run = id.map(|id| id as u64).filter(|&id| id > 0);
         if self.guide_run == run {
             return false;
@@ -205,7 +210,8 @@ impl ViewportPresenter {
         self.guide.is_some()
     }
 
-    pub(crate) fn set_guide_loop(&mut self, looping: bool) -> bool {
+    /// Enables or disables continuous looping for the active guide clip.
+    pub fn set_guide_loop(&mut self, looping: bool) -> bool {
         if self.loop_elapsed.is_some() == looping {
             return false;
         }
@@ -224,7 +230,8 @@ impl ViewportPresenter {
         }
     }
 
-    pub(crate) fn set_guide_playing(&mut self, playing: bool) -> bool {
+    /// Starts or pauses guide clip playback.
+    pub fn set_guide_playing(&mut self, playing: bool) -> bool {
         if self.guide_playing == playing {
             return false;
         }
@@ -238,12 +245,14 @@ impl ViewportPresenter {
         true
     }
 
-    pub(crate) fn guide_playing(&self) -> Option<bool> {
+    /// Returns whether a guide clip is active and currently playing.
+    #[must_use]
+    pub fn guide_playing(&self) -> Option<bool> {
         self.guide.map(|_| self.guide_playing)
     }
 
-    /// Sample on the native presentation clock; no engine or tracker stream is needed.
-    pub(crate) fn refresh_guide(&mut self, now: Instant) -> bool {
+    /// Samples on the native presentation clock; no engine or tracker stream is needed.
+    pub fn refresh_guide(&mut self, now: Instant) -> bool {
         let Some(motion) = self.guide else {
             return false;
         };
@@ -306,6 +315,7 @@ impl ViewportPresenter {
     pub const fn is_attached(&self) -> bool {
         self.target.is_some()
     }
+
     /// Attaches a new surface, even if its dimensions match the previous surface.
     pub fn attach_surface(&mut self, target: ViewportTargetSpec) -> Generation {
         self.target = Some(target);
@@ -381,7 +391,8 @@ impl ViewportPresenter {
         stage_pose_if_visually_changed(&mut self.staged, pose, [None; BONE_COUNT])
     }
 
-    pub(crate) fn stage_replay(&mut self, next: Option<&StagedSkeletonPose>) -> bool {
+    /// Replaces the staged pose with a decoded replay frame, ignoring identical bone buffers.
+    pub fn stage_replay(&mut self, next: Option<&StagedSkeletonPose>) -> bool {
         // Seek and replacement files can reuse a sequence number for a different pose.
         match (&self.staged, next) {
             (None, None) => return false,
@@ -405,7 +416,8 @@ impl ViewportPresenter {
         self.refresh(generation, now, |staged| stage_live_pose(staged, engine))
     }
 
-    pub(crate) fn refresh_game_from_engine(
+    /// Stages a live pose along with game wrist targets and foot/knee support weights.
+    pub fn refresh_game_from_engine(
         &mut self,
         generation: Generation,
         now: Instant,
@@ -468,8 +480,9 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
 
 type Mounts = [Option<TrackerMount>; BONE_COUNT];
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(crate) struct GameInputs {
+/// Side-channel game retargeting inputs paired with a staged skeleton pose.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GameInputs {
     pub wrists: [Option<Point<WorldSpace>>; 2],
     pub support: [GameSupport; 2],
 }
@@ -539,7 +552,9 @@ fn stage_game_pose(
     stage_pose_if_visually_changed(staged, Some(pose), mounts)
 }
 
-pub(crate) fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
+/// Extracts active, non-fallback wearable tracker case mounts indexed by [`Bone::index`].
+#[must_use]
+pub fn tracker_mounts(trackers: &[TrackerSummary]) -> [Option<TrackerMount>; BONE_COUNT] {
     let mut mounts = [None; BONE_COUNT];
     for row in trackers {
         if let (Some(bone), Some(mount)) = (row.assigned_bone, row.mounting)

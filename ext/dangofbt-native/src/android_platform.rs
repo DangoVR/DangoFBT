@@ -162,8 +162,47 @@ pub(crate) fn system_locale_tag() -> Option<String> {
     .flatten()
 }
 
+struct AndroidPlatformGuard {
+    usb_otg: Option<AndroidUsbOtgSupervisor>,
+}
+
+impl dangofbt_native_core::hooks::MobilePlatformGuard for AndroidPlatformGuard {
+    fn shutdown(self: Box<Self>) {
+        if let Some(usb_otg) = self.usb_otg {
+            usb_otg.stop();
+        }
+        stop_foreground_service();
+    }
+}
+
+struct AndroidMobileHooks;
+
+impl dangofbt_native_core::hooks::MobilePlatformHooks for AndroidMobileHooks {
+    fn config_dir_override(&self) -> Option<PathBuf> {
+        files_dir().map(|dir| dir.join("dangofbt"))
+    }
+
+    fn system_locale_tag(&self) -> Option<String> {
+        system_locale_tag()
+    }
+
+    fn on_server_started(
+        &self,
+        server: &RunningServer,
+        disable_hid: bool,
+    ) -> Option<Box<dyn dangofbt_native_core::hooks::MobilePlatformGuard>> {
+        start_foreground_service();
+        let usb_otg = (!disable_hid).then(|| AndroidUsbOtgSupervisor::start(server));
+        Some(Box::new(AndroidPlatformGuard { usb_otg }))
+    }
+}
+
+pub(crate) fn register_mobile_hooks() {
+    let _ = dangofbt_native_core::hooks::register_mobile_hooks(Arc::new(AndroidMobileHooks));
+}
+
 extern "system" fn service_native_request_shutdown(_env: JNIEnv<'_>, _class: JClass<'_>) {
-    let _ = crate::runtime_singleton::shutdown_runtime();
+    let _ = dangofbt_native_core::runtime_singleton::shutdown_runtime();
 }
 
 fn ensure_service_native_methods(

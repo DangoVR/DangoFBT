@@ -11,11 +11,12 @@ use super::ownership::{
     DistributionKind, InstallProbe, ManagedFormat, ProbeEntry, STANDALONE_INVENTORY_REL, TargetOs,
     UPDATER_CONFIG_REL, classify_installation, probe_directory, scan_entries_strict,
 };
-use crate::nsh_exports::DangoFbtEngineSession;
-use crate::nsh_exports::ui_state::{
+use dangofbt_native_core::ui_prefs::{
     AUTO_CHECK_UPDATES, LAST_UPDATE_CHECK_AT, UPDATE_CHANNEL, default_update_channel_for_version,
     load_preferences, normalized_preference,
 };
+
+use crate::nsh_exports::DangoFbtEngineSession;
 
 const TEST_PUBLIC_KEY: &str = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
 const TEST_APP_ID: &str = "dev.dangovr.dangofbt";

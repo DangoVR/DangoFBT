@@ -57,7 +57,9 @@
     ]
   },
   "dependencies": {
-    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.2" }
+    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.2" },
+    "dangofbt-viewport-nshm": { "path": "ext/dangofbt-viewport-nshm", "version": "=26.12.0-beta.2" },
+    "dangofbt-steamvr-nshm": { "path": "ext/dangofbt-steamvr-nshm", "version": "=26.12.0-beta.2", "targets": ["windows", "linux"] }
   },
   "ios": {
     "entitlements": {

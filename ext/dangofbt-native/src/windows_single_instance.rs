@@ -316,6 +316,9 @@ fn arbitrate_cold_start(app_id: &str) -> ColdStartDecision {
 /// - Forwards to an already-running instance and returns `true` when this
 ///   process should exit without running `nsh_windows_app::main()`.
 pub(crate) fn try_forward(app_id: &str) -> bool {
+    if std::env::args_os().any(|arg| arg == "--overlay") {
+        return false;
+    }
     if nsh_core::restart::wait_for_pid().is_some() {
         wait_for_restarted_predecessor();
     }

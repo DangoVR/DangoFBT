@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 
 use dangofbt_domain::{
-    Bone, DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions,
-    TrackerHardwareMeta,
+    DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, TrackerHardwareMeta,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
@@ -11,8 +10,9 @@ use dangofbt_host::{
     FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, OfficialImportMode,
     OfficialImportResult, VrcSpineMode, VrcWarningReport, VrcWarningValue,
 };
+use dangofbt_native_core::ui_prefs::{BONE_DISPLAY_ORDER, autobone_failure_str, recording_cue};
 use dangofbt_solver::{
-    AutoBoneAvailability, AutoBoneFailure, AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
+    AutoBoneAvailability, AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
     HeightCalibrationStatus, ResetLifecycle, StepMountingStatus, StepProgress,
 };
 use dangofbt_state::{
@@ -349,82 +349,6 @@ pub(super) fn step_mounting_status_str(
     }
 }
 
-pub(super) const BONE_DISPLAY_ORDER: [Bone; dangofbt_domain::BONE_COUNT] = [
-    Bone::Head,
-    Bone::Neck,
-    Bone::UpperChest,
-    Bone::LowerChest,
-    Bone::UpperWaist,
-    Bone::LowerWaist,
-    Bone::Hip,
-    Bone::LeftUpperLeg,
-    Bone::RightUpperLeg,
-    Bone::LeftLowerLeg,
-    Bone::RightLowerLeg,
-    Bone::LeftFoot,
-    Bone::RightFoot,
-    Bone::LeftBigToe,
-    Bone::LeftIndexToe,
-    Bone::LeftMiddleToe,
-    Bone::LeftRingToe,
-    Bone::LeftLittleToe,
-    Bone::RightBigToe,
-    Bone::RightIndexToe,
-    Bone::RightMiddleToe,
-    Bone::RightRingToe,
-    Bone::RightLittleToe,
-    Bone::LeftShoulder,
-    Bone::RightShoulder,
-    Bone::LeftUpperArm,
-    Bone::RightUpperArm,
-    Bone::LeftLowerArm,
-    Bone::RightLowerArm,
-    Bone::LeftHand,
-    Bone::RightHand,
-    Bone::LeftThumbMetacarpal,
-    Bone::LeftThumbProximal,
-    Bone::LeftThumbDistal,
-    Bone::LeftIndexProximal,
-    Bone::LeftIndexIntermediate,
-    Bone::LeftIndexDistal,
-    Bone::LeftMiddleProximal,
-    Bone::LeftMiddleIntermediate,
-    Bone::LeftMiddleDistal,
-    Bone::LeftRingProximal,
-    Bone::LeftRingIntermediate,
-    Bone::LeftRingDistal,
-    Bone::LeftLittleProximal,
-    Bone::LeftLittleIntermediate,
-    Bone::LeftLittleDistal,
-    Bone::RightThumbMetacarpal,
-    Bone::RightThumbProximal,
-    Bone::RightThumbDistal,
-    Bone::RightIndexProximal,
-    Bone::RightIndexIntermediate,
-    Bone::RightIndexDistal,
-    Bone::RightMiddleProximal,
-    Bone::RightMiddleIntermediate,
-    Bone::RightMiddleDistal,
-    Bone::RightRingProximal,
-    Bone::RightRingIntermediate,
-    Bone::RightRingDistal,
-    Bone::RightLittleProximal,
-    Bone::RightLittleIntermediate,
-    Bone::RightLittleDistal,
-];
-
-const _: () = {
-    let mut seen = 0u64;
-    let mut i = 0;
-    while i < BONE_DISPLAY_ORDER.len() {
-        let bit = 1u64 << BONE_DISPLAY_ORDER[i].index();
-        assert!(seen & bit == 0);
-        seen |= bit;
-        i += 1;
-    }
-    assert!(seen == (1u64 << dangofbt_domain::BONE_COUNT) - 1);
-};
-
 pub(super) fn step_mounting_json(
     lifecycle: ResetLifecycle,
     status: StepMountingStatus,
@@ -501,26 +425,6 @@ fn autobone_support_str(support: BoneSupport) -> &'static str {
     }
 }
 
-pub(super) fn autobone_failure_str(failure: AutoBoneFailure) -> &'static str {
-    match failure {
-        AutoBoneFailure::WorkerUnavailable => "WorkerUnavailable",
-        AutoBoneFailure::MissingTrackers => "MissingTrackers",
-        AutoBoneFailure::InterruptedByReset => "InterruptedByReset",
-        AutoBoneFailure::InterruptedByPause => "InterruptedByPause",
-        AutoBoneFailure::InterruptedByConfigChange => "InterruptedByConfigChange",
-        AutoBoneFailure::SourceChanged => "SourceChanged",
-        AutoBoneFailure::HmdTrackingUnstable => "HmdTrackingUnstable",
-        AutoBoneFailure::InsufficientData => "InsufficientData",
-        AutoBoneFailure::InsufficientMovement => "InsufficientMovement",
-        AutoBoneFailure::HighResidual => "HighResidual",
-        AutoBoneFailure::FkRegression => "FkRegression",
-        AutoBoneFailure::InfeasibleBounds => "InfeasibleBounds",
-        AutoBoneFailure::NumericalFailure => "NumericalFailure",
-        AutoBoneFailure::Cancelled => "Cancelled",
-        AutoBoneFailure::WorkerFailed => "WorkerFailed",
-    }
-}
-
 fn autobone_result_json(res: &AutoBoneResult) -> JsonValue {
     let estimates: Vec<JsonValue> = res
         .estimates
@@ -583,28 +487,6 @@ fn autobone_readiness_json(readiness: &dangofbt_solver::AutoBoneReadiness) -> Js
         ("paused", readiness.paused.into()),
         ("isReady", readiness.is_ready().into()),
     ])
-}
-
-pub(super) fn recording_cue(
-    rec: &dangofbt_host::AutoBoneRecordingProgressSnapshot,
-) -> (&'static str, u32) {
-    use AutoBoneRecordingSubPhase::*;
-    let elapsed = rec.elapsed_secs;
-    let (cue, until) = match rec.sub_phase {
-        StartNeutral => ("startNeutral", 4.0),
-        EndNeutral => ("endNeutral", rec.total_secs),
-        Moving if elapsed < 12.0 => ("knees", 12.0),
-        Moving if elapsed < 18.0 => ("left", 18.0),
-        Moving if elapsed < 24.0 => ("right", 24.0),
-        Moving if elapsed < 32.0 => {
-            let needs_depth = rec.hmd_excursion_m < 0.16
-                || rec.knee_excursion_deg < 22.0
-                || rec.torso_pitch_excursion_deg < 20.0;
-            (if needs_depth { "lower" } else { "repeat" }, 32.0)
-        }
-        Moving => ("return", rec.total_secs - 4.0),
-    };
-    (cue, (until - elapsed).ceil().max(1.0) as u32)
 }
 
 fn autobone_recording_json(rec: &dangofbt_host::AutoBoneRecordingProgressSnapshot) -> JsonValue {

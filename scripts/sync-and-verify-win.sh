@@ -111,10 +111,13 @@ rm -rf "$win_mirror/target/nsh-reactivity" "$win_mirror/target/nsh-reactivity.to
 
 step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
+  \$extManifests = @('ext\\dangofbt-native\\Cargo.toml', 'ext\\dangofbt-viewport-nshm\\Cargo.toml', 'ext\\dangofbt-steamvr-nshm\\Cargo.toml')
   cargo.exe clippy --workspace --all-targets -- -D warnings
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  cargo.exe clippy --manifest-path ext\\dangofbt-native\\Cargo.toml --all-targets -- -D warnings
-  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  foreach (\$manifest in \$extManifests) {
+    cargo.exe clippy --manifest-path \$manifest --all-targets -- -D warnings
+    if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  }
   \$origTemp = \$env:TEMP
   \$cargoTmp = Join-Path \$origTemp ('dft-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Force -Path \$cargoTmp | Out-Null
@@ -124,8 +127,10 @@ run_ps 600 "
     \$env:DANGOFBT_BIND_LOOPBACK = '1'
     cargo.exe test --workspace
     if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-    cargo.exe test --manifest-path ext\\dangofbt-native\\Cargo.toml
-    if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+    foreach (\$manifest in \$extManifests) {
+      cargo.exe test --manifest-path \$manifest
+      if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+    }
   } finally {
     \$env:TEMP = \$origTemp
     \$env:TMP = \$origTemp

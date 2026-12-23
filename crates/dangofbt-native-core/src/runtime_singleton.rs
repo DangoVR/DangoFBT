@@ -1,11 +1,17 @@
-//! Process-wide host shared by Native Shell sessions and the native viewport.
+//! Process-wide host shared by Native Shell sessions, the native viewport, and SteamVR helpers.
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
+#[cfg(any(target_os = "ios", target_os = "macos", test))]
+use dangofbt_host_core::brand::APP_ID;
+use dangofbt_host_core::brand::APP_NAME;
 use serde::Serialize;
+
+use crate::hooks::{self, MobilePlatformGuard, OverlayController};
+use crate::ui_prefs::OverlayPreferences;
 
 const DEFAULT_UDP_PORT: u16 = 6969;
 const DESKTOP: bool = !cfg!(any(target_os = "android", target_os = "ios"));
@@ -35,7 +41,7 @@ impl StartupFailure {
             stage: "shutting-down".to_owned(),
             endpoint: String::new(),
             addr_in_use: false,
-            message: format!("{} server is shutting down", env!("DANGOFBT_APP_NAME")),
+            message: format!("{APP_NAME} server is shutting down"),
         }
     }
 
@@ -45,20 +51,14 @@ impl StartupFailure {
                 stage: startup.stage.as_str().to_owned(),
                 endpoint: startup.endpoint.clone(),
                 addr_in_use: startup.is_addr_in_use(),
-                message: format!(
-                    "could not start the {} server: {startup}",
-                    env!("DANGOFBT_APP_NAME")
-                ),
+                message: format!("could not start the {APP_NAME} server: {startup}"),
             }
         } else {
             Self {
                 stage: "unknown".to_owned(),
                 endpoint: String::new(),
                 addr_in_use: false,
-                message: format!(
-                    "could not start the {} server: {error}",
-                    env!("DANGOFBT_APP_NAME")
-                ),
+                message: format!("could not start the {APP_NAME} server: {error}"),
             }
         }
     }
@@ -66,13 +66,9 @@ impl StartupFailure {
 
 enum ServerState {
     Running {
-        #[cfg(any(windows, target_os = "linux"))]
-        overlay: Option<crate::overlay::Supervisor>,
+        overlay: Option<Box<dyn OverlayController>>,
+        mobile: Option<Box<dyn MobilePlatformGuard>>,
         server: RunningServer,
-        #[cfg(target_os = "android")]
-        usb_otg: crate::android_platform::AndroidUsbOtgSupervisor,
-        #[cfg(target_os = "ios")]
-        ipad_hid: Option<crate::ios_hid::Worker>,
     },
     Failed(StartupFailure),
     ShuttingDown,
@@ -80,22 +76,21 @@ enum ServerState {
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 
-#[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn update_overlay_preferences(
-    preferences: crate::nsh_exports::guidance::OverlayPreferences,
-) {
+/// Forwards updated overlay feature toggles and locale to the active overlay supervisor, if any.
+pub fn update_overlay_preferences(preferences: OverlayPreferences) {
     let guard = SERVER.lock().expect("runtime server lock poisoned");
     if let Some(ServerState::Running {
         overlay: Some(overlay),
         ..
     }) = guard.as_ref()
     {
-        overlay.update(preferences);
+        overlay.update_preferences(preferences);
     }
 }
 
-pub(crate) fn body_check(action: &str, options: serde_json::Value) -> serde_json::Value {
-    #[cfg(any(windows, target_os = "linux"))]
+/// Controls a SteamVR skeleton check and returns the current height-comparison snapshot.
+#[must_use]
+pub fn body_check(action: &str, options: serde_json::Value) -> serde_json::Value {
     if let Some(ServerState::Running {
         server,
         overlay: Some(overlay),
@@ -107,32 +102,22 @@ pub(crate) fn body_check(action: &str, options: serde_json::Value) -> serde_json
     {
         return overlay.body_check(&server.handle(), action, options);
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = (action, options);
     serde_json::json!({"state": "unavailable"})
 }
 
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {
-            #[cfg(target_os = "android")]
-            crate::android_platform::start_foreground_service();
-            #[cfg(target_os = "android")]
-            let usb_otg = crate::android_platform::AndroidUsbOtgSupervisor::start(&server);
+            let disable_hid = env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID");
+            let mobile =
+                hooks::mobile_hooks().and_then(|h| h.on_server_started(&server, disable_hid));
+            let overlay = server
+                .ipc_path()
+                .and_then(|_| hooks::overlay_hooks().and_then(|h| h.start_supervisor(&server)));
             ServerState::Running {
-                #[cfg(target_os = "ios")]
-                ipad_hid: if env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID") {
-                    None
-                } else {
-                    crate::ios_hid::start(&server)
-                },
-                #[cfg(any(windows, target_os = "linux"))]
-                overlay: server
-                    .ipc_path()
-                    .and_then(|_| crate::overlay::Supervisor::start(&server)),
+                overlay,
+                mobile,
                 server,
-                #[cfg(target_os = "android")]
-                usb_otg,
             }
         }
         Err(err) => ServerState::Failed(err),
@@ -172,6 +157,7 @@ pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
 }
 
 /// Returns the engine handle only if another caller has already started the host.
+#[must_use]
 pub fn try_shared_engine_handle() -> Option<EngineHandle> {
     let guard = SERVER.lock().ok()?;
     match guard.as_ref()? {
@@ -181,6 +167,9 @@ pub fn try_shared_engine_handle() -> Option<EngineHandle> {
 }
 
 /// Takes the shared running server out of process state and awaits a clean shutdown.
+///
+/// Drops the SteamVR overlay supervisor and stops any mobile platform guard before calling
+/// `RunningServer::shutdown()`.
 ///
 /// # Errors
 /// Returns any worker or configuration flush error surfaced by `RunningServer::shutdown`.
@@ -199,23 +188,14 @@ pub fn shutdown_runtime() -> Result<(), String> {
         }
     };
     if let Some(ServerState::Running {
-        server,
-        #[cfg(any(windows, target_os = "linux"))]
         overlay,
-        #[cfg(target_os = "android")]
-        usb_otg,
-        #[cfg(target_os = "ios")]
-        ipad_hid,
+        mobile,
+        server,
     }) = taken
     {
-        #[cfg(any(windows, target_os = "linux"))]
         drop(overlay);
-        #[cfg(target_os = "ios")]
-        drop(ipad_hid);
-        #[cfg(target_os = "android")]
-        {
-            usb_otg.stop();
-            crate::android_platform::stop_foreground_service();
+        if let Some(mobile) = mobile {
+            mobile.shutdown();
         }
         let out = server.shutdown().map_err(|error| error.to_string());
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
@@ -243,7 +223,9 @@ fn read_env_pair(
     }
 }
 
-pub(crate) fn env_flag_present(primary: &str, fallback: &str) -> bool {
+/// Returns `true` if either the primary `DANGOFBT_*` or legacy `SLIMEVR_*` environment variable is set.
+#[must_use]
+pub fn env_flag_present(primary: &str, fallback: &str) -> bool {
     env::var_os(primary).is_some() || env::var_os(fallback).is_some()
 }
 
@@ -292,10 +274,7 @@ fn legacy_config_sources(config_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn start() -> Result<RunningServer, StartupFailure> {
-    #[cfg(all(target_os = "ios", target_abi = "sim"))]
-    let simulated_hid = crate::ios_hid::fixture_enabled();
-    #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-    let simulated_hid = false;
+    let simulated_hid = hooks::simulated_hid_enabled();
     let udp_tracker_port = match read_env_pair("DANGOFBT_UDP_PORT", "SLIMEVR_UDP_PORT") {
         Ok(Some((name, port))) => port.parse::<u16>().map_err(|error| {
             StartupFailure::invalid_env(name, format!("invalid {name}: {error}"))
@@ -339,7 +318,7 @@ fn start() -> Result<RunningServer, StartupFailure> {
 
     let disable_ipc = env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC");
     let options = HostOptions {
-        bindings_provider_auto_start: crate::steamvr_autolaunch::is_supported()
+        bindings_provider_auto_start: hooks::is_steamvr_autolaunch_supported()
             && saved_bindings_provider_auto_start(&config_dir),
         config_dir,
         udp_tracker_port,
@@ -358,7 +337,7 @@ fn start() -> Result<RunningServer, StartupFailure> {
     RunningServer::start(options).map_err(StartupFailure::from_host_error)
 }
 
-fn saved_bindings_provider_auto_start(config_dir: &std::path::Path) -> bool {
+fn saved_bindings_provider_auto_start(config_dir: &Path) -> bool {
     dangofbt_state::ConfigStore::new(config_dir)
         .load_ui_preferences()
         .ok()
@@ -368,15 +347,14 @@ fn saved_bindings_provider_auto_start(config_dir: &std::path::Path) -> bool {
         .unwrap_or(true)
 }
 
-pub(crate) fn config_dir() -> PathBuf {
+/// Resolves the active DangoFBT configuration directory for the current platform and launch overrides.
+#[must_use]
+pub fn config_dir() -> PathBuf {
     if let Some(dir) = explicit_config_dir_override() {
         return dir;
     }
-    #[cfg(target_os = "android")]
-    {
-        if let Some(dir) = crate::android_platform::files_dir() {
-            return dir.join("dangofbt");
-        }
+    if let Some(dir) = hooks::mobile_config_dir_override() {
+        return dir;
     }
     let nonempty_path = |name| {
         env::var_os(name)
@@ -385,10 +363,9 @@ pub(crate) fn config_dir() -> PathBuf {
     };
     #[cfg(target_os = "ios")]
     if let Some(home) = nonempty_path("HOME") {
-        let base = home.join("Library/Application Support/dev.dangovr.dangofbt");
+        let base = home.join("Library/Application Support").join(APP_ID);
         // Keep synthetic identities out of the normal device catalog.
-        #[cfg(target_abi = "sim")]
-        if crate::ios_hid::fixture_enabled() {
+        if hooks::simulated_hid_enabled() {
             return base.join("sim-hid");
         }
         return base;
@@ -403,32 +380,24 @@ pub(crate) fn config_dir() -> PathBuf {
     };
     #[cfg(target_os = "macos")]
     if let (Some(home), Some(xdg)) = (nonempty_path("HOME"), &base) {
-        return macos_config_dir(&home, xdg, std::path::Path::is_dir);
+        return macos_config_dir(&home, xdg, Path::is_dir);
     }
     base.unwrap_or_else(env::temp_dir).join("dangofbt")
 }
 
 #[cfg(any(target_os = "macos", test))]
-const MACOS_BUNDLE_ID: &str = "dev.dangovr.dangofbt";
-
-#[cfg(any(target_os = "macos", test))]
-fn macos_config_dir(
-    home: &std::path::Path,
-    xdg_base: &std::path::Path,
-    is_dir: impl Fn(&std::path::Path) -> bool,
-) -> PathBuf {
+fn macos_config_dir(home: &Path, xdg_base: &Path, is_dir: impl Fn(&Path) -> bool) -> PathBuf {
     // Keep profiles written by DangoFBT before the Application Support switch.
     let existing = xdg_base.join("dangofbt");
     if is_dir(&existing) {
         return existing;
     }
-    home.join("Library/Application Support")
-        .join(MACOS_BUNDLE_ID)
+    home.join("Library/Application Support").join(APP_ID)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MACOS_BUNDLE_ID, macos_config_dir, saved_bindings_provider_auto_start};
+    use super::{APP_ID, macos_config_dir, saved_bindings_provider_auto_start};
     use std::fs;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -483,6 +452,6 @@ mod tests {
     fn macos_bundle_id_matches_nsh_manifest() {
         let manifest: serde_json::Value =
             serde_json::from_str(include_str!("../../../nsh.json")).unwrap();
-        assert_eq!(manifest["id"], MACOS_BUNDLE_ID);
+        assert_eq!(manifest["id"], APP_ID);
     }
 }

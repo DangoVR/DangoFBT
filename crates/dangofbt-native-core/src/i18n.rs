@@ -1,4 +1,4 @@
-//! Fluent catalogs and structured rich text for the native UI.
+//! Fluent catalogs, embedded locale store, locale resolution, and rich text for the native UI.
 //!
 //! This evaluator implements the syntax used by the shipped catalogs: messages, attributes,
 //! references, variables, string literals and selects. It does not implement Fluent functions or
@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read as _};
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, OnceLock};
 
 mod rich;
 pub use rich::{UiLocaleSpan, parse_rich_text};
@@ -288,10 +288,10 @@ impl FluentI18n {
 
 fn default_brand_terms() -> [(&'static str, &'static str); 2] {
     [
-        ("-app-name", dangofbt_host::brand::APP_NAME),
+        ("-app-name", dangofbt_host_core::brand::APP_NAME),
         (
             "-bundled-driver-name",
-            dangofbt_host::brand::BUNDLED_DRIVER_ID,
+            dangofbt_host_core::brand::BUNDLED_DRIVER_ID,
         ),
     ]
 }
@@ -364,6 +364,124 @@ pub fn available_locales(i18n_dir: &Path) -> Vec<String> {
     let mut locales: Vec<_> = entries.filter_map(Result::ok).collect();
     locales.sort_unstable();
     locales
+}
+
+/// Discovers an optional on-disk i18n override directory from environment variables or beside the binary.
+#[must_use]
+pub fn discover_i18n_override_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("DANGOFBT_I18N_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_I18N_DIR").filter(|v| !v.is_empty()))
+    {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let sibling = std::env::current_exe().ok()?.parent()?.join("i18n");
+    sibling.is_dir().then_some(sibling)
+}
+
+/// Process-wide lazily initialized locale list and Fluent evaluator shared by UI and overlay helpers.
+pub static I18N_STORE: LazyLock<(Vec<String>, FluentI18n)> = LazyLock::new(|| {
+    let override_dir = discover_i18n_override_dir();
+    load_with_fallback(override_dir.as_deref())
+});
+
+/// Maps a platform locale tag (such as `zh_CN.UTF-8` or `ja-JP`) to the best matching bundled locale.
+#[must_use]
+pub fn supported_locale<'a>(requested: &str, available: &'a [String]) -> Option<&'a str> {
+    let tag = requested.split(['.', '@']).next()?.trim();
+    let normalized = tag.contains('_').then(|| tag.replace('_', "-"));
+    let tag = normalized.as_deref().unwrap_or(tag);
+    let exact = |tag: &str| {
+        available
+            .iter()
+            .find(|locale| locale.eq_ignore_ascii_case(tag))
+            .map(String::as_str)
+    };
+    if let Some(locale) =
+        std::iter::successors(Some(tag), |tag| tag.rsplit_once('-').map(|(base, _)| base))
+            .find_map(exact)
+    {
+        return Some(locale);
+    }
+
+    let mut parts = tag.split('-');
+    if !parts.next()?.eq_ignore_ascii_case("zh") {
+        return None;
+    }
+    // An explicit script takes precedence over the region.
+    let script = parts.clone().find_map(|part| {
+        if part.eq_ignore_ascii_case("Hans") {
+            Some("zh-Hans")
+        } else if part.eq_ignore_ascii_case("Hant") {
+            Some("zh-Hant")
+        } else {
+            None
+        }
+    });
+    let preferred = script.unwrap_or_else(|| {
+        if parts.any(|part| {
+            ["TW", "HK", "MO"]
+                .iter()
+                .any(|region| part.eq_ignore_ascii_case(region))
+        }) {
+            "zh-Hant"
+        } else {
+            "zh-Hans"
+        }
+    });
+    exact(preferred)
+}
+
+#[cfg(windows)]
+fn windows_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultLocaleName(locale_name: *mut u16, length: i32) -> i32;
+    }
+
+    // LOCALE_NAME_MAX_LENGTH includes the terminating NUL.
+    const MAX_LOCALE_NAME: usize = 85;
+    let mut name = [0; MAX_LOCALE_NAME];
+    // SAFETY: `name` has room for exactly `MAX_LOCALE_NAME` UTF-16 code units as passed to Windows.
+    let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), MAX_LOCALE_NAME as i32) };
+    if length <= 0 {
+        return None;
+    }
+    String::from_utf16(&name[..length as usize - 1]).ok()
+}
+
+/// Resolves the default supported locale from launch env overrides, OS/mobile hooks, or `"en"`.
+#[must_use]
+pub fn default_locale() -> String {
+    let read_env = |name| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let requested = read_env("DANGOFBT_LOCALE")
+        .or_else(|| read_env("SLIMEVR_LOCALE"))
+        .or_else(|| {
+            #[cfg(windows)]
+            {
+                windows_locale().or_else(|| read_env("LANG"))
+            }
+            #[cfg(not(windows))]
+            {
+                crate::hooks::mobile_system_locale_tag().or_else(|| {
+                    ["LC_ALL", "LC_MESSAGES", "LANG"]
+                        .into_iter()
+                        .find_map(read_env)
+                })
+            }
+        });
+    requested
+        .as_deref()
+        .and_then(|locale| supported_locale(locale, &I18N_STORE.0))
+        .map(str::to_owned)
+        .unwrap_or_else(|| FALLBACK.into())
 }
 
 fn locale_dirs(i18n_dir: &Path) -> io::Result<impl Iterator<Item = io::Result<String>>> {
@@ -739,16 +857,16 @@ mod tests {
             i18n.format("zh-Hans", "version_update-description", &[]),
             format!(
                 "点击“更新”将为您下载 {} 安装程序。",
-                dangofbt_host::brand::APP_NAME
+                dangofbt_host_core::brand::APP_NAME
             )
         );
         assert_eq!(
             i18n.format("en", "onboarding-home", &[]),
-            format!("Welcome to {}", dangofbt_host::brand::APP_NAME)
+            format!("Welcome to {}", dangofbt_host_core::brand::APP_NAME)
         );
         assert_eq!(
             i18n.format("zh-Hans", "tray-tooltip", &[]),
-            format!("{} 服务器", dangofbt_host::brand::APP_NAME)
+            format!("{} 服务器", dangofbt_host_core::brand::APP_NAME)
         );
     }
 
@@ -774,7 +892,7 @@ mod tests {
                 "settings-general-interface-discord_presence-message",
                 &[("amount", FluentValue::Number(0.0))]
             ),
-            format!("Using {}", dangofbt_host::brand::APP_NAME)
+            format!("Using {}", dangofbt_host_core::brand::APP_NAME)
         );
         assert_eq!(
             i18n.format(
@@ -916,7 +1034,7 @@ example = { $amount ->
         let key = "tracking_checklist-collapse";
         assert_eq!(
             i18n.format("en", "-app-name", &[]),
-            dangofbt_host::brand::APP_NAME
+            dangofbt_host_core::brand::APP_NAME
         );
         assert_eq!(parsed(), 0);
         assert_eq!(i18n.format("ZH-hans-CN", key, &[]), "收起检查清单");
@@ -945,7 +1063,7 @@ example = { $amount ->
         assert_eq!(i18n.format("xx", "navbar-home", &[]), "Extra");
         assert_eq!(
             i18n.format("zh-Hans", "navbar-home", &[]),
-            format!("Custom {}", dangofbt_host::brand::APP_NAME)
+            format!("Custom {}", dangofbt_host_core::brand::APP_NAME)
         );
         assert_eq!(
             i18n.format("zh-Hans", "tracking_checklist-collapse", &[]),
@@ -1035,5 +1153,30 @@ example = { $amount ->
             "日本語プレースホルダー"
         );
         assert_eq!(i18n.format("ja", "after", &[]), "日本語の続き");
+    }
+
+    #[test]
+    fn maps_platform_locale_names_to_bundled_catalogues() {
+        let available = &I18N_STORE.0;
+        for (requested, expected) in [
+            ("zh-CN", Some("zh-Hans")),
+            ("zh_CN.UTF-8", Some("zh-Hans")),
+            ("zh-SG", Some("zh-Hans")),
+            ("zh-TW", Some("zh-Hant")),
+            ("zh_HK", Some("zh-Hant")),
+            ("zh-Hant-CN", Some("zh-Hant")),
+            ("ja-JP", Some("ja")),
+            ("ko_KR.UTF-8", Some("ko")),
+            ("nb_NO", Some("nb-NO")),
+            ("en-x-owo", Some("en-x-owo")),
+            ("C.UTF-8", None),
+            ("unknown", None),
+        ] {
+            assert_eq!(
+                supported_locale(requested, available),
+                expected,
+                "{requested}"
+            );
+        }
     }
 }

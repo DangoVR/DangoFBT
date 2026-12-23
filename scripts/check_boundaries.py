@@ -155,10 +155,14 @@ def check_repo(root: Path = REPO_ROOT) -> list[str]:
             for rs_file in sorted(src_dir.rglob("*.rs")):
                 violations.extend(check_rust_file(rs_file, rs_file.relative_to(root), enforce_sans_io))
 
-    native_src = root / "ext" / "dangofbt-native" / "src"
-    if native_src.is_dir():
-        for rs_file in sorted(native_src.rglob("*.rs")):
-            violations.extend(check_rust_file(rs_file, rs_file.relative_to(root), enforce_sans_io=False))
+    ext_root = root / "ext"
+    if ext_root.is_dir():
+        for ext_dir in sorted(p for p in ext_root.iterdir() if p.is_dir()):
+            src_dir = ext_dir / "src"
+            if not src_dir.is_dir():
+                continue
+            for rs_file in sorted(src_dir.rglob("*.rs")):
+                violations.extend(check_rust_file(rs_file, rs_file.relative_to(root), enforce_sans_io=False))
 
     return violations
 

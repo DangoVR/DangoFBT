@@ -14,18 +14,18 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use dangofbt_host::steamvr_status::steamvr_process_pid;
-#[cfg(windows)]
-use dangofbt_host::steamvr_status::{OpenVrStartup, try_openvr_start};
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
+use dangofbt_host_core::brand::OVERLAY_LOG_FILE;
+use dangofbt_native_core::ui_prefs::OverlayPreferences;
 use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT, STEAMVR_QUIT_EXIT_CODE, Surface};
+use dangofbt_steamvr::steamvr_status::steamvr_process_pid;
+#[cfg(windows)]
+use dangofbt_steamvr::steamvr_status::{OpenVrStartup, try_openvr_start};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::HANDLE,
     System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState},
 };
-
-use crate::nsh_exports::guidance::OverlayPreferences;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -38,7 +38,7 @@ const OVERLAY_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Debug)]
 pub(crate) struct Supervisor {
     body: Arc<Mutex<BodyCheck>>,
-    preferences: mpsc::Sender<OverlayPreferences>,
+    preferences: Mutex<mpsc::Sender<OverlayPreferences>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -70,7 +70,7 @@ impl Supervisor {
             .ok()?;
         Some(Self {
             body,
-            preferences,
+            preferences: Mutex::new(preferences),
             stop,
             worker: Some(worker),
         })
@@ -96,9 +96,13 @@ impl Supervisor {
     }
 
     pub(crate) fn update(&self, preferences: OverlayPreferences) {
-        if self.preferences.send(preferences).is_ok()
-            && let Some(worker) = &self.worker
-        {
+        let sent = self
+            .preferences
+            .lock()
+            .expect("overlay preferences lock")
+            .send(preferences)
+            .is_ok();
+        if sent && let Some(worker) = &self.worker {
             worker.thread().unpark();
         }
     }
@@ -183,7 +187,7 @@ fn overlay_command(exe: &Path, dashboard: bool) -> Command {
 fn open_overlay_stderr_log(config_dir: &Path) -> io::Result<std::fs::File> {
     let logs_dir = config_dir.join("logs");
     std::fs::create_dir_all(&logs_dir)?;
-    let path = logs_dir.join(dangofbt_host::brand::OVERLAY_LOG_FILE);
+    let path = logs_dir.join(OVERLAY_LOG_FILE);
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > OVERLAY_LOG_MAX_BYTES) {
         let _ = std::fs::OpenOptions::new()
             .write(true)
@@ -1122,9 +1126,7 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let log_path = config_dir
-            .join("logs")
-            .join(dangofbt_host::brand::OVERLAY_LOG_FILE);
+        let log_path = config_dir.join("logs").join(OVERLAY_LOG_FILE);
 
         let run_child = |message: &str| {
             let mut command = Command::new(std::env::current_exe().expect("test executable"));

@@ -5,11 +5,11 @@ mod tests;
 use crate::overlay::{Action, Button, Panel};
 use dangofbt_domain::{AutoBoneCommand, Command, JobId, ProfileEpoch};
 use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot};
+use dangofbt_native_core::ui_prefs::{autobone_failure_str, recording_cue};
 use dangofbt_overlay::{HeightPose, Motion, Prompt};
 use dangofbt_solver::HeightCalibrationStatus as Height;
 
 use super::{I18N_STORE, Number};
-use crate::nsh_exports::formatters::{autobone_failure_str, recording_cue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Measurement {

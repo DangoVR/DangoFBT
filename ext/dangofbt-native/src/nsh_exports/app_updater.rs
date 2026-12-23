@@ -43,8 +43,10 @@ use self::windows_setup::{
     VerifiedWindowsSetupOffer, check_windows_setup_from_config, download_verified_setup,
     staged_setup_paths, verify_file_with_download,
 };
+use dangofbt_native_core::hooks;
+use dangofbt_native_core::ui_prefs::default_update_channel;
+
 use super::DangoFbtEngineSession;
-use super::ui_state::default_update_channel;
 
 const APP_ID: &str = env!("DANGOFBT_APP_ID");
 const RUNNING_VERSION: &str = env!("DANGOFBT_APP_VERSION");
@@ -478,18 +480,9 @@ impl DangoFbtEngineSession {
     pub(super) async fn app_update_activity_blockers_fresh_async_impl(
         this: Instance<Self>,
     ) -> Result<JsonValue, String> {
-        let fresh_steamvr_running = blocking(|| {
-            #[cfg(any(target_os = "linux", windows))]
-            {
-                dangofbt_host::steamvr_status::steamvr_process_pid().is_some()
-            }
-            #[cfg(not(any(target_os = "linux", windows)))]
-            {
-                false
-            }
-        })
-        .await
-        .map_err(|err| err.to_string())?;
+        let fresh_steamvr_running = blocking(hooks::is_steamvr_process_running)
+            .await
+            .map_err(|err| err.to_string())?;
         if this.is_disposed() {
             return Err("session closed before activity blocker check finished".to_owned());
         }

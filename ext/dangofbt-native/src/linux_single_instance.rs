@@ -186,6 +186,9 @@ fn try_activate_running_gtk_instance(app_id: &str) -> bool {
 /// and exits cleanly (`0`) without touching `updates/extensions/`. Fails closed
 /// (`exit(1)`) if exclusive startup ownership cannot be established.
 pub(crate) fn enforce_before_launch(fallback_app_id: &str) {
+    if std::env::args_os().any(|arg| arg == "--overlay") {
+        return;
+    }
     if INSTANCE_LOCK.get().is_some() {
         return;
     }

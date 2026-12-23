@@ -7,6 +7,7 @@ use dangofbt_domain::{
     TrackerStatus, Vector,
 };
 use dangofbt_host::LogLevel;
+use dangofbt_native_core::ui_prefs::BONE_DISPLAY_ORDER;
 use dangofbt_solver::{
     QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureSample, evaluate_quick_leg_measure,
     quick_measure_tilt_deg,
@@ -17,8 +18,8 @@ use serde_json::json;
 
 use super::DangoFbtEngineSession;
 use super::formatters::{
-    BONE_DISPLAY_ORDER, EYE_HEIGHT_RATIO, autobone_status_json, height_status_str,
-    proportion_entries, step_mounting_json,
+    EYE_HEIGHT_RATIO, autobone_status_json, height_status_str, proportion_entries,
+    step_mounting_json,
 };
 use super::wire::wire_object;
 

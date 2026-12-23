@@ -2,7 +2,7 @@
 # `nsh test`, `nsh run`, and `nsh package` via `nsh.json` -> `dependencies.dangofbt-native`.
 [package]
 name = "dangofbt-native"
-description = "Native Shell bridge for the DangoFBT engine, Fluent localization, and 3D viewport."
+description = "Native Shell bridge for the DangoFBT engine and Fluent localization."
 version = "26.12.0-beta.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -14,7 +14,12 @@ path = "src/bin/updater_helper.rs"
 [workspace]
 
 [features]
-windows-desktop = ["dep:nsh-base", "dep:nsh-windows-app"]
+windows-desktop = [
+    "dep:nsh-base",
+    "dep:nsh-windows-app",
+    "dep:dangofbt-viewport-nshm",
+    "dep:dangofbt-steamvr-nshm",
+]
 
 [profile.release]
 opt-level = "z"
@@ -27,6 +32,13 @@ dangofbt-domain.opt-level = 3
 dangofbt-solver.opt-level = 3
 dangofbt-engine.opt-level = 3
 dangofbt-protocol.opt-level = 3
+dangofbt-host-core.opt-level = 3
+dangofbt-transport-udp.opt-level = 3
+dangofbt-transport-slimenrf.opt-level = 3
+dangofbt-bridge-solarxr.opt-level = 3
+dangofbt-bridge-osc.opt-level = 3
+dangofbt-bridge-vmc.opt-level = 3
+dangofbt-steamvr.opt-level = 3
 dangofbt-host.opt-level = 3
 dangofbt-viewport.opt-level = 3
 dangofbt-overlay.opt-level = 3
@@ -44,32 +56,60 @@ undocumented_unsafe_blocks = "warn"
 
 [dependencies]
 dangofbt-domain = { path = "../../crates/dangofbt-domain" }
-dangofbt-protocol = { path = "../../crates/dangofbt-protocol" }
+dangofbt-host-core = { path = "../../crates/dangofbt-host-core" }
+dangofbt-native-core = { path = "../../crates/dangofbt-native-core" }
+dangofbt-protocol = { path = "../../crates/dangofbt-protocol", default-features = false, features = [
+    "solarxr",
+    "vmc",
+    "hid-legacy",
+    "hid-v3",
+    "hid-legacy-ext",
+] }
 dangofbt-solver = { path = "../../crates/dangofbt-solver" }
 dangofbt-state = { path = "../../crates/dangofbt-state" }
-dangofbt-host = { path = "../../crates/dangofbt-host" }
-dangofbt-viewport = { path = "../../crates/dangofbt-viewport", features = ["gpu"] }
-flate2 = "1"
+dangofbt-viewport = { path = "../../crates/dangofbt-viewport", default-features = false }
+dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false, features = [
+    "transport-udp",
+    "transport-slimenrf-legacy",
+    "transport-slimenrf-v3",
+    "transport-slimenrf-legacy-ext",
+    "bridge-solarxr-ws",
+    "bridge-osc",
+    "bridge-vmc",
+    "device-ota",
+    "bvh",
+    "config-import",
+] }
 # Match the registry crates linked by the release CLI's generated runner.
 nsh-core = "=0.10.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-[target.'cfg(not(windows))'.dependencies]
-nsh-gpu = "=0.10.1"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-dangofbt-host = { path = "../../crates/dangofbt-host", features = ["hid", "serial"] }
+dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false, features = [
+    "bridge-solarxr-ipc",
+    "hid",
+    "serial",
+    "discord-rpc",
+    "gamepad",
+] }
 nsh-package = "=0.10.1"
 nsh-updater = "=0.10.1"
 sha2 = "0.11"
 ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
+
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false, features = ["panel"] }
+dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false, features = ["steamvr"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_14"] }
 libloading = "0.8"
 x11 = { version = "2.21", features = ["xlib"] }
 rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
+dangofbt-viewport-nshm = { path = "../dangofbt-viewport-nshm", optional = true }
+dangofbt-steamvr-nshm = { path = "../dangofbt-steamvr-nshm", optional = true }
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }
 # `updater` + `net`: without both, `UpdaterOverNetwork::host` returns `None`
 # (`network?` in nsh-engine) and installing an extension fails with
@@ -81,37 +121,22 @@ nsh-windows-app = { version = "=0.10.1", default-features = false, optional = tr
 nsh-platform-windows = { version = "=0.10.1", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
-    "Win32_Graphics_Direct2D",
-    "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
     "Win32_Security",
     "Win32_System_Com",
-    "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
 ndk-context = "0.1"
 nsh_platform_android = { package = "nsh-platform-android", version = "=0.10.1", default-features = false }
 
-[build-dependencies]
-flate2 = "1"
-
 [target.'cfg(windows)'.build-dependencies]
-dangofbt-viewport = { path = "../../crates/dangofbt-viewport" }
-naga = { version = "30.0.2", features = ["wgsl-in", "hlsl-out"] }
-windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_Direct3D_Fxc"] }
 wuff = "0.2.10"
-
-[dev-dependencies]
-dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
 nsh-engine = "=0.10.1"

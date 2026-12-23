@@ -70,6 +70,7 @@ struct NshManifest {
 
 #[derive(Debug, Deserialize)]
 struct NshDependency {
+    path: Option<String>,
     version: Option<String>,
 }
 
@@ -141,37 +142,58 @@ pub fn check_inputs(opts: &CheckInputsOptions) -> Result<CheckInputsReport, Erro
     }
 
     let expected_dep_version = format!("={version}");
-    let native_dep_version = nsh_manifest
-        .dependencies
-        .as_ref()
-        .and_then(|deps| deps.get("dangofbt-native"))
-        .and_then(|dep| dep.version.as_deref())
-        .ok_or_else(|| {
-            Error::Validation("nsh.json is missing dependencies.dangofbt-native.version".into())
-        })?;
-    if native_dep_version != expected_dep_version {
-        return Err(Error::Validation(format!(
-            "nsh.json dependencies.dangofbt-native.version is {native_dep_version:?}, expected {expected_dep_version:?}"
-        )));
+    let dependencies = nsh_manifest.dependencies.as_ref().ok_or_else(|| {
+        Error::Validation("nsh.json is missing dependencies.dangofbt-native".into())
+    })?;
+    if !dependencies.contains_key("dangofbt-native") {
+        return Err(Error::Validation(
+            "nsh.json is missing dependencies.dangofbt-native".into(),
+        ));
     }
 
-    // 2. Verify nsh.lock matches dangofbt-native version.
+    let mut ext_deps = BTreeMap::<String, String>::new();
+    for (dep_name, dep) in dependencies {
+        let is_native = dep_name == "dangofbt-native";
+        let rel_path = match dep.path.as_deref().map(|p| p.trim_end_matches('/')) {
+            Some(path) if path.starts_with("ext/") => path,
+            None if is_native => "ext/dangofbt-native",
+            Some(path) if is_native => {
+                return Err(Error::Validation(format!(
+                    "nsh.json dependencies.dangofbt-native.path is {path:?}, expected path under \"ext/\""
+                )));
+            }
+            _ => continue,
+        };
+        let dep_version = dep.version.as_deref().ok_or_else(|| {
+            Error::Validation(format!(
+                "nsh.json is missing dependencies.{dep_name}.version"
+            ))
+        })?;
+        if dep_version != expected_dep_version {
+            return Err(Error::Validation(format!(
+                "nsh.json dependencies.{dep_name}.version is {dep_version:?}, expected {expected_dep_version:?}"
+            )));
+        }
+        ext_deps.insert(dep_name.clone(), rel_path.to_owned());
+    }
+
+    // 2. Verify nsh.lock matches every ext/* dependency version.
     let nsh_lock_path = root.join("nsh.lock");
     let nsh_lock_bytes = fs::read(&nsh_lock_path).map_err(|e| Error::io(&nsh_lock_path, e))?;
     let nsh_lock: NshLock =
         serde_json::from_slice(&nsh_lock_bytes).map_err(|e| Error::json(&nsh_lock_path, e))?;
-    let lock_native = nsh_lock
-        .packages
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .find(|pkg| pkg.name == "dangofbt-native")
-        .ok_or_else(|| Error::Validation("nsh.lock is missing dangofbt-native entry".into()))?;
-    if lock_native.version != version {
-        return Err(Error::Validation(format!(
-            "nsh.lock dangofbt-native version is {:?}, expected {version:?}",
-            lock_native.version
-        )));
+    let lock_packages = nsh_lock.packages.as_deref().unwrap_or(&[]);
+    for dep_name in ext_deps.keys() {
+        let lock_pkg = lock_packages
+            .iter()
+            .find(|pkg| pkg.name == *dep_name)
+            .ok_or_else(|| Error::Validation(format!("nsh.lock is missing {dep_name} entry")))?;
+        if lock_pkg.version != version {
+            return Err(Error::Validation(format!(
+                "nsh.lock {dep_name} version is {:?}, expected {version:?}",
+                lock_pkg.version
+            )));
+        }
     }
 
     // 3. Verify root Cargo.toml workspace version and member crate isolation.
@@ -292,33 +314,44 @@ pub fn check_inputs(opts: &CheckInputsOptions) -> Result<CheckInputsReport, Erro
         check_lock_version(&root_lock, &root_lock_path, crate_name, ind_ver)?;
     }
 
-    // 5. Verify ext/dangofbt-native/Cargo.toml and ext/dangofbt-native/Cargo.lock.
-    let native_cargo_path = root.join("ext/dangofbt-native/Cargo.toml");
-    let native_cargo = read_toml_value(&native_cargo_path)?;
-    let native_version = native_cargo
-        .get("package")
-        .and_then(|p| p.get("version"))
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| {
-            Error::Validation("ext/dangofbt-native/Cargo.toml is missing [package].version".into())
-        })?;
-    if native_version != version {
-        return Err(Error::Validation(format!(
-            "ext/dangofbt-native/Cargo.toml version is {native_version:?}, expected {version:?}"
-        )));
-    }
-
-    let native_lock_path = root.join("ext/dangofbt-native/Cargo.lock");
-    let native_lock = read_local_cargo_lock(&native_lock_path)?;
-    check_lock_version(&native_lock, &native_lock_path, "dangofbt-native", &version)?;
-    for crate_name in &workspace_app_crates {
-        if native_lock.contains_key(crate_name) {
-            check_lock_version(&native_lock, &native_lock_path, crate_name, &version)?;
+    // 5. Verify every ext/* nshm crate's Cargo.toml and Cargo.lock.
+    for (dep_name, rel_path) in &ext_deps {
+        let ext_cargo_rel = format!("{rel_path}/Cargo.toml");
+        let ext_cargo_path = root.join(&ext_cargo_rel);
+        let ext_cargo = read_toml_value(&ext_cargo_path)?;
+        let ext_version = ext_cargo
+            .get("package")
+            .and_then(|p| p.get("version"))
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| {
+                Error::Validation(format!("{ext_cargo_rel} is missing [package].version"))
+            })?;
+        if ext_version != version {
+            return Err(Error::Validation(format!(
+                "{ext_cargo_rel} version is {ext_version:?}, expected {version:?}"
+            )));
         }
-    }
-    for (crate_name, ind_ver) in &independent_versions {
-        if native_lock.contains_key(crate_name) {
-            check_lock_version(&native_lock, &native_lock_path, crate_name, ind_ver)?;
+
+        let ext_lock_path = root.join(rel_path).join("Cargo.lock");
+        let ext_lock = read_local_cargo_lock(&ext_lock_path)?;
+        check_lock_version(&ext_lock, &ext_lock_path, dep_name, &version)?;
+        for crate_name in &workspace_app_crates {
+            if ext_lock.contains_key(crate_name) {
+                check_lock_version(&ext_lock, &ext_lock_path, crate_name, &version)?;
+            }
+        }
+        for (crate_name, ind_ver) in &independent_versions {
+            if ext_lock.contains_key(crate_name) {
+                check_lock_version(&ext_lock, &ext_lock_path, crate_name, ind_ver)?;
+            }
+        }
+        let declared_siblings = declared_sibling_deps(&ext_cargo, dep_name, &ext_deps);
+        for sibling_name in ext_deps.keys() {
+            if sibling_name != dep_name
+                && (declared_siblings.contains(sibling_name) || ext_lock.contains_key(sibling_name))
+            {
+                check_lock_version(&ext_lock, &ext_lock_path, sibling_name, &version)?;
+            }
         }
     }
 
@@ -380,6 +413,51 @@ fn non_empty_field(value: Option<String>, file: &str, field: &str) -> Result<Str
             "{file} is missing non-empty string field {field:?}"
         ))),
     }
+}
+
+fn collect_dep_table_siblings(
+    table: Option<&toml::Value>,
+    self_name: &str,
+    ext_deps: &BTreeMap<String, String>,
+    out: &mut BTreeSet<String>,
+) {
+    let Some(entries) = table.and_then(toml::Value::as_table) else {
+        return;
+    };
+    for (key, spec) in entries {
+        let pkg_name = spec
+            .as_table()
+            .and_then(|tbl| tbl.get("package"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(key.as_str());
+        if pkg_name != self_name && ext_deps.contains_key(pkg_name) {
+            out.insert(pkg_name.to_owned());
+        }
+    }
+}
+
+fn declared_sibling_deps(
+    cargo_toml: &toml::Value,
+    self_name: &str,
+    ext_deps: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        collect_dep_table_siblings(cargo_toml.get(section), self_name, ext_deps, &mut found);
+    }
+    if let Some(targets) = cargo_toml.get("target").and_then(toml::Value::as_table) {
+        for target_cfg in targets.values() {
+            for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                collect_dep_table_siblings(
+                    target_cfg.get(section),
+                    self_name,
+                    ext_deps,
+                    &mut found,
+                );
+            }
+        }
+    }
+    found
 }
 
 fn read_toml_value(path: &Path) -> Result<toml::Value, Error> {

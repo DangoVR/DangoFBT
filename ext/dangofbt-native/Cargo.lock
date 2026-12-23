@@ -963,21 +963,21 @@ version = "26.12.0-beta.2"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host",
- "dangofbt-overlay",
+ "dangofbt-host-core",
+ "dangofbt-native-core",
  "dangofbt-protocol",
  "dangofbt-solver",
  "dangofbt-state",
+ "dangofbt-steamvr-nshm",
  "dangofbt-viewport",
- "flate2",
+ "dangofbt-viewport-nshm",
  "gtk4",
  "libloading",
  "log",
- "naga",
  "ndk-context",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
- "nsh-gpu",
  "nsh-package",
  "nsh-platform-android",
  "nsh-platform-windows",
@@ -991,6 +991,23 @@ dependencies = [
  "windows",
  "wuff",
  "x11",
+]
+
+[[package]]
+name = "dangofbt-native-core"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-host",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-solver",
+ "dangofbt-state",
+ "dangofbt-viewport",
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1050,6 +1067,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "dangofbt-steamvr-nshm"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host",
+ "dangofbt-host-core",
+ "dangofbt-native-core",
+ "dangofbt-overlay",
+ "dangofbt-solver",
+ "dangofbt-state",
+ "dangofbt-steamvr",
+ "dangofbt-viewport",
+ "gtk4",
+ "libloading",
+ "nsh-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "dangofbt-transport-slimenrf"
 version = "26.12.0-beta.2"
 dependencies = [
@@ -1076,6 +1115,24 @@ dependencies = [
  "gltf",
  "png",
  "wgpu",
+]
+
+[[package]]
+name = "dangofbt-viewport-nshm"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host",
+ "dangofbt-native-core",
+ "dangofbt-state",
+ "dangofbt-viewport",
+ "naga",
+ "nsh-core",
+ "nsh-gpu",
+ "nsh-platform-windows",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

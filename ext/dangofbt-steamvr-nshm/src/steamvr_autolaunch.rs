@@ -8,20 +8,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use dangofbt_host_core::brand::APP_NAME;
 use serde_json::{Map, Value as JsonValue, json};
 
 /// Independent SteamVR application key for `DangoFBT`.
-pub const SERVER_APP_KEY: &str = "dev.dangovr.dangofbt.server";
+const SERVER_APP_KEY: &str = "dev.dangovr.dangofbt.server";
 
 /// Legacy SteamVR application key from pre-rebrand `SlimeVR-Rust` builds (auto-migrated).
-pub const LEGACY_SERVER_APP_KEY: &str = "io.slimevr-rust.server";
+const LEGACY_SERVER_APP_KEY: &str = "io.slimevr-rust.server";
 
 /// Manifest filename materialized inside DangoFBT's config directory.
-pub const SERVER_MANIFEST_FILENAME: &str = "steamvr-app.vrmanifest";
+const SERVER_MANIFEST_FILENAME: &str = "steamvr-app.vrmanifest";
 
 /// Returns whether SteamVR lifecycle integration (`Start/Close with SteamVR`) is supported on this OS.
 #[must_use]
-pub const fn is_supported() -> bool {
+pub(crate) const fn is_supported() -> bool {
     cfg!(any(target_os = "linux", windows))
 }
 
@@ -88,7 +89,7 @@ fn resolve_steamvr_config_dir() -> Option<PathBuf> {
     if ipc_disabled_env() {
         return None;
     }
-    dangofbt_host::steamvr_driver::inspect_steamvr_driver_paths().steamvr_config_dir
+    dangofbt_steamvr::steamvr_driver::inspect_steamvr_driver_paths().steamvr_config_dir
 }
 
 fn is_isolated_test_mode() -> bool {
@@ -97,7 +98,7 @@ fn is_isolated_test_mode() -> bool {
 
 /// Builds the SteamVR startup manifest for DangoFBT.
 #[must_use]
-pub fn build_server_manifest_json(exe_path: &Path) -> JsonValue {
+fn build_server_manifest_json(exe_path: &Path) -> JsonValue {
     let binary_str = normalize_steamvr_path(exe_path);
     let mut app = Map::new();
     app.insert("app_key".into(), JsonValue::String(SERVER_APP_KEY.into()));
@@ -113,8 +114,8 @@ pub fn build_server_manifest_json(exe_path: &Path) -> JsonValue {
         "strings".into(),
         json!({
             "en_us": {
-                "name": env!("DANGOFBT_APP_NAME"),
-                "description": format!("{} full-body tracking server", env!("DANGOFBT_APP_NAME")),
+                "name": APP_NAME,
+                "description": format!("{APP_NAME} full-body tracking server"),
             }
         }),
     );
@@ -125,7 +126,7 @@ pub fn build_server_manifest_json(exe_path: &Path) -> JsonValue {
 }
 
 /// Writes `<manifest_path>` if missing or out of date.
-pub fn write_server_manifest(manifest_path: &Path, exe_path: &Path) -> Result<(), String> {
+fn write_server_manifest(manifest_path: &Path, exe_path: &Path) -> Result<(), String> {
     if let Some(parent) = manifest_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("could not create {}: {err}", parent.display()))?;
@@ -180,7 +181,7 @@ fn vrappconfig_autolaunch_enabled(steamvr_config_dir: &Path, app_key: &str) -> b
 
 /// Reads whether `DangoFBT` is currently enabled to auto-launch with SteamVR.
 #[must_use]
-pub fn read_autolaunch_in(steamvr_config_dir: &Path, manifest_path: &Path) -> bool {
+fn read_autolaunch_in(steamvr_config_dir: &Path, manifest_path: &Path) -> bool {
     if !vrappconfig_autolaunch_enabled(steamvr_config_dir, SERVER_APP_KEY) {
         return false;
     }
@@ -249,7 +250,7 @@ fn appconfig_has_exact_manifest(steamvr_config_dir: &Path, manifest_path: &Path)
 
 /// Registers `manifest_path` in SteamVR's `appconfig.json` (`"manifest_paths"`),
 /// preserving unrelated entries and deduplicating any prior `steamvr-app.vrmanifest` entry.
-pub fn update_appconfig_manifest_paths(
+fn update_appconfig_manifest_paths(
     appconfig_path: &Path,
     manifest_path: &Path,
 ) -> Result<(), String> {
@@ -301,10 +302,7 @@ pub fn update_appconfig_manifest_paths(
 }
 
 /// Writes `vrappconfig/dev.dangovr.dangofbt.server.vrappconfig` preserving `"last_launch_time"`.
-pub fn write_vrappconfig_autolaunch(
-    steamvr_config_dir: &Path,
-    enabled: bool,
-) -> Result<(), String> {
+fn write_vrappconfig_autolaunch(steamvr_config_dir: &Path, enabled: bool) -> Result<(), String> {
     write_vrappconfig_autolaunch_for(steamvr_config_dir, SERVER_APP_KEY, enabled)
 }
 
@@ -345,11 +343,10 @@ fn write_vrappconfig_autolaunch_for(
     fs::write(&path, serialized).map_err(|err| format!("could not write {}: {err}", path.display()))
 }
 
-#[cfg(any(target_os = "linux", windows))]
 fn configure_live(manifest_path: &Path, enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use dangofbt_host::steamvr_status::{check_openvr_access, steamvr_process_pid};
+        use dangofbt_steamvr::steamvr_status::{check_openvr_access, steamvr_process_pid};
 
         let pid = steamvr_process_pid().ok_or("SteamVR is no longer running")?;
         check_openvr_access(pid).map_err(|err| {
@@ -359,7 +356,7 @@ fn configure_live(manifest_path: &Path, enabled: bool) -> Result<(), String> {
             )
         })?;
     }
-    dangofbt_host::configure_application_autolaunch(
+    dangofbt_steamvr::configure_application_autolaunch(
         None,
         Some(Path::new(&normalize_steamvr_path(manifest_path))),
         SERVER_APP_KEY,
@@ -368,20 +365,14 @@ fn configure_live(manifest_path: &Path, enabled: bool) -> Result<(), String> {
 }
 
 /// Synchronizes SteamVR auto-launch state against explicit paths and flags (exposed for tests).
-pub fn sync_autolaunch_in(
+fn sync_autolaunch_in(
     steamvr_config_dir: Option<&Path>,
     manifest_path: &Path,
     exe_path: &Path,
     enabled: bool,
     steamvr_running: bool,
 ) -> Result<(), String> {
-    #[cfg(any(target_os = "linux", windows))]
     let live: Option<ConfigureLive> = steamvr_running.then_some(configure_live);
-    #[cfg(not(any(target_os = "linux", windows)))]
-    let live = {
-        let _ = steamvr_running;
-        None
-    };
     sync_autolaunch_with(steamvr_config_dir, manifest_path, exe_path, enabled, live)
 }
 
@@ -440,7 +431,7 @@ fn sync_autolaunch_with(
 
 /// Reads effective SteamVR auto-launch state in `steamvr_config_dir`, refreshing the manifest
 /// or migrating a legacy `io.slimevr-rust.server` auto-launch registration when enabled.
-pub fn read_and_refresh_autolaunch_in(
+fn read_and_refresh_autolaunch_in(
     steamvr_config_dir: &Path,
     manifest_path: &Path,
     exe_path: &Path,
@@ -469,7 +460,7 @@ pub fn read_and_refresh_autolaunch_in(
 }
 
 /// Reads effective SteamVR auto-launch state and refreshes the manifest binary path when enabled.
-pub fn read_and_refresh_autolaunch(
+pub(crate) fn read_and_refresh_autolaunch(
     config_dir: &Path,
     exe_path: &Path,
 ) -> Result<Option<bool>, String> {
@@ -484,7 +475,11 @@ pub fn read_and_refresh_autolaunch(
 }
 
 /// Synchronizes SteamVR auto-launch setting using host discovery paths.
-pub fn sync_autolaunch(config_dir: &Path, exe_path: &Path, enabled: bool) -> Result<(), String> {
+pub(crate) fn sync_autolaunch(
+    config_dir: &Path,
+    exe_path: &Path,
+    enabled: bool,
+) -> Result<(), String> {
     if !is_supported() {
         return Err("SteamVR auto-launch is not supported on this platform".to_owned());
     }
@@ -493,7 +488,7 @@ pub fn sync_autolaunch(config_dir: &Path, exe_path: &Path, enabled: bool) -> Res
     }
     let steamvr_config_dir = resolve_steamvr_config_dir();
     let manifest_path = config_dir.join(SERVER_MANIFEST_FILENAME);
-    let steamvr_running = dangofbt_host::steamvr_status::is_steamvr_process_running();
+    let steamvr_running = dangofbt_steamvr::steamvr_status::is_steamvr_process_running();
     sync_autolaunch_in(
         steamvr_config_dir.as_deref(),
         &manifest_path,

@@ -151,12 +151,14 @@ fn encode(
     }
 }
 
+/// Props for the projected software viewport fallback component.
 #[derive(Debug, Clone, PartialEq, Props)]
 pub(crate) struct SoftwareViewportProps {
     /// Scene settings and cumulative camera input shared with the GPU renderer.
     pub(crate) config: Prop<SharedString>,
 }
 
+/// Events emitted by the projected software viewport fallback component.
 #[derive(Debug, Clone, PartialEq, Event)]
 pub(crate) enum SoftwareViewportEvent {
     /// A selected tracker point or a change in elbow reach for either arm.

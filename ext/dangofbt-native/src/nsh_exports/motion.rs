@@ -3,7 +3,7 @@ mod history;
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,13 +11,13 @@ use dangofbt_host::{
     EngineHandle,
     recording::{Marker, TakePlayer},
 };
+use dangofbt_native_core::replay_mailbox::{self, Mailbox as SharedReplayMailbox};
+use dangofbt_native_core::viewport_presenter::GameInputs;
 use dangofbt_state::ConfigStore;
-use dangofbt_viewport::{StagedSkeletonPose, camera::OrbitCamera};
+use dangofbt_viewport::StagedSkeletonPose;
 use history::{Entry, History};
 use nsh_core::JsonValue;
 use serde_json::json;
-
-use crate::viewport_presenter::{GameInputs, ViewportPresenter};
 
 const FRAME: Duration = Duration::from_millis(25);
 const STATUS: Duration = Duration::from_millis(100);
@@ -26,36 +26,6 @@ const BUILD: &str = concat!(
     " ",
     env!("DANGOFBT_BUILD_GIT_SHA")
 );
-
-// A surface may outlive the window that opened the file. It must not own the player.
-static ACTIVE: Mutex<Weak<Mutex<Mailbox>>> = Mutex::new(Weak::new());
-
-pub(crate) fn refresh_replay(
-    presenter: &mut ViewportPresenter,
-    inputs: &mut GameInputs,
-    follower: Option<&mut OrbitCamera>,
-) -> bool {
-    let active = ACTIVE.lock().unwrap().upgrade();
-    let state = active.as_ref().map(|mail| mail.lock().unwrap());
-    let mut changed = false;
-    let frame = state.as_ref().and_then(|s| s.frame(follower, &mut changed));
-    let next = frame.map_or_else(GameInputs::default, |(_, inputs)| *inputs);
-    changed |= *inputs != next;
-    *inputs = next;
-    presenter.stage_replay(frame.map(|(pose, _)| pose)) || changed
-}
-
-// B needs A's frozen pan center and solve even if decoding advances between surface draws.
-pub(crate) fn share_replay(
-    pose: Option<&StagedSkeletonPose>,
-    inputs: GameInputs,
-    camera: &OrbitCamera,
-) {
-    let active = ACTIVE.lock().unwrap().upgrade();
-    if let Some(mail) = active {
-        mail.lock().unwrap().presented = pose.map(|pose| ((*pose, inputs), camera.clone()));
-    }
-}
 
 #[derive(Default)]
 pub(super) struct MotionSession {
@@ -175,7 +145,7 @@ impl MotionSession {
             "open" => {
                 mail.clear_take();
                 mail.status = empty_status("loading", &path, None);
-                *ACTIVE.lock().unwrap() = Arc::downgrade(&self.replay);
+                replay_mailbox::set_active(&mail.shared);
                 if mail.worker.is_none() {
                     let mailbox = Arc::clone(&self.replay);
                     match thread::Builder::new()
@@ -223,8 +193,6 @@ enum Action {
     Excerpt(String, u64, u64),
 }
 
-type ReplayFrame = (StagedSkeletonPose, GameInputs);
-
 #[derive(Default)]
 struct Mailbox {
     worker: Option<thread::Thread>,
@@ -232,31 +200,16 @@ struct Mailbox {
     completed: Vec<Entry>,
     status: JsonValue,
     markers: Vec<JsonValue>,
-    pose: Option<ReplayFrame>,
-    presented: Option<(ReplayFrame, OrbitCamera)>,
+    shared: Arc<Mutex<SharedReplayMailbox>>,
 }
 
 impl Mailbox {
-    fn frame(
-        &self,
-        follower: Option<&mut OrbitCamera>,
-        changed: &mut bool,
-    ) -> Option<&ReplayFrame> {
-        let Some(camera) = follower else {
-            return self.pose.as_ref();
-        };
-        let (frame, primary) = self.presented.as_ref()?;
-        if *camera != *primary {
-            camera.clone_from(primary);
-            *changed = true;
-        }
-        Some(frame)
-    }
-
     fn clear_take(&mut self) {
         self.markers.clear();
-        self.pose = None;
-        self.presented = None;
+        self.shared
+            .lock()
+            .expect("replay mailbox lock poisoned")
+            .clear();
         self.queue.clear();
     }
 
@@ -529,7 +482,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
             if let Some(markers) = markers {
                 mail.markers = markers;
             }
-            mail.pose = playback.as_ref().and_then(|p| {
+            let next_pose = playback.as_ref().and_then(|p| {
                 let pose = StagedSkeletonPose::from_pose_frame(p.player.pose()?);
                 let (wrists, support) = p.player.game_inputs();
                 let inputs = GameInputs {
@@ -538,6 +491,10 @@ fn run(mailbox: &Mutex<Mailbox>) {
                 };
                 Some((pose, inputs))
             });
+            mail.shared
+                .lock()
+                .expect("replay mailbox lock poisoned")
+                .set_pose(next_pose);
             if let Some(status) = status {
                 mail.status = status;
             }
@@ -552,34 +509,6 @@ fn run(mailbox: &Mutex<Mailbox>) {
 mod tests {
     use super::super::tests::TestConfigDir;
     use super::*;
-
-    #[test]
-    fn second_view_joins_the_panned_camera_and_displayed_solve_not_the_next_decode() {
-        use dangofbt_viewport::{CameraPreset, guide::GuideMotion};
-
-        let first = GuideMotion::Step.sample(0.0);
-        let next = GuideMotion::Step.sample(0.25);
-        let mut camera = OrbitCamera::new(CameraPreset::DesktopSidebar, 1.7);
-        let mut follower = camera.clone();
-        camera.follow_pose(&first, Duration::ZERO);
-        camera.on_pan(25.0, 30.0, 400.0);
-        let mut inputs = GameInputs::default();
-        inputs.support[0].knee = 0.8;
-        let mut mail = Mailbox {
-            pose: Some((next, GameInputs::default())),
-            presented: Some(((first, inputs), camera.clone())),
-            ..Default::default()
-        };
-        let mut changed = false;
-        let (pose, paired) = mail.frame(Some(&mut follower), &mut changed).unwrap();
-        assert!(changed);
-        assert_eq!(follower, camera);
-        assert_eq!(pose.bones, first.bones);
-        assert_eq!(paired.support[0].knee, 0.8);
-        assert_eq!(mail.frame(None, &mut changed).unwrap().0.bones, next.bones);
-        mail.clear_take();
-        assert!(mail.frame(Some(&mut follower), &mut changed).is_none());
-    }
 
     fn event(ms: u64, label: &str) -> Marker {
         Marker {

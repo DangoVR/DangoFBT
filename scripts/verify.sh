@@ -38,8 +38,10 @@ cargo check --workspace --all-targets
 step "cargo clippy --workspace --all-targets -D warnings"
 cargo clippy --workspace --all-targets -- -D warnings
 
-step "cargo clippy ext/dangofbt-native -D warnings"
-cargo clippy --manifest-path ext/dangofbt-native/Cargo.toml --all-targets -- -D warnings
+for manifest in ext/*/Cargo.toml; do
+  step "cargo clippy ${manifest%/Cargo.toml} -D warnings"
+  cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
+done
 
 step "cargo test --workspace"
 cargo test --workspace
@@ -47,8 +49,13 @@ cargo test --workspace
 step "cargo test -p dangofbt-host --features hid,serial"
 cargo test -p dangofbt-host --features hid,serial
 
-step "cargo test ext/dangofbt-native"
-cargo test --manifest-path ext/dangofbt-native/Cargo.toml
+for manifest in ext/*/Cargo.toml; do
+  step "cargo test ${manifest%/Cargo.toml}"
+  cargo test --manifest-path "$manifest"
+done
+
+step "cargo test tools/dangofbt-release"
+cargo test --manifest-path tools/dangofbt-release/Cargo.toml
 
 if [[ $(uname -s) == Darwin ]]; then
   step "SlimeNRF DriverKit user-client protocol"
@@ -74,7 +81,9 @@ fi
 if [ "$run_fmt" = 1 ]; then
   step "cargo fmt --check"
   cargo fmt --all --check
-  cargo fmt --manifest-path ext/dangofbt-native/Cargo.toml --check
+  for manifest in ext/*/Cargo.toml; do
+    cargo fmt --manifest-path "$manifest" --check
+  done
 fi
 
 if [ "$run_nsh" = 1 ]; then

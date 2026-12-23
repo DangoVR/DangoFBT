@@ -667,6 +667,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dangofbt-native-core"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-host",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-solver",
+ "dangofbt-state",
+ "dangofbt-viewport",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dangofbt-openvr-driver"
 version = "26.12.0-beta.2"
 dependencies = [

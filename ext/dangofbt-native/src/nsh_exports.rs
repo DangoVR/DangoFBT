@@ -5,8 +5,6 @@ mod app_updater;
 mod device_firmware;
 mod extension_store;
 mod formatters;
-#[cfg(any(windows, target_os = "linux", test))]
-pub(crate) mod guidance;
 mod i18n_glue;
 mod media_storage;
 pub(crate) mod motion;
@@ -15,7 +13,6 @@ mod session_calibration;
 mod session_devices;
 mod session_maintenance;
 mod session_settings;
-mod steamvr;
 #[cfg(test)]
 mod tests;
 mod ui_state;
@@ -25,11 +22,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::sync::Mutex;
 
 use dangofbt_domain::Revision;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::{DiscordPresenceClient, GamepadPoller};
 use dangofbt_state::ConfigStore;
 use nsh_core::JsonValue;
@@ -37,7 +37,6 @@ use nsh_core::element::{CallCx, Callback, Instance, Stop, System, class, module}
 use serde_json::Map;
 
 use crate::runtime_singleton::StartupFailure;
-use crate::viewport_presenter::ViewportPresenter;
 
 use self::media_storage::VrmLibraryEntry;
 use self::ui_state::{OverviewListeners, UiState};
@@ -74,7 +73,9 @@ pub struct DangoFbtEngineSession {
     pub(super) config: ConfigStore,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) serial: SerialConsoleManager,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) discord: DiscordPresenceClient,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) gamepad: Mutex<GamepadPoller>,
     pub(super) cleared_external_logs: RefCell<BTreeMap<PathBuf, u64>>,
     pub(super) logs_clear_generation: Cell<u64>,
@@ -86,7 +87,6 @@ pub struct DangoFbtEngineSession {
     motion: motion::MotionSession,
     pub(super) window_visible: bool,
     pub(super) window_focused: bool,
-    pub(super) presenter: ViewportPresenter,
     announcements: Arc<announcements::AnnouncementsStore>,
 }
 
@@ -1210,12 +1210,6 @@ impl DangoFbtEngineSession {
         channel: String,
     ) -> Result<JsonValue, String> {
         Self::announcements_mark_all_read_impl(this, locale, channel).await
-    }
-
-    /// Whether the viewport presenter owns an active surface.
-    #[getter]
-    pub fn has_viewport_surface(&self) -> bool {
-        self.presenter.is_attached()
     }
 
     /// Whether startup succeeded and this session can submit commands.

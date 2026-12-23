@@ -5,45 +5,13 @@ use crate::overlay::{Action, Button, Panel};
 #[cfg(test)]
 use dangofbt_domain::Bone;
 use dangofbt_host::{CalibrationStatusSnapshot, StepSwapStatus};
+use dangofbt_native_core::i18n::{FluentValue::Number, I18N_STORE};
 use dangofbt_overlay::{Motion, Prompt};
 use dangofbt_solver::{
     ResetLifecycle, StepIssue, StepMotion, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
 pub(crate) use proportions::Measurement;
 pub(crate) use results::part_name;
-
-use super::i18n_glue::I18N_STORE;
-use crate::i18n::FluentValue::Number;
-
-#[cfg(any(windows, target_os = "linux"))]
-#[derive(Debug)]
-pub(crate) struct OverlayPreferences {
-    pub(crate) dashboard: bool,
-    pub(crate) guide: bool,
-    pub(crate) locale: String,
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-impl OverlayPreferences {
-    pub(crate) fn load(config: &dangofbt_state::ConfigStore) -> Self {
-        Self::from_preferences(&super::ui_state::load_preferences(config))
-    }
-
-    pub(super) fn from_preferences(values: &serde_json::Map<String, serde_json::Value>) -> Self {
-        Self {
-            dashboard: values["steamVrOverlay"]
-                .as_bool()
-                .expect("normalized overlay"),
-            guide: values["steamVrCalibrationGuide"]
-                .as_bool()
-                .expect("normalized guide"),
-            locale: values["locale"]
-                .as_str()
-                .expect("normalized locale")
-                .to_owned(),
-        }
-    }
-}
 
 pub(crate) fn active(status: &CalibrationStatusSnapshot) -> bool {
     status.step_progress.algorithm == StepMountingAlgorithm::Enhanced
@@ -682,7 +650,7 @@ mod tests {
     #[test]
     fn guided_movements_have_localized_titles_and_instructions() {
         let mut s = guided();
-        let locales = crate::i18n::embedded_locales();
+        let locales = dangofbt_native_core::i18n::embedded_locales();
         for motion in [
             StepMotion::Stand,
             StepMotion::Step,

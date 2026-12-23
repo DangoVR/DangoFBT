@@ -21,10 +21,12 @@ use dangofbt_viewport::skeleton_scene::{
 use dangofbt_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 use serde::Deserialize;
 
-use crate::runtime_singleton::try_shared_engine_handle;
-use crate::viewport_presenter::{
+use dangofbt_native_core::replay_mailbox::{refresh_replay, share_replay};
+use dangofbt_native_core::runtime_singleton::try_shared_engine_handle;
+use dangofbt_native_core::viewport_presenter::{
     GameInputs, Generation, ImuSample, ViewportPresenter, preview_target_spec,
 };
+use dangofbt_native_core::wire_core::{WireBone, game_points_cm};
 
 mod picking;
 
@@ -94,8 +96,8 @@ enum ArmStatus {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GamePoint {
-    bone: crate::nsh_exports::wire::WireBone,
-    #[serde(deserialize_with = "crate::nsh_exports::wire::game_points_cm")]
+    bone: WireBone,
+    #[serde(deserialize_with = "game_points_cm")]
     points: [BindingOffset; GAME_OFFSET_BONES.len()],
     view: GameView,
     detail: bool,
@@ -419,7 +421,7 @@ impl Scene {
                 changed |= self.presenter.refresh_guide(now);
             } else {
                 if self.replay {
-                    changed |= crate::nsh_exports::motion::refresh_replay(
+                    changed |= refresh_replay(
                         &mut self.presenter,
                         &mut self.game_inputs,
                         follower.then_some(&mut self.camera),
@@ -483,7 +485,7 @@ impl Scene {
             changed = true;
         }
         if changed && self.replay_side == Some(ReplaySide::A) {
-            crate::nsh_exports::motion::share_replay(
+            share_replay(
                 self.presenter.latest_staged_pose(),
                 self.game_inputs,
                 &self.camera,

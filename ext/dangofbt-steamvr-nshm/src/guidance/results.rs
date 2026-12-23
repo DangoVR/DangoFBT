@@ -1,12 +1,12 @@
 use crate::overlay::{Action, Panel};
 use dangofbt_domain::{Bone, BoneRegion};
 use dangofbt_host::{CalibrationStatusSnapshot, StepSwapStatus};
+use dangofbt_native_core::ui_prefs::BONE_DISPLAY_ORDER;
 use dangofbt_overlay::Prompt;
 use dangofbt_solver::{
     ResetLifecycle, StepIssue, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
 
-use super::super::formatters::BONE_DISPLAY_ORDER;
 use super::{I18N_STORE, Number, button, is_applied, text};
 
 pub(super) fn can_retry(status: &CalibrationStatusSnapshot) -> bool {

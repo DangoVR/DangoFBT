@@ -121,6 +121,53 @@ pub(crate) struct Worker {
 }
 
 #[cfg(target_os = "ios")]
+struct IosPlatformGuard(Worker);
+
+#[cfg(target_os = "ios")]
+impl dangofbt_native_core::hooks::MobilePlatformGuard for IosPlatformGuard {
+    fn shutdown(self: Box<Self>) {
+        drop(self);
+    }
+}
+
+#[cfg(target_os = "ios")]
+struct IosMobileHooks;
+
+#[cfg(target_os = "ios")]
+impl dangofbt_native_core::hooks::MobilePlatformHooks for IosMobileHooks {
+    fn simulated_hid_enabled(&self) -> bool {
+        #[cfg(target_abi = "sim")]
+        {
+            fixture_enabled()
+        }
+        #[cfg(not(target_abi = "sim"))]
+        {
+            false
+        }
+    }
+
+    fn on_server_started(
+        &self,
+        server: &RunningServer,
+        disable_hid: bool,
+    ) -> Option<Box<dyn dangofbt_native_core::hooks::MobilePlatformGuard>> {
+        if disable_hid {
+            return None;
+        }
+        start(server).map(
+            |worker| -> Box<dyn dangofbt_native_core::hooks::MobilePlatformGuard> {
+                Box::new(IosPlatformGuard(worker))
+            },
+        )
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn register_mobile_hooks() {
+    let _ = dangofbt_native_core::hooks::register_mobile_hooks(Arc::new(IosMobileHooks));
+}
+
+#[cfg(target_os = "ios")]
 pub(crate) fn start(server: &RunningServer) -> Option<Worker> {
     #[cfg(target_abi = "sim")]
     let enumerate = {

@@ -10,7 +10,7 @@ use dangofbt_solver::{ResetLifecycle, StepMountingStatus};
 use dangofbt_state::{ResetFeedbackEvent, ResetFeedbackKind};
 
 use super::RESULT_DWELL;
-use crate::nsh_exports::guidance::{self, Screen};
+use crate::guidance::{self, Screen};
 
 #[cfg(test)]
 mod tests;

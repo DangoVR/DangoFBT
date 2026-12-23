@@ -20,12 +20,17 @@ members = [
     "crates/dangofbt-steamvr",
     "crates/dangofbt-host",
     "crates/dangofbt-viewport",
+    "crates/dangofbt-native-core",
 ]
-# `ext/dangofbt-native` is built by `nsh` against NSH's exact runtime crate graph
-# (and imports the workspace crates above via path dependencies). Keeping it in
+# `ext/dangofbt-*` crates are built by `nsh` against NSH's exact runtime crate graph
+# (and import the workspace crates above via path dependencies). Keeping them in
 # `exclude` lets `cargo check --workspace` and `cargo test --workspace` run
 # immediately on any Rust toolchain before/independent of `nsh` host compilation.
-exclude = ["ext/dangofbt-native"]
+exclude = [
+    "ext/dangofbt-native",
+    "ext/dangofbt-viewport-nshm",
+    "ext/dangofbt-steamvr-nshm",
+]
 
 [workspace.package]
 version = "26.12.0-beta.2"

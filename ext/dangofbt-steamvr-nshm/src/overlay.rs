@@ -1,23 +1,18 @@
 mod actions;
 mod app;
-#[cfg(any(windows, target_os = "linux"))]
 mod body;
 mod display;
 mod notifications;
-#[cfg(any(windows, target_os = "linux"))]
 mod supervisor;
 
-#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use supervisor::Supervisor;
 
-#[cfg(any(windows, target_os = "linux"))]
 const PROCESS_ARG: &str = "--overlay";
 
 #[cfg(windows)]
 const OPENVR_ACCESS_DENIED: i32 = 5;
 
-#[cfg(any(windows, target_os = "linux"))]
-pub(super) fn run_if_requested() {
+pub(crate) fn run_if_requested() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new(PROCESS_ARG)) {
         return;
@@ -25,7 +20,7 @@ pub(super) fn run_if_requested() {
     let args = args.collect::<Vec<_>>();
     #[cfg(windows)]
     {
-        use dangofbt_host::steamvr_status::{check_openvr_access, steamvr_process_pid};
+        use dangofbt_steamvr::steamvr_status::{check_openvr_access, steamvr_process_pid};
 
         let mode = args.iter().find(|arg| *arg != "--centered");
         if mode.is_none_or(|arg| arg != "--preview") {

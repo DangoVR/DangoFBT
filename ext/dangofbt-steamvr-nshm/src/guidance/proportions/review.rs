@@ -1,12 +1,12 @@
 use std::fmt::Write;
 
+use dangofbt_native_core::i18n::FluentValue::Text;
 use dangofbt_solver::{AutoBoneBoneEstimate, AutoBoneResult, BoneSupport};
 
 use super::{
     Action, AutoBonePhase, Button, CalibrationStatusSnapshot, I18N_STORE, Measurement, Number,
     Panel, Prompt,
 };
-use crate::i18n::FluentValue::Text;
 
 impl Measurement {
     pub(crate) fn review(

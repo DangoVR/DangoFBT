@@ -1,0 +1,49 @@
+# Standalone NSH native extension (`nshm`) crate providing SteamVR desktop overlay,
+# calibration guidance, OpenVR driver maintenance, Flatpak driver sync, and auto-launch hooks.
+[package]
+name = "dangofbt-steamvr-nshm"
+description = "Native Shell SteamVR overlay, calibration guidance, and OpenVR driver hooks for DangoFBT."
+version = "26.12.0-beta.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[dependencies]
+# Match the registry crates linked by the release CLI's generated runner.
+nsh-core = "=0.10.1"
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+dangofbt-domain = { path = "../../crates/dangofbt-domain" }
+dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false, features = ["steamvr"] }
+dangofbt-host-core = { path = "../../crates/dangofbt-host-core" }
+dangofbt-native-core = { path = "../../crates/dangofbt-native-core" }
+dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false, features = ["panel"] }
+dangofbt-solver = { path = "../../crates/dangofbt-solver" }
+dangofbt-state = { path = "../../crates/dangofbt-state" }
+dangofbt-steamvr = { path = "../../crates/dangofbt-steamvr" }
+dangofbt-viewport = { path = "../../crates/dangofbt-viewport", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = { version = "0.11", features = ["v4_14"] }
+libloading = "0.8"
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_System_Pipes",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -9,8 +9,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use dangofbt_host::steamvr_driver::{SteamVrDriverPathsReport, manifest_driver_name};
-use dangofbt_host::steamvr_status::{
+use dangofbt_native_core::runtime_singleton::config_dir;
+use dangofbt_steamvr::steamvr_driver::{SteamVrDriverPathsReport, manifest_driver_name};
+use dangofbt_steamvr::steamvr_status::{
     BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID, fetch_steamvr_drivers,
     is_steamvr_process_running,
 };
@@ -35,11 +36,7 @@ impl Installation {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
-        Some(Self::new(
-            &host,
-            &home,
-            &crate::runtime_singleton::config_dir(),
-        ))
+        Some(Self::new(&host, &home, &config_dir()))
     }
 
     fn new(host: &Path, home: &Path, config: &Path) -> Self {

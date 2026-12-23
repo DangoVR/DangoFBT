@@ -1,0 +1,25 @@
+[package]
+name = "dangofbt-native-core"
+description = "Shared non-NSH native runtime substrate, Fluent i18n, viewport staging, replay mailbox, UI preferences, and platform hooks for DangoFBT."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain = { path = "../dangofbt-domain" }
+dangofbt-engine = { path = "../dangofbt-engine" }
+dangofbt-host = { path = "../dangofbt-host", default-features = false }
+dangofbt-host-core = { path = "../dangofbt-host-core" }
+dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false }
+dangofbt-solver = { path = "../dangofbt-solver" }
+dangofbt-state = { path = "../dangofbt-state" }
+dangofbt-viewport = { path = "../dangofbt-viewport", default-features = false }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+flate2 = "1"

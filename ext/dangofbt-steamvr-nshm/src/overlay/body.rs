@@ -6,14 +6,13 @@ use dangofbt_domain::{
     SkeletonProportions, TrackerKey, Vector, WorldSpace,
 };
 use dangofbt_host::EngineHandle;
+use dangofbt_native_core::viewport_presenter::tracker_mounts;
+use dangofbt_native_core::wire_core::WireBone;
 use dangofbt_overlay::BodyFrame;
 use dangofbt_state::TrackerSummary;
 use dangofbt_viewport::{StagedSkeletonPose, skeleton_scene::mount_centers};
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::nsh_exports::wire::WireBone;
-use crate::viewport_presenter::tracker_mounts;
 
 mod layers;
 mod lengths;

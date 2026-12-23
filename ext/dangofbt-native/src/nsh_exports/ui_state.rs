@@ -10,12 +10,11 @@ use dangofbt_state::{ChecklistStep, ConfigStore};
 use nsh_core::JsonValue;
 use nsh_core::element::{Callback, timer};
 use serde::Serialize;
-use serde_json::{Map, json};
+use serde_json::Map;
 
 use crate::engine_bridge::{EngineBridge, OverviewRate, SubscriptionToken};
 
 use super::device_firmware::FirmwareCache;
-use super::i18n_glue::{I18N_STORE, default_locale, supported_locale};
 use super::wire::overview_json;
 
 thread_local! {
@@ -108,105 +107,6 @@ pub(super) fn decimate_imu_samples(
         out.push(last);
     }
     out
-}
-
-// Completing or bypassing setup changes where the GUI opens, not tracking configuration.
-pub(super) const SETUP_WIZARD_HANDLED: &str = "setupWizardHandled";
-pub(super) const UPDATE_CHANNEL: &str = "updateChannel";
-pub(super) const AUTO_CHECK_UPDATES: &str = "autoCheckUpdates";
-pub(super) const LAST_UPDATE_CHECK_AT: &str = "lastUpdateCheckAt";
-pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 9] = [
-    "themeId",
-    "locale",
-    "fastMode",
-    "steamVrOverlay",
-    "steamVrCalibrationGuide",
-    SETUP_WIZARD_HANDLED,
-    UPDATE_CHANNEL,
-    AUTO_CHECK_UPDATES,
-    LAST_UPDATE_CHECK_AT,
-];
-
-pub(super) fn default_update_channel_for_version(version: &str) -> &'static str {
-    if version.contains("-nightly.") {
-        "nightly"
-    } else if version.contains("-beta.") {
-        "beta"
-    } else {
-        "stable"
-    }
-}
-
-pub(super) fn default_update_channel() -> &'static str {
-    default_update_channel_for_version(env!("DANGOFBT_APP_VERSION"))
-}
-
-pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
-    match key {
-        "themeId" => match value.as_str().map(str::trim) {
-            Some(
-                id @ ("dango-dark" | "chocolat-dark" | "sakura-dark" | "matcha-dark" | "oled"
-                | "hanami" | "sakura-light" | "matcha-light" | "chocolat-light" | "daikazoku"),
-            ) => JsonValue::String(id.to_owned()),
-            Some("light" | "trans") => json!("hanami"),
-            _ => json!("dango-dark"),
-        },
-        "locale" => {
-            let requested = value.as_str();
-            match requested.and_then(|locale| supported_locale(locale, &I18N_STORE.0)) {
-                Some(locale) if Some(locale) == requested => value,
-                Some(locale) => JsonValue::String(locale.to_owned()),
-                None => JsonValue::String(default_locale()),
-            }
-        }
-        "fastMode" | "steamVrOverlay" | "steamVrCalibrationGuide" | AUTO_CHECK_UPDATES => {
-            JsonValue::Bool(value.as_bool().unwrap_or(true))
-        }
-        SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
-        UPDATE_CHANNEL => match value.as_str().map(str::trim) {
-            Some(channel @ ("stable" | "beta" | "nightly")) => {
-                JsonValue::String(channel.to_owned())
-            }
-            _ => JsonValue::String(default_update_channel().to_owned()),
-        },
-        LAST_UPDATE_CHECK_AT => {
-            // Accept both JSON integers and whole-number floats serialized from JS `Date.now()`.
-            const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
-            let epoch_ms = value
-                .as_u64()
-                .or_else(|| {
-                    value.as_f64().and_then(|n| {
-                        (n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n < TWO_POW_64)
-                            .then_some(n as u64)
-                    })
-                })
-                .unwrap_or(0);
-            JsonValue::from(epoch_ms)
-        }
-        _ => value,
-    }
-}
-
-pub(super) fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
-    let mut preferences: Map<_, _> = config
-        .load_ui_preferences()
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    for key in DEFAULT_PREFERENCE_KEYS {
-        let value = preferences.remove(key).unwrap_or_default();
-        preferences.insert(key.to_owned(), normalized_preference(key, value));
-    }
-    if let Some(sounds) = preferences
-        .get_mut("customSounds")
-        .and_then(JsonValue::as_object_mut)
-        && !sounds.contains_key("chime")
-        && let Some(legacy) = sounds.get("mew").cloned()
-    {
-        sounds.insert("chime".to_owned(), legacy);
-    }
-    preferences
 }
 
 pub(super) fn overview_rate(
