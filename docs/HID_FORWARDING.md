@@ -11,6 +11,10 @@ Use a SlimeNRF receiver on a different computer or Android device from the one r
 
 **Pair only with a host you trust.** A paired host can send receiver commands, including firmware updates. Discovery names and network addresses do not establish identity. If the saved fingerprint changes, verify the host independently before removing the old entry and pairing again.
 
+| Tracking host on macOS | USB relay on Android |
+| --- | --- |
+| ![Receive selected, with the UDP port and Start button](images/hid-receive.png)<br><br>After pairing, look for **Remote** next to the relay name. The host shows network and radio loss separately.<br><br>![Connected BL702 receiver with network and radio measurements](images/hid-connected.png) | ![Forward selected, with the address field, Find hosts button and screen option](images/hid-forward.png) |
+
 ### One-use link
 
 Check the host's **Network address** before choosing **Copy pairing link**. Replace the suggested address if the relay reaches a different interface, VPN name or mapped port. Transfer the entire `dhid://` link privately and paste it into **Host address or pairing link** on the relay. The link includes a secret. Avoid putting it in screenshots, logs or issue reports. Successful use, a new link, cancellation or stopping the listener invalidates it. Once paired, both devices remember the peer.
