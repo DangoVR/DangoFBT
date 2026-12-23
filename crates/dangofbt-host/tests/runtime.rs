@@ -299,18 +299,25 @@ fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
             .wait_blocking(),
         Ok(CommandReceipt::Applied { .. })
     ));
-    let first = eventually("updated head pose", || {
+    let first_time = eventually("updated head pose", || {
         engine.with_latest_pose(|pose| {
             let pose = pose?;
             let [x, _, _] = pose.head_position?.0;
             (pose.sequence > clean_pose
                 && pose.topology_revision >= assigned.topology_revision
                 && (x - 0.35).abs() < 0.01)
-                .then_some(pose.sequence)
+                .then_some(pose.solved_at)
         })
     });
     eventually("BVH frames", || {
-        engine.with_latest_pose(|pose| (pose?.sequence >= first + 3).then_some(()))
+        engine.with_latest_pose(|pose| {
+            pose?
+                .solved_at
+                .0
+                .checked_since(first_time.0)
+                .is_some_and(|dt| dt >= Duration::from_millis(20))
+                .then_some(())
+        })
     });
     assert!(matches!(
         engine
@@ -1650,8 +1657,10 @@ fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
     let (active_hierarchy, active_motion) = candidate.split_once("MOTION\n").unwrap();
     assert_eq!(active_hierarchy, hierarchy);
     let mut baseline = motion.lines().skip(2);
+    let t_pose = baseline.next().unwrap();
     let expected = baseline.next().unwrap();
     let mut active = active_motion.lines().skip(2);
+    assert_eq!(active.next(), Some(t_pose));
     assert_eq!(active.next(), Some(expected));
     for frame in baseline.chain(active) {
         assert_eq!(frame, expected);

@@ -5,14 +5,16 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use dangofbt_domain::{PoseFrame, SkeletonProportions};
+use dangofbt_domain::{PoseFrame, PoseTime, SkeletonProportions};
 use dangofbt_protocol::bvh::BvhWriter;
 
 use crate::server_logs::ServerLogBuffer;
 
 const MAX_RECORDING_FRAMES: usize = 256;
+/// Minimum interval between recorded BVH motion frames (125 Hz cap).
+const BVH_FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BvhRecordingStatus {
@@ -26,6 +28,7 @@ pub(crate) struct RecordingSink {
     queue: Arc<RecordingQueue>,
     status: Arc<Mutex<BvhRecordingStatus>>,
     pub(super) active: bool,
+    last_recorded_at: Option<PoseTime>,
 }
 
 pub(crate) struct RecordingWorker {
@@ -76,6 +79,7 @@ pub(crate) fn recording_queue(
             queue: Arc::clone(&queue),
             status: Arc::clone(&status),
             active: false,
+            last_recorded_at: None,
         },
         RecordingWorker {
             queue,
@@ -101,14 +105,17 @@ impl RecordingSink {
         match rx.recv() {
             Ok(Ok(output_path)) => {
                 self.active = true;
+                self.last_recorded_at = None;
                 Ok(output_path)
             }
             Ok(Err(error)) => {
                 self.active = false;
+                self.last_recorded_at = None;
                 Err(error)
             }
             Err(_) => {
                 self.active = false;
+                self.last_recorded_at = None;
                 let msg = "BVH recording worker is not running";
                 let mut status = self.status.lock().expect("BVH status lock poisoned");
                 status.active = false;
@@ -123,6 +130,7 @@ impl RecordingSink {
     pub(crate) fn stop(&mut self) {
         self.control(RecordingControl::Stop);
         self.active = false;
+        self.last_recorded_at = None;
     }
 
     pub(super) fn control(&self, control: RecordingControl) {
@@ -135,14 +143,24 @@ impl RecordingSink {
         if !self.active {
             return;
         }
+        // Check elapsed time against the last enqueued motion frame; `checked_since`
+        // lets timestamps earlier than the last recorded frame reach `BvhWriter` and surface errors.
+        if let Some(last) = self.last_recorded_at
+            && let Some(elapsed) = frame.solved_at.0.checked_since(last.0)
+            && elapsed < BVH_FRAME_INTERVAL
+        {
+            return;
+        }
         let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
         if pending.frames.len() == MAX_RECORDING_FRAMES {
             // Keep the recording's valid prefix rather than silently skipping frames.
             pending.enqueue_control(RecordingControl::Overflow);
             self.active = false;
+            self.last_recorded_at = None;
         } else {
             pending.frames.push_back(*frame);
             pending.written_to_queue += 1;
+            self.last_recorded_at = Some(frame.solved_at);
         }
         self.queue.ready.notify_one();
     }
@@ -339,7 +357,7 @@ impl RecordingFile {
             } => {
                 self.error = None;
                 let opened = open_unique_bvh_file(&path).and_then(|(output_path, file)| {
-                    BvhWriter::new(BufWriter::new(file), &proportions)
+                    BvhWriter::new_with_t_pose(BufWriter::new(file), &proportions)
                         .map(|writer| (output_path, writer))
                 });
                 match opened {
@@ -489,6 +507,94 @@ fn bvh_recording_reserves_frames_before_start_reply_and_releases_after_stop() {
     for output in [first, second] {
         let data = fs::read_to_string(&output).unwrap();
         fs::remove_file(output).unwrap();
-        assert!(data.lines().any(|line| line.trim_end() == "Frames: 1"));
+        assert!(data.lines().any(|line| line.trim_end() == "Frames: 2"));
     }
+}
+
+#[test]
+fn bvh_recording_throttles_high_rate_frames_to_125hz_and_preserves_t_pose() {
+    use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, PoseTime, ProfileEpoch, Revision};
+
+    let (mut sink, worker) = recording_queue(
+        Arc::new(ServerLogBuffer::default()),
+        Arc::new(Mutex::new(BvhRecordingStatus::default())),
+        Arc::new(|| {}),
+    );
+    let thread = std::thread::spawn(move || worker.run());
+    let path = std::env::temp_dir().join(format!("dangofbt-bvh-125hz-{}.bvh", std::process::id()));
+    let output = sink.start(path, SkeletonProportions::default()).unwrap();
+    // Simulate 500 Hz (2 ms steps) over 0..=16 ms: should emit motion frames at 0, 8, 16 ms.
+    for ms in (0..=16).step_by(2) {
+        let frame = PoseFrame {
+            sequence: ms / 2 + 1,
+            profile_epoch: ProfileEpoch(0),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(ms))),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        sink.frame(&frame);
+    }
+    sink.stop();
+    drop(sink);
+    thread.join().unwrap().unwrap();
+
+    let data = fs::read_to_string(&output).unwrap();
+    fs::remove_file(output).unwrap();
+    assert!(data.lines().any(|line| line.trim_end() == "Frames: 4"));
+    assert!(
+        data.lines()
+            .any(|line| line.trim_end() == "Frame Time: 0.0080")
+    );
+}
+
+#[test]
+fn bvh_recording_sink_enforces_8ms_boundary_and_surfaces_backwards_timestamps() {
+    use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, PoseTime, ProfileEpoch, Revision};
+
+    let make_frame = |seq: u64, ms: u64| PoseFrame {
+        sequence: seq,
+        profile_epoch: ProfileEpoch(0),
+        topology_revision: Revision(1),
+        solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(ms))),
+        bones: [BoneState::DEFAULT; BONE_COUNT],
+        head_position: None,
+    };
+
+    // 7 ms is dropped while 8 ms is kept (T-pose + 100 ms + 108 ms => 3 frames).
+    let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+    let (mut sink, worker) = recording_queue(
+        Arc::new(ServerLogBuffer::default()),
+        Arc::clone(&status),
+        Arc::new(|| {}),
+    );
+    let thread = std::thread::spawn(move || worker.run());
+    let path = std::env::temp_dir().join(format!("dangofbt-bvh-bound-{}.bvh", std::process::id()));
+    let output = sink.start(path, SkeletonProportions::default()).unwrap();
+    sink.frame(&make_frame(1, 100));
+    sink.frame(&make_frame(2, 107));
+    sink.frame(&make_frame(3, 108));
+    sink.stop();
+
+    // Backwards timestamp relative to the last enqueued frame (100 -> 108 -> 104) surfaces an error.
+    let err_path =
+        std::env::temp_dir().join(format!("dangofbt-bvh-back-{}.bvh", std::process::id()));
+    let err_output = sink
+        .start(err_path, SkeletonProportions::default())
+        .unwrap();
+    sink.frame(&make_frame(4, 100));
+    sink.frame(&make_frame(5, 108));
+    sink.frame(&make_frame(6, 104));
+    sink.stop();
+    drop(sink);
+    thread.join().unwrap().unwrap();
+
+    let data = fs::read_to_string(&output).unwrap();
+    fs::remove_file(output).unwrap();
+    assert!(data.lines().any(|line| line.trim_end() == "Frames: 3"));
+    let _ = fs::remove_file(err_output);
+
+    let snapshot = status.lock().unwrap();
+    assert!(!snapshot.active);
+    assert!(snapshot.last_error.is_some());
 }

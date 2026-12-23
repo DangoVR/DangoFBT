@@ -63,7 +63,7 @@ DangoFBT uses `dangofbt-*` package names, `dangofbt_*` Rust imports, and `dangof
 
 | Area | Upstream (`10c9c5fb`) | DangoFBT |
 |---|---|---|
-| **BVH export** | Records at ~125 Hz (`2d96841c`) with an initial T-pose frame and measures writer-side monotonic intervals. | Records solver frames using solver timestamps without inserting a synthetic T-pose frame. [BVH writer](../crates/dangofbt-protocol/src/bvh.rs) |
+| **BVH export** | Records at ~125 Hz (`2d96841c`) with an initial T-pose frame using default proportions and measures writer-side monotonic intervals. | Records at ~125 Hz (8 ms solver-clock throttle) with an initial T-pose frame using the active user proportions, excluding the reference frame from the mean motion interval. [BVH writer](../crates/dangofbt-protocol/src/bvh.rs) |
 | **Butterfly HID v3 wire format** | `10c9c5fb` expanded v3 `DEVICE_INFO`/`SENSOR_INFO`/`DEVICE_STATE`/`TIMEOUT` packet lengths, switched timeout to ms, and added legacy IDs 1–7 inside v3 framing. | Currently decodes the pre-`10c9c5fb` v3 packet lengths while keeping the microsecond battery runtime fix. [HID codec](../crates/dangofbt-protocol/src/hid.rs) |
 | **Server settings reset** | Restores default user/settings profiles, clears known devices, and resets error-reporting consent to undecided. | Restores default user/settings profiles while retaining known devices and consent. [Reset command](../crates/dangofbt-engine/src/world/commands.rs) |
 | **OTA transfer** | Shared TCP listener on `8266`; waits for tracker reconnect after upload. | UDP `8266` invitation + per-transfer TCP port; enforces online/ESP/`>= 20%` battery, manual `.bin` confirmation, final `OK`, and 60 s reconnect wait. [OTA](../crates/dangofbt-host/src/esp_ota.rs) |

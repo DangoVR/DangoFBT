@@ -7,6 +7,7 @@ use dangofbt_domain::{BONE_COUNT, Bone, PoseFrame, PoseTime, SkeletonProportions
 const COUNT_WIDTH: usize = 19;
 const TIME_WIDTH: usize = 9;
 const DEFAULT_INTERVAL: f64 = 0.01;
+const DEFAULT_T_POSE_INTERVAL: f64 = 0.008;
 
 /// Writes one head-rooted BVH stream into a caller-owned seekable sink.
 ///
@@ -18,6 +19,8 @@ pub struct BvhWriter<W> {
     count_offset: u64,
     time_offset: u64,
     count: i64,
+    motion_count: i64,
+    default_interval: f64,
     times: Option<(PoseTime, PoseTime)>,
 }
 
@@ -26,7 +29,26 @@ impl<W: Write + Seek> BvhWriter<W> {
     ///
     /// # Errors
     /// Propagates errors from the sink.
-    pub fn new(mut output: W, proportions: &SkeletonProportions) -> io::Result<Self> {
+    pub fn new(output: W, proportions: &SkeletonProportions) -> io::Result<Self> {
+        Self::create(output, proportions, DEFAULT_INTERVAL)
+    }
+
+    /// Writes the hierarchy, placeholder motion header, and an initial T-pose reference frame
+    /// using the provided `proportions`.
+    ///
+    /// # Errors
+    /// Propagates errors from the sink.
+    pub fn new_with_t_pose(output: W, proportions: &SkeletonProportions) -> io::Result<Self> {
+        let mut writer = Self::create(output, proportions, DEFAULT_T_POSE_INTERVAL)?;
+        writer.write_t_pose_frame(proportions)?;
+        Ok(writer)
+    }
+
+    fn create(
+        mut output: W,
+        proportions: &SkeletonProportions,
+        default_interval: f64,
+    ) -> io::Result<Self> {
         let mut order = [Bone::Head; BONE_COUNT];
         output.write_all(b"HIERARCHY\n")?;
         write_joint(&mut output, proportions, Bone::Head, 0, &mut order)?;
@@ -34,7 +56,7 @@ impl<W: Write + Seek> BvhWriter<W> {
         let count_offset = output.stream_position()?;
         write!(output, "{:<COUNT_WIDTH$}\nFrame Time: ", 0)?;
         let time_offset = output.stream_position()?;
-        output.write_all(&frame_interval(DEFAULT_INTERVAL)?)?;
+        output.write_all(&frame_interval(default_interval)?)?;
         output.write_all(b"\n")?;
 
         Ok(Self {
@@ -43,8 +65,30 @@ impl<W: Write + Seek> BvhWriter<W> {
             count_offset,
             time_offset,
             count: 0,
+            motion_count: 0,
+            default_interval,
             times: None,
         })
+    }
+
+    /// Writes a standing T-pose frame for `proportions` without affecting motion frame timing.
+    ///
+    /// # Errors
+    /// Propagates errors from the sink.
+    pub fn write_t_pose_frame(&mut self, proportions: &SkeletonProportions) -> io::Result<()> {
+        let head_y = proportions.eye_height().0;
+        write!(self.output, "{:?} {:?} {:?}", 0.0_f32, head_y, 0.0_f32)?;
+        for &bone in &self.order {
+            let z = match bone {
+                Bone::LeftUpperArm => -90.0_f32,
+                Bone::RightUpperArm => 90.0_f32,
+                _ => 0.0_f32,
+            };
+            write!(self.output, " {z:?} {:?} {:?}", 0.0_f32, 0.0_f32)?;
+        }
+        self.output.write_all(b"\n")?;
+        self.count += 1;
+        Ok(())
     }
 
     /// Writes a frame using its solved timestamp and the head bone's world position.
@@ -72,23 +116,24 @@ impl<W: Write + Seek> BvhWriter<W> {
         }
         self.output.write_all(b"\n")?;
         self.count += 1;
+        self.motion_count += 1;
         self.times = Some((self.times.map_or(time, |(first, _)| first), time));
         Ok(())
     }
 
     /// Patches the frame count and mean frame interval, leaving the sink after the last row.
     ///
-    /// Streams with fewer than two frames use the default interval of 10 ms.
+    /// Streams with fewer than two motion frames use the writer's default interval.
     ///
     /// # Errors
     /// Propagates sink errors or reports an interval that does not fit the header field.
     pub fn finish(mut self) -> io::Result<W> {
         let interval = match self.times {
-            Some((first, last)) if self.count > 1 => {
+            Some((first, last)) if self.motion_count > 1 => {
                 let duration = last.0.as_duration() - first.0.as_duration();
-                duration.as_secs_f64() / (self.count - 1) as f64
+                duration.as_secs_f64() / (self.motion_count - 1) as f64
             }
-            _ => DEFAULT_INTERVAL,
+            _ => self.default_interval,
         };
         let interval = frame_interval(interval)?;
         let end = self.output.stream_position()?;
@@ -466,5 +511,79 @@ mod tests {
         assert!(shin_zxy[0].abs() < 1e-4);
         assert!(shin_zxy[1].abs() < 1e-4);
         assert!((shin_zxy[2] + twist_rad.to_degrees()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn t_pose_uses_current_proportions_and_excludes_reference_frame_from_interval() {
+        let proportions = SkeletonProportions::for_eye_height(Metres(1.82));
+        let mut writer = BvhWriter::new_with_t_pose(Cursor::new(Vec::new()), &proportions).unwrap();
+        let order = writer.order;
+        writer
+            .write_frame(&rest_frame(100, [0.1, 1.7, 0.2], &proportions))
+            .unwrap();
+        writer
+            .write_frame(&rest_frame(110, [0.1, 1.7, 0.2], &proportions))
+            .unwrap();
+        writer
+            .write_frame(&rest_frame(124, [0.1, 1.7, 0.2], &proportions))
+            .unwrap();
+        let sink = writer.finish().unwrap();
+        let text = str::from_utf8(sink.get_ref()).unwrap();
+        let (_, motion) = text.split_once("MOTION\n").unwrap();
+        let mut lines = motion.lines();
+        assert_eq!(lines.next().unwrap().trim_end(), "Frames: 4");
+        assert_eq!(lines.next().unwrap().trim_end(), "Frame Time: 0.0120");
+
+        let t_pose_vals: Vec<f32> = lines
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|token| token.parse::<f32>().unwrap())
+            .collect();
+        assert_eq!(t_pose_vals.len(), 3 + BONE_COUNT * 3);
+        assert_eq!(t_pose_vals[0], 0.0);
+        assert!((t_pose_vals[1] - proportions.eye_height().0).abs() < 1e-5);
+        assert_eq!(t_pose_vals[2], 0.0);
+
+        for (index, &bone) in order.iter().enumerate() {
+            let zxy = &t_pose_vals[3 + index * 3..6 + index * 3];
+            let expected_z = match bone {
+                Bone::LeftUpperArm => -90.0,
+                Bone::RightUpperArm => 90.0,
+                _ => 0.0,
+            };
+            assert!(
+                (zxy[0] - expected_z).abs() < 1e-5 && zxy[1] == 0.0 && zxy[2] == 0.0,
+                "{bone:?}: unexpected T-pose angles {zxy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn t_pose_only_and_single_motion_frame_use_default_125hz_interval() {
+        let proportions = SkeletonProportions::DEFAULT;
+        let t_pose_only = BvhWriter::new_with_t_pose(Cursor::new(Vec::new()), &proportions)
+            .unwrap()
+            .finish()
+            .unwrap();
+        let text = str::from_utf8(t_pose_only.get_ref()).unwrap();
+        assert!(text.lines().any(|line| line.trim_end() == "Frames: 1"));
+        assert!(
+            text.lines()
+                .any(|line| line.trim_end() == "Frame Time: 0.0080")
+        );
+
+        let mut with_one =
+            BvhWriter::new_with_t_pose(Cursor::new(Vec::new()), &proportions).unwrap();
+        with_one
+            .write_frame(&rest_frame(500, [0.0, 1.5, 0.0], &proportions))
+            .unwrap();
+        let with_one = with_one.finish().unwrap();
+        let text = str::from_utf8(with_one.get_ref()).unwrap();
+        assert!(text.lines().any(|line| line.trim_end() == "Frames: 2"));
+        assert!(
+            text.lines()
+                .any(|line| line.trim_end() == "Frame Time: 0.0080")
+        );
     }
 }
