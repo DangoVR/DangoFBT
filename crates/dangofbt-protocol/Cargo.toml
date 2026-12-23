@@ -14,6 +14,7 @@ default = [
     "hid-legacy",
     "hid-v3",
     "hid-legacy-ext",
+    "hid-forward",
     "solarxr",
     "ipc",
     "osc",
@@ -25,6 +26,7 @@ udp = ["dep:dangofbt-domain"]
 hid-legacy = ["dep:dangofbt-domain"]
 hid-v3 = ["dep:dangofbt-domain"]
 hid-legacy-ext = ["hid-legacy"]
+hid-forward = ["hid-legacy", "hid-v3"]
 solarxr = ["dep:dangofbt-domain"]
 ipc = []
 osc-wire = []
