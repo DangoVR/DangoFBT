@@ -13,10 +13,7 @@ mod windows;
 #[cfg(windows)]
 use windows::Window;
 
-#[cfg(target_os = "linux")]
 const INTERVAL: Duration = Duration::from_micros(33_333);
-#[cfg(windows)]
-const INTERVAL: Duration = Duration::from_micros(16_667);
 const RETRY_INTERVAL: Duration = Duration::from_millis(80);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -105,6 +102,7 @@ impl Pointer {
 pub(super) struct Desktop {
     pid: u32,
     retry: Option<Retry>,
+    last_open_error: Option<String>,
     // Drop all capture objects before leaving the WinRT apartment.
     mirror: Option<Mirror>,
     #[cfg(windows)]
@@ -131,6 +129,7 @@ impl Desktop {
         Ok(Self {
             pid,
             retry: None,
+            last_open_error: None,
             mirror: None,
             #[cfg(windows)]
             _apartment: windows::Apartment::enter().map_err(|e| e.to_string())?,
@@ -153,8 +152,18 @@ impl Desktop {
                     return retry.at.min(now + RETRY_INTERVAL);
                 }
                 // The desktop restores its window on the next pipe read.
-                let Ok(mirror) = self.open(overlay, now) else {
-                    return self.retry_later(now);
+                let mirror = match self.open(overlay, now) {
+                    Ok(mirror) => {
+                        self.last_open_error = None;
+                        mirror
+                    }
+                    Err(error) => {
+                        if self.last_open_error.as_deref() != Some(error.as_str()) {
+                            eprintln!("Dashboard capture open: {error}");
+                            self.last_open_error = Some(error);
+                        }
+                        return self.retry_later(now);
+                    }
                 };
                 self.mirror.insert(mirror)
             }
@@ -196,6 +205,7 @@ impl Desktop {
     pub(super) fn stop(&mut self) {
         self.mirror = None;
         self.retry = None;
+        self.last_open_error = None;
     }
 
     fn open(&self, _overlay: &Overlay, now: Instant) -> Result<Mirror, String> {

@@ -6,9 +6,9 @@ use nsh_overlay::Surface;
 use nsh_overlay::engine::{Bundle, ColorScheme, EngineConfig, HostChannel, JsonValue, Locale};
 use tiny_skia::PixmapRef;
 
-use crate::Panel;
 use crate::demonstration::{self, Guide};
 use crate::steamvr::{HEIGHT, WIDTH};
+use crate::{Motion, Panel};
 
 pub(super) struct PanelView {
     pub surface: Surface,
@@ -88,7 +88,11 @@ impl PanelView {
         self.host.send(
             "panel",
             serde_json::to_value(panel).map_err(|e| e.to_string())?,
-        )
+        )?;
+        if matches!(panel.motion, None | Some(Motion::Height(_))) {
+            self.guide.set(None, 0.0)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn discard_input(&mut self) {

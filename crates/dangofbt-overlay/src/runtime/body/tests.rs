@@ -54,8 +54,8 @@ fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
     let a = [600, 1200, -300];
     let b = [800, 900, -600];
     for eye in [Position::ORIGIN, Position::new(0.4, 1.5, 0.0)] {
-        let q = segment([a, b], eye, BoneStyle::Physical).unwrap();
-        let game = segment([a, b], eye, BoneStyle::Game).unwrap();
+        let q = segment([a, b], eye, BoneStyle::Physical, &mut None).unwrap();
+        let game = segment([a, b], eye, BoneStyle::Game, &mut None).unwrap();
         assert_eq!(game.transform, q.transform);
         assert_eq!(game.width_m, q.width_m);
         assert_ne!(game.image.rgba, q.image.rgba);
@@ -70,7 +70,38 @@ fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
             }
         }
     }
-    assert!(segment([a, a], Position::ORIGIN, BoneStyle::Physical).is_none());
+    assert!(segment([a, a], Position::ORIGIN, BoneStyle::Physical, &mut None).is_none());
+}
+
+#[test]
+fn bone_texture_bucket_uses_hysteresis_and_keeps_end_dots_exact() {
+    let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
+    let mut spans = BoneSpans::default();
+    let width_for_mm = |spans: &mut BoneSpans, mm: i32| {
+        let frame = BodyFrame {
+            segments: vec![[[0, 0, 0], [mm, 0, 0]]],
+            ..BodyFrame::default()
+        };
+        let q = quads(&frame, head, spans).next().unwrap();
+        let inset = q.width_m * 0.5 * q.image.height as f32 / q.image.width as f32;
+        let axis =
+            |i: usize| Direction::new(q.transform[0][i], q.transform[1][i], q.transform[2][i]);
+        let end = axis(3) + axis(0).scale(q.width_m * 0.5 - inset);
+        assert!((end.0[0] - mm as f32 * 0.001).abs() < 1e-5);
+        q.image.width
+    };
+
+    // Nominal 90 mm threshold sits between 80x16 (4 spans) and 112x16 (6 spans).
+    assert_eq!(width_for_mm(&mut spans, 89), 80);
+    assert_eq!(width_for_mm(&mut spans, 90), 80);
+    assert_eq!(width_for_mm(&mut spans, 94), 80);
+    assert_eq!(width_for_mm(&mut spans, 95), 112);
+    assert_eq!(width_for_mm(&mut spans, 90), 112);
+    assert_eq!(width_for_mm(&mut spans, 86), 112);
+    assert_eq!(width_for_mm(&mut spans, 85), 80);
+
+    spans.clear();
+    assert_eq!(width_for_mm(&mut spans, 91), 112);
 }
 
 #[test]
@@ -82,7 +113,8 @@ fn coincident_segments_share_one_layer_and_keep_both_colors() {
         ..BodyFrame::default()
     };
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
-    let mut scene = quads(&frame, head);
+    let mut spans = BoneSpans::default();
+    let mut scene = quads(&frame, head, &mut spans);
     let (pixels, _) = scene.next().unwrap().image.rgba.as_chunks::<4>();
     assert!(scene.next().is_none());
     assert!(pixels.contains(&[255, 134, 201, 255]));
@@ -101,12 +133,15 @@ fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
         ..BodyFrame::default()
     };
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
-    let scene: Vec<_> = quads(&frame, head).take(world::MAX_LAYERS).collect();
+    let mut spans = BoneSpans::default();
+    let scene: Vec<_> = quads(&frame, head, &mut spans)
+        .take(world::MAX_LAYERS)
+        .collect();
     assert_eq!(scene.len(), 23 + 23 + 21 + 3);
     assert!(std::ptr::eq(scene.last().unwrap().image, &*artwork::MARK));
 
     frame.game[0] = frame.segments[0];
-    assert_eq!(quads(&frame, head).count(), scene.len() - 1);
+    assert_eq!(quads(&frame, head, &mut spans).count(), scene.len() - 1);
 }
 
 #[test]
@@ -123,7 +158,8 @@ fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
         ..BodyFrame::default()
     };
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
-    let scene: Vec<_> = quads(&frame, head).collect();
+    let mut spans = BoneSpans::default();
+    let scene: Vec<_> = quads(&frame, head, &mut spans).collect();
     assert_eq!(scene.len(), 23 + 19 + 8 + 21 + 3);
     assert!(scene.len() <= world::MAX_LAYERS);
     let end = scene.len() - 3;
@@ -182,7 +218,8 @@ fn stereo_placement() {
         ..BodyFrame::default()
     };
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
-    let scene: Vec<_> = quads(&frame, head).collect();
+    let mut spans = BoneSpans::default();
+    let scene: Vec<_> = quads(&frame, head, &mut spans).collect();
     let pixel = |eye_x, x: i32, y: i32| {
         let eye = Position::new(eye_x, 1.0, 0.0);
         let ray = Direction::new(x as f32, y as f32, -500.0);

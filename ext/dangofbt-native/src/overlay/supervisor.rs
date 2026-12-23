@@ -33,6 +33,7 @@ const CLICK_POLL: Duration = Duration::from_millis(40);
 const BODY_INTERVAL: Duration = Duration::from_millis(33);
 const PROCESS_CHECK: Duration = Duration::from_secs(1);
 const RETRY_DELAY: Duration = Duration::from_secs(3);
+const OVERLAY_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) struct Supervisor {
@@ -177,6 +178,28 @@ fn overlay_command(exe: &Path, dashboard: bool) -> Command {
         .env_remove("SteamAppId")
         .env("STEAMVR_APPKEY", "dev.dangovr.dangofbt.guided");
     command
+}
+
+fn open_overlay_stderr_log(config_dir: &Path) -> io::Result<std::fs::File> {
+    let logs_dir = config_dir.join("logs");
+    std::fs::create_dir_all(&logs_dir)?;
+    let path = logs_dir.join(dangofbt_host::brand::OVERLAY_LOG_FILE);
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > OVERLAY_LOG_MAX_BYTES) {
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path);
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+}
+
+fn attach_stderr_log(command: &mut Command, config_dir: &Path) {
+    if let Ok(file) = open_overlay_stderr_log(config_dir) {
+        command.stderr(Stdio::from(file));
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -384,7 +407,8 @@ fn supervise(
                     };
                     permit
                 };
-                let command = overlay_command(exe, preferences.dashboard);
+                let mut command = overlay_command(exe, preferences.dashboard);
+                attach_stderr_log(&mut command, engine.config_dir());
                 let process = OverlayProcess::spawn(command)?;
                 #[cfg(windows)]
                 let process = process.with_permit(permit);
@@ -1080,5 +1104,55 @@ mod tests {
         assert_eq!(status.code(), Some(42));
         let err = child.receive(|_| {}).unwrap_err();
         assert!(err.to_string().contains(&status.to_string()));
+    }
+
+    #[test]
+    fn overlay_stderr_is_captured_to_log_file_and_truncated_when_oversized() {
+        const STDERR_LINE: &str = "DANGOFBT_TEST_OVERLAY_STDERR";
+        if let Ok(line) = std::env::var(STDERR_LINE) {
+            // Write to fd 2 directly; libtest captures eprintln! in-process unless --nocapture is set.
+            writeln!(io::stderr(), "{line}").expect("write stderr");
+            return;
+        }
+        let config_dir = std::env::temp_dir().join(format!(
+            "dangofbt-overlay-stderr-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let log_path = config_dir
+            .join("logs")
+            .join(dangofbt_host::brand::OVERLAY_LOG_FILE);
+
+        let run_child = |message: &str| {
+            let mut command = Command::new(std::env::current_exe().expect("test executable"));
+            command
+                .args([
+                    "--exact",
+                    "overlay::supervisor::tests::overlay_stderr_is_captured_to_log_file_and_truncated_when_oversized",
+                ])
+                .env(STDERR_LINE, message);
+            attach_stderr_log(&mut command, &config_dir);
+            let mut process = OverlayProcess::spawn(command).expect("spawn stderr helper");
+            let status = process
+                .wait_for_exit(Duration::from_secs(5))
+                .expect("wait stderr helper")
+                .expect("stderr helper did not exit");
+            assert!(status.success());
+        };
+
+        run_child("Dashboard capture open: window handle unavailable");
+        let content = std::fs::read_to_string(&log_path).expect("read overlay log");
+        assert!(content.contains("Dashboard capture open: window handle unavailable"));
+
+        std::fs::write(&log_path, vec![b'x'; OVERLAY_LOG_MAX_BYTES as usize + 64]).unwrap();
+        run_child("fresh after truncate");
+        let truncated = std::fs::read_to_string(&log_path).expect("read truncated overlay log");
+        assert!(truncated.contains("fresh after truncate"));
+        assert!((truncated.len() as u64) < OVERLAY_LOG_MAX_BYTES);
+
+        let _ = std::fs::remove_dir_all(&config_dir);
     }
 }

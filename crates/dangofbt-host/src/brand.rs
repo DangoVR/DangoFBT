@@ -20,3 +20,6 @@ pub const BUNDLED_DRIVER_ID: &str = crate::steamvr_status::BUNDLED_DRIVER_ID;
 
 /// Historical log file still available in Diagnostics after an upgrade.
 pub const BINDINGS_PROVIDER_LOG_FILE: &str = "dangofbt-bindings-provider.log";
+
+/// SteamVR overlay helper stderr log file stored under `<config_dir>/logs/`.
+pub const OVERLAY_LOG_FILE: &str = "dangofbt-overlay.log";

@@ -63,6 +63,8 @@ pub(super) static MARK: LazyLock<WorldTexture> = LazyLock::new(|| {
 });
 
 const SPANS: [u32; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 36];
+const SPAN_METERS: f32 = 0.018;
+const BONE_HYSTERESIS_METERS: f32 = 0.004;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BoneStyle {
@@ -93,19 +95,42 @@ fn bones(style: BoneStyle) -> [WorldTexture; SPANS.len()] {
     })
 }
 
-pub(super) fn bone(length: f32, style: BoneStyle) -> &'static WorldTexture {
+fn bucket_threshold(index: usize) -> f32 {
+    (SPANS[index] + SPANS[index + 1]) as f32 * 0.5 * SPAN_METERS
+}
+
+pub(super) fn bone_index(length: f32, previous: Option<usize>) -> usize {
+    const BOUNDARY_EPS: f32 = 1e-5;
+    if let Some(prev) = previous.filter(|&index| index < SPANS.len()) {
+        let above_lower = prev == 0
+            || length >= bucket_threshold(prev - 1) - BONE_HYSTERESIS_METERS - BOUNDARY_EPS;
+        let below_upper = prev + 1 == SPANS.len()
+            || length <= bucket_threshold(prev) + BONE_HYSTERESIS_METERS + BOUNDARY_EPS;
+        if above_lower && below_upper {
+            return prev;
+        }
+    }
+    let spans = length / SPAN_METERS;
+    SPANS
+        .windows(2)
+        .position(|pair| spans < (pair[0] + pair[1]) as f32 * 0.5)
+        .unwrap_or(SPANS.len() - 1)
+}
+
+pub(super) fn bone(
+    length: f32,
+    style: BoneStyle,
+    previous: Option<usize>,
+) -> (usize, &'static WorldTexture) {
     static PHYSICAL: LazyLock<[WorldTexture; SPANS.len()]> =
         LazyLock::new(|| bones(BoneStyle::Physical));
     static GAME: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| bones(BoneStyle::Game));
     static BOTH: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| bones(BoneStyle::Both));
-    let spans = length / 0.018;
-    let index = SPANS
-        .windows(2)
-        .position(|pair| spans < (pair[0] + pair[1]) as f32 * 0.5);
+    let index = bone_index(length, previous);
     let images = match style {
         BoneStyle::Physical => &PHYSICAL,
         BoneStyle::Game => &GAME,
         BoneStyle::Both => &BOTH,
     };
-    &images[index.unwrap_or(SPANS.len() - 1)]
+    (index, &images[index])
 }

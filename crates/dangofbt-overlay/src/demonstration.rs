@@ -52,9 +52,7 @@ impl Guide {
         }
         if state.pose != pose {
             state.pose = pose;
-            if pose.is_some()
-                && let Some(waker) = state.waker.clone()
-            {
+            if let Some(waker) = state.waker.clone() {
                 drop(state);
                 waker.wake();
             }
@@ -77,10 +75,36 @@ impl GpuRenderer for Renderer {
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
         let pose = self.state.lock().unwrap().pose;
-        if let Some((motion, phase)) = pose
-            && let Err(error) = self.encode(frame, motion, phase)
-        {
-            self.state.lock().unwrap().error = Some(error);
+        match pose {
+            Some((motion, phase)) => {
+                if let Err(error) = self.encode(frame, motion, phase) {
+                    self.state.lock().unwrap().error = Some(error);
+                }
+            }
+            None => {
+                let output = frame.target().clone();
+                let _pass =
+                    frame
+                        .encoder()
+                        .begin_render_pass(&nsh_gpu::wgpu::RenderPassDescriptor {
+                            label: Some("dangofbt-guide-clear"),
+                            color_attachments: &[Some(nsh_gpu::wgpu::RenderPassColorAttachment {
+                                view: &output,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: nsh_gpu::wgpu::Operations {
+                                    load: nsh_gpu::wgpu::LoadOp::Clear(
+                                        nsh_gpu::wgpu::Color::TRANSPARENT,
+                                    ),
+                                    store: nsh_gpu::wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+            }
         }
     }
 }

@@ -248,6 +248,139 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
     }
     view.surface.suspend();
     assert!(view.surface.snapshot(TIMEOUT).unwrap() == standing);
+
+    // 1. Bend -> None clears the left column on the very first rendered frame (no stale pose flash).
     view.update(&Panel::default()).unwrap();
-    assert!(view.surface.snapshot(TIMEOUT).unwrap() != standing);
+    let first_cleared = view
+        .surface
+        .render()
+        .unwrap()
+        .expect("expected immediate frame for Panel::default()");
+    assert!(
+        first_cleared.as_chunks::<6400>().0.iter().all(|row| {
+            row[..200 * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 0)
+                && row[..530 * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[3] != 255)
+        }),
+        "kept-alive guide leaked stale pixels on the first frame after motion became None"
+    );
+
+    // 2. None -> Bend -> Height: the first Height frame matches a fresh Height panel with no 3D bleed-through.
+    view.update(&panel).unwrap();
+    view.guide.set(panel.motion, 0.5).unwrap();
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(frame) = view.surface.render().unwrap()
+            && frame.as_chunks::<6400>().0.iter().any(|row| {
+                row[..530 * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] == 255)
+            })
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "guide did not resume Bend");
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+
+    let height_panel = Panel {
+        motion: Some(Motion::Height(HeightPose::TouchFloor)),
+        buttons: controls(["Back"]),
+        ..Default::default()
+    };
+    let mut fresh_height = mounted(&height_panel);
+    let expected_height: Vec<u8> = fresh_height
+        .surface
+        .snapshot(TIMEOUT)
+        .unwrap()
+        .as_chunks::<6400>()
+        .0
+        .iter()
+        .take(690)
+        .flat_map(|row| &row[40 * 4..510 * 4])
+        .copied()
+        .collect();
+    view.update(&height_panel).unwrap();
+    let first_height: Vec<u8> = view
+        .surface
+        .render()
+        .unwrap()
+        .expect("expected immediate frame for Height transition")
+        .as_chunks::<6400>()
+        .0
+        .iter()
+        .take(690)
+        .flat_map(|row| &row[40 * 4..510 * 4])
+        .copied()
+        .collect();
+    assert_eq!(
+        first_height, expected_height,
+        "kept-alive guide bled through the first Height illustration frame"
+    );
+
+    // 3. Height -> Step resumes the kept-alive 3D guide with the Step pose and preserves hit-testing.
+    let next = Panel {
+        motion: Some(Motion::Step),
+        buttons: controls(["Back"]),
+        ..Default::default()
+    };
+    let mut fresh_step = mounted(&next);
+    let initial_step = fresh_step.surface.snapshot(TIMEOUT).unwrap().to_vec();
+    fresh_step.guide.set(next.motion, 0.5).unwrap();
+    let expected_step: Vec<u8> = {
+        let until = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(frame) = fresh_step.surface.render().unwrap()
+                && frame != initial_step.as_slice()
+            {
+                break frame
+                    .as_chunks::<6400>()
+                    .0
+                    .iter()
+                    .take(722)
+                    .flat_map(|row| &row[12 * 4..544 * 4])
+                    .copied()
+                    .collect();
+            }
+            assert!(
+                Instant::now() < until,
+                "fresh Step guide did not reach phase 0.5"
+            );
+            std::thread::park_timeout(Duration::from_millis(10));
+        }
+    };
+    view.update(&next).unwrap();
+    view.guide.set(next.motion, 0.5).unwrap();
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(frame) = view.surface.render().unwrap() {
+            let actual: Vec<u8> = frame
+                .as_chunks::<6400>()
+                .0
+                .iter()
+                .take(722)
+                .flat_map(|row| &row[12 * 4..544 * 4])
+                .copied()
+                .collect();
+            if actual == expected_step {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < until,
+            "kept-alive guide did not render Step pose after motion resumed"
+        );
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+    assert_eq!(view.surface.hit(uv(360, 370)), Hit::Empty);
+    assert_eq!(view.surface.hit(uv(1010, 370)), Hit::Drag);
+    assert_eq!(
+        click(&mut view, &next, uv(800, 770)).as_deref(),
+        Some("Back")
+    );
 }

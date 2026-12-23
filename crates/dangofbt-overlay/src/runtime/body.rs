@@ -66,11 +66,25 @@ impl Standing {
 const MAX_AGE: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
+struct BoneSpans {
+    physical: Vec<Option<usize>>,
+    game: Vec<Option<usize>>,
+}
+
+impl BoneSpans {
+    fn clear(&mut self) {
+        self.physical.clear();
+        self.game.clear();
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Body {
     standing: Option<Standing>,
     marker: Marker,
     retry: Option<Instant>,
     displayed: Option<(Instant, Transform)>,
+    bone_spans: BoneSpans,
 }
 
 fn active(panel: &Panel, dashboard: bool, age: Duration) -> Option<&BodyFrame> {
@@ -114,7 +128,8 @@ impl Body {
         let deadline = changed + MAX_AGE;
         let scene = (changed, view.room_to_standing);
         if self.displayed != Some(scene) {
-            let layers = quads(frame, view.head).map(|quad| view.in_standing(quad));
+            let layers =
+                quads(frame, view.head, &mut self.bone_spans).map(|quad| view.in_standing(quad));
             if let Err(error) = standing.world.submit(overlay, layers) {
                 eprintln!("OpenVR body overlay unavailable: {error}");
                 self.hide();
@@ -143,6 +158,7 @@ impl Body {
         {
             standing.world.clear();
         }
+        self.bone_spans.clear();
         self.marker.released = None;
     }
 }
@@ -182,10 +198,16 @@ fn meters([x, y, z]: [i32; 3]) -> Position {
     Position::new(x as f32 * 0.001, y as f32 * 0.001, z as f32 * 0.001)
 }
 
-fn segment([a, b]: [[i32; 3]; 2], eye: Position, style: BoneStyle) -> Option<WorldQuad> {
+fn segment(
+    [a, b]: [[i32; 3]; 2],
+    eye: Position,
+    style: BoneStyle,
+    previous_span: &mut Option<usize>,
+) -> Option<WorldQuad> {
     let (a, b) = (meters(a), meters(b));
     let length = a.distance(b);
     if length < 0.001 {
+        *previous_span = None;
         return None;
     }
     let center = a.lerp(b, 0.5);
@@ -202,7 +224,8 @@ fn segment([a, b]: [[i32; 3]; 2], eye: Position, style: BoneStyle) -> Option<Wor
     }
     let y = y.normalize_or_zero();
     let z = x.cross(y);
-    let image = artwork::bone(length, style);
+    let (span_index, image) = artwork::bone(length, style, *previous_span);
+    *previous_span = Some(span_index);
     Some(WorldQuad {
         transform: std::array::from_fn(|i| [x.0[i], y.0[i], z.0[i], center.0[i]]),
         // The end dots are inset half a texture height from either edge.
@@ -211,7 +234,13 @@ fn segment([a, b]: [[i32; 3]; 2], eye: Position, style: BoneStyle) -> Option<Wor
     })
 }
 
-fn quads(frame: &BodyFrame, head: Transform) -> impl Iterator<Item = WorldQuad> + '_ {
+fn quads<'a>(
+    frame: &'a BodyFrame,
+    head: Transform,
+    spans: &'a mut BoneSpans,
+) -> impl Iterator<Item = WorldQuad> + 'a {
+    spans.physical.resize(frame.segments.len(), None);
+    spans.game.resize(frame.game.len(), None);
     let eye = Position::new(head[0][3], head[1][3], head[2][3]);
     let marker = move |p, width_m, image: &'static WorldTexture| {
         let center = meters(p);
@@ -233,19 +262,29 @@ fn quads(frame: &BodyFrame, head: Transform) -> impl Iterator<Item = WorldQuad> 
         .measured
         .iter()
         .map(move |&p| marker(p, 0.027, &artwork::MEASURED));
-    let physical = frame.segments.iter().filter_map(move |&s| {
-        let style = if frame.game.contains(&s) {
-            BoneStyle::Both
-        } else {
-            BoneStyle::Physical
-        };
-        segment(s, eye, style)
-    });
+    let physical = frame
+        .segments
+        .iter()
+        .zip(spans.physical.iter_mut())
+        .filter_map(move |(&s, prev)| {
+            let style = if frame.game.contains(&s) {
+                BoneStyle::Both
+            } else {
+                BoneStyle::Physical
+            };
+            segment(s, eye, style, prev)
+        });
     let game = frame
         .game
         .iter()
-        .filter(move |s| !frame.segments.contains(s))
-        .filter_map(move |&s| segment(s, eye, BoneStyle::Game));
+        .zip(spans.game.iter_mut())
+        .filter_map(move |(&s, prev)| {
+            if frame.segments.contains(&s) {
+                *prev = None;
+                return None;
+            }
+            segment(s, eye, BoneStyle::Game, prev)
+        });
     physical
         .chain(game)
         .chain(measured)
