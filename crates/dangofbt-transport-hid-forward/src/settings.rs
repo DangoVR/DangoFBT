@@ -194,6 +194,7 @@ pub struct RemoteDongleStatus {
 
 pub(crate) struct State {
     pub(super) runtime: Option<crate::Runtime>,
+    pub(super) lookup: Option<crate::driver::Lookup>,
     pub config: Settings,
     pub pairing: Option<Pairing>,
     pub status: Status,
@@ -253,6 +254,7 @@ impl Forwarding {
             relay: AtomicBool::new(config.mode == Mode::Relay),
             state: Mutex::new(State {
                 runtime: None,
+                lookup: None,
                 config,
                 identity,
                 pairing: None,

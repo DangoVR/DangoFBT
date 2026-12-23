@@ -19,6 +19,33 @@ use quinn_proto::congestion::BbrConfig;
 const RELAY: &str = "192.0.2.1:32100";
 const HOST: &str = "192.0.2.2:21120";
 
+#[test]
+fn stop_interrupts_dns_and_a_new_connection_discards_the_old_answer() {
+    let node = Node::new(Instant::now(), None, false, false);
+    let (tx, pending) = mpsc::sync_channel(1);
+    node.service.lock().lookup = Some(pending);
+    let service = &node.service;
+    assert!(
+        resolve(service, "localhost:21120", || true)
+            .unwrap()
+            .is_none()
+    );
+    // Numeric addresses bypass even a still-blocked resolver.
+    let direct = resolve(service, HOST, || false).unwrap().unwrap();
+    assert_eq!(direct, vec![HOST.parse::<SocketAddr>().unwrap()]);
+    tx.send(Ok(direct)).unwrap();
+    let fresh = resolve(service, "localhost:21120", || false)
+        .unwrap()
+        .unwrap();
+    assert!(fresh.iter().any(|addr| addr.ip().is_loopback()));
+    assert!(
+        !fresh
+            .iter()
+            .any(|addr| *addr == HOST.parse::<SocketAddr>().unwrap())
+    );
+    assert!(service.lock().lookup.is_none());
+}
+
 struct Decoder {
     events: mpsc::SyncSender<HostEvent>,
     inputs: mpsc::Receiver<InReport>,

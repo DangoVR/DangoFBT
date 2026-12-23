@@ -3,8 +3,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use bytes::BytesMut;
@@ -369,8 +370,55 @@ fn wait(poll: &mut Poll, events: &mut Events, timeout: Duration) -> io::Result<(
     }
 }
 
-/// Resolve between connections. A new socket, fresh TLS exporter and new USB
-/// channels are mandatory when the local route changes.
+/// System DNS can block for seconds, including for an absent .local host.
+/// Keep at most one lookup per service across Stop/Start. The OS resolver
+/// never owns a socket from the driver, a key or a handle to the server.
+pub(crate) type Lookup = mpsc::Receiver<io::Result<Vec<SocketAddr>>>;
+
+fn resolve(
+    service: &crate::Forwarding,
+    target: &str,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<Option<Vec<SocketAddr>>> {
+    if let Ok(addr) = target.parse::<SocketAddr>() {
+        return Ok(Some(vec![addr]));
+    }
+    let mut pending = service.lock().lookup.take();
+    loop {
+        let stale = pending.is_some();
+        let lookup = if let Some(existing) = pending.take() {
+            existing
+        } else {
+            let (send, result) = mpsc::sync_channel(1);
+            let name = target.to_owned();
+            thread::Builder::new()
+                .name("dangofbt-hid-dns".into())
+                .spawn(move || {
+                    let _ = send.send(name.to_socket_addrs().map(Iterator::collect));
+                })?;
+            result
+        };
+        loop {
+            if cancelled() {
+                service.lock().lookup = Some(lookup);
+                return Ok(None);
+            }
+            match lookup.recv_timeout(Duration::from_millis(50)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("HID name lookup failed"));
+                }
+                // An answer from a previously cancelled connection is obsolete,
+                // even for the same name. Resolve again on the current network.
+                Ok(_) if stale => break,
+                Ok(result) => return result.map(Some),
+            }
+        }
+    }
+}
+
+/// A new socket, fresh TLS exporter and new USB channels are mandatory when
+/// the local route changes.
 fn active(
     poll: &mut Poll,
     events: &mut Events,
@@ -385,11 +433,18 @@ fn active(
     let remote = if host {
         None
     } else {
-        let addresses: Vec<_> = config
-            .target
-            .to_socket_addrs()?
-            .filter(|addr| !loopback || addr.ip().is_loopback())
-            .collect();
+        let Some(mut addresses) = resolve(&shared.service, &config.target, || {
+            shared.control.is_stopping()
+                || shared.service.revision.load(Ordering::Acquire) != ctx.revision
+        })?
+        else {
+            return Ok(());
+        };
+        addresses.retain(|addr| {
+            !addr.ip().is_unspecified()
+                && !addr.ip().is_multicast()
+                && (!loopback || addr.ip().is_loopback())
+        });
         if addresses.is_empty() {
             return Err(io::Error::other("no usable HID host address"));
         }
