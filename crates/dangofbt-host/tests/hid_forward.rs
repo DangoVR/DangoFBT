@@ -159,6 +159,29 @@ fn sas_requires_two_approvals_then_reconnects_and_revokes() {
 }
 
 #[test]
+fn oversized_udp_input_does_not_interrupt_other_pairings() {
+    let host = Machine::new(false);
+    let first = Machine::new(false);
+    let second = Machine::new(false);
+    let uri = host.listen();
+    let addr = format!("127.0.0.1:{}", host.service.status().port);
+    first.service.connect(&addr, None, "first").unwrap();
+    wait(&host.service, |s| s.pending.len() == 1);
+    let pending = host.service.status().pending[0].id.clone();
+
+    // Truncated UDP packets are reported as socket errors by Winsock.
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    sender.send_to(&[0x55; 2400], &addr).unwrap();
+    second.service.connect("", Some(&uri), "second").unwrap();
+    wait(&second.service, |s| s.connected);
+    let status = host.service.status();
+    assert!(status.listening);
+    assert_eq!(status.pending.len(), 1);
+    assert_eq!(status.pending[0].id, pending);
+    assert!(status.error.is_none());
+}
+
+#[test]
 fn uri_binds_both_peers_probes_input_only_and_preserves_hid_identity() {
     let host = Machine::new(false);
     let relay = Machine::new(false);

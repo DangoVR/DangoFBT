@@ -203,6 +203,7 @@ impl Network {
 struct Udp {
     socket: UdpSocket,
     dual: bool,
+    listener: bool,
     blocked: bool,
 }
 
@@ -250,6 +251,7 @@ impl Udp {
         Ok(Self {
             socket,
             dual,
+            listener: remote.is_none(),
             blocked: false,
         })
     }
@@ -269,6 +271,11 @@ impl Udp {
                 Ok(_) => return Err(io::ErrorKind::WriteZero.into()),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // A failed route to one relay must not stop the shared listener.
+                // QUIC handles this packet as lost and probes the path again.
+                Err(e) if self.listener && path_error(&e) => {
+                    output.pop_front();
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -284,6 +291,16 @@ impl Udp {
         }
         Ok(())
     }
+}
+
+fn path_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+    )
 }
 
 fn clock(shared: &Resources, host: bool) -> u64 {
@@ -393,7 +410,9 @@ fn active(
     }
     let mut next_status = Instant::now();
     let mut next_log = Instant::now() + Duration::from_secs(10);
-    let mut buffer = [0u8; MTU + 1];
+    // Winsock reports a truncated datagram as an error. Read the entire
+    // packet into one reusable buffer and enforce our MTU in Network::input.
+    let mut buffer = vec![0u8; usize::from(u16::MAX)];
     let result = (|| -> io::Result<()> {
         let mut shutdown = None;
         loop {
@@ -434,6 +453,8 @@ fn active(
                         break;
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    // UDP can surface a prior send's ICMP error on the next read.
+                    Err(e) if host && path_error(&e) => continue,
                     Err(e) => return Err(e),
                 }
             }
