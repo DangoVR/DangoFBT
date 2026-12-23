@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use serde::{Deserialize, Serialize};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -28,6 +29,7 @@ const SPEC_PREFIX: &str = "handoff-";
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 static HANDOFF_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct HandoffSpec {

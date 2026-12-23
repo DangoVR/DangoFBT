@@ -1,5 +1,6 @@
 package dev.dangovr.dangofbt.android;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,6 +8,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -14,6 +16,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
+import android.view.WindowManager;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,7 +41,9 @@ public final class TrackingForegroundService extends Service {
 
     private static volatile boolean running = false;
     private static volatile boolean nativeExitHookRegistered = false;
-    private static volatile int connectedTrackerCount = 0;
+    private static volatile int connectedDeviceCount = 0;
+    private static volatile boolean forwarding = false;
+    private static final String LAN_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     private static volatile String notificationTitle = "DangoFBT";
     private static volatile String notificationBody = "Tracking service active";
     private static volatile String exitActionLabel = "Exit";
@@ -46,6 +51,32 @@ public final class TrackingForegroundService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock latencyLock;
+
+    public static boolean localNetworkGranted(Context context) {
+        return Build.VERSION.SDK_INT < 37 ||
+            context.checkSelfPermission(LAN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static void requestLocalNetwork(Activity activity) {
+        if (activity == null || localNetworkGranted(activity)) return;
+        activity.runOnUiThread(() -> {
+            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                activity.requestPermissions(new String[] {LAN_PERMISSION}, 0x4448);
+            }
+        });
+    }
+
+    /** Android clears this window flag's effect automatically when backgrounded. */
+    public static void keepScreenOn(Activity activity, boolean enabled) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            if (enabled) activity.getWindow().addFlags(flag);
+            else activity.getWindow().clearFlags(flag);
+        });
+    }
 
     /** Registered from Rust via JNI RegisterNatives to cleanly flush & stop the server. */
     private static native void nativeRequestShutdown();
@@ -82,11 +113,13 @@ public final class TrackingForegroundService extends Service {
     public static void updateStatus(
         Context context,
         int connectedCount,
+        boolean relaying,
         String title,
         String body,
         String exitLabel
     ) {
-        connectedTrackerCount = Math.max(0, connectedCount);
+        connectedDeviceCount = Math.max(0, connectedCount);
+        forwarding = relaying;
         if (title != null && !title.trim().isEmpty()) {
             notificationTitle = title;
         }
@@ -152,6 +185,7 @@ public final class TrackingForegroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        updateLatencyLock(forwarding);
         if (ACTION_UPDATE.equals(action) && running) {
             refreshNotification();
             return START_NOT_STICKY;
@@ -163,10 +197,10 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
-        // When no trackers are connected, swiping the app away cleanly shuts down the server
+        // When no trackers or forwarded receivers are connected, swiping the app away cleanly shuts down the server
         // and releases wake/multicast locks so the phone does not drain battery in the background.
-        if (connectedTrackerCount <= 0) {
-            Log.i(TAG, "App task removed with 0 connected trackers; exiting cleanly.");
+        if (connectedDeviceCount <= 0) {
+            Log.i(TAG, "App task removed with 0 connected devices; exiting cleanly.");
             performCleanExit();
         }
     }
@@ -186,11 +220,11 @@ public final class TrackingForegroundService extends Service {
     private void promoteToForeground() {
         try {
             Notification notification = buildNotificationFor(this);
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 );
             } else {
                 startForeground(NOTIFICATION_ID, notification);
@@ -351,7 +385,29 @@ public final class TrackingForegroundService extends Service {
         }
     }
 
+    // Android honors low latency only while lit, in the foreground and on Wi-Fi.
+    private void updateLatencyLock(boolean enabled) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        try {
+            if (enabled && latencyLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm == null) return;
+                WifiManager.WifiLock lock = wm.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "DangoFBT:HID");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+                latencyLock = lock;
+            } else if (!enabled && latencyLock != null) {
+                if (latencyLock.isHeld()) latencyLock.release();
+                latencyLock = null;
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Unable to update low latency Wi-Fi lock", error);
+        }
+    }
+
     private void releaseLocks() {
+        updateLatencyLock(false);
         if (wakeLock != null) {
             try {
                 if (wakeLock.isHeld()) {

@@ -5,6 +5,8 @@ mod app_updater;
 mod device_firmware;
 mod extension_store;
 mod formatters;
+#[cfg(not(target_os = "ios"))]
+mod hid_forward;
 mod i18n_glue;
 mod media_storage;
 pub(crate) mod motion;
@@ -186,6 +188,28 @@ impl DangoFbtEngineSession {
         self.set_locale_impl(locale);
     }
 
+    /// Subscribe to changed receiver link summaries. No raw reports or credentials.
+    #[allow(unused_variables, reason = "USB forwarding is unavailable on iOS")]
+    pub fn on_hid_forward(
+        &mut self,
+        #[args(status)] listener: Callback<JsonValue>,
+        cx: CallCx<'_>,
+    ) -> Stop {
+        #[cfg(not(target_os = "ios"))]
+        return self.on_hid_forward_impl(listener, cx);
+        #[cfg(target_os = "ios")]
+        Stop::default()
+    }
+
+    /// Apply one receiver action. Only explicit link creation returns a secret.
+    #[allow(unused_variables, reason = "USB forwarding is unavailable on iOS")]
+    pub async fn hid_forward(this: Instance<Self>, action: JsonValue) -> Result<JsonValue, String> {
+        #[cfg(not(target_os = "ios"))]
+        return Self::hid_forward_impl(this, action).await;
+        #[cfg(target_os = "ios")]
+        Err("HID forwarding unavailable".into())
+    }
+
     /// Updates the ongoing Android foreground-service notification content and connected tracker count.
     #[allow(
         unused_variables,
@@ -197,10 +221,12 @@ impl DangoFbtEngineSession {
         title: String,
         body: String,
         exit_label: String,
+        relaying: Option<bool>,
     ) {
         #[cfg(target_os = "android")]
         crate::android_platform::update_foreground_notification(
             connected_count,
+            relaying.unwrap_or(false),
             &title,
             &body,
             &exit_label,

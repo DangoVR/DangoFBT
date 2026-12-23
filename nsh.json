@@ -46,14 +46,15 @@
       "CHANGE_WIFI_MULTICAST_STATE",
       "ACCESS_WIFI_STATE",
       "FOREGROUND_SERVICE",
-      "FOREGROUND_SERVICE_DATA_SYNC",
+      "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+      "ACCESS_LOCAL_NETWORK",
       "POST_NOTIFICATIONS"
     ],
     "libraries": [
       "android/libs/dangofbt-android-glue.jar"
     ],
     "application": [
-      "<service android:name=\"dev.dangovr.dangofbt.android.TrackingForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\"/>"
+      "<service android:name=\"dev.dangovr.dangofbt.android.TrackingForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"connectedDevice\"/>"
     ]
   },
   "dependencies": {
@@ -75,7 +76,7 @@
   "macos": {
     "infoPlist": {
       "NSLocalNetworkUsageDescription": "DangoFBT uses your local network to receive tracker data and to send poses to VRChat, VMC and other apps on this network.",
-      "NSBonjourServices": ["_oscjson._tcp", "_osc._udp"]
+      "NSBonjourServices": ["_oscjson._tcp", "_osc._udp", "_dangofbt-hid._udp"]
     }
   }
 }

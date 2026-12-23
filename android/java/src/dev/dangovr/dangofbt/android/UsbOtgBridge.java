@@ -261,7 +261,8 @@ public final class UsbOtgBridge {
             data.length,
             250
         );
-        return transferred >= 0 ? transferred : -1;
+        // An input-only receiver can reject SET_REPORT without disconnecting.
+        return transferred >= 0 ? transferred : -2;
     }
 
     public static void closeDevice(int handle) {

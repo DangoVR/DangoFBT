@@ -156,9 +156,19 @@ impl DangoFbtEngineSession {
         }
 
         let id = self.listener_id();
+        self.overview.borrow_mut().subscribe(id, listener);
+        self.ensure_overview_poll(cx);
+        let overview = Rc::downgrade(&self.overview);
+        Stop::new(move || {
+            if let Some(overview) = overview.upgrade() {
+                overview.borrow_mut().listeners.remove(&id);
+            }
+        })
+    }
+
+    pub(super) fn ensure_overview_poll(&self, cx: CallCx<'_>) {
         let should_spawn = {
             let mut overview = self.overview.borrow_mut();
-            overview.subscribe(id, listener);
             if overview.poll_running {
                 false
             } else {
@@ -166,9 +176,8 @@ impl DangoFbtEngineSession {
                 true
             }
         };
-        let overview = Rc::downgrade(&self.overview);
         if should_spawn {
-            let task_overview = overview.clone();
+            let task_overview = Rc::downgrade(&self.overview);
             cx.start(async move {
                 loop {
                     let (interval, wake, seq, save) = {
@@ -176,7 +185,7 @@ impl DangoFbtEngineSession {
                             break;
                         };
                         let mut overview = overview.borrow_mut();
-                        if overview.listeners.is_empty() {
+                        if !overview.has_observers() {
                             overview.poll_running = false;
                             break;
                         }
@@ -205,11 +214,6 @@ impl DangoFbtEngineSession {
                 }
             });
         }
-        Stop::new(move || {
-            if let Some(overview) = overview.upgrade() {
-                overview.borrow_mut().listeners.remove(&id);
-            }
-        })
     }
 
     pub(super) fn on_ui_state_impl(&mut self, listener: Callback<JsonValue>) -> Stop {

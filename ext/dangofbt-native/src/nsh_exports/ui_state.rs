@@ -18,6 +18,7 @@ use super::device_firmware::FirmwareCache;
 use super::wire::overview_json;
 
 thread_local! {
+    #[cfg_attr(target_os="android",allow(clippy::missing_const_for_thread_local,reason="Android expands this const initializer through OS TLS"))]
     pub(super) static ACTIVE_OVERVIEW: RefCell<std::rc::Weak<RefCell<OverviewListeners>>> =
         const { RefCell::new(std::rc::Weak::new()) };
 }
@@ -269,6 +270,8 @@ pub(crate) struct OverviewListeners {
     pub(super) firmware: FirmwareCache,
     pub(super) listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
+    #[cfg(not(target_os = "ios"))]
+    pub(super) hid: super::hid_forward::Subscribers,
     pub(super) poll_running: bool,
     pub(super) poll_wake: Rc<RefCell<PollWake>>,
     ui: Rc<RefCell<UiState>>,
@@ -290,6 +293,8 @@ impl OverviewListeners {
             firmware: FirmwareCache::load(config.directory()),
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
+            #[cfg(not(target_os = "ios"))]
+            hid: Default::default(),
             poll_running: false,
             poll_wake: Rc::default(),
             ui,
@@ -373,11 +378,21 @@ impl OverviewListeners {
         }
     }
 
+    pub(super) fn has_observers(&self) -> bool {
+        #[cfg(not(target_os = "ios"))]
+        if !self.hid.listeners.is_empty() {
+            return true;
+        }
+        !self.listeners.is_empty()
+    }
+
     pub(super) fn poll(&mut self, immediate: bool) {
         self.sync_bvh_status();
         self.sync_steamvr_lifecycle();
         let now = Instant::now();
         if let Some(engine) = self.bridge.engine() {
+            #[cfg(not(target_os = "ios"))]
+            self.hid.poll(engine, now, immediate);
             self.firmware.tick(
                 engine,
                 now,
