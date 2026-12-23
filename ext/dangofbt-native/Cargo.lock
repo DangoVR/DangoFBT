@@ -860,6 +860,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "dangofbt-bridge-osc"
+version = "26.12.0-beta.2"
+dependencies = [
+ "cc",
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-state",
+ "serde_json",
+ "socket2",
+]
+
+[[package]]
+name = "dangofbt-bridge-solarxr"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-state",
+ "rustix",
+]
+
+[[package]]
+name = "dangofbt-bridge-vmc"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-state",
+]
+
+[[package]]
+name = "dangofbt-device-tools"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-state",
+ "serialport",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "dangofbt-domain"
 version = "26.12.0-beta.2"
 dependencies = [
@@ -880,21 +927,33 @@ dependencies = [
 name = "dangofbt-host"
 version = "26.12.0-beta.2"
 dependencies = [
+ "dangofbt-bridge-osc",
+ "dangofbt-bridge-solarxr",
+ "dangofbt-bridge-vmc",
+ "dangofbt-device-tools",
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "dangofbt-solver",
+ "dangofbt-state",
+ "dangofbt-steamvr",
+ "dangofbt-transport-slimenrf",
+ "dangofbt-transport-udp",
+]
+
+[[package]]
+name = "dangofbt-host-core"
+version = "26.12.0-beta.2"
+dependencies = [
  "bincode",
- "cc",
- "dangofbt-bindings-provider",
  "dangofbt-domain",
  "dangofbt-engine",
  "dangofbt-protocol",
  "dangofbt-solver",
  "dangofbt-state",
  "flate2",
- "hidapi",
- "openvr-actions",
- "rustix",
  "serde_json",
- "serialport",
- "socket2",
  "windows-sys 0.52.0",
 ]
 
@@ -976,6 +1035,37 @@ version = "26.12.0-beta.2"
 dependencies = [
  "bincode",
  "dangofbt-domain",
+]
+
+[[package]]
+name = "dangofbt-steamvr"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-bindings-provider",
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-state",
+ "openvr-actions",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "dangofbt-transport-slimenrf"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
+ "hidapi",
+]
+
+[[package]]
+name = "dangofbt-transport-udp"
+version = "26.12.0-beta.2"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host-core",
+ "dangofbt-protocol",
 ]
 
 [[package]]

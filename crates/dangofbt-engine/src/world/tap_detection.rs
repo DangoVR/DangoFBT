@@ -143,10 +143,7 @@ impl TapDetector {
             active_bones,
             rotation,
         } = ctx;
-        if matches!(
-            origin,
-            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc
-        ) {
+        if origin.policy().is_external_output() {
             return;
         }
         self.over_threshold.retain(|_, ts| {

@@ -40,7 +40,15 @@ export type HandSlotClass = "external" | "physical";
 export function handSlotClass(tracker: Pick<TrackerSummary, "identity">): HandSlotClass {
   const id = tracker.identity;
   if (id.kind === "Persistent") {
-    return id.hardwareId.kind === "Driver" ? "external" : "physical";
+    switch (id.hardwareId.kind) {
+      case "Driver":
+        return "external";
+      case "Udp":
+      case "HidRadio":
+      case "HidRadioV3":
+      case "External":
+        return "physical";
+    }
   }
   return id.origin === "VrChatOsc" || id.origin === "Vmc" ? "external" : "physical";
 }
@@ -173,6 +181,8 @@ export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
     case "HidRadio":
     case "HidRadioV3":
       return `Tracker #${tracker.key.slot + 1}`;
+    case "External":
+      return details?.model?.trim() || `ext:${identity.hardwareId.scheme}:${identity.hardwareId.id}`;
     case "Driver":
       return details?.model?.trim() || identity.hardwareId.hardwareId;
   }

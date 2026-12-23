@@ -10,6 +10,14 @@ members = [
     "crates/openvr-chaperone",
     "crates/dangofbt-overlay",
     "crates/dangofbt-openvr-driver",
+    "crates/dangofbt-host-core",
+    "crates/dangofbt-transport-udp",
+    "crates/dangofbt-transport-slimenrf",
+    "crates/dangofbt-bridge-solarxr",
+    "crates/dangofbt-bridge-osc",
+    "crates/dangofbt-bridge-vmc",
+    "crates/dangofbt-device-tools",
+    "crates/dangofbt-steamvr",
     "crates/dangofbt-host",
     "crates/dangofbt-viewport",
 ]
@@ -42,4 +50,13 @@ dangofbt-domain = { path = "crates/dangofbt-domain" }
 dangofbt-solver = { path = "crates/dangofbt-solver" }
 dangofbt-state = { path = "crates/dangofbt-state" }
 dangofbt-engine = { path = "crates/dangofbt-engine" }
-dangofbt-protocol = { path = "crates/dangofbt-protocol" }
+dangofbt-protocol = { path = "crates/dangofbt-protocol", default-features = false }
+dangofbt-host-core = { path = "crates/dangofbt-host-core" }
+dangofbt-transport-udp = { path = "crates/dangofbt-transport-udp" }
+dangofbt-transport-slimenrf = { path = "crates/dangofbt-transport-slimenrf", default-features = false }
+dangofbt-bridge-solarxr = { path = "crates/dangofbt-bridge-solarxr", default-features = false }
+dangofbt-bridge-osc = { path = "crates/dangofbt-bridge-osc" }
+dangofbt-bridge-vmc = { path = "crates/dangofbt-bridge-vmc" }
+dangofbt-device-tools = { path = "crates/dangofbt-device-tools", default-features = false }
+dangofbt-steamvr = { path = "crates/dangofbt-steamvr" }
+dangofbt-host = { path = "crates/dangofbt-host", default-features = false }

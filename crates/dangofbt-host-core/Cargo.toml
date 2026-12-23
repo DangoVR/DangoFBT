@@ -1,0 +1,25 @@
+[package]
+name = "dangofbt-host-core"
+description = "Protocol-agnostic runtime substrate, snapshots, command admission, and recording core for DangoFBT."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bincode.workspace = true
+flate2 = "1"
+serde_json = "1"
+dangofbt-domain.workspace = true
+dangofbt-state.workspace = true
+dangofbt-engine.workspace = true
+dangofbt-solver.workspace = true
+dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }

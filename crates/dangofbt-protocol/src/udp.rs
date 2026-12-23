@@ -3,7 +3,7 @@
 use crate::{DecodeError, tracker_axes};
 use dangofbt_domain::RawRotation;
 
-pub const DEFAULT_UDP_TRACKER_PORT: u16 = 6969;
+pub use crate::DEFAULT_UDP_TRACKER_PORT;
 pub const SERVER_FEATURE_FLAGS: u8 = 0b11;
 const HEADER: usize = 12;
 

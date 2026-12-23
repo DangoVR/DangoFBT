@@ -12,45 +12,91 @@ workspace = true
 name = "dangofbt-server"
 path = "src/bin/dangofbt-server.rs"
 
-[features]
-default = []
-hid = ["dep:hidapi"]
-serial = [
-    "dep:serialport",
-    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
-    "windows-sys/Win32_Devices_Properties",
-    "windows-sys/Win32_System_Registry",
+[[example]]
+name = "vrchat_bindings"
+required-features = ["bridge-osc"]
+
+[[test]]
+name = "runtime"
+required-features = [
+    "transport-udp",
+    "bridge-solarxr-ipc",
+    "bridge-solarxr-ws",
+    "bridge-osc",
+    "bridge-vmc",
+    "bvh",
 ]
 
+[features]
+default = [
+    "transport-udp",
+    "transport-slimenrf-legacy",
+    "transport-slimenrf-v3",
+    "transport-slimenrf-legacy-ext",
+    "bridge-solarxr-ipc",
+    "bridge-solarxr-ws",
+    "bridge-osc",
+    "bridge-vmc",
+    "device-ota",
+    "steamvr",
+    "bvh",
+    "config-import",
+    "discord-rpc",
+    "gamepad",
+]
+transport-udp = ["dep:dangofbt-transport-udp", "dangofbt-protocol/udp"]
+transport-slimenrf = ["dep:dangofbt-transport-slimenrf"]
+transport-slimenrf-legacy = [
+    "transport-slimenrf",
+    "dangofbt-transport-slimenrf/legacy",
+    "dangofbt-protocol/hid-legacy",
+]
+transport-slimenrf-v3 = [
+    "transport-slimenrf",
+    "dangofbt-transport-slimenrf/v3",
+    "dangofbt-protocol/hid-v3",
+]
+transport-slimenrf-legacy-ext = [
+    "transport-slimenrf-legacy",
+    "dangofbt-transport-slimenrf/legacy-ext",
+    "dangofbt-protocol/hid-legacy-ext",
+]
+hid = ["transport-slimenrf", "dangofbt-transport-slimenrf/hid"]
+bridge-solarxr-ipc = [
+    "dep:dangofbt-bridge-solarxr",
+    "dangofbt-bridge-solarxr/ipc",
+    "dangofbt-protocol/solarxr",
+    "dangofbt-protocol/ipc",
+]
+bridge-solarxr-ws = [
+    "dep:dangofbt-bridge-solarxr",
+    "dangofbt-bridge-solarxr/ws",
+    "dangofbt-protocol/solarxr",
+]
+bridge-osc = ["dep:dangofbt-bridge-osc", "dangofbt-protocol/osc"]
+bridge-vmc = ["dep:dangofbt-bridge-vmc", "dangofbt-protocol/vmc"]
+device-ota = ["dep:dangofbt-device-tools", "dangofbt-protocol/serial-ota"]
+serial = ["device-ota", "dangofbt-device-tools/serial"]
+steamvr = ["dep:dangofbt-steamvr"]
+bvh = ["dangofbt-protocol/bvh"]
+config-import = []
+discord-rpc = []
+gamepad = []
+
 [dependencies]
-bincode.workspace = true
-flate2 = "1"
 dangofbt-domain.workspace = true
 dangofbt-state.workspace = true
 dangofbt-engine.workspace = true
 dangofbt-protocol.workspace = true
 dangofbt-solver.workspace = true
+dangofbt-host-core.workspace = true
+dangofbt-transport-udp = { workspace = true, optional = true }
+dangofbt-transport-slimenrf = { workspace = true, optional = true }
+dangofbt-bridge-solarxr = { workspace = true, optional = true }
+dangofbt-bridge-osc = { workspace = true, optional = true }
+dangofbt-bridge-vmc = { workspace = true, optional = true }
+dangofbt-device-tools = { workspace = true, optional = true }
+dangofbt-steamvr = { workspace = true, optional = true }
+
+[dev-dependencies]
 serde_json = "1"
-socket2 = { version = "0.6", features = ["all"] }
-hidapi = { version = "2.6", optional = true, default-features = false, features = ["linux-static-hidraw"] }
-serialport = { version = "4", optional = true, default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["net", "process"] }
-
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
-dangofbt-bindings-provider.workspace = true
-openvr-actions.workspace = true
-
-[target.'cfg(target_vendor = "apple")'.build-dependencies]
-cc = "1.12"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.52", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_Pipes",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-] }

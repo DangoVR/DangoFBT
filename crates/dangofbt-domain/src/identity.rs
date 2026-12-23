@@ -13,7 +13,7 @@ pub enum ImuModelKind {
 }
 
 /// Durable tracker key persisted in `devices.json` (`udp:<mac_or_host>:<sensor>`,
-/// `hid:<addr>`, or `driver:<id>`).
+/// `hid:<addr>`, `driver:<id>`, or `ext:<scheme>:<id>`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode)]
 pub enum HardwareTrackerId {
     Udp {
@@ -31,6 +31,31 @@ pub enum HardwareTrackerId {
     Driver {
         hardware_id: Box<str>,
     },
+    /// Physical wearable hardware tracker owned by an external transport (`ext:<scheme>:<id>`).
+    External {
+        scheme: Box<str>,
+        id: Box<str>,
+    },
+}
+
+impl HardwareTrackerId {
+    /// Constructs a validated external physical wearable tracker ID (`ext:<scheme>:<id>`).
+    ///
+    /// # Errors
+    /// Returns [`ParseHardwareTrackerIdError::InvalidExternalId`] when `scheme` is not an
+    /// unreserved lowercase `[a-z][a-z0-9_-]*` identifier, or when `id` is empty, has
+    /// leading/trailing whitespace, or contains control characters.
+    pub fn external(
+        scheme: impl Into<Box<str>>,
+        id: impl Into<Box<str>>,
+    ) -> Result<Self, ParseHardwareTrackerIdError> {
+        let scheme = scheme.into();
+        let id = id.into();
+        if !is_valid_external_scheme(&scheme) || !is_valid_external_id(&id) {
+            return Err(ParseHardwareTrackerIdError::InvalidExternalId);
+        }
+        Ok(Self::External { scheme, id })
+    }
 }
 
 impl fmt::Display for HardwareTrackerId {
@@ -54,6 +79,7 @@ impl fmt::Display for HardwareTrackerId {
                 )
             }
             Self::Driver { hardware_id } => write!(formatter, "driver:{hardware_id}"),
+            Self::External { scheme, id } => write!(formatter, "ext:{scheme}:{id}"),
         }
     }
 }
@@ -66,6 +92,7 @@ pub enum ParseHardwareTrackerIdError {
     InvalidSensorIndex,
     InvalidHidAddress,
     InvalidDriverId,
+    InvalidExternalId,
 }
 
 impl fmt::Display for ParseHardwareTrackerIdError {
@@ -76,6 +103,7 @@ impl fmt::Display for ParseHardwareTrackerIdError {
             Self::InvalidSensorIndex => "invalid UDP tracker sensor index",
             Self::InvalidHidAddress => "invalid six-byte HID tracker address",
             Self::InvalidDriverId => "empty or malformed driver tracker ID",
+            Self::InvalidExternalId => "malformed external tracker scheme or ID",
         })
     }
 }
@@ -125,9 +153,31 @@ impl FromStr for HardwareTrackerId {
                     hardware_id: data.into(),
                 })
             }
+            "ext" => {
+                let (scheme, id) = data.split_once(':').ok_or(Error::InvalidExternalId)?;
+                Self::external(scheme, id)
+            }
             _ => Err(Error::UnknownTransport),
         }
     }
+}
+
+fn is_valid_external_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() {
+        return false;
+    }
+    if !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')) {
+        return false;
+    }
+    !matches!(scheme, "udp" | "hid" | "driver" | "ext" | "vmc" | "vrcosc")
+}
+
+fn is_valid_external_id(id: &str) -> bool {
+    !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)
 }
 
 fn is_udp_device(device: &str) -> bool {
@@ -346,6 +396,70 @@ mod tests {
             "driver:x\0y",
         ] {
             assert!(text.parse::<HardwareTrackerId>().is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn external_ids_validate_and_round_trip() {
+        let text = "ext:ble:AA:BB:CC:DD:EE:FF";
+        let parsed: HardwareTrackerId = text.parse().unwrap();
+        let constructed = HardwareTrackerId::external("ble", "AA:BB:CC:DD:EE:FF").unwrap();
+        assert_eq!(parsed, constructed);
+        assert_eq!(parsed.to_string(), text);
+
+        let complex = HardwareTrackerId::external("ble-v2_0", "dev 1:sub:2").unwrap();
+        assert_eq!(complex.to_string(), "ext:ble-v2_0:dev 1:sub:2");
+        assert_eq!(complex.to_string().parse(), Ok(complex));
+
+        for reserved in ["udp", "hid", "driver", "ext", "vmc", "vrcosc"] {
+            assert_eq!(
+                HardwareTrackerId::external(reserved, "123"),
+                Err(ParseHardwareTrackerIdError::InvalidExternalId),
+                "reserved scheme {reserved:?}"
+            );
+            assert_eq!(
+                format!("ext:{reserved}:123").parse::<HardwareTrackerId>(),
+                Err(ParseHardwareTrackerIdError::InvalidExternalId)
+            );
+        }
+
+        for (scheme, id) in [
+            ("", "abc"),
+            ("BLE", "abc"),
+            ("bleA", "abc"),
+            ("1ble", "abc"),
+            ("-ble", "abc"),
+            ("_ble", "abc"),
+            ("ble:sub", "abc"),
+            ("ble", ""),
+            ("ble", " abc"),
+            ("ble", "abc "),
+            ("ble", "a\nb"),
+            ("ble", "a\0b"),
+            ("ble", "a\tb"),
+        ] {
+            assert_eq!(
+                HardwareTrackerId::external(scheme, id),
+                Err(ParseHardwareTrackerIdError::InvalidExternalId),
+                "({scheme:?}, {id:?})"
+            );
+        }
+
+        for malformed in [
+            "ext:",
+            "ext:ble",
+            "ext:ble:",
+            "ext::abc",
+            "ext:BLE:abc",
+            "ext:ble: abc",
+            "ext:ble:a\nb",
+            "ext:ble:a\0b",
+        ] {
+            assert_eq!(
+                malformed.parse::<HardwareTrackerId>(),
+                Err(ParseHardwareTrackerIdError::InvalidExternalId),
+                "{malformed:?}"
+            );
         }
     }
 }

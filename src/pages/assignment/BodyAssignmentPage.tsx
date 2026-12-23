@@ -45,6 +45,7 @@ function defaultTrackerName(tracker: TrackerSummary, details?: TrackerDetails): 
   if (identity.kind === "Ephemeral") return identity.name;
   switch (identity.hardwareId.kind) {
     case "Driver": return details?.model?.trim() || identity.hardwareId.hardwareId;
+    case "External": return details?.model?.trim() || `ext:${identity.hardwareId.scheme}:${identity.hardwareId.id}`;
     case "Udp":
     case "HidRadio":
     case "HidRadioV3":

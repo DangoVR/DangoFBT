@@ -87,10 +87,19 @@ export function percentage(ratio: number | null | undefined, decimals = 0): stri
 export function hardwareIdentifier(tracker: TrackerSummary): string | null {
   if (tracker.identity.kind !== "Persistent") return null;
   const id = tracker.identity.hardwareId;
-  if (id.kind === "Udp") return id.deviceMacOrHost;
-  if (id.kind === "Driver") return id.hardwareId;
-  const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;
-  return bytes.map((part) => part.toString(16).padStart(2, "0")).join(":").toUpperCase();
+  switch (id.kind) {
+    case "Udp":
+      return id.deviceMacOrHost;
+    case "Driver":
+      return id.hardwareId;
+    case "External":
+      return `ext:${id.scheme}:${id.id}`;
+    case "HidRadio":
+    case "HidRadioV3": {
+      const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;
+      return bytes.map((part) => part.toString(16).padStart(2, "0")).join(":").toUpperCase();
+    }
+  }
 }
 
 export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
@@ -101,7 +110,15 @@ export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
 export function trackerDisplayName(tracker: TrackerSummary, t: Translate, model?: string | null): string {
   if (tracker.identity.kind === "Ephemeral") return tracker.identity.name;
   if (tracker.assignedBone) return boneLabel(t, tracker.assignedBone);
-  if (tracker.identity.hardwareId.kind === "Driver") return model?.trim() || tracker.identity.hardwareId.hardwareId;
-  return `Tracker #${tracker.key.slot + 1}`;
+  switch (tracker.identity.hardwareId.kind) {
+    case "Driver":
+      return model?.trim() || tracker.identity.hardwareId.hardwareId;
+    case "External":
+      return model?.trim() || `ext:${tracker.identity.hardwareId.scheme}:${tracker.identity.hardwareId.id}`;
+    case "Udp":
+    case "HidRadio":
+    case "HidRadioV3":
+      return `Tracker #${tracker.key.slot + 1}`;
+  }
 }
 

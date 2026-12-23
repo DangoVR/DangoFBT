@@ -1,32 +1,25 @@
+#[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
 mod bridge_supervisor;
 mod checklist;
-mod control;
 mod handle;
 mod saver;
 mod server;
 mod solver_worker;
-mod subscriptions;
 #[cfg(test)]
 mod tests;
-mod types;
-#[cfg(windows)]
-mod windows_deadline;
+#[cfg(all(
+    test,
+    feature = "transport-slimenrf-legacy",
+    feature = "transport-slimenrf-v3"
+))]
+mod tests_hid;
+#[cfg(all(
+    test,
+    any(feature = "bridge-solarxr-ipc", feature = "bridge-solarxr-ws")
+))]
+mod tests_solarxr;
+#[cfg(all(test, feature = "transport-udp"))]
+mod tests_udp;
 
-pub use control::CommandTicket;
-pub(super) use control::Control;
 pub use handle::EngineHandle;
-pub use server::RunningServer;
-pub use subscriptions::{
-    IngressError, IngressPort, OverviewSubscription, TelemetrySample, TelemetryTopic,
-    TopologySubscription, TopologyUpdate, TrackerRadioSample,
-};
-#[allow(
-    unused_imports,
-    reason = "preserve runtime::HostResult facade visibility"
-)]
-pub(super) use types::HostResult;
-pub use types::{
-    DiscoveredOscQueryTarget, DriverFallbackHandStatus, DriverFallbackStatusSnapshot, HostOptions,
-    PendingWifiDevice, StartupError, StartupStage, VmcStatusSnapshot, VrchatOscStatusSnapshot,
-    VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
-};
+pub use server::{RunningServer, ServerBuilder};

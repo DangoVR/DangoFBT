@@ -791,6 +791,7 @@ pub(super) fn tracker_network_addresses(
         }
         HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. } => (None, None),
         HardwareTrackerId::Driver { .. } => (None, None),
+        HardwareTrackerId::External { .. } => (None, None),
     }
 }
 
@@ -849,4 +850,21 @@ pub(super) fn dongle_metadata(
         "model": hw.and_then(|h| h.model.as_deref()).filter(|s| !s.is_empty()),
         "manufacturer": hw.and_then(|h| h.manufacturer.as_deref()).filter(|s| !s.is_empty()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_tracker_has_no_udp_network_addresses() {
+        let id = HardwareTrackerId::External {
+            scheme: "ble".into(),
+            id: "AA:BB:CC:DD:EE:FF".into(),
+        };
+        assert_eq!(
+            tracker_network_addresses(Some(&id), &BTreeMap::new()),
+            (None, None)
+        );
+    }
 }

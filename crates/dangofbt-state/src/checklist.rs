@@ -1,4 +1,4 @@
-use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus, TransportOrigin};
+use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus};
 
 use crate::{SettingsProfile, TrackerRegistry};
 
@@ -213,15 +213,9 @@ impl TrackingChecklist {
         for (tracker, facts, calibration) in trackers.checklist_rows() {
             has_tracker = true;
             let assigned = tracker.assigned_bone;
-            let radio = matches!(
-                facts.origin,
-                TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
-            );
-            if matches!(
-                facts.origin,
-                TransportOrigin::Driver | TransportOrigin::VrChatOsc
-            ) && facts.intended_bone == Some(Bone::Head)
-            {
+            let policy = facts.origin.policy();
+            let radio = policy.checklist_radio();
+            if policy.checklist_hmd() && facts.intended_bone == Some(Bone::Head) {
                 first_hmd.get_or_insert(tracker.key);
                 assigned_hmd |= assigned == Some(Bone::Head);
             }
@@ -230,11 +224,8 @@ impl TrackingChecklist {
                 Some(Bone::RightHand) => Some(1usize),
                 _ => None,
             } {
-                hand_controllers[side] |= facts.origin == TransportOrigin::Driver;
-                hand_wearables[side] |= !matches!(
-                    facts.origin,
-                    TransportOrigin::Driver | TransportOrigin::VrChatOsc
-                );
+                hand_controllers[side] |= policy.checklist_hand_controller();
+                hand_wearables[side] |= policy.checklist_wearable_hand();
             }
             if tracker.status == TrackerStatus::Error && assigned.is_some() {
                 steps[TrackerError.index()]

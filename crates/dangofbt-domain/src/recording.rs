@@ -15,6 +15,7 @@ pub struct RecordingAliases {
     dongles: Names,
     hosts: Names,
     drivers: Names,
+    external: Names,
     ephemeral: Names,
     unknown: Names,
     radio: HashMap<[u8; 6], [u8; 6]>,
@@ -108,6 +109,9 @@ impl RecordingAliases {
             }
             HardwareTrackerId::Driver { hardware_id } => {
                 *hardware_id = self.drivers.alias("driver", hardware_id).into();
+            }
+            HardwareTrackerId::External { id, .. } => {
+                *id = self.external.alias("ext", id).into();
             }
         }
     }
@@ -293,6 +297,10 @@ mod tests {
             "driver:driver-1",
             "driver:driver-1x",
             "driver:private",
+            "ext:ble:AA:BB:CC:DD:EE:FF",
+            "ext:ble:ext-1",
+            "ext:ble:ext-1x",
+            "ext:custom_bus:private:sensor:0",
         ] {
             let key = aliases.tracker(original);
             assert_ne!(key, original);
@@ -326,6 +334,40 @@ mod tests {
         };
         assert!(keys.contains(&format!("udp:{mac_or_host}:1")));
         assert!(!format!("{aliases:?}").contains("private"));
+    }
+
+    #[test]
+    fn external_hardware_and_tracker_aliases_share_table_and_preserve_scheme() {
+        let mut aliases = RecordingAliases::default();
+        let raw = "ext:ble:AA:BB:CC:DD:EE:FF";
+        let from_text = aliases.tracker(raw);
+        assert!(from_text.starts_with("ext:ble:"));
+        assert!(!from_text.contains("AA:BB"));
+
+        let mut structured = HardwareTrackerId::external("ble", "AA:BB:CC:DD:EE:FF").unwrap();
+        aliases.hardware(&mut structured);
+        assert_eq!(structured.to_string(), from_text);
+        assert_eq!(from_text.parse::<HardwareTrackerId>().unwrap(), structured);
+
+        let mut registration = IngressEvent::TrackerRegistered {
+            channel: LiveChannel {
+                session: SessionId(NonZeroU64::MIN),
+                channel: ChannelIndex(1),
+            },
+            identity: TrackerIdentity::Persistent(
+                HardwareTrackerId::external("ble", "AA:BB:CC:DD:EE:FF").unwrap(),
+            ),
+            meta: TrackerHardwareMeta::default(),
+        };
+        aliases.ingress(&mut registration);
+        let IngressEvent::TrackerRegistered {
+            identity: TrackerIdentity::Persistent(reg_id),
+            ..
+        } = registration
+        else {
+            unreachable!()
+        };
+        assert_eq!(reg_id, structured);
     }
 
     #[test]

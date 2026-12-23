@@ -7,7 +7,7 @@ use dangofbt_domain::{Bone, MonoTime};
 use dangofbt_engine::{StepEvent, StepRecording};
 use dangofbt_solver::{StepMountingStatus, StepProgress};
 
-use crate::server_logs::{ServerLogBuffer, format_utc_filename_stamp};
+use dangofbt_host_core::server_logs::{ServerLogBuffer, format_utc_filename_stamp};
 
 const KEEP: usize = 8;
 

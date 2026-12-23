@@ -1,15 +1,12 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use dangofbt_engine::{AsyncOutcome, ProfileEditOp, ProfileIoFailure, WorldInput};
+use dangofbt_host_core::{Control, HostResult};
 use dangofbt_state::{ConfigError, ConfigStore, PersistentSnapshot, SettingsProfile, UserProfile};
-
-use super::control::Control;
-use super::types::HostResult;
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
@@ -132,9 +129,7 @@ struct SaverExit(Arc<Control>);
 
 impl Drop for SaverExit {
     fn drop(&mut self) {
-        let mut state = self.0.admission.lock().expect("admission lock poisoned");
-        state.saver_running = false;
-        self.0.ready.notify_one();
+        self.0.mark_saver_stopped();
     }
 }
 
@@ -209,9 +204,7 @@ fn coalesce_and_save_snapshot(
         *settings != global.selected_settings_profile || *user != global.selected_user_profile
     });
     if let Err(failure) = result {
-        control
-            .failed_save_revision
-            .store(snapshot.revision().0, Ordering::Relaxed);
+        control.record_failed_save_revision(snapshot.revision());
         control.logs().error(
             "config",
             format!(
@@ -447,11 +440,13 @@ pub(super) fn run_saver(
 #[cfg(test)]
 #[test]
 fn failed_save_reports_latest_snapshot_revision() {
-    use crate::runtime::{HostOptions, RunningServer};
+    use crate::runtime::RunningServer;
     use dangofbt_domain::{Command, Revision};
+    use dangofbt_host_core::HostOptions;
     use std::fs;
 
     let dir = std::env::temp_dir().join(format!("dangofbt-save-failure-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir(&dir).unwrap();
     let server = RunningServer::start(HostOptions {
         config_dir: dir.clone(),

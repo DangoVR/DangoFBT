@@ -29,7 +29,7 @@ pub use event::{
     RoutingOutput, StepMotion, TrackerCalibrationEvent, TrackerCalibrationKind,
     TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
     TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
-    TrackerUpdate, TransportOrigin,
+    TrackerUpdate, TransportOrigin, TransportPolicy, WatchdogPolicy,
 };
 pub use game_pose::{GamePose, game_pose};
 pub use identity::{

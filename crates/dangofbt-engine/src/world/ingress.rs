@@ -15,7 +15,7 @@ use dangofbt_state::{
 use super::tracker_input::{
     FIRMWARE_NOTICE_TTL, Session, TrackerInput, effective_yaw_rate, opt_f32_changed, opt_i8_changed,
 };
-use super::{Mounting, OK, StepGap, World, is_output_transport};
+use super::{Mounting, OK, StepGap, World};
 use crate::EngineSink;
 
 impl World {
@@ -139,7 +139,10 @@ impl World {
                 dongle: None,
                 channels: Default::default(),
             });
-            self.topology_dirty |= is_output_transport(origin);
+            let policy = origin.policy();
+            self.topology_dirty |= policy.is_external_output()
+                || policy.route_output().is_some()
+                || policy.is_driver_connection();
             self.changed();
         }
     }
@@ -200,7 +203,12 @@ impl World {
             ) {
                 input.heading_gap_pending = true;
             }
-            if input.origin != TransportOrigin::Udp {
+            if status == TrackerStatus::Disconnected {
+                input.wom_rollover_until = None;
+                input.wom_slept = false;
+                input.silent_timeout_wake = false;
+                input.pending_unannounced_nonce = None;
+            } else if input.origin.policy().supports_wom_sleep() {
                 match status {
                     TrackerStatus::Active(dangofbt_domain::ActiveStatus::Sleeping) => {
                         input.wom_slept = true;
@@ -211,12 +219,6 @@ impl World {
                         if !input.shutdown_announced =>
                     {
                         input.silent_timeout_wake = true;
-                    }
-                    TrackerStatus::Disconnected => {
-                        input.wom_rollover_until = None;
-                        input.wom_slept = false;
-                        input.silent_timeout_wake = false;
-                        input.pending_unannounced_nonce = None;
                     }
                     _ => {}
                 }
@@ -880,7 +882,10 @@ impl World {
         let Some(state) = self.sessions.remove(&session) else {
             return;
         };
-        self.topology_dirty |= is_output_transport(state.origin);
+        let policy = state.origin.policy();
+        self.topology_dirty |= policy.is_external_output()
+            || policy.route_output().is_some()
+            || policy.is_driver_connection();
         for key in state.channels.into_values() {
             self.detach(key, false, solver);
         }
@@ -976,7 +981,10 @@ impl World {
             None => self.trackers.assigned_to(bone),
         };
         // A saved empty role is an explicit opt-out. Reserve offline wearables' slots too.
-        if self.inputs[&key].origin != TransportOrigin::Udp
+        if !self.inputs[&key]
+            .origin
+            .policy()
+            .auto_assigns_first_position()
             || row.assigned_bone.is_some()
             || occupied.is_some()
             || self.profiles.devices.tracker(id).is_some()
@@ -1036,13 +1044,13 @@ impl World {
         let saved_body_part = config.and_then(|config| config.body_part);
         let revision = self.changed();
         let key = self.trackers.register(identity.clone(), revision);
-        let bone = saved_body_part.or_else(|| match origin {
-            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
-                meta.intended_role.filter(|&role| {
-                    role != Bone::Head || !self.manually_unassigned_head.contains(&key)
-                })
-            }
-            _ => None,
+        let bone = saved_body_part.or_else(|| {
+            origin
+                .policy()
+                .auto_assigns_intended_role()
+                .then_some(meta.intended_role)
+                .flatten()
+                .filter(|&role| role != Bone::Head || !self.manually_unassigned_head.contains(&key))
         });
         let reboot_invalidated = matches!(
             identity,
@@ -1361,7 +1369,7 @@ impl World {
         self.inputs.insert(key, tracker);
         self.telemetry.connection_health.register(
             key,
-            !is_output_transport(origin) && !meta.reliable_reference,
+            !origin.policy().is_external_output() && !meta.reliable_reference,
         );
         self.telemetry.drift_estimators.entry(key).or_default();
         let session = self

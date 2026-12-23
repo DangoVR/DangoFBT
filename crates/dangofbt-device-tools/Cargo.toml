@@ -1,0 +1,28 @@
+[package]
+name = "dangofbt-device-tools"
+description = "ESP ArduinoOTA client, firmware staging manager, and USB serial provisioning console for DangoFBT."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+serial = [
+    "dep:serialport",
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_Properties",
+    "windows-sys/Win32_System_Registry",
+]
+
+[dependencies]
+dangofbt-domain.workspace = true
+dangofbt-state.workspace = true
+dangofbt-host-core = { path = "../dangofbt-host-core" }
+dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false, features = ["serial-ota"] }
+serialport = { version = "4", optional = true, default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation"] }

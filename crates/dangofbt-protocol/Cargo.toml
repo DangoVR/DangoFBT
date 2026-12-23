@@ -8,5 +8,30 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = [
+    "udp",
+    "hid-legacy",
+    "hid-v3",
+    "hid-legacy-ext",
+    "solarxr",
+    "ipc",
+    "osc",
+    "vmc",
+    "serial-ota",
+    "bvh",
+]
+udp = ["dep:dangofbt-domain"]
+hid-legacy = ["dep:dangofbt-domain"]
+hid-v3 = ["dep:dangofbt-domain"]
+hid-legacy-ext = ["hid-legacy"]
+solarxr = ["dep:dangofbt-domain"]
+ipc = []
+osc-wire = []
+osc = ["osc-wire", "dep:dangofbt-domain"]
+vmc = ["osc-wire", "dep:dangofbt-domain"]
+serial-ota = []
+bvh = ["dep:dangofbt-domain"]
+
 [dependencies]
-dangofbt-domain.workspace = true
+dangofbt-domain = { workspace = true, optional = true }

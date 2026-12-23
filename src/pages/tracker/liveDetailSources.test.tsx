@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import { type TrackerSummary } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
+import { hardwareIdentifier, trackerDisplayName } from "./detailState";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource } from "./liveDetailSources";
 
 test("home table honors column preferences and device details expose hardware and packet counts", async () => {
@@ -120,6 +121,7 @@ test("only visible device details request firmware for the selected HID v2 track
     { kind: "HidRadio", wirelessAddr: [1, 2, 3, 4, 5, 0xab] },
     { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] },
     { kind: "Udp", deviceMacOrHost: "wifi", sensorIndex: 0 },
+    { kind: "External", scheme: "ble", id: "AA:BB:CC:DD:EE:FF" },
   ] as const;
   const rows = identities.map((hardwareId, slot): TrackerSummary => ({
     key: { slot, generation: 1 }, rowRevision: 1, identity: { kind: "Persistent", hardwareId },
@@ -259,5 +261,50 @@ test("createLiveDongleDetailSource detects loss spikes over monotonic counters a
   expect(events[0]!.durationMs).toBeGreaterThanOrEqual(200);
 
   stop();
+  store.dispose();
+});
+
+test("External hardware IDs format without HID byte fallthrough and stay mountable", () => {
+  const { store, pushOverview } = createTestStore();
+  const key = { slot: 5, generation: 1 };
+  const row: TrackerSummary = {
+    key,
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "External", scheme: "ble", id: "AA:BB:CC:DD:EE:FF" } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+  };
+  pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [row], removedTrackers: [] });
+
+  expect(hardwareIdentifier(row)).toBe("ext:ble:AA:BB:CC:DD:EE:FF");
+  expect(trackerDisplayName(row, store.t)).toBe("ext:ble:AA:BB:CC:DD:EE:FF");
+  expect(trackerDisplayName(row, store.t, "Acme BLE")).toBe("Acme BLE");
+
+  const source = createLiveTrackerDetailSource({
+    store,
+    getDeviceMetadata: () => ({
+      trackers: {
+        "ext:ble:AA:BB:CC:DD:EE:FF": {
+          customName: "Chest BLE",
+          model: "Acme BLE",
+          manufacturer: "Acme",
+        },
+      },
+      dongles: {},
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+  });
+  let snap: unknown = null;
+  const stop = source.onDetails!(key, (s) => { snap = s; });
+  stop();
+  const detail = snap as Record<string, unknown> | null;
+  expect(detail?.displayName).toBe("Acme BLE");
+  expect(detail?.customName).toBe("Chest BLE");
+  expect(detail?.manufacturer).toBe("Acme");
+  expect(detail?.manualMountingAvailable).toBe(true);
+  expect(detail?.offset).toBeUndefined();
+  expect(detail?.magnetometer).toBeUndefined();
+
   store.dispose();
 });

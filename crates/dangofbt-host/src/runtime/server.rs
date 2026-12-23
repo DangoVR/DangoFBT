@@ -1,55 +1,105 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::io;
-use std::net::{SocketAddr, TcpListener, UdpSocket};
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::net::SocketAddr;
+#[cfg(feature = "bridge-solarxr-ws")]
+use std::net::TcpListener;
+#[cfg(feature = "transport-udp")]
+use std::net::UdpSocket;
+#[cfg(not(feature = "transport-udp"))]
+use std::net::{Ipv4Addr, SocketAddrV4};
+#[cfg(feature = "bvh")]
+use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+#[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
 
-use dangofbt_domain::{
-    BONE_COUNT, BoneState, Command, MonoTime, PoseFrame, PoseTime, TransportOrigin,
+#[cfg(feature = "bridge-osc")]
+use dangofbt_bridge_osc::{
+    VRCHAT_OSC_ORIGIN, VRCHAT_OSC_THREAD_NAME, VrchatOscBridgeConfig, VrchatOscPoseBridge,
+    VrchatOscSharedState, vrchat_trial,
 };
-use dangofbt_engine::{
-    AdmissionRing, BridgeTopologyLog, PosePool, SessionHandoff, TrackingCore, WorldInput,
+#[cfg(any(feature = "bridge-solarxr-ipc", feature = "bridge-solarxr-ws"))]
+use dangofbt_bridge_solarxr::DriverRegistry;
+#[cfg(feature = "bridge-solarxr-ws")]
+use dangofbt_bridge_solarxr::SolarXrWsBridge;
+#[cfg(feature = "bridge-solarxr-ipc")]
+use dangofbt_bridge_solarxr::{
+    DesktopIpc, DesktopIpcBridge, desktop_ipc_compat_socket_path, desktop_ipc_socket_path,
+};
+#[cfg(feature = "bridge-vmc")]
+use dangofbt_bridge_vmc::{
+    VMC_THREAD_NAME, VmcPoseBridge, VmcPoseConfig, VmcSharedState, parse_vrm_offsets,
+};
+#[cfg(feature = "device-ota")]
+use dangofbt_device_tools::FirmwareManager;
+#[cfg(feature = "bvh")]
+use dangofbt_domain::Command;
+use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, PoseFrame, PoseTime, TransportOrigin};
+#[cfg(feature = "bvh")]
+use dangofbt_engine::WorldInput;
+use dangofbt_engine::{BridgeTopologyLog, PosePool, SessionHandoff, TrackingCore};
+#[cfg(feature = "bvh")]
+use dangofbt_host_core::BvhRecordingStatus;
+#[cfg(feature = "transport-slimenrf-legacy-ext")]
+use dangofbt_host_core::HidFirmwareBridge;
+#[cfg(feature = "bridge-solarxr-ws")]
+use dangofbt_host_core::bind_tcp;
+use dangofbt_host_core::{
+    AutoBoneWorkerMsg, Control, CoreHandle, CoreShared, EgressBridge, EgressContext,
+    GameRoutingState, HostOptions, HostResult, IngressContext, IngressPort, IngressTransport,
+    OutputAvailability, ServerLogBuffer, StartupError, StartupStage, brand,
 };
 use dangofbt_protocol::DEFAULT_UDP_TRACKER_PORT;
 use dangofbt_solver::SkeletonSolver;
-use dangofbt_state::{ConfigStore, OscBridgeMode, PersistentSnapshot};
+use dangofbt_state::{ConfigStore, PersistentSnapshot};
+#[cfg(feature = "steamvr")]
+use dangofbt_steamvr::BindingsProviderStateHandle;
+#[cfg(feature = "transport-slimenrf-legacy-ext")]
+use dangofbt_transport_slimenrf::FirmwareRoutes;
+#[cfg(all(
+    feature = "hid",
+    any(
+        feature = "transport-slimenrf-legacy",
+        feature = "transport-slimenrf-v3"
+    )
+))]
+use dangofbt_transport_slimenrf::SlimeNrfHidTransport;
+#[cfg(feature = "transport-udp")]
+use dangofbt_transport_udp::UdpTransport;
 
-use super::bridge_supervisor::{BridgeSupervisor, parse_vrm_offsets};
+#[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+use super::bridge_supervisor::BridgeSupervisor;
 use super::checklist::run_host_checklist_observer;
-use super::control::{
-    ADMISSION_CAPACITY, AdmissionState, AutoBoneWorkerMsg, CONTROL_RESERVE, Control, EngineShared,
-    WifiAccess,
-};
-use super::handle::EngineHandle;
+use super::handle::{EngineHandle, HostServices};
 use super::saver::{SaveReceiver, save_queue};
 use super::solver_worker::{
     SESSION_HANDOFF_FILE, SolverSink, run_autobone_worker, run_solver, unix_now_ms,
 };
-use super::subscriptions::IngressPort;
-use super::types::{HostOptions, HostResult, StartupError, StartupStage};
-use crate::bridges::{self, BvhRecordingStatus};
-use crate::firmware_manager::FirmwareManager;
-use crate::server_logs::ServerLogBuffer;
-use crate::{solarxr_ws, udp_server};
+#[cfg(feature = "bvh")]
+use crate::bridges;
 
 const TOPOLOGY_CAPACITY: NonZeroUsize = NonZeroUsize::new(128).unwrap();
 
 type Worker = JoinHandle<HostResult<()>>;
 
 struct BoundEndpoints {
+    #[cfg(feature = "transport-udp")]
     udp: UdpSocket,
     udp_addr: SocketAddr,
+    #[cfg(feature = "bridge-solarxr-ws")]
     solarxr_ws: Option<TcpListener>,
     solarxr_ws_addr: Option<SocketAddr>,
+    #[cfg(feature = "bridge-solarxr-ws")]
     solarxr_ws_compat: Option<TcpListener>,
     solarxr_ws_compat_addr: Option<SocketAddr>,
+    #[cfg(feature = "bridge-solarxr-ws")]
     solarxr_ws_compat_error: Option<(u16, String)>,
-    ipc: Option<bridges::DesktopIpc>,
+    #[cfg(feature = "bridge-solarxr-ipc")]
+    ipc: Option<DesktopIpc>,
     bind_loopback_only: bool,
     udp_port_pinned: bool,
 }
@@ -86,6 +136,7 @@ fn bind_network_endpoints(
     let bind_loopback_only = options.bind_loopback_only
         || std::env::var_os("DANGOFBT_BIND_LOOPBACK").is_some()
         || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
+    #[cfg(any(feature = "transport-udp", feature = "bridge-solarxr-ws"))]
     let bind_host = if bind_loopback_only {
         "127.0.0.1"
     } else {
@@ -95,62 +146,100 @@ fn bind_network_endpoints(
         || options.udp_tracker_port != DEFAULT_UDP_TRACKER_PORT
         || std::env::var_os("DANGOFBT_UDP_PORT").is_some()
         || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
-    let initial_udp_port = if udp_port_pinned {
-        options.udp_tracker_port
-    } else {
-        snapshot.settings().tracker_port()
-    };
-    let udp_endpoint = format!("{bind_host}:{initial_udp_port}");
-    let udp = udp_server::bind(initial_udp_port, bind_loopback_only)
-        .map_err(|error| StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error))?;
-    let udp_addr = udp
-        .local_addr()
-        .map_err(|error| StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error))?;
-    let solarxr_ws = options
-        .solarxr_ws_port
-        .map(|port| {
-            let ws_endpoint = format!("{bind_host}:{port}");
-            bridges::bind_tcp(port, bind_loopback_only)
-                .map_err(|error| StartupError::new(StartupStage::SolarXrWsBind, ws_endpoint, error))
-        })
-        .transpose()?;
-    let solarxr_ws_addr = solarxr_ws
-        .as_ref()
-        .map(|ws| {
-            ws.local_addr().map_err(|error| {
-                StartupError::new(
-                    StartupStage::SolarXrWsBind,
-                    format!("{bind_host}:{}", options.solarxr_ws_port.unwrap_or(0)),
-                    error,
-                )
-            })
-        })
-        .transpose()?;
-    let ws_compat_disabled =
-        std::env::var_os("DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT").is_some_and(|val| !val.is_empty());
-    let (solarxr_ws_compat, solarxr_ws_compat_addr, solarxr_ws_compat_error) =
-        if !ws_compat_disabled
-            && let Some(primary_port) = options.solarxr_ws_port
-            && let Some(compat_port) = options.solarxr_ws_compat_port
-            && (compat_port == 0
-                || (compat_port != primary_port
-                    && solarxr_ws_addr.is_none_or(|addr| addr.port() != compat_port)))
-        {
-            match bridges::bind_tcp(compat_port, bind_loopback_only) {
-                Ok(listener) => match listener.local_addr() {
-                    Ok(addr) => (Some(listener), Some(addr), None),
-                    Err(err) => (None, None, Some((compat_port, err.to_string()))),
-                },
-                Err(err) => (None, None, Some((compat_port, err.to_string()))),
-            }
+
+    #[cfg(feature = "transport-udp")]
+    let (udp, udp_addr) = {
+        let initial_udp_port = if udp_port_pinned {
+            options.udp_tracker_port
         } else {
-            (None, None, None)
+            snapshot.settings().tracker_port()
         };
+        let udp_endpoint = format!("{bind_host}:{initial_udp_port}");
+        let udp = dangofbt_transport_udp::bind(initial_udp_port, bind_loopback_only).map_err(
+            |error| StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error),
+        )?;
+        let udp_addr = udp.local_addr().map_err(|error| {
+            StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
+        })?;
+        (udp, udp_addr)
+    };
+    #[cfg(not(feature = "transport-udp"))]
+    let udp_addr = {
+        let _ = snapshot;
+        let ip = if bind_loopback_only {
+            Ipv4Addr::LOCALHOST
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+        SocketAddr::V4(SocketAddrV4::new(ip, 0))
+    };
+
+    #[cfg(feature = "bridge-solarxr-ws")]
+    let (
+        solarxr_ws,
+        solarxr_ws_addr,
+        solarxr_ws_compat,
+        solarxr_ws_compat_addr,
+        solarxr_ws_compat_error,
+    ) = {
+        let solarxr_ws = options
+            .solarxr_ws_port
+            .map(|port| {
+                let ws_endpoint = format!("{bind_host}:{port}");
+                bind_tcp(port, bind_loopback_only).map_err(|error| {
+                    StartupError::new(StartupStage::SolarXrWsBind, ws_endpoint, error)
+                })
+            })
+            .transpose()?;
+        let solarxr_ws_addr = solarxr_ws
+            .as_ref()
+            .map(|ws| {
+                ws.local_addr().map_err(|error| {
+                    StartupError::new(
+                        StartupStage::SolarXrWsBind,
+                        format!("{bind_host}:{}", options.solarxr_ws_port.unwrap_or(0)),
+                        error,
+                    )
+                })
+            })
+            .transpose()?;
+        let ws_compat_disabled = std::env::var_os("DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT")
+            .is_some_and(|val| !val.is_empty());
+        let (solarxr_ws_compat, solarxr_ws_compat_addr, solarxr_ws_compat_error) =
+            if !ws_compat_disabled
+                && let Some(primary_port) = options.solarxr_ws_port
+                && let Some(compat_port) = options.solarxr_ws_compat_port
+                && (compat_port == 0
+                    || (compat_port != primary_port
+                        && solarxr_ws_addr.is_none_or(|addr| addr.port() != compat_port)))
+            {
+                match bind_tcp(compat_port, bind_loopback_only) {
+                    Ok(listener) => match listener.local_addr() {
+                        Ok(addr) => (Some(listener), Some(addr), None),
+                        Err(err) => (None, None, Some((compat_port, err.to_string()))),
+                    },
+                    Err(err) => (None, None, Some((compat_port, err.to_string()))),
+                }
+            } else {
+                (None, None, None)
+            };
+        (
+            solarxr_ws,
+            solarxr_ws_addr,
+            solarxr_ws_compat,
+            solarxr_ws_compat_addr,
+            solarxr_ws_compat_error,
+        )
+    };
+    #[cfg(not(feature = "bridge-solarxr-ws"))]
+    let (solarxr_ws_addr, solarxr_ws_compat_addr) = (None, None);
+
+    #[cfg(feature = "bridge-solarxr-ipc")]
     let ipc = options
         .enable_desktop_ipc
         .then(|| {
-            bridges::DesktopIpc::bind(&options.config_dir).map_err(|error| {
-                let endpoint = bridges::desktop_ipc_socket_path(&options.config_dir);
+            DesktopIpc::bind(&options.config_dir).map_err(|error| {
+                let endpoint = desktop_ipc_socket_path(&options.config_dir);
                 StartupError::new(
                     StartupStage::DesktopIpcBind,
                     endpoint.display().to_string(),
@@ -161,13 +250,18 @@ fn bind_network_endpoints(
         .transpose()?;
 
     Ok(BoundEndpoints {
+        #[cfg(feature = "transport-udp")]
         udp,
         udp_addr,
+        #[cfg(feature = "bridge-solarxr-ws")]
         solarxr_ws,
         solarxr_ws_addr,
+        #[cfg(feature = "bridge-solarxr-ws")]
         solarxr_ws_compat,
         solarxr_ws_compat_addr,
+        #[cfg(feature = "bridge-solarxr-ws")]
         solarxr_ws_compat_error,
+        #[cfg(feature = "bridge-solarxr-ipc")]
         ipc,
         bind_loopback_only,
         udp_port_pinned,
@@ -184,7 +278,7 @@ fn log_startup_banner(
         "runtime",
         format!(
             "{} server starting (UDP {}, config {})",
-            crate::brand::APP_NAME,
+            brand::APP_NAME,
             endpoints.udp_addr,
             config_dir.display()
         ),
@@ -197,26 +291,30 @@ fn log_startup_banner(
             snapshot.global().selected_user_profile,
         ),
     );
-    if let Some(ws_addr) = endpoints.solarxr_ws_addr {
-        logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
+    #[cfg(feature = "bridge-solarxr-ws")]
+    {
+        if let Some(ws_addr) = endpoints.solarxr_ws_addr {
+            logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
+        }
+        if let Some(compat_addr) = endpoints.solarxr_ws_compat_addr {
+            logs.info(
+                "solarxr-ws",
+                format!("Listening on SlimeVR compat {compat_addr}"),
+            );
+        } else if let Some((port, err)) = &endpoints.solarxr_ws_compat_error {
+            logs.info(
+                "solarxr-ws",
+                format!(
+                    "SlimeVR compat WebSocket port {port} unavailable ({err}); continuing on primary port"
+                ),
+            );
+        }
     }
-    if let Some(compat_addr) = endpoints.solarxr_ws_compat_addr {
-        logs.info(
-            "solarxr-ws",
-            format!("Listening on SlimeVR compat {compat_addr}"),
-        );
-    } else if let Some((port, err)) = &endpoints.solarxr_ws_compat_error {
-        logs.info(
-            "solarxr-ws",
-            format!(
-                "SlimeVR compat WebSocket port {port} unavailable ({err}); continuing on primary port"
-            ),
-        );
-    }
+    #[cfg(feature = "bridge-solarxr-ipc")]
     if let Some(ipc) = &endpoints.ipc {
         #[cfg(windows)]
         {
-            let primary = bridges::desktop_ipc_socket_path(config_dir);
+            let primary = desktop_ipc_socket_path(config_dir);
             if ipc.path() != primary {
                 logs.warn(
                     "desktop-ipc",
@@ -237,7 +335,7 @@ fn log_startup_banner(
                 format!("Listening on SlimeVR compat {}", compat_path.display()),
             );
         } else if let Some(err) = ipc.compat_error() {
-            let compat = bridges::desktop_ipc_compat_socket_path(config_dir);
+            let compat = desktop_ipc_compat_socket_path(config_dir);
             logs.info(
                 "desktop-ipc",
                 format!(
@@ -247,55 +345,6 @@ fn log_startup_banner(
             );
         }
     }
-}
-
-fn build_control(
-    options: &HostOptions,
-    snapshot: &PersistentSnapshot,
-    logs: &Arc<ServerLogBuffer>,
-    endpoints: &BoundEndpoints,
-) -> Arc<Control> {
-    Arc::new(Control {
-        epoch: Instant::now(),
-        epoch_os_ns: crate::os_clock::os_monotonic_ns(),
-        stopping: AtomicBool::new(false),
-        bind_loopback_only: endpoints.bind_loopback_only,
-        udp_port_pinned: endpoints.udp_port_pinned,
-        ui_fast_overview: AtomicUsize::new(0),
-        fast_subscribers: AtomicUsize::new(0),
-        next_session: AtomicU64::new(1),
-        persisted_gen: AtomicU64::new(1),
-        failed_save_revision: AtomicU64::new(0),
-        logs: Arc::clone(logs),
-        admission: Mutex::new(AdmissionState {
-            capture: Default::default(),
-            ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
-            last_stamp: MonoTime::ZERO,
-            next_ticket: NonZeroU64::MIN,
-            waiting_capacity: 0,
-            pending: false,
-            solver_running: true,
-            saver_running: true,
-        }),
-        wifi_access: Mutex::new(WifiAccess {
-            auto_allow_unknown: options.auto_allow_unknown_udp,
-            persisted: snapshot.clone(),
-            until: BTreeMap::new(),
-            any_until: None,
-        }),
-        udp_peers: Mutex::new(BTreeMap::new()),
-        pending_wifi: Mutex::new(BTreeMap::new()),
-        ignored_wifi: Mutex::new(BTreeSet::new()),
-        ready: Default::default(),
-        capacity: Condvar::new(),
-        stop_mutex: Mutex::new(()),
-        stop_cvar: Condvar::new(),
-        observer_wake_gen: AtomicU64::new(0),
-        desktop_ipc_waker: options
-            .enable_desktop_ipc
-            .then(bridges::DesktopIpcWaker::new)
-            .and_then(Result::ok),
-    })
 }
 
 fn spawn_autobone_worker(
@@ -321,29 +370,116 @@ fn spawn_autobone_worker(
     }
 }
 
-/// Owns all live server workers and drains them on shutdown.
-#[derive(Debug)]
-pub struct RunningServer {
-    pub(super) handle: EngineHandle,
-    udp_addr: SocketAddr,
-    solarxr_ws_addr: Option<SocketAddr>,
-    solarxr_ws_compat_addr: Option<SocketAddr>,
-    ipc_path: Option<PathBuf>,
-    ipc_compat_path: Option<PathBuf>,
-    workers: Vec<Worker>,
+#[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+struct OscSupervisorBridge {
+    engine: EngineHandle,
+    initial_snapshot: PersistentSnapshot,
+    bridge_changes: Receiver<()>,
 }
 
-impl RunningServer {
-    /// Loads configuration, binds enabled transports, and starts tracking.
-    pub fn start(options: HostOptions) -> HostResult<Self> {
-        Self::start_with_binding_trial(options, None)
+#[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+impl EgressBridge for OscSupervisorBridge {
+    fn name(&self) -> &'static str {
+        "dangofbt-osc-supervisor"
     }
 
-    /// Runs a session-only OSC trial for the initial wearer, without changing any routes.
-    pub fn start_with_binding_trial(
-        options: HostOptions,
-        trial: Option<Arc<bridges::vrchat_trial::Trial>>,
-    ) -> HostResult<Self> {
+    fn spawn(self: Box<Self>, _ctx: EgressContext) -> HostResult<Option<Worker>> {
+        let Self {
+            engine,
+            initial_snapshot,
+            bridge_changes,
+        } = *self;
+        let mut supervisor = BridgeSupervisor {
+            engine,
+            previous: None,
+            active: [None, None],
+        };
+        supervisor.apply(initial_snapshot);
+        let worker = thread::Builder::new()
+            .name("dangofbt-osc-supervisor".into())
+            .spawn(move || {
+                while bridge_changes.recv().is_ok()
+                    && !supervisor.engine.core.control().is_stopping()
+                {
+                    supervisor.apply(supervisor.engine.persistent_snapshot());
+                }
+                Ok(())
+            })?;
+        Ok(Some(worker))
+    }
+}
+
+/// Configures optional session trials, ingress transports, and egress bridges before startup.
+pub struct ServerBuilder {
+    options: HostOptions,
+    #[cfg(feature = "bridge-osc")]
+    trial: Option<Arc<vrchat_trial::Trial>>,
+    ingress: Vec<Box<dyn IngressTransport>>,
+    egress: Vec<Box<dyn EgressBridge>>,
+}
+
+impl fmt::Debug for ServerBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ingress: Vec<&'static str> = self.ingress.iter().map(|t| t.name()).collect();
+        let egress: Vec<&'static str> = self.egress.iter().map(|b| b.name()).collect();
+        let mut s = f.debug_struct("ServerBuilder");
+        s.field("options", &self.options);
+        #[cfg(feature = "bridge-osc")]
+        s.field("has_binding_trial", &self.trial.is_some());
+        s.field("ingress", &ingress)
+            .field("egress", &egress)
+            .finish()
+    }
+}
+
+impl ServerBuilder {
+    fn new(options: HostOptions) -> Self {
+        Self {
+            options,
+            #[cfg(feature = "bridge-osc")]
+            trial: None,
+            ingress: Vec::new(),
+            egress: Vec::new(),
+        }
+    }
+
+    /// Runs a session-only VRChat OSC binding trial for the initial wearer.
+    #[cfg(feature = "bridge-osc")]
+    #[must_use]
+    pub fn with_binding_trial(
+        mut self,
+        trial: impl Into<Option<Arc<vrchat_trial::Trial>>>,
+    ) -> Self {
+        self.trial = trial.into();
+        self
+    }
+
+    /// Registers an additional ingress transport to spawn during startup.
+    #[must_use]
+    pub fn with_ingress(mut self, transport: impl IngressTransport) -> Self {
+        self.ingress.push(Box::new(transport));
+        self
+    }
+
+    /// Registers an additional egress bridge to spawn during startup.
+    #[must_use]
+    pub fn with_egress(mut self, bridge: impl EgressBridge) -> Self {
+        self.egress.push(Box::new(bridge));
+        self
+    }
+
+    /// Loads configuration, pre-binds enabled listeners, and starts all workers.
+    ///
+    /// If any built-in or registered transport/bridge fails to spawn partway through
+    /// startup, every already-spawned worker is signaled and joined before returning.
+    pub fn start(self) -> HostResult<RunningServer> {
+        let Self {
+            options,
+            #[cfg(feature = "bridge-osc")]
+            trial,
+            ingress: custom_ingress,
+            egress: custom_egress,
+        } = self;
         let (store, snapshot, mut core) = load_tracking_core(&options.config_dir)?;
         let endpoints = bind_network_endpoints(&options, &snapshot)?;
 
@@ -394,11 +530,32 @@ impl RunningServer {
         let (mut overview, initial_checklist) = core.project_overview_and_checklist();
         overview.checklist_checking = run_host_checklist;
         let profile_catalog = core.profile_catalog();
-        let mut vrc_osc = bridges::VrchatOscSharedState::default();
-        vrc_osc.with_game(|game, id| game.sync(core.game_offsets(), core.game_avatars(), id));
-        if let Some(trial) = trial {
-            vrc_osc.binding_trial = Some((overview.profile_epoch, trial));
-        }
+        let game_routing = Arc::new(Mutex::new(GameRoutingState::default()));
+        game_routing
+            .lock()
+            .expect("game routing lock poisoned")
+            .sync(core.game_offsets(), core.game_avatars());
+        let output_availability = Arc::new(OutputAvailability::default());
+
+        #[cfg(feature = "bridge-osc")]
+        let vrc_osc = {
+            let mut state = VrchatOscSharedState::with_shared(
+                Arc::clone(&game_routing),
+                Arc::clone(&output_availability),
+            )
+            .with_force_oscquery(options.enable_oscquery);
+            if let Some(trial) = trial {
+                state = state.with_binding_trial(overview.profile_epoch, trial);
+            }
+            Arc::new(state)
+        };
+        #[cfg(feature = "bridge-vmc")]
+        let vmc = Arc::new(VmcSharedState::with_output_availability(Arc::clone(
+            &output_availability,
+        )));
+        #[cfg(feature = "transport-slimenrf-legacy-ext")]
+        let hid_firmware = Arc::new(FirmwareRoutes::default());
+
         log_startup_banner(&logs, &options.config_dir, &snapshot, &endpoints);
 
         let pose = PosePool::new(PoseFrame {
@@ -409,92 +566,151 @@ impl RunningServer {
             bones: [BoneState::DEFAULT; BONE_COUNT],
             head_position: None,
         });
-        let control = build_control(&options, &snapshot, &logs, &endpoints);
+        let control = Arc::new(Control::new(
+            snapshot.clone(),
+            Arc::clone(&logs),
+            options.auto_allow_unknown_udp,
+            endpoints.bind_loopback_only,
+            endpoints.udp_port_pinned,
+            cfg!(feature = "bridge-solarxr-ipc") && options.enable_desktop_ipc,
+        ));
         let (autobone_tx, autobone_worker) = spawn_autobone_worker(&mut core, &control, &logs);
 
         let calibration_status = core.calibration_status();
         let connection_health = core.connection_health();
+        let core_handle = CoreHandle::new(Arc::new(CoreShared::new(
+            options.config_dir.clone(),
+            Arc::clone(&control),
+            Arc::clone(&logs),
+            pose.reader(),
+            (
+                core.overview_revision(),
+                Arc::new(overview),
+                core.urgent_overview_revision(),
+            ),
+            initial_checklist,
+            calibration_status,
+            connection_health,
+            profile_catalog,
+            BridgeTopologyLog::new(TOPOLOGY_CAPACITY, core.topology_log().latest().clone()),
+            game_routing,
+            output_availability,
+            autobone_tx,
+        )));
+
+        #[cfg(feature = "transport-slimenrf-legacy-ext")]
+        let _ = core_handle
+            .set_hid_firmware_hook(Arc::clone(&hid_firmware) as Arc<dyn HidFirmwareBridge>);
+
+        let services = Arc::new(HostServices {
+            #[cfg(feature = "bridge-osc")]
+            vrc_osc,
+            #[cfg(feature = "bridge-vmc")]
+            vmc,
+            #[cfg(feature = "device-ota")]
+            firmware: FirmwareManager::default(),
+            #[cfg(feature = "transport-slimenrf-legacy-ext")]
+            hid_firmware,
+            #[cfg(feature = "bvh")]
+            bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
+            #[cfg(feature = "steamvr")]
+            bindings_provider: BindingsProviderStateHandle::new(
+                options.bindings_provider_auto_start,
+            ),
+        });
+
         let handle = EngineHandle {
-            inner: Arc::new(EngineShared {
-                config_dir: options.config_dir.clone(),
-                control: Arc::clone(&control),
-                logs: Arc::clone(&logs),
-                pose: pose.reader(),
-                overview: Mutex::new((
-                    core.overview_revision(),
-                    Arc::new(overview),
-                    core.urgent_overview_revision(),
-                )),
-                checklist: Mutex::new(initial_checklist),
-                calibration_status: Mutex::new(calibration_status),
-                calibration_observer: Default::default(),
-                connection_health: Mutex::new(connection_health),
-                profile_catalog: Mutex::new(profile_catalog),
-                topology: Mutex::new(BridgeTopologyLog::new(
-                    TOPOLOGY_CAPACITY,
-                    core.topology_log().latest().clone(),
-                )),
-                telemetry: Mutex::new(BTreeMap::new()),
-                tickets: Mutex::new(BTreeMap::new()),
-                force_oscquery: options.enable_oscquery,
-                oscquery_addr: Mutex::new(None),
-                vrc_osc,
-                vmc: bridges::VmcSharedState::default(),
-                firmware: FirmwareManager::default(),
-                hid_firmware: Default::default(),
-                bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
-                bindings_provider_health: Arc::new(std::sync::RwLock::new(
-                    crate::bindings_provider::BindingsProviderHealth::default(),
-                )),
-                bindings_provider_auto_start: AtomicBool::new(options.bindings_provider_auto_start),
-                bindings_provider_cmd: Mutex::new(None),
-                bindings_provider_clear_override: AtomicBool::new(false),
-                observer_running: AtomicBool::new(false),
-                steamvr_running: AtomicBool::new(false),
-                steamvr_exit_generation: AtomicU64::new(0),
-                autobone_tx: Mutex::new(autobone_tx),
-                autobone_active: Mutex::new(None),
-                driver_fallback_status: Mutex::new(
-                    super::types::DriverFallbackStatusSnapshot::default(),
-                ),
-                native_hand_missing: Mutex::default(),
-            }),
+            core: core_handle,
+            services,
         };
 
-        let enable_hid = cfg!(feature = "hid") && options.enable_hid;
-        let mut server = Self {
+        let enable_hid = cfg!(all(
+            feature = "hid",
+            any(
+                feature = "transport-slimenrf-legacy",
+                feature = "transport-slimenrf-v3"
+            )
+        )) && options.enable_hid;
+
+        #[cfg(feature = "bridge-solarxr-ipc")]
+        let (ipc_path, ipc_compat_path) = (
+            endpoints.ipc.as_ref().map(|ipc| ipc.path().to_owned()),
+            endpoints
+                .ipc
+                .as_ref()
+                .and_then(|ipc| ipc.compat_path().map(Path::to_path_buf)),
+        );
+        #[cfg(not(feature = "bridge-solarxr-ipc"))]
+        let (ipc_path, ipc_compat_path) = (None, None);
+
+        let mut server = RunningServer {
             handle,
             udp_addr: endpoints.udp_addr,
             solarxr_ws_addr: endpoints.solarxr_ws_addr,
             solarxr_ws_compat_addr: endpoints.solarxr_ws_compat_addr,
-            ipc_path: endpoints.ipc.as_ref().map(|ipc| ipc.path().to_owned()),
-            ipc_compat_path: endpoints
-                .ipc
-                .as_ref()
-                .and_then(|ipc| ipc.compat_path().map(Path::to_path_buf)),
-            workers: Vec::with_capacity(10 + usize::from(enable_hid)),
+            ipc_path,
+            ipc_compat_path,
+            workers: Vec::with_capacity(
+                10 + usize::from(enable_hid) + custom_ingress.len() + custom_egress.len(),
+            ),
         };
         if let Some(worker) = autobone_worker {
             server.workers.push(worker);
         }
-        server.spawn_workers(
+        if let Err(err) = server.spawn_workers(
             snapshot,
             store,
             core,
             pose,
-            endpoints.udp,
-            endpoints.solarxr_ws,
-            endpoints.solarxr_ws_compat,
-            endpoints.ipc,
+            endpoints,
             enable_hid,
             run_host_checklist,
-        )?;
+            custom_ingress,
+            custom_egress,
+        ) {
+            let _ = server.stop();
+            return Err(err);
+        }
         Ok(server)
+    }
+}
+
+/// Owns all live server workers and drains them on shutdown.
+#[derive(Debug)]
+pub struct RunningServer {
+    pub(super) handle: EngineHandle,
+    udp_addr: SocketAddr,
+    solarxr_ws_addr: Option<SocketAddr>,
+    solarxr_ws_compat_addr: Option<SocketAddr>,
+    ipc_path: Option<PathBuf>,
+    ipc_compat_path: Option<PathBuf>,
+    workers: Vec<Worker>,
+}
+
+impl RunningServer {
+    /// Creates a [`ServerBuilder`] for registering custom transports, bridges, or trials.
+    #[must_use]
+    pub fn builder(options: HostOptions) -> ServerBuilder {
+        ServerBuilder::new(options)
+    }
+
+    /// Loads configuration, binds enabled transports, and starts tracking.
+    pub fn start(options: HostOptions) -> HostResult<Self> {
+        Self::builder(options).start()
+    }
+
+    /// Runs a session-only OSC trial for the initial wearer, without changing any routes.
+    #[cfg(feature = "bridge-osc")]
+    pub fn start_with_binding_trial(
+        options: HostOptions,
+        trial: Option<Arc<vrchat_trial::Trial>>,
+    ) -> HostResult<Self> {
+        Self::builder(options).with_binding_trial(trial).start()
     }
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "startup handoff bundles pre-bound sockets and core handles"
+        reason = "startup handoff bundles pre-bound sockets, core handles, and registered workers"
     )]
     fn spawn_workers(
         &mut self,
@@ -502,52 +718,145 @@ impl RunningServer {
         store: ConfigStore,
         core: TrackingCore,
         pose: PosePool,
-        udp: UdpSocket,
-        solarxr_ws: Option<TcpListener>,
-        solarxr_ws_compat: Option<TcpListener>,
-        ipc: Option<bridges::DesktopIpc>,
+        endpoints: BoundEndpoints,
         enable_hid: bool,
         run_host_checklist: bool,
+        custom_ingress: Vec<Box<dyn IngressTransport>>,
+        custom_egress: Vec<Box<dyn EgressBridge>>,
     ) -> HostResult<()> {
-        let control = Arc::clone(&self.handle.inner.control);
-        let logs = Arc::clone(&self.handle.inner.logs);
         let (saves, jobs) = save_queue();
+        #[cfg(feature = "transport-udp")]
         let (forget_wifi, forgotten_devices) = mpsc::channel();
+        #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
-        let bvh_control = Arc::clone(&control);
-        let on_bvh_stopped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = bvh_control.admit(
-                WorldInput::Command {
-                    ticket_id: NonZeroU64::MAX,
-                    command: Command::StopBvhRecording,
-                },
-                false,
-            );
-        });
-        let (bvh, recorder) = bridges::recording_queue(
-            logs,
-            Arc::clone(&self.handle.inner.bvh_status),
-            on_bvh_stopped,
-        );
+        #[cfg(not(any(feature = "bridge-osc", feature = "bridge-vmc")))]
+        let _ = snapshot;
+
+        #[cfg(feature = "bvh")]
+        let (bvh, recorder) = {
+            let bvh_control = Arc::clone(self.handle.core.control());
+            let on_bvh_stopped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                let _ = bvh_control.admit(
+                    WorldInput::Command {
+                        ticket_id: NonZeroU64::MAX,
+                        command: Command::StopBvhRecording,
+                    },
+                    false,
+                );
+            });
+            bridges::recording_queue(
+                self.handle.core.log_buffer(),
+                Arc::clone(&self.handle.services.bvh_status),
+                on_bvh_stopped,
+            )
+        };
+
         let solver = SolverSink {
             capture: Default::default(),
             restart_game_pose: false,
-            inner: Arc::clone(&self.handle.inner),
+            core: self.handle.core.clone(),
             pose,
             saves: Some(saves),
+            #[cfg(feature = "transport-udp")]
             forget_wifi,
+            #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
             bridge_changed,
+            #[cfg(feature = "bvh")]
             bvh,
             pending_replies: Vec::new(),
         };
-        self.spawn_core_workers(store, jobs, core, solver, recorder)?;
-        self.spawn_transport_workers(udp, forgotten_devices, ipc, solarxr_ws, solarxr_ws_compat)?;
-        self.spawn_supervisor_and_observers(
-            snapshot,
-            bridge_changes,
-            enable_hid,
-            run_host_checklist,
+        self.spawn_core_workers(
+            store,
+            jobs,
+            core,
+            solver,
+            #[cfg(feature = "bvh")]
+            recorder,
         )?;
+
+        #[cfg(feature = "transport-udp")]
+        self.spawn_ingress(Box::new(UdpTransport::new(
+            endpoints.udp,
+            forgotten_devices,
+        )))?;
+
+        #[cfg(any(feature = "bridge-solarxr-ipc", feature = "bridge-solarxr-ws"))]
+        let driver_registry = Arc::new(DriverRegistry::new());
+        #[cfg(feature = "bridge-solarxr-ipc")]
+        if let Some(ipc) = endpoints.ipc {
+            self.spawn_egress(Box::new(DesktopIpcBridge::new(
+                ipc,
+                Arc::clone(&driver_registry),
+            )))?;
+        }
+        #[cfg(feature = "bridge-solarxr-ws")]
+        if let Some(listener) = endpoints.solarxr_ws {
+            self.spawn_egress(Box::new(SolarXrWsBridge::new(
+                "dangofbt-solarxr-ws",
+                listener,
+                Arc::clone(&driver_registry),
+            )))?;
+        }
+        #[cfg(feature = "bridge-solarxr-ws")]
+        if let Some(listener) = endpoints.solarxr_ws_compat {
+            self.spawn_egress(Box::new(SolarXrWsBridge::new(
+                "dangofbt-solarxr-ws-compat",
+                listener,
+                driver_registry,
+            )))?;
+        }
+        #[cfg(not(any(
+            feature = "transport-udp",
+            feature = "bridge-solarxr-ipc",
+            feature = "bridge-solarxr-ws"
+        )))]
+        let _ = endpoints;
+
+        #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+        self.spawn_egress(Box::new(OscSupervisorBridge {
+            engine: self.handle(),
+            initial_snapshot: snapshot,
+            bridge_changes,
+        }))?;
+
+        #[cfg(all(
+            feature = "hid",
+            any(
+                feature = "transport-slimenrf-legacy",
+                feature = "transport-slimenrf-v3"
+            )
+        ))]
+        if enable_hid {
+            #[cfg(feature = "transport-slimenrf-legacy-ext")]
+            let transport = SlimeNrfHidTransport::new()
+                .with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
+            #[cfg(not(feature = "transport-slimenrf-legacy-ext"))]
+            let transport = SlimeNrfHidTransport::new();
+            self.spawn_ingress(Box::new(transport))?;
+        }
+        #[cfg(not(all(
+            feature = "hid",
+            any(
+                feature = "transport-slimenrf-legacy",
+                feature = "transport-slimenrf-v3"
+            )
+        )))]
+        let _ = enable_hid;
+
+        if run_host_checklist {
+            let engine = self.handle();
+            let control = Arc::clone(self.handle.core.control());
+            self.spawn("dangofbt-env", move || {
+                run_host_checklist_observer(&engine, &control);
+                Ok(())
+            })?;
+        }
+        for transport in custom_ingress {
+            self.spawn_ingress(transport)?;
+        }
+        for bridge in custom_egress {
+            self.spawn_egress(bridge)?;
+        }
         Ok(())
     }
 
@@ -557,107 +866,30 @@ impl RunningServer {
         jobs: SaveReceiver,
         core: TrackingCore,
         solver: SolverSink,
-        recorder: bridges::RecordingWorker,
+        #[cfg(feature = "bvh")] recorder: bridges::RecordingWorker,
     ) -> HostResult<()> {
-        let save_control = Arc::clone(&self.handle.inner.control);
+        let save_control = Arc::clone(self.handle.core.control());
         self.spawn("dangofbt-config", move || {
             super::saver::run_saver(store, jobs, save_control)
         })?;
         self.spawn("dangofbt-solver", move || run_solver(core, solver))?;
+        #[cfg(feature = "bvh")]
         self.spawn("dangofbt-bvh", move || recorder.run().map_err(Into::into))?;
         Ok(())
     }
 
-    fn spawn_transport_workers(
-        &mut self,
-        udp: UdpSocket,
-        forgotten_devices: Receiver<Box<str>>,
-        ipc: Option<bridges::DesktopIpc>,
-        solarxr_ws: Option<TcpListener>,
-        solarxr_ws_compat: Option<TcpListener>,
-    ) -> HostResult<()> {
-        let udp_ingress = self.mint_ingress(TransportOrigin::Udp);
-        let udp_control = Arc::clone(&self.handle.inner.control);
-        self.spawn("dangofbt-udp", move || {
-            udp_server::run(udp, udp_ingress, &udp_control, forgotten_devices).map_err(Into::into)
-        })?;
-        let driver_registry = Arc::new(crate::solarxr_rpc::DriverRegistry::new());
-        if let Some(ipc) = ipc {
-            let control = Arc::clone(&self.handle.inner.control);
-            let engine = self.handle();
-            let driver_ingress = self.mint_ingress(TransportOrigin::Driver);
-            let driver_registry = Arc::clone(&driver_registry);
-            self.spawn("dangofbt-ipc", move || {
-                ipc.run(&control, &engine, driver_ingress, driver_registry)
-                    .map_err(Into::into)
-            })?;
-        }
-        if let Some(ws) = solarxr_ws {
-            let control = Arc::clone(&self.handle.inner.control);
-            let engine = self.handle();
-            let driver_ingress = self.mint_ingress(TransportOrigin::Driver);
-            let driver_registry = Arc::clone(&driver_registry);
-            self.spawn("dangofbt-solarxr-ws", move || {
-                solarxr_ws::run(ws, &control, &engine, driver_ingress, driver_registry)
-                    .map_err(Into::into)
-            })?;
-        }
-        if let Some(ws_compat) = solarxr_ws_compat {
-            let control = Arc::clone(&self.handle.inner.control);
-            let engine = self.handle();
-            let driver_ingress = self.mint_ingress(TransportOrigin::Driver);
-            let driver_registry = Arc::clone(&driver_registry);
-            self.spawn("dangofbt-solarxr-ws-compat", move || {
-                solarxr_ws::run(
-                    ws_compat,
-                    &control,
-                    &engine,
-                    driver_ingress,
-                    driver_registry,
-                )
-                .map_err(Into::into)
-            })?;
+    fn spawn_ingress(&mut self, transport: Box<dyn IngressTransport>) -> HostResult<()> {
+        let ctx = IngressContext::new(self.handle.core.clone());
+        if let Some(worker) = transport.spawn(ctx)? {
+            self.workers.push(worker);
         }
         Ok(())
     }
 
-    fn spawn_supervisor_and_observers(
-        &mut self,
-        snapshot: PersistentSnapshot,
-        bridge_changes: Receiver<()>,
-        enable_hid: bool,
-        run_host_checklist: bool,
-    ) -> HostResult<()> {
-        let mut supervisor = BridgeSupervisor {
-            engine: self.handle(),
-            previous: None,
-            active: [None, None],
-        };
-        supervisor.apply(snapshot);
-        self.spawn("dangofbt-osc-supervisor", move || {
-            while bridge_changes.recv().is_ok() && !supervisor.engine.inner.control.is_stopping() {
-                supervisor.apply(supervisor.engine.persistent_snapshot());
-            }
-            Ok(())
-        })?;
-        #[cfg(feature = "hid")]
-        if enable_hid {
-            let ingress = self.mint_ingress(TransportOrigin::HidLegacy);
-            let control = Arc::clone(&self.handle.inner.control);
-            self.spawn("dangofbt-hid-watcher", move || {
-                crate::hid_hardware::run_hid_watcher(ingress, control);
-                Ok(())
-            })?;
-        }
-        #[cfg(not(feature = "hid"))]
-        let _ = enable_hid;
-        if run_host_checklist {
-            let engine = self.handle();
-            let control = Arc::clone(&self.handle.inner.control);
-            self.spawn("dangofbt-env", move || {
-                run_host_checklist_observer(&engine, &control);
-                Ok(())
-            })?;
+    fn spawn_egress(&mut self, bridge: Box<dyn EgressBridge>) -> HostResult<()> {
+        let ctx = EgressContext::new(self.handle.core.clone());
+        if let Some(worker) = bridge.spawn(ctx)? {
+            self.workers.push(worker);
         }
         Ok(())
     }
@@ -671,10 +903,7 @@ impl RunningServer {
     /// Grants a driver or bidirectional bridge permission to submit samples and lifecycle events.
     #[must_use]
     pub fn mint_ingress(&self, origin: TransportOrigin) -> IngressPort {
-        IngressPort {
-            inner: Arc::clone(&self.handle.inner),
-            origin,
-        }
+        self.handle.core.mint_ingress(origin)
     }
 
     /// Returns the listener address, including the selected port when configured with zero.
@@ -698,12 +927,14 @@ impl RunningServer {
     /// Returns the OSCQuery HTTP listener address when enabled.
     #[must_use]
     pub fn oscquery_addr(&self) -> Option<SocketAddr> {
-        *self
-            .handle
-            .inner
-            .oscquery_addr
-            .lock()
-            .expect("OSCQuery address lock poisoned")
+        #[cfg(feature = "bridge-osc")]
+        {
+            self.handle.services.vrc_osc.oscquery_addr()
+        }
+        #[cfg(not(feature = "bridge-osc"))]
+        {
+            None
+        }
     }
 
     /// The bound primary `DangoFBTRpc` path, when desktop IPC is enabled.
@@ -719,60 +950,57 @@ impl RunningServer {
     }
 
     /// Adds a VRChat input listener and pose sender. Returns the bound input address.
+    #[cfg(feature = "bridge-osc")]
     pub fn start_vrchat_osc(
         &mut self,
         input: SocketAddr,
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
-        self.start_pose_bridge(
-            OscBridgeMode::VrChat {
-                oscquery: false,
-                avatar_info: false,
-                tracking: true,
-            },
+        let config = VrchatOscBridgeConfig {
+            oscquery: false,
+            avatar_info: false,
+            tracking: true,
+        };
+        let bridge = VrchatOscPoseBridge::bind(
+            config,
             input,
             output,
-        )
+            Arc::clone(&self.handle.services.vrc_osc),
+        )?;
+        let local_addr = bridge.local_addr()?;
+        let core = self.handle.core.clone();
+        let ingress = self.mint_ingress(VRCHAT_OSC_ORIGIN);
+        self.spawn(VRCHAT_OSC_THREAD_NAME, move || {
+            let control = core.control();
+            bridge
+                .run(&core, ingress, control, control.stopping_flag())
+                .map_err(Into::into)
+        })?;
+        Ok(local_addr)
     }
 
     /// Adds a VMC input listener and pose sender. Returns the bound input address.
+    #[cfg(feature = "bridge-vmc")]
     pub fn start_vmc(&mut self, input: SocketAddr, output: SocketAddr) -> HostResult<SocketAddr> {
-        self.start_pose_bridge(
-            OscBridgeMode::Vmc {
-                mirror_tracking: false,
-                fixed_hip_height: None,
-            },
-            input,
-            output,
-        )
-    }
-
-    fn start_pose_bridge(
-        &mut self,
-        protocol: OscBridgeMode,
-        input: SocketAddr,
-        output: SocketAddr,
-    ) -> HostResult<SocketAddr> {
-        let vrm = match protocol {
-            OscBridgeMode::Vmc { .. } => {
-                let (offsets, status) = parse_vrm_offsets(
-                    self.handle.persistent_snapshot().settings().vmc_vrm_json(),
-                    &self.handle.inner.logs,
-                );
-                self.handle.inner.vmc.set_vrm_status(status);
-                offsets
-            }
-            OscBridgeMode::VrChat { .. } => None,
+        let logs = self.handle.core.log_buffer();
+        let (vrm, status) = parse_vrm_offsets(
+            self.handle.persistent_snapshot().settings().vmc_vrm_json(),
+            &logs,
+        );
+        self.handle.services.vmc.set_vrm_status(status);
+        let config = VmcPoseConfig {
+            mirror_tracking: false,
+            fixed_hip_height: None,
+            vrm,
         };
-        let bridge = bridges::PoseBridge::bind(protocol, input, output, vrm)?;
+        let bridge = VmcPoseBridge::bind(input, output, config)?;
         let local_addr = bridge.local_addr()?;
-        let handle = self.handle();
-        let ingress = self.mint_ingress(bridges::pose_origin(protocol));
-        self.spawn(bridges::pose_thread_name(protocol), move || {
-            let control = &handle.inner.control;
-            bridge
-                .run(&handle, ingress, control, &control.stopping)
-                .map_err(Into::into)
+        let core = self.handle.core.clone();
+        let state = Arc::clone(&self.handle.services.vmc);
+        let ingress = self.mint_ingress(TransportOrigin::Vmc);
+        self.spawn(VMC_THREAD_NAME, move || {
+            let stop = core.control().stopping_flag();
+            bridge.run(&core, &state, ingress, stop).map_err(Into::into)
         })?;
         Ok(local_addr)
     }
@@ -793,32 +1021,14 @@ impl RunningServer {
     }
 
     fn signal_shutdown(&self) {
-        self.handle.inner.logs.info(
-            "runtime",
-            format!("{} server stopping", crate::brand::APP_NAME),
-        );
-        self.handle.inner.firmware.mark_stopping();
-        self.handle.inner.control.stop();
-        if let Some((_, cancel)) = self
-            .handle
-            .inner
-            .autobone_active
-            .lock()
-            .expect("autobone active lock poisoned")
-            .take()
-        {
-            cancel.store(true, Ordering::Release);
-        }
-        if let Some(tx) = self
-            .handle
-            .inner
-            .autobone_tx
-            .lock()
-            .expect("autobone tx lock poisoned")
-            .take()
-        {
-            let _ = tx.send(AutoBoneWorkerMsg::Shutdown);
-        }
+        self.handle
+            .core
+            .log_buffer()
+            .info("runtime", format!("{} server stopping", brand::APP_NAME));
+        #[cfg(feature = "device-ota")]
+        self.handle.services.firmware.mark_stopping();
+        self.handle.core.control().signal_stop();
+        self.handle.core.autobone_shutdown();
     }
 
     fn join_workers(&mut self) -> HostResult<()> {
@@ -845,7 +1055,8 @@ impl RunningServer {
         }
         self.signal_shutdown();
         let result = self.join_workers();
-        self.handle.inner.firmware.shutdown();
+        #[cfg(feature = "device-ota")]
+        self.handle.services.firmware.shutdown();
         result
     }
 }
@@ -853,5 +1064,24 @@ impl RunningServer {
 impl Drop for RunningServer {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(any(
+    feature = "transport-slimenrf-legacy",
+    feature = "transport-slimenrf-v3"
+))]
+impl dangofbt_transport_slimenrf::HidServerSource for RunningServer {
+    fn hid_ingress(&self) -> IngressPort {
+        #[cfg(feature = "transport-slimenrf-legacy")]
+        let origin = TransportOrigin::HidLegacy;
+        #[cfg(not(feature = "transport-slimenrf-legacy"))]
+        let origin = TransportOrigin::HidV3;
+        self.mint_ingress(origin)
+    }
+
+    #[cfg(feature = "transport-slimenrf-legacy-ext")]
+    fn hid_firmware_routes(&self) -> Option<Arc<FirmwareRoutes>> {
+        Some(Arc::clone(&self.handle.services.hid_firmware))
     }
 }

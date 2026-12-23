@@ -55,18 +55,12 @@ const IDX_R_FOOT: usize = 12;
 
 #[must_use]
 pub(super) const fn is_valid_head_origin(origin: TransportOrigin) -> bool {
-    matches!(origin, TransportOrigin::Driver | TransportOrigin::VrChatOsc)
+    origin.policy().autobone_head()
 }
 
 #[must_use]
 pub(super) const fn is_valid_body_origin(origin: TransportOrigin) -> bool {
-    matches!(
-        origin,
-        TransportOrigin::Udp
-            | TransportOrigin::HidLegacy
-            | TransportOrigin::HidV3
-            | TransportOrigin::Driver
-    )
+    origin.policy().autobone_body()
 }
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
@@ -729,7 +723,7 @@ impl World {
                 rec.head_pos_history.clear();
                 rec.last_raw_head_pos = None;
             } else if self.inputs.get(&key).is_some_and(|input| {
-                input.origin == TransportOrigin::HidV3
+                input.origin.policy().needs_heartbeat_after_gap()
                     && input.status() == TrackerStatus::Active(ActiveStatus::Ok)
             }) {
                 rec.waiting_for_heartbeat = true;

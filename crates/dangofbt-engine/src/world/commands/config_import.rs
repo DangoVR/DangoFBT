@@ -2,7 +2,6 @@ use std::num::NonZeroU64;
 
 use dangofbt_domain::{
     Bone, CommandError, CommandReceipt, MonoTime, Revision, Rotation, TrackerIdentity,
-    TransportOrigin,
 };
 use dangofbt_solver::{AutoBoneFailure, SkeletonSolver};
 use dangofbt_state::{MountingMethod, PersistentSnapshot};
@@ -195,11 +194,11 @@ impl World {
             };
             if let Some(config) = config {
                 let intended = hardware.as_deref().and_then(|meta| meta.intended_role);
-                let target_bone = config.body_part.or(match origin {
-                    Some(
-                        TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc,
-                    ) => intended,
-                    _ => None,
+                let target_bone = config.body_part.or_else(|| {
+                    origin
+                        .is_some_and(|origin| origin.policy().auto_assigns_intended_role())
+                        .then_some(intended)
+                        .flatten()
                 });
                 if prev_bone != target_bone
                     && let Ok(Some(displaced)) =

@@ -310,6 +310,10 @@ pub(super) enum WireHardwareId<'a> {
     Driver {
         hardware_id: &'a str,
     },
+    External {
+        scheme: &'a str,
+        id: &'a str,
+    },
 }
 
 impl<'a> From<&'a HardwareTrackerId> for WireHardwareId<'a> {
@@ -325,6 +329,7 @@ impl<'a> From<&'a HardwareTrackerId> for WireHardwareId<'a> {
             HardwareTrackerId::HidRadio { wireless_addr } => Self::HidRadio { wireless_addr },
             HardwareTrackerId::HidRadioV3 { hardware_id } => Self::HidRadioV3 { hardware_id },
             HardwareTrackerId::Driver { hardware_id } => Self::Driver { hardware_id },
+            HardwareTrackerId::External { scheme, id } => Self::External { scheme, id },
         }
     }
 }
@@ -728,4 +733,30 @@ pub(super) fn wire_object<const N: usize>(fields: [(&str, JsonValue); N]) -> Jso
             .map(|(key, value)| (key.to_owned(), value))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_hardware_id_serializes_with_pascal_case_tag() {
+        let identity = TrackerIdentity::Persistent(HardwareTrackerId::External {
+            scheme: "ble".into(),
+            id: "AA:BB:CC:DD:EE:FF".into(),
+        });
+        let encoded = serde_json::to_value(WireIdentity::from(&identity))
+            .expect("WireIdentity serializes to JSON");
+        assert_eq!(
+            encoded,
+            json!({
+                "kind": "Persistent",
+                "hardwareId": {
+                    "kind": "External",
+                    "scheme": "ble",
+                    "id": "AA:BB:CC:DD:EE:FF",
+                }
+            })
+        );
+    }
 }

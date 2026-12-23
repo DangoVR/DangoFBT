@@ -10,19 +10,12 @@ use std::time::{Duration, SystemTime};
 use dangofbt_domain::{PoseFrame, PoseTime, SkeletonProportions};
 use dangofbt_protocol::bvh::BvhWriter;
 
-use crate::server_logs::ServerLogBuffer;
+use dangofbt_host_core::BvhRecordingStatus;
+use dangofbt_host_core::server_logs::{ServerLogBuffer, format_utc_filename_stamp};
 
 const MAX_RECORDING_FRAMES: usize = 256;
 /// Minimum interval between recorded BVH motion frames (125 Hz cap).
 const BVH_FRAME_INTERVAL: Duration = Duration::from_millis(8);
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BvhRecordingStatus {
-    pub active: bool,
-    pub path: Option<PathBuf>,
-    pub last_error: Option<String>,
-    pub generation: u64,
-}
 
 pub(crate) struct RecordingSink {
     queue: Arc<RecordingQueue>,
@@ -266,7 +259,7 @@ pub(crate) fn open_unique_bvh_file(path: &Path) -> io::Result<(PathBuf, File)> {
         .is_some_and(|raw| raw.ends_with('/') || raw.ends_with('\\'));
     if path.is_dir() || is_dir_hint {
         fs::create_dir_all(path)?;
-        let stamp = crate::server_logs::format_utc_filename_stamp(SystemTime::now());
+        let stamp = format_utc_filename_stamp(SystemTime::now());
         let base = format!("bvh-recording-{stamp}");
         for suffix in 0u64.. {
             let file_name = if suffix == 0 {
@@ -597,4 +590,253 @@ fn bvh_recording_sink_enforces_8ms_boundary_and_surfaces_backwards_timestamps() 
     let snapshot = status.lock().unwrap();
     assert!(!snapshot.active);
     assert!(snapshot.last_error.is_some());
+}
+
+#[test]
+fn bvh_recording_with_directory_path_creates_timestamped_file() {
+    use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, ProfileEpoch, Revision};
+    use std::time::Instant;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-bvh-dir-test-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+
+    let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+    let mut file = RecordingFile::new(Arc::clone(&status), Arc::new(|| {}));
+    let logs = ServerLogBuffer::default();
+    let (reply, rx) = mpsc::sync_channel(1);
+    file.apply(
+        RecordingControl::Start {
+            path: dir.clone(),
+            proportions: SkeletonProportions::default(),
+            reply,
+        },
+        &logs,
+    );
+    let output_path = rx.recv().unwrap().unwrap();
+    assert!(file.error.is_none());
+    assert!(status.lock().unwrap().active);
+    let frame = PoseFrame {
+        sequence: 1,
+        profile_epoch: ProfileEpoch(0),
+        topology_revision: Revision(1),
+        solved_at: PoseTime(MonoTime::ZERO),
+        bones: [BoneState::DEFAULT; BONE_COUNT],
+        head_position: None,
+    };
+    file.frame(&frame, &logs);
+    file.finish(&logs);
+    assert!(file.error.is_none());
+
+    let entries: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0], output_path);
+    let name = entries[0].file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("bvh-recording-"));
+    assert!(name.ends_with(".bvh"));
+    let contents = fs::read_to_string(&entries[0]).unwrap();
+    assert!(contents.starts_with("HIERARCHY"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_unique_bvh_file_never_overwrites_existing_files_or_same_second_dir_captures() {
+    use std::time::Instant;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-bvh-unique-test-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+
+    let explicit = dir.join("capture.bvh");
+    let (p0, mut f0) = open_unique_bvh_file(&explicit).unwrap();
+    f0.write_all(b"first").unwrap();
+    drop(f0);
+    let (p1, mut f1) = open_unique_bvh_file(&explicit).unwrap();
+    f1.write_all(b"second").unwrap();
+    drop(f1);
+    let (p2, mut f2) = open_unique_bvh_file(&explicit).unwrap();
+    f2.write_all(b"third").unwrap();
+    drop(f2);
+    assert_eq!(p0, explicit);
+    assert_eq!(p1, dir.join("capture-1.bvh"));
+    assert_eq!(p2, dir.join("capture-2.bvh"));
+    assert_eq!(fs::read(&p0).unwrap(), b"first");
+    assert_eq!(fs::read(&p1).unwrap(), b"second");
+    assert_eq!(fs::read(&p2).unwrap(), b"third");
+
+    let (d0, _) = open_unique_bvh_file(&dir).unwrap();
+    let (d1, _) = open_unique_bvh_file(&dir).unwrap();
+    assert_ne!(d0, d1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bvh_recording_open_failure_rejects_start_without_marking_active() {
+    use std::thread;
+    use std::time::Instant;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-bvh-fail-test-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("not-a-dir");
+    fs::write(&blocker, b"file").unwrap();
+
+    let logs = Arc::new(ServerLogBuffer::default());
+    let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+    let (mut sink, worker) =
+        recording_queue(Arc::clone(&logs), Arc::clone(&status), Arc::new(|| {}));
+    let worker_thread = thread::spawn(move || worker.run());
+
+    let err = sink
+        .start(blocker.join("bad.bvh"), SkeletonProportions::default())
+        .unwrap_err();
+    assert!(!sink.active);
+    let snap = status.lock().unwrap().clone();
+    assert!(!snap.active);
+    assert!(snap.path.is_none());
+    assert!(snap.last_error.is_some());
+    assert!(snap.generation >= 1);
+    drop(err);
+
+    drop(sink);
+    worker_thread.join().unwrap().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bvh_recording_overflow_and_write_error_clear_active_and_invoke_callback() {
+    use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, ProfileEpoch, Revision};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-bvh-err-test-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+
+    let logs = ServerLogBuffer::default();
+    let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+    let stopped_calls = Arc::new(AtomicU64::new(0));
+    let stopped_cb = {
+        let stopped_calls = Arc::clone(&stopped_calls);
+        Arc::new(move || {
+            stopped_calls.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let mut file = RecordingFile::new(Arc::clone(&status), stopped_cb);
+    let (reply, rx) = mpsc::sync_channel(1);
+    file.apply(
+        RecordingControl::Start {
+            path: dir.join("overflow.bvh"),
+            proportions: SkeletonProportions::default(),
+            reply,
+        },
+        &logs,
+    );
+    assert!(rx.recv().unwrap().is_ok());
+    assert!(status.lock().unwrap().active);
+
+    file.apply(RecordingControl::Overflow, &logs);
+    let snap = status.lock().unwrap().clone();
+    assert!(!snap.active);
+    assert!(snap.last_error.is_some());
+    assert_eq!(stopped_calls.load(Ordering::SeqCst), 1);
+    assert!(file.error.is_some());
+
+    let (reply, rx) = mpsc::sync_channel(1);
+    file.apply(
+        RecordingControl::Start {
+            path: dir.join("write-err.bvh"),
+            proportions: SkeletonProportions::default(),
+            reply,
+        },
+        &logs,
+    );
+    assert!(rx.recv().unwrap().is_ok());
+    assert!(file.error.is_none());
+    assert!(status.lock().unwrap().last_error.is_none());
+
+    let frame2 = PoseFrame {
+        sequence: 1,
+        profile_epoch: ProfileEpoch(0),
+        topology_revision: Revision(1),
+        solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(20))),
+        bones: [BoneState::DEFAULT; BONE_COUNT],
+        head_position: None,
+    };
+    let frame1 = PoseFrame {
+        solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(10))),
+        ..frame2
+    };
+    file.frame(&frame2, &logs);
+    assert!(file.error.is_none());
+    file.frame(&frame1, &logs);
+    assert!(file.error.is_some());
+    let snap = status.lock().unwrap().clone();
+    assert!(!snap.active);
+    assert!(snap.last_error.is_some());
+    assert_eq!(stopped_calls.load(Ordering::SeqCst), 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bvh_recording_overflow_sets_status_error_yet_worker_shutdown_returns_ok() {
+    use std::thread;
+    use std::time::Instant;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-bvh-overflow-shutdown-test-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+
+    let logs = Arc::new(ServerLogBuffer::default());
+    let status = Arc::new(Mutex::new(BvhRecordingStatus::default()));
+    let (mut sink, worker) =
+        recording_queue(Arc::clone(&logs), Arc::clone(&status), Arc::new(|| {}));
+    let worker_thread = thread::spawn(move || worker.run());
+
+    sink.start(dir.join("overflow.bvh"), SkeletonProportions::default())
+        .unwrap();
+    assert!(status.lock().unwrap().active);
+
+    sink.control(RecordingControl::Overflow);
+    sink.active = false;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let snap = status.lock().unwrap().clone();
+        if !snap.active && snap.last_error.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for overflow");
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    drop(sink);
+    worker_thread.join().unwrap().unwrap();
+    let snap = status.lock().unwrap().clone();
+    assert!(!snap.active);
+    assert!(snap.last_error.is_some());
+
+    let _ = fs::remove_dir_all(&dir);
 }

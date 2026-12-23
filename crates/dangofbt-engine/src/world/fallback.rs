@@ -5,13 +5,13 @@ use dangofbt_domain::{
     FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackCalibrationWindow,
     FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
     FallbackReducedHandMeta, GameWrist, LiveChannel, MAX_FALLBACK_DEP_CHANNELS, MonoTime,
-    ProfileEpoch, RoomController, Rotation, TrackerKey, TrackerStatus, TransportOrigin,
+    ProfileEpoch, RoomController, Rotation, TrackerKey, TrackerStatus,
 };
 use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
 use dangofbt_state::hand_side_for_bone;
 
+use super::World;
 use super::commands::Change;
-use super::{World, is_output_transport};
 
 const CALIBRATION_WINDOW_DURATION: Duration = Duration::from_secs(3);
 const HEAD_FRESHNESS_LIMIT: Duration = Duration::from_millis(250);
@@ -196,7 +196,7 @@ impl World {
         let input = self.inputs.get(&key)?;
         if row.status != super::OK
             || row.fallback_active
-            || input.origin != TransportOrigin::Driver
+            || !input.origin.policy().optical_room_controller()
             || input.intended_role != Some(role)
             || input.heading_gap_pending
             || !super::step_mounting::fresh_position(input, at)
@@ -270,7 +270,7 @@ impl World {
         let key = key.ok_or(MissingArmImu)?;
         let row = self.trackers.get(key).ok_or(SourceUnavailable)?;
         let input = self.inputs.get(&key).ok_or(SourceUnavailable)?;
-        if is_output_transport(input.origin) {
+        if input.origin.policy().is_external_output() {
             return Err(DependsOnController);
         }
         if row.fallback_active || row.status != TrackerStatus::Active(ActiveStatus::Ok) {
@@ -496,7 +496,7 @@ impl World {
             let Some(input) = self.inputs.get(&key) else {
                 return Err(FallbackHandAvailability::SourceUnavailable);
             };
-            if is_output_transport(input.origin) {
+            if input.origin.policy().is_external_output() {
                 return Err(FallbackHandAvailability::DependsOnController);
             }
             if row.fallback_active
@@ -523,7 +523,7 @@ impl World {
         for slot_idx in [2, 0, 1] {
             if let Some(key) = keys[slot_idx]
                 && let Some(input) = self.inputs.get(&key)
-                && is_output_transport(input.origin)
+                && input.origin.policy().is_external_output()
             {
                 return FallbackHandAvailability::DependsOnController;
             }
@@ -567,7 +567,7 @@ impl World {
             let Some(input) = self.inputs.get(&key) else {
                 continue;
             };
-            if input.origin != TransportOrigin::Driver {
+            if !input.origin.policy().optical_room_controller() {
                 continue;
             }
             let ch = input.channel;

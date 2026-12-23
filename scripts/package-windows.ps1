@@ -652,7 +652,7 @@ if ($signingEnabled) {
 }
 
 $appPublisher = "DangoVR"
-$brandRs = Join-Path $PWD "crates\dangofbt-host\src\brand.rs"
+$brandRs = Join-Path $PWD "crates\dangofbt-host-core\src\brand.rs"
 if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
     $brandText = Get-Content -LiteralPath $brandRs -Raw
     if ($brandText -match 'pub const ORG_NAME:\s*&str\s*=\s*"([^"]+)"') {
@@ -759,10 +759,10 @@ if (-not (Test-Path -LiteralPath $driverDll -PathType Leaf)) {
 
 $repoRoot = (Get-Location).Path
 $bundledDriverId = "dangofbt"
-$steamvrStatusRs = Join-Path $repoRoot "crates\dangofbt-host\src\steamvr_status.rs"
-if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
-    $statusText = Get-Content -LiteralPath $steamvrStatusRs -Raw
-    if ($statusText -match 'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"') {
+$brandRs = Join-Path $repoRoot "crates\dangofbt-host-core\src\brand.rs"
+if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
+    $brandText = Get-Content -LiteralPath $brandRs -Raw
+    if ($brandText -match 'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"') {
         $bundledDriverId = $Matches[1]
     }
 }

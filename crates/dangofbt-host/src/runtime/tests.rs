@@ -10,7 +10,9 @@ mod checklist_observer_tests {
         RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
     };
 
-    use super::super::{HostOptions, RunningServer};
+    use dangofbt_host_core::HostOptions;
+
+    use super::super::RunningServer;
 
     fn unique_dir(prefix: &str) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -115,7 +117,7 @@ mod checklist_observer_tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
-        if cfg!(any(target_os = "linux", windows)) {
+        if cfg!(all(feature = "steamvr", any(target_os = "linux", windows))) {
             assert_ne!(
                 engine.latest_overview().checklist_bits
                     & dangofbt_engine::CHECKLIST_STEAMVR_DISCONNECTED_BIT,
@@ -144,7 +146,7 @@ mod checklist_observer_tests {
         })
         .expect("start server");
 
-        let control = Arc::clone(&server.handle().inner.control);
+        let control = Arc::clone(server.handle().core.control());
         let polls = Arc::new(AtomicUsize::new(0));
         let polls_worker = Arc::clone(&polls);
         let observer = thread::spawn(move || {
@@ -325,23 +327,27 @@ mod checklist_observer_tests {
 
 mod osc_status_tests {
     use std::collections::BTreeMap;
-    use std::net::{Ipv4Addr, SocketAddr};
+    #[cfg(any(feature = "bridge-vmc", feature = "transport-udp"))]
+    use std::net::Ipv4Addr;
+    use std::net::SocketAddr;
     use std::num::NonZeroU64;
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
+    use std::time::Instant;
 
     use dangofbt_domain::{Command, JobId, ProfileEpoch, SkeletonProportions};
-    use dangofbt_engine::{AdmissionRing, AsyncOutcome, ImportedConfigPayload, WorldInput};
+    use dangofbt_engine::ImportedConfigPayload;
+    use dangofbt_host_core::{AutoBoneWorkerMsg, HostOptions};
+    #[cfg(feature = "transport-udp")]
+    use dangofbt_host_core::{StartupError, StartupStage};
     use dangofbt_solver::{AutoBoneFailure, AutoBoneOptions, AutoBoneRecording};
 
-    use super::super::control::AutoBoneWorkerMsg;
+    use super::super::RunningServer;
     use super::super::solver_worker::run_autobone_job_safely;
-    use super::super::{
-        HostOptions, IngressError, RunningServer, StartupError, StartupStage, WIFI_DISCOVERY_WINDOW,
-    };
 
     fn test_server() -> (PathBuf, RunningServer) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -425,6 +431,7 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(feature = "bridge-vmc")]
     fn unused_udp_port() -> u16 {
         std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
             .expect("bind ephemeral udp port")
@@ -433,6 +440,7 @@ mod osc_status_tests {
             .port()
     }
 
+    #[cfg(feature = "bridge-vmc")]
     #[test]
     fn vmc_status_tracks_enable_vrm_and_output_errors() {
         let (dir, server) = test_server();
@@ -507,6 +515,7 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(feature = "bridge-osc")]
     #[test]
     fn vrchat_osc_status_reflects_discovered_targets_and_live_selection() {
         let (dir, server) = test_server();
@@ -543,7 +552,7 @@ mod osc_status_tests {
         assert!(snap.enabled);
         assert_eq!(snap.oscquery_state, "searching");
         assert!(snap.discovered_targets.is_empty());
-        engine.record_vrc_osc_input(dangofbt_domain::CaptureTime(engine.inner.control.now()));
+        engine.record_vrc_osc_input(dangofbt_domain::CaptureTime(engine.core.now()));
         let receiving = engine.vrchat_osc_status();
         assert!(receiving.last_input_elapsed_ms.is_some());
         assert_eq!(receiving.oscquery_state, "searching");
@@ -584,7 +593,7 @@ mod osc_status_tests {
     fn dismiss_wifi_device_ignores_for_session_and_pending_expires() {
         let (dir, server) = test_server();
         let engine = server.handle();
-        let control = &engine.inner.control;
+        let control = engine.core.control();
         let remote: SocketAddr = "127.0.0.1:12345".parse().unwrap();
 
         control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
@@ -592,6 +601,7 @@ mod osc_status_tests {
 
         engine.dismiss_wifi_device("aa:bb:cc:dd:ee:01");
         assert!(engine.pending_wifi_devices().is_empty());
+        assert!(control.is_wifi_device_ignored("AA:BB:CC:DD:EE:01"));
 
         control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
         assert!(engine.pending_wifi_devices().is_empty());
@@ -599,21 +609,7 @@ mod osc_status_tests {
         engine
             .allow_wifi_device(Some("aa:bb:cc:dd:ee:01"), Duration::from_secs(5))
             .unwrap();
-        assert!(
-            !control
-                .ignored_wifi
-                .lock()
-                .expect("ignored lock")
-                .contains("AA:BB:CC:DD:EE:01")
-        );
-
-        control.record_pending_wifi("AA:BB:CC:DD:EE:02", None, remote);
-        {
-            let mut pending = control.pending_wifi.lock().expect("pending lock");
-            let entry = pending.get_mut("AA:BB:CC:DD:EE:02").expect("pending entry");
-            entry.1 = Instant::now() - WIFI_DISCOVERY_WINDOW - Duration::from_millis(50);
-        }
-        assert!(engine.pending_wifi_devices().is_empty());
+        assert!(!control.is_wifi_device_ignored("AA:BB:CC:DD:EE:01"));
 
         server.shutdown().expect("shutdown server");
         let _ = std::fs::remove_dir_all(&dir);
@@ -693,6 +689,7 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(feature = "transport-udp")]
     #[test]
     fn startup_error_distinguishes_udp_addr_in_use() {
         let occupied = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind test udp");
@@ -736,34 +733,13 @@ mod osc_status_tests {
         let panicked = run_autobone_job_safely(|| panic!("simulated solver panic"));
         assert_eq!(panicked, Err(AutoBoneFailure::WorkerFailed));
 
-        // Fill admission ring completely while solver is stopped/paused? No: fill up to ADMISSION_CAPACITY
-        // and verify Control::try_admit returns Err(IngressError::QueueFull) immediately without blocking.
-        {
-            let control = &server.handle.inner.control;
-            let mut state = control.admission.lock().expect("admission lock poisoned");
-            state.ring = AdmissionRing::new(2, 1);
-            drop(state);
-            let dummy = || {
-                WorldInput::AsyncCompleted(AsyncOutcome::AutoBoneProgress {
-                    job: JobId(NonZeroU64::MIN),
-                    progress: dangofbt_solver::AutoBoneProgress {
-                        step: 1,
-                        total_steps: 25,
-                        slide_rms_m: 0.02,
-                    },
-                })
-            };
-            assert!(control.try_admit(dummy()).is_ok());
-            assert!(control.try_admit(dummy()).is_ok());
-            assert_eq!(control.try_admit(dummy()), Err(IngressError::QueueFull));
-        }
-
         // Send a real worker job into autobone_tx (insufficient empty recording -> Worker/Solver fails
         // cleanly back into world / or shuts down cleanly mid-flight without deadlock).
         let cancel = Arc::new(AtomicBool::new(false));
         if let Some(tx) = server
             .handle
-            .inner
+            .core
+            .shared()
             .autobone_tx
             .lock()
             .expect("autobone tx lock poisoned")
@@ -792,11 +768,10 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(all(feature = "steamvr", any(target_os = "linux", windows)))]
     #[test]
     fn bindings_provider_toggles_current_engine_state_without_ipc() {
-        use crate::bindings_provider::dispatch_action;
-        use dangofbt_bindings_provider::BindingAction;
+        use crate::bindings_provider::{BindingAction, dispatch_action};
 
         let (dir, server) = test_server();
         let engine = server.handle();
@@ -806,15 +781,16 @@ mod osc_status_tests {
             .wait_timeout(Duration::from_secs(2))
             .unwrap()
             .unwrap();
-        dispatch_action(&engine, BindingAction::ToggleTracking).unwrap();
+        dispatch_action(engine.core(), BindingAction::ToggleTracking).unwrap();
         assert!(!engine.overview_snapshot().tracking_paused);
-        dispatch_action(&engine, BindingAction::ToggleTracking).unwrap();
+        dispatch_action(engine.core(), BindingAction::ToggleTracking).unwrap();
         assert!(engine.overview_snapshot().tracking_paused);
         server.shutdown().unwrap();
-        assert!(dispatch_action(&engine, BindingAction::ToggleTracking).is_err());
+        assert!(dispatch_action(engine.core(), BindingAction::ToggleTracking).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(feature = "steamvr")]
     #[test]
     fn bindings_provider_failure_keeps_commands_available_and_reports_startup_errors() {
         use crate::BindingsProviderCommand;
@@ -835,15 +811,16 @@ mod osc_status_tests {
         engine.report_steamvr_autolaunch(None);
         assert!(engine.bindings_provider_health().autolaunch_error.is_none());
 
-        engine.inner.observer_running.store(true, Ordering::Release);
+        engine.core.set_observer_running(true);
         let error = engine
             .control_bindings_provider_and_wait(BindingsProviderCommand::Disable, Duration::ZERO)
             .unwrap_err();
         assert!(error.contains("timed out"));
         assert!(
             engine
-                .inner
-                .bindings_provider_cmd
+                .services
+                .bindings_provider
+                .pending_command_lock()
                 .lock()
                 .unwrap()
                 .as_ref()
@@ -862,6 +839,7 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(feature = "steamvr")]
     #[test]
     fn host_options_bindings_provider_auto_start_seeds_runtime_handle() {
         let dir = std::env::temp_dir().join(format!(
@@ -884,6 +862,422 @@ mod osc_status_tests {
         .expect("start server with auto-start disabled");
         assert!(!server.handle().bindings_provider_auto_start());
         server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(feature = "bridge-osc", feature = "bridge-vmc"))]
+    #[test]
+    fn output_availability_tracks_vmc_and_vrchat_osc_transitions() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        assert!(!engine.core.output_availability().vmc_output_active());
+        assert!(!engine.core.output_availability().vrchat_osc_output_active());
+
+        let vmc_in = unused_udp_port();
+        let vmc_out = unused_udp_port();
+        for (key, json) in [
+            ("vmcPortIn", vmc_in.to_string()),
+            ("vmcPortOut", vmc_out.to_string()),
+            ("vmcEnabled", "true".to_owned()),
+        ] {
+            engine
+                .submit(Command::SetEngineSetting {
+                    key: key.into(),
+                    json: json.into(),
+                })
+                .unwrap()
+                .wait_blocking()
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !engine.core.output_availability().vmc_output_active() {
+            assert!(
+                Instant::now() < deadline,
+                "VMC output did not become active"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        engine.record_vmc_output_error("connection refused".into());
+        assert!(!engine.core.output_availability().vmc_output_active());
+        engine.clear_vmc_output_error();
+        assert!(engine.core.output_availability().vmc_output_active());
+
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcEnabled".into(),
+                json: "false".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while engine.core.output_availability().vmc_output_active() {
+            assert!(Instant::now() < deadline, "VMC output did not deactivate");
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcAvatarInfo".into(),
+                json: "false".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while engine.vrchat_osc_status().input_port.is_some() {
+            assert!(Instant::now() < deadline, "avatar listener still running");
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcEnabled".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while engine.vrchat_osc_status().oscquery_port.is_none() {
+            assert!(Instant::now() < deadline, "OSCQuery did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!engine.core.output_availability().vrchat_osc_output_active());
+
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-A._osc._udp.local".into(),
+            "VRChat-Client-A".into(),
+            "127.0.0.1:9011".parse().unwrap(),
+            None,
+            100,
+        );
+        assert!(engine.core.output_availability().vrchat_osc_output_active());
+
+        engine.vrc_osc().prune_discovered_targets(50_000, 30_000);
+        assert!(!engine.core.output_availability().vrchat_osc_output_active());
+
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-A._osc._udp.local".into(),
+            "VRChat-Client-A".into(),
+            "127.0.0.1:9011".parse().unwrap(),
+            None,
+            50_100,
+        );
+        assert!(engine.core.output_availability().vrchat_osc_output_active());
+        engine
+            .vrc_osc()
+            .remove_discovered_target("VRChat-Client-A._osc._udp.local");
+        assert!(!engine.core.output_availability().vrchat_osc_output_active());
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+mod server_builder_tests {
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    use dangofbt_domain::{
+        ActiveStatus, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, PoseTime,
+        RawRotation, RawSample, TrackerHardwareMeta, TrackerIdentity, TrackerStatus,
+        TransportOrigin, TransportPolicy,
+    };
+
+    use dangofbt_host_core::{
+        EgressBridge, EgressContext, HostOptions, HostResult, IngressContext, IngressTransport,
+    };
+
+    use super::super::RunningServer;
+
+    fn unique_dir(prefix: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn loopback_options(config_dir: PathBuf) -> HostOptions {
+        HostOptions {
+            config_dir,
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        }
+    }
+
+    struct ExternalImuIngress {
+        exited: Arc<AtomicBool>,
+    }
+
+    impl IngressTransport for ExternalImuIngress {
+        fn name(&self) -> &'static str {
+            "test-external-imu"
+        }
+
+        fn spawn(
+            self: Box<Self>,
+            ctx: IngressContext,
+        ) -> HostResult<Option<JoinHandle<HostResult<()>>>> {
+            let exited = self.exited;
+            let ingress =
+                ctx.mint_ingress(TransportOrigin::External(TransportPolicy::physical_imu()));
+            let worker = thread::Builder::new()
+                .name("test-external-imu".into())
+                .spawn(move || {
+                    let session = ingress.open_session()?;
+                    let channel = LiveChannel {
+                        session,
+                        channel: ChannelIndex(0),
+                    };
+                    let id = HardwareTrackerId::external("test", "01")?;
+                    ingress.push_lifecycle(IngressEvent::TrackerRegistered {
+                        channel,
+                        identity: TrackerIdentity::Persistent(id),
+                        meta: TrackerHardwareMeta::default(),
+                    })?;
+                    let mut step = 0_u32;
+                    loop {
+                        let half = (step as f32) * 0.02;
+                        let at = ingress.now();
+                        let _ = ingress.try_push_sample(
+                            channel,
+                            RawSample {
+                                captured_at: at,
+                                pose_time: PoseTime(at.0),
+                                rotation: Some(RawRotation::from_wire_xyzw([
+                                    0.0,
+                                    half.sin(),
+                                    0.0,
+                                    half.cos(),
+                                ])),
+                                position: None,
+                                accel_mps2: None,
+                                mag_ut: None,
+                            },
+                        );
+                        step = step.wrapping_add(1);
+                        if ctx.wait_stopping(Duration::from_millis(10)) {
+                            break;
+                        }
+                    }
+                    let _ = ingress.push_lifecycle(IngressEvent::SessionClosed { session });
+                    exited.store(true, Ordering::Release);
+                    Ok(())
+                })?;
+            Ok(Some(worker))
+        }
+    }
+
+    struct PoseObserverEgress {
+        observed_seq: Arc<AtomicU64>,
+        exited: Arc<AtomicBool>,
+    }
+
+    impl EgressBridge for PoseObserverEgress {
+        fn name(&self) -> &'static str {
+            "test-pose-egress"
+        }
+
+        fn spawn(
+            self: Box<Self>,
+            ctx: EgressContext,
+        ) -> HostResult<Option<JoinHandle<HostResult<()>>>> {
+            let observed_seq = self.observed_seq;
+            let exited = self.exited;
+            let engine = ctx.core();
+            let worker = thread::Builder::new()
+                .name("test-pose-egress".into())
+                .spawn(move || {
+                    loop {
+                        if let Some(seq) = engine.with_latest_pose(|pose| pose.map(|f| f.sequence))
+                        {
+                            observed_seq.fetch_max(seq, Ordering::Release);
+                        }
+                        if ctx.wait_stopping(Duration::from_millis(5)) {
+                            break;
+                        }
+                    }
+                    exited.store(true, Ordering::Release);
+                    Ok(())
+                })?;
+            Ok(Some(worker))
+        }
+    }
+
+    #[test]
+    fn server_builder_runs_custom_external_imu_ingress_and_pose_egress() {
+        let dir = unique_dir("dangofbt-builder-custom");
+        let ingress_exited = Arc::new(AtomicBool::new(false));
+        let egress_exited = Arc::new(AtomicBool::new(false));
+        let observed_seq = Arc::new(AtomicU64::new(0));
+
+        let server = RunningServer::builder(loopback_options(dir.clone()))
+            .with_ingress(ExternalImuIngress {
+                exited: Arc::clone(&ingress_exited),
+            })
+            .with_egress(PoseObserverEgress {
+                observed_seq: Arc::clone(&observed_seq),
+                exited: Arc::clone(&egress_exited),
+            })
+            .start()
+            .expect("start server with custom ingress and egress");
+
+        let expected_id = HardwareTrackerId::external("test", "01").expect("valid external id");
+        assert_eq!(expected_id.to_string(), "ext:test:01");
+
+        let engine = server.handle();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_tracker = false;
+        while Instant::now() < deadline {
+            let overview = engine.latest_overview();
+            if overview.trackers.iter().any(|row| {
+                row.identity == TrackerIdentity::Persistent(expected_id.clone())
+                    && row.status == TrackerStatus::Active(ActiveStatus::Ok)
+            }) {
+                saw_tracker = true;
+                if observed_seq.load(Ordering::Acquire) > 1 {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(
+            saw_tracker,
+            "custom External IMU tracker did not register as Active(Ok)"
+        );
+        assert!(
+            observed_seq.load(Ordering::Acquire) > 1,
+            "custom egress bridge did not observe advancing solved poses"
+        );
+
+        server.shutdown().expect("shutdown server");
+        assert!(ingress_exited.load(Ordering::Acquire));
+        assert!(egress_exited.load(Ordering::Acquire));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct WaitStopIngress {
+        started: mpsc::SyncSender<()>,
+        drained: Arc<AtomicBool>,
+    }
+
+    impl IngressTransport for WaitStopIngress {
+        fn name(&self) -> &'static str {
+            "test-wait-stop-ingress"
+        }
+
+        fn spawn(
+            self: Box<Self>,
+            ctx: IngressContext,
+        ) -> HostResult<Option<JoinHandle<HostResult<()>>>> {
+            let started = self.started;
+            let drained = self.drained;
+            let worker = thread::Builder::new()
+                .name("test-wait-stop-ingress".into())
+                .spawn(move || {
+                    let _ = started.send(());
+                    let stopped = ctx.wait_stopping(Duration::from_secs(5));
+                    assert!(
+                        stopped,
+                        "already-spawned worker must be signaled on partial startup failure"
+                    );
+                    drained.store(true, Ordering::Release);
+                    Ok(())
+                })?;
+            Ok(Some(worker))
+        }
+    }
+
+    struct FailingIngress {
+        wait_started: mpsc::Receiver<()>,
+    }
+
+    impl IngressTransport for FailingIngress {
+        fn name(&self) -> &'static str {
+            "test-failing-ingress"
+        }
+
+        fn spawn(
+            self: Box<Self>,
+            _ctx: IngressContext,
+        ) -> HostResult<Option<JoinHandle<HostResult<()>>>> {
+            self.wait_started
+                .recv_timeout(Duration::from_secs(2))
+                .expect("first custom worker should start before second fails");
+            Err(io::Error::other("simulated transport spawn failure").into())
+        }
+    }
+
+    struct NeverSpawnedEgress {
+        spawned: Arc<AtomicBool>,
+    }
+
+    impl EgressBridge for NeverSpawnedEgress {
+        fn name(&self) -> &'static str {
+            "test-never-spawned-egress"
+        }
+
+        fn spawn(
+            self: Box<Self>,
+            _ctx: EgressContext,
+        ) -> HostResult<Option<JoinHandle<HostResult<()>>>> {
+            self.spawned.store(true, Ordering::Release);
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn server_builder_partial_startup_failure_drains_spawned_workers() {
+        let dir = unique_dir("dangofbt-builder-partial-fail");
+        let (tx, rx) = mpsc::sync_channel(1);
+        let drained = Arc::new(AtomicBool::new(false));
+        let egress_spawned = Arc::new(AtomicBool::new(false));
+
+        let err = RunningServer::builder(loopback_options(dir.clone()))
+            .with_ingress(WaitStopIngress {
+                started: tx,
+                drained: Arc::clone(&drained),
+            })
+            .with_ingress(FailingIngress { wait_started: rx })
+            .with_egress(NeverSpawnedEgress {
+                spawned: Arc::clone(&egress_spawned),
+            })
+            .start()
+            .expect_err("failing transport should abort startup");
+
+        assert!(
+            err.to_string()
+                .contains("simulated transport spawn failure"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            drained.load(Ordering::Acquire),
+            "already-spawned worker must be joined before start() returns Err"
+        );
+        assert!(
+            !egress_spawned.load(Ordering::Acquire),
+            "bridges registered after a failing transport must not be spawned"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

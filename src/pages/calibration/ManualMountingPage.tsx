@@ -256,13 +256,30 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
     const part = tracker?.assignedBone?.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase() ?? "NONE";
     const identity = tracker?.identity;
     if (!identity) return t(`body_part-${part}`);
-    const device = identity.kind === "Persistent" ? identity.hardwareId : null;
-    const name = identity.kind === "Ephemeral" ? identity.name
-      : device?.kind === "Udp" ? `${device.deviceMacOrHost} · ${device.sensorIndex}`
-      : device?.kind === "HidRadio" ? device.wirelessAddr.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase()
-      : device?.kind === "HidRadioV3" ? device.hardwareId.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase()
-      : device?.hardwareId;
-    return `${t(`body_part-${part}`)} · ${name ?? `Tracker ${tracker?.key.slot}`}`;
+    let name: string;
+    if (identity.kind === "Ephemeral") {
+      name = identity.name;
+    } else {
+      const device = identity.hardwareId;
+      switch (device.kind) {
+        case "Udp":
+          name = `${device.deviceMacOrHost} · ${device.sensorIndex}`;
+          break;
+        case "HidRadio":
+          name = device.wirelessAddr.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
+          break;
+        case "HidRadioV3":
+          name = device.hardwareId.map((octet) => octet.toString(16).padStart(2, "0")).join(":").toUpperCase();
+          break;
+        case "External":
+          name = `ext:${device.scheme}:${device.id}`;
+          break;
+        case "Driver":
+          name = device.hardwareId;
+          break;
+      }
+    }
+    return `${t(`body_part-${part}`)} · ${name}`;
   }
 
   return (

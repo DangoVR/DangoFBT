@@ -1,21 +1,8 @@
-use super::{LEGACY_PACKET_SIZE, read_u32};
+use super::{LEGACY_PACKET_SIZE, read_u32, uf2_version};
+use crate::FirmwareInfo;
 
-pub const RECEIVER_OTA_ID: u8 = 0xFE;
 const CHUNK_SIZE: usize = LEGACY_PACKET_SIZE - 3;
 const UF2: u8 = 1;
-
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct FirmwareInfo {
-    pub firmware_version: String,
-    pub firmware_date: String,
-    pub build_time: String,
-    pub firmware_size: u32,
-    pub bootloader_type: u8,
-    pub bootloader_version: Option<[u8; 3]>,
-    pub ota_protocol_version: u8,
-    pub board_target: String,
-    pub flash_base: u32,
-}
 
 #[derive(Debug)]
 pub struct FirmwareInfoAssembler {
@@ -100,14 +87,6 @@ impl FirmwareInfoAssembler {
     }
 }
 
-pub(super) fn uf2_version(bytes: &[u8]) -> Option<[u8; 3]> {
-    let [0xB1, major, minor, patch] = bytes else {
-        return None;
-    };
-    let version = [*major, *minor, *patch];
-    (version != [0; 3]).then_some(version)
-}
-
 fn crc8_ccitt(bytes: &[u8]) -> u8 {
     let mut crc = 0_u8;
     for byte in bytes {
@@ -126,7 +105,7 @@ fn crc8_ccitt(bytes: &[u8]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hid::Command;
+    use crate::hid::{Command, RECEIVER_OTA_ID};
 
     const REPORTS: [[u8; 16]; 6] = [
         *b"\xf1\x03\x00\x01\x04\x09\x08\x5d\xbf\x7d\x45\x23\x05\x00\x01\x01",

@@ -10,12 +10,13 @@ import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type H
 import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
 import { createResetCountdown, formatResetError, FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "../../lib/resetCountdown";
 
-const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
+const transports = ["hid", "wifi", "external", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
 type TrackerPlacement = { key: TrackerKeyId; dongleId?: string; transport: Transport };
 const transportInfo = {
   hid: { label: "home-connection_group-hid", icon: "usb" },
   wifi: { label: "home-connection_group-wifi", icon: "wifi" },
+  external: { label: "settings-sidebar-trackers", icon: "tracker" },
   driver: { label: "home-connection_group-driver", icon: "headset" },
   vrc: { label: "home-connection_group-vrc", icon: "activity" },
   vmc: { label: "home-connection_group-vmc", icon: "activity" },
@@ -117,6 +118,7 @@ function transportOf(tracker: TrackerSummary): Transport {
     case "HidRadio":
     case "HidRadioV3": return "hid";
     case "Udp": return "wifi";
+    case "External": return "external";
     case "Driver": return "driver";
   }
 }
@@ -620,7 +622,14 @@ export function HomePage(props: HomePageProps) {
         label: customLabel(dongle.id),
         icon: "usb", connected: dongle.connected, trackerKeys: [] });
     }
-    const byTransport: Record<Transport, TrackerKeyId[]> = { hid: [], wifi: [], driver: [], vrc: [], vmc: [] };
+    const byTransport: Record<Transport, TrackerKeyId[]> = {
+      hid: [],
+      wifi: [],
+      external: [],
+      driver: [],
+      vrc: [],
+      vmc: [],
+    };
     for (const { key, dongleId, transport } of placements()) {
       if (dongleId !== undefined) {
         let group = dongles.get(dongleId);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use dangofbt_domain::{
     BONE_COUNT, Bone, DongleId, EphemeralOrigin, HardwareTrackerId, ProfileEpoch, Revision,
     TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus, TransportOrigin,
+    TransportPolicy,
 };
 
 use crate::{DongleSummary, MountingMethod, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary};
@@ -171,6 +172,9 @@ impl TrackerFacts {
             TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. }) => {
                 TransportOrigin::Driver
             }
+            TrackerIdentity::Persistent(HardwareTrackerId::External { .. }) => {
+                TransportOrigin::External(TransportPolicy::physical_imu())
+            }
             TrackerIdentity::Ephemeral {
                 origin: EphemeralOrigin::VrChatOsc,
                 ..
@@ -297,11 +301,10 @@ impl HandSlotClass {
 
     #[must_use]
     pub const fn for_origin(origin: TransportOrigin) -> Self {
-        match origin {
-            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
-                Self::External
-            }
-            _ => Self::Physical,
+        if origin.policy().is_external_output() {
+            Self::External
+        } else {
+            Self::Physical
         }
     }
 }
@@ -611,10 +614,7 @@ impl TrackerRegistry {
             entry.summary.assigned_bone.is_some()
                 && entry.summary.status.is_present()
                 && !entry.calibration.needs_mounting_reset
-                && matches!(
-                    entry.facts.origin,
-                    TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
-                )
+                && !entry.facts.origin.policy().is_external_output()
                 && entry.facts.imu_type.is_some()
                 && !entry.facts.has_position
         })

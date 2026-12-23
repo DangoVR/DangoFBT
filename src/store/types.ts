@@ -33,7 +33,8 @@ export type HardwareTrackerId =
   | { readonly kind: "Udp"; readonly deviceMacOrHost: string; readonly sensorIndex: number }
   | { readonly kind: "HidRadio"; readonly wirelessAddr: readonly [number, number, number, number, number, number] }
   | { readonly kind: "HidRadioV3"; readonly hardwareId: readonly [number, number, number, number, number, number, number, number] }
-  | { readonly kind: "Driver"; readonly hardwareId: string };
+  | { readonly kind: "Driver"; readonly hardwareId: string }
+  | { readonly kind: "External"; readonly scheme: string; readonly id: string };
 export type TrackerIdentity =
   | { readonly kind: "Persistent"; readonly hardwareId: HardwareTrackerId }
   | { readonly kind: "Ephemeral"; readonly origin: "VrChatOsc" | "Vmc" | "SessionOnlyHardware"; readonly name: string };
@@ -45,6 +46,7 @@ export function persistentTrackerId(row: TrackerSummary): string | undefined {
   switch (id.kind) {
     case "Udp": return `udp:${id.deviceMacOrHost}:${id.sensorIndex}`;
     case "Driver": return `driver:${id.hardwareId}`;
+    case "External": return `ext:${id.scheme}:${id.id}`;
     case "HidRadio":
     case "HidRadioV3": {
       const bytes = id.kind === "HidRadio" ? id.wirelessAddr : id.hardwareId;

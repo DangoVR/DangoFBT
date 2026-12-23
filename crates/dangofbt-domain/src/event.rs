@@ -65,7 +65,273 @@ pub struct RawSample {
     pub mag_ut: Option<Vector<SensorSpace>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
+/// Timeout and sleep-state watchdog strategy for a tracker transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
+#[repr(u8)]
+pub enum WatchdogPolicy {
+    /// Transport manages its own liveness (no engine watchdog).
+    None = 0,
+    /// Two-stage UDP watchdog (`Ok -> TimedOut -> Disconnected`).
+    UdpTwoStage = 1,
+    /// Fixed 2 s radio watchdog (`Ok -> Sleeping | TimedOut`).
+    RadioFixed2s = 2,
+}
+
+/// Capability and behavior flags governing how the engine and state layers treat a transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
+pub struct TransportPolicy {
+    flags: u16,
+    watchdog: WatchdogPolicy,
+    head_priority: Option<u8>,
+    route_output: Option<RoutingOutput>,
+}
+
+impl TransportPolicy {
+    /// External bridge/output rather than a physical wearable IMU.
+    pub const EXTERNAL_OUTPUT: u16 = 1 << 0;
+    /// Automatically assigns `meta.intended_role` on registration or config import.
+    pub const INITIAL_AUTO_ASSIGN_INTENDED_ROLE: u16 = 1 << 1;
+    /// Reports linear acceleration in sensor space requiring `TrackerCalibration` rotation.
+    pub const SENSOR_SPACE_ACCEL: u16 = 1 << 2;
+    /// Participates in rest-calibration, full-reset, and mounting checklist steps.
+    pub const CHECKLIST_RADIO: u16 = 1 << 3;
+    /// Supports Wake-on-Motion sleep windows, silent timeout wake, stationary hold, and skips offline sibling fallback.
+    pub const SUPPORTS_WOM_SLEEP: u16 = 1 << 4;
+    /// Requires a fresh post-gap heartbeat during AutoBone recording after a continuity gap.
+    pub const NEEDS_HEARTBEAT_AFTER_GAP: u16 = 1 << 5;
+    /// Firmware-supplied first-time position auto-assignment alongside the UDP identity gate.
+    pub const AUTO_ASSIGN_FIRST_POSITION: u16 = 1 << 6;
+    /// Eligible as an AutoBone head source.
+    pub const AUTOBONE_HEAD: u16 = 1 << 7;
+    /// Eligible as an AutoBone body source.
+    pub const AUTOBONE_BODY: u16 = 1 << 8;
+    /// Supplies optical room controller poses and fallback dependency channel attribution.
+    pub const OPTICAL_ROOM_CONTROLLER: u16 = 1 << 9;
+    /// Counts toward SteamVR driver connection status and the Driver-Head route compatibility exception.
+    pub const DRIVER_CONNECTION_STATUS: u16 = 1 << 10;
+    /// Filters ~100 ms OpenVR head-pose rewinds.
+    pub const FILTER_HEAD_REWIND: u16 = 1 << 11;
+    /// Deduplicates unchanged polled poses when counting TPS.
+    pub const DEDUP_REPEATED_POSES: u16 = 1 << 12;
+    /// Counts as an HMD candidate for the unassigned-HMD checklist step.
+    pub const CHECKLIST_HMD: u16 = 1 << 13;
+    /// Counts as a SteamVR hand controller for the hand-routing checklist step.
+    pub const CHECKLIST_HAND_CONTROLLER: u16 = 1 << 14;
+    /// Counts as a wearable hand source for the hand-routing checklist step.
+    pub const CHECKLIST_WEARABLE_HAND: u16 = 1 << 15;
+
+    /// Baseline policy for an external physical wearable IMU transport.
+    #[must_use]
+    pub const fn physical_imu() -> Self {
+        Self {
+            flags: Self::SENSOR_SPACE_ACCEL
+                | Self::CHECKLIST_RADIO
+                | Self::AUTOBONE_BODY
+                | Self::CHECKLIST_WEARABLE_HAND,
+            watchdog: WatchdogPolicy::RadioFixed2s,
+            head_priority: None,
+            route_output: None,
+        }
+    }
+
+    /// Baseline policy for an external bridge/output transport.
+    #[must_use]
+    pub const fn external_bridge(output: Option<RoutingOutput>) -> Self {
+        Self {
+            flags: Self::EXTERNAL_OUTPUT | Self::INITIAL_AUTO_ASSIGN_INTENDED_ROLE,
+            watchdog: WatchdogPolicy::None,
+            head_priority: None,
+            route_output: output,
+        }
+    }
+
+    /// Sets or clears one or more policy flag bits.
+    #[must_use]
+    pub const fn with_flag(mut self, flag: u16, enabled: bool) -> Self {
+        if enabled {
+            self.flags |= flag;
+        } else {
+            self.flags &= !flag;
+        }
+        self
+    }
+
+    /// Sets the watchdog policy.
+    #[must_use]
+    pub const fn with_watchdog(mut self, watchdog: WatchdogPolicy) -> Self {
+        self.watchdog = watchdog;
+        self
+    }
+
+    /// Enables or disables Wake-on-Motion sleep handling.
+    #[must_use]
+    pub const fn with_wom_sleep(self, enabled: bool) -> Self {
+        self.with_flag(Self::SUPPORTS_WOM_SLEEP, enabled)
+    }
+
+    /// Sets head auto-restore priority (lower number wins; `None` disables auto-restore).
+    #[must_use]
+    pub const fn with_head_priority(mut self, head_priority: Option<u8>) -> Self {
+        self.head_priority = head_priority;
+        self
+    }
+
+    /// Sets the output route controlled by sessions of this transport.
+    #[must_use]
+    pub const fn with_route_output(mut self, route_output: Option<RoutingOutput>) -> Self {
+        self.route_output = route_output;
+        self
+    }
+
+    /// Returns the raw capability flag bitmask.
+    #[inline]
+    #[must_use]
+    pub const fn flags(self) -> u16 {
+        self.flags
+    }
+
+    #[inline]
+    #[must_use]
+    const fn has(self, flag: u16) -> bool {
+        self.flags & flag != 0
+    }
+
+    /// True for external bridges/outputs (`Driver | VrChatOsc | Vmc`) rather than physical wearable IMUs.
+    #[inline]
+    #[must_use]
+    pub const fn is_external_output(self) -> bool {
+        self.has(Self::EXTERNAL_OUTPUT)
+    }
+
+    /// True if registration and config import auto-assign `meta.intended_role`.
+    #[inline]
+    #[must_use]
+    pub const fn auto_assigns_intended_role(self) -> bool {
+        self.has(Self::INITIAL_AUTO_ASSIGN_INTENDED_ROLE)
+    }
+
+    /// True if acceleration samples arrive in sensor space and must be rotated via `TrackerCalibration`.
+    #[inline]
+    #[must_use]
+    pub const fn accel_in_sensor_space(self) -> bool {
+        self.has(Self::SENSOR_SPACE_ACCEL)
+    }
+
+    /// True if trackers participate in radio rest-calibration, full-reset, and mounting checklist steps.
+    #[inline]
+    #[must_use]
+    pub const fn checklist_radio(self) -> bool {
+        self.has(Self::CHECKLIST_RADIO)
+    }
+
+    /// True if the transport uses Wake-on-Motion sleep windows and stationary hold.
+    #[inline]
+    #[must_use]
+    pub const fn supports_wom_sleep(self) -> bool {
+        self.has(Self::SUPPORTS_WOM_SLEEP)
+    }
+
+    /// True if AutoBone must wait for a post-gap heartbeat after continuity gaps.
+    #[inline]
+    #[must_use]
+    pub const fn needs_heartbeat_after_gap(self) -> bool {
+        self.has(Self::NEEDS_HEARTBEAT_AFTER_GAP)
+    }
+
+    /// True if first-time firmware position hints may auto-assign an unassigned tracker.
+    #[inline]
+    #[must_use]
+    pub const fn auto_assigns_first_position(self) -> bool {
+        self.has(Self::AUTO_ASSIGN_FIRST_POSITION)
+    }
+
+    /// True if the transport is valid as an AutoBone head source.
+    #[inline]
+    #[must_use]
+    pub const fn autobone_head(self) -> bool {
+        self.has(Self::AUTOBONE_HEAD)
+    }
+
+    /// True if the transport is valid as an AutoBone body source.
+    #[inline]
+    #[must_use]
+    pub const fn autobone_body(self) -> bool {
+        self.has(Self::AUTOBONE_BODY)
+    }
+
+    /// True if the transport provides optical room controller poses and fallback dependency channels.
+    #[inline]
+    #[must_use]
+    pub const fn optical_room_controller(self) -> bool {
+        self.has(Self::OPTICAL_ROOM_CONTROLLER)
+    }
+
+    /// True if sessions represent the SteamVR driver connection.
+    #[inline]
+    #[must_use]
+    pub const fn is_driver_connection(self) -> bool {
+        self.has(Self::DRIVER_CONNECTION_STATUS)
+    }
+
+    /// True if head poses undergo OpenVR rewind filtering.
+    #[inline]
+    #[must_use]
+    pub const fn filters_head_rewind(self) -> bool {
+        self.has(Self::FILTER_HEAD_REWIND)
+    }
+
+    /// True if unchanged polled poses are deduplicated for TPS counting.
+    #[inline]
+    #[must_use]
+    pub const fn dedups_repeated_poses(self) -> bool {
+        self.has(Self::DEDUP_REPEATED_POSES)
+    }
+
+    /// True if head-intended trackers count as HMDs in the checklist.
+    #[inline]
+    #[must_use]
+    pub const fn checklist_hmd(self) -> bool {
+        self.has(Self::CHECKLIST_HMD)
+    }
+
+    /// True if hand-assigned trackers count as SteamVR hand controllers in the checklist.
+    #[inline]
+    #[must_use]
+    pub const fn checklist_hand_controller(self) -> bool {
+        self.has(Self::CHECKLIST_HAND_CONTROLLER)
+    }
+
+    /// True if hand-assigned trackers count as wearable hand sources in the checklist.
+    #[inline]
+    #[must_use]
+    pub const fn checklist_wearable_hand(self) -> bool {
+        self.has(Self::CHECKLIST_WEARABLE_HAND)
+    }
+
+    /// Watchdog policy applied to sessions of this transport.
+    #[inline]
+    #[must_use]
+    pub const fn watchdog(self) -> WatchdogPolicy {
+        self.watchdog
+    }
+
+    /// Head auto-restore priority (lower number wins), or `None` if ineligible.
+    #[inline]
+    #[must_use]
+    pub const fn head_priority(self) -> Option<u8> {
+        self.head_priority
+    }
+
+    /// Output route toggled by sessions of this transport, if any.
+    #[inline]
+    #[must_use]
+    pub const fn route_output(self) -> Option<RoutingOutput> {
+        self.route_output
+    }
+}
+
+/// Source transport for an engine session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TransportOrigin {
     Udp,
     HidLegacy,
@@ -73,6 +339,81 @@ pub enum TransportOrigin {
     Driver,
     VrChatOsc,
     Vmc,
+    External(TransportPolicy),
+}
+
+impl TransportOrigin {
+    /// Returns the capability policy governing how the engine and state layers handle this origin.
+    #[inline]
+    #[must_use]
+    pub const fn policy(self) -> TransportPolicy {
+        match self {
+            Self::Udp => TransportPolicy {
+                flags: TransportPolicy::SENSOR_SPACE_ACCEL
+                    | TransportPolicy::CHECKLIST_RADIO
+                    | TransportPolicy::AUTO_ASSIGN_FIRST_POSITION
+                    | TransportPolicy::AUTOBONE_BODY
+                    | TransportPolicy::CHECKLIST_WEARABLE_HAND,
+                watchdog: WatchdogPolicy::UdpTwoStage,
+                head_priority: None,
+                route_output: None,
+            },
+            Self::HidLegacy => TransportPolicy {
+                flags: TransportPolicy::SENSOR_SPACE_ACCEL
+                    | TransportPolicy::CHECKLIST_RADIO
+                    | TransportPolicy::SUPPORTS_WOM_SLEEP
+                    | TransportPolicy::AUTOBONE_BODY
+                    | TransportPolicy::CHECKLIST_WEARABLE_HAND,
+                watchdog: WatchdogPolicy::RadioFixed2s,
+                head_priority: Some(3),
+                route_output: None,
+            },
+            Self::HidV3 => TransportPolicy {
+                flags: TransportPolicy::SENSOR_SPACE_ACCEL
+                    | TransportPolicy::CHECKLIST_RADIO
+                    | TransportPolicy::SUPPORTS_WOM_SLEEP
+                    | TransportPolicy::NEEDS_HEARTBEAT_AFTER_GAP
+                    | TransportPolicy::AUTOBONE_BODY
+                    | TransportPolicy::CHECKLIST_WEARABLE_HAND,
+                watchdog: WatchdogPolicy::RadioFixed2s,
+                head_priority: Some(3),
+                route_output: None,
+            },
+            Self::Driver => TransportPolicy {
+                flags: TransportPolicy::EXTERNAL_OUTPUT
+                    | TransportPolicy::INITIAL_AUTO_ASSIGN_INTENDED_ROLE
+                    | TransportPolicy::AUTOBONE_HEAD
+                    | TransportPolicy::AUTOBONE_BODY
+                    | TransportPolicy::OPTICAL_ROOM_CONTROLLER
+                    | TransportPolicy::DRIVER_CONNECTION_STATUS
+                    | TransportPolicy::FILTER_HEAD_REWIND
+                    | TransportPolicy::DEDUP_REPEATED_POSES
+                    | TransportPolicy::CHECKLIST_HMD
+                    | TransportPolicy::CHECKLIST_HAND_CONTROLLER,
+                watchdog: WatchdogPolicy::None,
+                head_priority: Some(0),
+                route_output: Some(RoutingOutput::Driver),
+            },
+            Self::VrChatOsc => TransportPolicy {
+                flags: TransportPolicy::EXTERNAL_OUTPUT
+                    | TransportPolicy::INITIAL_AUTO_ASSIGN_INTENDED_ROLE
+                    | TransportPolicy::AUTOBONE_HEAD
+                    | TransportPolicy::CHECKLIST_HMD,
+                watchdog: WatchdogPolicy::None,
+                head_priority: Some(1),
+                route_output: Some(RoutingOutput::VrChat),
+            },
+            Self::Vmc => TransportPolicy {
+                flags: TransportPolicy::EXTERNAL_OUTPUT
+                    | TransportPolicy::INITIAL_AUTO_ASSIGN_INTENDED_ROLE
+                    | TransportPolicy::CHECKLIST_WEARABLE_HAND,
+                watchdog: WatchdogPolicy::None,
+                head_priority: Some(2),
+                route_output: Some(RoutingOutput::Vmc),
+            },
+            Self::External(policy) => policy,
+        }
+    }
 }
 
 pub const ROUTE_DRIVER: u8 = RoutingOutput::Driver.bit();
@@ -849,5 +1190,157 @@ mod tests {
         assert!(TrackerStatus::Occluded.active().is_none());
         assert!(TrackerStatus::Occluded.is_present());
         assert!(!TrackerStatus::Disconnected.is_present());
+    }
+
+    #[test]
+    fn built_in_transport_policies_match_protocol_matrix() {
+        let origins = [
+            TransportOrigin::Udp,
+            TransportOrigin::HidLegacy,
+            TransportOrigin::HidV3,
+            TransportOrigin::Driver,
+            TransportOrigin::VrChatOsc,
+            TransportOrigin::Vmc,
+        ];
+        assert_eq!(
+            origins.map(|o| o.policy().is_external_output()),
+            [false, false, false, true, true, true]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().auto_assigns_intended_role()),
+            [false, false, false, true, true, true]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().accel_in_sensor_space()),
+            [true, true, true, false, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().checklist_radio()),
+            [true, true, true, false, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().supports_wom_sleep()),
+            [false, true, true, false, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().needs_heartbeat_after_gap()),
+            [false, false, true, false, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().auto_assigns_first_position()),
+            [true, false, false, false, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().autobone_head()),
+            [false, false, false, true, true, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().autobone_body()),
+            [true, true, true, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().optical_room_controller()),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().is_driver_connection()),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().filters_head_rewind()),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().dedups_repeated_poses()),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().checklist_hmd()),
+            [false, false, false, true, true, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().checklist_hand_controller()),
+            [false, false, false, true, false, false]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().checklist_wearable_hand()),
+            [true, true, true, false, false, true]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().watchdog()),
+            [
+                WatchdogPolicy::UdpTwoStage,
+                WatchdogPolicy::RadioFixed2s,
+                WatchdogPolicy::RadioFixed2s,
+                WatchdogPolicy::None,
+                WatchdogPolicy::None,
+                WatchdogPolicy::None,
+            ]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().head_priority()),
+            [None, Some(3), Some(3), Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(
+            origins.map(|o| o.policy().route_output()),
+            [
+                None,
+                None,
+                None,
+                Some(RoutingOutput::Driver),
+                Some(RoutingOutput::VrChat),
+                Some(RoutingOutput::Vmc),
+            ]
+        );
+    }
+
+    #[test]
+    fn external_transport_policy_builders_and_bincode_round_trip() {
+        let imu = TransportPolicy::physical_imu()
+            .with_wom_sleep(true)
+            .with_watchdog(WatchdogPolicy::UdpTwoStage)
+            .with_head_priority(Some(4));
+        assert!(!imu.is_external_output());
+        assert!(imu.accel_in_sensor_space());
+        assert!(imu.checklist_radio());
+        assert!(imu.autobone_body());
+        assert!(imu.checklist_wearable_hand());
+        assert!(imu.supports_wom_sleep());
+        assert_eq!(imu.watchdog(), WatchdogPolicy::UdpTwoStage);
+        assert_eq!(imu.head_priority(), Some(4));
+        assert_eq!(imu.route_output(), None);
+        assert_eq!(TransportOrigin::External(imu).policy(), imu);
+
+        let bridge = TransportPolicy::external_bridge(Some(RoutingOutput::Vmc))
+            .with_flag(TransportPolicy::CHECKLIST_HMD, true)
+            .with_route_output(Some(RoutingOutput::VrChat));
+        assert!(bridge.is_external_output());
+        assert!(bridge.auto_assigns_intended_role());
+        assert!(bridge.checklist_hmd());
+        assert!(!bridge.is_driver_connection());
+        assert_eq!(bridge.watchdog(), WatchdogPolicy::None);
+        assert_eq!(bridge.route_output(), Some(RoutingOutput::VrChat));
+
+        let config = bincode::config::standard();
+        for (expected_tag, origin) in [
+            (0u8, TransportOrigin::Udp),
+            (1, TransportOrigin::HidLegacy),
+            (2, TransportOrigin::HidV3),
+            (3, TransportOrigin::Driver),
+            (4, TransportOrigin::VrChatOsc),
+            (5, TransportOrigin::Vmc),
+        ] {
+            let encoded = bincode::encode_to_vec(origin, config).unwrap();
+            assert_eq!(encoded, [expected_tag]);
+            let (decoded, _): (TransportOrigin, _) =
+                bincode::decode_from_slice(&encoded, config).unwrap();
+            assert_eq!(decoded, origin);
+        }
+        let custom = TransportOrigin::External(imu);
+        let encoded = bincode::encode_to_vec(custom, config).unwrap();
+        assert_eq!(encoded[0], 6);
+        let (decoded, _): (TransportOrigin, _) =
+            bincode::decode_from_slice(&encoded, config).unwrap();
+        assert_eq!(decoded, custom);
     }
 }

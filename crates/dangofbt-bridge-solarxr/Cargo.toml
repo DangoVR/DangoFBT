@@ -1,0 +1,24 @@
+[package]
+name = "dangofbt-bridge-solarxr"
+description = "SolarXR RPC, driver protocol, WebSocket, and desktop IPC bridge for DangoFBT."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["ipc", "ws"]
+ipc = ["dangofbt-protocol/ipc"]
+ws = []
+
+[dependencies]
+dangofbt-domain.workspace = true
+dangofbt-state.workspace = true
+dangofbt-engine.workspace = true
+dangofbt-host-core = { path = "../dangofbt-host-core" }
+dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false, features = ["solarxr"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net", "process"] }

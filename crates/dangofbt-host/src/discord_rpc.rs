@@ -8,8 +8,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::server_logs::{LogLevel, ServerLogBuffer};
-use crate::steamvr_status::json_escape;
+#[cfg(test)]
+use dangofbt_host_core::brand;
+use dangofbt_host_core::{LogLevel, ServerLogBuffer, json_escape};
 
 /// Environment variable supplying the Discord Application Client ID for Rich Presence.
 pub const DANGOFBT_DISCORD_CLIENT_ID_ENV: &str = "DANGOFBT_DISCORD_CLIENT_ID";
@@ -567,7 +568,7 @@ mod tests {
             rx: Cursor::new(ok_reply),
             writes: Vec::new(),
         };
-        let brand_label = format!("{} {}", crate::brand::APP_NAME, crate::brand::APP_VERSION);
+        let brand_label = format!("{} {}", brand::APP_NAME, brand::APP_VERSION);
         send_activity(
             &mut pipe,
             42,

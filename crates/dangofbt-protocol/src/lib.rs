@@ -3,27 +3,54 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "bvh")]
 pub mod bvh;
+pub mod fallback;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
 pub mod hid;
+#[cfg(feature = "ipc")]
 pub mod ipc;
+#[cfg(feature = "osc-wire")]
 pub mod osc;
+#[cfg(feature = "serial-ota")]
 pub mod serial_ota;
+#[cfg(feature = "solarxr")]
 pub mod solarxr;
+#[cfg(feature = "udp")]
 pub mod udp;
+#[cfg(feature = "vmc")]
 pub mod vmc;
 
 use std::fmt;
 
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub use hid::SLIME_HID_SERVER_HELLO as SERVER_HELLO_HID_REPORT;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
 pub use hid::{HidProtocolVersion, SLIME_HID_SERVER_HELLO, SlimeHidDecoder};
-pub use ipc::{
-    DESKTOP_IPC_MAX_FRAME_BYTES, DESKTOP_IPC_SOCKET_NAME, SLIMEVR_COMPAT_IPC_SOCKET_NAME,
-};
-pub use udp::DEFAULT_UDP_TRACKER_PORT;
 
+pub const DEFAULT_UDP_TRACKER_PORT: u16 = 6969;
 pub const DEFAULT_SOLARXR_WS_PORT: u16 = 21115;
 pub const SLIMEVR_COMPAT_SOLARXR_WS_PORT: u16 = 21110;
-pub use hid::SLIME_HID_SERVER_HELLO as SERVER_HELLO_HID_REPORT;
-pub use ipc::DESKTOP_IPC_MAX_FRAME_BYTES as MAX_DESKTOP_IPC_FRAME_BYTES;
+/// Primary desktop IPC socket name used by DangoFBT.
+pub const DESKTOP_IPC_SOCKET_NAME: &str = "DangoFBTRpc";
+/// Legacy SlimeVR-compatible desktop IPC socket name.
+pub const SLIMEVR_COMPAT_IPC_SOCKET_NAME: &str = "SlimeVRRpc";
+/// Maximum total frame length, including the four-byte header.
+pub const DESKTOP_IPC_MAX_FRAME_BYTES: usize = 256 * 1024;
+pub const MAX_DESKTOP_IPC_FRAME_BYTES: usize = DESKTOP_IPC_MAX_FRAME_BYTES;
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct FirmwareInfo {
+    pub firmware_version: String,
+    pub firmware_date: String,
+    pub build_time: String,
+    pub firmware_size: u32,
+    pub bootloader_type: u8,
+    pub bootloader_version: Option<[u8; 3]>,
+    pub ota_protocol_version: u8,
+    pub board_target: String,
+    pub flash_base: u32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodeError(pub &'static str);
@@ -36,6 +63,7 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+#[cfg(any(feature = "udp", feature = "hid-legacy", feature = "hid-v3"))]
 // Both tracker transports rotate IMU attitudes by -90 degrees about X.
 // Multiply on the left without normalizing: the domain retains the observed polarity.
 fn tracker_axes([x, y, z, w]: [f32; 4]) -> [f32; 4] {

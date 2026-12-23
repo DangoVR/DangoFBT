@@ -3,8 +3,7 @@ use std::time::Duration;
 
 use dangofbt_domain::{
     BONE_COUNT, Bone, BoneSpace, FusionRestState, MonoTime, Point, PoseTime, RawRotation,
-    RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackingSpace, TransportOrigin,
-    Vector, WorldSpace,
+    RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackingSpace, Vector, WorldSpace,
 };
 use dangofbt_solver::{
     AccelerationSample, ResetLifecycle, StepMotion, StepMountingAlgorithm, StepMountingStatus,
@@ -119,10 +118,7 @@ pub(super) fn fresh_rotation(input: &TrackerInput, at: MonoTime) -> bool {
 pub(super) fn held_hid_rotation(input: &TrackerInput, bone: Bone, at: MonoTime) -> bool {
     bone != Bone::Head
         && input.position.is_none()
-        && matches!(
-            input.origin,
-            TransportOrigin::HidLegacy | TransportOrigin::HidV3
-        )
+        && input.origin.policy().supports_wom_sleep()
         && rotation_within(input, at, MAX_STATIONARY_HOLD)
 }
 
@@ -674,10 +670,7 @@ impl World {
                     cursor.acceleration = Some(stamp.0);
                     continue;
                 }
-                let acceleration = if matches!(
-                    input.origin,
-                    TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
-                ) {
+                let acceleration = if input.origin.policy().accel_in_sensor_space() {
                     input.calibration.world_acceleration(raw, 0.0, acceleration)
                 } else {
                     acceleration.into_space()

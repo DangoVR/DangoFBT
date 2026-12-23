@@ -338,6 +338,7 @@ fn read_array<const N: usize>(data: &mut &[u8]) -> Result<[u8; N], DecodeError> 
     Ok(*value)
 }
 
+#[cfg(feature = "osc")]
 pub mod vrchat {
     //! VRChat full-body tracking and head yaw alignment messages.
 
@@ -557,6 +558,7 @@ pub mod vrchat {
     }
 }
 
+#[cfg(feature = "osc")]
 pub mod oscquery {
     //! The JSON body of an OSCQuery host-info response.
 
@@ -694,6 +696,7 @@ pub mod oscquery {
     }
 }
 
+#[cfg(feature = "osc")]
 pub mod mdns {
     //! DNS-SD queries and mDNS service announcements for OSCQuery discovery.
 
@@ -1059,9 +1062,11 @@ pub mod mdns {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "osc")]
     use dangofbt_domain::{
         BindingOffset, Bone, BoneSpace, BoneState, Metres, Point, Rotation, Vector, WorldSpace,
     };
+    #[cfg(feature = "osc")]
     use std::net::Ipv4Addr;
 
     #[test]
@@ -1178,6 +1183,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "osc")]
     fn message(packet: &OscPacket) -> &OscMessage {
         let OscPacket::Message(message) = packet else {
             panic!("expected message")
@@ -1185,6 +1191,7 @@ mod tests {
         message
     }
 
+    #[cfg(feature = "osc")]
     fn assert_float_args(message: &OscMessage, expected: &[f32]) {
         assert_eq!(message.args.len(), expected.len());
         for (arg, &want) in message.args.iter().zip(expected) {
@@ -1199,6 +1206,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn vrchat_tracking_and_head_yaw_match_coordinate_goldens() {
         let pose = BoneState::new(Point::ORIGIN, Point::new(1.0, 2.0, 3.0), Rotation::IDENTITY)
@@ -1267,6 +1275,7 @@ mod tests {
         assert!(vrchat::tracking_bundle(|_| None, |_| true, |_, _| unreachable!()).is_none());
     }
 
+    #[cfg(feature = "osc")]
     fn decoded_tracking(bundle: OscBundle) -> OscBundle {
         let mut bytes = Vec::new();
         encode(&OscPacket::Bundle(bundle), &mut bytes).unwrap();
@@ -1276,6 +1285,7 @@ mod tests {
         decoded
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn vrchat_offsets_turn_with_all_numbered_trackers_before_unity_conversion() {
         let turned = BoneState::new(
@@ -1311,6 +1321,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn vrchat_knee_binding_leaves_foot_head_toes_and_rotations_unchanged() {
         let seated = BoneState::new(
@@ -1353,6 +1364,7 @@ mod tests {
         assert_eq!(shifted.contents[3..], expected.contents[3..]);
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn vrchat_toe_extension_uses_foot_relative_angles_and_big_toe_splay_sign() {
         let rest_foot_orient =
@@ -1398,6 +1410,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn oscquery_host_info_json_matches_defaults_and_escaped_optional_fields() {
         let info = oscquery::HostInfo::new("DangoFBT", "127.0.0.1", 9001);
@@ -1420,6 +1433,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn mdns_announcement_and_host_response_match_uncompressed_wire_goldens() {
         let service = mdns::Service {
@@ -1457,6 +1471,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn mdns_compressed_questions_and_resource_names_match_wire_goldens() {
         use mdns::{Question, Record, RecordData, RecordType};
@@ -1530,6 +1545,7 @@ mod tests {
         assert!(mdns::decode_questions(cycle).is_err());
     }
 
+    #[cfg(feature = "osc")]
     #[test]
     fn vrchat_head_yaw_align_avoids_gimbal_lock_when_lying_horizontally() {
         use std::f32::consts::{FRAC_PI_2, PI};

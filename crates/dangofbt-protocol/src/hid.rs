@@ -1,23 +1,33 @@
 //! SlimeNRF report negotiation, legacy and v3 packet codecs, and ingress projection.
 
 use std::borrow::Cow;
+#[cfg(feature = "hid-v3")]
 use std::num::NonZeroU16;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    ActiveStatus, Bone, CaptureTime, ChannelIndex, DongleHardwareMeta, DongleId, FusionBackend,
-    FusionRestState, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseTime, RawRotation,
-    RawSample, SessionId, TrackerCalibrationEvent, TrackerCalibrationKind,
-    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
-    TrackerHardwareMeta, TrackerIdentity, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
-    TrackerStatus, TransportOrigin, Vector,
+    ActiveStatus, Bone, CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel,
+    MonoTime, PoseTime, RawRotation, RawSample, SessionId, TrackerFirmwareEvent,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, Vector,
+};
+#[cfg(feature = "hid-v3")]
+use dangofbt_domain::{DongleHardwareMeta, DongleId};
+#[cfg(feature = "hid-legacy-ext")]
+use dangofbt_domain::{
+    FusionBackend, FusionRestState, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEventKind, TrackerPowerPhase,
+    TrackerRestDetail, TrackerRestState,
 };
 
+pub use crate::FirmwareInfo;
 use crate::{DecodeError, tracker_axes};
 
+#[cfg(feature = "hid-legacy-ext")]
 mod firmware_info;
-pub use firmware_info::{FirmwareInfo, FirmwareInfoAssembler, RECEIVER_OTA_ID};
+#[cfg(feature = "hid-legacy-ext")]
+pub use firmware_info::FirmwareInfoAssembler;
 
+pub const RECEIVER_OTA_ID: u8 = 0xFE;
 pub const HID_REPORT_SIZE: usize = 64;
 pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
 pub const RCV_HID_TYPE_CMD: u8 = 254;
@@ -35,9 +45,13 @@ pub const TRACKER_EVENT_STATUS_OK: u8 = 0;
 pub const TRACKER_EVENT_STATUS_ENOENT: u8 = 4;
 const LEGACY_PACKET_SIZE: usize = 16;
 const ALL_TRACKERS: u8 = 255;
+#[cfg(feature = "hid-v3")]
 const HID_TIME_UNKNOWN: u64 = u32::MAX as u64;
+#[cfg(feature = "hid-v3")]
 const SEQ_LATE_WINDOW: u8 = 32;
+#[cfg(feature = "hid-v3")]
 const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(1);
+#[cfg(feature = "hid-legacy-ext")]
 const TRACKER_EVENT_WOM_ADVANCE: Duration = Duration::from_secs(5);
 
 /// Protocol version selected by host negotiation or first-report auto-detection.
@@ -407,6 +421,16 @@ fn legacy_telemetry(raw: &[u8]) -> Telemetry {
     }
 }
 
+#[cfg(feature = "hid-legacy")]
+fn uf2_version(bytes: &[u8]) -> Option<[u8; 3]> {
+    let [0xB1, major, minor, patch] = bytes else {
+        return None;
+    };
+    let version = [*major, *minor, *patch];
+    (version != [0; 3]).then_some(version)
+}
+
+#[cfg(feature = "hid-legacy-ext")]
 fn decode_tracker_events_ack(raw: &[u8]) -> Option<TrackerEventsAck> {
     if raw[0] != RCV_HID_TYPE_CMD_ACK || raw[1] == 0 || raw[2] != RCV_HID_OP_TRACKER_EVENTS {
         return None;
@@ -423,6 +447,7 @@ fn decode_tracker_events_ack(raw: &[u8]) -> Option<TrackerEventsAck> {
     })
 }
 
+#[cfg(feature = "hid-legacy-ext")]
 fn decode_legacy_tracker_event(raw: &[u8]) -> Option<(u8, TrackerFirmwareEvent)> {
     if raw[0] != RCV_HID_TYPE_CMD_ACK || raw[1] != 0 {
         return None;
@@ -627,14 +652,16 @@ fn legacy_data(raw: &[u8]) -> Option<TrackerData<'_>> {
             action: action(),
             rssi_dbm,
         },
+        #[cfg(feature = "hid-legacy")]
         255 => TrackerData::LegacyRegister {
             address: std::array::from_fn(|index| raw[7 - index]),
-            bootloader_version: firmware_info::uf2_version(&raw[8..12]),
+            bootloader_version: uf2_version(&raw[8..12]),
         },
         _ => return None,
     })
 }
 
+#[cfg(feature = "hid-v3")]
 fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
     let bytes = &raw[4..];
     let text = || String::from_utf8_lossy(bytes);
@@ -656,6 +683,7 @@ fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
     })
 }
 
+#[cfg(feature = "hid-v3")]
 fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
     let id = *bytes.get(1)?;
     if id == 0
@@ -687,6 +715,7 @@ fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
     })
 }
 
+#[cfg(feature = "hid-v3")]
 fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
     let id = raw[1];
     let time = |offset| match read_u64(&raw[offset..]) {
@@ -785,6 +814,7 @@ fn v3_tracker_data(raw: &[u8]) -> Option<TrackerData<'_>> {
 
 /// Inspects a report for a valid v3 `DongleInfo::Basic` (packet 205, subtype 1)
 /// and returns its declared protocol version (defaulting to 3 for 12-byte Basic packets).
+#[cfg(feature = "hid-v3")]
 #[must_use]
 pub fn v3_basic_dongle_protocol_version(report: &[u8]) -> Option<u8> {
     if report.get(1) != Some(&205) || report.get(2) != Some(&1) {
@@ -802,6 +832,7 @@ pub fn v3_basic_dongle_protocol_version(report: &[u8]) -> Option<u8> {
     }
 }
 
+#[cfg(feature = "hid-v3")]
 fn has_legacy_register_slot(report: &[u8]) -> bool {
     report.len().is_multiple_of(LEGACY_PACKET_SIZE)
         && report
@@ -819,6 +850,7 @@ fn has_legacy_register_slot(report: &[u8]) -> bool {
 /// Returns `true` when `report` unambiguously matches non-Basic v3 traffic
 /// (non-Basic `DongleInfo`, `TrackerList`, or a v3 bundle padded with `seq=0` RSSI
 /// packets) so host negotiation does not misclassify an active v3 stream as Legacy.
+#[cfg(feature = "hid-v3")]
 #[must_use]
 pub fn is_v3_non_basic_report(report: &[u8]) -> bool {
     if report.is_empty() || report.len() > HID_REPORT_SIZE || has_legacy_register_slot(report) {
@@ -862,6 +894,7 @@ pub fn is_v3_non_basic_report(report: &[u8]) -> bool {
 pub struct ReportPackets<'a> {
     version: HidProtocolVersion,
     bytes: &'a [u8],
+    #[cfg(feature = "hid-v3")]
     at_full_report_start: bool,
 }
 
@@ -869,10 +902,14 @@ impl<'a> ReportPackets<'a> {
     /// Uses a negotiated version or detects it from the report's first packet.
     pub fn new(version: HidProtocolVersion, bytes: &'a [u8]) -> Result<Self, DecodeError> {
         let version = match version {
+            #[cfg(all(feature = "hid-legacy", feature = "hid-v3"))]
             HidProtocolVersion::DetectingFirstReport if bytes.get(1) == Some(&205) => {
                 HidProtocolVersion::V3
             }
+            #[cfg(feature = "hid-legacy")]
             HidProtocolVersion::DetectingFirstReport => HidProtocolVersion::LegacyV2,
+            #[cfg(all(feature = "hid-v3", not(feature = "hid-legacy")))]
+            HidProtocolVersion::DetectingFirstReport => HidProtocolVersion::V3,
             known => known,
         };
         if bytes.len() > HID_REPORT_SIZE
@@ -884,6 +921,7 @@ impl<'a> ReportPackets<'a> {
         Ok(Self {
             version,
             bytes,
+            #[cfg(feature = "hid-v3")]
             at_full_report_start: bytes.len() == HID_REPORT_SIZE,
         })
     }
@@ -894,54 +932,67 @@ impl<'a> Iterator for ReportPackets<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         while !self.bytes.is_empty() {
+            #[cfg(feature = "hid-v3")]
             let at_full_report_start = std::mem::replace(&mut self.at_full_report_start, false);
-            if self.version == HidProtocolVersion::LegacyV2 {
-                let (raw, rest) = self.bytes.split_at(LEGACY_PACKET_SIZE);
-                self.bytes = rest;
-                if raw[0] == RCV_HID_TYPE_CMD_ACK {
-                    if let Some(ack) = decode_tracker_events_ack(raw) {
-                        return Some(Packet::DongleEventsAck(ack));
+            match self.version {
+                #[cfg(feature = "hid-legacy")]
+                HidProtocolVersion::LegacyV2 => {
+                    let (raw, rest) = self.bytes.split_at(LEGACY_PACKET_SIZE);
+                    self.bytes = rest;
+                    #[cfg(feature = "hid-legacy-ext")]
+                    if raw[0] == RCV_HID_TYPE_CMD_ACK {
+                        if let Some(ack) = decode_tracker_events_ack(raw) {
+                            return Some(Packet::DongleEventsAck(ack));
+                        }
+                        if let Some((slot, event)) = decode_legacy_tracker_event(raw) {
+                            return Some(Packet::Tracker {
+                                slot,
+                                sequence: 0,
+                                data: TrackerData::LegacyTrackerEvent(event),
+                            });
+                        }
+                        continue;
                     }
-                    if let Some((slot, event)) = decode_legacy_tracker_event(raw) {
+                    if let Some(data) = legacy_data(raw) {
                         return Some(Packet::Tracker {
-                            slot,
+                            slot: raw[1],
                             sequence: 0,
-                            data: TrackerData::LegacyTrackerEvent(event),
+                            data,
                         });
                     }
-                } else if let Some(data) = legacy_data(raw) {
-                    return Some(Packet::Tracker {
-                        slot: raw[1],
-                        sequence: 0,
-                        data,
-                    });
                 }
-            } else {
-                let Some((raw, rest)) =
-                    v3_packet_len(self.bytes).and_then(|len| self.bytes.split_at_checked(len))
-                else {
-                    // Reserved IDs, zero padding, and an incomplete suffix end a v3 bundle.
+                #[cfg(feature = "hid-v3")]
+                HidProtocolVersion::V3 => {
+                    let Some((raw, rest)) =
+                        v3_packet_len(self.bytes).and_then(|len| self.bytes.split_at_checked(len))
+                    else {
+                        // Reserved IDs, zero padding, and an incomplete suffix end a v3 bundle.
+                        self.bytes = &[];
+                        return None;
+                    };
+                    // Upstream Butterfly receivers transmit `packet_dongle_info_t` as a fixed 64B
+                    // struct without zeroing trailing bytes after the 13B Basic payload.
+                    let standalone_v3_basic =
+                        at_full_report_start && raw[1] == 205 && raw[2] == 1 && raw[3] >= 13;
+                    self.bytes = if standalone_v3_basic { &[] } else { rest };
+                    if raw[1] == 205 {
+                        if let Some(info) = dongle_info(raw) {
+                            return Some(Packet::Dongle {
+                                sequence: raw[0],
+                                info,
+                            });
+                        }
+                    } else if let Some(data) = v3_tracker_data(raw) {
+                        return Some(Packet::Tracker {
+                            slot: raw[2],
+                            sequence: raw[0],
+                            data,
+                        });
+                    }
+                }
+                _ => {
                     self.bytes = &[];
                     return None;
-                };
-                // Upstream Butterfly receivers transmit `packet_dongle_info_t` as a fixed 64B
-                // struct without zeroing trailing bytes after the 13B Basic payload.
-                let standalone_v3_basic =
-                    at_full_report_start && raw[1] == 205 && raw[2] == 1 && raw[3] >= 13;
-                self.bytes = if standalone_v3_basic { &[] } else { rest };
-                if raw[1] == 205 {
-                    if let Some(info) = dongle_info(raw) {
-                        return Some(Packet::Dongle {
-                            sequence: raw[0],
-                            info,
-                        });
-                    }
-                } else if let Some(data) = v3_tracker_data(raw) {
-                    return Some(Packet::Tracker {
-                        slot: raw[2],
-                        sequence: raw[0],
-                        data,
-                    });
                 }
             }
         }
@@ -951,16 +1002,20 @@ impl<'a> Iterator for ReportPackets<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HardwareId {
+    #[cfg(feature = "hid-legacy")]
     Legacy([u8; 6]),
+    #[cfg(feature = "hid-v3")]
     V3(u64),
 }
 
 impl HardwareId {
     fn into_tracker_identity(self) -> TrackerIdentity {
         match self {
+            #[cfg(feature = "hid-legacy")]
             Self::Legacy(wireless_addr) => {
                 TrackerIdentity::Persistent(HardwareTrackerId::HidRadio { wireless_addr })
             }
+            #[cfg(feature = "hid-v3")]
             Self::V3(hardware_id) => TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
                 hardware_id: hardware_id.to_be_bytes(),
             }),
@@ -968,6 +1023,7 @@ impl HardwareId {
     }
 }
 
+#[cfg(feature = "hid-v3")]
 #[derive(Debug, Clone, Copy, Default)]
 struct PacketLossWindow {
     started_at: Option<CaptureTime>,
@@ -975,6 +1031,7 @@ struct PacketLossWindow {
     lost: u32,
 }
 
+#[cfg(feature = "hid-v3")]
 impl PacketLossWindow {
     const EMPTY: Self = Self {
         started_at: None,
@@ -1012,20 +1069,27 @@ struct TrackerSlot {
     protocol: Option<u8>,
     custom_board: Option<Box<str>>,
     sensor: SensorInfo,
+    #[cfg(feature = "hid-v3")]
     last_sequence: Option<u8>,
+    #[cfg(feature = "hid-v3")]
     loss_window: PacketLossWindow,
     buttons: u8,
     cached_rssi_dbm: Option<i16>,
     last_emitted_rssi_dbm: Option<i16>,
+    #[cfg(feature = "hid-v3")]
     has_device_info: bool,
+    #[cfg(feature = "hid-v3")]
     expected_sensor_count: Option<u8>,
+    #[cfg(feature = "hid-v3")]
     has_v3_sensor_info: bool,
+    #[cfg(feature = "hid-v3")]
     needs_hello_tracker: bool,
     seen_data: bool,
     registered: bool,
 }
 
 impl TrackerSlot {
+    #[cfg(feature = "hid-v3")]
     const fn handshake_complete(&self) -> bool {
         self.has_device_info
             && match self.expected_sensor_count {
@@ -1035,6 +1099,7 @@ impl TrackerSlot {
             }
     }
 
+    #[cfg(feature = "hid-v3")]
     fn sequence_loss(&mut self, sequence: u8) -> Option<u8> {
         let Some(previous) = self.last_sequence else {
             self.last_sequence = Some(sequence);
@@ -1113,15 +1178,25 @@ pub struct SlimeHidDecoder {
     version: HidProtocolVersion,
     session_opened: bool,
     slots: [TrackerSlot; 256],
+    #[cfg(feature = "hid-v3")]
     dongle_id: Option<u64>,
+    #[cfg(feature = "hid-v3")]
     hardware_type: Option<u8>,
+    #[cfg(feature = "hid-v3")]
     hardware_revision: Option<u8>,
+    #[cfg(feature = "hid-v3")]
     dongle_protocol_version: Option<u8>,
+    #[cfg(feature = "hid-v3")]
     custom_hardware_type: Option<Box<str>>,
+    #[cfg(feature = "hid-v3")]
     firmware: Option<Box<str>>,
+    #[cfg(feature = "hid-v3")]
     model: Option<Box<str>>,
+    #[cfg(feature = "hid-v3")]
     manufacturer: Option<Box<str>>,
+    #[cfg(feature = "hid-v3")]
     firmware_date_unix: Option<i64>,
+    #[cfg(feature = "hid-legacy-ext")]
     last_events_ack: Option<TrackerEventsAck>,
 }
 
@@ -1145,14 +1220,20 @@ impl SlimeHidDecoder {
                 state: 0,
                 default_body_position: 0,
             },
+            #[cfg(feature = "hid-v3")]
             last_sequence: None,
+            #[cfg(feature = "hid-v3")]
             loss_window: PacketLossWindow::EMPTY,
             buttons: 0,
             cached_rssi_dbm: None,
             last_emitted_rssi_dbm: None,
+            #[cfg(feature = "hid-v3")]
             has_device_info: false,
+            #[cfg(feature = "hid-v3")]
             expected_sensor_count: None,
+            #[cfg(feature = "hid-v3")]
             has_v3_sensor_info: false,
+            #[cfg(feature = "hid-v3")]
             needs_hello_tracker: false,
             seen_data: false,
             registered: false,
@@ -1162,30 +1243,54 @@ impl SlimeHidDecoder {
             version,
             session_opened: false,
             slots: [SLOT; 256],
+            #[cfg(feature = "hid-v3")]
             dongle_id: None,
+            #[cfg(feature = "hid-v3")]
             hardware_type: None,
+            #[cfg(feature = "hid-v3")]
             hardware_revision: None,
+            #[cfg(feature = "hid-v3")]
             dongle_protocol_version: None,
+            #[cfg(feature = "hid-v3")]
             custom_hardware_type: None,
+            #[cfg(feature = "hid-v3")]
             firmware: None,
+            #[cfg(feature = "hid-v3")]
             model: None,
+            #[cfg(feature = "hid-v3")]
             manufacturer: None,
+            #[cfg(feature = "hid-v3")]
             firmware_date_unix: None,
+            #[cfg(feature = "hid-legacy-ext")]
             last_events_ack: None,
         }
     }
 
     #[must_use]
     pub const fn take_events_ack(&mut self) -> Option<TrackerEventsAck> {
-        self.last_events_ack.take()
+        #[cfg(feature = "hid-legacy-ext")]
+        {
+            self.last_events_ack.take()
+        }
+        #[cfg(not(feature = "hid-legacy-ext"))]
+        {
+            None
+        }
     }
 
     /// Returns tracker slots that reported connected in `TrackerList` and still need `HELLO_TRACKER`.
     pub fn pending_hello_trackers(&self) -> impl Iterator<Item = u8> + '_ {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| slot.needs_hello_tracker.then_some(index as u8))
+        #[cfg(feature = "hid-v3")]
+        {
+            self.slots
+                .iter()
+                .enumerate()
+                .filter_map(|(index, slot)| slot.needs_hello_tracker.then_some(index as u8))
+        }
+        #[cfg(not(feature = "hid-v3"))]
+        {
+            std::iter::empty()
+        }
     }
 
     #[must_use]
@@ -1200,10 +1305,18 @@ impl SlimeHidDecoder {
 
     #[must_use]
     pub fn legacy_tracker_address(&self, slot: u8) -> Option<[u8; 6]> {
-        let slot = &self.slots[usize::from(slot)];
-        match slot.hardware_id {
-            Some(HardwareId::Legacy(address)) if slot.registered => Some(address),
-            _ => None,
+        #[cfg(feature = "hid-legacy")]
+        {
+            let slot = &self.slots[usize::from(slot)];
+            match slot.hardware_id {
+                Some(HardwareId::Legacy(address)) if slot.registered => Some(address),
+                _ => None,
+            }
+        }
+        #[cfg(not(feature = "hid-legacy"))]
+        {
+            let _ = slot;
+            None
         }
     }
 
@@ -1250,15 +1363,22 @@ impl SlimeHidDecoder {
                     sequence,
                     data,
                 } => self.tracker_packet(slot, sequence, data, captured_at, &mut emit),
+                #[cfg(feature = "hid-v3")]
                 Packet::Dongle { info, .. } => self.dongle_packet(info, &mut emit),
+                #[cfg(not(feature = "hid-v3"))]
+                Packet::Dongle { .. } => {}
+                #[cfg(feature = "hid-legacy-ext")]
                 Packet::DongleEventsAck(ack) => {
                     self.last_events_ack = Some(ack);
                 }
+                #[cfg(not(feature = "hid-legacy-ext"))]
+                Packet::DongleEventsAck(_) => {}
             }
         }
         Ok(())
     }
 
+    #[cfg(feature = "hid-v3")]
     fn dongle_packet(&mut self, info: DongleInfo<'_>, emit: &mut impl FnMut(IngressEvent)) {
         match info {
             DongleInfo::Basic {
@@ -1332,10 +1452,13 @@ impl SlimeHidDecoder {
         captured_at: CaptureTime,
         emit: &mut impl FnMut(IngressEvent),
     ) {
+        #[cfg(not(feature = "hid-v3"))]
+        let _ = sequence;
         let channel = LiveChannel {
             session: self.session,
             channel: ChannelIndex(u16::from(id)),
         };
+        #[cfg(feature = "hid-v3")]
         if let TrackerData::TrackerList {
             hardware_id, state, ..
         } = data
@@ -1368,37 +1491,41 @@ impl SlimeHidDecoder {
                 return;
             }
         }
-        let is_rssi_padding = matches!(data, TrackerData::Rssi(_)) && sequence == 0;
         let slot = &mut self.slots[usize::from(id)];
-        if is_rssi_padding {
+        #[cfg(feature = "hid-v3")]
+        if matches!(data, TrackerData::Rssi(_)) && sequence == 0 {
             if let TrackerData::Rssi(rssi_dbm) = data {
                 slot.cached_rssi_dbm = Some(rssi_dbm);
             }
             return;
         }
+        #[cfg(feature = "hid-v3")]
         let v3_identity_changed = match &data {
             TrackerData::DeviceInfo { hardware_id, .. } => {
                 slot.attach(HardwareId::V3(*hardware_id))
             }
             _ => false,
         };
-        let counts_v3_sequence = self.version == HidProtocolVersion::V3
-            && !matches!(
-                data,
-                TrackerData::TrackerList { .. }
-                    | TrackerData::LegacyRegister { .. }
-                    | TrackerData::LegacyTrackerEvent(_)
-            );
-        if counts_v3_sequence && let Some(lost) = slot.sequence_loss(sequence) {
-            if let Some(dropped_packets) = NonZeroU16::new(u16::from(lost)) {
-                emit(IngressEvent::ContinuityGap {
-                    session: self.session,
-                    channel: Some(channel),
-                    dropped_packets,
-                });
-            }
-            if let Some(event) = slot.loss_window.observe(channel, captured_at, lost) {
-                emit(event);
+        #[cfg(feature = "hid-v3")]
+        {
+            let counts_v3_sequence = self.version == HidProtocolVersion::V3
+                && !matches!(
+                    data,
+                    TrackerData::TrackerList { .. }
+                        | TrackerData::LegacyRegister { .. }
+                        | TrackerData::LegacyTrackerEvent(_)
+                );
+            if counts_v3_sequence && let Some(lost) = slot.sequence_loss(sequence) {
+                if let Some(dropped_packets) = NonZeroU16::new(u16::from(lost)) {
+                    emit(IngressEvent::ContinuityGap {
+                        session: self.session,
+                        channel: Some(channel),
+                        dropped_packets,
+                    });
+                }
+                if let Some(event) = slot.loss_window.observe(channel, captured_at, lost) {
+                    emit(event);
+                }
             }
         }
         let mut became_registered = false;
@@ -1428,6 +1555,7 @@ impl SlimeHidDecoder {
         let mut registration_changed = false;
         let mut status_update: Option<TrackerStatus> = None;
         match data {
+            #[cfg(feature = "hid-legacy")]
             TrackerData::LegacyRegister {
                 address,
                 bootloader_version,
@@ -1437,20 +1565,28 @@ impl SlimeHidDecoder {
                     slot.seen_data && (attached || slot.bootloader_version != bootloader_version);
                 slot.bootloader_version = bootloader_version;
             }
+            #[cfg(not(feature = "hid-legacy"))]
+            TrackerData::LegacyRegister { .. } => {}
             TrackerData::LegacyInfo {
                 tracker,
                 sensor,
                 telemetry,
             } => {
-                let info_changed = if self.version == HidProtocolVersion::V3 && slot.has_device_info
-                {
-                    false
-                } else {
-                    let changed = slot.info != Some(tracker);
-                    slot.info = Some(tracker);
-                    changed
+                let info_changed = {
+                    #[cfg(feature = "hid-v3")]
+                    let skip = self.version == HidProtocolVersion::V3 && slot.has_device_info;
+                    #[cfg(not(feature = "hid-v3"))]
+                    let skip = false;
+                    if skip {
+                        false
+                    } else {
+                        let changed = slot.info != Some(tracker);
+                        slot.info = Some(tracker);
+                        changed
+                    }
                 };
-                let sensor_changed =
+                let sensor_changed = {
+                    #[cfg(feature = "hid-v3")]
                     if self.version == HidProtocolVersion::V3 && slot.has_v3_sensor_info {
                         false
                     } else if self.version == HidProtocolVersion::V3 {
@@ -1463,7 +1599,14 @@ impl SlimeHidDecoder {
                         let changed = slot.sensor != sensor;
                         slot.sensor = sensor;
                         changed
-                    };
+                    }
+                    #[cfg(not(feature = "hid-v3"))]
+                    {
+                        let changed = slot.sensor != sensor;
+                        slot.sensor = sensor;
+                        changed
+                    }
+                };
                 registration_changed = !slot.registered || info_changed || sensor_changed;
                 if registration_changed
                     && let Some(event) = slot.registration(channel, self.version)
@@ -1507,20 +1650,6 @@ impl SlimeHidDecoder {
                     });
                 }
                 status_update = svr_status_to_tracker_status(status);
-            }
-            TrackerData::Rssi(rssi_dbm) => {
-                slot.cached_rssi_dbm = Some(rssi_dbm);
-                if slot.registered {
-                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
-                }
-                emit(telemetry_event(
-                    channel,
-                    captured_at,
-                    Telemetry {
-                        rssi_dbm: Some(rssi_dbm),
-                        ..Telemetry::default()
-                    },
-                ));
             }
             TrackerData::LegacyMotion {
                 motion,
@@ -1569,6 +1698,17 @@ impl SlimeHidDecoder {
                 ));
                 legacy_action(slot, action, channel, captured_at, emit);
             }
+            TrackerData::LegacyRuntime { runtime } => {
+                let signed = runtime as i64;
+                if signed >= 0 {
+                    emit(IngressEvent::BatteryRuntime {
+                        channel,
+                        captured_at,
+                        runtime_us: (signed > 0).then_some(signed),
+                    });
+                }
+            }
+            #[cfg(feature = "hid-legacy-ext")]
             TrackerData::LegacyTrackerEvent(event) => {
                 if event.source == TrackerEventSource::Tracker {
                     match event.kind {
@@ -1593,6 +1733,24 @@ impl SlimeHidDecoder {
                     event,
                 });
             }
+            #[cfg(not(feature = "hid-legacy-ext"))]
+            TrackerData::LegacyTrackerEvent(_) => {}
+            #[cfg(feature = "hid-v3")]
+            TrackerData::Rssi(rssi_dbm) => {
+                slot.cached_rssi_dbm = Some(rssi_dbm);
+                if slot.registered {
+                    slot.last_emitted_rssi_dbm = Some(rssi_dbm);
+                }
+                emit(telemetry_event(
+                    channel,
+                    captured_at,
+                    Telemetry {
+                        rssi_dbm: Some(rssi_dbm),
+                        ..Telemetry::default()
+                    },
+                ));
+            }
+            #[cfg(feature = "hid-v3")]
             TrackerData::Motion(motion) if motion.sensor.is_none() => {
                 emit(sample_event(channel, captured_at, motion));
                 if slot.registered
@@ -1610,6 +1768,7 @@ impl SlimeHidDecoder {
                     ));
                 }
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::DeviceInfo {
                 tracker,
                 protocol,
@@ -1628,6 +1787,7 @@ impl SlimeHidDecoder {
                     slot.needs_hello_tracker = false;
                 }
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::CustomBoardId(name) => {
                 let changed = slot.custom_board.as_deref() != Some(name.as_ref());
                 if changed {
@@ -1635,6 +1795,7 @@ impl SlimeHidDecoder {
                 }
                 registration_changed = !slot.registered || changed;
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::TrackerList {
                 hardware_id, state, ..
             } => {
@@ -1647,6 +1808,7 @@ impl SlimeHidDecoder {
                     slot.needs_hello_tracker = false;
                 }
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::SensorInfo {
                 sensor: 0, info, ..
             } => {
@@ -1658,6 +1820,7 @@ impl SlimeHidDecoder {
                 }
                 status_update = svr_status_to_tracker_status(info.state);
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::DeviceState {
                 mut telemetry,
                 runtime_seconds,
@@ -1689,27 +1852,30 @@ impl SlimeHidDecoder {
                     }
                 }
             }
+            #[cfg(feature = "hid-v3")]
             TrackerData::Timeout { milliseconds, .. } => emit(sleep_event(
                 channel,
                 captured_at,
                 milliseconds.map(Duration::from_millis),
             )),
+            #[cfg(feature = "hid-v3")]
             TrackerData::Button { id, .. } => emit(IngressEvent::ButtonAction {
                 channel,
                 captured_at,
                 button_id: id,
             }),
-            TrackerData::LegacyRuntime { runtime } => {
-                let signed = runtime as i64;
-                if signed >= 0 {
-                    emit(IngressEvent::BatteryRuntime {
-                        channel,
-                        captured_at,
-                        runtime_us: (signed > 0).then_some(signed),
-                    });
-                }
-            }
+            #[cfg(feature = "hid-v3")]
             TrackerData::Motion(_) | TrackerData::SensorInfo { .. } => (),
+            #[cfg(not(feature = "hid-v3"))]
+            TrackerData::Rssi(_)
+            | TrackerData::Motion(_)
+            | TrackerData::DeviceInfo { .. }
+            | TrackerData::CustomBoardId(_)
+            | TrackerData::SensorInfo { .. }
+            | TrackerData::DeviceState { .. }
+            | TrackerData::Timeout { .. }
+            | TrackerData::Button { .. }
+            | TrackerData::TrackerList { .. } => (),
         }
         if registration_changed && let Some(event) = slot.registration(channel, self.version) {
             if !slot.registered {
@@ -1835,6 +2001,7 @@ mod tests {
         SlimeHidDecoder::new(SessionId(NonZeroU64::MIN))
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_report_decodes_10_11_11_exp_map_and_big_endian_wom() {
         // Exponential map before the -90° X basis offset: x=.5, y=-.25, z=.75.
@@ -1864,6 +2031,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_status_reports_loss_for_only_its_tracker() {
         let mut codec = decoder();
@@ -1903,6 +2071,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_mixed_packets_count_lost_sequences_per_tracker() {
         let mut codec = decoder();
@@ -1975,6 +2144,7 @@ mod tests {
         assert_eq!(&Command::ServerHello.encode()[..6], b"\0\xcc\x03\x01\0\0");
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_trackers_keep_full_hardware_id_and_stop_on_incomplete_suffix() {
         let raw = b"\0\xcd\x01\x0c\x01\x02\x03\x04\x05\x06\x07\x08\x99\x99\x04\x05\x09\xd0\x03\x09\x08\x07\x06\x05\x04\x03\x02\x01\x02\x40\x0f\0";
@@ -2006,6 +2176,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn sensor_mag_status_distinguishes_supported_and_enabled() {
         let at = CaptureTime(MonoTime::ZERO);
@@ -2046,76 +2217,83 @@ mod tests {
         let at = CaptureTime(MonoTime::ZERO);
 
         // V3 generic DIY board (GENERIC_NRF = 24) in slot 2
-        let mut v3 = decoder();
-        let mut events = Vec::new();
-        let v3_generic = [
-            0, 205, 2, 1, b'R', // Dongle Model negotiates V3
-            1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0,
-            1, // DeviceInfo (slot 2)
-            2, 17, 2, 0, 16, 0, 1, 0, 0, 0, 0, // SensorInfo (slot 2)
-        ];
-        v3.decode_report_bytes(&v3_generic, at, |event| events.push(event))
-            .unwrap();
-        let reg = events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
-                _ => None,
-            })
-            .expect("v3 registration");
-        assert_eq!(reg.manufacturer, None);
-        assert_eq!(reg.pairing_id, Some(2));
+        #[cfg(feature = "hid-v3")]
+        {
+            let mut v3 = decoder();
+            let mut events = Vec::new();
+            let v3_generic = [
+                0, 205, 2, 1, b'R', // Dongle Model negotiates V3
+                1, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8, 3, 24, 9, 1, 0, 0, 0, 1, 0, 0,
+                1, // DeviceInfo (slot 2)
+                2, 17, 2, 0, 16, 0, 1, 0, 0, 0, 0, // SensorInfo (slot 2)
+            ];
+            v3.decode_report_bytes(&v3_generic, at, |event| events.push(event))
+                .unwrap();
+            let reg = events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                    _ => None,
+                })
+                .expect("v3 registration");
+            assert_eq!(reg.manufacturer, None);
+            assert_eq!(reg.pairing_id, Some(2));
 
-        // Board type 25 identifies SlimeVR hardware.
-        let mut v3_official = decoder();
-        let mut official_events = Vec::new();
-        let v3_official_bytes = [
-            0, 205, 2, 1, b'R', 1, 15, 4, 1, 2, 3, 4, 5, 6, 7, 9, 3, 25, 9, 1, 0, 0, 0, 1, 0, 0, 1,
-            2, 17, 4, 0, 16, 0, 1, 0, 0, 0, 0,
-        ];
-        v3_official
-            .decode_report_bytes(&v3_official_bytes, at, |event| official_events.push(event))
-            .unwrap();
-        let official_reg = official_events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
-                _ => None,
-            })
-            .expect("v3 SlimeVR registration");
-        assert_eq!(official_reg.manufacturer.as_deref(), Some("SlimeVR"));
-        assert_eq!(official_reg.pairing_id, Some(4));
+            // Board type 25 identifies SlimeVR hardware.
+            let mut v3_official = decoder();
+            let mut official_events = Vec::new();
+            let v3_official_bytes = [
+                0, 205, 2, 1, b'R', 1, 15, 4, 1, 2, 3, 4, 5, 6, 7, 9, 3, 25, 9, 1, 0, 0, 0, 1, 0,
+                0, 1, 2, 17, 4, 0, 16, 0, 1, 0, 0, 0, 0,
+            ];
+            v3_official
+                .decode_report_bytes(&v3_official_bytes, at, |event| official_events.push(event))
+                .unwrap();
+            let official_reg = official_events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                    _ => None,
+                })
+                .expect("v3 SlimeVR registration");
+            assert_eq!(official_reg.manufacturer.as_deref(), Some("SlimeVR"));
+            assert_eq!(official_reg.pairing_id, Some(4));
+        }
 
         // Legacy V2 packet format: LegacyRegister (255) + LegacyInfo (0) in slot 3 with board_type = 24
-        let mut v2 = decoder();
-        let mut v2_events = Vec::new();
-        let mut report = [254_u8; HID_REPORT_SIZE];
-        // Subpacket 0: LegacyRegister (raw[0] = 255, slot = 3, reversed 6-byte address at 2..8)
-        report[0] = 255;
-        report[1] = 3;
-        report[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
-        // Subpacket 1: LegacyInfo (raw[0] = 0, slot = 3, board = 24, mcu = 9, imu = 16)
-        report[16] = 0;
-        report[17] = 3;
-        report[21] = 24;
-        report[22] = 9;
-        report[24] = 16;
-        v2.decode_report(&report, at, |event| v2_events.push(event))
-            .unwrap();
-        let v2_reg = v2_events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
-                _ => None,
-            })
-            .expect("v2 registration");
-        assert_eq!(v2_reg.manufacturer, None);
-        assert_eq!(v2_reg.pairing_id, Some(3));
+        #[cfg(feature = "hid-legacy")]
+        {
+            let mut v2 = decoder();
+            let mut v2_events = Vec::new();
+            let mut report = [254_u8; HID_REPORT_SIZE];
+            // Subpacket 0: LegacyRegister (raw[0] = 255, slot = 3, reversed 6-byte address at 2..8)
+            report[0] = 255;
+            report[1] = 3;
+            report[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
+            // Subpacket 1: LegacyInfo (raw[0] = 0, slot = 3, board = 24, mcu = 9, imu = 16)
+            report[16] = 0;
+            report[17] = 3;
+            report[21] = 24;
+            report[22] = 9;
+            report[24] = 16;
+            v2.decode_report(&report, at, |event| v2_events.push(event))
+                .unwrap();
+            let v2_reg = v2_events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
+                    _ => None,
+                })
+                .expect("v2 registration");
+            assert_eq!(v2_reg.manufacturer, None);
+            assert_eq!(v2_reg.pairing_id, Some(3));
+        }
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_register_decodes_only_tagged_nonzero_bootloader_versions() {
         let mut packet = [255, 2, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -2137,6 +2315,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_bootloader_updates_register_only_active_slots_and_reset_on_replacement() {
         let mut codec = decoder();
@@ -2175,6 +2354,7 @@ mod tests {
         assert_eq!(registrations(&status), [(Some(2), None)]);
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_bootloader_is_per_slot_when_addresses_arrive_after_info() {
         let mut codec = decoder();
@@ -2194,6 +2374,7 @@ mod tests {
         assert_eq!(versions, [(Some(2), Some([0, 11, 0])), (Some(3), None)]);
     }
 
+    #[cfg(feature = "hid-legacy")]
     #[test]
     fn legacy_register_alone_does_not_register_until_data_packet_arrives() {
         let mut codec = decoder();
@@ -2288,6 +2469,7 @@ mod tests {
         assert!(reg_pos < rssi_pos && rssi_pos < err_pos);
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_sensor_info_emits_error_status_after_registration() {
         let mut codec = decoder();
@@ -2400,6 +2582,7 @@ mod tests {
         assert!(clear[3..].iter().all(|&b| b == 0));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_sequence_loss_handles_zero_wrap_and_late_window() {
         let mut slot = TrackerSlot::default();
@@ -2433,6 +2616,7 @@ mod tests {
         assert_eq!(wrap_late.sequence_loss(2), Some(0));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_basic_13b_reads_protocol_version_and_ignores_64b_struct_garbage() {
         let mut report = [0xAA; HID_REPORT_SIZE];
@@ -2471,6 +2655,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_timeout_ms_and_device_state_64bit_runtime() {
         let mut codec =
@@ -2526,6 +2711,7 @@ mod tests {
         assert_eq!(runtimes, [Some(3_600_000_000)]);
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_legacy_encapsulation_avoids_duplicate_loss_and_preserves_v3_sensor_meta() {
         let mut codec =
@@ -2586,6 +2772,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_rssi_padding_does_not_surface_offline_tracker_and_unpair_clears_slot() {
         let mut codec =
@@ -2670,6 +2857,7 @@ mod tests {
         assert!(codec.slots[2].hardware_id.is_none());
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_nonzero_rssi_advances_sequence_and_pre_registration_rssi_flushes_on_register() {
         let mut codec =
@@ -2830,6 +3018,7 @@ mod tests {
         assert!(!codec.pending_hello_trackers().any(|s| s == 8));
     }
 
+    #[cfg(feature = "hid-v3")]
     #[test]
     fn v3_non_basic_classifier_distinguishes_v3_padding_from_legacy_slots() {
         let mut rssi_padding = [0u8; HID_REPORT_SIZE];
@@ -2886,6 +3075,7 @@ mod tests {
         assert!(!is_v3_non_basic_report(&[254u8; 16]));
     }
 
+    #[cfg(feature = "hid-legacy-ext")]
     #[test]
     fn decodes_tracker_events_ack_and_all_event_kinds() {
         let mut codec = decoder();
@@ -3158,5 +3348,72 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[cfg(all(feature = "hid-legacy", not(feature = "hid-v3")))]
+    #[test]
+    fn legacy_only_detecting_first_report_resolves_to_legacy_v2() {
+        // Legacy status packet whose second byte is 205 (would trigger V3 detection in dual builds).
+        let mut report = [0u8; LEGACY_PACKET_SIZE];
+        report[0] = 3;
+        report[1] = 205;
+        report[15] = 40;
+        let packets: Vec<_> = ReportPackets::new(HidProtocolVersion::DetectingFirstReport, &report)
+            .unwrap()
+            .collect();
+        assert!(matches!(
+            packets.as_slice(),
+            [Packet::Tracker {
+                slot: 205,
+                data: TrackerData::LegacyStatus { rssi_dbm: -40, .. },
+                ..
+            }]
+        ));
+
+        let mut codec = decoder();
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&report, CaptureTime(MonoTime::ZERO), |e| events.push(e))
+            .unwrap();
+        assert_eq!(codec.version(), HidProtocolVersion::LegacyV2);
+        assert!(matches!(
+            events.first(),
+            Some(IngressEvent::SessionOpened {
+                origin: TransportOrigin::HidLegacy,
+                ..
+            })
+        ));
+    }
+
+    #[cfg(all(feature = "hid-v3", not(feature = "hid-legacy")))]
+    #[test]
+    fn v3_only_detecting_first_report_resolves_to_v3() {
+        // Non-205 V3 packet whose length is not a multiple of 16 (would fail as LegacyV2).
+        let raw = [1u8, 20, 2, 0, 1];
+        let packets: Vec<_> = ReportPackets::new(HidProtocolVersion::DetectingFirstReport, &raw)
+            .unwrap()
+            .collect();
+        assert_eq!(
+            packets,
+            [Packet::Tracker {
+                slot: 2,
+                sequence: 1,
+                data: TrackerData::Button { id: 0, state: 1 },
+            }]
+        );
+
+        let mut codec = decoder();
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&raw, CaptureTime(MonoTime::ZERO), |e| events.push(e))
+            .unwrap();
+        assert_eq!(codec.version(), HidProtocolVersion::V3);
+        assert!(matches!(
+            events.first(),
+            Some(IngressEvent::SessionOpened {
+                origin: TransportOrigin::HidV3,
+                ..
+            })
+        ));
     }
 }

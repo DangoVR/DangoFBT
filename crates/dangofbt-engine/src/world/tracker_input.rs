@@ -4,7 +4,7 @@ use std::time::Duration;
 use dangofbt_domain::{
     ActiveStatus, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, FusionBackend, LiveChannel,
     MonoTime, Point, PoseTime, RawRotation, RawSample, SensorSpace, TrackerHardwareMeta,
-    TrackerKey, TrackerStatus, TransportOrigin, Vector, WorldSpace,
+    TrackerKey, TrackerStatus, TransportOrigin, Vector, WatchdogPolicy, WorldSpace,
 };
 use dangofbt_solver::{JointSensorAxes, TrackerCalibration};
 use dangofbt_state::{TrackerCalibrationSummary, TrackerFirmwareState};
@@ -145,7 +145,7 @@ impl TrackerInput {
     }
 
     pub(super) fn is_mountable_imu(&self) -> bool {
-        !super::is_output_transport(self.origin)
+        !self.origin.policy().is_external_output()
             && !self.is_reliable_reference
             && self.raw_position.is_none()
     }
@@ -258,20 +258,23 @@ impl TrackerInput {
     }
 
     pub(super) fn watchdog_at(&self, udp_disconnect: Duration) -> Option<MonoTime> {
-        let delay = match (self.origin, self.transport_status) {
-            (TransportOrigin::Udp, OK) => UDP_TIMEOUT,
-            (TransportOrigin::Udp, TrackerStatus::Active(ActiveStatus::TimedOut)) => udp_disconnect,
-            (TransportOrigin::HidLegacy | TransportOrigin::HidV3, OK) => HID_TIMEOUT,
+        let delay = match (self.origin.policy().watchdog(), self.transport_status) {
+            (WatchdogPolicy::UdpTwoStage, OK) => UDP_TIMEOUT,
+            (WatchdogPolicy::UdpTwoStage, TrackerStatus::Active(ActiveStatus::TimedOut)) => {
+                udp_disconnect
+            }
+            (WatchdogPolicy::RadioFixed2s, OK) => HID_TIMEOUT,
             _ => return None,
         };
         Some(MonoTime::from_elapsed(self.last_seen.as_duration() + delay))
     }
 
     pub(super) fn watch_status(&self) -> TrackerStatus {
-        if self.origin == TransportOrigin::Udp && self.transport_status != OK {
+        let policy = self.origin.policy();
+        if policy.watchdog() == WatchdogPolicy::UdpTwoStage && self.transport_status != OK {
             return TrackerStatus::Disconnected;
         }
-        if self.origin != TransportOrigin::Udp
+        if policy.supports_wom_sleep()
             && self.wom_deadline.is_some_and(|deadline| {
                 let last = self.last_seen.as_duration();
                 let target = deadline.as_duration();
@@ -355,10 +358,7 @@ impl TrackerInput {
         acceleration: Vector<SensorSpace>,
         applying: bool,
     ) -> Vector<WorldSpace> {
-        if !matches!(
-            self.origin,
-            TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
-        ) {
+        if !self.origin.policy().accel_in_sensor_space() {
             return acceleration.into_space();
         }
         let raw = self.raw.map_or(

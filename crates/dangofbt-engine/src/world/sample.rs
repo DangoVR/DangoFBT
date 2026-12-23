@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use dangofbt_domain::{
-    ActiveStatus, Bone, MonoTime, Point, PoseTime, RawSample, Revision, Rotation, SensorSpace,
-    TrackerKey, TrackerStatus, TrackingSpace, TransportOrigin, Vector, WorldSpace,
+    ActiveStatus, Bone, MonoTime, Point, PoseTime, RawSample, Revision, Rotation, RoutingOutput,
+    SensorSpace, TrackerKey, TrackerStatus, TrackingSpace, TransportOrigin, Vector, WorldSpace,
 };
 use dangofbt_solver::{HeightObservation, SkeletonSolver};
 #[cfg(test)]
@@ -17,7 +17,7 @@ use super::tracker_input::{
     opt_array_changed, opt_f32_changed, opt_quat_changed, orientation_to_deg,
     quat_moved_past_euler_deadband,
 };
-use super::{Orientation, World, is_output_transport, tap_detection};
+use super::{Orientation, World, tap_detection};
 use crate::{EngineEffect, EngineSink};
 
 const ANKLE_SOURCES: [Bone; 4] = [
@@ -99,7 +99,7 @@ impl World {
                 ) {
                     input.heading_gap_pending = true;
                 }
-                if input.origin != TransportOrigin::Udp {
+                if input.origin.policy().supports_wom_sleep() {
                     match input.transport_status {
                         TrackerStatus::Active(ActiveStatus::Sleeping) => {
                             input.wom_slept = true;
@@ -333,17 +333,11 @@ impl World {
             .filter_map(|row| {
                 let input = self.inputs.get(&row.key)?;
                 if input.intended_role != Some(Bone::Head)
-                    || input.origin == TransportOrigin::Udp
                     || self.manually_unassigned_head.contains(&row.key)
                 {
                     return None;
                 }
-                let priority = match input.origin {
-                    TransportOrigin::Driver => 0_u8,
-                    TransportOrigin::VrChatOsc => 1_u8,
-                    TransportOrigin::Vmc => 2_u8,
-                    _ => 3_u8,
-                };
+                let priority = input.origin.policy().head_priority()?;
                 Some((priority, row.key.slot, row.key))
             })
             .min()
@@ -461,7 +455,7 @@ impl World {
             let Some(facts) = self.trackers.facts(row.key) else {
                 continue;
             };
-            if is_output_transport(facts.origin) {
+            if facts.origin.policy().is_external_output() {
                 continue;
             }
             group_counts[group_idx] = group_counts[group_idx].saturating_add(1);
@@ -487,11 +481,8 @@ impl World {
             // pose would snap stationary limbs and drop heading state instead of holding the
             // last real orientation. Restrict offline fallback persistence to non-HID origins.
             let is_fallback_eligible = self.trackers.facts(row.key).is_some_and(|facts| {
-                !is_output_transport(facts.origin)
-                    && !matches!(
-                        facts.origin,
-                        TransportOrigin::HidLegacy | TransportOrigin::HidV3
-                    )
+                let policy = facts.origin.policy();
+                !policy.is_external_output() && !policy.supports_wom_sleep()
             });
             let active_fallback = enabled
                 && is_fallback_eligible
@@ -582,7 +573,7 @@ impl World {
         let input = assigned_key.and_then(|key| self.inputs.get(&key));
         let bit = 1 << bone.index();
         let prev_physical = self.telemetry.tracked_physical_bones;
-        if input.is_some_and(|input| !is_output_transport(input.origin)) {
+        if input.is_some_and(|input| !input.origin.policy().is_external_output()) {
             self.telemetry.tracked_physical_bones |= bit;
         } else {
             self.telemetry.tracked_physical_bones &= !bit;
@@ -680,7 +671,7 @@ impl World {
             .map(|(_, rotation)| rotation);
         let anchors = [sources.wrist, sources.forearm].map(|key| {
             let (input, rotation) = self.live_hand_rotation(key?, at)?;
-            (!is_output_transport(input.origin)).then_some(rotation)
+            (!input.origin.policy().is_external_output()).then_some(rotation)
         });
         self.glove.references[side] = sources;
         solver.prepare_glove_reference(side, optical, anchors)
@@ -796,7 +787,7 @@ impl World {
         let waking = input.transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
         let gap_pending = waking || input.heading_gap_pending;
         let rewind = assigned_bone == Some(Bone::Head)
-            && input.origin == TransportOrigin::Driver
+            && input.origin.policy().filters_head_rewind()
             && old_status == super::OK
             && !gap_pending
             && input.is_head_rewind(sample, self.continuous_calibration_applying());
@@ -894,7 +885,7 @@ impl World {
                 .saturating_sub(Duration::from_millis(500)),
         ));
         // Repeated OpenVR snapshots still refresh pose timestamps and advance the TPS window.
-        let count_for_tps = tracker.origin != TransportOrigin::Driver
+        let count_for_tps = !tracker.origin.policy().dedups_repeated_poses()
             || sample
                 .position
                 .is_some_and(|pos| tracker.raw_position.is_none_or(|(_, prev)| pos != prev))
@@ -1353,10 +1344,16 @@ impl World {
         }
     }
 
-    pub(super) fn connected(&self, origin: TransportOrigin) -> bool {
+    pub(super) fn connected_route(&self, output: RoutingOutput) -> bool {
         self.sessions
             .values()
-            .any(|session| session.origin == origin)
+            .any(|session| session.origin.policy().route_output() == Some(output))
+    }
+
+    pub(super) fn driver_connected(&self) -> bool {
+        self.sessions
+            .values()
+            .any(|session| session.origin.policy().is_driver_connection())
     }
 
     #[cfg(test)]
@@ -1406,7 +1403,7 @@ impl World {
             step_mounting_needs_full: !self.step_mounting_available(self.last_engine_at),
             step_has_positional_head: self.step_has_positional_head(self.last_engine_at),
             step_has_trackers: self.step_has_trackers(self.last_engine_at),
-            driver_connected: self.connected(TransportOrigin::Driver),
+            driver_connected: self.driver_connected(),
             tracked_physical_bones: self.telemetry.tracked_physical_bones,
             routing_bones: self.routing_bones(),
             last_tap_setup: self.calibration.tap_detector.last_setup_tap(),
@@ -1429,21 +1426,22 @@ impl World {
         if !std::mem::take(&mut self.topology_dirty) {
             return;
         }
-        let driver_active =
-            self.profiles.settings.driver_enabled() && self.connected(TransportOrigin::Driver);
+        let driver_route_active =
+            self.profiles.settings.driver_enabled() && self.connected_route(RoutingOutput::Driver);
         // The host can also explicitly start OSC bridges independently of the profile.
         let mut routes = self.profiles.settings.effective_routes(
             self.routing_bones(),
-            driver_active,
+            driver_route_active,
             self.profiles.settings.vrchat_osc_enabled()
-                || self.connected(TransportOrigin::VrChatOsc),
-            self.profiles.settings.vmc_enabled() || self.connected(TransportOrigin::Vmc),
+                || self.connected_route(RoutingOutput::VrChat),
+            self.profiles.settings.vmc_enabled() || self.connected_route(RoutingOutput::Vmc),
         );
-        if driver_active
+        if self.profiles.settings.driver_enabled()
+            && self.driver_connected()
             && self.profiles.settings.driver_tracker_output()
             && let Some(key) = self.trackers.assigned_to(Bone::Head)
             && self.inputs.get(&key).is_some_and(|input| {
-                input.origin == TransportOrigin::Driver && input.status().active().is_some()
+                input.origin.policy().is_driver_connection() && input.status().active().is_some()
             })
         {
             routes[Bone::Head.index()] |= dangofbt_domain::ROUTE_DRIVER;
@@ -1478,7 +1476,7 @@ impl World {
     }
 
     pub(crate) fn evaluate_checklist(&self) -> crate::ChecklistSnapshot {
-        let driver_connected = self.connected(TransportOrigin::Driver);
+        let driver_connected = self.driver_connected();
         let routes = &self.topology.latest().active_routes;
         let public_refs: Option<Vec<Option<&str>>> = self
             .host_checklist

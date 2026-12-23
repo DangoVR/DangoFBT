@@ -1,0 +1,27 @@
+[package]
+name = "dangofbt-transport-slimenrf"
+description = "SlimeNRF HID receiver negotiation, legacy/v3 protocol transport, firmware query routing, and hardware watcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["legacy", "v3", "legacy-ext"]
+legacy = ["dangofbt-protocol/hid-legacy"]
+v3 = ["dangofbt-protocol/hid-v3"]
+legacy-ext = ["legacy", "dangofbt-protocol/hid-legacy-ext"]
+hid = ["dep:hidapi"]
+
+[dependencies]
+dangofbt-domain.workspace = true
+dangofbt-host-core = { path = "../dangofbt-host-core" }
+dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false }
+hidapi = { version = "2.6", optional = true, default-features = false, features = ["linux-static-hidraw"] }
+
+[dev-dependencies]
+dangofbt-engine.workspace = true
+dangofbt-solver.workspace = true
+dangofbt-state.workspace = true

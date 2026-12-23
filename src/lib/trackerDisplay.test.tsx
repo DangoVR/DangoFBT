@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { type TrackerSummary } from "../store";
+import { persistentTrackerId, type TrackerSummary } from "../store";
 import { createTestStore } from "../test/fixtures/engineStore";
 import { createLiveTrackerDetailSource } from "../pages/tracker/liveDetailSources";
 import { gapDurationColor } from "../themes/presets";
@@ -93,12 +93,26 @@ test("wrist coexistence rules allow controller and physical IMU on hands without
   const secondImu = {
     identity: { kind: "Persistent" as const, hardwareId: { kind: "Udp" as const, deviceMacOrHost: "AA:BB:CC:DD:EE:01", sensorIndex: 0 } },
   };
+  const externalImu: TrackerSummary = {
+    key: { slot: 7, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "External", scheme: "ble", id: "AA:BB:CC:DD:EE:FF" } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+  };
   expect(handSlotClass(controller)).toBe("external");
   expect(handSlotClass(handImu)).toBe("physical");
+  expect(handSlotClass(externalImu)).toBe("physical");
   expect(conflictsOnBone(handImu, controller, "LeftHand")).toBe(false);
+  expect(conflictsOnBone(externalImu, controller, "LeftHand")).toBe(false);
   expect(conflictsOnBone(controller, handImu, "RightHand")).toBe(false);
   expect(conflictsOnBone(secondImu, handImu, "LeftHand")).toBe(true);
+  expect(conflictsOnBone(externalImu, handImu, "LeftHand")).toBe(true);
   expect(conflictsOnBone(handImu, controller, "Hip")).toBe(true);
+  expect(persistentTrackerId(externalImu)).toBe("ext:ble:AA:BB:CC:DD:EE:FF");
+  expect(trackerName(externalImu)).toBe("ext:ble:AA:BB:CC:DD:EE:FF");
+  expect(trackerName(externalImu, { model: "Acme BLE IMU" })).toBe("Acme BLE IMU");
+  expect(trackerName(externalImu, { name: "Left Ankle", model: "Acme BLE IMU" })).toBe("Left Ankle");
 });
 
 test("vector formatting clamps negative zero and glow styles reuse quantized cached objects", () => {

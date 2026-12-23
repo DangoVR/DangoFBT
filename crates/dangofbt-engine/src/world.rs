@@ -412,11 +412,8 @@ fn tracker_key_id(key: TrackerKey) -> u64 {
     (u64::from(key.generation) << 32) | u64::from(key.slot)
 }
 
-fn is_output_transport(origin: TransportOrigin) -> bool {
-    matches!(
-        origin,
-        TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc
-    )
+const fn is_output_transport(origin: TransportOrigin) -> bool {
+    origin.policy().is_external_output()
 }
 
 fn sorted_profile_names<T>(active: &str, inactive: &BTreeMap<String, T>) -> Vec<String> {
@@ -432,4 +429,178 @@ fn configured_udp_disconnect(settings: &SettingsProfile) -> Duration {
     let delay = Duration::try_from_secs_f32(settings.udp_timeout_delay().max(0.0))
         .unwrap_or(Duration::from_secs(15));
     UDP_TIMEOUT.saturating_add(delay)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+    use std::time::Duration;
+
+    use dangofbt_domain::{
+        ActiveStatus, BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command,
+        HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame, PoseTime, RawRotation,
+        RawSample, Rotation, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus,
+        TransportOrigin, TransportPolicy, WorldSpace,
+    };
+    use dangofbt_solver::SkeletonSolver;
+
+    use crate::{Admission, AdmissionRing, EngineEffect, EngineSink, TrackingCore, WorldInput};
+
+    #[derive(Default)]
+    struct PoseCollector {
+        poses: Vec<PoseFrame>,
+    }
+
+    impl EngineSink for PoseCollector {
+        fn on_pose_solved(&mut self, frame: &PoseFrame) {
+            self.poses.push(*frame);
+        }
+
+        fn on_effect(&mut self, _effect: EngineEffect) {}
+    }
+
+    fn ms(ms: u64) -> MonoTime {
+        MonoTime::from_elapsed(Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn external_physical_imu_registers_solves_and_runs_watchdog_timeout() {
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        solver.options.smoothing_strength = 0.0;
+        solver.options.prediction_strength = 0.0;
+        let mut core = TrackingCore::new(solver);
+        let mut ring = AdmissionRing::new(16, 4);
+        let mut sink = PoseCollector::default();
+
+        let session = SessionId(NonZeroU64::new(1).expect("non-zero session"));
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(0),
+        };
+        let id = HardwareTrackerId::external("ble", "AA:BB:CC").expect("valid external ID");
+        let origin = TransportOrigin::External(TransportPolicy::physical_imu());
+
+        assert!(matches!(
+            ring.admit(
+                ms(0),
+                WorldInput::Ingress(IngressEvent::SessionOpened { session, origin }),
+            )
+            .unwrap(),
+            Admission::Accepted(_)
+        ));
+        assert!(matches!(
+            ring.admit(
+                ms(0),
+                WorldInput::Ingress(IngressEvent::TrackerRegistered {
+                    channel,
+                    identity: TrackerIdentity::Persistent(id.clone()),
+                    meta: TrackerHardwareMeta {
+                        imu_type: 3,
+                        firmware: "1.0.0".into(),
+                        ..TrackerHardwareMeta::default()
+                    },
+                }),
+            )
+            .unwrap(),
+            Admission::Accepted(_)
+        ));
+        core.advance(ring.seal(ms(0)), &mut sink);
+
+        let initial = core.project_overview();
+        assert_eq!(initial.trackers.len(), 1);
+        let key = initial.trackers[0].key;
+        assert_eq!(
+            initial.trackers[0].identity,
+            TrackerIdentity::Persistent(id.clone())
+        );
+        assert_eq!(
+            initial.trackers[0].status,
+            TrackerStatus::Active(ActiveStatus::Ok)
+        );
+
+        assert!(matches!(
+            ring.admit(
+                ms(10),
+                WorldInput::Command {
+                    ticket_id: NonZeroU64::new(1).expect("non-zero ticket"),
+                    command: Command::AssignTracker {
+                        tracker: key,
+                        epoch: initial.profile_epoch,
+                        bone: Some(Bone::UpperChest),
+                    },
+                },
+            )
+            .unwrap(),
+            Admission::Accepted(_)
+        ));
+        let yaw_rot = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.5, 0.0);
+        assert!(matches!(
+            ring.admit(
+                ms(10),
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(10)),
+                        pose_time: PoseTime(ms(10)),
+                        rotation: Some(RawRotation::from_wire_xyzw(yaw_rot.xyzw())),
+                        position: None,
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                }),
+            )
+            .unwrap(),
+            Admission::Accepted(_)
+        ));
+        core.advance(ring.seal(ms(10)), &mut sink);
+
+        let solved = sink
+            .poses
+            .last()
+            .expect("external physical IMU should produce a solved pose");
+        assert!(
+            solved.bones[Bone::UpperChest.index()]
+                .rotation
+                .angle_between(Rotation::IDENTITY)
+                > 0.1
+        );
+        let cal = core.calibration_status();
+        assert!(!cal.driver_connected);
+        assert_ne!(
+            cal.tracked_physical_bones & (1u64 << Bone::UpperChest.index()),
+            0
+        );
+
+        // WatchdogPolicy::RadioFixed2s expires 2_000 ms after the last sample (at 2_010 ms).
+        core.advance(ring.seal(ms(2_010)), &mut sink);
+        assert_eq!(
+            core.project_overview().trackers[0].status,
+            TrackerStatus::Active(ActiveStatus::TimedOut)
+        );
+
+        // Fresh sample recovers the external physical IMU back to Active(Ok).
+        assert!(matches!(
+            ring.admit(
+                ms(2_100),
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(2_100)),
+                        pose_time: PoseTime(ms(2_100)),
+                        rotation: Some(RawRotation::from_wire_xyzw(yaw_rot.xyzw())),
+                        position: None,
+                        accel_mps2: None,
+                        mag_ut: None,
+                    },
+                }),
+            )
+            .unwrap(),
+            Admission::Accepted(_)
+        ));
+        core.advance(ring.seal(ms(2_100)), &mut sink);
+        assert_eq!(
+            core.project_overview().trackers[0].status,
+            TrackerStatus::Active(ActiveStatus::Ok)
+        );
+    }
 }

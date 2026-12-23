@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 dangofbt-domain = { workspace = true }
-dangofbt-protocol = { workspace = true }
+dangofbt-protocol = { workspace = true, features = ["solarxr", "ipc"] }
 openvr-chaperone = { path = "../openvr-chaperone" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -25,5 +25,5 @@ cc = "1.12"
 
 [dev-dependencies]
 dangofbt-engine = { path = "../dangofbt-engine" }
-dangofbt-host = { path = "../dangofbt-host" }
+dangofbt-host = { workspace = true, default-features = true }
 dangofbt-solver = { path = "../dangofbt-solver" }
