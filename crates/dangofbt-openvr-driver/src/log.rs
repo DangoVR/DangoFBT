@@ -1,10 +1,13 @@
 //! File and OpenVR-host log sink for the OpenVR tracker driver.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Maximum existing log file size (12 MB) before truncating on driver startup.
+const MAX_LOG_BYTES: u64 = 12_000_000;
 
 /// Log level constants shared across the C ABI.
 pub const LOG_TRACE: u8 = 0;
@@ -30,11 +33,7 @@ impl DriverLogger {
     pub fn open_default() -> Self {
         let file = default_log_dir().and_then(|dir| {
             fs::create_dir_all(&dir).ok()?;
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("dangofbt-openvr-driver.log"))
-                .ok()
+            open_log_file(&dir.join("dangofbt-openvr-driver.log"), MAX_LOG_BYTES).ok()
         });
         Self {
             file: Mutex::new(file),
@@ -57,6 +56,23 @@ impl DriverLogger {
             let _ = writeln!(file, "[{ts}] [{tag}] {message}");
         }
     }
+}
+
+fn open_log_file(path: &Path, max_bytes: u64) -> io::Result<File> {
+    let existing_size = fs::metadata(path).ok().map(|meta| meta.len());
+    if let Some(size) = existing_size
+        && size > max_bytes
+    {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)?;
+        let ts = format_utc_timestamp(SystemTime::now());
+        let _ = writeln!(file, "[{ts}] [INFO] Log file truncated (size={size})");
+        return Ok(file);
+    }
+    OpenOptions::new().create(true).append(true).open(path)
 }
 
 fn default_log_dir() -> Option<PathBuf> {
@@ -109,4 +125,62 @@ fn format_utc_timestamp(now: SystemTime) -> String {
     let year = y + i64::from(month <= 2);
 
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_test_log(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "dangofbt-driver-log-{name}-{}-{nanos}.log",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn open_log_file_creates_missing_file_and_appends() {
+        let path = unique_test_log("create");
+        let _ = fs::remove_file(&path);
+        let mut file = open_log_file(&path, 64).unwrap();
+        writeln!(file, "first").unwrap();
+        drop(file);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn open_log_file_preserves_contents_below_and_at_threshold() {
+        let path = unique_test_log("threshold");
+        fs::write(&path, "12345").unwrap();
+        let mut file = open_log_file(&path, 6).unwrap();
+        write!(file, "6").unwrap();
+        drop(file);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "123456");
+
+        let mut file = open_log_file(&path, 6).unwrap();
+        write!(file, "7").unwrap();
+        drop(file);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "1234567");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn open_log_file_truncates_when_larger_than_threshold() {
+        let path = unique_test_log("truncate");
+        fs::write(&path, "0123456789").unwrap();
+        let mut file = open_log_file(&path, 8).unwrap();
+        writeln!(file, "after").unwrap();
+        drop(file);
+
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(!contents.contains("0123456789"));
+        assert!(contents.contains("Log file truncated (size=10)"));
+        assert!(contents.ends_with("after\n"));
+        let _ = fs::remove_file(&path);
+    }
 }
