@@ -19,6 +19,13 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ## [Unreleased]
 
+### Added
+
+- Plug a SlimeNRF receiver into a computer or Android device near your trackers and forward it
+  to the tracking host. Pair the devices under **Settings → Trackers → Remote HID receivers**.
+  You can also run a headless relay with `dangofbt-server --forward-hid HOST:PORT`.
+  Saved tracker assignments follow the receiver when you plug it back into the host.
+
 ## [26.12.0-beta.3] - 2026-12-23
 
 ### Added
