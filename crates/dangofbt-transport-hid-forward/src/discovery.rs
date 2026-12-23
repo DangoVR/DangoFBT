@@ -130,7 +130,15 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
         }
         let enabled = advert.is_some() || browse;
         if enabled && now >= refresh {
-            lan = local_ipv4().ok();
+            let route = local_ipv4().ok();
+            // The Linux publisher follows the multicast interface. Reopen
+            // only discovery when switching networks, leaving QUIC alone.
+            #[cfg(target_os = "linux")]
+            if route != lan && advert.is_some() {
+                active = None;
+                retry = now;
+            }
+            lan = route;
             if let Some(advert) = &advert {
                 service.lock().status.local_address =
                     lan.map(|ip| SocketAddr::from((ip, advert.port)).to_string());

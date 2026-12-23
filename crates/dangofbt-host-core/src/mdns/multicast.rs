@@ -21,6 +21,36 @@ impl std::fmt::Debug for Discovery {
     }
 }
 
+// mdns-sd matches addresses by subnet. On Linux every bridge and veth
+// can share fe80::/64, so publishing all of them can put another link's
+// address in the very first response. Scope the publisher to the routed
+// multicast interface, keeping both address families. Standalone browsers
+// still listen everywhere. Leave IPv6-only networks alone.
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+fn scope_publisher(daemon: &ServiceDaemon, lan: std::net::Ipv4Addr) -> io::Result<()> {
+    use mdns_sd::{DaemonStatus, IfKind, IfPredicate};
+    use std::net::IpAddr;
+    use std::time::Duration;
+
+    let status = daemon.status().map_err(io::Error::other)?;
+    let Ok(DaemonStatus::Running(state)) = status.recv_timeout(Duration::from_millis(250)) else {
+        return Ok(());
+    };
+    let Some(primary) = state.enabled_intfs().iter().find(|intf| {
+        intf.ipv4()
+            .is_some_and(|group| group.is_joined() && group.addrs().contains(&IpAddr::V4(lan)))
+    }) else {
+        // A VPN can have a route without a working multicast membership.
+        return Ok(());
+    };
+    let index = primary.index();
+    daemon
+        .disable_interface(IfKind::Predicate(IfPredicate::new(move |intf| {
+            intf.index != Some(index)
+        })))
+        .map_err(io::Error::other)
+}
+
 impl Discovery {
     pub fn open(kind: &str, advert: Option<&Announcement>, browse: bool) -> io::Result<Self> {
         let mut this = Self {
@@ -30,6 +60,10 @@ impl Discovery {
             records: BTreeMap::new(),
         };
         if let Some(service) = advert {
+            #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+            if let Ok(lan) = super::local_ipv4() {
+                scope_publisher(&this.daemon, lan)?;
+            }
             let host = format!("{}.local.", service.instance);
             let info = ServiceInfo::new(
                 kind,
@@ -124,6 +158,40 @@ impl Drop for Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn publisher_keeps_both_families_on_the_selected_interface() {
+        use mdns_sd::DaemonStatus;
+        use std::net::{IpAddr, Ipv4Addr};
+        use std::time::Duration;
+
+        let browser = Discovery::open("_dangofbt-hid._udp.local.", None, false).unwrap();
+        let interfaces = || {
+            let status = browser.daemon.status().unwrap();
+            let DaemonStatus::Running(state) = status.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("mDNS daemon stopped")
+            };
+            state.enabled_intfs().to_vec()
+        };
+        let before = interfaces();
+        // A route whose multicast join failed must not silence discovery.
+        scope_publisher(&browser.daemon, Ipv4Addr::UNSPECIFIED).unwrap();
+        assert_eq!(interfaces(), before);
+
+        // Use the loopback membership so this also works in an offline test.
+        let Some(local) = before.iter().find(|i| {
+            i.ipv4().is_some_and(|g| {
+                g.is_joined() && g.addrs().contains(&IpAddr::V4(Ipv4Addr::LOCALHOST))
+            })
+        }) else {
+            return;
+        };
+        scope_publisher(&browser.daemon, Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(interfaces(), std::slice::from_ref(local));
+    }
+
     #[test]
     fn multicast_browser_opens_and_stops() {
         let mut browser = Discovery::open("_dangofbt-hid._udp.local.", None, true).unwrap();
