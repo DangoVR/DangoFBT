@@ -45,6 +45,8 @@ DangoFBT 目前主要测试并支持 [SlimeVR-Tracker-nRF](https://github.com/ji
 3. 核对身高，完成[跨步佩戴校准](#跨步佩戴校准)并调整身体比例。预览模型应与你的身体同侧同步移动。
 4. 在 Windows 或 Linux 上，参考 [SteamVR 设置指南](docs/STEAMVR.md) 启用内置的 `dangofbt` 驱动（同一时间请只启用一个追踪器驱动）。若通过 [VRChat OSC](docs/STEAMVR.md#using-vrchat-osc-with-steamvr) 输出姿态，请在启动 VRChat 前检查输出设置。VMC 应用可使用端口 `39539` 和 `39540`。
 
+如需使用插在另一台电脑或 Android 设备上的接收器，请打开**设置 → 追踪器 → 远程 HID 接收器**。在运行追踪解算的主机上启动「接收」，在连接 USB 的设备上选择「转发」。查找主机或输入地址，核对两端的验证码后再分别确认。配对链接、网络配置和无界面转发命令见 [HID 转发指南](docs/HID_FORWARDING.md)。
+
 内置串口控制台可用于排查连接问题。通过 Wi-Fi 更新 ESP 固件时，请选择对应开发板的 `.bin` 镜像并放行 UDP `8266`。
 
 ## 跨步佩戴校准
@@ -108,6 +110,8 @@ nsh run .
 ```sh
 cargo run -p dangofbt-host --bin dangofbt-server
 ```
+
+发布包中的服务端可用 `--forward-hid HOST:PORT` 启动[无界面 USB 转发](docs/HID_FORWARDING.md#headless-relay)。自行编译时启用 `--features hid,transport-hid-forward`。
 
 如需启用 USB HID 与串口设备支持，请在 `--bin` 前添加 `--features hid,serial`。服务端运行参数放在 `--` 之后，例如 `-- --udp-port 6969 --ws-port 21115`。可使用 `--no-ipc` 关闭本地套接字，或使用 `--no-compat` 关闭额外的 SlimeVR 兼容端点。
 

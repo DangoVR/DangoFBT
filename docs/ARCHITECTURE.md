@@ -35,10 +35,11 @@ DangoFBT/
     ├── dangofbt-solver/           # HeadingEstimator (6-axis drift stabilization), Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
     ├── dangofbt-state/            # Registries, WOM/timeout watchdogs, Checklist, JSON/YAML migrations (`#![forbid(unsafe_code)]`)
     ├── dangofbt-engine/           # Deterministic Sans-I/O `TrackingCore`, replay journal and 3-slot `PosePool` (`#![forbid(unsafe_code)]`)
-    ├── dangofbt-protocol/         # Feature-gated Sans-I/O codecs: `udp`, `hid-{legacy,v3,legacy-ext}`, `solarxr`, `ipc`, `osc-wire`, `osc`, `vmc`, `serial-ota`, `bvh` (`#![forbid(unsafe_code)]`)
+    ├── dangofbt-protocol/         # Feature-gated Sans-I/O codecs: `udp`, `hid-{legacy,v3,legacy-ext,forward}`, `solarxr`, `ipc`, `osc-wire`, `osc`, `vmc`, `serial-ota`, `bvh` (`#![forbid(unsafe_code)]`)
     ├── dangofbt-host-core/        # Runtime substrate: `Control`, `CoreHandle`, `IngressPort`, `IngressTransport`/`EgressBridge`, `game_routing`, `recording`, `server_logs`, `network_profile`, `pose_waker`
     ├── dangofbt-transport-udp/    # Wi-Fi UDP 6969 & discovery 35903 tracker ingress
     ├── dangofbt-transport-slimenrf/ # SlimeNRF USB HID receiver & firmware worker (`legacy`, `v3`, `legacy-ext`, `hid`)
+    ├── dangofbt-transport-hid-forward/ # Authenticated QUIC devices, discovery, machine identity and link metrics
     ├── dangofbt-bridge-solarxr/   # SolarXR RPC, desktop `AF_UNIX`/Winsock IPC (`ipc`), and WebSocket (`ws`) bridges
     ├── dangofbt-bridge-osc/       # VRChat OSC, OSCQuery HTTP + mDNS/Bonjour, binding trial, and config warnings
     ├── dangofbt-bridge-vmc/       # VMC pose bridge
@@ -91,6 +92,14 @@ On Windows and Linux, the `panel` feature of `dangofbt-overlay` uses [vr-overlay
    - The seekable BVH recorder writes an initial T-pose reference frame using the active user proportions and downsamples solved frames to ~125 Hz (8 ms minimum interval) in order rather than polling the latest pose. It patches the frame count and mean motion interval on close.
 
 The [iPadOS transport](IPADOS.md#driverkit-user-client) feeds the same `HidReceiverLoop` through a DriverKit user client on hardware or an opt-in receiver in the simulator. The process-wide server owns the worker and joins it before closing ingress. The embedded [USBDriverKit extension](../ios/SlimeNRF/SlimeNRF.cpp) keeps one interrupt read pending across bounded client polls and owns the USB buffers and HID control requests. The [iPadOS Bonjour adapter](../crates/dangofbt-bridge-osc/src/oscquery_http/bonjour.rs) runs on the OSCQuery worker. It delegates service registration, browsing and resolution to system DNS-SD and feeds the shared OSC port lookup and target selection code.
+
+#### Remote HID receivers
+
+The optional `transport-hid-forward` feature connects an authenticated QUIC peer to the same `HidReceiverLoop` as USB. The host registers a dormant service at startup. Enabling a role or browsing starts the worker. Off with browsing stopped drains it. Each USB handle has one owner. A local open claims the USB serial and the negotiated v3 hardware ID, stopping and joining a displaced remote worker before publishing its own routes. Both paths release the same session and firmware resources on disconnect.
+
+`dangofbt-host-core::mdns` provides platform DNS-SD for OSCQuery and HID discovery. Their service instances and lifetimes are independent. The forwarding driver uses `mio` with `quinn-proto`, while blocking HID reads, writes and receiver loops run outside the packet loop. The desktop and Android UI subscribes to changed summaries through the existing overview poll. Raw traffic stays in Rust.
+
+For a remote report the host records ingress time as `CaptureTime`. A four-timestamp clock filter maps the relay's monotonic read time to `PoseTime`. During convergence the decoder uses arrival time. Newness is checked per input channel. Late samples may fill history, but cannot rewind the current sample or advance step mounting. The heading estimator uses the largest fresh delay of participating HID rotations plus one 20 ms step, with a floor of 60 ms and a delay cap of 200 ms. It holds the previous target if the new target would move backwards. Local timing, AutoBone timing and the v3 checkpoint layout stay unchanged. [Protocol and operating limits](HID_FORWARDING.md)
 
 ### 3.2 3D Rendering and Platform Presentation
 [Viewport3D](../src/components/Viewport3D.tsx) handles layout, gestures, keyboard input and accessibility. The native modules ([`dangofbt-native`](../ext/dangofbt-native/Cargo.toml), [`dangofbt-viewport-nshm`](../ext/dangofbt-viewport-nshm/Cargo.toml), [`dangofbt-steamvr-nshm`](../ext/dangofbt-steamvr-nshm/Cargo.toml)) and SteamVR overlay pin the same [NSH v0.11.0](https://github.com/longbridge/nsh/releases/tag/v0.11.0) crates as the release CLI’s generated runner. A second copy of `nsh-core` would give the extension and runner incompatible registry types.
