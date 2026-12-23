@@ -19,6 +19,38 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.3] - 2026-12-23
+
+### Added
+
+- Choose Stable, Beta, or Nightly in **Settings → About**. The desktop app checks for updates
+  on startup, shows release notes, and downloads updates in the background. Open the bell in
+  the top bar to read announcements.
+- Drag a signed `.nshpkg` file into **Settings → Plugins** to install it. You can enable,
+  disable, update, or remove plugins there.
+- Adjust game tracker offsets in 3D for SteamVR and VRChat OSC without changing your measured
+  body proportions. Compare avatar fits in VR or side by side during replay.
+
+### Changed
+
+- Windows Setup reuses unchanged SteamVR drivers. If SteamVR is running, the installed app can
+  update now and apply driver changes when SteamVR closes. Windows portable users still need
+  to close SteamVR before updating.
+- Measure hip and knee height with one controller and fine-tune proportions while checking
+  your skeleton in VR. Guided calibration skips redundant movements when measurements agree.
+- BVH exports now start with a T-pose and use 125 Hz motion data.
+- Updated the desktop app and SteamVR overlay to Native Shell (NSH) 0.11.0.
+
+### Fixed
+
+- On Windows, DangoFBT now waits for SteamVR to be ready before connecting background clients.
+  The driver reconnects after an in-app update without a SteamVR restart.
+- Reduced foot sliding during weight shifts and knee jumps when kneeling or straightening up.
+  Resetting yaw while seated or lying down is less likely to make the knees cross.
+- Corrected USB communication with SlimeNRF Butterfly v3 receivers on desktop and Android.
+
+## Feature and change history through beta.3
+
 ### Added
 
 - Single-process Rust and Native Shell (NSH) full-body tracking application for Windows, Linux
