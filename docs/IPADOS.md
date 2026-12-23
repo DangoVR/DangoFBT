@@ -6,7 +6,7 @@ Use [scripts/package-ipados.sh](../scripts/package-ipados.sh) for both targets. 
 
 ## Local simulator
 
-On an Apple silicon Mac, select Xcode with an installed iPad runtime. Install the [NSH v0.10.1 macOS CLI and iOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.10.1) into the same directory. Put `nsh/bin` and rustup Cargo on `PATH` as described in [Build from source](../README.md#build-from-source). Set `IPAD_UDID` to the booted iPad simulator's identifier.
+On an Apple silicon Mac, select Xcode with an installed iPad runtime. Install the [NSH v0.11.0 macOS CLI and iOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.11.0) into the same directory. Put `nsh/bin` and rustup Cargo on `PATH` as described in [Build from source](../README.md#build-from-source). Set `IPAD_UDID` to the booted iPad simulator's identifier.
 
 ```sh
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios

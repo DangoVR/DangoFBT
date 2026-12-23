@@ -60,7 +60,7 @@ Configure protected secrets strictly in their target GitHub Environments:
 | `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS/PKCS12) used inside `sign-android` |
 | `release-promote` | `DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID`, `DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY` | Object-storage credentials limited to `<prefix>/releases/` and `<prefix>/<channel>/` |
 
-Require release-owner reviewer approval on **both** `release-sign` and `release-promote`, and restrict both environments to protected branches (`main`) and `v*` tags. All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA, and NSH `v0.10.1` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
+Require release-owner reviewer approval on **both** `release-sign` and `release-promote`, and restrict both environments to protected branches (`main`) and `v*` tags. All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA, and NSH `v0.11.0` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
 
 ## 3. Preparing, staging, and promoting a release
 

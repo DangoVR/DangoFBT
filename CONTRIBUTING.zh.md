@@ -56,7 +56,7 @@ DangoFBT 需要在桌面端和 Android 上与 VR 运行时、游戏和推流软�
 
 ## 本地开发与测试
 
-请先按[从源码构建](README.zh.md#从源码构建)安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.10.1 CLI）。
+请先按[从源码构建](README.zh.md#从源码构建)安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.11.0 CLI）。
 
 ### 首次环境准备
 

@@ -56,7 +56,7 @@ Check [AGENTS.md](AGENTS.md) for the full list. The highest-priority guardrails 
 
 ## Local Development and Testing
 
-Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C/C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), and the pinned NSH v0.10.1 CLI).
+Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C/C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), and the pinned NSH v0.11.0 CLI).
 
 ### One-time setup
 
