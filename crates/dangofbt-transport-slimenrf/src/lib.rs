@@ -9,6 +9,8 @@ compile_error!("dangofbt-transport-slimenrf requires feature `legacy` or `v3`");
 pub mod hid_hardware;
 #[cfg(any(feature = "legacy", feature = "v3"))]
 pub mod hid_receiver;
+mod ownership;
+pub use ownership::{DongleArbitrator, DongleLease, HidRouting};
 
 #[cfg(all(feature = "hid", any(feature = "legacy", feature = "v3")))]
 pub use hid_hardware::{
@@ -19,5 +21,5 @@ pub use hid_receiver::FirmwareRoutes;
 #[cfg(any(feature = "legacy", feature = "v3"))]
 pub use hid_receiver::{
     HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop, HidServerSource,
-    REOPEN_EMPTY_READ_THRESHOLD,
+    REOPEN_EMPTY_READ_THRESHOLD, ReportTiming,
 };

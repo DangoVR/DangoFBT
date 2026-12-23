@@ -52,6 +52,7 @@ pub struct HidReceiverInfo {
 /// Pluggable [`IngressTransport`] that discovers and runs SlimeNRF HID receivers.
 #[derive(Debug, Default, Clone)]
 pub struct SlimeNrfHidTransport {
+    routing: Option<Arc<dyn crate::HidRouting>>,
     #[cfg(feature = "legacy-ext")]
     firmware_routes: Option<Arc<FirmwareRoutes>>,
 }
@@ -63,7 +64,15 @@ impl SlimeNrfHidTransport {
         Self {
             #[cfg(feature = "legacy-ext")]
             firmware_routes: None,
+            routing: None,
         }
+    }
+
+    /// Install runtime routing without linking a network transport into HIDAPI.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn crate::HidRouting>) -> Self {
+        self.routing = Some(routing);
+        self
     }
 
     /// Attaches a shared [`FirmwareRoutes`] table for legacy receiver firmware queries.
@@ -91,6 +100,7 @@ impl IngressTransport for SlimeNrfHidTransport {
 
         let ingress = ctx.mint_ingress(origin);
         let control = Arc::clone(ctx.control());
+        let routing = self.routing;
         #[cfg(feature = "legacy-ext")]
         let firmware_routes = self.firmware_routes;
         #[cfg(feature = "legacy-ext")]
@@ -103,6 +113,7 @@ impl IngressTransport for SlimeNrfHidTransport {
             .name("dangofbt-hid-watcher".into())
             .spawn(move || {
                 run_hid_watcher(
+                    routing,
                     ingress,
                     control,
                     #[cfg(feature = "legacy-ext")]
@@ -249,6 +260,7 @@ fn padded_output_report(buf: &[u8]) -> io::Result<[u8; HIDAPI_REPORT_SIZE]> {
 type ReceiverWorker = JoinHandle<Result<HidReceiverExit, HidReceiverError>>;
 
 pub(crate) fn run_hid_watcher(
+    routing: Option<Arc<dyn crate::HidRouting>>,
     ingress: IngressPort,
     control: Arc<Control>,
     #[cfg(feature = "legacy-ext")] firmware_routes: Option<Arc<FirmwareRoutes>>,
@@ -302,6 +314,7 @@ pub(crate) fn run_hid_watcher(
                 let is_direct_tracker = is_direct_tracker_pid(info.vendor_id(), info.product_id());
                 let label = format_hid_label(info, is_direct_tracker);
                 match spawn_receiver(
+                    routing.clone(),
                     api,
                     info,
                     &ingress,
@@ -354,6 +367,7 @@ pub(crate) fn run_hid_watcher(
 }
 
 fn spawn_receiver(
+    routing: Option<Arc<dyn crate::HidRouting>>,
     api: &HidApi,
     info: &DeviceInfo,
     ingress: &IngressPort,
@@ -386,9 +400,11 @@ fn spawn_receiver(
         if control.is_stopping() || stop.load(Ordering::Relaxed) {
             return Ok(HidReceiverExit::Stopped);
         }
-        receiver.run(transport, || {
-            control.is_stopping() || stop.load(Ordering::Relaxed)
-        })
+        receiver.run_routed(
+            transport,
+            || control.is_stopping() || stop.load(Ordering::Relaxed),
+            routing.as_deref(),
+        )
     })
 }
 

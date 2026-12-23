@@ -11,12 +11,14 @@ use std::time::Duration;
 #[cfg(feature = "v3")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::DongleLease;
 #[cfg(feature = "legacy")]
 use dangofbt_domain::DongleId;
 #[cfg(any(feature = "v3", feature = "legacy-ext"))]
 use dangofbt_domain::MonoTime;
 use dangofbt_domain::{CaptureTime, DongleHardwareMeta, IngressEvent, TransportOrigin};
 use dangofbt_host_core::{IngressError, IngressPort};
+pub use dangofbt_protocol::hid::ReportTiming;
 #[cfg(all(feature = "legacy", feature = "v3"))]
 use dangofbt_protocol::hid::is_v3_non_basic_report;
 #[cfg(feature = "v3")]
@@ -184,7 +186,7 @@ impl V3ControlClient {
 struct BufferedReport {
     bytes: [u8; HID_REPORT_SIZE],
     len: usize,
-    captured_at: CaptureTime,
+    timing: ReportTiming,
 }
 
 #[cfg(all(feature = "legacy", feature = "v3"))]
@@ -196,7 +198,7 @@ struct NegotiatingState {
 
 #[cfg(all(feature = "legacy", feature = "v3"))]
 impl NegotiatingState {
-    fn push_legacy(&mut self, report: &[u8], captured_at: CaptureTime) {
+    fn push_legacy(&mut self, report: &[u8], timing: ReportTiming) {
         if self.buffered.len() >= MAX_BUFFERED_LEGACY_REPORTS {
             self.buffered.pop_front();
         }
@@ -205,7 +207,7 @@ impl NegotiatingState {
         self.buffered.push_back(BufferedReport {
             bytes,
             len: report.len(),
-            captured_at,
+            timing,
         });
     }
 }
@@ -410,6 +412,26 @@ pub trait HidDeviceTransport {
         timeout: Duration,
     ) -> io::Result<usize>;
 
+    /// Timestamp a local read immediately. Network adapters supply the socket
+    /// arrival and synchronized pose clock captured before queuing instead.
+    fn read_report_timed(
+        &mut self,
+        buf: &mut [u8; HID_REPORT_SIZE],
+        timeout: Duration,
+        now: &dyn Fn() -> CaptureTime,
+    ) -> io::Result<(usize, ReportTiming)> {
+        let len = self.read_report(buf, timeout)?;
+        Ok((len, now().into()))
+    }
+
+    /// The receiving decoder is the only authority on protocol negotiation.
+    fn set_protocol_mode(&mut self, _mode: HidProtocolVersion) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Canonical identity for link diagnostics, independent of USB descriptors.
+    fn dongle_identified(&self, _id: &str) {}
+
     /// Writes one 64-byte USB output report payload (transports prepend report ID 0 if required).
     ///
     /// # Errors
@@ -500,7 +522,7 @@ impl From<IngressError> for HidReceiverError {
 }
 
 /// Runs each opened SlimeNRF receiver with fresh negotiation and tracker state.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HidReceiverLoop {
     #[cfg(feature = "legacy")]
     legacy_ingress: IngressPort,
@@ -508,6 +530,7 @@ pub struct HidReceiverLoop {
     v3_ingress: IngressPort,
     #[cfg(feature = "legacy-ext")]
     firmware_routes: Option<Arc<FirmwareRoutes>>,
+    ownership: Option<DongleLease>,
     empty_read_limit: Option<u8>,
     #[cfg(all(feature = "legacy", feature = "v3"))]
     legacy_negotiation_grace: Duration,
@@ -538,6 +561,7 @@ impl HidReceiverLoop {
             v3_ingress: ingress.with_origin(TransportOrigin::HidV3),
             #[cfg(feature = "legacy-ext")]
             firmware_routes: None,
+            ownership: None,
             empty_read_limit: Some(REOPEN_EMPTY_READ_THRESHOLD),
             #[cfg(all(feature = "legacy", feature = "v3"))]
             legacy_negotiation_grace: LEGACY_NEGOTIATION_GRACE,
@@ -551,6 +575,13 @@ impl HidReceiverLoop {
     #[must_use]
     pub fn with_firmware_routes(mut self, routes: Arc<FirmwareRoutes>) -> Self {
         self.firmware_routes = Some(routes);
+        self
+    }
+
+    /// Shares ownership with the local watcher and all remote receiver loops.
+    #[must_use]
+    pub fn with_ownership(mut self, lease: DongleLease) -> Self {
+        self.ownership = Some(lease);
         self
     }
 
@@ -589,6 +620,24 @@ impl HidReceiverLoop {
         }
     }
 
+    /// Exclusively route each physical open to local tracking or a relay.
+    pub fn run_routed(
+        mut self,
+        mut device: impl HidDeviceTransport,
+        mut should_stop: impl FnMut() -> bool,
+        routing: Option<&dyn crate::HidRouting>,
+    ) -> Result<HidReceiverExit, HidReceiverError> {
+        let Some(routing) = routing else {
+            return self.run(device, should_stop);
+        };
+        if routing.forwarding() {
+            routing.forward(&mut device, &mut || should_stop() || !routing.forwarding())?;
+            return Ok(HidReceiverExit::Reopen);
+        }
+        self.ownership = Some(routing.local_lease());
+        self.run(device, || should_stop() || routing.forwarding())
+    }
+
     /// Negotiates, reads until stopped or stalled, then drops the device and closes its session.
     ///
     /// A hardware owner can pass a freshly opened device to the same loop after
@@ -603,8 +652,18 @@ impl HidReceiverLoop {
         mut device: impl HidDeviceTransport,
         should_stop: impl FnMut() -> bool,
     ) -> Result<HidReceiverExit, HidReceiverError> {
+        if let Some(owner) = &self.ownership
+            && let Some(serial) = device.serial_number()
+        {
+            owner.claim(serial)?;
+        }
         let mut session = None;
-        let result = self.read_device(&mut device, should_stop, &mut session);
+        let mut should_stop = should_stop;
+        let result = self.read_device(
+            &mut device,
+            || should_stop() || self.ownership.as_ref().is_some_and(DongleLease::stopped),
+            &mut session,
+        );
         drop(device);
         if let Some((decoder, ingress)) = &session {
             let closed = ingress.push_lifecycle(IngressEvent::SessionClosed {
@@ -618,14 +677,25 @@ impl HidReceiverLoop {
     }
 
     fn decode_and_dispatch(
+        &self,
         decoder: &mut SlimeHidDecoder,
         ingress: &IngressPort,
         device: &impl HidDeviceTransport,
         report: &[u8],
-        captured_at: CaptureTime,
-    ) -> Result<(), IngressError> {
-        let mut result = Ok(());
-        let _ = decoder.decode_report_bytes(report, captured_at, |event| {
+        timing: ReportTiming,
+    ) -> Result<(), HidReceiverError> {
+        let mut result: Result<(), HidReceiverError> = Ok(());
+        let _ = decoder.decode_timed(report, timing, |event| {
+            if let IngressEvent::DongleAttached { dongle, .. } = &event
+                && result.is_ok()
+            {
+                if let Some(owner) = &self.ownership {
+                    result = owner.claim(&dongle.0).map_err(Into::into);
+                }
+                if result.is_ok() {
+                    device.dongle_identified(&dongle.0);
+                }
+            }
             if result.is_ok() {
                 result = match event {
                     // `open_session` already submitted this before processing the report.
@@ -646,7 +716,8 @@ impl HidReceiverLoop {
                         meta: with_usb_descriptors(device, meta),
                     }),
                     other => ingress.push_lifecycle(other),
-                };
+                }
+                .map_err(Into::into);
             }
         });
         result
@@ -670,13 +741,15 @@ impl HidReceiverLoop {
         #[cfg(not(feature = "legacy-ext"))]
         let _ = (input_only, now);
 
+        device.set_protocol_mode(HidProtocolVersion::LegacyV2)?;
         let ingress = &self.legacy_ingress;
         let id = ingress.open_session()?;
         *session = Some((
             SlimeHidDecoder::with_version(id, HidProtocolVersion::LegacyV2),
             ingress,
         ));
-        if let Some(serial) = device.serial_number() {
+        if let Some(serial) = device.serial_number().filter(|s| !s.is_empty()) {
+            device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
             if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
                 *firmware = self
@@ -705,14 +778,14 @@ impl HidReceiverLoop {
         };
         while let Some(buffered) = negotiating.buffered.pop_front() {
             let report = &buffered.bytes[..buffered.len];
-            Self::decode_and_dispatch(decoder, ingress, device, report, buffered.captured_at)?;
+            self.decode_and_dispatch(decoder, ingress, device, report, buffered.timing)?;
             #[cfg(feature = "legacy-ext")]
             {
                 if let Some(ack) = decoder.take_events_ack() {
-                    events_client.on_ack(device, ack, buffered.captured_at.0)?;
+                    events_client.on_ack(device, ack, buffered.timing.captured_at.0)?;
                 }
                 if let Some(client) = firmware.as_mut() {
-                    client.poll(device, decoder, report, buffered.captured_at.0);
+                    client.poll(device, decoder, report, buffered.timing.captured_at.0);
                 }
             }
         }
@@ -746,19 +819,20 @@ impl HidReceiverLoop {
         #[cfg(feature = "legacy-ext")]
         let mut firmware: Option<firmware::Client<'a>> = None;
         while !should_stop() {
-            let len = match device.read_report(&mut buf, READ_TIMEOUT) {
-                Ok(len) => len,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    0
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
-            };
+            let (len, timing) =
+                match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
+                    Ok(read) => read,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        (0, self.now().into())
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error.into()),
+                };
             if len == 0 {
                 empty_reads = empty_reads.saturating_add(1);
                 if self
@@ -804,7 +878,7 @@ impl HidReceiverLoop {
                 }
                 continue;
             }
-            let captured_at = self.now();
+            let captured_at = timing.captured_at;
             empty_reads = 0;
             let report = buf.get(..len).ok_or_else(|| {
                 io::Error::new(
@@ -817,6 +891,7 @@ impl HidReceiverLoop {
                 if let Some(declared_version) = v3_basic_dongle_protocol_version(report) {
                     if declared_version >= 3 {
                         negotiating.buffered.clear();
+                        device.set_protocol_mode(HidProtocolVersion::V3)?;
                         let ingress = &self.v3_ingress;
                         let id = ingress.open_session()?;
                         *session = Some((
@@ -856,7 +931,7 @@ impl HidReceiverLoop {
                     }
                     continue;
                 } else if report.len().is_multiple_of(LEGACY_PACKET_SIZE) {
-                    negotiating.push_legacy(report, captured_at);
+                    negotiating.push_legacy(report, timing);
                     let deadline = *negotiating.legacy_deadline.get_or_insert_with(|| {
                         if input_only {
                             captured_at.0
@@ -905,6 +980,7 @@ impl HidReceiverLoop {
                         session: old_decoder.session(),
                     })?;
                 }
+                device.set_protocol_mode(HidProtocolVersion::V3)?;
                 let ingress = &self.v3_ingress;
                 let id = ingress.open_session()?;
                 *session = Some((
@@ -920,7 +996,7 @@ impl HidReceiverLoop {
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            Self::decode_and_dispatch(decoder, ingress, device, report, captured_at)?;
+            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
             if decoder.version() == HidProtocolVersion::V3 {
                 if !input_only {
                     v3_client.tick_v3(device, decoder, captured_at.0)?;
@@ -962,6 +1038,7 @@ impl HidReceiverLoop {
         #[cfg(not(feature = "legacy-ext"))]
         let _ = input_only;
 
+        device.set_protocol_mode(HidProtocolVersion::LegacyV2)?;
         let ingress = &self.legacy_ingress;
         let id = ingress.open_session()?;
         *session = Some((
@@ -970,7 +1047,8 @@ impl HidReceiverLoop {
         ));
         #[cfg(feature = "legacy-ext")]
         let mut firmware: Option<firmware::Client<'a>> = None;
-        if let Some(serial) = device.serial_number() {
+        if let Some(serial) = device.serial_number().filter(|s| !s.is_empty()) {
+            device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
             if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
                 firmware = self
@@ -1000,19 +1078,20 @@ impl HidReceiverLoop {
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
         while !should_stop() {
-            let len = match device.read_report(&mut buf, READ_TIMEOUT) {
-                Ok(len) => len,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    0
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
-            };
+            let (len, timing) =
+                match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
+                    Ok(read) => read,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        (0, self.now().into())
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error.into()),
+                };
             if len == 0 {
                 empty_reads = empty_reads.saturating_add(1);
                 if self
@@ -1033,7 +1112,8 @@ impl HidReceiverLoop {
                 }
                 continue;
             }
-            let captured_at = self.now();
+            #[cfg(feature = "legacy-ext")]
+            let captured_at = timing.captured_at;
             empty_reads = 0;
             let report = buf.get(..len).ok_or_else(|| {
                 io::Error::new(
@@ -1044,7 +1124,7 @@ impl HidReceiverLoop {
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            Self::decode_and_dispatch(decoder, ingress, device, report, captured_at)?;
+            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
             #[cfg(feature = "legacy-ext")]
             if !input_only {
                 if let Some(ack) = decoder.take_events_ack() {
@@ -1081,19 +1161,20 @@ impl HidReceiverLoop {
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
         while !should_stop() {
-            let len = match device.read_report(&mut buf, READ_TIMEOUT) {
-                Ok(len) => len,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    0
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
-            };
+            let (len, timing) =
+                match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
+                    Ok(read) => read,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        (0, self.now().into())
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error.into()),
+                };
             if len == 0 {
                 empty_reads = empty_reads.saturating_add(1);
                 if self
@@ -1112,7 +1193,7 @@ impl HidReceiverLoop {
                 }
                 continue;
             }
-            let captured_at = self.now();
+            let captured_at = timing.captured_at;
             empty_reads = 0;
             let report = buf.get(..len).ok_or_else(|| {
                 io::Error::new(
@@ -1125,6 +1206,7 @@ impl HidReceiverLoop {
                 if let Some(declared_version) = v3_basic_dongle_protocol_version(report)
                     && declared_version >= 3
                 {
+                    device.set_protocol_mode(HidProtocolVersion::V3)?;
                     let ingress = &self.v3_ingress;
                     let id = ingress.open_session()?;
                     *session = Some((
@@ -1146,7 +1228,7 @@ impl HidReceiverLoop {
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            Self::decode_and_dispatch(decoder, ingress, device, report, captured_at)?;
+            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
             if !input_only {
                 v3_client.tick_v3(device, decoder, captured_at.0)?;
             }
