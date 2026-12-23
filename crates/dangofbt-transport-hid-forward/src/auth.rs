@@ -261,17 +261,18 @@ impl Auth {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> io::Result<Option<Frame>> {
-        if self.ready() {
-            if !self
+    pub(crate) fn revoked(&self) -> bool {
+        self.ready()
+            && !self
                 .service
                 .lock()
                 .config
                 .trusted
                 .contains_key(&self.fingerprint)
-            {
-                return Err(denied());
-            }
+    }
+
+    pub(crate) fn poll(&mut self, now: Instant) -> io::Result<Option<Frame>> {
+        if self.ready() {
             return Ok(None);
         }
         if now >= self.expires {

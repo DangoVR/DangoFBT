@@ -512,6 +512,13 @@ impl Peer {
             return Ok(());
         }
         if let Some(auth) = &mut self.auth {
+            if auth.revoked() {
+                // The other end needs a terminal rejection, while the operator
+                // who chose Forget can keep listening without an error banner.
+                self.conn.close(now, 2u8.into(), Default::default());
+                self.close(now, ctx);
+                return Ok(());
+            }
             if let Some(message) = auth.poll(now)? {
                 self.control.queue(message)?;
             }

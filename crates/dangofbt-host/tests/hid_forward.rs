@@ -144,10 +144,17 @@ fn sas_requires_two_approvals_then_reconnects_and_revokes() {
     wait(&host.service, |s| !s.connected);
     relay.service.connect(&addr, None, "Relay").unwrap();
     wait(&relay.service, |s| s.connected && s.pending.is_empty());
+    wait(&host.service, |s| s.connected);
     host.service.revoke(&a.fingerprint).unwrap();
     wait(&host.service, |s| !s.connected);
-    wait(&relay.service, |s| !s.connected);
-    assert!(host.service.status().peers.is_empty());
+    wait(&relay.service, |s| s.mode == Mode::Off && !s.connected);
+    let status = host.service.status();
+    assert!(status.listening && status.peers.is_empty());
+    assert!(
+        status.error.is_none(),
+        "revoking trust is a normal host action: {:?}",
+        status.error
+    );
     assert!(Forwarding::load(&host.path).status().peers.is_empty());
 }
 
@@ -270,7 +277,6 @@ fn rejected_sas_stops_the_relay_and_closes_the_prompt() {
     assert!(!relay.service.forwarding());
 }
 
-#[cfg(feature = "hid")]
 #[cfg(feature = "hid")]
 #[test]
 #[ignore = "opens a real attached receiver and performs normal host negotiation"]
