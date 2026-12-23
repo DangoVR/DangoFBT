@@ -424,10 +424,11 @@ fn discover_and_pair_without_oscquery() {
         .find(|row| row.fingerprint == fp)
         .unwrap();
     assert_eq!(row.name, "Host");
+    eprintln!("DNS-SD resolved host at {}", row.address);
     assert!(relay.service.status().peers.is_empty());
     relay.service.connect(&row.address, None, "Relay").unwrap();
-    wait(&host.service, |s| !s.pending.is_empty());
     wait(&relay.service, |s| !s.pending.is_empty());
+    wait(&host.service, |s| !s.pending.is_empty());
     let a = &host.service.status().pending[0];
     let b = &relay.service.status().pending[0];
     assert_eq!(a.sas, b.sas);

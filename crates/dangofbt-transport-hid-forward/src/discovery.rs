@@ -2,7 +2,7 @@
 //! No TXT key (including the fingerprint) is passed to the trust store.
 use std::collections::BTreeMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -49,7 +49,7 @@ fn advertised(name: &str, port: u16, fp: &[u8; 32]) -> Announcement {
     }
 }
 
-fn resolve(rows: Vec<Resolved>, own: Option<&str>) -> Vec<Discovered> {
+fn resolve(rows: Vec<Resolved>, own: Option<&str>, lan: Option<Ipv4Addr>) -> Vec<Discovered> {
     let mut targets = BTreeMap::new();
     for row in rows {
         let text = |k: &str| row.txt.get(k).and_then(|v| std::str::from_utf8(v).ok());
@@ -67,11 +67,17 @@ fn resolve(rows: Vec<Resolved>, own: Option<&str>) -> Vec<Discovered> {
         let Ok(name) = valid_name(text("name").unwrap_or(&row.instance)) else {
             continue;
         };
-        // Prefer routable IPv4 for dual-stack peers. Keep IPv6 scopes intact.
+        // Bonjour can return VM bridges alongside Wi-Fi. Rank IPv4 candidates
+        // by longest common prefix with our LAN route. Keep IPv6 scopes intact.
         let priority = match ip {
-            std::net::IpAddr::V4(ip) if !ip.is_link_local() => 0,
-            std::net::IpAddr::V6(ip) if !ip.is_unicast_link_local() => 1,
-            _ => 2,
+            IpAddr::V4(ip) if !ip.is_link_local() && !ip.is_loopback() => {
+                let shared = lan.map_or(0, |local| {
+                    (u32::from(local) ^ u32::from(ip)).leading_zeros()
+                });
+                (0, 32 - shared)
+            }
+            IpAddr::V6(ip) if !ip.is_unicast_link_local() && !ip.is_loopback() => (1, 0),
+            _ => (2, 0),
         };
         let key = (priority, row.address, name);
         targets
@@ -99,6 +105,7 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
     let mut last = (None, false);
     let mut retry = Instant::now();
     let mut refresh = Instant::now();
+    let mut lan = None;
     loop {
         let (advert, browse, own) = {
             let state = service.lock();
@@ -122,13 +129,12 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
             state.status.local_address = None;
         }
         let enabled = advert.is_some() || browse;
-        if now >= refresh
-            && let Some(advert) = &advert
-        {
-            let addr = local_ipv4()
-                .ok()
-                .map(|ip| SocketAddr::from((ip, advert.port)).to_string());
-            service.lock().status.local_address = addr;
+        if enabled && now >= refresh {
+            lan = local_ipv4().ok();
+            if let Some(advert) = &advert {
+                service.lock().status.local_address =
+                    lan.map(|ip| SocketAddr::from((ip, advert.port)).to_string());
+            }
             refresh = now + Duration::from_secs(5);
         }
         if enabled && now >= retry {
@@ -140,7 +146,7 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
             })();
             match update {
                 Ok(rows) => {
-                    let found = resolve(rows, own.as_deref());
+                    let found = resolve(rows, own.as_deref(), lan);
                     let mut state = service.lock();
                     state.status.discovery_error = None;
                     if state.status.browsing {
@@ -183,6 +189,18 @@ mod tests {
         }
     }
     #[test]
+    fn discovery_prefers_the_active_lan_over_lower_numbered_virtual_adapters() {
+        let rows = vec![
+            row("10.211.55.2:21120", 1),
+            row("127.0.0.1:21120", 1),
+            row("192.168.2.35:21120", 1),
+            row("10.37.129.2:21120", 1),
+        ];
+        let found = resolve(rows, None, Some(Ipv4Addr::new(192, 168, 2, 11)));
+        assert_eq!(found[0].address, "192.168.2.35:21120");
+    }
+
+    #[test]
     fn discovery_deduplicates_and_filters_unusable_and_self_records() {
         let mut invalid = row("192.0.2.3:66", 2);
         invalid.txt.insert("fp".into(), vec![255]);
@@ -194,7 +212,7 @@ mod tests {
             row("224.0.0.1:123", 5),
             row("192.0.2.1:88", 4),
         ];
-        let found = resolve(rows, Some(&encode(&[4; 32])));
+        let found = resolve(rows, Some(&encode(&[4; 32])), None);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].name, "Hôte");
         assert!(found.iter().any(|r| r.address == "[fe80::2%4]:99"));
