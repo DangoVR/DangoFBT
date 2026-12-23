@@ -29,9 +29,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 
 fn parse_args() -> io::Result<Option<(HostOptions, bool)>> {
+    parse_args_from(std::env::args_os().skip(1))
+}
+
+fn parse_args_from(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> io::Result<Option<(HostOptions, bool)>> {
     let mut options = HostOptions::desktop_default(PathBuf::from("config"));
     let mut disable_ipc_compat = false;
-    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--config-dir") => {
@@ -41,17 +46,38 @@ fn parse_args() -> io::Result<Option<(HostOptions, bool)>> {
                     .ok_or_else(|| invalid_arg("--config-dir requires a path"))?;
             }
             Some("--udp-port") => {
-                options.udp_tracker_port = args
+                let port: u16 = args
                     .next()
                     .and_then(|port| port.to_str()?.parse().ok())
                     .ok_or_else(|| invalid_arg("--udp-port requires a port between 0 and 65535"))?;
+                #[cfg(not(feature = "transport-udp"))]
+                {
+                    let _ = port;
+                    return Err(invalid_arg(
+                        "--udp-port is unavailable because this build disables the `transport-udp` feature",
+                    ));
+                }
+                #[cfg(feature = "transport-udp")]
+                {
+                    options.udp_tracker_port = port;
+                }
             }
             Some("--ws-port") => {
-                let port = args
+                let port: u16 = args
                     .next()
                     .and_then(|port| port.to_str()?.parse().ok())
                     .ok_or_else(|| invalid_arg("--ws-port requires a port between 0 and 65535"))?;
-                options.solarxr_ws_port = Some(port);
+                #[cfg(not(feature = "bridge-solarxr-ws"))]
+                {
+                    let _ = port;
+                    return Err(invalid_arg(
+                        "--ws-port is unavailable because this build disables the `bridge-solarxr-ws` feature",
+                    ));
+                }
+                #[cfg(feature = "bridge-solarxr-ws")]
+                {
+                    options.solarxr_ws_port = Some(port);
+                }
             }
             Some("--no-ipc") => options.enable_desktop_ipc = false,
             Some("--no-compat") => {
@@ -129,4 +155,26 @@ fn register_shutdown_handler() -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "headless shutdown signals are unavailable",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::parse_args_from;
+
+    #[test]
+    fn explicit_listener_flags_follow_compiled_features() {
+        let udp = parse_args_from(["--udp-port", "6969"].into_iter().map(OsString::from));
+        #[cfg(feature = "transport-udp")]
+        assert_eq!(udp.unwrap().unwrap().0.udp_tracker_port, 6969);
+        #[cfg(not(feature = "transport-udp"))]
+        assert!(udp.unwrap_err().to_string().contains("transport-udp"));
+
+        let ws = parse_args_from(["--ws-port", "21115"].into_iter().map(OsString::from));
+        #[cfg(feature = "bridge-solarxr-ws")]
+        assert_eq!(ws.unwrap().unwrap().0.solarxr_ws_port, Some(21115));
+        #[cfg(not(feature = "bridge-solarxr-ws"))]
+        assert!(ws.unwrap_err().to_string().contains("bridge-solarxr-ws"));
+    }
 }

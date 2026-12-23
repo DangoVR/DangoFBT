@@ -10,7 +10,7 @@ workspace = true
 
 [features]
 default = ["ipc", "ws"]
-ipc = ["dangofbt-protocol/ipc"]
+ipc = ["dangofbt-protocol/ipc", "dep:rustix"]
 ws = []
 
 [dependencies]
@@ -21,4 +21,4 @@ dangofbt-host-core = { path = "../dangofbt-host-core" }
 dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false, features = ["solarxr"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["net", "process"] }
+rustix = { version = "1", optional = true, features = ["net", "process"] }

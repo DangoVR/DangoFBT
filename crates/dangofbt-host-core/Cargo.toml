@@ -21,5 +21,6 @@ dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Threading",
 ] }
