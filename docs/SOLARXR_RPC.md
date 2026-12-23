@@ -9,7 +9,7 @@ Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibi
 - **RPC requests/responses**: Supported on both `AF_UNIX` and WebSocket.
 - **Data feeds (`PollDataFeed`, `StartDataFeed`, `CloseDataFeed`)**: Periodic feeds and field masks are supported on both `AF_UNIX` and WebSocket.
 - **Driver sessions (`driver_protocol`)**: Driver handshakes, tracker registration/updates, `SkeletonUpdate`, `BoneBatteryUpdate`, and `BoneRoutingSettingsResponse` are supported on both `AF_UNIX` and WebSocket.
-- **Disabling compatibility listeners**: Set `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` to bind only `DangoFBTRpc`, or `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1` (or `--no-compat` on `dangofbt-server`) to disable the `:21110` sibling WebSocket listener.
+- **Disabling compatibility listeners**: Set `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` to bind only `DangoFBTRpc` (and `@DangoFBTRpc-<effective UID>` on Linux), or `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1` (or `--no-compat` on `dangofbt-server`) to disable the `:21110` sibling WebSocket listener.
 
 ### Desktop IPC Socket Path Resolution
 
@@ -19,8 +19,8 @@ Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibi
    - Under Steam Pressure Vessel (`PRESSURE_VESSEL_RUNTIME` set): `$XDG_DATA_HOME/dev.slimevr.SlimeVR` or `$HOME/.local/share/dev.slimevr.SlimeVR`.
    - Otherwise `$XDG_RUNTIME_DIR` if set and non-empty.
    - Fallback when neither is set: `std::env::temp_dir()` (`/tmp`).
-   - The host also listens on the Linux abstract socket `@DangoFBTRpc-<effective UID>` so Steam Pressure Vessel can reach it across mount namespaces. Both peers check the other process’s UID. If the name is occupied, file sockets still work.
-   - The bundled driver tries `DangoFBTRpc` file paths first, then the abstract socket, then `SlimeVRRpc` file paths. An explicit socket directory disables abstract IPC on both sides. An explicit driver socket path is tried alone.
+   - The host also listens on the Linux abstract socket `@DangoFBTRpc-<effective UID>` and, unless compatibility IPC is disabled, the non-fatal compatibility abstract socket `@SlimeVRRpc` so Steam Pressure Vessel and upstream drivers can reach it across mount namespaces. Both peers check the other process’s UID via `SO_PEERCRED`. If either abstract name is occupied, the remaining sockets still work.
+   - The bundled driver tries `DangoFBTRpc` file paths first, then `@DangoFBTRpc-<effective UID>`, then `@SlimeVRRpc`, then `SlimeVRRpc` file paths. An explicit socket directory disables abstract IPC on both sides. An explicit driver socket path is tried alone.
 4. **Other Unix**: `$XDG_RUNTIME_DIR`, falling back to `config_dir`.
 
 ## Wire Versions

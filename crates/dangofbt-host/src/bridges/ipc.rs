@@ -677,15 +677,18 @@ mod desktop_ipc {
         compat_error: Option<String>,
         #[cfg(target_os = "linux")]
         abstract_listener: Option<io::Result<UnixListener>>,
+        #[cfg(target_os = "linux")]
+        compat_abstract_listener: Option<io::Result<UnixListener>>,
     }
 
     impl DesktopIpc {
         pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
             let primary_path = desktop_ipc_socket_path(directory);
             let compat_path = desktop_ipc_compat_socket_path(directory);
+            let compat_enabled = !is_ipc_compat_disabled();
             Self::bind_paths(
                 primary_path,
-                (!is_ipc_compat_disabled()).then_some(compat_path),
+                compat_enabled.then_some(compat_path),
                 #[cfg(target_os = "linux")]
                 if super::has_explicit_socket_dir_env() {
                     None
@@ -695,6 +698,12 @@ mod desktop_ipc {
                     )
                     .ok()
                 },
+                #[cfg(target_os = "linux")]
+                if super::has_explicit_socket_dir_env() || !compat_enabled {
+                    None
+                } else {
+                    dangofbt_protocol::ipc::compat_abstract_socket_addr().ok()
+                },
             )
         }
 
@@ -702,6 +711,9 @@ mod desktop_ipc {
             primary_path: PathBuf,
             compat_path: Option<PathBuf>,
             #[cfg(target_os = "linux")] abstract_addr: Option<std::os::unix::net::SocketAddr>,
+            #[cfg(target_os = "linux")] compat_abstract_addr: Option<
+                std::os::unix::net::SocketAddr,
+            >,
         ) -> io::Result<Self> {
             let primary = bind_unix_listener(primary_path)?;
             let (compat, compat_error) = match compat_path {
@@ -711,16 +723,20 @@ mod desktop_ipc {
                 },
                 _ => (None, None),
             };
+            #[cfg(target_os = "linux")]
+            let bind_abstract = |addr: std::os::unix::net::SocketAddr| -> io::Result<UnixListener> {
+                let listener = UnixListener::bind_addr(&addr)?;
+                listener.set_nonblocking(true)?;
+                Ok(listener)
+            };
             Ok(Self {
                 primary,
                 compat,
                 compat_error,
                 #[cfg(target_os = "linux")]
-                abstract_listener: abstract_addr.map(|addr| {
-                    let listener = UnixListener::bind_addr(&addr)?;
-                    listener.set_nonblocking(true)?;
-                    Ok(listener)
-                }),
+                abstract_listener: abstract_addr.map(bind_abstract),
+                #[cfg(target_os = "linux")]
+                compat_abstract_listener: compat_abstract_addr.map(bind_abstract),
             })
         }
 
@@ -752,7 +768,11 @@ mod desktop_ipc {
                 return Ok(stream);
             }
             #[cfg(target_os = "linux")]
-            if let Some(Ok(listener)) = &self.abstract_listener {
+            for listener in [&self.abstract_listener, &self.compat_abstract_listener]
+                .into_iter()
+                .flatten()
+                .filter_map(|result| result.as_ref().ok())
+            {
                 while let Ok((stream, _)) = listener.accept() {
                     // Abstract sockets have no filesystem permissions.
                     if rustix::net::sockopt::socket_peercred(&stream)
@@ -775,16 +795,24 @@ mod desktop_ipc {
         ) -> io::Result<()> {
             let mut socket_paths = Vec::with_capacity(2);
             socket_paths.push(self.primary.path.0.as_path());
-            let mut listeners = Vec::with_capacity(3);
+            let mut listeners = Vec::with_capacity(4);
             listeners.push(&self.primary.listener);
             #[cfg(target_os = "linux")]
-            if let Some(result) = &self.abstract_listener {
-                match result {
-                    Ok(listener) => listeners.push(listener),
-                    Err(err) => control.logs().info(
-                        "desktop-ipc",
-                        format!("Abstract socket unavailable ({err}); using file sockets"),
-                    ),
+            for (label, result) in [
+                ("Primary abstract socket", &self.abstract_listener),
+                (
+                    "Compatibility abstract socket @SlimeVRRpc",
+                    &self.compat_abstract_listener,
+                ),
+            ] {
+                if let Some(result) = result {
+                    match result {
+                        Ok(listener) => listeners.push(listener),
+                        Err(err) => control.logs().info(
+                            "desktop-ipc",
+                            format!("{label} unavailable ({err}); continuing without it"),
+                        ),
+                    }
                 }
             }
             if let Some(compat) = &self.compat {
@@ -830,8 +858,18 @@ mod desktop_ipc {
             let addr =
                 SocketAddr::from_abstract_name(format!("dango-host-test-{}", std::process::id()))
                     .unwrap();
-            let ipc =
-                DesktopIpc::bind_paths(dir.join("primary"), None, Some(addr.clone())).unwrap();
+            let compat_addr = SocketAddr::from_abstract_name(format!(
+                "dango-host-compat-test-{}",
+                std::process::id()
+            ))
+            .unwrap();
+            let ipc = DesktopIpc::bind_paths(
+                dir.join("primary"),
+                None,
+                Some(addr.clone()),
+                Some(compat_addr.clone()),
+            )
+            .unwrap();
             let mut client = UnixStream::connect_addr(&addr).unwrap();
             client.write_all(b"\x07\0\0\0abc").unwrap();
             let mut stream = ipc.accept().unwrap();
@@ -839,10 +877,38 @@ mod desktop_ipc {
             stream.read_exact(&mut data).unwrap();
             assert_eq!(&data, b"\x07\0\0\0abc");
 
-            let files =
-                DesktopIpc::bind_paths(dir.join("other"), Some(dir.join("compat")), Some(addr))
-                    .unwrap();
+            let mut compat_client = UnixStream::connect_addr(&compat_addr).unwrap();
+            let compat_listener = ipc
+                .compat_abstract_listener
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                wait_ready(
+                    &[&ipc.primary.listener, compat_listener],
+                    &[],
+                    &mut [],
+                    None,
+                    Some(Duration::from_secs(1)),
+                )
+                .unwrap(),
+                (true, false)
+            );
+            compat_client.write_all(b"\x07\0\0\0def").unwrap();
+            let mut compat_stream = ipc.accept().unwrap();
+            compat_stream.read_exact(&mut data).unwrap();
+            assert_eq!(&data, b"\x07\0\0\0def");
+
+            let files = DesktopIpc::bind_paths(
+                dir.join("other"),
+                Some(dir.join("compat")),
+                Some(addr.clone()),
+                Some(compat_addr.clone()),
+            )
+            .unwrap();
             assert!(matches!(files.abstract_listener, Some(Err(_))));
+            assert!(matches!(files.compat_abstract_listener, Some(Err(_))));
             for path in [files.path(), files.compat_path().unwrap()] {
                 let mut client = UnixStream::connect(path).unwrap();
                 client.write_all(b"file").unwrap();
@@ -850,6 +916,59 @@ mod desktop_ipc {
                 assert_eq!(&data[..4], b"file");
             }
             drop(files);
+
+            // Single-side conflict: primary occupied -> compat abstract still accepts connections.
+            let free_compat = SocketAddr::from_abstract_name(format!(
+                "dango-host-free-compat-{}",
+                std::process::id()
+            ))
+            .unwrap();
+            let compat_only = DesktopIpc::bind_paths(
+                dir.join("p-conflict"),
+                None,
+                Some(addr),
+                Some(free_compat.clone()),
+            )
+            .unwrap();
+            assert!(matches!(compat_only.abstract_listener, Some(Err(_))));
+            assert!(matches!(compat_only.compat_abstract_listener, Some(Ok(_))));
+            let mut client = UnixStream::connect_addr(&free_compat).unwrap();
+            client.write_all(b"cmpt").unwrap();
+            compat_only
+                .accept()
+                .unwrap()
+                .read_exact(&mut data[..4])
+                .unwrap();
+            assert_eq!(&data[..4], b"cmpt");
+            drop(compat_only);
+
+            // Single-side conflict: compat occupied -> primary abstract still accepts connections.
+            let free_primary = SocketAddr::from_abstract_name(format!(
+                "dango-host-free-primary-{}",
+                std::process::id()
+            ))
+            .unwrap();
+            let primary_only = DesktopIpc::bind_paths(
+                dir.join("c-conflict"),
+                None,
+                Some(free_primary.clone()),
+                Some(compat_addr),
+            )
+            .unwrap();
+            assert!(matches!(primary_only.abstract_listener, Some(Ok(_))));
+            assert!(matches!(
+                primary_only.compat_abstract_listener,
+                Some(Err(_))
+            ));
+            let mut client = UnixStream::connect_addr(&free_primary).unwrap();
+            client.write_all(b"prim").unwrap();
+            primary_only
+                .accept()
+                .unwrap()
+                .read_exact(&mut data[..4])
+                .unwrap();
+            assert_eq!(&data[..4], b"prim");
+            drop(primary_only);
             drop(ipc);
             fs::remove_dir(dir).unwrap();
         }

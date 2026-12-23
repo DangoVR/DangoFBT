@@ -18,7 +18,7 @@ use crate::core::{
     CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederPoseSample,
 };
 use crate::fallback::{ControllerPoseSubmission, NativePoseSample, os_monotonic_ns};
-use crate::ipc::{IpcWriter, connect_any};
+use crate::ipc::{ConnectedEndpoint, IpcWriter, connect_any};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
 use crate::math::{FullDriverPose, UniverseTranslation};
 
@@ -619,7 +619,7 @@ impl Drop for DriverRuntime {
 
 fn run_ipc_loop(shared: Arc<SharedState>) {
     while !shared.stop.load(Ordering::Acquire) {
-        let Some((mut reader, writer, connected_path)) =
+        let Some((mut reader, writer, connected_endpoint)) =
             connect_any(shared.socket_override.as_deref())
         else {
             if shared.wait_or_stop(RECONNECT_BACKOFF) {
@@ -628,13 +628,14 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             continue;
         };
 
-        if let Some(path) = &connected_path {
-            shared.log(
-                LOG_INFO,
-                &format!("connected to DangoFBT IPC at {}", path.display()),
-            );
-        } else {
-            shared.log(LOG_INFO, "connected to abstract DangoFBT IPC");
+        match &connected_endpoint {
+            ConnectedEndpoint::Path(path) => {
+                shared.log(LOG_INFO, &format!("connected to IPC at {}", path.display()))
+            }
+            #[cfg(target_os = "linux")]
+            ConnectedEndpoint::Abstract(name) => {
+                shared.log(LOG_INFO, &format!("connected to abstract IPC @{name}"))
+            }
         }
         if let Ok(mut guard) = shared.active_writer.lock() {
             *guard = Some(writer.clone());
@@ -714,8 +715,11 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
         if let Ok(mut q) = shared.outbound_queue.lock() {
             q.clear();
         }
-        let keep_output =
-            connected_path.is_some_and(|path| path.with_extension("keep_output").exists());
+        let keep_output = match &connected_endpoint {
+            ConnectedEndpoint::Path(path) => path.with_extension("keep_output").exists(),
+            #[cfg(target_os = "linux")]
+            ConnectedEndpoint::Abstract(_) => false,
+        };
         if keep_output {
             shared.log(
                 LOG_INFO,

@@ -166,42 +166,74 @@ fn socket_paths(directory: Option<&Path>) -> Vec<PathBuf> {
     paths
 }
 
+/// Connected IPC endpoint identifier for diagnostics and logging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConnectedEndpoint {
+    Path(PathBuf),
+    #[cfg(target_os = "linux")]
+    Abstract(String),
+}
+
 pub(crate) fn connect_any(
     override_path: Option<&Path>,
-) -> Option<(IpcReader, IpcWriter, Option<PathBuf>)> {
+) -> Option<(IpcReader, IpcWriter, ConnectedEndpoint)> {
     if let Some(path) = override_path {
         let (reader, writer) = IpcReader::connect(path).ok()?;
-        return Some((reader, writer, Some(path.to_owned())));
+        return Some((reader, writer, ConnectedEndpoint::Path(path.to_owned())));
     }
     let dir = explicit_socket_dir();
+    #[cfg(target_os = "linux")]
+    let abstract_addrs = if dir.is_none() {
+        let uid = rustix::process::geteuid().as_raw();
+        let mut addrs = Vec::with_capacity(2);
+        if let Ok(addr) = ipc::abstract_socket_addr(uid) {
+            addrs.push((format!("{DESKTOP_IPC_SOCKET_NAME}-{uid}"), addr));
+        }
+        if let Ok(addr) = ipc::compat_abstract_socket_addr() {
+            addrs.push((SLIMEVR_COMPAT_IPC_SOCKET_NAME.to_owned(), addr));
+        }
+        addrs
+    } else {
+        Vec::new()
+    };
     connect_candidates(
         socket_paths(dir.as_deref()),
         #[cfg(target_os = "linux")]
-        if dir.is_none() {
-            ipc::abstract_socket_addr(rustix::process::geteuid().as_raw()).ok()
-        } else {
-            None
-        },
+        abstract_addrs,
     )
 }
 
 fn connect_candidates(
     paths: Vec<PathBuf>,
-    #[cfg(target_os = "linux")] mut abstract_addr: Option<std::os::unix::net::SocketAddr>,
-) -> Option<(IpcReader, IpcWriter, Option<PathBuf>)> {
+    #[cfg(target_os = "linux")] mut abstract_addrs: Vec<(String, std::os::unix::net::SocketAddr)>,
+) -> Option<(IpcReader, IpcWriter, ConnectedEndpoint)> {
     for path in paths {
         #[cfg(target_os = "linux")]
         if path.file_name() == Some(SLIMEVR_COMPAT_IPC_SOCKET_NAME.as_ref())
-            && let Some(addr) = abstract_addr.take()
-            && let Ok(stream) = std::os::unix::net::UnixStream::connect_addr(&addr)
+            && !abstract_addrs.is_empty()
+        {
+            for (name, addr) in std::mem::take(&mut abstract_addrs) {
+                if let Ok(stream) = std::os::unix::net::UnixStream::connect_addr(&addr)
+                    && rustix::net::sockopt::socket_peercred(&stream)
+                        .is_ok_and(|cred| cred.uid == rustix::process::geteuid())
+                    && let Ok((reader, writer)) = IpcReader::from_socket(PlatformSocket(stream))
+                {
+                    return Some((reader, writer, ConnectedEndpoint::Abstract(name)));
+                }
+            }
+        }
+        if let Ok((reader, writer)) = IpcReader::connect(&path) {
+            return Some((reader, writer, ConnectedEndpoint::Path(path)));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    for (name, addr) in abstract_addrs {
+        if let Ok(stream) = std::os::unix::net::UnixStream::connect_addr(&addr)
             && rustix::net::sockopt::socket_peercred(&stream)
                 .is_ok_and(|cred| cred.uid == rustix::process::geteuid())
             && let Ok((reader, writer)) = IpcReader::from_socket(PlatformSocket(stream))
         {
-            return Some((reader, writer, None));
-        }
-        if let Ok((reader, writer)) = IpcReader::connect(&path) {
-            return Some((reader, writer, Some(path)));
+            return Some((reader, writer, ConnectedEndpoint::Abstract(name)));
         }
     }
     None
@@ -656,30 +688,41 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("dango-driver-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let addr =
-            SocketAddr::from_abstract_name(format!("dango-driver-test-{}", std::process::id()))
-                .unwrap();
+        let primary_name = format!("dango-driver-test-{}", std::process::id());
+        let compat_name = format!("dango-driver-compat-test-{}", std::process::id());
+        let addr = SocketAddr::from_abstract_name(&primary_name).unwrap();
+        let compat_addr = SocketAddr::from_abstract_name(&compat_name).unwrap();
         let abstract_listener = UnixListener::bind_addr(&addr).unwrap();
         abstract_listener.set_nonblocking(true).unwrap();
+        let compat_abstract_listener = UnixListener::bind_addr(&compat_addr).unwrap();
+        compat_abstract_listener.set_nonblocking(true).unwrap();
         let primary = dir.join(DESKTOP_IPC_SOCKET_NAME);
         let compat = dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME);
         let primary_listener = UnixListener::bind(&primary).unwrap();
         let compat_listener = UnixListener::bind(&compat).unwrap();
         let paths = || socket_paths(Some(&dir));
-        let (_, _, selected) = connect_candidates(paths(), Some(addr.clone())).unwrap();
-        assert_eq!(selected.as_ref(), Some(&primary));
+        let both_abstract = || {
+            vec![
+                (primary_name.clone(), addr.clone()),
+                (compat_name.clone(), compat_addr.clone()),
+            ]
+        };
+
+        let (_, _, selected) = connect_candidates(paths(), both_abstract()).unwrap();
+        assert_eq!(selected, ConnectedEndpoint::Path(primary.clone()));
         drop(primary_listener);
         std::fs::remove_file(&primary).unwrap();
         assert!(connect_any(Some(&primary)).is_none());
-        let (_, _, selected) = connect_candidates(paths(), None).unwrap();
-        assert_eq!(selected.as_ref(), Some(&compat));
+
+        let (_, _, selected) = connect_candidates(paths(), Vec::new()).unwrap();
+        assert_eq!(selected, ConnectedEndpoint::Path(compat.clone()));
         assert_eq!(
             abstract_listener.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
 
-        let (mut reader, writer, selected) = connect_candidates(paths(), Some(addr)).unwrap();
-        assert!(selected.is_none());
+        let (mut reader, writer, selected) = connect_candidates(paths(), both_abstract()).unwrap();
+        assert_eq!(selected, ConnectedEndpoint::Abstract(primary_name.clone()));
         let (mut server, _) = abstract_listener.accept().unwrap();
         writer.send_bundle(b"abc").unwrap();
         let mut data = [0; 7];
@@ -691,6 +734,14 @@ mod tests {
             .poll_frames(|frame| reply.extend_from_slice(frame))
             .unwrap();
         assert_eq!(reply, b"xyz");
+
+        // When primary abstract fails, compat abstract precedes compat file socket.
+        drop(abstract_listener);
+        let (_, _, selected) = connect_candidates(paths(), both_abstract()).unwrap();
+        assert_eq!(selected, ConnectedEndpoint::Abstract(compat_name));
+        let _ = compat_abstract_listener.accept().unwrap();
+
+        drop(compat_abstract_listener);
         drop(compat_listener);
         std::fs::remove_dir_all(dir).unwrap();
     }
