@@ -214,9 +214,8 @@ fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
     let (initial_topology, mut topology) = engine.subscribe_topology();
     assert!(initial_topology.driver_trackers.is_empty());
 
-    let clean_pose = eventually("an initial pose", || {
-        engine.with_latest_pose(|pose| pose.map(|pose| pose.sequence))
-    });
+    let latest_sequence = || engine.with_latest_pose(|pose| pose.map(|pose| pose.sequence));
+    eventually("an initial pose", latest_sequence);
     let ingress = server.mint_ingress(TransportOrigin::Driver);
     let channel = LiveChannel {
         session: ingress.open_session().unwrap(),
@@ -299,11 +298,14 @@ fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
             .wait_blocking(),
         Ok(CommandReceipt::Applied { .. })
     ));
+    // Opening the file can take longer than the sampling window. Start timing
+    // from a pose published after the recorder acknowledged the start command.
+    let at_start = eventually("pose at recording start", latest_sequence);
     let first_time = eventually("updated head pose", || {
         engine.with_latest_pose(|pose| {
             let pose = pose?;
             let [x, _, _] = pose.head_position?.0;
-            (pose.sequence > clean_pose
+            (pose.sequence > at_start
                 && pose.topology_revision >= assigned.topology_revision
                 && (x - 0.35).abs() < 0.01)
                 .then_some(pose.solved_at)
