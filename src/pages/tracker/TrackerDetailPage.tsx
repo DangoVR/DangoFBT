@@ -1,6 +1,6 @@
 import { computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
-import { MountingEditor, type ManualMountingPageProps } from "../calibration";
+import { matchingMountingDirection, MountingEditor, type ManualMountingPageProps } from "../calibration";
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import { trackerPluginPanels, type PluginTrackerContext } from "../../lib/plugins";
 import { persistentTrackerId, trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
@@ -213,6 +213,35 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     if (explicit !== undefined) return explicit;
     return identity?.kind === "Persistent" && identity.hardwareId.kind !== "Driver";
   });
+  const effectiveMountingYaw = computed<number | null>(() => {
+    const live = tracker()?.mountingYawDeg;
+    if (live != null && Number.isFinite(live)) return live;
+    const fallback = props.mounting?.mountingYawDeg?.(props.trackerKey);
+    return fallback != null && Number.isFinite(fallback) ? fallback : null;
+  });
+  const mountingSummary = computed(() => {
+    const yaw = effectiveMountingYaw();
+    if (yaw === null) return t("calibration-mounting-manual-no_orientation");
+    const preset = matchingMountingDirection(yaw);
+    const direction = preset ? t(`tracker-rotation-${preset.id}`) : t("tracker-rotation-custom");
+    return `${direction} · ${angle(yaw)}`;
+  });
+  const toggleMountingFixed = () => {
+    const onSetMountingYaw = props.mounting?.onSetMountingYaw;
+    const current = tracker();
+    const epoch = props.store.profileEpoch();
+    const rawYaw = props.mounting?.mountingYawDeg?.(props.trackerKey) ?? current?.mountingYawDeg ?? null;
+    if (!onSetMountingYaw || !current?.assignedBone || epoch === null || rawYaw == null || !Number.isFinite(rawYaw)) return;
+    const nextFixed = current.mountingFixed !== true;
+    void action.run(t("calibration-mounting-manual-save_error"), async () => {
+      await onSetMountingYaw({
+        tracker: props.trackerKey,
+        epoch,
+        yawDeg: rawYaw,
+        fixed: nextFixed,
+      });
+    });
+  };
   const items = computed(() => [
     { value: "unassigned", title: boneLabel(t, null) },
     ...BONES.map((bone) => ({ value: bone, title: boneLabel(t, bone) })),
@@ -544,21 +573,40 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
 
                 <View class="min-w-0 flex-1 gap-4">
                   <Card class="gap-3">
-                    <View class="flex-row flex-wrap items-end gap-3">
-                      <View class="min-w-44 flex-1 gap-1.5">
-                        <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
-                        <Select
-                          items={items()} value={entry().assignedBone ?? "unassigned"} searchable
-                          accessibilityLabel={t("tracker-settings-assignment_section")}
-                          disabled={action.busy() || props.store.profileEpoch() === null}
-                          onChange={(event) => assign(event.value)}
-                        />
-                      </View>
-                      <If when={mountable()}>
-                        <View class="gap-1.5">
-                          <If when={entry().mountingFixed}>
-                            <Badge label={t("calibration-mounting-manual-fixed")} />
-                          </If>
+                    <View class="gap-1.5">
+                      <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
+                      <Select
+                        items={items()} value={entry().assignedBone ?? "unassigned"} searchable
+                        accessibilityLabel={t("tracker-settings-assignment_section")}
+                        disabled={action.busy() || props.store.profileEpoch() === null}
+                        onChange={(event) => assign(event.value)}
+                      />
+                    </View>
+                    <If when={mountable()}>
+                      <View testID="tracker-mounting-section" class="gap-2 border-t border-border pt-3">
+                        <View class="flex-row flex-wrap items-center justify-between gap-2">
+                          <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-mounting_section")}</Text>
+                          <Badge
+                            testID="tracker-mounting-status"
+                            label={t(entry().mountingFixed ? "calibration-mounting-manual-fixed" : "calibration-mounting-manual-unfixed")}
+                            textClass={entry().mountingFixed ? undefined : "text-muted-foreground"}
+                          />
+                        </View>
+                        <View class="gap-0.5">
+                          <Text testID="tracker-mounting-summary" class="text-(length:--type-sm) font-medium tabular-nums text-foreground">
+                            {mountingSummary()}
+                          </Text>
+                          <CardDescription class="text-(length:--type-xs)">
+                            {t(
+                              !entry().assignedBone
+                                ? "calibration-mounting-manual-assign_first"
+                                : entry().mountingFixed
+                                  ? "calibration-mounting-manual-fixed_hint"
+                                  : "calibration-mounting-manual-unfixed_hint",
+                            )}
+                          </CardDescription>
+                        </View>
+                        <View class="flex-row flex-wrap items-center gap-2">
                           <Button
                             testID="edit-tracker-mounting"
                             variant="secondary"
@@ -566,6 +614,15 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             disabled={action.busy() || !entry().assignedBone || !props.mounting?.onSetMountingYaw || props.store.profileEpoch() === null}
                             onPress={() => mountingEpoch.set(props.store.profileEpoch())}
                           />
+                          <If when={entry().assignedBone && effectiveMountingYaw() !== null && !!props.mounting?.onSetMountingYaw}>
+                            <Button
+                              testID="toggle-tracker-mounting-fixed"
+                              variant="ghost"
+                              label={t(entry().mountingFixed ? "calibration-mounting-manual-unlock" : "calibration-mounting-manual-lock_current")}
+                              disabled={action.busy() || props.store.profileEpoch() === null}
+                              onPress={toggleMountingFixed}
+                            />
+                          </If>
                         </View>
                         <If when={mountingEpoch() !== null}>
                           <MountingEditor
@@ -579,8 +636,8 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             onClose={() => mountingEpoch.set(null)}
                           />
                         </If>
-                      </If>
-                    </View>
+                      </View>
+                    </If>
                     <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>
                       <View class="gap-1.5 border-t border-border pt-3">
                         <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-name_section")}</Text>

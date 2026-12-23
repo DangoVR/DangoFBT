@@ -58,10 +58,13 @@ function orientationIndex(yaw: number) {
   return (Math.round((yaw + 180) / 45) + 8) % 8;
 }
 
-function matchingDirection(yaw: number | null) {
-  if (yaw === null) return undefined;
-  const wedge = wedges[orientationIndex(yaw)];
-  return wedge && (wedge.yaw === yaw || (wedge.yaw === 180 && yaw === -180)) ? wedge : undefined;
+export function matchingMountingDirection(yaw: number | null | undefined) {
+  if (yaw == null || !Number.isFinite(yaw)) return undefined;
+  const normalized = ((yaw + 180) % 360 + 360) % 360 - 180;
+  const wedge = wedges[orientationIndex(normalized)];
+  if (!wedge) return undefined;
+  const delta = Math.abs((((normalized - wedge.yaw) + 180) % 360 + 360) % 360 - 180);
+  return delta < 0.001 ? wedge : undefined;
 }
 
 function OrientationWheel(props: {
@@ -71,7 +74,7 @@ function OrientationWheel(props: {
   onChange: (yaw: number) => void;
 }) {
   const buttons: (ViewRef | undefined)[] = [];
-  const selected = computed(() => matchingDirection(props.yaw));
+  const selected = computed(() => matchingMountingDirection(props.yaw));
   let focusedIndex: number | undefined;
 
   function pointAt(x: number, y: number) {
@@ -153,13 +156,19 @@ export function MountingEditor(props: {
   const yaw = signal<number | null>(originalYaw);
   const fixed = signal(originalFixed || props.individual === true);
   const action = createCalibrationAction();
-  const direction = computed(() => matchingDirection(yaw()));
+  const direction = computed(() => matchingMountingDirection(yaw()));
   const valid = () => {
     const angle = yaw();
     return angle !== null && Number.isFinite(angle) && Math.abs(angle) <= 180;
   };
   const enabled = () => !!props.onApply && !action.busy();
   const canApply = computed(() => enabled() && valid() && (yaw() !== originalYaw || fixed() !== originalFixed));
+  const applyLabel = computed(() => {
+    if (yaw() === originalYaw && fixed() !== originalFixed) {
+      return props.t(fixed() ? "calibration-mounting-manual-lock_current" : "calibration-mounting-manual-unlock");
+    }
+    return props.t("calibration-mounting-manual-apply");
+  });
 
   async function apply() {
     const angle = yaw();
@@ -204,20 +213,25 @@ export function MountingEditor(props: {
           <Text class="text-(length:--type-sm) text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
           <Text class="font-medium text-foreground">{props.t("calibration-mounting-manual-custom_yaw")}</Text>
           <NumberInput value={yaw()} min={-180} max={180} step={2} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => yaw.set(event.value)} />
-          <Checkbox
-            testID="mounting-fixed"
-            class="self-stretch"
-            label={props.t("calibration-mounting-manual-keep")}
-            checked={fixed()}
-            disabled={!enabled()}
-            onChange={(event) => fixed.set(event.checked)}
-          />
+          <View class="gap-1">
+            <Checkbox
+              testID="mounting-fixed"
+              class="self-stretch"
+              label={props.t("calibration-mounting-manual-keep")}
+              checked={fixed()}
+              disabled={!enabled()}
+              onChange={(event) => fixed.set(event.checked)}
+            />
+            <Text class="text-(length:--type-xs) text-muted-foreground">
+              {props.t("calibration-mounting-manual-fixed_hint")}
+            </Text>
+          </View>
           <CalibrationError message={action.error()} />
           <View class="flex-row flex-wrap justify-end gap-2">
             <Button label={props.t("step_mounting-cancel")} disabled={action.busy()} onPress={props.onClose} />
             <Button
               testID="apply-mounting-orientation"
-              label={props.t("calibration-mounting-manual-apply")}
+              label={applyLabel()}
               variant="primary"
               busy={action.busy()}
               disabled={!canApply()}

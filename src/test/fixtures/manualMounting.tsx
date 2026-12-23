@@ -39,6 +39,16 @@ function ManualFixture() {
     foot = { ...foot, ...pose, rowRevision: foot.rowRevision + 1 };
     store.applyDelta({ initial: false, profileEpoch: 7, updatedTrackers: [foot], removedTrackers: [] });
   });
+  host.on("setYaw", (data) => {
+    const next = data as { mountingYawDeg: number | null; mountingFixed?: boolean };
+    foot = {
+      ...foot,
+      mountingYawDeg: next.mountingYawDeg ?? undefined,
+      mountingFixed: next.mountingFixed ?? foot.mountingFixed,
+      rowRevision: foot.rowRevision + 1,
+    };
+    store.applyDelta({ initial: false, profileEpoch: 7, updatedTrackers: [foot], removedTrackers: [] });
+  });
   host.on("wizard", () => wizard.set(true));
   const source: TrackerDetailSource<never> = {
     onDetails: (_, publish) => host.on("details", (data) => publish(data as TrackerDetailSnapshot)),

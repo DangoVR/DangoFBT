@@ -6,7 +6,7 @@ export { AutoMountingPage } from "./AutoMountingPage";
 export type { AutoMountingPageProps } from "./AutoMountingPage";
 export { StepMountingPage, StepMountingProgressModal } from "./StepMountingPage";
 export type { StepIssue, StepMotion, StepMountingPageProps, StepMountingProgressModalProps, StepMountingState } from "./StepMountingPage";
-export { ManualMountingPage, MountingEditor } from "./ManualMountingPage";
+export { ManualMountingPage, matchingMountingDirection, MountingEditor } from "./ManualMountingPage";
 export type { ManualMountingPageProps, ManualMountingUpdate, MountingGamepadAction, MountingGamepadInput } from "./ManualMountingPage";
 export { createLiveMountingAdapter } from "./liveMounting";
 export {

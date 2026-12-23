@@ -28,9 +28,9 @@ export function StatusDot(props: { status: Status; accessibilityLabel?: string; 
 }
 
 /** A badge with a visible localized label and, optionally, a status mark. */
-export function Badge(props: { label: string; status?: Status; class?: string; textClass?: string }) {
+export function Badge(props: { label: string; status?: Status; testID?: string; class?: string; textClass?: string }) {
   return (
-    <View class={`min-h-6 flex-row items-center justify-center gap-1.5 self-start rounded-full bg-muted px-2.5 py-0.5 ${props.class ?? ""}`}>
+    <View testID={props.testID} class={`min-h-6 flex-row items-center justify-center gap-1.5 self-start rounded-full bg-muted px-2.5 py-0.5 ${props.class ?? ""}`}>
       <If when={props.status}>
         {(status) => <StatusDot status={status()} />}
       </If>
