@@ -24,7 +24,7 @@
   "appearance": "dark",
   "statusBar": {
     "foreground": "auto",
-    "hidden": true
+    "hidden": false
   },
   "theme": "theme.json",
   "window": {
