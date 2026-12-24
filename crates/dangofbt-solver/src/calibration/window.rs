@@ -468,3 +468,37 @@ impl Movement {
         Ok(&all[lo..hi])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_bincode_round_trip_recomputes_swing_excursion() {
+        let mut movement = Movement::default();
+        let t0 = MonoTime::from_elapsed(Duration::from_millis(100));
+        let t1 = MonoTime::from_elapsed(Duration::from_millis(200));
+        let q0 = Rotation::IDENTITY;
+        let q1 = Rotation::from_axis_angle(Vector::X, 25_f32.to_radians());
+        movement.observe_pose(StepPose {
+            at: t0,
+            rotation: q0,
+        });
+        movement.observe_pose(StepPose {
+            at: t1,
+            rotation: q1,
+        });
+        movement.gap = true;
+        movement.intensity = 1.25;
+
+        let config = bincode::config::standard();
+        let bytes = bincode::encode_to_vec(&movement, config).unwrap();
+        let (decoded, len): (Movement, usize) = bincode::decode_from_slice(&bytes, config).unwrap();
+        assert_eq!(len, bytes.len());
+        assert_eq!(decoded.poses.len(), 2);
+        assert!(decoded.gap);
+        assert!((decoded.excursion - movement.excursion).abs() < 1e-5);
+        assert!((decoded.swing_excursion - movement.swing_excursion).abs() < 1e-5);
+        assert!((decoded.intensity - 1.25).abs() < 1e-5);
+    }
+}

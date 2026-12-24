@@ -1081,13 +1081,14 @@ impl StepMounting {
             }
             let mut estimate = movement.endpoint(&self.tracker_samples[i], onset, end, head);
             let mut arcs: [functional::StrideArc; 2] = Default::default();
+            let step_ref = if guided { stride_yaw } else { reference };
             let axis =
                 if functional::supports(bone, StepMotion::Step) && movement.pose_available(end) {
                     functional::fit_axis(
                         &movement.poses,
                         bone,
                         StepMotion::Step,
-                        stride_yaw,
+                        step_ref,
                         StepMountingAlgorithm::Quick,
                         if guided && estimate.is_some() {
                             functional::Evidence::StrideArcs(&mut arcs)
@@ -1182,7 +1183,7 @@ impl StepMounting {
                                     &movement.poses,
                                     bone,
                                     StepMotion::Step,
-                                    stride_yaw,
+                                    step_ref,
                                 )
                                 .is_ok()
                             {

@@ -1328,7 +1328,9 @@ impl StepMounting {
                 yaw = seg_vel_sin.atan2(seg_vel_cos);
             }
 
-            if functional::supports(bone, StepMotion::Step) && self.reference_yaw.is_some() {
+            if functional::supports(bone, StepMotion::Step)
+                && let Some(reference) = self.reference_yaw
+            {
                 if oblique_leg_stride {
                     continue;
                 }
@@ -1336,11 +1338,12 @@ impl StepMounting {
                     self.progress.bones[index] = Some(StepIssue::Gap);
                     continue;
                 }
+                let step_ref = if quick { reference } else { stride_yaw };
                 match functional::estimate_axis(
                     &m.poses,
                     bone,
                     StepMotion::Step,
-                    stride_yaw,
+                    step_ref,
                     self.progress.algorithm,
                 ) {
                     Ok(axis) => {
