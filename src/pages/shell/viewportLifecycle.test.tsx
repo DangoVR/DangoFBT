@@ -126,7 +126,7 @@ test("scaled and manual body proportions viewports unmount on background and reb
   await app.press("id:scaled-reset-camera");
   expect(app.shows("id:viewport-skeleton-scaled")).toBe(true);
 
-  await app.press("id:scaled-manual-proportions");
+  await app.press("id:proportions-tab-manual");
   await app.waitFor("id:viewport-skeleton-manual");
   await app.setLifecycle("background");
   expect(app.shows("id:viewport-skeleton-manual")).toBe(false);
