@@ -757,7 +757,55 @@ fn average_thighs([left, right]: [Orientation; 2], parent: Orientation) -> Orien
     left.nlerp(right, l / (l + r))
 }
 
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Smoothly attenuates excess backward pitch of `UpperChest` past horizontal while supine so
+/// residual `FullReset` standing-pitch bias does not bow the spine upward into a chest hump.
+fn attenuate_supine_upper_chest_arch(inputs: &mut [InputSample; BONE_COUNT], lying: f32) {
+    if lying <= 0.0 {
+        return;
+    }
+    let head = inputs[Bone::Head.index()];
+    let chest = inputs[Bone::UpperChest.index()];
+    let hip = inputs[Bone::Hip.index()];
+    if !head.rotation_active || !chest.rotation_active || !hip.rotation_active {
+        return;
+    }
+    let head_fwd_y = -head.rotation.rotate_vector(Vector::Z).0[1];
+    let chest_fwd_y = -chest.rotation.rotate_vector(Vector::Z).0[1];
+    let hip_fwd_y = -hip.rotation.rotate_vector(Vector::Z).0[1];
+    let supine = lying
+        * smoothstep(0.65, 0.85, head_fwd_y)
+        * smoothstep(0.65, 0.85, chest_fwd_y)
+        * smoothstep(0.65, 0.85, hip_fwd_y);
+    if supine <= 0.0 {
+        return;
+    }
+    let head_up_y = head.rotation.rotate_vector(Vector::Y).0[1];
+    let hip_up_y = hip.rotation.rotate_vector(Vector::Y).0[1];
+    let chest_up_y = chest.rotation.rotate_vector(Vector::Y).0[1];
+    let plane_floor = 0.0_f32.min(0.5 * (head_up_y + hip_up_y));
+    if chest_up_y >= plane_floor {
+        return;
+    }
+    let r = chest_up_y.hypot(chest_fwd_y);
+    if r <= 1e-4 {
+        return;
+    }
+    let phi = chest_up_y.atan2(chest_fwd_y);
+    let target_phi = (plane_floor / r).clamp(-1.0, 1.0).asin();
+    let delta = (target_phi - phi).max(0.0) * supine;
+    if delta > 0.0 {
+        inputs[Bone::UpperChest.index()].rotation =
+            chest.rotation * LocalRotation::from_axis_angle(Vector::X, -delta);
+    }
+}
+
 fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions, lying: f32) {
+    attenuate_supine_upper_chest_arch(inputs, lying);
     let thighs = [
         inputs[Bone::LeftUpperLeg.index()],
         inputs[Bone::RightUpperLeg.index()],
@@ -862,6 +910,7 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
             }
         };
     }
+    attenuate_supine_upper_chest_arch(inputs, lying);
 }
 
 fn canonicalize_local(q: super::LocalRotation) -> super::LocalRotation {
@@ -1754,5 +1803,150 @@ mod tests {
             speed_diff < 1e-3,
             "dirty calibration corrupted angular speed: diff={speed_diff:.4}"
         );
+    }
+
+    #[test]
+    fn supine_anti_arch_flattens_over_pitched_chest_without_discontinuity() {
+        let options = SkeletonOptions {
+            enforce_constraints: false,
+            ..SkeletonOptions::default()
+        };
+        let make_inputs = |room_yaw_deg: f32, head_deg: f32, chest_deg: f32, hip_deg: f32| {
+            let room_yaw = Orientation::from_axis_angle(Vector::Y, room_yaw_deg.to_radians());
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            for (bone, pitch_deg) in [
+                (Bone::Head, head_deg),
+                (Bone::UpperChest, chest_deg),
+                (Bone::Hip, hip_deg),
+            ] {
+                inputs[bone.index()].rotation =
+                    room_yaw * LocalRotation::from_axis_angle(Vector::X, pitch_deg.to_radians());
+                inputs[bone.index()].rotation_active = true;
+            }
+            inputs
+        };
+
+        // Supine on bed with pillow across arbitrary room headings: 94..100 deg UpperChest
+        // must flatten cleanly to horizontal so FK never bows upward into a chest hump.
+        for room_yaw_deg in [0.0_f32, 53.0, -125.0] {
+            for chest_deg in [94.0_f32, 98.0, 100.0] {
+                let mut inputs = make_inputs(room_yaw_deg, 76.0, chest_deg, 82.0);
+                impute(&mut inputs, &options);
+                for bone in SPINE_BONES {
+                    let up_y = inputs[bone.index()].rotation.rotate_vector(Vector::Y).0[1];
+                    assert!(
+                        up_y >= -1e-4,
+                        "yaw={room_yaw_deg} chest={chest_deg} {bone:?} arched upward: Up.y={up_y}"
+                    );
+                }
+            }
+        }
+
+        // Continuity across UpperChest pitch sweep (80..105 deg in 0.5 deg steps).
+        let mut prev_chest: Option<Orientation> = None;
+        let mut prev_lower: Option<Orientation> = None;
+        for step in 0..=50 {
+            let chest_deg = 80.0 + step as f32 * 0.5;
+            let mut inputs = make_inputs(25.0, 76.0, chest_deg, 82.0);
+            impute(&mut inputs, &options);
+            let cur_chest = inputs[Bone::UpperChest.index()].rotation;
+            let cur_lower = inputs[Bone::LowerChest.index()].rotation;
+            if let (Some(pc), Some(pl)) = (prev_chest, prev_lower) {
+                let dc = pc.angle_between(cur_chest).to_degrees();
+                let dl = pl.angle_between(cur_lower).to_degrees();
+                assert!(
+                    dc < 1.0,
+                    "pitch discontinuity on UpperChest at {chest_deg}: {dc} deg"
+                );
+                assert!(
+                    dl < 1.0,
+                    "pitch discontinuity on LowerChest at {chest_deg}: {dl} deg"
+                );
+            }
+            prev_chest = Some(cur_chest);
+            prev_lower = Some(cur_lower);
+        }
+
+        // Continuity across upright-to-supine transition (0..90 deg in 1 deg steps).
+        let mut prev_chest: Option<Orientation> = None;
+        for step in 0..=90 {
+            let base = step as f32;
+            let mut inputs = make_inputs(0.0, (base - 10.0).max(0.0), base + 8.0, base);
+            impute(&mut inputs, &options);
+            let cur_chest = inputs[Bone::UpperChest.index()].rotation;
+            if let Some(pc) = prev_chest {
+                let dc = pc.angle_between(cur_chest).to_degrees();
+                assert!(dc < 2.0, "lying transition jump at {base} deg: {dc} deg");
+            }
+            prev_chest = Some(cur_chest);
+        }
+
+        // Continuity across supine-to-side-lying roll sweep (0..90 deg in 0.25 deg steps).
+        let mut prev_chest: Option<Orientation> = None;
+        for step in 0..=360 {
+            let deg = step as f32 * 0.25;
+            let roll_q = Orientation::from_axis_angle(Vector::Z, deg.to_radians());
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            for (bone, pitch_deg) in [
+                (Bone::Head, 76.0_f32),
+                (Bone::UpperChest, 98.0),
+                (Bone::Hip, 82.0),
+            ] {
+                inputs[bone.index()].rotation =
+                    roll_q * LocalRotation::from_axis_angle(Vector::X, pitch_deg.to_radians());
+                inputs[bone.index()].rotation_active = true;
+            }
+            impute(&mut inputs, &options);
+            let cur_chest = inputs[Bone::UpperChest.index()].rotation;
+            if let Some(pc) = prev_chest {
+                let dc = pc.angle_between(cur_chest).to_degrees();
+                assert!(dc < 0.5, "side-lying roll jump at {deg} deg: {dc} deg");
+            }
+            prev_chest = Some(cur_chest);
+        }
+    }
+
+    #[test]
+    fn supine_anti_arch_leaves_non_supine_and_declined_poses_unchanged() {
+        let check_unchanged =
+            |label: &str, head: Orientation, chest: Orientation, hip: Orientation| {
+                let mut inputs = [InputSample::default(); BONE_COUNT];
+                inputs[Bone::Head.index()].rotation = head;
+                inputs[Bone::Head.index()].rotation_active = true;
+                inputs[Bone::UpperChest.index()].rotation = chest;
+                inputs[Bone::UpperChest.index()].rotation_active = true;
+                inputs[Bone::Hip.index()].rotation = hip;
+                inputs[Bone::Hip.index()].rotation_active = true;
+                let lying = super::super::lying_weight(&inputs);
+                attenuate_supine_upper_chest_arch(&mut inputs, lying);
+                assert_eq!(
+                    inputs[Bone::UpperChest.index()].rotation.xyzw(),
+                    chest.xyzw(),
+                    "{label} must remain bit-identical"
+                );
+            };
+        let pitch = |deg: f32| Orientation::from_axis_angle(Vector::X, deg.to_radians());
+
+        // Standing, sitting, bowing, deliberate standing backbend, prone, side-lying, declined bench.
+        check_unchanged("standing", pitch(0.0), pitch(0.0), pitch(0.0));
+        check_unchanged("sitting", pitch(-5.0), pitch(-12.0), pitch(8.0));
+        check_unchanged("bowing", pitch(-60.0), pitch(-70.0), pitch(-55.0));
+        check_unchanged("standing_backbend", pitch(45.0), pitch(55.0), pitch(20.0));
+        check_unchanged("prone", pitch(-85.0), pitch(-95.0), pitch(-88.0));
+        let side_left = Orientation::from_axis_angle(Vector::Z, std::f32::consts::FRAC_PI_2);
+        let side_right = Orientation::from_axis_angle(Vector::Z, -std::f32::consts::FRAC_PI_2);
+        check_unchanged(
+            "side_lying_left",
+            side_left * LocalRotation::from_axis_angle(Vector::X, 76.0_f32.to_radians()),
+            side_left * LocalRotation::from_axis_angle(Vector::X, 98.0_f32.to_radians()),
+            side_left * LocalRotation::from_axis_angle(Vector::X, 82.0_f32.to_radians()),
+        );
+        check_unchanged(
+            "side_lying_right",
+            side_right * LocalRotation::from_axis_angle(Vector::X, 76.0_f32.to_radians()),
+            side_right * LocalRotation::from_axis_angle(Vector::X, 98.0_f32.to_radians()),
+            side_right * LocalRotation::from_axis_angle(Vector::X, 82.0_f32.to_radians()),
+        );
+        check_unchanged("declined_bench", pitch(102.0), pitch(102.0), pitch(102.0));
     }
 }
