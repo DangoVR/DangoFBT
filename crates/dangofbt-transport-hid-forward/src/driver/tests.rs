@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, fs, path::PathBuf, sync::mpsc};
 use super::*;
 use crate::{
     Forwarding,
-    device::{HostEvent, HostPort, InReport, UsbEvent, UsbOpen},
+    device::{HostEvent, HostPort, InputReceiver, UsbEvent, UsbOpen, input_channel},
     identity::{encode, random, transport},
     session::Receivers,
 };
@@ -48,7 +48,7 @@ fn stop_interrupts_dns_and_a_new_connection_discards_the_old_answer() {
 
 struct Decoder {
     events: mpsc::SyncSender<HostEvent>,
-    inputs: mpsc::Receiver<InReport>,
+    inputs: InputReceiver,
     acks: mpsc::Receiver<(u32, WriteStatus)>,
 }
 
@@ -62,7 +62,7 @@ impl Receivers for Hardware {
     fn attach(&self, descriptor: Descriptor) -> io::Result<HostPort> {
         assert_eq!(descriptor.serial.as_deref(), Some("lab"));
         let (events, requests) = mpsc::sync_channel(32);
-        let (inputs, reports) = mpsc::sync_channel(256);
+        let (inputs, reports) = input_channel();
         let (acks, replies) = mpsc::sync_channel(8);
         events
             .try_send(HostEvent::Write(Frame::Mode(HidProtocolVersion::LegacyV2)))

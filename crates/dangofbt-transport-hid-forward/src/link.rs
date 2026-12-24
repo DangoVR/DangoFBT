@@ -29,6 +29,7 @@ pub(crate) struct Receiving {
     port: HostPort,
     motion: MotionReceiver,
     epoch: u32,
+    clock_floor: u64,
     next_feedback: u64,
     previous: LinkStats,
     redundancy: Redundancy,
@@ -62,6 +63,7 @@ impl Device {
                 port,
                 motion: MotionReceiver::default(),
                 epoch: 0,
+                clock_floor: 0,
                 next_feedback: 0,
                 previous: LinkStats::default(),
                 redundancy: Redundancy::Off,
@@ -158,10 +160,10 @@ impl Device {
                 if epoch < rx.epoch || epoch > rx.epoch.saturating_add(1) {
                     return Err(protocol());
                 }
-                let pose = clock.pose_us(report.us, arrival);
+                let pose = rx.pose_us(report.us, arrival, clock);
                 rx.port
                     .inputs
-                    .try_send(InReport::new(report, arrival, pose))
+                    .send_reliable(InReport::new(report, arrival, pose))
                     .map_err(|_| protocol())?;
                 self.status.reliable += 1;
                 // This queue has a single consumer. A released datagram can
@@ -342,6 +344,16 @@ impl Sending {
 }
 
 impl Receiving {
+    fn pose_us(&mut self, relay_us: u64, arrival: u64, clock: &ClockSync) -> Option<u64> {
+        match clock.pose_us(relay_us, arrival) {
+            Some(raw) => Some(raw.max(self.clock_floor)),
+            None => {
+                self.clock_floor = self.clock_floor.max(arrival);
+                None
+            }
+        }
+    }
+
     fn dispatch(
         &mut self,
         data: Option<Datagram>,
@@ -350,23 +362,27 @@ impl Receiving {
         status: &mut RemoteDongleStatus,
     ) -> io::Result<()> {
         let mut result = Ok(());
+        let clock_floor = &mut self.clock_floor;
+        let inputs = &self.port.inputs;
         let emit = |batch: dangofbt_protocol::hid_forward::Batch, arrival: u64| {
             for report in batch.reports {
                 if clock.stale(report.us, arrival) {
                     continue;
                 }
-                let pose = clock.pose_us(report.us, arrival);
-                if let Some(pose) = pose {
-                    status.owd_us = Some(arrival.saturating_sub(pose));
-                }
-                match self
-                    .port
-                    .inputs
-                    .try_send(InReport::new(report, arrival, pose))
-                {
+                let pose = match clock.pose_us(report.us, arrival) {
+                    Some(raw) => {
+                        status.owd_us = Some(arrival.saturating_sub(raw));
+                        Some(raw.max(*clock_floor))
+                    }
+                    None => {
+                        *clock_floor = (*clock_floor).max(arrival);
+                        None
+                    }
+                };
+                match inputs.send_motion(InReport::new(report, arrival, pose)) {
                     Ok(()) => status.motion += 1,
                     // Lossy motion may be discarded under decoder pressure.
-                    // Never tear down other devices because one queue filled.
+                    // Never tear down other devices or starve reliable frames.
                     Err(std::sync::mpsc::TrySendError::Full(_)) => break,
                     Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                         result = Err(protocol());
@@ -432,5 +448,115 @@ mod tests {
             .unwrap();
         device.receive(out(limit + 1), 1, &clock).unwrap();
         assert!(device.receive(out(limit + 2), 1, &clock).is_err());
+    }
+
+    #[test]
+    fn full_motion_backlog_still_admits_reliable_reports_and_avoids_clock_rewind() {
+        use crate::device::input_channel;
+        use dangofbt_protocol::hid_forward::{Batch, Report};
+        let (inputs, rx) = input_channel();
+        let (acks, _ack_rx) = mpsc::sync_channel(MAX_UNACKED);
+        let (_event_tx, events) = mpsc::sync_channel(8);
+        let port = HostPort {
+            lease: dangofbt_transport_slimenrf::DongleArbitrator::default().local(),
+            inputs,
+            acks,
+            events,
+        };
+        let mut device = Device::host(
+            1,
+            Descriptor {
+                serial: Some("rx".into()),
+                product: None,
+                manufacturer: None,
+                vid: 0x1209,
+                pid: 0x7690,
+            },
+            port,
+        );
+        let mut clock = ClockSync::default();
+        // Send an unconverged motion report at arrival = 200_000 us.
+        let report = |us| Report::new(us, &[1; 64]).unwrap();
+        device
+            .datagram(
+                Datagram::Motion {
+                    generation: 1,
+                    primary: Batch {
+                        epoch: 0,
+                        seq: 0,
+                        reports: vec![report(200_000)],
+                    },
+                    copy: None,
+                },
+                200_000,
+                &clock,
+            )
+            .unwrap();
+        let first = rx.try_recv().unwrap();
+        assert_eq!(first.timing.pose_time, None);
+
+        // Converge the clock with 20 ms OWD (40 ms RTT, 0 offset).
+        for i in 0..3 {
+            let t1 = i * 100_000;
+            let Datagram::Ping { id, t1 } = clock.probe(t1).unwrap() else {
+                panic!()
+            };
+            clock.observe(id, t1, t1 + 20_000, t1 + 20_000, t1 + 40_000);
+        }
+
+        // Next fresh report arrives at 204_000 (raw pose = 184_000 < 200_000 floor)
+        // and must stay >= 200_000 while reporting the true 20 ms OWD.
+        device
+            .datagram(
+                Datagram::Motion {
+                    generation: 1,
+                    primary: Batch {
+                        epoch: 0,
+                        seq: 1,
+                        reports: vec![report(184_000)],
+                    },
+                    copy: None,
+                },
+                204_000,
+                &clock,
+            )
+            .unwrap();
+        let converged = rx.try_recv().unwrap();
+        assert_eq!(
+            converged.timing.pose_time.map(|t| t.0.as_duration()),
+            Some(std::time::Duration::from_micros(200_000))
+        );
+        assert_eq!(device.status.owd_us, Some(20_000));
+
+        // Flood more than 256 motion reports without draining rx, then send Reliable.
+        for seq in 2..300u32 {
+            let arrival = 220_000 + u64::from(seq) * 1_000;
+            device
+                .datagram(
+                    Datagram::Motion {
+                        generation: 1,
+                        primary: Batch {
+                            epoch: 0,
+                            seq,
+                            reports: vec![report(arrival - 20_000)],
+                        },
+                        copy: None,
+                    },
+                    arrival,
+                    &clock,
+                )
+                .unwrap();
+        }
+        device
+            .receive(
+                Frame::Reliable {
+                    epoch: 1,
+                    report: Report::new(500_000, &[0xf0; 64]).unwrap(),
+                },
+                520_000,
+                &clock,
+            )
+            .unwrap();
+        assert_eq!(device.status.reliable, 1);
     }
 }

@@ -73,12 +73,21 @@ impl ClockSync {
             offset: ((i128::from(t1) - i128::from(t2)) + (i128::from(t4) - i128::from(t3))) / 2,
         };
         if let Some(best) = self.best() {
-            // A single high RTT can be queuing. A new lower minimum is conclusive.
+            // A single high RTT can be queuing. A new lower minimum is conclusive
+            // and replaces the drift anchor without dropping a converged clock.
             if rtt.abs_diff(best.rtt) > 30_000 {
-                self.steps += 1;
-                if rtt < best.rtt || self.steps >= 2 {
-                    self.reset();
+                if rtt < best.rtt {
+                    self.anchor = None;
+                    self.drift_ppm = 0;
+                    self.steps = 0;
+                    self.fast = 0;
                     self.next_us = t4;
+                } else {
+                    self.steps += 1;
+                    if self.steps >= 2 {
+                        self.reset();
+                        self.next_us = t4;
+                    }
                 }
             } else {
                 self.steps = 0;

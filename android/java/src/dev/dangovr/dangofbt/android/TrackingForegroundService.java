@@ -40,6 +40,7 @@ public final class TrackingForegroundService extends Service {
     private static final String ACTION_EXIT = "dev.dangovr.dangofbt.android.ACTION_EXIT_APP";
 
     private static volatile boolean running = false;
+    private static volatile TrackingForegroundService activeInstance = null;
     private static volatile boolean nativeExitHookRegistered = false;
     private static volatile int connectedDeviceCount = 0;
     private static volatile boolean forwarding = false;
@@ -143,6 +144,10 @@ public final class TrackingForegroundService extends Service {
             app.startService(intent);
         } catch (Throwable error) {
             // Fall back to direct notification refresh if background startService is restricted.
+            TrackingForegroundService service = activeInstance;
+            if (service != null) {
+                service.updateLatencyLock(forwarding);
+            }
             try {
                 NotificationManager manager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (manager != null) {
@@ -169,6 +174,7 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         ensureNotificationChannel(this);
         acquireLocks();
     }
@@ -208,6 +214,7 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        activeInstance = null;
         releaseLocks();
         super.onDestroy();
     }
@@ -386,8 +393,9 @@ public final class TrackingForegroundService extends Service {
     }
 
     // Android honors low latency only while lit, in the foreground and on Wi-Fi.
-    private void updateLatencyLock(boolean enabled) {
+    private synchronized void updateLatencyLock(boolean enabled) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        if (enabled && activeInstance != this) return;
         try {
             if (enabled && latencyLock == null) {
                 WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

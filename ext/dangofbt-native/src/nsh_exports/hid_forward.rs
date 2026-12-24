@@ -149,20 +149,19 @@ impl DangoFbtEngineSession {
         listener: Callback<JsonValue>,
         cx: CallCx<'_>,
     ) -> Stop {
-        let Some(svc) = self
+        let svc = self
             .overview
             .borrow()
             .bridge
             .engine()
-            .map(|e| e.hid_forwarding())
-        else {
-            return Stop::default();
-        };
+            .map(|e| e.hid_forwarding());
         let id = self.listener_id();
         {
             let hid = &mut self.overview.borrow_mut().hid;
-            hid.refresh(&svc, Instant::now());
-            listener.post(hid.previous.clone());
+            if let Some(svc) = svc {
+                hid.refresh(&svc, Instant::now());
+                listener.post(hid.previous.clone());
+            }
             hid.listeners.insert(id, listener);
         }
         self.ensure_overview_poll(cx);
@@ -206,13 +205,15 @@ impl DangoFbtEngineSession {
         let result = blocking(move || execute(&target, action))
             .await
             .map_err(|e| e.to_string())?;
-        this.with(|session| {
-            session
-                .overview
-                .borrow_mut()
-                .hid
-                .refresh(&svc, Instant::now())
-        });
+        if !this.is_disposed() {
+            this.with(|session| {
+                session
+                    .overview
+                    .borrow_mut()
+                    .hid
+                    .refresh(&svc, Instant::now())
+            });
+        }
         result.map_err(|e| user_error(&e.to_string()).to_owned())
     }
 }

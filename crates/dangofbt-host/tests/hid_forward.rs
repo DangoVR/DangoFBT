@@ -801,3 +801,30 @@ fn legacy_local_preemption_and_handback_reregister_firmware_routes() {
 fn v3_preemption_uses_canonical_id_and_retains_persistent_assignment() {
     handoff(3)
 }
+
+#[cfg(feature = "hid")]
+#[test]
+fn headless_relay_skips_udp_oscquery_and_preserves_session_handoff() {
+    let dir = std::env::temp_dir().join(format!("dhid-relay-isolation-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let handoff = dir.join("session_handoff.json");
+    fs::write(&handoff, "{\"preserve\":true}").unwrap();
+
+    let mut options = HostOptions::desktop_default(dir.clone());
+    options.bind_loopback_only = true;
+    let server = RunningServer::builder(options)
+        .with_hid_relay("127.0.0.1:21120", None, "Relay")
+        .unwrap()
+        .start()
+        .unwrap();
+    assert_eq!(server.udp_local_addr().port(), 0);
+    #[cfg(feature = "bridge-osc")]
+    {
+        thread::sleep(Duration::from_millis(150));
+        assert!(server.handle().vrchat_osc_status().oscquery_port.is_none());
+    }
+    assert!(handoff.exists());
+    server.shutdown().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}

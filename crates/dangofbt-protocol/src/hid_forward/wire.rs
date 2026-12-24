@@ -413,9 +413,14 @@ impl Batch {
         out.extend_from_slice(&self.seq.to_le_bytes());
         out.extend_from_slice(&base.to_le_bytes());
         out.push(self.reports.len() as u8);
+        let mut last = 0;
         for report in &self.reports {
             let delta =
                 u16::try_from(report.us.checked_sub(base).ok_or(INVALID)?).map_err(|_| INVALID)?;
+            if delta < last {
+                return Err(INVALID);
+            }
+            last = delta;
             out.extend_from_slice(&delta.to_le_bytes());
             report.put(out);
         }

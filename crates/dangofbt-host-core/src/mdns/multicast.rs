@@ -151,7 +151,10 @@ impl Drop for Discovery {
         if let Some(full) = self.published.take() {
             let _ = self.daemon.unregister(&full);
         }
-        let _ = self.daemon.shutdown();
+        // Wait briefly so the daemon flushes TTL=0 goodbye packets before exit.
+        if let Ok(done) = self.daemon.shutdown() {
+            let _ = done.recv_timeout(std::time::Duration::from_millis(250));
+        }
     }
 }
 

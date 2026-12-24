@@ -15,6 +15,7 @@ pub enum Delivery {
 pub struct Classifier {
     mode: HidProtocolVersion,
     registrations: [Option<[u8; 14]>; 256],
+    infos: [Option<[u8; 10]>; 256],
     changed: bool,
 }
 
@@ -23,6 +24,7 @@ impl Default for Classifier {
         Self {
             mode: HidProtocolVersion::DetectingFirstReport,
             registrations: [None; 256],
+            infos: [None; 256],
             changed: false,
         }
     }
@@ -32,6 +34,7 @@ impl Classifier {
     pub fn set_mode(&mut self, mode: HidProtocolVersion) {
         if self.mode != mode {
             self.registrations.fill(None);
+            self.infos.fill(None);
             self.mode = mode;
             self.changed = true;
         }
@@ -57,7 +60,13 @@ impl Classifier {
                             }
                         }
                         0 => {
-                            state = true;
+                            safe = false;
+                            let entry = &mut self.infos[usize::from(slot[1])];
+                            let value = slot[5..15].try_into().expect("10-byte static info");
+                            if *entry != Some(value) {
+                                *entry = Some(value);
+                                state = true;
+                            }
                         }
                         _ => safe = false,
                     }
@@ -84,7 +93,7 @@ impl Classifier {
                     };
                     packets += 1;
                     safe &= matches!(raw[1], 8..=14);
-                    state |= matches!(raw[1], 0 | 15 | 17 | 205 | 208);
+                    state |= matches!(raw[1], 0 | 15..=20 | 205 | 208);
                     rest = tail;
                 }
                 safe &= packets > 0;
@@ -148,7 +157,7 @@ impl BatchSender {
     }
 
     pub fn must_flush(&self, next_us: u64) -> bool {
-        self.due(next_us) || self.reports.first().is_some_and(|first| next_us < first.us)
+        self.due(next_us) || self.reports.last().is_some_and(|last| next_us < last.us)
     }
 
     /// Call `flush` when this returns the report back.
@@ -276,6 +285,7 @@ pub struct MotionReceiver {
     next: u32,
     seen: u32,
     epoch: u32,
+    delivered_epoch: u32,
     queued: Vec<Waiting>,
     pub v3: bool,
     pub stats: LinkStats,
@@ -354,7 +364,18 @@ impl MotionReceiver {
         if self.queued.len() == 16 {
             self.drain(arrival, &mut *emit);
             if self.queued.len() == 16 {
-                return;
+                if batch.epoch == self.epoch
+                    && let Some((index, _)) = self
+                        .queued
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, w)| w.batch.epoch > self.epoch)
+                        .min_by_key(|(_, w)| w.arrival)
+                {
+                    self.queued.swap_remove(index);
+                } else {
+                    return;
+                }
             }
         }
         self.queued.push(Waiting {
@@ -365,6 +386,7 @@ impl MotionReceiver {
     }
 
     fn deliver(&mut self, wait: Waiting, emit: &mut impl FnMut(Batch, u64)) {
+        self.delivered_epoch = wait.batch.epoch;
         self.stats.delivered += 1;
         self.stats.recovered += u64::from(wait.recovered);
         emit(wait.batch, wait.arrival);
@@ -409,6 +431,7 @@ impl MotionReceiver {
                 continue;
             }
             if gap > 0
+                && wait.batch.epoch == self.delivered_epoch
                 && self.queued.len() < 16
                 && !self.queued.iter().any(|w| {
                     w.batch.epoch == self.epoch && now.saturating_sub(w.arrival) >= self.hold()

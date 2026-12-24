@@ -8,7 +8,7 @@ use dangofbt_transport_slimenrf::{
     DongleLease, FirmwareRoutes, HidDeviceTransport, HidReceiverLoop, HidRouting, ReportTiming,
 };
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{
     Arc,
     mpsc::{self, Receiver, SyncSender, TryRecvError},
@@ -19,8 +19,69 @@ use std::time::{Duration, Instant};
 use crate::Forwarding;
 
 pub(crate) const MAX_UNACKED: usize = 8;
+const INPUT_QUEUE_CAPACITY: usize = 512;
+const MOTION_QUEUE_LIMIT: usize = 192;
 const POLL: Duration = Duration::from_millis(2);
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(crate) struct InputSender {
+    tx: SyncSender<InReport>,
+    queued: Arc<AtomicUsize>,
+}
+
+pub(crate) struct InputReceiver {
+    rx: Receiver<InReport>,
+    queued: Arc<AtomicUsize>,
+}
+
+pub(crate) fn input_channel() -> (InputSender, InputReceiver) {
+    let (tx, rx) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
+    let queued = Arc::new(AtomicUsize::new(0));
+    (
+        InputSender {
+            tx,
+            queued: Arc::clone(&queued),
+        },
+        InputReceiver { rx, queued },
+    )
+}
+
+impl InputSender {
+    pub(crate) fn send_reliable(
+        &self,
+        report: InReport,
+    ) -> Result<(), mpsc::TrySendError<InReport>> {
+        self.queued.fetch_add(1, Ordering::AcqRel);
+        self.tx.try_send(report).inspect_err(|_| {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
+        })
+    }
+
+    pub(crate) fn send_motion(&self, report: InReport) -> Result<(), mpsc::TrySendError<InReport>> {
+        if self.queued.load(Ordering::Acquire) >= MOTION_QUEUE_LIMIT {
+            return Err(mpsc::TrySendError::Full(report));
+        }
+        self.send_reliable(report)
+    }
+}
+
+impl InputReceiver {
+    pub(crate) fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<InReport, mpsc::RecvTimeoutError> {
+        let report = self.rx.recv_timeout(timeout)?;
+        self.queued.fetch_sub(1, Ordering::AcqRel);
+        Ok(report)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn try_recv(&self) -> Result<InReport, TryRecvError> {
+        let report = self.rx.try_recv()?;
+        self.queued.fetch_sub(1, Ordering::AcqRel);
+        Ok(report)
+    }
+}
 
 pub(crate) fn micros(duration: Duration) -> u64 {
     duration.as_micros().try_into().unwrap_or(u64::MAX)
@@ -195,7 +256,7 @@ pub(crate) enum HostEvent {
 
 pub(crate) struct HostPort {
     pub lease: DongleLease,
-    pub inputs: SyncSender<InReport>,
+    pub inputs: InputSender,
     pub acks: SyncSender<(u32, WriteStatus)>,
     pub events: Receiver<HostEvent>,
 }
@@ -207,7 +268,7 @@ impl HostPort {
         ingress: IngressPort,
         firmware: Arc<FirmwareRoutes>,
     ) -> io::Result<Self> {
-        let (inputs, rx) = mpsc::sync_channel(256);
+        let (inputs, rx) = input_channel();
         let (acks, ack) = mpsc::sync_channel(MAX_UNACKED);
         let (tx, events) = mpsc::sync_channel(32);
         let waker = service.waker.lock().expect("HID waker").clone();
@@ -241,7 +302,7 @@ impl HostPort {
 /// *unacknowledged* writes and also probes input-only v2 receivers correctly.
 pub(crate) struct RemoteHidTransport {
     descriptor: Descriptor,
-    rx: Receiver<InReport>,
+    rx: InputReceiver,
     ack: Receiver<(u32, WriteStatus)>,
     tx: SyncSender<HostEvent>,
     waker: Option<Arc<mio::Waker>>,

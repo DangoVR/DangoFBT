@@ -12,6 +12,7 @@ import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -36,25 +37,32 @@ public final class UsbOtgBridge {
     private static final int GESTURES_D2XX_PID_BASE = 0xD200;
     private static final int GESTURES_D2XX_PID_MASK = 0xFF00;
 
+    private static final long PRESENCE_CHECK_INTERVAL_MS = 100L;
+
     private static final class OpenHidHandle {
         final String deviceName;
+        final UsbManager manager;
         final UsbDeviceConnection connection;
         final UsbInterface usbInterface;
         final UsbEndpoint inEndpoint;
         final UsbEndpoint outEndpoint;
+        long lastPresenceCheckMs;
 
         OpenHidHandle(
             String deviceName,
+            UsbManager manager,
             UsbDeviceConnection connection,
             UsbInterface usbInterface,
             UsbEndpoint inEndpoint,
             UsbEndpoint outEndpoint
         ) {
             this.deviceName = deviceName;
+            this.manager = manager;
             this.connection = connection;
             this.usbInterface = usbInterface;
             this.inEndpoint = inEndpoint;
             this.outEndpoint = outEndpoint;
+            this.lastPresenceCheckMs = SystemClock.elapsedRealtime();
         }
     }
 
@@ -210,7 +218,7 @@ public final class UsbOtgBridge {
         }
         int handle = NEXT_HANDLE.getAndIncrement();
         synchronized (OPEN_HANDLES) {
-            OPEN_HANDLES.put(handle, new OpenHidHandle(deviceName, connection, chosen, inEp, outEp));
+            OPEN_HANDLES.put(handle, new OpenHidHandle(deviceName, manager, connection, chosen, inEp, outEp));
         }
         return handle;
     }
@@ -230,11 +238,18 @@ public final class UsbOtgBridge {
         if (n >= 0) {
             return n;
         }
-        if (context != null) {
-            UsbManager manager = (UsbManager) context.getApplicationContext().getSystemService(Context.USB_SERVICE);
-            if (manager != null && manager.getDeviceList().containsKey(entry.deviceName)) {
-                return 0;
-            }
+        long nowMs = SystemClock.elapsedRealtime();
+        if (nowMs - entry.lastPresenceCheckMs < PRESENCE_CHECK_INTERVAL_MS) {
+            return 0;
+        }
+        entry.lastPresenceCheckMs = nowMs;
+        UsbManager manager = entry.manager != null
+            ? entry.manager
+            : (context != null
+                ? (UsbManager) context.getApplicationContext().getSystemService(Context.USB_SERVICE)
+                : null);
+        if (manager != null && manager.getDeviceList().containsKey(entry.deviceName)) {
+            return 0;
         }
         return -1;
     }

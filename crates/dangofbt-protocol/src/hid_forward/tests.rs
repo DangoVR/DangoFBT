@@ -317,3 +317,126 @@ fn usb_waking_a_newer_driver_tick_keeps_a_burst_together() {
     assert!(batch.must_flush(499));
     assert!(batch.due(1_501));
 }
+
+#[test]
+fn legacy_info_changes_epoch_only_on_metadata_change_and_v3_sequences_fence_epochs() {
+    let mut c = Classifier::default();
+    c.set_mode(LegacyV2);
+    let mut info = [0u8; 64];
+    info[1] = 3;
+    info[5] = 7;
+    info[16] = 1;
+    info[32] = 1;
+    info[48] = 1;
+    assert_eq!(
+        c.classify(&info),
+        Delivery::Reliable {
+            changes_state: true
+        }
+    );
+    // Changing battery/temp/RSSI alone keeps Reliable without bumping the epoch.
+    info[2] = 80;
+    info[4] = 42;
+    info[15] = 55;
+    assert_eq!(
+        c.classify(&info),
+        Delivery::Reliable {
+            changes_state: false
+        }
+    );
+    info[12] = 2;
+    assert_eq!(
+        c.classify(&info),
+        Delivery::Reliable {
+            changes_state: true
+        }
+    );
+
+    c.set_mode(V3);
+    let mut state = [0u8; 64];
+    state[0] = 1;
+    state[1] = 18;
+    assert_eq!(
+        c.classify(&state),
+        Delivery::Reliable {
+            changes_state: true
+        }
+    );
+    // Subsequent v3 state packet also fences motion so sequence numbers stay ordered.
+    state[0] = 2;
+    assert_eq!(
+        c.classify(&state),
+        Delivery::Reliable {
+            changes_state: true
+        }
+    );
+}
+
+#[test]
+fn lower_rtt_recovery_keeps_clock_converged_and_replaces_anchor() {
+    let mut sync = ClockSync::default();
+    for i in 0..3 {
+        let now = i * 100_000;
+        let Datagram::Ping { id, t1 } = sync.probe(now).unwrap() else {
+            panic!()
+        };
+        sync.observe(id, t1, t1 + 50_000, t1 + 50_000, t1 + 80_000);
+    }
+    assert_eq!(sync.rtt_us(), Some(80_000));
+    assert!(sync.pose_us(350_000, 400_000).is_some());
+
+    // Switching to a faster route updates min RTT immediately without dropping pose_us to None.
+    let Datagram::Ping { id, t1 } = sync.probe(300_000).unwrap() else {
+        panic!()
+    };
+    sync.observe(id, t1, t1 + 52_000, t1 + 52_000, t1 + 4_000);
+    assert_eq!(sync.rtt_us(), Some(4_000));
+    assert_eq!(sync.pose_us(350_000, 400_000), Some(300_000));
+    assert_eq!(sync.next_probe(), 304_000);
+}
+
+#[test]
+fn v3_epoch_advance_skips_stale_gap_wait_and_future_epochs_do_not_drop_current_motion() {
+    let mut rx = MotionReceiver::default();
+    rx.v3 = true;
+    rx.stats.jitter_us = 10_000;
+    let mut got = Vec::new();
+    rx.receive(batch(0, 0), None, 10_000, |b, _| got.push(b.seq));
+    // Batch 1 (epoch 0) is lost; epoch advances to 1 and batch 2 arrives immediately.
+    rx.apply(1, 12_000);
+    rx.receive(batch(2, 1), None, 12_000, |b, _| got.push(b.seq));
+    assert_eq!(got, [0, 2]);
+
+    // Filling the 16-slot queue with future-epoch batches must not discard a current-epoch batch.
+    for seq in 4..20 {
+        rx.receive(batch(seq, 2), None, 20_000 + u64::from(seq), |b, _| {
+            got.push(b.seq)
+        });
+    }
+    rx.receive(batch(3, 1), None, 20_100, |b, _| got.push(b.seq));
+    assert_eq!(got, [0, 2, 3]);
+}
+
+#[test]
+fn batch_sender_and_wire_reject_non_monotonic_intra_batch_timestamps() {
+    let mut sender = BatchSender::default();
+    sender.push(Report::new(1_000, &[1]).unwrap()).unwrap();
+    sender.push(Report::new(1_500, &[1]).unwrap()).unwrap();
+    assert!(sender.must_flush(1_200));
+    assert!(sender.push(Report::new(1_200, &[1]).unwrap()).is_err());
+
+    let bad = Datagram::Motion {
+        generation: 1,
+        primary: Batch {
+            epoch: 0,
+            seq: 0,
+            reports: vec![
+                Report::new(1_000, &[1]).unwrap(),
+                Report::new(1_500, &[1]).unwrap(),
+                Report::new(1_200, &[1]).unwrap(),
+            ],
+        },
+        copy: None,
+    };
+    assert!(bad.encode().is_err());
+}

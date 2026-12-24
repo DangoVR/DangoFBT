@@ -107,7 +107,7 @@ fn relay_input() -> io::Result<mpsc::Receiver<io::Result<String>>> {
 
 #[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
 fn monitor_relay(service: &dangofbt_host::hid_forward::Forwarding) -> io::Result<()> {
-    let mut input = None;
+    let mut input: Option<mpsc::Receiver<io::Result<String>>> = None;
     let mut pending = String::new();
     let mut previous = None;
     while !STOP.load(Ordering::Relaxed) {
@@ -132,6 +132,12 @@ fn monitor_relay(service: &dangofbt_host::hid_forward::Forwarding) -> io::Result
         if let Some(request) = status.pending.iter().find(|p| !p.confirmed) {
             if pending != request.id {
                 pending.clone_from(&request.id);
+                // Discard any buffered line from a previous dropped prompt before showing a new code.
+                if let Some(rx) = &input
+                    && !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty))
+                {
+                    input = None;
+                }
                 eprintln!(
                     "Pairing with {}. Compare {} on both devices. Type the matching code or 'no' to reject.",
                     request.name, request.sas
@@ -140,15 +146,28 @@ fn monitor_relay(service: &dangofbt_host::hid_forward::Forwarding) -> io::Result
                     input = Some(relay_input()?);
                 }
             }
+            if let Some(rx) = &input {
+                match rx.try_recv() {
+                    Ok(line) => {
+                        input = None;
+                        let approved = line?.trim().eq_ignore_ascii_case(&request.sas);
+                        if !approved {
+                            eprintln!("HID pairing rejected")
+                        }
+                        let _ = service.confirm(&request.id, approved);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        input = None;
+                    }
+                }
+            }
+        } else {
+            pending.clear();
             if let Some(rx) = &input
-                && let Ok(line) = rx.try_recv()
+                && !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty))
             {
                 input = None;
-                let approved = line?.trim() == request.sas;
-                if !approved {
-                    eprintln!("HID pairing rejected")
-                }
-                let _ = service.confirm(&request.id, approved);
             }
         }
         thread::sleep(Duration::from_millis(100));

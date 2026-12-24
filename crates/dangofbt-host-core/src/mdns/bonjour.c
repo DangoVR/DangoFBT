@@ -8,13 +8,15 @@
 #include <string.h>
 #include <strings.h>
 
+#define MAX_IPV6 4
+
 typedef struct {
     char name[64]; // A DNS label contains at most 63 bytes.
     uint8_t ip[4];
     uint16_t port;
     uint8_t slot;
-    uint8_t ipv6[16];
-    uint32_t scope;
+    uint8_t ipv6[MAX_IPV6][16];
+    uint32_t scope[MAX_IPV6];
     uint16_t txt_len;
     uint8_t txt[1300];
 } Service;
@@ -45,26 +47,40 @@ struct Session {
 static void address_reply(DNSServiceRef ref, DNSServiceFlags flags, uint32_t interface,
                           DNSServiceErrorType error, const char *host, const struct sockaddr *addr,
                           uint32_t ttl, void *context) {
-    (void)ref; (void)interface; (void)host; (void)ttl;
+    (void)ref; (void)host; (void)ttl;
     Peer *peer = context;
     if (error || !addr) return;
-    const void *ip;
-    uint8_t *dest;
-    size_t size;
     if (addr->sa_family == AF_INET) {
-        ip = &((const struct sockaddr_in *)addr)->sin_addr;
-        dest = peer->service.ip;
-        size = 4;
+        const void *ip = &((const struct sockaddr_in *)addr)->sin_addr;
+        if (flags & kDNSServiceFlagsAdd) memcpy(peer->service.ip, ip, 4);
+        else if (!memcmp(peer->service.ip, ip, 4)) memset(peer->service.ip, 0, 4);
     } else if (addr->sa_family == AF_INET6) {
         const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)addr;
-        ip = &v6->sin6_addr;
-        dest = peer->service.ipv6;
-        size = 16;
-        if (flags & kDNSServiceFlagsAdd)
-            peer->service.scope = IN6_IS_ADDR_LINKLOCAL(&v6->sin6_addr) ? interface : 0;
-    } else return;
-    if (flags & kDNSServiceFlagsAdd) memcpy(dest, ip, size);
-    else if (!memcmp(dest, ip, size)) memset(dest, 0, size);
+        const uint8_t zero[16] = {0};
+        const uint32_t scope = IN6_IS_ADDR_LINKLOCAL(&v6->sin6_addr) ? interface : 0;
+        if (flags & kDNSServiceFlagsAdd) {
+            int empty = -1, link_local = -1;
+            for (int i = 0; i < MAX_IPV6; ++i) {
+                if (!memcmp(peer->service.ipv6[i], &v6->sin6_addr, 16) && peer->service.scope[i] == scope)
+                    return;
+                if (empty < 0 && !memcmp(peer->service.ipv6[i], zero, 16)) empty = i;
+                if (link_local < 0 && peer->service.scope[i] != 0) link_local = i;
+            }
+            int idx = empty >= 0 ? empty : (scope == 0 ? link_local : -1);
+            if (idx >= 0) {
+                memcpy(peer->service.ipv6[idx], &v6->sin6_addr, 16);
+                peer->service.scope[idx] = scope;
+            }
+        } else {
+            for (int i = 0; i < MAX_IPV6; ++i) {
+                if (!memcmp(peer->service.ipv6[i], &v6->sin6_addr, 16) && peer->service.scope[i] == scope) {
+                    memset(peer->service.ipv6[i], 0, 16);
+                    peer->service.scope[i] = 0;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 static void resolve_reply(DNSServiceRef ref, DNSServiceFlags flags, uint32_t interface,
@@ -74,8 +90,9 @@ static void resolve_reply(DNSServiceRef ref, DNSServiceFlags flags, uint32_t int
     Peer *peer = context;
     if (peer->address) DNSServiceRefDeallocate(peer->address);
     peer->address = NULL;
-    memset(peer->service.ip, 0, 4);
-    memset(peer->service.ipv6, 0, 16);
+    memset(peer->service.ip, 0, sizeof(peer->service.ip));
+    memset(peer->service.ipv6, 0, sizeof(peer->service.ipv6));
+    memset(peer->service.scope, 0, sizeof(peer->service.scope));
     if (error || !port || length > sizeof(peer->service.txt)) return;
     if (length) memcpy(peer->service.txt, txt, length);
     peer->service.txt_len = length;
@@ -158,7 +175,7 @@ int32_t dango_bonjour_add(Session *session, uint32_t interface, const char *type
     if (name && port) {
         DNSServiceRef registration = session->connection;
         DNSServiceErrorType error = DNSServiceRegister(&registration, kDNSServiceFlagsShareConnection,
-            interface, name, type, "local.", NULL, htons(port), length, txt, register_reply, session);
+            interface, name, type, "local.", NULL, htons(port), length, length ? txt : NULL, register_reply, session);
         if (error) return error;
     }
     if (!prefix) return kDNSServiceErr_NoError;
@@ -179,9 +196,10 @@ int32_t dango_bonjour_poll(Session *session, Service *out, size_t capacity) {
         if (session->error) return session->error;
     }
     size_t count = 0;
+    static const uint8_t zero_v6[MAX_IPV6][16] = {0};
     for (size_t i = 0; i < sizeof(session->peers) / sizeof(Peer) && count < capacity; ++i) {
         const Service *service = &session->peers[i].service;
-        if (service->ip[0] || memcmp(service->ipv6, (uint8_t[16]){0}, 16))
+        if (service->ip[0] || memcmp(service->ipv6, zero_v6, sizeof(zero_v6)))
             out[count++] = *service;
     }
     return (int32_t)count;

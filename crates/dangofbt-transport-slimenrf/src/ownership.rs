@@ -7,7 +7,25 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 
 #[derive(Debug, Clone, Default)]
-pub struct DongleArbitrator(Arc<Mutex<HashMap<String, Weak<Owner>>>>);
+pub struct DongleArbitrator(Arc<Mutex<HashMap<String, Slot>>>);
+
+#[derive(Debug)]
+enum Slot {
+    Local(Vec<Weak<Owner>>),
+    Remote(Weak<Owner>),
+}
+
+impl Slot {
+    fn retain_live(&mut self) -> bool {
+        match self {
+            Self::Local(owners) => {
+                owners.retain(|owner| owner.strong_count() != 0);
+                !owners.is_empty()
+            }
+            Self::Remote(owner) => owner.strong_count() != 0,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DongleLease {
@@ -93,34 +111,56 @@ impl DongleLease {
                     "HID session preempted",
                 ));
             }
-            let Some(old) = owners.get(key).and_then(Weak::upgrade) else {
-                owners.retain(|_, owner| owner.strong_count() != 0);
-                owners.insert(key.to_owned(), Arc::downgrade(&self.owner));
-                return Ok(());
+            owners.retain(|_, slot| slot.retain_live());
+            let displaced = match owners.get_mut(key) {
+                None => {
+                    let slot = if self.owner.local {
+                        Slot::Local(vec![Arc::downgrade(&self.owner)])
+                    } else {
+                        Slot::Remote(Arc::downgrade(&self.owner))
+                    };
+                    owners.insert(key.to_owned(), slot);
+                    return Ok(());
+                }
+                Some(Slot::Local(locals)) => {
+                    if self.owner.local {
+                        if !locals
+                            .iter()
+                            .any(|existing| existing.ptr_eq(&Arc::downgrade(&self.owner)))
+                        {
+                            locals.push(Arc::downgrade(&self.owner));
+                        }
+                        return Ok(());
+                    }
+                    self.stop();
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "HID receiver is locally connected",
+                    ));
+                }
+                Some(Slot::Remote(existing)) => {
+                    let Some(old) = existing.upgrade() else {
+                        continue;
+                    };
+                    if Arc::ptr_eq(&old, &self.owner) {
+                        return Ok(());
+                    }
+                    DongleLease {
+                        table: self.table.clone(),
+                        owner: old,
+                    }
+                }
             };
-            if Arc::ptr_eq(&old, &self.owner) {
-                return Ok(());
-            }
-            if old.local {
-                self.stop();
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "HID receiver is locally connected",
-                ));
-            }
-            let old = DongleLease {
-                table: self.table.clone(),
-                owner: old,
-            };
-            old.stop();
+            displaced.stop();
             drop(owners);
-            old.join();
+            displaced.join();
             // Release all aliases (USB serial and negotiated 64-bit ID) together.
+            let weak = Arc::downgrade(&displaced.owner);
             self.table
                 .0
                 .lock()
                 .expect("dongle owners")
-                .retain(|_, owner| !owner.ptr_eq(&Arc::downgrade(&old.owner)));
+                .retain(|_, slot| !matches!(slot, Slot::Remote(owner) if owner.ptr_eq(&weak)));
         }
     }
 }
@@ -174,5 +214,43 @@ mod tests {
         }
         assert!(contender.stopped());
         assert!(!local.stopped());
+    }
+
+    #[test]
+    fn multiple_local_receivers_may_share_a_serial_and_still_block_remotes() {
+        let table = DongleArbitrator::default();
+        let first = table.local();
+        let second = table.local();
+        first.claim("00000000").unwrap();
+        second.claim("00000000").unwrap();
+
+        let blocked = table
+            .spawn_remote(|lease| {
+                assert_eq!(
+                    lease.claim("00000000").unwrap_err().kind(),
+                    io::ErrorKind::AlreadyExists
+                );
+            })
+            .unwrap();
+        blocked.join();
+
+        drop(first);
+        let still_blocked = table
+            .spawn_remote(|lease| {
+                assert_eq!(
+                    lease.claim("00000000").unwrap_err().kind(),
+                    io::ErrorKind::AlreadyExists
+                );
+            })
+            .unwrap();
+        still_blocked.join();
+
+        drop(second);
+        let allowed = table
+            .spawn_remote(|lease| {
+                lease.claim("00000000").unwrap();
+            })
+            .unwrap();
+        allowed.join();
     }
 }

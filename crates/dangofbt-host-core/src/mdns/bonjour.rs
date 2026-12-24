@@ -11,6 +11,8 @@ use std::ptr::{self, NonNull};
 
 use super::{Announcement, Resolved};
 
+const MAX_IPV6: usize = 4;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Service {
@@ -18,8 +20,8 @@ struct Service {
     ip: [u8; 4],
     port: u16,
     slot: u8,
-    ipv6: [u8; 16],
-    scope: u32,
+    ipv6: [[u8; 16]; MAX_IPV6],
+    scope: [u32; MAX_IPV6],
     txt_len: u16,
     txt: [u8; 1300],
 }
@@ -30,8 +32,8 @@ impl Service {
         ip: [0; 4],
         port: 0,
         slot: 0,
-        ipv6: [0; 16],
-        scope: 0,
+        ipv6: [[0; 16]; MAX_IPV6],
+        scope: [0; MAX_IPV6],
         txt_len: 0,
         txt: [0; 1300],
     };
@@ -59,13 +61,15 @@ impl Service {
         if self.ip != [0; 4] {
             add(SocketAddr::from((Ipv4Addr::from(self.ip), self.port)))
         }
-        if self.ipv6 != [0; 16] {
-            add(SocketAddr::V6(SocketAddrV6::new(
-                Ipv6Addr::from(self.ipv6),
-                self.port,
-                0,
-                self.scope,
-            )))
+        for (ipv6, scope) in self.ipv6.iter().zip(self.scope) {
+            if *ipv6 != [0; 16] {
+                add(SocketAddr::V6(SocketAddrV6::new(
+                    Ipv6Addr::from(*ipv6),
+                    self.port,
+                    0,
+                    scope,
+                )))
+            }
         }
     }
 }
@@ -170,7 +174,11 @@ impl Connection {
                 kind.as_ptr(),
                 name.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
                 advert.map_or(0, |a| a.port),
-                txt.as_ptr(),
+                if txt.is_empty() {
+                    ptr::null()
+                } else {
+                    txt.as_ptr()
+                },
                 length,
                 prefix.map_or(ptr::null(), CStr::as_ptr),
                 slot,
@@ -218,20 +226,22 @@ mod tests {
         let mut svc = Service {
             port: 21120,
             ip: [10, 0, 0, 3],
-            ipv6: "fe80::42".parse::<Ipv6Addr>().unwrap().octets(),
-            scope: 8,
             ..Service::EMPTY
         };
+        svc.ipv6[0] = "fe80::42".parse::<Ipv6Addr>().unwrap().octets();
+        svc.scope[0] = 8;
+        svc.ipv6[1] = "2001:db8::42".parse::<Ipv6Addr>().unwrap().octets();
         let txt = b"\x04FP=a\x05bin=\xff\x04fp=b\x04k==z";
         svc.txt[..txt.len()].copy_from_slice(txt);
         svc.txt_len = txt.len() as u16;
         let mut rows = Vec::new();
         svc.append(&mut rows);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].txt["fp"], b"a");
         assert_eq!(rows[1].txt["bin"], [255]);
         assert_eq!(rows[1].txt["k"], b"=z");
         assert_eq!(rows[1].address.to_string(), "[fe80::42%8]:21120");
+        assert_eq!(rows[2].address.to_string(), "[2001:db8::42]:21120");
         assert!(properties(b"\x04ab").is_none());
     }
 }
