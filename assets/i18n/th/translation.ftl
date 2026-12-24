@@ -734,6 +734,13 @@ hid-forward-redundancy-auto = อัตโนมัติ
 hid-forward-redundancy-off = ปิด
 hid-forward-redundancy-copy1 = บังคับ Copy-1
 hid-forward-redundancy-copy2 = บังคับ Copy-2
+hid-forward-battery = การใช้แบตเตอรี่เบื้องหลัง
+hid-forward-battery-restricted = ปรับให้เหมาะสม
+hid-forward-battery-unrestricted = ไม่จำกัด
+hid-forward-battery-restricted-help = การประหยัดแบตเตอรี่อาจหยุดชั่วคราวหรือตัดการส่งต่อเมื่อปิดหน้าจอ โปรดอนุญาตให้ทำงานเบื้องหลังแบบไม่จำกัดเพื่อให้ส่งต่อได้เสถียรขณะปิดหน้าจอ
+hid-forward-battery-unrestricted-help = เปิดใช้งานการทำงานเบื้องหลังแบบไม่จำกัดแล้ว อุปกรณ์บางรุ่นอาจยังจำกัดความหน่วง Wi-Fi หรือการจ่ายไฟ USB ขณะปิดหน้าจอ
+hid-forward-battery-allow = อนุญาตแบบไม่จำกัด
+hid-forward-service-inactive = บริการติดตามเบื้องหน้าของ Android ไม่ได้ทำงานอยู่ โปรดเปิดแอปอีกครั้งหรืออนุญาตการแจ้งเตือนและการทำงานเบื้องหลังในการตั้งค่าระบบ
 
 settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์ · แทร็กเกอร์ Wi-Fi
 settings-general-tracker_mechanics-connection_group = การเชื่อมต่อ

@@ -741,6 +741,13 @@ hid-forward-redundancy-auto = Automatyczny
 hid-forward-redundancy-off = Wyłączona
 hid-forward-redundancy-copy1 = Wymuś Copy-1
 hid-forward-redundancy-copy2 = Wymuś Copy-2
+hid-forward-battery = Zużycie baterii w tle
+hid-forward-battery-restricted = Zoptymalizowane
+hid-forward-battery-unrestricted = Bez ograniczeń
+hid-forward-battery-restricted-help = Optymalizacja baterii może wstrzymać lub rozłączyć przekazywanie po wygaszeniu ekranu. Zezwól na działanie w tle bez ograniczeń, aby utrzymać stabilne połączenie przy wyłączonym ekranie.
+hid-forward-battery-unrestricted-help = Działanie w tle bez ograniczeń jest włączone. Niektóre urządzenia mogą nadal ograniczać opóźnienia Wi-Fi lub zasilanie USB przy wyłączonym ekranie.
+hid-forward-battery-allow = Zezwól bez ograniczeń
+hid-forward-service-inactive = Usługa śledzenia Androida na pierwszym planie nie działa. Otwórz aplikację ponownie lub zezwól na powiadomienia i działanie w tle w ustawieniach systemu.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Trackery Wi-Fi
 settings-general-tracker_mechanics-connection_group = Połączenie

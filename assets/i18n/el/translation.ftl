@@ -739,6 +739,13 @@ hid-forward-redundancy-auto = Αυτόματο
 hid-forward-redundancy-off = Ανενεργό
 hid-forward-redundancy-copy1 = Επιβολή Copy-1
 hid-forward-redundancy-copy2 = Επιβολή Copy-2
+hid-forward-battery = Χρήση μπαταρίας στο παρασκήνιο
+hid-forward-battery-restricted = Βελτιστοποιημένη
+hid-forward-battery-unrestricted = Χωρίς περιορισμούς
+hid-forward-battery-restricted-help = Η βελτιστοποίηση μπαταρίας μπορεί να διακόψει ή να αποσυνδέσει την προώθηση όταν σβήσει η οθόνη. Επιτρέψτε απεριόριστη λειτουργία στο παρασκήνιο για αξιόπιστη προώθηση με σβηστή οθόνη.
+hid-forward-battery-unrestricted-help = Η απεριόριστη λειτουργία στο παρασκήνιο είναι ενεργή. Ορισμένες συσκευές ενδέχεται να περιορίζουν ακόμα την καθυστέρηση Wi-Fi ή την τροφοδοσία USB με σβηστή οθόνη.
+hid-forward-battery-allow = Να επιτρέπεται χωρίς περιορισμούς
+hid-forward-service-inactive = Η υπηρεσία παρακολούθησης προσκηνίου του Android δεν εκτελείται. Ανοίξτε ξανά την εφαρμογή ή επιτρέψτε ειδοποιήσεις και δραστηριότητα παρασκηνίου στις ρυθμίσεις συστήματος.
 
 settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο · Ανιχνευτές Wi-Fi
 settings-general-tracker_mechanics-connection_group = Σύνδεση

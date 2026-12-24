@@ -739,6 +739,13 @@ hid-forward-redundancy-auto = Automaatne
 hid-forward-redundancy-off = Väljas
 hid-forward-redundancy-copy1 = Sundida Copy-1
 hid-forward-redundancy-copy2 = Sundida Copy-2
+hid-forward-battery = Tausta akukasutus
+hid-forward-battery-restricted = Optimeeritud
+hid-forward-battery-unrestricted = Piiranguteta
+hid-forward-battery-restricted-help = Aku optimeerimine võib ekraani väljalülitumisel edastamise peatada või katkestada. Ekraanita töökindlaks edastamiseks luba piiranguteta taustakasutus.
+hid-forward-battery-unrestricted-help = Piiranguteta taustakasutus on lubatud. Mõned seadmed võivad ekraani väljalülitatuna siiski piirata Wi-Fi latentsust või USB-toidet.
+hid-forward-battery-allow = Luba piiranguteta
+hid-forward-service-inactive = Androidi esiplaanil jälgimisteenus ei tööta. Ava rakendus uuesti või luba süsteemiseadetes teavitused ja taustategevus.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetomeeter · Wi-Fi-jälgijad
 settings-general-tracker_mechanics-connection_group = Ühendus

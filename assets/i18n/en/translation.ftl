@@ -771,6 +771,13 @@ hid-forward-redundancy-auto = Auto
 hid-forward-redundancy-off = Off
 hid-forward-redundancy-copy1 = Force Copy-1
 hid-forward-redundancy-copy2 = Force Copy-2
+hid-forward-battery = Background battery usage
+hid-forward-battery-restricted = Optimized
+hid-forward-battery-unrestricted = Unrestricted
+hid-forward-battery-restricted-help = Battery optimization can pause or disconnect forwarding when the screen turns off. Allow unrestricted background usage for reliable screen-off forwarding.
+hid-forward-battery-unrestricted-help = Unrestricted background usage is enabled. Some devices may still limit Wi-Fi latency or USB power while the screen is off.
+hid-forward-battery-allow = Allow unrestricted
+hid-forward-service-inactive = The Android foreground tracking service is not running. Reopen the app or allow notifications and background activity in system settings.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
 settings-general-tracker_mechanics-connection_group = Connection

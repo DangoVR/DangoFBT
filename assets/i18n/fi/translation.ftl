@@ -739,6 +739,13 @@ hid-forward-redundancy-auto = Automaattinen
 hid-forward-redundancy-off = Pois
 hid-forward-redundancy-copy1 = Pakota Copy-1
 hid-forward-redundancy-copy2 = Pakota Copy-2
+hid-forward-battery = Taustan akun käyttö
+hid-forward-battery-restricted = Optimoitu
+hid-forward-battery-unrestricted = Rajoittamaton
+hid-forward-battery-restricted-help = Akun optimointi voi keskeyttää tai katkaista edelleenlähetyksen näytön sammuessa. Salli rajoittamaton taustakäyttö luotettavaa toimintaa varten näytön ollessa pois päältä.
+hid-forward-battery-unrestricted-help = Rajoittamaton taustakäyttö on käytössä. Jotkin laitteet voivat silti rajoittaa Wi-Fi-viivettä tai USB-virransyöttöä näytön ollessa sammutettuna.
+hid-forward-battery-allow = Salli rajoittamaton
+hid-forward-service-inactive = Androidin etualan seurantapalvelu ei ole käynnissä. Avaa sovellus uudelleen tai salli ilmoitukset ja taustatoiminta järjestelmäasetuksista.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometri · Wi-Fi-jäljittimet
 settings-general-tracker_mechanics-connection_group = Yhteys

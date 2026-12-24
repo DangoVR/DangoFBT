@@ -299,6 +299,51 @@ pub(crate) fn local_network_granted() -> bool {
     .unwrap_or(false)
 }
 
+pub(crate) fn battery_optimization_ignored() -> bool {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(
+            &class,
+            "isIgnoringBatteryOptimizations",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(&context)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn foreground_service_running() -> bool {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(&class, "isRunning", "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) async fn request_battery_optimization() -> Result<(), String> {
+    nsh_core::element::run_on_main_thread(move || {
+        nsh_platform_android::with_env(|env| {
+            let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
+                nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+            )?;
+            let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
+            env.call_static_method(
+                &class,
+                "requestIgnoreBatteryOptimizations",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(activity.as_obj())],
+            )?;
+            Ok(())
+        })
+        .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 /// NSH exposes the presenting Activity only inside a main-thread operation.
 pub(crate) async fn forwarding_window(keep_awake: Option<bool>) -> Result<(), String> {
     nsh_core::element::run_on_main_thread(move || {

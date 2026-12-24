@@ -440,3 +440,43 @@ fn batch_sender_and_wire_reject_non_monotonic_intra_batch_timestamps() {
     };
     assert!(bad.encode().is_err());
 }
+
+#[test]
+fn replaceable_motion_classifier_excludes_stateful_and_detecting_reports() {
+    use crate::hid::HidProtocolVersion;
+
+    let mut v2_motion = [0u8; 64];
+    for chunk in v2_motion.as_chunks_mut::<16>().0 {
+        chunk[0] = 1;
+    }
+    let mut v2_reg = v2_motion;
+    v2_reg[0] = 255;
+
+    assert!(!Classifier::is_replaceable_motion(
+        HidProtocolVersion::DetectingFirstReport,
+        &v2_motion
+    ));
+    assert!(Classifier::is_replaceable_motion(
+        HidProtocolVersion::LegacyV2,
+        &v2_motion
+    ));
+    assert!(!Classifier::is_replaceable_motion(
+        HidProtocolVersion::LegacyV2,
+        &v2_reg
+    ));
+
+    let mut v3_motion = [0u8; 64];
+    v3_motion[0] = 16; // packet len 16
+    v3_motion[1] = 8; // motion packet type
+    let mut v3_state = [0u8; 64];
+    v3_state[0] = 16;
+    v3_state[1] = 0; // state packet type
+    assert!(Classifier::is_replaceable_motion(
+        HidProtocolVersion::V3,
+        &v3_motion
+    ));
+    assert!(!Classifier::is_replaceable_motion(
+        HidProtocolVersion::V3,
+        &v3_state
+    ));
+}

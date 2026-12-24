@@ -187,9 +187,9 @@ pub(crate) fn transport(host: bool) -> Arc<TransportConfig> {
         .mtu_discovery_config(None)
         .enable_segmentation_offload(false)
         .max_idle_timeout(Some(
-            Duration::from_secs(10).try_into().expect("ten seconds"),
+            Duration::from_secs(25).try_into().expect("25 seconds"),
         ))
-        .keep_alive_interval(Some(Duration::from_secs(5)))
+        .keep_alive_interval(Some(Duration::from_secs(3)))
         .send_window(128 * 1024)
         .receive_window((256u32 * 1024).into())
         .stream_receive_window((64u32 * 1024).into())

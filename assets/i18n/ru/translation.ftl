@@ -748,6 +748,13 @@ hid-forward-redundancy-auto = Авто
 hid-forward-redundancy-off = Выкл.
 hid-forward-redundancy-copy1 = Принудительно Copy-1
 hid-forward-redundancy-copy2 = Принудительно Copy-2
+hid-forward-battery = Работа от батареи в фоне
+hid-forward-battery-restricted = Оптимизировано
+hid-forward-battery-unrestricted = Без ограничений
+hid-forward-battery-restricted-help = Оптимизация батареи может приостанавливать или разрывать пересылку при выключении экрана. Разрешите фоновую работу без ограничений для стабильной работы с выключенным экраном.
+hid-forward-battery-unrestricted-help = Фоновая работа без ограничений включена. Некоторые устройства всё равно могут ограничивать задержку Wi-Fi или питание USB при выключенном экране.
+hid-forward-battery-allow = Разрешить без ограничений
+hid-forward-service-inactive = Служба отслеживания Android на переднем плане не запущена. Откройте приложение заново или разрешите уведомления и работу в фоне в настройках системы.
 
 settings-general-tracker_mechanics-magnetometer_group = Магнитометр · Wi-Fi-трекеры
 settings-general-tracker_mechanics-connection_group = Подключение

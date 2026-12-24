@@ -742,6 +742,13 @@ hid-forward-redundancy-auto = Automatinis
 hid-forward-redundancy-off = Išjungta
 hid-forward-redundancy-copy1 = Priverstinis Copy-1
 hid-forward-redundancy-copy2 = Priverstinis Copy-2
+hid-forward-battery = Akumuliatoriaus naudojimas fone
+hid-forward-battery-restricted = Optimizuotas
+hid-forward-battery-unrestricted = Neribotas
+hid-forward-battery-restricted-help = Akumuliatoriaus optimizavimas išjungus ekraną gali pristabdyti arba nutraukti perdavimą. Kad perdavimas veiktų patikimai išjungus ekraną, leiskite neribotą veikimą fone.
+hid-forward-battery-unrestricted-help = Neribotas veikimas fone įjungtas. Kai kurie įrenginiai išjungus ekraną vis tiek gali riboti „Wi-Fi“ delsą arba USB maitinimą.
+hid-forward-battery-allow = Leisti neribotai
+hid-forward-service-inactive = „Android“ priekinio plano sekimo tarnyba neveikia. Atidarykite programą iš naujo arba sistemos nustatymuose leiskite pranešimus ir veikimą fone.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometras · „Wi-Fi“ sekikliai
 settings-general-tracker_mechanics-connection_group = Ryšys

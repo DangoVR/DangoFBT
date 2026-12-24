@@ -46,6 +46,8 @@ enum Action {
     #[cfg(target_os = "android")]
     Permission,
     #[cfg(target_os = "android")]
+    BatteryOptimization,
+    #[cfg(target_os = "android")]
     Window {
         enabled: bool,
     },
@@ -71,7 +73,7 @@ fn execute(svc: &Forwarding, action: Action) -> io::Result<JsonValue> {
         Action::KeepAwake { enabled } => svc.keep_awake(enabled)?,
         Action::Redundancy { mode } => svc.set_redundancy(mode)?,
         #[cfg(target_os = "android")]
-        Action::Permission | Action::Window { .. } => {
+        Action::Permission | Action::BatteryOptimization | Action::Window { .. } => {
             unreachable!("handled on Android main thread")
         }
     }
@@ -125,18 +127,24 @@ impl Subscribers {
         let mut status = svc.status();
         status.error = status.error.as_deref().map(user_error).map(str::to_owned);
         #[cfg(target_os = "android")]
-        let granted = crate::android_platform::local_network_granted();
+        let (granted, battery_unrestricted, service_running) = (
+            crate::android_platform::local_network_granted(),
+            crate::android_platform::battery_optimization_ignored(),
+            crate::android_platform::foreground_service_running(),
+        );
         #[cfg(not(target_os = "android"))]
-        let granted = true;
+        let (granted, battery_unrestricted, service_running) = (true, true, true);
         self.next = if status.mode != Mode::Off || status.browsing {
             Some(now + Duration::from_millis(250))
-        } else if !granted {
+        } else if !granted || !battery_unrestricted || !service_running {
             Some(now + Duration::from_secs(1))
         } else {
             None
         };
         if let Ok(mut value) = serde_json::to_value(status) {
             value["networkGranted"] = granted.into();
+            value["batteryUnrestricted"] = battery_unrestricted.into();
+            value["serviceRunning"] = service_running.into();
             if value != self.previous {
                 for listener in self.listeners.values() {
                     listener.post(value.clone());
@@ -187,6 +195,10 @@ impl DangoFbtEngineSession {
         match action {
             Action::Permission => {
                 crate::android_platform::forwarding_window(None).await?;
+                return Ok(JsonValue::Null);
+            }
+            Action::BatteryOptimization => {
+                crate::android_platform::request_battery_optimization().await?;
                 return Ok(JsonValue::Null);
             }
             Action::Window { enabled } => {

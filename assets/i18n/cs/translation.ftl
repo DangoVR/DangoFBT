@@ -747,6 +747,13 @@ hid-forward-redundancy-auto = Automaticky
 hid-forward-redundancy-off = Vypnuto
 hid-forward-redundancy-copy1 = Vynutit Copy-1
 hid-forward-redundancy-copy2 = Vynutit Copy-2
+hid-forward-battery = Využití baterie na pozadí
+hid-forward-battery-restricted = Optimalizováno
+hid-forward-battery-unrestricted = Bez omezení
+hid-forward-battery-restricted-help = Optimalizace baterie může po zhasnutí obrazovky přenos pozastavit nebo odpojit. Pro spolehlivé předávání při vypnuté obrazovce povolte neomezený běh na pozadí.
+hid-forward-battery-unrestricted-help = Neomezený běh na pozadí je povolen. Některá zařízení mohou při zhasnuté obrazovce nadále omezovat latenci Wi-Fi nebo napájení USB.
+hid-forward-battery-allow = Povolit bez omezení
+hid-forward-service-inactive = Služba sledování Androidu v popředí neběží. Otevřete aplikaci znovu nebo v nastavení systému povolte oznámení a běh na pozadí.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Wi-Fi trackery
 settings-general-tracker_mechanics-connection_group = Připojení

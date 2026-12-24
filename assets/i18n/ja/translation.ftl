@@ -717,6 +717,13 @@ hid-forward-redundancy-auto = 自動
 hid-forward-redundancy-off = オフ
 hid-forward-redundancy-copy1 = Copy-1 を強制
 hid-forward-redundancy-copy2 = Copy-2 を強制
+hid-forward-battery = バックグラウンドのバッテリー使用
+hid-forward-battery-restricted = 最適化
+hid-forward-battery-unrestricted = 制限なし
+hid-forward-battery-restricted-help = バッテリーの最適化により、画面消灯時に転送が一時停止または切断される場合があります。画面消灯中も安定して転送するには、バックグラウンド実行を制限なしにしてください。
+hid-forward-battery-unrestricted-help = バックグラウンド実行は「制限なし」になっています。端末によっては画面消灯時に Wi-Fi 遅延や USB 給電が制限される場合があります。
+hid-forward-battery-allow = 制限なしを許可
+hid-forward-service-inactive = Android のフォアグラウンド追跡サービスが動作していません。アプリを開き直すか、システム設定で通知とバックグラウンド動作を許可してください。
 
 settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー · Wi-Fi トラッカー
 settings-general-tracker_mechanics-connection_group = 接続

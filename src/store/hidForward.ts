@@ -32,6 +32,8 @@ export interface RemoteReceiver {
 export interface HidForwardStatus {
   readonly mode: "off" | "host" | "relay";
   readonly networkGranted: boolean;
+  readonly batteryUnrestricted: boolean;
+  readonly serviceRunning: boolean;
   readonly name: string;
   readonly target: string;
   readonly port: number;
@@ -59,7 +61,7 @@ export type HidForwardAction =
   | { kind: "createLink"; address: string }
   | { kind: "confirm"; id: string; approved: boolean }
   | { kind: "revoke"; fingerprint: string }
-  | { kind: "disable" | "cancelLink" | "permission" };
+  | { kind: "disable" | "cancelLink" | "permission" | "batteryOptimization" };
 
 export interface HidForwardBridge {
   subscribe(listener: (value: HidForwardStatus) => void): Stop;

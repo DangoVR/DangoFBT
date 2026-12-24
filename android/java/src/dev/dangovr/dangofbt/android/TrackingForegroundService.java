@@ -10,11 +10,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Process;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.WindowManager;
 
@@ -53,6 +55,7 @@ public final class TrackingForegroundService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
     private WifiManager.WifiLock latencyLock;
+    private WifiManager.WifiLock highPerfLock;
 
     public static boolean localNetworkGranted(Context context) {
         return Build.VERSION.SDK_INT < 37 ||
@@ -64,6 +67,56 @@ public final class TrackingForegroundService extends Service {
         activity.runOnUiThread(() -> {
             if (!activity.isFinishing() && !activity.isDestroyed()) {
                 activity.requestPermissions(new String[] {LAN_PERMISSION}, 0x4448);
+            }
+        });
+    }
+
+    public static boolean isIgnoringBatteryOptimizations(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        try {
+            PowerManager pm = (PowerManager) context.getApplicationContext().getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isIgnoringBatteryOptimizations(context.getPackageName());
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to query battery optimization status", error);
+            return false;
+        }
+    }
+
+    public static void requestIgnoreBatteryOptimizations(Activity activity) {
+        if (activity == null || isIgnoringBatteryOptimizations(activity)) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+            String pkg = activity.getPackageName();
+            try {
+                Intent direct = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + pkg)
+                );
+                activity.startActivity(direct);
+                return;
+            } catch (Throwable error) {
+                Log.w(TAG, "Direct battery optimization prompt failed; falling back to settings", error);
+            }
+            try {
+                activity.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return;
+            } catch (Throwable error) {
+                Log.w(TAG, "Battery optimization settings intent failed; opening app details", error);
+            }
+            try {
+                Intent details = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg)
+                );
+                activity.startActivity(details);
+            } catch (Throwable error) {
+                Log.w(TAG, "Unable to open application settings for battery optimization", error);
             }
         });
     }
@@ -146,7 +199,7 @@ public final class TrackingForegroundService extends Service {
             // Fall back to direct notification refresh if background startService is restricted.
             TrackingForegroundService service = activeInstance;
             if (service != null) {
-                service.updateLatencyLock(forwarding);
+                service.updateWifiLocks(forwarding);
             }
             try {
                 NotificationManager manager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -191,7 +244,7 @@ public final class TrackingForegroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        updateLatencyLock(forwarding);
+        updateWifiLocks(forwarding);
         if (ACTION_UPDATE.equals(action) && running) {
             refreshNotification();
             return START_NOT_STICKY;
@@ -203,10 +256,10 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
-        // When no trackers or forwarded receivers are connected, swiping the app away cleanly shuts down the server
-        // and releases wake/multicast locks so the phone does not drain battery in the background.
-        if (connectedDeviceCount <= 0) {
-            Log.i(TAG, "App task removed with 0 connected devices; exiting cleanly.");
+        // When no trackers are connected and remote HID forwarding is off, swiping the app away
+        // cleanly shuts down the server and releases wake/multicast locks.
+        if (connectedDeviceCount <= 0 && !forwarding) {
+            Log.i(TAG, "App task removed with 0 connected devices and forwarding off; exiting cleanly.");
             performCleanExit();
         }
     }
@@ -392,30 +445,50 @@ public final class TrackingForegroundService extends Service {
         }
     }
 
-    // Android honors low latency only while lit, in the foreground and on Wi-Fi.
-    private synchronized void updateLatencyLock(boolean enabled) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+    // Low-latency Wi-Fi is honored while lit and in the foreground; on Android 10-13,
+    // also hold HIGH_PERF while forwarding so Wi-Fi resists deep sleep with the screen off.
+    @SuppressWarnings("deprecation")
+    private synchronized void updateWifiLocks(boolean enabled) {
         if (enabled && activeInstance != this) return;
-        try {
-            if (enabled && latencyLock == null) {
-                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                if (wm == null) return;
-                WifiManager.WifiLock lock = wm.createWifiLock(
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "DangoFBT:HID");
-                lock.setReferenceCounted(false);
-                lock.acquire();
-                latencyLock = lock;
-            } else if (!enabled && latencyLock != null) {
-                if (latencyLock.isHeld()) latencyLock.release();
-                latencyLock = null;
+        WifiManager wm = enabled
+            ? (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)
+            : null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                if (enabled && latencyLock == null && wm != null) {
+                    WifiManager.WifiLock lock = wm.createWifiLock(
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "DangoFBT:HID");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                    latencyLock = lock;
+                } else if (!enabled && latencyLock != null) {
+                    if (latencyLock.isHeld()) latencyLock.release();
+                    latencyLock = null;
+                }
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Unable to update low latency Wi-Fi lock", error);
             }
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Unable to update low latency Wi-Fi lock", error);
+        }
+        if (Build.VERSION.SDK_INT < 34) {
+            try {
+                if (enabled && highPerfLock == null && wm != null) {
+                    WifiManager.WifiLock lock = wm.createWifiLock(
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DangoFBT:HIDHighPerf");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                    highPerfLock = lock;
+                } else if (!enabled && highPerfLock != null) {
+                    if (highPerfLock.isHeld()) highPerfLock.release();
+                    highPerfLock = null;
+                }
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Unable to update high-performance Wi-Fi lock", error);
+            }
         }
     }
 
     private void releaseLocks() {
-        updateLatencyLock(false);
+        updateWifiLocks(false);
         if (wakeLock != null) {
             try {
                 if (wakeLock.isHeld()) {

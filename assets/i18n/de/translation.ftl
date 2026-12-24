@@ -737,6 +737,13 @@ hid-forward-redundancy-auto = Automatisch
 hid-forward-redundancy-off = Aus
 hid-forward-redundancy-copy1 = Copy-1 erzwingen
 hid-forward-redundancy-copy2 = Copy-2 erzwingen
+hid-forward-battery = Akkuverbrauch im Hintergrund
+hid-forward-battery-restricted = Optimiert
+hid-forward-battery-unrestricted = Uneingeschränkt
+hid-forward-battery-restricted-help = Die Akkuoptimierung kann die Weiterleitung bei ausgeschaltetem Bildschirm pausieren oder trennen. Erlaube uneingeschränkte Hintergrundnutzung für stabilen Betrieb bei ausgeschaltetem Bildschirm.
+hid-forward-battery-unrestricted-help = Uneingeschränkte Hintergrundnutzung ist aktiviert. Einige Geräte drosseln bei ausgeschaltetem Bildschirm dennoch WLAN-Latenz oder USB-Stromversorgung.
+hid-forward-battery-allow = Uneingeschränkt erlauben
+hid-forward-service-inactive = Der Android-Vordergrunddienst für das Tracking läuft nicht. Öffne die App erneut oder erlaube Benachrichtigungen und Hintergrundaktivität in den Systemeinstellungen.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · WLAN-Tracker
 settings-general-tracker_mechanics-connection_group = Verbindung

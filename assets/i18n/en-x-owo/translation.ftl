@@ -741,6 +741,13 @@ hid-forward-redundancy-auto = Auto
 hid-forward-redundancy-off = Off
 hid-forward-redundancy-copy1 = Fowce Copy-1
 hid-forward-redundancy-copy2 = Fowce Copy-2
+hid-forward-battery = Backgwound battewy usage
+hid-forward-battery-restricted = Optimized
+hid-forward-battery-unrestricted = Unwestwicted
+hid-forward-battery-restricted-help = Battewy optimization can pause ow disconnect fowwawding when the scween tuwns off. Awwow unwestwicted backgwound usage fow wewiabwe scween-off fowwawding.
+hid-forward-battery-unrestricted-help = Unwestwicted backgwound usage is enabwed. Some devices may stiww wimit Wi-Fi watency ow USB powew whiwe the scween is off.
+hid-forward-battery-allow = Awwow unwestwicted
+hid-forward-service-inactive = The Andwoid fowegwound twacking sewvice is not wunning. Weopen the app ow awwow notifications and backgwound activity in system settings.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometew · Wi-Fi twackews
 settings-general-tracker_mechanics-connection_group = Connection

@@ -740,6 +740,13 @@ hid-forward-redundancy-auto = Automatski
 hid-forward-redundancy-off = Isključeno
 hid-forward-redundancy-copy1 = Prisili Copy-1
 hid-forward-redundancy-copy2 = Prisili Copy-2
+hid-forward-battery = Potrošnja baterije u pozadini
+hid-forward-battery-restricted = Optimizirano
+hid-forward-battery-unrestricted = Bez ograničenja
+hid-forward-battery-restricted-help = Optimizacija baterije može pauzirati ili prekinuti prosljeđivanje kada se zaslon ugasi. Dopustite rad u pozadini bez ograničenja za pouzdano prosljeđivanje pri ugašenom zaslonu.
+hid-forward-battery-unrestricted-help = Rad u pozadini bez ograničenja je omogućen. Neki uređaji i dalje mogu ograničiti Wi-Fi latenciju ili USB napajanje dok je zaslon ugašen.
+hid-forward-battery-allow = Dopusti bez ograničenja
+hid-forward-service-inactive = Androidova usluga praćenja u prednjem planu ne radi. Ponovno otvorite aplikaciju ili dopustite obavijesti i pozadinski rad u postavkama sustava.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometar · Wi-Fi trackeri
 settings-general-tracker_mechanics-connection_group = Veza

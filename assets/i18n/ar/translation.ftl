@@ -742,6 +742,13 @@ hid-forward-redundancy-auto = تلقائي
 hid-forward-redundancy-off = إيقاف
 hid-forward-redundancy-copy1 = فرض Copy-1
 hid-forward-redundancy-copy2 = فرض Copy-2
+hid-forward-battery = استخدام البطارية في الخلفية
+hid-forward-battery-restricted = محسّن
+hid-forward-battery-unrestricted = غير مقيّد
+hid-forward-battery-restricted-help = قد يؤدي تحسين البطارية إلى إيقاف التمرير مؤقتاً أو قطعه عند إطفاء الشاشة. اسمح بالتشغيل في الخلفية بلا قيود لاستمرار التمرير أثناء إطفاء الشاشة.
+hid-forward-battery-unrestricted-help = التشغيل في الخلفية بلا قيود مفعّل. قد تستمر بعض الأجهزة في تقييد زمن استجابة Wi-Fi أو طاقة USB أثناء إطفاء الشاشة.
+hid-forward-battery-allow = السماح بلا قيود
+hid-forward-service-inactive = خدمة التتبع الأمامية في Android لا تعمل. أعد فتح التطبيق أو اسمح بالإشعارات والتشغيل في الخلفية من إعدادات النظام.
 
 settings-general-tracker_mechanics-magnetometer_group = مقياس المغناطيسية · أجهزة تتبع Wi-Fi
 settings-general-tracker_mechanics-connection_group = الاتصال

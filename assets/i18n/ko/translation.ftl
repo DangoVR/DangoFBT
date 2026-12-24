@@ -736,6 +736,13 @@ hid-forward-redundancy-auto = 자동
 hid-forward-redundancy-off = 끔
 hid-forward-redundancy-copy1 = Copy-1 강제
 hid-forward-redundancy-copy2 = Copy-2 강제
+hid-forward-battery = 백그라운드 배터리 사용
+hid-forward-battery-restricted = 최적화됨
+hid-forward-battery-unrestricted = 제한 없음
+hid-forward-battery-restricted-help = 배터리 최적화가 켜져 있으면 화면이 꺼질 때 전달이 일시 중지되거나 끊길 수 있습니다. 화면이 꺼진 상태에서도 안정적으로 전달하려면 백그라운드 제한 없음을 허용하세요.
+hid-forward-battery-unrestricted-help = 백그라운드 제한 없음이 활성화되었습니다. 일부 기기는 화면이 꺼진 동안 Wi-Fi 지연 시간이나 USB 전원을 여전히 제한할 수 있습니다.
+hid-forward-battery-allow = 제한 없음 허용
+hid-forward-service-inactive = Android 포그라운드 추적 서비스가 실행되고 있지 않습니다. 앱을 다시 열거나 시스템 설정에서 알림과 백그라운드 활동을 허용하세요.
 
 settings-general-tracker_mechanics-magnetometer_group = 지자기 센서 · Wi-Fi 트래커
 settings-general-tracker_mechanics-connection_group = 연결

@@ -739,6 +739,13 @@ hid-forward-redundancy-auto = אוטומטי
 hid-forward-redundancy-off = כבוי
 hid-forward-redundancy-copy1 = אלץ Copy-1
 hid-forward-redundancy-copy2 = אלץ Copy-2
+hid-forward-battery = שימוש בסוללה ברקע
+hid-forward-battery-restricted = ממוטב
+hid-forward-battery-unrestricted = ללא הגבלה
+hid-forward-battery-restricted-help = מיטוב סוללה עלול להשהות או לנתק את ההעברה כשהמסך נכבה. אפשרו פעילות רקע ללא הגבלה להעברה יציבה כשהמסך כבוי.
+hid-forward-battery-unrestricted-help = פעילות רקע ללא הגבלה מופעלת. חלק מהמכשירים עדיין עשויים להגביל השהיית Wi-Fi או אספקת חשמל ב-USB כשהמסך כבוי.
+hid-forward-battery-allow = אפשר ללא הגבלה
+hid-forward-service-inactive = שירות המעקב הקדמי של Android אינו פועל. פתחו את האפליקציה מחדש או אשרו התראות ופעילות ברקע בהגדרות המערכת.
 
 settings-general-tracker_mechanics-magnetometer_group = מגנטומטר · גששי Wi-Fi
 settings-general-tracker_mechanics-connection_group = חיבור

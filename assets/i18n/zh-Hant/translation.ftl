@@ -736,6 +736,13 @@ hid-forward-redundancy-auto = 自動
 hid-forward-redundancy-off = 關閉
 hid-forward-redundancy-copy1 = 強制 Copy-1
 hid-forward-redundancy-copy2 = 強制 Copy-2
+hid-forward-battery = 背景電池策略
+hid-forward-battery-restricted = 受省電限制
+hid-forward-battery-unrestricted = 無限制
+hid-forward-battery-restricted-help = 系統省電最佳化可能會在關閉螢幕後暫停或中斷轉發。請允許背景無限制執行，以維持關閉螢幕時的穩定轉發。
+hid-forward-battery-unrestricted-help = 已允許背景無限制執行。部分機型在關閉螢幕後仍可能降低 Wi-Fi 回應速度或限制 USB 供電。
+hid-forward-battery-allow = 允許無限制
+hid-forward-service-inactive = Android 前景追蹤服務未執行。請重新開啟應用程式，或在系統設定中允許通知與背景執行。
 
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線

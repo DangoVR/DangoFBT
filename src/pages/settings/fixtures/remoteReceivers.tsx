@@ -10,7 +10,11 @@ import { TrackersSettings } from "../TrackingAndResetsSettings";
 mount(() => {
   const locale = String(host.params.locale ?? "en");
   applyDangoFbtTheme(host.params.light ? "hanami" : "dango-dark", { locale });
-  let state: HidForwardStatus = { ...initial, networkGranted: !host.params.denied };
+  let state: HidForwardStatus = {
+    ...initial,
+    networkGranted: !host.params.denied,
+    batteryUnrestricted: !host.params.denied,
+  };
   const update = (patch: Partial<HidForwardStatus>) => {
     state = { ...state, ...patch };
     publish(state);
@@ -61,6 +65,7 @@ mount(() => {
             });
             break;
           case "permission": update({ networkGranted: true }); break;
+          case "batteryOptimization": update({ batteryUnrestricted: true }); break;
           case "keepAwake": update({ keepAwake: command.enabled }); break;
           case "redundancy":
             lastDetail.set(`redundancy:${command.mode}`);

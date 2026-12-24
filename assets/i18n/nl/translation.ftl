@@ -736,6 +736,13 @@ hid-forward-redundancy-auto = Automatisch
 hid-forward-redundancy-off = Uit
 hid-forward-redundancy-copy1 = Forceer Copy-1
 hid-forward-redundancy-copy2 = Forceer Copy-2
+hid-forward-battery = Batterijgebruik op de achtergrond
+hid-forward-battery-restricted = Geoptimaliseerd
+hid-forward-battery-unrestricted = Onbeperkt
+hid-forward-battery-restricted-help = Batterijoptimalisatie kan het doorsturen pauzeren of verbreken wanneer het scherm uitgaat. Sta onbeperkt achtergrondgebruik toe voor betrouwbaar doorsturen met uitgeschakeld scherm.
+hid-forward-battery-unrestricted-help = Onbeperkt achtergrondgebruik is ingeschakeld. Sommige apparaten beperken bij een uitgeschakeld scherm mogelijk nog steeds wifi-latentie of USB-voeding.
+hid-forward-battery-allow = Onbeperkt toestaan
+hid-forward-service-inactive = De Android-voorgrondservice voor tracking draait niet. Open de app opnieuw of sta meldingen en achtergrondactiviteit toe in de systeeminstellingen.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wifi-trackers
 settings-general-tracker_mechanics-connection_group = Verbinding

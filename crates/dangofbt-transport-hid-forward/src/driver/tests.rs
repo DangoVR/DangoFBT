@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, fs, path::PathBuf, sync::mpsc};
 use super::*;
 use crate::{
     Forwarding,
-    device::{HostEvent, HostPort, InputReceiver, UsbEvent, UsbOpen, input_channel},
+    device::{HostEvent, HostPort, InputReceiver, UsbEvent, UsbOpen, input_channel, relay_channel},
     identity::{encode, random, transport},
     session::Receivers,
 };
@@ -246,7 +246,7 @@ fn run(faults: Faults) {
         seed: 456,
         ..Wire::default()
     };
-    let (events, usb_rx) = mpsc::sync_channel(128);
+    let (events, usb_rx) = relay_channel();
     let (usb_tx, writes) = mpsc::sync_channel(8);
     let mut usb = Some(UsbOpen {
         descriptor: Descriptor {
@@ -284,13 +284,13 @@ fn run(faults: Faults) {
                     bytes[1..9].copy_from_slice(&us.to_le_bytes());
                     let report = Report::new(us, &bytes).unwrap();
                     expected.push(report.clone());
-                    events.try_send(UsbEvent::Input(report)).unwrap();
+                    events.send(UsbEvent::Input(report)).unwrap();
                 }
             }
             if ms.is_multiple_of(4) || faults.limited {
                 motion += 1;
                 events
-                    .try_send(UsbEvent::Input(Report::new(us, &[1; 64]).unwrap()))
+                    .send(UsbEvent::Input(Report::new(us, &[1; 64]).unwrap()))
                     .unwrap();
             }
         }
@@ -320,7 +320,7 @@ fn run(faults: Faults) {
             written += 1;
             assert_eq!(seq, written);
             assert_eq!(data, [seq as u8; 64]);
-            events.try_send(UsbEvent::Ack(seq, ack(seq))).unwrap();
+            events.send(UsbEvent::Ack(seq, ack(seq))).unwrap();
         }
         relay.step(now, us, &mut down);
         host.step(now, us, &mut up);

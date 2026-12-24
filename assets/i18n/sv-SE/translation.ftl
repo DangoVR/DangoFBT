@@ -738,6 +738,13 @@ hid-forward-redundancy-auto = Automatiskt
 hid-forward-redundancy-off = Av
 hid-forward-redundancy-copy1 = Tvinga Copy-1
 hid-forward-redundancy-copy2 = Tvinga Copy-2
+hid-forward-battery = Batterianvändning i bakgrunden
+hid-forward-battery-restricted = Optimerad
+hid-forward-battery-unrestricted = Obegränsad
+hid-forward-battery-restricted-help = Batterioptimering kan pausa eller koppla från vidarebefordran när skärmen släcks. Tillåt obegränsad bakgrundsanvändning för stabil vidarebefordran med släckt skärm.
+hid-forward-battery-unrestricted-help = Obegränsad bakgrundsanvändning är aktiverad. Vissa enheter kan ändå begränsa Wi-Fi-latens eller USB-ström när skärmen är släckt.
+hid-forward-battery-allow = Tillåt obegränsad
+hid-forward-service-inactive = Androids förgrundstjänst för spårning körs inte. Öppna appen igen eller tillåt aviseringar och bakgrundsaktivitet i systeminställningarna.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wi-Fi-spårare
 settings-general-tracker_mechanics-connection_group = Anslutning

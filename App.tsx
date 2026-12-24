@@ -330,13 +330,18 @@ export function App(props: AppProps) {
   });
 
   const forwardedReceivers = computed(() => forwardedCount(store.hidForward?.status()));
+  const hidModeActive = computed(() => {
+    const mode = store.hidForward?.status()?.mode;
+    return mode === "relay" || mode === "host";
+  });
   const syncAndroidNotification = () => {
     if (!capabilities.isAndroid || !nativeHandle) return;
     const forwarded = forwardedReceivers();
+    const keepAlive = hidModeActive() || forwarded > 0;
     const count = connectedTrackerCount() + forwarded;
     const { body, exitLabel } = formatAndroidTrackingNotification(store.t, count);
     const message = forwarded ? store.t("hid-forward-active", { count }) : body;
-    nativeHandle.session.updateAndroidNotification(count, APP_NAME, message, exitLabel, forwarded > 0);
+    nativeHandle.session.updateAndroidNotification(count, APP_NAME, message, exitLabel, keepAlive);
   };
 
   const refreshAndroidNotificationPermission = async (): Promise<AndroidNotificationPermission> => {
@@ -391,10 +396,14 @@ export function App(props: AppProps) {
       }
     });
     effect(() => {
-      // Keep the Android foreground-service notification synced with live tracker count & locale.
+      // Keep the Android foreground-service notification synced with live tracker count,
+      // active remote HID role, locale, and foreground resume.
       void store.locale();
       void connectedTrackerCount();
+      void forwardedReceivers();
+      void hidModeActive();
       void androidNotificationPermission();
+      void lifecycle();
       syncAndroidNotification();
     });
   }

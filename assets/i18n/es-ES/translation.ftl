@@ -740,6 +740,13 @@ hid-forward-redundancy-auto = Automático
 hid-forward-redundancy-off = Desactivado
 hid-forward-redundancy-copy1 = Forzar Copy-1
 hid-forward-redundancy-copy2 = Forzar Copy-2
+hid-forward-battery = Uso de batería en segundo plano
+hid-forward-battery-restricted = Optimizado
+hid-forward-battery-unrestricted = Sin restricciones
+hid-forward-battery-restricted-help = La optimización de batería puede pausar o desconectar el reenvío cuando se apaga la pantalla. Permite el uso sin restricciones en segundo plano para mantenerlo estable con la pantalla apagada.
+hid-forward-battery-unrestricted-help = El uso sin restricciones en segundo plano está activado. Algunos dispositivos pueden seguir limitando la latencia Wi-Fi o la alimentación USB con la pantalla apagada.
+hid-forward-battery-allow = Permitir sin restricciones
+hid-forward-service-inactive = El servicio de seguimiento en primer plano de Android no se está ejecutando. Vuelve a abrir la aplicación o permite notificaciones y actividad en segundo plano en los ajustes del sistema.
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetómetro · Rastreadores Wi-Fi
 settings-general-tracker_mechanics-connection_group = Conexión

@@ -738,6 +738,13 @@ hid-forward-redundancy-auto = Otomatik
 hid-forward-redundancy-off = Kapalı
 hid-forward-redundancy-copy1 = Copy-1 zorla
 hid-forward-redundancy-copy2 = Copy-2 zorla
+hid-forward-battery = Arka plan pil kullanımı
+hid-forward-battery-restricted = Optimize
+hid-forward-battery-unrestricted = Kısıtlanmamış
+hid-forward-battery-restricted-help = Pil optimizasyonu ekran kapandığında aktarmayı duraklatabilir veya bağlantıyı kesebilir. Ekran kapalıyken kararlı aktarma için kısıtlanmamış arka plan kullanımına izin verin.
+hid-forward-battery-unrestricted-help = Kısıtlanmamış arka plan kullanımı etkin. Bazı cihazlar ekran kapalıyken Wi-Fi gecikmesini veya USB gücünü yine de sınırlayabilir.
+hid-forward-battery-allow = Kısıtlanmamış izin ver
+hid-forward-service-inactive = Android ön plan takip hizmeti çalışmıyor. Uygulamayı yeniden açın veya sistem ayarlarından bildirimlere ve arka plan etkinliğine izin verin.
 
 settings-general-tracker_mechanics-magnetometer_group = Manyetometre · Wi-Fi takipçileri
 settings-general-tracker_mechanics-connection_group = Bağlantı

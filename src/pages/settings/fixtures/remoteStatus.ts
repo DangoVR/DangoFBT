@@ -8,7 +8,8 @@ export const device: RemoteReceiver = {
 };
 
 export const initial: HidForwardStatus = {
-  mode: "off", networkGranted: true, name: "Living room", port: 21120,
+  mode: "off", networkGranted: true, batteryUnrestricted: true, serviceRunning: true,
+  name: "Living room", port: 21120,
   localAddress: "192.0.2.3:21120",
   localAddresses: [
     { interface: "Wi-Fi", address: "192.0.2.3:21120" },

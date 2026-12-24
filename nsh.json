@@ -48,7 +48,8 @@
       "FOREGROUND_SERVICE",
       "FOREGROUND_SERVICE_CONNECTED_DEVICE",
       "ACCESS_LOCAL_NETWORK",
-      "POST_NOTIFICATIONS"
+      "POST_NOTIFICATIONS",
+      "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
     ],
     "libraries": [
       "android/libs/dangofbt-android-glue.jar"

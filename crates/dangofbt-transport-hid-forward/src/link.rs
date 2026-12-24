@@ -185,6 +185,7 @@ impl Device {
             }
             (Side::Relay(tx), Frame::Mode(mode)) => {
                 tx.classifier.set_mode(mode);
+                tx.usb.set_protocol_mode(mode);
             }
             (Side::Relay(tx), Frame::Out { seq, bytes })
                 if tx.last_write.checked_add(1) == Some(seq)
@@ -424,7 +425,7 @@ mod tests {
 
     #[test]
     fn outstanding_write_bound_includes_writes_already_taken_by_usb() {
-        let (sender, events) = mpsc::sync_channel(16);
+        let (sender, events) = crate::device::relay_channel();
         let (writes, usb) = mpsc::sync_channel(MAX_UNACKED);
         let mut device = Device::relay(
             1,

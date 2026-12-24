@@ -204,7 +204,6 @@ impl Network {
 struct Udp {
     socket: UdpSocket,
     dual: bool,
-    listener: bool,
     blocked: bool,
 }
 
@@ -252,7 +251,6 @@ impl Udp {
         Ok(Self {
             socket,
             dual,
-            listener: remote.is_none(),
             blocked: false,
         })
     }
@@ -272,9 +270,10 @@ impl Udp {
                 Ok(_) => return Err(io::ErrorKind::WriteZero.into()),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                // A failed route to one relay must not stop the shared listener.
-                // QUIC handles this packet as lost and probes the path again.
-                Err(e) if self.listener && path_error(&e) => {
+                // Treat transient path/buffer errors (for example ICMP replies or
+                // mobile Wi-Fi power-save blips) as packet loss so QUIC retransmits
+                // or closes on idle timeout instead of tearing down USB immediately.
+                Err(e) if transient_udp_error(&e) => {
                     output.pop_front();
                 }
                 Err(e) => return Err(e),
@@ -294,14 +293,22 @@ impl Udp {
     }
 }
 
-fn path_error(error: &io::Error) -> bool {
-    matches!(
+fn transient_udp_error(error: &io::Error) -> bool {
+    if matches!(
         error.kind(),
         io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionRefused
             | io::ErrorKind::HostUnreachable
             | io::ErrorKind::NetworkUnreachable
-    )
+            | io::ErrorKind::OutOfMemory
+    ) {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if matches!(error.raw_os_error(), Some(100 | 105)) {
+        return true;
+    }
+    false
 }
 
 fn clock(shared: &Resources, host: bool) -> u64 {
@@ -521,8 +528,9 @@ fn active(
                         break;
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    // UDP can surface a prior send's ICMP error on the next read.
-                    Err(e) if host && path_error(&e) => continue,
+                    // UDP can surface a prior send's ICMP error or a transient
+                    // Wi-Fi power-save error on the next read.
+                    Err(e) if transient_udp_error(&e) => continue,
                     Err(e) => return Err(e),
                 }
             }

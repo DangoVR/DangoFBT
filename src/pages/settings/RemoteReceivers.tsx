@@ -273,6 +273,33 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
           />
         </SettingsField>
       </If>
+      <If when={props.android && (props.state.mode !== "off" || props.state.networkGranted)}>
+        <SettingsField
+          label={t("hid-forward-battery")}
+          description={t(props.state.batteryUnrestricted ? "hid-forward-battery-unrestricted-help" : "hid-forward-battery-restricted-help")}
+          details={(
+            <Badge
+              testID="hid-battery-status"
+              status={props.state.batteryUnrestricted ? "ok" : "warning"}
+              label={t(props.state.batteryUnrestricted ? "hid-forward-battery-unrestricted" : "hid-forward-battery-restricted")}
+            />
+          )}
+        >
+          <If when={!props.state.batteryUnrestricted}>
+            <Button
+              class={touch}
+              testID="hid-battery-opt"
+              variant="secondary"
+              label={t("hid-forward-battery-allow")}
+              disabled={action.pending()}
+              onPress={() => void run({ kind: "batteryOptimization" })}
+            />
+          </If>
+        </SettingsField>
+      </If>
+      <If when={props.android && props.state.mode !== "off" && !props.state.serviceRunning}>
+        <View class="min-w-0 px-3 py-2"><SettingsError message={t("hid-forward-service-inactive")} /></View>
+      </If>
       <If when={props.android && (props.state.mode === "relay" || (props.state.mode === "off" && role() === "relay"))}>
         <SettingsField inlineControl label={t("hid-forward-awake")} description={t("hid-forward-awake-help")}>
           <Switch class={touch} testID="hid-keep-awake" accessibilityLabel={t("hid-forward-awake")} checked={props.state.keepAwake}

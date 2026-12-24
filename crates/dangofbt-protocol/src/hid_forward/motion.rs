@@ -40,6 +40,46 @@ impl Classifier {
         }
     }
 
+    /// Stateless check for reports that are strictly replaceable motion in `mode`
+    /// and never alter registration, info, or protocol state.
+    pub fn is_replaceable_motion(mode: HidProtocolVersion, bytes: &[u8]) -> bool {
+        if bytes.is_empty() || bytes.len() > 64 {
+            return false;
+        }
+        match mode {
+            HidProtocolVersion::DetectingFirstReport => false,
+            HidProtocolVersion::LegacyV2 => {
+                if bytes.get(1) == Some(&205)
+                    && crate::hid::v3_basic_dongle_protocol_version(bytes).is_some()
+                {
+                    return false;
+                }
+                let (slots, tail) = bytes.as_chunks::<16>();
+                tail.is_empty() && slots.iter().all(|slot| matches!(slot[0], 1 | 2 | 4 | 0xf8))
+            }
+            HidProtocolVersion::V3 => {
+                let mut rest = bytes;
+                let mut packets = 0usize;
+                while !rest.is_empty() {
+                    if rest[0] == 0 && rest.iter().all(|b| *b == 0) {
+                        break;
+                    }
+                    let Some((raw, tail)) =
+                        v3_packet_len(rest).and_then(|len| rest.split_at_checked(len))
+                    else {
+                        return false;
+                    };
+                    if !matches!(raw[1], 8..=14) {
+                        return false;
+                    }
+                    packets += 1;
+                    rest = tail;
+                }
+                packets > 0
+            }
+        }
+    }
+
     pub fn classify(&mut self, bytes: &[u8]) -> Delivery {
         let mut state = std::mem::take(&mut self.changed);
         let mut safe = !bytes.is_empty() && bytes.len() <= 64;

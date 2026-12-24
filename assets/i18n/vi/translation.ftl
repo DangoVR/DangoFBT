@@ -735,6 +735,13 @@ hid-forward-redundancy-auto = Tự động
 hid-forward-redundancy-off = Tắt
 hid-forward-redundancy-copy1 = Ép Copy-1
 hid-forward-redundancy-copy2 = Ép Copy-2
+hid-forward-battery = Mức dùng pin trong nền
+hid-forward-battery-restricted = Đã tối ưu hóa
+hid-forward-battery-unrestricted = Không hạn chế
+hid-forward-battery-restricted-help = Tối ưu hóa pin có thể tạm dừng hoặc ngắt chuyển tiếp khi tắt màn hình. Hãy cho phép chạy nền không hạn chế để chuyển tiếp ổn định khi tắt màn hình.
+hid-forward-battery-unrestricted-help = Đã bật chạy nền không hạn chế. Một số thiết bị vẫn có thể giới hạn độ trễ Wi-Fi hoặc nguồn USB khi màn hình tắt.
+hid-forward-battery-allow = Cho phép không hạn chế
+hid-forward-service-inactive = Dịch vụ theo dõi nền trước của Android không chạy. Hãy mở lại ứng dụng hoặc cho phép thông báo và hoạt động nền trong cài đặt hệ thống.
 
 settings-general-tracker_mechanics-magnetometer_group = Từ kế · Bộ theo dõi Wi-Fi
 settings-general-tracker_mechanics-connection_group = Kết nối

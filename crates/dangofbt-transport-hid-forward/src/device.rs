@@ -3,14 +3,15 @@
 use dangofbt_domain::{CaptureTime, MonoTime, PoseTime};
 use dangofbt_host_core::IngressPort;
 use dangofbt_protocol::hid::{HID_REPORT_SIZE, HidProtocolVersion};
-use dangofbt_protocol::hid_forward::{Descriptor, Frame, Report, WriteStatus};
+use dangofbt_protocol::hid_forward::{Classifier, Descriptor, Frame, Report, WriteStatus};
 use dangofbt_transport_slimenrf::{
     DongleLease, FirmwareRoutes, HidDeviceTransport, HidReceiverLoop, HidRouting, ReportTiming,
 };
+use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread;
@@ -21,6 +22,8 @@ use crate::Forwarding;
 pub(crate) const MAX_UNACKED: usize = 8;
 const INPUT_QUEUE_CAPACITY: usize = 512;
 const MOTION_QUEUE_LIMIT: usize = 192;
+const RELAY_MOTION_QUEUE_LIMIT: usize = 256;
+const RELAY_HARD_QUEUE_LIMIT: usize = 512;
 const POLL: Duration = Duration::from_millis(2);
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -95,11 +98,141 @@ pub(crate) enum UsbEvent {
     Ack(u32, WriteStatus),
     Detach(u8),
 }
+
+struct RelayQueue {
+    events: VecDeque<UsbEvent>,
+    inputs: usize,
+    mode: HidProtocolVersion,
+    sender_closed: bool,
+    receiver_closed: bool,
+}
+
+pub(crate) struct RelaySender {
+    queue: Arc<Mutex<RelayQueue>>,
+}
+
+pub(crate) struct RelayReceiver {
+    queue: Arc<Mutex<RelayQueue>>,
+}
+
+pub(crate) fn relay_channel() -> (RelaySender, RelayReceiver) {
+    let queue = Arc::new(Mutex::new(RelayQueue {
+        events: VecDeque::with_capacity(RELAY_MOTION_QUEUE_LIMIT),
+        inputs: 0,
+        mode: HidProtocolVersion::DetectingFirstReport,
+        sender_closed: false,
+        receiver_closed: false,
+    }));
+    (
+        RelaySender {
+            queue: Arc::clone(&queue),
+        },
+        RelayReceiver { queue },
+    )
+}
+
+impl RelaySender {
+    pub(crate) fn send(&self, event: UsbEvent) -> io::Result<()> {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.receiver_closed {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "HID relay queue disconnected",
+            ));
+        }
+        match event {
+            UsbEvent::Ack(..) | UsbEvent::Detach(..) => q.events.push_back(event),
+            UsbEvent::Input(report) => {
+                let mode = q.mode;
+                let replaceable = Classifier::is_replaceable_motion(mode, report.bytes());
+                let evict_oldest_motion = |events: &mut VecDeque<UsbEvent>| {
+                    let pos = events.iter().position(|queued| {
+                        matches!(
+                            queued,
+                            UsbEvent::Input(r) if Classifier::is_replaceable_motion(mode, r.bytes())
+                        )
+                    })?;
+                    events.remove(pos)
+                };
+                if replaceable {
+                    if q.inputs >= RELAY_MOTION_QUEUE_LIMIT {
+                        // Drop the oldest queued motion report so brief mobile/background
+                        // scheduling stalls keep the freshest pose instead of breaking USB.
+                        if evict_oldest_motion(&mut q.events).is_some() {
+                            q.events.push_back(UsbEvent::Input(report));
+                        }
+                    } else {
+                        q.events.push_back(UsbEvent::Input(report));
+                        q.inputs += 1;
+                    }
+                } else if q.inputs >= RELAY_HARD_QUEUE_LIMIT {
+                    if evict_oldest_motion(&mut q.events).is_some() {
+                        q.events.push_back(UsbEvent::Input(report));
+                    } else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            "HID relay queue full",
+                        ));
+                    }
+                } else {
+                    q.events.push_back(UsbEvent::Input(report));
+                    q.inputs += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RelaySender {
+    fn drop(&mut self) {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sender_closed = true;
+    }
+}
+
+impl RelayReceiver {
+    pub(crate) fn set_protocol_mode(&self, mode: HidProtocolVersion) {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).mode = mode;
+    }
+
+    pub(crate) fn try_recv(&self) -> Result<UsbEvent, TryRecvError> {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(event) = q.events.pop_front() {
+            if matches!(event, UsbEvent::Input(_)) {
+                q.inputs = q.inputs.saturating_sub(1);
+            }
+            Ok(event)
+        } else if q.sender_closed {
+            Err(TryRecvError::Disconnected)
+        } else {
+            Err(TryRecvError::Empty)
+        }
+    }
+}
+
+impl Drop for RelayReceiver {
+    fn drop(&mut self) {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .receiver_closed = true;
+    }
+}
+
 pub(crate) struct UsbOpen {
     pub descriptor: Descriptor,
-    pub events: Receiver<UsbEvent>,
+    pub events: RelayReceiver,
     pub writes: SyncSender<(u32, [u8; 64])>,
     pub stopped: Arc<AtomicBool>,
+}
+
+impl UsbOpen {
+    pub(crate) fn set_protocol_mode(&self, mode: HidProtocolVersion) {
+        self.events.set_protocol_mode(mode);
+    }
 }
 
 impl Drop for UsbOpen {
@@ -135,7 +268,7 @@ impl HidRouting for Forwarding {
             return Err(io::Error::other("unsupported HID device"));
         }
         let direct = descriptor.direct();
-        let (tx, events) = mpsc::sync_channel(128);
+        let (tx, events) = relay_channel();
         let (writes, rx) = mpsc::sync_channel(MAX_UNACKED);
         let stopped = Arc::new(AtomicBool::new(false));
         let usb = UsbOpen {
@@ -158,12 +291,7 @@ impl HidRouting for Forwarding {
             thread::sleep(Duration::from_millis(30));
         }
         let send = |event| -> io::Result<()> {
-            tx.try_send(event).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "HID relay queue disconnected or full",
-                )
-            })?;
+            tx.send(event)?;
             self.wake();
             Ok(())
         };
@@ -429,5 +557,53 @@ pub(crate) fn next_usb(usb: &UsbOpen) -> io::Result<Option<UsbEvent>> {
         Ok(event) => Ok(Some(event)),
         Err(TryRecvError::Empty) => Ok(None),
         Err(TryRecvError::Disconnected) => Err(disconnected()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_queue_drops_oldest_motion_under_stall_and_preserves_reliable_events() {
+        let (tx, rx) = relay_channel();
+        rx.set_protocol_mode(HidProtocolVersion::LegacyV2);
+
+        let mut reg = [0u8; 64];
+        reg[0] = 255;
+        reg[1] = 1;
+        tx.send(UsbEvent::Input(Report::new(1, &reg).unwrap()))
+            .unwrap();
+
+        for i in 0u64..400 {
+            let mut motion = [1u8; 64];
+            motion[1..9].copy_from_slice(&i.to_le_bytes());
+            tx.send(UsbEvent::Input(Report::new(10 + i, &motion).unwrap()))
+                .unwrap();
+        }
+        tx.send(UsbEvent::Ack(7, WriteStatus::Ok)).unwrap();
+        tx.send(UsbEvent::Detach(0)).unwrap();
+
+        let mut saw_reg = false;
+        let mut saw_ack = false;
+        let mut saw_detach = false;
+        let mut motion_ids = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                UsbEvent::Input(report) if report.bytes()[0] == 255 => saw_reg = true,
+                UsbEvent::Input(report) => {
+                    motion_ids.push(u64::from_le_bytes(report.bytes()[1..9].try_into().unwrap()));
+                }
+                UsbEvent::Ack(7, WriteStatus::Ok) => saw_ack = true,
+                UsbEvent::Detach(0) => saw_detach = true,
+                _ => panic!("unexpected event"),
+            }
+        }
+        assert!(saw_reg);
+        assert!(saw_ack);
+        assert!(saw_detach);
+        assert_eq!(motion_ids.len(), RELAY_MOTION_QUEUE_LIMIT - 1);
+        assert_eq!(motion_ids.last().copied(), Some(399));
+        assert!(motion_ids.windows(2).all(|w| w[0] < w[1]));
     }
 }
