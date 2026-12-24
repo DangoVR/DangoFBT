@@ -695,3 +695,132 @@ fn sitting_cross_legged_keeps_the_knees_out_and_ankles_crossed() {
         );
     }
 }
+
+#[test]
+fn game_support_stays_steady_under_hmd_step_updates_without_skating_lock() {
+    let dir_rot = |d: [f32; 3]| {
+        Rotation::<BoneSpace, WorldSpace>::from_two_vectors(
+            Vector::new(0.0, -1.0, 0.0),
+            Vector::new(d[0], d[1], d[2]).normalize_or_zero(),
+        )
+    };
+    let dt = Duration::from_millis(2);
+    for skating in [false, true] {
+        // W-sit releases skating locks via folded_leg_weight; standing with skating disabled
+        // also clears locks. Both must keep the 32 ms contact window active so 90 Hz HMD
+        // updates do not cause single-frame foot-support drops.
+        let mut solver = tracked_pose(0.94, 0.0, 0.0, [0.0; 3]);
+        solver.options.skating_correction = skating;
+        let mut last_head = Point::new(0.0, 0.94, 0.0);
+        let mut prev_foot = None::<f32>;
+        for step in 0..400_u64 {
+            let at = PoseTime(MonoTime::from_elapsed(Duration::from_millis(
+                1000 + step * 2,
+            )));
+            let t = step as f32 * 0.002;
+            if step % 6 == 0 {
+                last_head = Point::new(
+                    (t * 7.0).sin() * 0.008,
+                    0.94 + (t * 3.1).cos() * 0.006,
+                    (t * 5.3).sin() * 0.008,
+                );
+            }
+            solver.set_position(Bone::Head, last_head);
+            solver.set_rotation(Bone::LeftUpperLeg, at, dir_rot([-0.08, -0.40, -0.91]));
+            solver.set_rotation(Bone::RightUpperLeg, at, dir_rot([0.08, -0.40, -0.91]));
+            solver.set_rotation(Bone::LeftLowerLeg, at, dir_rot([-0.40, 0.0, 0.92]));
+            solver.set_rotation(Bone::RightLowerLeg, at, dir_rot([0.40, 0.0, 0.92]));
+            solver.step(at, dt);
+            let foot = solver.game_support()[0].foot;
+            if step >= 150 {
+                if let Some(prev) = prev_foot {
+                    assert!(
+                        (foot - prev).abs() < 0.06,
+                        "skating={skating} step={step}: foot support jumped {prev} -> {foot}"
+                    );
+                }
+                prev_foot = Some(foot);
+            }
+        }
+    }
+}
+
+#[test]
+fn hugging_knees_releases_skating_and_keeps_legs_uncrossed_under_floor_clip() {
+    let dir_rot = |d: [f32; 3]| {
+        Rotation::<BoneSpace, WorldSpace>::from_two_vectors(
+            Vector::new(0.0, -1.0, 0.0),
+            Vector::new(d[0], d[1], d[2]).normalize_or_zero(),
+        )
+    };
+    let dt = Duration::from_millis(2);
+    let mut solver = tracked_pose(0.85, 0.0, 0.0, [0.0; 3]);
+    solver.options.floor_clip = true;
+    solver.options.skating_correction = true;
+    let mut prev_lk = None::<Position>;
+    for step in 0..350_u64 {
+        let at = PoseTime(MonoTime::from_elapsed(Duration::from_millis(
+            1000 + step * 2,
+        )));
+        let t = step as f32 * 0.002;
+        solver.set_position(
+            Bone::Head,
+            Point::new(
+                (t * 7.0).sin() * 0.010,
+                0.85 + (t * 3.1).cos() * 0.008,
+                (t * 5.3).sin() * 0.010,
+            ),
+        );
+        solver.set_rotation(Bone::LeftUpperLeg, at, dir_rot([0.08, 0.72, -0.69]));
+        solver.set_rotation(Bone::RightUpperLeg, at, dir_rot([-0.08, 0.72, -0.69]));
+        solver.set_rotation(Bone::LeftLowerLeg, at, dir_rot([0.04, -0.88, 0.47]));
+        solver.set_rotation(Bone::RightLowerLeg, at, dir_rot([-0.04, -0.88, 0.47]));
+        solver.step(at, dt);
+        let bones = solver.latest();
+        let lk = bones[Bone::LeftUpperLeg.index()].tail;
+        let rk = bones[Bone::RightUpperLeg.index()].tail;
+        assert!(
+            rk.0[0] - lk.0[0] > 0.10,
+            "step {step}: knees crossed lk={lk:?} rk={rk:?}"
+        );
+        if let Some(prev) = prev_lk
+            && step >= 50
+        {
+            assert!(
+                lk.distance(prev) < 0.005,
+                "step {step}: knee jumped {:.1} mm",
+                lk.distance(prev) * 1000.0
+            );
+        }
+        for support in solver.game_support() {
+            assert!(support.foot < 0.01, "step {step}: unexpected {support:?}");
+        }
+        prev_lk = Some(lk);
+    }
+
+    // Sitting low with knees close together and heels slightly wider than the hips must lift
+    // feet in the leg's vertical plane instead of crossing knees or ankles via 2-bone IK.
+    for height in [0.78_f32, 0.76, 0.74] {
+        let mut low = tracked_pose(height, 0.0, 0.0, [0.0; 3]);
+        low.options.floor_clip = true;
+        low.options.skating_correction = true;
+        low.set_rotation(Bone::LeftUpperLeg, now(), dir_rot([0.16, 0.45, -0.88]));
+        low.set_rotation(Bone::RightUpperLeg, now(), dir_rot([-0.16, 0.45, -0.88]));
+        low.set_rotation(Bone::LeftLowerLeg, now(), dir_rot([-0.25, -0.76, 0.60]));
+        low.set_rotation(Bone::RightLowerLeg, now(), dir_rot([0.25, -0.76, 0.60]));
+        solve(&mut low);
+        let bones = low.latest();
+        let lk = bones[Bone::LeftUpperLeg.index()].tail;
+        let rk = bones[Bone::RightUpperLeg.index()].tail;
+        let la = bones[Bone::LeftLowerLeg.index()].tail;
+        let ra = bones[Bone::RightLowerLeg.index()].tail;
+        assert!(
+            rk.0[0] - lk.0[0] > 0.08,
+            "height {height}: knees crossed lk={lk:?} rk={rk:?}"
+        );
+        assert!(
+            la.0[0] < 0.0 && ra.0[0] > 0.0,
+            "height {height}: ankles crossed la={la:?} ra={ra:?}"
+        );
+    }
+}

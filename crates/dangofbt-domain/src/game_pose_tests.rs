@@ -675,3 +675,67 @@ fn wide_leg_scale_keeps_torso_segments_non_inverted_and_falls_back_when_torso_co
         GAME_OFFSET_BONES.map(|b| short_torso[b.index()])
     );
 }
+
+#[test]
+fn hugging_knees_keeps_legs_uncrossed_across_leg_scales_and_knee_shifts() {
+    let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    let hip = bones[Hip.index()];
+    let dir_bone = |head: Position, dir: [f32; 3], len: f32| {
+        let unit = Vector::new(dir[0], dir[1], dir[2]).normalize_or_zero();
+        let rot =
+            Rotation::<BoneSpace, WorldSpace>::from_two_vectors(Vector::new(0.0, -1.0, 0.0), unit);
+        BoneState::new(head, head + unit.scale(len), rot)
+    };
+    for (side, [upper, lower, foot]) in [
+        [LeftUpperLeg, LeftLowerLeg, LeftFoot],
+        [RightUpperLeg, RightLowerLeg, RightFoot],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let socket = hip.tail + Vector::X.scale(sign * 0.115);
+        // Slightly longer real thighs tucked tightly in a seated knee-hug with knees close together.
+        let thigh = dir_bone(socket, [-sign * 0.12, 0.65, -0.75], 0.46);
+        let shin = dir_bone(thigh.tail, [sign * 0.06, -0.86, 0.51], 0.40);
+        bones[upper.index()] = thigh;
+        bones[lower.index()] = shin;
+        bones[foot.index()] = segment(shin.tail, 0.07, 0.12, 0.0);
+    }
+    let phys_thigh_dir =
+        (bones[LeftUpperLeg.index()].tail - bones[LeftUpperLeg.index()].head).normalize_or_zero();
+
+    for support in [[FREE; 2], [PLANTED; 2]] {
+        for leg_percent in [75, 80, 90, 100, 110, 120, 125] {
+            for knee_shift in [-0.05_f32, 0.0, 0.05] {
+                let p = GameProportions {
+                    leg_percent,
+                    knee_shift: Metres(knee_shift),
+                    ..Default::default()
+                };
+                let pose = game_pose(&bones, [None; 2], support, p);
+                assert!(
+                    pose.limbs[2].is_ok() && pose.limbs[3].is_ok(),
+                    "support={support:?} leg={leg_percent}% shift={knee_shift}: {:?}",
+                    pose.limbs
+                );
+                let lk = pose.points[3].tail;
+                let rk = pose.points[4].tail;
+                assert!(
+                    rk.0[0] - lk.0[0] > 0.04,
+                    "support={support:?} leg={leg_percent}% shift={knee_shift}: knees crossed lk={lk:?} rk={rk:?}"
+                );
+                let out_dir = (pose.points[3].tail - pose.points[3].head).normalize_or_zero();
+                let delta_deg = phys_thigh_dir
+                    .dot(out_dir)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
+                assert!(
+                    delta_deg < 2.0,
+                    "support={support:?} leg={leg_percent}% shift={knee_shift}: thigh flipped {delta_deg}°"
+                );
+            }
+        }
+    }
+}

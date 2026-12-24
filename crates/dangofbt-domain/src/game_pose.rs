@@ -46,8 +46,10 @@ pub fn game_pose(
         for (side, [thigh, shin]) in LEGS.into_iter().enumerate() {
             let upper = &bones[thigh.index()];
             let lower = &bones[shin.index()];
+            let fold = fold_weight(upper.tail - upper.head, lower.tail - lower.head);
+            let effective_shift = Metres(p.knee_shift.0 * (1.0 - fold));
             let load = support[side].knee;
-            pose.limbs[2 + side] = game_leg(upper, lower, p.knee_shift).map(|split| {
+            pose.limbs[2 + side] = game_leg(upper, lower, effective_shift).map(|split| {
                 // Blend after solving so a folded leg cannot cross its reach limit as load changes.
                 let leg = if load == 0.0 {
                     split
@@ -110,9 +112,22 @@ fn redirected(state: BoneState, head: Position, tail: Position) -> BoneState {
     }
 }
 
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Ramps from 0 for extended/90°-bent legs to 1 for tightly folded legs (e.g. hugging knees),
+/// where keeping the hip-to-ankle chord fixed amplifies segment-split changes by ~1/d.
+fn fold_weight(thigh: Span, shin: Span) -> f32 {
+    let alignment = thigh.normalize_or_zero().dot(shin.normalize_or_zero());
+    smoothstep(-0.45, -0.75, alignment)
+}
+
 struct Leg {
     socket: Span,
     reach: Span,
+    pre_shift_reach: Span,
     thigh: Span,
     shin: Span,
     knee: Position,
@@ -151,13 +166,20 @@ impl GamePose {
             gain += (a + b) * scale * 0.5;
             let thigh = thigh - thigh_up.scale(a * scale);
             let shin = shin - shin_up.scale(b * scale);
+            let pre_shift_reach = thigh + shin;
+            let shifted_thigh = thigh + thigh_up.scale(shift);
+            let shifted_shin = shin - shin_up.scale(shift);
+            let fold = fold_weight(thigh, shin);
             let socket = upper.head - hip.tail;
             Leg {
                 socket: socket + lateral_change(hip, socket, p.hip_percent),
-                // Knee height redistributes length without moving the free ankle target.
-                reach: thigh + shin,
-                thigh: thigh + thigh_up.scale(shift),
-                shin: shin - shin_up.scale(shift),
+                // Knee height redistributes length without moving the free ankle target on
+                // extended/moderately bent legs, while fading to FK on tightly folded legs so
+                // the near-zero hip-ankle chord cannot swing or cross the knees.
+                reach: pre_shift_reach.lerp(shifted_thigh + shifted_shin, fold),
+                pre_shift_reach,
+                thigh: shifted_thigh,
+                shin: shifted_shin,
                 knee: upper.tail,
                 ankle: lower.tail,
                 support: support[i],
@@ -242,7 +264,14 @@ impl GamePose {
 impl Leg {
     fn place(&self, pelvis: Position) -> Placement {
         let root = pelvis + self.socket;
-        let GameSupport { foot, knee } = self.support;
+        let GameSupport { mut foot, knee } = self.support;
+        // Sitting with knees pulled up and folded tightly (hugging knees) bears weight on the
+        // pelvis rather than the tucked feet; pinning the ankle across a tiny hip-ankle chord
+        // would flip or cross the knees.
+        let thigh_dir = self.thigh.normalize_or_zero();
+        let seated_hug =
+            fold_weight(self.thigh, self.shin) * smoothstep(-0.08, 0.15, thigh_dir.0[1]);
+        foot *= 1.0 - seated_hug;
         let mut thigh = self.thigh;
         let mut shin = self.shin;
         let target = self.reach.lerp(self.ankle - root, foot);
@@ -283,24 +312,45 @@ impl Leg {
     }
 
     fn bend(&self, target: Span) -> [Span; 2] {
-        let reach = self.thigh + self.shin;
         let a = self.thigh.length();
         let b = self.shin.length();
         let outer = a + b;
         let inner = (a - b).abs();
-        let chord = reach.length();
+        let ref_reach = if self.pre_shift_reach.length_sq() > 1e-12 {
+            self.pre_shift_reach
+        } else {
+            self.thigh + self.shin
+        };
+        let chord = (self.thigh + self.shin).length();
         let distance = target.length();
-        if distance < 1e-6 || chord < 1e-6 {
+        if distance < 1e-6 || ref_reach.length_sq() < 1e-12 {
             return [self.thigh, self.shin];
         }
-        let swing = Rotation::from_two_vectors(reach, target);
+        let thigh_dir = self.thigh.normalize_or_zero();
+        let shin_dir = self.shin.normalize_or_zero();
+        let alignment = thigh_dir.dot(shin_dir);
+        let swing = Rotation::from_two_vectors(ref_reach, target);
         let axis = target.scale(distance.recip());
         let rotated = swing.rotate_vector(self.thigh);
-        let bend = axis.cross(rotated).cross(axis);
+        let swung_bend = axis.cross(rotated).cross(axis).normalize_or_zero();
+        // On deeply folded legs the hip-ankle chord is short and rotates wildly under small
+        // pelvis shifts; keep the pole anchored to the anatomical knee-apex bisector.
+        let apex_bend = axis
+            .cross(thigh_dir - shin_dir)
+            .cross(axis)
+            .normalize_or_zero();
+        let fold_pole = smoothstep(0.0, -0.45, alignment);
+        let bend = if swung_bend.length_sq() > 1e-8 && apex_bend.length_sq() > 1e-8 {
+            swung_bend.lerp(apex_bend, fold_pole)
+        } else if apex_bend.length_sq() > 1e-8 {
+            apex_bend
+        } else {
+            swung_bend
+        };
         // Near extension the pole is noise. Bound the new slack by the observed bend.
         let min_reach = inner.max(outer - 4.0 * (outer - chord).max(0.0));
         let d = distance.clamp(min_reach, outer);
-        if bend.length_sq() < 1e-8 || (d - chord).abs() < 1e-6 {
+        if bend.length_sq() < 1e-8 || ((d - chord).abs() < 1e-6 && fold_pole == 0.0) {
             return [rotated, swing.rotate_vector(self.shin)];
         }
         let along = ((a - b) * outer + d * d) / (2.0 * d);

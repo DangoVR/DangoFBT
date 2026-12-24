@@ -11,10 +11,13 @@ use dangofbt_domain::{
 };
 
 const MAX_GAP: Duration = Duration::from_millis(100);
+const SUPPORT_SMOOTH_S: f32 = 0.060;
+const VELOCITY_SMOOTH_S: f32 = 0.010;
 
 #[derive(Debug, Default)]
 struct LimbHistory {
     key: Option<FrameKey>,
+    smoothed_support: Option<([GameSupport; 2], PoseTime)>,
     points: [BoneState; GAME_OFFSET_BONES.len()],
     mapped: [bool; GAME_OFFSET_BONES.len()],
     samples: [Option<LimbSample>; GAME_OFFSET_BONES.len()],
@@ -68,6 +71,7 @@ struct LimbSample {
     last_wrist: Option<(TrackerKey, PoseTime)>,
     tracking_wrist: bool,
     mapped: bool,
+    has_velocity: bool,
     state: BoneState,
 }
 
@@ -99,6 +103,13 @@ impl LimbSample {
             2.0 * len.atan2(w.abs()) / len
         };
         let angular = axis.scale(angle_scale * w.signum() * scale);
+        let smoothing = if self.has_velocity {
+            (dt.as_secs_f32() / VELOCITY_SMOOTH_S).min(1.0)
+        } else {
+            1.0
+        };
+        let linear = self.state.linear_velocity.lerp(linear, smoothing);
+        let angular = self.state.angular_velocity.lerp(angular, smoothing);
         if linear.0.into_iter().chain(angular.0).all(f32::is_finite) {
             state.linear_velocity = linear;
             state.angular_velocity = angular;
@@ -365,6 +376,7 @@ impl LimbHistory {
                 state.linear_velocity = state.linear_velocity + state.angular_velocity.cross(r);
             }
         }
+        let mut has_velocity = false;
         if mapped {
             state.linear_velocity = Vector::ZERO;
             state.angular_velocity = Vector::ZERO;
@@ -373,6 +385,7 @@ impl LimbHistory {
                 && last.tracking_wrist == wrist.is_some()
             {
                 last.set_velocity(dt, state);
+                has_velocity = true;
             }
         }
         self.samples[slot].insert(LimbSample {
@@ -383,12 +396,13 @@ impl LimbHistory {
                 .or_else(|| prior.and_then(|(last, _)| last.last_wrist)),
             tracking_wrist: wrist.is_some(),
             mapped,
+            has_velocity,
             state: target,
         })
     }
 
     fn prepare(&mut self, frame: &PoseFrame, key: FrameKey) {
-        if self.key.as_ref().is_none_or(|last| {
+        let reset_history = self.key.as_ref().is_none_or(|last| {
             last.game != key.game
                 || last.reset != key.reset
                 || last.topology != key.topology
@@ -396,9 +410,35 @@ impl LimbHistory {
                 || last.solved_at >= key.solved_at
                 || last.paused
                 || key.paused
-        }) {
+        });
+        if reset_history {
             self.samples = Default::default();
+            self.smoothed_support = None;
         }
+        let effective_support = match self.smoothed_support {
+            Some((prev, prev_at))
+                if !reset_history
+                    && key
+                        .solved_at
+                        .0
+                        .checked_since(prev_at.0)
+                        .is_some_and(|dt| !dt.is_zero() && dt <= MAX_GAP) =>
+            {
+                let dt = key
+                    .solved_at
+                    .0
+                    .checked_since(prev_at.0)
+                    .unwrap()
+                    .as_secs_f32();
+                let alpha = 1.0 - (-dt / SUPPORT_SMOOTH_S).exp();
+                std::array::from_fn(|i| GameSupport {
+                    foot: prev[i].foot + (key.support[i].foot - prev[i].foot) * alpha,
+                    knee: prev[i].knee + (key.support[i].knee - prev[i].knee) * alpha,
+                })
+            }
+            _ => key.support,
+        };
+        self.smoothed_support = Some((effective_support, key.solved_at));
         let offsets = key.game.offsets;
         let proportions = offsets.proportions();
         if offsets.proportions_enabled && proportions != GameProportions::default() {
@@ -409,7 +449,7 @@ impl LimbHistory {
             let pose = game_pose(
                 &frame.bones,
                 key.wrists.map(|w| w.map(|w| w.position)),
-                key.support,
+                effective_support,
                 proportions,
             );
             self.points = pose.points;
@@ -1345,5 +1385,115 @@ mod tests {
             support,
         );
         assert_eq!(previous.bones, physical.bones);
+    }
+
+    #[test]
+    fn high_rate_support_and_velocity_smoothing_damp_single_frame_spikes() {
+        let mut routes = [0; BONE_COUNT];
+        for bone in [
+            Bone::Hip,
+            Bone::UpperChest,
+            Bone::LeftUpperLeg,
+            Bone::RightUpperLeg,
+            Bone::LeftFoot,
+            Bone::RightFoot,
+        ] {
+            routes[bone.index()] = RoutingOutput::Driver.bit();
+        }
+        let mut offsets = GameOffsets {
+            enabled: true,
+            proportions_enabled: true,
+            leg_percent: 120,
+            ..Default::default()
+        };
+        offsets.points_enabled = false;
+        let game = GameRouting {
+            epoch: ProfileEpoch(1),
+            offsets,
+        };
+        let mut base = [BoneState::DEFAULT; BONE_COUNT];
+        let mut root = Point::new(0.0, 1.42, 0.0);
+        for (bone, len) in [
+            (Bone::UpperChest, 0.18),
+            (Bone::LowerChest, 0.12),
+            (Bone::UpperWaist, 0.14),
+            (Bone::LowerWaist, 0.06),
+            (Bone::Hip, 0.05),
+        ] {
+            let tail = root + Vector::new(0.0, -len, 0.0);
+            base[bone.index()] = BoneState::new(root, tail, Rotation::IDENTITY);
+            root = tail;
+        }
+        for (side, [upper, lower, foot]) in [
+            [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
+            [Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = if side == 0 { -0.10 } else { 0.10 };
+            let socket = root + Vector::X.scale(x);
+            let knee = socket + Vector::new(0.0, -0.25, -0.31);
+            let ankle = knee + Vector::new(0.0, -0.31, 0.25);
+            let u_rot = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), knee - socket);
+            let l_rot = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), ankle - knee);
+            base[upper.index()] = BoneState::new(socket, knee, u_rot);
+            base[lower.index()] = BoneState::new(knee, ankle, l_rot);
+            base[foot.index()] = BoneState::new(
+                ankle,
+                ankle + Vector::new(0.0, -0.07, -0.12),
+                Rotation::IDENTITY,
+            );
+        }
+
+        let planted = [GameSupport {
+            foot: 1.0,
+            knee: 0.0,
+        }; 2];
+        let dropped = [
+            GameSupport {
+                foot: 0.0,
+                knee: 0.0,
+            },
+            planted[1],
+        ];
+        let raw_jump = game_pose(&base, [None; 2], planted, offsets.proportions()).points[1]
+            .tail
+            .distance(game_pose(&base, [None; 2], dropped, offsets.proportions()).points[1].tail);
+        assert!(raw_jump > 0.04, "expected large raw foot jump: {raw_jump}");
+
+        let mut history = LimbHistory::default();
+        let mut prev_foot = None::<Point<WorldSpace>>;
+        let mut max_step = 0.0_f32;
+        let mut max_vel = 0.0_f32;
+        for seq in 1..=10_u64 {
+            let mut frame = PoseFrame {
+                sequence: seq,
+                profile_epoch: ProfileEpoch(1),
+                topology_revision: Revision(1),
+                solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(seq * 2))),
+                bones: base,
+                head_position: None,
+            };
+            let meta = FallbackFrameMeta {
+                game_support: if seq == 5 { dropped } else { planted },
+                ..Default::default()
+            };
+            game.apply_driver(&mut frame, &routes, &meta, &mut history);
+            let foot = frame.bones[Bone::LeftFoot.index()];
+            if let Some(prev) = prev_foot {
+                max_step = max_step.max(foot.tail.distance(prev));
+                max_vel = max_vel.max(foot.linear_velocity.length());
+            }
+            prev_foot = Some(foot.tail);
+        }
+        assert!(
+            max_step < raw_jump * 0.1,
+            "smoothed single-frame foot step {max_step} m was not damped vs raw {raw_jump} m"
+        );
+        assert!(
+            max_vel < 1.0,
+            "500 Hz velocity smoothing should damp single-frame spike, got {max_vel} m/s"
+        );
     }
 }

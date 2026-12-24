@@ -298,6 +298,20 @@ pub(super) fn folded_leg_weight(upper: &BoneState, lower: &BoneState) -> f32 {
     weight * weight * (3.0 - 2.0 * weight)
 }
 
+/// Weight for seated knee-hugging postures (thighs raised at/above horizontal with shins folded
+/// back tightly toward the hips), where weight rests on the pelvis rather than the tucked feet.
+pub(super) fn seated_hug_weight(upper: &BoneState, lower: &BoneState) -> f32 {
+    let thigh = (upper.tail - upper.head).normalize_or_zero();
+    let shin = (lower.tail - lower.head).normalize_or_zero();
+    if thigh.length_sq() < 1e-6 || shin.length_sq() < 1e-6 {
+        return 0.0;
+    }
+    let fold = super::remap(-thigh.dot(shin), 0.45, 0.75, 0.0, 1.0);
+    let lift = super::remap(thigh.0[1], -0.08, 0.15, 0.0, 1.0);
+    let weight = fold * lift;
+    weight * weight * (3.0 - 2.0 * weight)
+}
+
 fn deep_fold_weight(upper: &BoneState, lower: &BoneState, folded: f32) -> f32 {
     let thigh = upper.tail - upper.head;
     let shin = lower.tail - lower.head;
@@ -619,7 +633,15 @@ impl Ccd<'_> {
                 folded = folded.max(support * deep_fold_weight(upper, lower, folded));
             }
         }
+        let seated_hug = if self.inputs[shin.index()].rotation_active {
+            seated_hug_weight(upper, lower)
+        } else {
+            0.0
+        };
         let weight = heel_lift_weight(upper, lower).max(folded);
+        if seated_hug > weight {
+            return self.lift_seated_hug(thigh, shin, target, seated_hug);
+        }
         if weight == 0.0 && delta.project_xz() != Vector::ZERO {
             return false;
         }
@@ -720,6 +742,48 @@ impl Ccd<'_> {
         true
     }
 
+    fn lift_seated_hug(&mut self, thigh: Bone, shin: Bone, target: Position, weight: f32) -> bool {
+        let lower = &self.bones[shin.index()];
+        let delta = target - lower.tail;
+        if weight < 1.0 {
+            let mut partial = target;
+            partial.0[1] = lower.tail.0[1] + delta.0[1] * (1.0 - weight);
+            if !self.solve_two_bone_analytical(thigh, shin, partial, None) {
+                return false;
+            }
+        }
+        let upper = &self.bones[thigh.index()];
+        let lower = &self.bones[shin.index()];
+        let remaining = target.0[1] - lower.tail.0[1];
+        if remaining <= 0.0 {
+            return true;
+        }
+        // Keep floor clearance inside the thigh's vertical plane instead of pinning a tiny
+        // hip-ankle chord in 2-bone IK, which swings knees sideways or across the midline.
+        let femur = upper.tail - upper.head;
+        let max_femur_y = (upper.length.0 * 0.999).max(femur.0[1]);
+        if let Some(lift) = lift_to_height(femur, (femur.0[1] + remaining).min(max_femur_y)) {
+            let raised = self.constrained_rotation(thigh, lift * upper.rotation);
+            let applied = raised * upper.rotation.inverse();
+            self.inputs[thigh.index()].rotation = raised;
+            self.inputs[shin.index()].rotation =
+                self.constrained_rotation(shin, applied * lower.rotation);
+            build_subtree(self.bones, self.geometry, self.inputs, self.root, thigh);
+        }
+        let lower = &self.bones[shin.index()];
+        let remaining = target.0[1] - lower.tail.0[1];
+        if remaining > 1e-4 {
+            let span = lower.tail - lower.head;
+            let max_shin_y = (lower.length.0 * 0.999).max(span.0[1]);
+            if let Some(lift) = lift_to_height(span, (span.0[1] + remaining).min(max_shin_y)) {
+                self.inputs[shin.index()].rotation =
+                    self.constrained_rotation(shin, lift * lower.rotation);
+                build_subtree(self.bones, self.geometry, self.inputs, self.root, shin);
+            }
+        }
+        true
+    }
+
     fn solve_two_bone_analytical(
         &mut self,
         upper: Bone,
@@ -760,7 +824,15 @@ impl Ccd<'_> {
             return true;
         }
 
-        let min_reach = (l1 - l2).abs() + 1e-4;
+        let min_reach = if ankle && self.constrained {
+            let max_flex = KNEE_FLEXION_DEG.to_radians();
+            (l1 * l1 + l2 * l2 + 2.0 * l1 * l2 * max_flex.cos())
+                .max(0.0)
+                .sqrt()
+                .max((l1 - l2).abs() + 1e-4)
+        } else {
+            (l1 - l2).abs() + 1e-4
+        };
         let max_reach = (l1 + l2 - 1e-4).max(min_reach);
         let d = d_raw.clamp(min_reach, max_reach);
         let a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
@@ -772,9 +844,22 @@ impl Ccd<'_> {
             -1.0
         };
         let anatomical_pole = match upper {
-            Bone::LeftUpperLeg | Bone::RightUpperLeg => self.inputs[upper.index()]
-                .rotation
-                .rotate_vector(Vector::new(0.0, 0.0, -1.0)),
+            Bone::LeftUpperLeg | Bone::RightUpperLeg => {
+                let kneecap = self.inputs[upper.index()]
+                    .rotation
+                    .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+                let upper_dir = fk_upper.scale(l1.recip());
+                let lower_dir = (e_pos - k_pos).scale(l2.recip());
+                if -lower_dir.dot(kneecap) > 0.0 {
+                    // On deeply folded legs the kneecap normal approaches -d_dir and becomes
+                    // singular; blend smoothly toward the knee-apex bisector.
+                    let fold = super::remap(-upper_dir.dot(lower_dir), 0.0, 0.6, 0.0, 1.0);
+                    let apex = (upper_dir - lower_dir).normalize_or_zero();
+                    (kneecap.scale(1.0 - fold) + apex.scale(fold)).normalize_or_zero()
+                } else {
+                    kneecap
+                }
+            }
             Bone::LeftUpperArm | Bone::RightUpperArm => self.inputs[Bone::UpperChest.index()]
                 .rotation
                 .rotate_vector(Vector::new(-0.7 * side, -0.5, 0.5)),
@@ -952,7 +1037,10 @@ impl Ccd<'_> {
         self.inputs[lower.index()].rotation = self.constrained_rotation(lower, proposed_lower);
         build_bone(self.bones, self.geometry, self.inputs, self.root, lower);
 
-        if self.bones[lower.index()].tail.distance(target) > 0.002 && d_raw < l1 + l2 {
+        if self.bones[lower.index()].tail.distance(target) > 0.002
+            && d_raw > min_reach
+            && d_raw < l1 + l2
+        {
             for iteration in 0..20 {
                 if (self.bones[lower.index()].tail - target).length_sq() <= 0.002 * 0.002 {
                     break;

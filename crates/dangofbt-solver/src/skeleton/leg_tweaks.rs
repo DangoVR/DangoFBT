@@ -373,29 +373,61 @@ impl super::SkeletonSolver {
         (plant, clearance)
     }
 
-    fn tracks_contact(&self, side: usize) -> bool {
-        self.options.skating_correction
-            && !self.leg_tweaks_suppressed
-            && !self.paused
-            && self.skating.0[side].motion_origin.is_some()
+    fn foot_height_contact(&self, foot: Bone) -> (f32, f32) {
+        let geo = &self.geometry[foot.index()];
+        let state = &self.published[foot.index()];
+        let sole = geo.collider.lowest_contact(state, geo.tail);
+        let mut clearance = sole.min_y - self.floor;
+        let mut plant = fade(sole.world_contact.0[1] - self.floor, 0.010, SUPPORT_EXIT_M);
+        if plant < 1.0 && state.angular_velocity.length_sq() > 0.0 {
+            let heel = state.head + state.rotation.rotate_vector(Vector::Y.scale(geo.tail.0[1]));
+            plant = plant
+                .max(fade(heel.0[1] - self.floor, 0.010, SUPPORT_EXIT_M))
+                .max(fade(state.tail.0[1] - self.floor, 0.010, SUPPORT_EXIT_M));
+        }
+        for &toe in foot.children() {
+            if plant >= 1.0 {
+                break;
+            }
+            let active = self.frozen_body.as_ref().map_or_else(
+                || self.inputs[toe.index()].is_active().0,
+                |body| body[toe.index() - super::PAUSED_BODY_START].rotation_active,
+            );
+            if active {
+                let tip = &self.published[toe.index()];
+                let height = tip.tail.0[1] - self.floor;
+                clearance = clearance.min(height);
+                plant = plant.max(fade(height, 0.010, SUPPORT_EXIT_M));
+            }
+        }
+        (plant, clearance)
     }
 
-    pub(super) fn update_foot_contacts(&mut self, dt: f32) {
+    fn tracks_contact(&self, side: usize) -> bool {
+        !self.leg_tweaks_suppressed && !self.paused && self.skating.0[side].motion_origin.is_some()
+    }
+
+    pub(super) fn update_foot_contacts(&mut self, at: MonoTime, dt: f32) {
+        if self.leg_tweaks_suppressed || self.paused || dt <= 0.0 {
+            return;
+        }
         for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
-            if !self.tracks_contact(side) {
-                continue;
-            }
-            let (mut plant, clearance) = self.foot_contact(foot);
+            let geo = &self.geometry[foot.index()];
+            let state = &self.published[foot.index()];
+            let sole = geo.collider.lowest_contact(state, geo.tail);
+            // Keep the 32 ms planar velocity window running even when skating correction is off
+            // or released for seated/kneeling postures so 72/90 Hz HMD packet steps cannot spike
+            // the 500 Hz velocity estimate and drop foot contact for a single frame.
+            self.skating.0[side].observe_motion(at, state.head, state.rotation, sole.local_contact);
+            let (mut plant, clearance) = self.foot_height_contact(foot);
             let skate = &mut self.skating.0[side];
-            // A sliding sole can have zero filtered velocity for a single tick at reversal.
             if plant > 0.0 && skate.locked.is_none() {
-                let state = &self.published[foot.index()];
                 let speed =
                     skate.velocity().length() - state.angular_velocity.length() * state.length.0;
-                plant *= fade(speed, SLIDE_SPEED, 0.12);
+                plant *= fade(speed, SLIDE_SPEED, 0.15);
             }
             let change = (1.0 - plant) - skate.unloaded;
-            skate.unloaded += change.clamp(-dt / SUPPORT_LOAD_S, dt / MOTION_WINDOW_S);
+            skate.unloaded += change.clamp(-dt / SUPPORT_LOAD_S, dt / SUPPORT_LOAD_S);
             // A lifted foot must follow the swing immediately, even just after a reset.
             skate.unloaded = skate.unloaded.max(fade(clearance, SUPPORT_EXIT_M, 0.010));
         }
@@ -444,9 +476,11 @@ impl super::SkeletonSolver {
                     * fade(contact.rearm_in_s, 0.0, SLIP_SETTLE_S);
             }
             let descent = -thigh_dir.0[1].min(shin_dir.0[1]);
+            let seated_hug = super::kinematics::seated_hug_weight(upper, lower);
             GameSupport {
                 foot: upright
                     * fade(descent, 0.55, 0.2)
+                    * (1.0 - seated_hug)
                     * (1.0 - super::kinematics::heel_lift_weight(upper, lower))
                     * plant,
                 knee,
@@ -875,6 +909,16 @@ const MOTION_WINDOW_S: f32 = 0.032;
 const SLIDE_SPEED: f32 = 0.060;
 
 impl SkateContact {
+    fn clear_lock(&mut self) {
+        self.locked = None;
+        self.locking_since = None;
+        self.unlocking_since = None;
+        self.drift_since = None;
+        self.offset = Vector::ZERO;
+        self.release_gain = 1.0;
+        self.sliding = false;
+    }
+
     fn velocity(&self) -> Displacement {
         Vector::new(self.velocity_x, 0.0, self.velocity_z)
     }
@@ -981,6 +1025,12 @@ pub(super) struct SkatingFrame {
 impl SkatingCorrection {
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn clear_locks(&mut self) {
+        for contact in &mut self.0 {
+            contact.clear_lock();
+        }
     }
 
     pub(super) fn apply(
@@ -1095,6 +1145,11 @@ impl SkatingCorrection {
             } else {
                 0.0
             };
+            let seated_hug = if tracked {
+                super::kinematics::seated_hug_weight(thigh, shin_bone)
+            } else {
+                0.0
+            };
             let heel_lift = super::kinematics::heel_lift_weight(thigh, shin_bone);
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
@@ -1103,10 +1158,10 @@ impl SkatingCorrection {
                 remap(shin_y, -0.52, -0.40, 0.0, 1.0).max(remap(torso_up_y, 0.62, 0.50, 0.0, 1.0));
             let posture_raw = thigh_flat * shin_or_torso;
             let posture_release = posture_raw * posture_raw * (3.0 - 2.0 * posture_raw);
-            let release_blend = folded.max(heel_lift).max(posture_release);
+            let release_blend = folded.max(seated_hug).max(heel_lift).max(posture_release);
             let target_gain = 1.0 - release_blend;
             if targets[shin.index()].is_some() {
-                *contact = SkateContact::default();
+                contact.clear_lock();
                 continue;
             }
             if release_blend >= 1.0 {
@@ -1115,23 +1170,20 @@ impl SkatingCorrection {
                 // posture releases, ramp scalar `release_gain` smoothly through the exact same
                 // rate limit used below 1.0 so crossing 59.9° <-> 60.1° is 100% continuous.
                 if folded >= 1.0 {
-                    *contact = SkateContact::default();
+                    contact.clear_lock();
                     continue;
                 }
                 contact.locked = None;
                 contact.locking_since = None;
                 contact.unlocking_since = None;
                 contact.drift_since = None;
-                contact.motion_origin = None;
-                contact.velocity_x = 0.0;
-                contact.velocity_z = 0.0;
                 contact.sliding = false;
                 contact.release_gain = (contact.release_gain - dt / 0.045).max(0.0);
                 let applied = contact.offset.scale(contact.release_gain);
                 if contact.release_gain <= 0.0
                     || applied.length_sq() <= ANKLE_TOLERANCE * ANKLE_TOLERANCE
                 {
-                    *contact = SkateContact::default();
+                    contact.clear_lock();
                 } else {
                     targets[shin.index()] = Some(position + applied);
                 }
@@ -1221,6 +1273,7 @@ impl SkatingCorrection {
             };
             let acceleration = inputs[foot_index].acceleration.length();
             let should_lock = grounded
+                && threshold > 0.0
                 && acceleration <= threshold * hysteresis
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
 
