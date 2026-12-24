@@ -50,7 +50,7 @@ undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]
 bincode = "=2.0.1"
-openvr-actions = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.1" }
+openvr-actions = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.2.0" }
 dangofbt-bindings-provider = { path = "crates/dangofbt-bindings-provider" }
 dangofbt-domain = { path = "crates/dangofbt-domain" }
 dangofbt-solver = { path = "crates/dangofbt-solver" }

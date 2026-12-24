@@ -90,7 +90,7 @@ impl PanelView {
             serde_json::to_value(panel).map_err(|e| e.to_string())?,
         )?;
         if matches!(panel.motion, None | Some(Motion::Height(_))) {
-            self.guide.set(None, 0.0)?;
+            let _ = self.guide.set(None, 0.0)?;
         }
         Ok(())
     }
@@ -109,9 +109,9 @@ impl PanelView {
 
     pub(crate) fn preview(&mut self, panel: &Panel, path: &Path) -> Result<(), String> {
         self.update(panel)?;
-        self.guide.set(panel.motion, 0.5)?;
+        let _ = self.guide.set(panel.motion, 0.5)?;
         let pixels = self.surface.snapshot(Duration::from_secs(15))?;
-        self.guide.set(panel.motion, 0.5)?;
+        let _ = self.guide.set(panel.motion, 0.5)?;
         PixmapRef::from_bytes(pixels, WIDTH, HEIGHT)
             .expect("fixed size panel")
             .save_png(path)

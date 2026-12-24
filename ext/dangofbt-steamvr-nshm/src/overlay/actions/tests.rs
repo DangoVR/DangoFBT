@@ -784,6 +784,45 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert!(!recovered.offers(Action::Cancel));
     assert!(recovered.offers(Action::Retry));
     assert_eq!(engine.step_attempt_id(), canceled.step_attempt_id);
+    // Unrelated snapshot churn (e.g. physical bone count) must not drop a valid Retry click.
+    let mut stale_snapshot = canceled.clone();
+    stale_snapshot.tracked_physical_bones = stale_snapshot.tracked_physical_bones.wrapping_add(1);
+    let mut session = Session::new(&engine, canceled.step_attempt_id);
+    session.screen = Screen::Canceled;
+    let update = Update {
+        attempt: canceled.step_attempt_id,
+        revision: 12,
+        panel: recovered,
+    };
+    assert!(session.accepts_since(
+        &update,
+        10,
+        Click {
+            attempt: canceled.step_attempt_id,
+            revision: 10,
+            action: Action::Retry,
+        }
+    ));
+    assert!(!session.accepts_since(
+        &update,
+        11,
+        Click {
+            attempt: canceled.step_attempt_id,
+            revision: 10,
+            action: Action::Retry,
+        }
+    ));
+    assert!(session.advance(
+        &engine,
+        &stale_snapshot,
+        Some(Click {
+            attempt: canceled.step_attempt_id,
+            revision: 12,
+            action: Action::Retry,
+        }),
+        after(5)
+    ));
+    assert!(session.due(after(9)));
     server.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -25,7 +25,7 @@ pub(crate) fn mounted(panel: &Panel) -> PanelView {
     });
     let mut view = PanelView::new(SOURCE.clone(), &panel.locale, None).unwrap();
     view.update(panel).unwrap();
-    view.guide.set(panel.motion, 0.0).unwrap();
+    let _ = view.guide.set(panel.motion, 0.0).unwrap();
     view.surface.render().unwrap().unwrap();
     view
 }
@@ -221,7 +221,7 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
     let height = rows.next_back().unwrap() + 1 - top;
     assert!((540..=620).contains(&height), "guide height: {height}");
     for phase in [0.5, 1.0] {
-        view.guide.set(panel.motion, phase).unwrap();
+        let _ = view.guide.set(panel.motion, phase).unwrap();
         let until = Instant::now() + TIMEOUT;
         loop {
             if let Some(frame) = view.surface.render().unwrap() {
@@ -270,7 +270,7 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
 
     // 2. None -> Bend -> Height: the first Height frame matches a fresh Height panel with no 3D bleed-through.
     view.update(&panel).unwrap();
-    view.guide.set(panel.motion, 0.5).unwrap();
+    let _ = view.guide.set(panel.motion, 0.5).unwrap();
     let until = Instant::now() + TIMEOUT;
     loop {
         if let Some(frame) = view.surface.render().unwrap()
@@ -355,7 +355,7 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
         }
     };
     view.update(&next).unwrap();
-    view.guide.set(next.motion, 0.5).unwrap();
+    let _ = view.guide.set(next.motion, 0.5).unwrap();
     let until = Instant::now() + TIMEOUT;
     loop {
         if let Some(frame) = view.surface.render().unwrap() {

@@ -198,10 +198,17 @@ impl App {
         (s.step_attempt_id, panel)
     }
 
+    #[cfg(test)]
     pub(super) fn accepts(&self, update: &Update, click: Click) -> bool {
         self.session
             .as_ref()
             .is_some_and(|s| s.accepts(update, click))
+    }
+
+    pub(super) fn accepts_since(&self, update: &Update, controls_since: u64, click: Click) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.accepts_since(update, controls_since, click))
     }
 
     pub(super) fn due(&self, now: Instant) -> bool {

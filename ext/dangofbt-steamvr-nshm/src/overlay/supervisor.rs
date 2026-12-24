@@ -30,7 +30,7 @@ use windows::Win32::{
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const CLICK_POLL: Duration = Duration::from_millis(40);
+const CLICK_POLL: Duration = Duration::from_millis(20);
 const BODY_INTERVAL: Duration = Duration::from_millis(33);
 const PROCESS_CHECK: Duration = Duration::from_secs(1);
 const RETRY_DELAY: Duration = Duration::from_secs(3);
@@ -431,7 +431,7 @@ fn supervise(
                     && message
                         .update
                         .as_ref()
-                        .is_some_and(|u| app.accepts(u, click))
+                        .is_some_and(|u| app.accepts_since(u, message.controls_revision, click))
                 {
                     app.advance(engine, previous, Some(click), now);
                     changed = true;
@@ -548,7 +548,22 @@ fn supervise(
 #[derive(Default)]
 struct Message {
     update: Option<Update>,
+    controls_revision: u64,
     line: Vec<u8>,
+}
+
+fn same_controls(a: &Panel, b: &Panel) -> bool {
+    a.surface == b.surface
+        && a.buttons.len() == b.buttons.len()
+        && a.tools.len() == b.tools.len()
+        && a.buttons
+            .iter()
+            .zip(&b.buttons)
+            .all(|(x, y)| x.action == y.action)
+        && a.tools
+            .iter()
+            .zip(&b.tools)
+            .all(|(x, y)| x.action == y.action)
 }
 
 impl Message {
@@ -560,7 +575,14 @@ impl Message {
         {
             return false;
         }
+        let same_screen = self
+            .update
+            .as_ref()
+            .is_some_and(|last| last.attempt == attempt && same_controls(&last.panel, &panel));
         let revision = self.update.as_ref().map_or(1, |last| last.revision + 1);
+        if !same_screen {
+            self.controls_revision = revision;
+        }
         let update = Update {
             attempt,
             revision,

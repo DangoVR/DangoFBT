@@ -1,4 +1,5 @@
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow, GetWindowLongW,
     GetWindowThreadProcessId, InternalGetWindowText, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SW_HIDE,
@@ -105,6 +106,13 @@ impl WindowRestore {
         };
         // SAFETY: the request carries no pointers and runs on the window's own thread.
         let posted = unsafe { ShowWindowAsync(hwnd, show) }.as_bool();
+        if posted {
+            // Ask a quiet desktop window to emit a fresh frame once restored so WGC does not stall.
+            // SAFETY: InvalidateRect asynchronously marks the client area dirty without waiting.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
         Self(posted.then_some((hwnd, pid, prior)))
     }
 }

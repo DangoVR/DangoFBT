@@ -265,11 +265,16 @@ impl Session {
         Some(self.screen)
     }
 
+    #[cfg(test)]
     pub(super) fn accepts(&self, update: &Update, click: Click) -> bool {
+        self.accepts_since(update, update.revision, click)
+    }
+
+    pub(super) fn accepts_since(&self, update: &Update, controls_since: u64, click: Click) -> bool {
         let first = self
             .countdown
             .as_ref()
-            .map_or(update.revision, |c| c.first_revision);
+            .map_or(controls_since.min(update.revision), |c| c.first_revision);
         click.attempt == self.attempt
             && (first..=update.revision).contains(&click.revision)
             && click.action != Action::Replay
@@ -410,31 +415,48 @@ impl Session {
             return true;
         }
         let latest = engine.calibration_status();
-        if latest != *status {
-            if self
-                .countdown
-                .as_ref()
-                .is_some_and(|pending| !guidance::available(&latest, pending.action))
-            {
-                self.countdown = None;
-            }
-            return true;
+        if latest.step_attempt_id != self.attempt {
+            self.countdown = None;
+            return false;
         }
         if let Some(click) = click {
             let command = match click.action {
-                Action::RepeatMotion => Some(Command::RepeatStepMotion {
-                    attempt_id: self.attempt,
-                    motion: status.step_progress.motion,
-                    retry: status.step_progress.retry,
-                }),
-                Action::ArmSwap | Action::DisarmSwap => Some(Command::SetStepSwap {
-                    attempt_id: self.attempt,
-                    enabled: click.action == Action::ArmSwap,
-                }),
-                Action::UndoSwap => Some(Command::UndoStepSwap {
-                    attempt_id: self.attempt,
-                }),
-                Action::FullReset | Action::Retry | Action::RetryUnapplied | Action::Exit => None,
+                Action::RepeatMotion => {
+                    if latest.step_mounting_lifecycle != ResetLifecycle::Running
+                        || latest.step_progress.motion != status.step_progress.motion
+                        || latest.step_progress.retry != status.step_progress.retry
+                    {
+                        return true;
+                    }
+                    Some(Command::RepeatStepMotion {
+                        attempt_id: self.attempt,
+                        motion: latest.step_progress.motion,
+                        retry: latest.step_progress.retry,
+                    })
+                }
+                Action::ArmSwap | Action::DisarmSwap => {
+                    if !guidance::available(&latest, click.action) {
+                        return true;
+                    }
+                    Some(Command::SetStepSwap {
+                        attempt_id: self.attempt,
+                        enabled: click.action == Action::ArmSwap,
+                    })
+                }
+                Action::UndoSwap => {
+                    if !guidance::available(&latest, click.action) {
+                        return true;
+                    }
+                    Some(Command::UndoStepSwap {
+                        attempt_id: self.attempt,
+                    })
+                }
+                Action::FullReset | Action::Retry | Action::RetryUnapplied | Action::Exit => {
+                    if !guidance::available(&latest, click.action) {
+                        return true;
+                    }
+                    None
+                }
                 _ => return true,
             };
             if let Some(command) = command {
@@ -447,7 +469,7 @@ impl Session {
                 return true;
             }
             self.interact(now);
-            if guidance::active(status) {
+            if guidance::active(&latest) {
                 if !apply(engine, Command::CancelStepMounting) {
                     self.screen = Screen::Error(Action::Cancel);
                     return true;
@@ -478,7 +500,7 @@ impl Session {
             return true;
         }
         let pending = self.countdown.take().expect("due countdown");
-        if !guidance::available(status, pending.action) {
+        if !guidance::available(&latest, pending.action) {
             return true;
         }
         let command = match pending.action {

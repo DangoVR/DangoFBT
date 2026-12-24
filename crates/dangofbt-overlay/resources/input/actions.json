@@ -3,6 +3,7 @@
   "actions": [
     { "name": "/actions/guided/in/aim", "type": "pose" },
     { "name": "/actions/guided/in/click", "type": "boolean" },
+    { "name": "/actions/guided/in/scroll", "type": "vector2", "requirement": "optional" },
     { "name": "/actions/guided/out/haptic", "type": "vibration", "requirement": "optional" }
   ],
   "default_bindings": [
@@ -17,6 +18,7 @@
       "/actions/guided": "DangoFBT Guided",
       "/actions/guided/in/aim": "Point at the panel",
       "/actions/guided/in/click": "Select",
+      "/actions/guided/in/scroll": "Scroll",
       "/actions/guided/out/haptic": "Controller vibration"
     },
     {
@@ -24,6 +26,7 @@
       "/actions/guided": "Калибриране с насоки в DangoFBT",
       "/actions/guided/in/aim": "Насочване към панела",
       "/actions/guided/in/click": "Избор",
+      "/actions/guided/in/scroll": "Превъртане",
       "/actions/guided/out/haptic": "Вибрация на контролера"
     },
     {
@@ -31,6 +34,7 @@
       "/actions/guided": "Kalibrace s průvodcem v DangoFBT",
       "/actions/guided/in/aim": "Ukázat na panel",
       "/actions/guided/in/click": "Vybrat",
+      "/actions/guided/in/scroll": "Posouvat",
       "/actions/guided/out/haptic": "Vibrace ovladače"
     },
     {
@@ -38,6 +42,7 @@
       "/actions/guided": "Guidet kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Peg på panelet",
       "/actions/guided/in/click": "Vælg",
+      "/actions/guided/in/scroll": "Rul",
       "/actions/guided/out/haptic": "Controllervibration"
     },
     {
@@ -45,6 +50,7 @@
       "/actions/guided": "Geführte Kalibrierung in DangoFBT",
       "/actions/guided/in/aim": "Auf das Bedienfeld zeigen",
       "/actions/guided/in/click": "Auswählen",
+      "/actions/guided/in/scroll": "Scrollen",
       "/actions/guided/out/haptic": "Controller-Vibration"
     },
     {
@@ -52,6 +58,7 @@
       "/actions/guided": "Καθοδηγούμενη βαθμονόμηση DangoFBT",
       "/actions/guided/in/aim": "Στόχευση στον πίνακα",
       "/actions/guided/in/click": "Επιλογή",
+      "/actions/guided/in/scroll": "Κύλιση",
       "/actions/guided/out/haptic": "Δόνηση χειριστηρίου"
     },
     {
@@ -59,6 +66,7 @@
       "/actions/guided": "Calibración guiada de DangoFBT",
       "/actions/guided/in/aim": "Apuntar al panel",
       "/actions/guided/in/click": "Seleccionar",
+      "/actions/guided/in/scroll": "Desplazar",
       "/actions/guided/out/haptic": "Vibración del mando"
     },
     {
@@ -66,6 +74,7 @@
       "/actions/guided": "Calibración guiada de DangoFBT",
       "/actions/guided/in/aim": "Apuntar al panel",
       "/actions/guided/in/click": "Seleccionar",
+      "/actions/guided/in/scroll": "Desplazar",
       "/actions/guided/out/haptic": "Vibración del control"
     },
     {
@@ -73,6 +82,7 @@
       "/actions/guided": "DangoFBT:n ohjattu kalibrointi",
       "/actions/guided/in/aim": "Osoita paneelia",
       "/actions/guided/in/click": "Valitse",
+      "/actions/guided/in/scroll": "Vieritä",
       "/actions/guided/out/haptic": "Ohjaimen värinä"
     },
     {
@@ -80,6 +90,7 @@
       "/actions/guided": "Étalonnage guidé de DangoFBT",
       "/actions/guided/in/aim": "Pointer vers le panneau",
       "/actions/guided/in/click": "Sélectionner",
+      "/actions/guided/in/scroll": "Faire défiler",
       "/actions/guided/out/haptic": "Vibration de la manette"
     },
     {
@@ -87,6 +98,7 @@
       "/actions/guided": "DangoFBT irányított kalibrálás",
       "/actions/guided/in/aim": "Rámutatás a panelre",
       "/actions/guided/in/click": "Kiválasztás",
+      "/actions/guided/in/scroll": "Görgetés",
       "/actions/guided/out/haptic": "Kontroller rezgése"
     },
     {
@@ -94,6 +106,7 @@
       "/actions/guided": "Calibrazione guidata di DangoFBT",
       "/actions/guided/in/aim": "Punta al pannello",
       "/actions/guided/in/click": "Seleziona",
+      "/actions/guided/in/scroll": "Scorri",
       "/actions/guided/out/haptic": "Vibrazione del controller"
     },
     {
@@ -101,6 +114,7 @@
       "/actions/guided": "DangoFBT ガイド付きキャリブレーション",
       "/actions/guided/in/aim": "パネルを指す",
       "/actions/guided/in/click": "選択",
+      "/actions/guided/in/scroll": "スクロール",
       "/actions/guided/out/haptic": "コントローラーの振動"
     },
     {
@@ -108,6 +122,7 @@
       "/actions/guided": "DangoFBT 안내에 따른 보정",
       "/actions/guided/in/aim": "패널 가리키기",
       "/actions/guided/in/click": "선택",
+      "/actions/guided/in/scroll": "스크롤",
       "/actions/guided/out/haptic": "컨트롤러 진동"
     },
     {
@@ -115,6 +130,7 @@
       "/actions/guided": "Veiledet kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Pek på panelet",
       "/actions/guided/in/click": "Velg",
+      "/actions/guided/in/scroll": "Rull",
       "/actions/guided/out/haptic": "Kontrollervibrasjon"
     },
     {
@@ -122,6 +138,7 @@
       "/actions/guided": "Begeleide kalibratie in DangoFBT",
       "/actions/guided/in/aim": "Naar het paneel wijzen",
       "/actions/guided/in/click": "Selecteren",
+      "/actions/guided/in/scroll": "Scrollen",
       "/actions/guided/out/haptic": "Controllertrilling"
     },
     {
@@ -129,6 +146,7 @@
       "/actions/guided": "Kalibracja z przewodnikiem w DangoFBT",
       "/actions/guided/in/aim": "Wskaż panel",
       "/actions/guided/in/click": "Wybierz",
+      "/actions/guided/in/scroll": "Przewijanie",
       "/actions/guided/out/haptic": "Wibracje kontrolera"
     },
     {
@@ -136,6 +154,7 @@
       "/actions/guided": "Calibração guiada do DangoFBT",
       "/actions/guided/in/aim": "Apontar para o painel",
       "/actions/guided/in/click": "Selecionar",
+      "/actions/guided/in/scroll": "Rolar",
       "/actions/guided/out/haptic": "Vibração do controle"
     },
     {
@@ -143,6 +162,7 @@
       "/actions/guided": "Calibração guiada do DangoFBT",
       "/actions/guided/in/aim": "Apontar para o painel",
       "/actions/guided/in/click": "Selecionar",
+      "/actions/guided/in/scroll": "Deslocar",
       "/actions/guided/out/haptic": "Vibração do comando"
     },
     {
@@ -150,6 +170,7 @@
       "/actions/guided": "Calibrare ghidată în DangoFBT",
       "/actions/guided/in/aim": "Indică panoul",
       "/actions/guided/in/click": "Selectează",
+      "/actions/guided/in/scroll": "Derulează",
       "/actions/guided/out/haptic": "Vibrația controlerului"
     },
     {
@@ -157,6 +178,7 @@
       "/actions/guided": "Калибровка с подсказками в DangoFBT",
       "/actions/guided/in/aim": "Навести на панель",
       "/actions/guided/in/click": "Выбрать",
+      "/actions/guided/in/scroll": "Прокрутка",
       "/actions/guided/out/haptic": "Вибрация контроллера"
     },
     {
@@ -164,6 +186,7 @@
       "/actions/guided": "Guidad kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Peka på panelen",
       "/actions/guided/in/click": "Välj",
+      "/actions/guided/in/scroll": "Skrolla",
       "/actions/guided/out/haptic": "Handkontrollens vibration"
     },
     {
@@ -171,6 +194,7 @@
       "/actions/guided": "การปรับเทียบแบบมีคำแนะนำของ DangoFBT",
       "/actions/guided/in/aim": "ชี้ไปที่แผง",
       "/actions/guided/in/click": "เลือก",
+      "/actions/guided/in/scroll": "เลื่อน",
       "/actions/guided/out/haptic": "การสั่นของคอนโทรลเลอร์"
     },
     {
@@ -178,6 +202,7 @@
       "/actions/guided": "DangoFBT yönlendirmeli kalibrasyon",
       "/actions/guided/in/aim": "Paneli işaret et",
       "/actions/guided/in/click": "Seç",
+      "/actions/guided/in/scroll": "Kaydır",
       "/actions/guided/out/haptic": "Kontrolcü titreşimi"
     },
     {
@@ -185,6 +210,7 @@
       "/actions/guided": "Калібрування з підказками в DangoFBT",
       "/actions/guided/in/aim": "Навести на панель",
       "/actions/guided/in/click": "Вибрати",
+      "/actions/guided/in/scroll": "Прокручування",
       "/actions/guided/out/haptic": "Вібрація контролера"
     },
     {
@@ -192,6 +218,7 @@
       "/actions/guided": "Hiệu chỉnh có hướng dẫn trong DangoFBT",
       "/actions/guided/in/aim": "Trỏ vào bảng điều khiển",
       "/actions/guided/in/click": "Chọn",
+      "/actions/guided/in/scroll": "Cuộn",
       "/actions/guided/out/haptic": "Rung tay cầm"
     },
     {
@@ -199,6 +226,7 @@
       "/actions/guided": "DangoFBT 动作引导",
       "/actions/guided/in/aim": "指向面板",
       "/actions/guided/in/click": "选择",
+      "/actions/guided/in/scroll": "滚动",
       "/actions/guided/out/haptic": "手柄振动"
     },
     {
@@ -206,6 +234,7 @@
       "/actions/guided": "DangoFBT 動作引導",
       "/actions/guided/in/aim": "指向面板",
       "/actions/guided/in/click": "選取",
+      "/actions/guided/in/scroll": "捲動",
       "/actions/guided/out/haptic": "控制器震動"
     }
   ]

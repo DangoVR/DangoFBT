@@ -57,14 +57,16 @@ pub(super) fn connect(
             manifest: &manifest,
             icon: &icon,
         }),
-        input: Some(InputConfig {
-            manifest: &actions,
-            set: c"/actions/guided",
-            aim: c"/actions/guided/in/aim",
-            click: c"/actions/guided/in/click",
-            menu: None,
-            haptic: Some(c"/actions/guided/out/haptic"),
-        }),
+        input: Some(
+            InputConfig::new(
+                &actions,
+                c"/actions/guided",
+                c"/actions/guided/in/aim",
+                c"/actions/guided/in/click",
+            )
+            .with_haptic(c"/actions/guided/out/haptic")
+            .with_scroll(c"/actions/guided/in/scroll"),
+        ),
     };
     let geometry = geometry(centered, placement);
     match application {

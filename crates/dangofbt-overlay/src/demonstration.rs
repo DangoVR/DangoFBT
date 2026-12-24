@@ -31,7 +31,9 @@ impl Guide {
         guide
     }
 
-    pub(super) fn set(&self, motion: Option<Motion>, phase: f32) -> Result<(), String> {
+    /// Updates the requested 3D guide pose. Returns `true` when the displayed 3D
+    /// motion changed to a different active motion and needs a fresh GPU frame.
+    pub(super) fn set(&self, motion: Option<Motion>, phase: f32) -> Result<bool, String> {
         let pose = motion.and_then(|motion| {
             let rig = match motion {
                 Motion::Stand => return Some((GuideMotion::Stand, 0.0)),
@@ -50,6 +52,7 @@ impl Guide {
         if let Some(error) = state.error.take() {
             return Err(error);
         }
+        let motion_switched = pose.is_some() && state.pose.map(|(m, _)| m) != pose.map(|(m, _)| m);
         if state.pose != pose {
             state.pose = pose;
             if let Some(waker) = state.waker.clone() {
@@ -57,7 +60,7 @@ impl Guide {
                 waker.wake();
             }
         }
-        Ok(())
+        Ok(motion_switched)
     }
 }
 

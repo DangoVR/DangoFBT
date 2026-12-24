@@ -2236,8 +2236,8 @@ dependencies = [
 
 [[package]]
 name = "nsh-overlay"
-version = "0.1.1"
-source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.1#922c7fd6cc26bbbf818a3b8563313b3bc1c3da6c"
+version = "0.2.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.2.0#11157bf7c0078a9da7464716bb3fca8e6b4bb3cc"
 dependencies = [
  "cosmic-text",
  "nsh-base",
@@ -2425,8 +2425,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openvr-actions"
-version = "0.1.1"
-source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.1#922c7fd6cc26bbbf818a3b8563313b3bc1c3da6c"
+version = "0.2.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.2.0#11157bf7c0078a9da7464716bb3fca8e6b4bb3cc"
 dependencies = [
  "libloading",
  "openvr-overlay",
@@ -2438,8 +2438,8 @@ version = "26.12.0-beta.3"
 
 [[package]]
 name = "openvr-desktop-mirror"
-version = "0.1.1"
-source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.1#922c7fd6cc26bbbf818a3b8563313b3bc1c3da6c"
+version = "0.2.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.2.0#11157bf7c0078a9da7464716bb3fca8e6b4bb3cc"
 dependencies = [
  "windows",
  "x11rb",
@@ -2447,8 +2447,8 @@ dependencies = [
 
 [[package]]
 name = "openvr-overlay"
-version = "0.1.1"
-source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.1.1#922c7fd6cc26bbbf818a3b8563313b3bc1c3da6c"
+version = "0.2.0"
+source = "git+https://github.com/DangoVR/vr-overlay-rs.git?tag=v0.2.0#11157bf7c0078a9da7464716bb3fca8e6b4bb3cc"
 dependencies = [
  "libloading",
  "windows",

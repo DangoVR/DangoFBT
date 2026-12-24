@@ -8,7 +8,10 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::core::{Error, Interface, Result as WinResult};
 
-use super::{Fit, Frame, HEIGHT, WIDTH};
+use super::{CursorTip, Fit, Frame, HEIGHT, WIDTH};
+
+/// Four output slots prevent writing over textures SteamVR is still sampling.
+const OUTPUT_RING_SLOTS: usize = 4;
 
 struct Output {
     bitmap: ID2D1Bitmap1,
@@ -53,8 +56,8 @@ struct CaptureContext {
 
 impl Drop for CaptureContext {
     fn drop(&mut self) {
-        // SAFETY: Only this capture uses the immediate context. Flush deferred
-        // destruction after the frame pool, D2D context and outputs have dropped.
+        // SAFETY: Only this renderer uses the immediate context. Flush deferred
+        // destruction after the D2D context, brushes and outputs have dropped.
         unsafe {
             self.immediate.ClearState();
             self.immediate.Flush();
@@ -62,64 +65,70 @@ impl Drop for CaptureContext {
     }
 }
 
-pub(super) struct Window {
-    capture: Capture,
+/// Persistent D3D11 + Direct2D compositor kept warm across dashboard toggles.
+pub(super) struct Renderer {
+    adapter: u32,
+    rings: [(f32, ID2D1SolidColorBrush); 2],
+    pressed_brush: ID2D1SolidColorBrush,
+    outputs: [Output; OUTPUT_RING_SLOTS],
+    base: Output,
     dc: ID2D1DeviceContext,
-    outputs: [Output; 2],
+    // Flush deferred D3D/D2D destruction after all bitmaps and contexts drop.
     context: CaptureContext,
+    device: ID3D11Device,
+    next: usize,
 }
 
-impl Window {
-    pub(super) fn open(pid: u32, adapter: u32) -> Result<Self, String> {
-        Target::parent(pid, "NshWindow", Title::Exact("DangoFBT"))
-            .and_then(|target| Self::start(target, adapter))
-            .map_err(|e| e.to_string())
+impl Renderer {
+    pub(super) fn open(adapter: u32) -> Result<Self, String> {
+        Self::create(adapter).map_err(|e| e.to_string())
     }
 
-    fn start(target: Target, adapter: u32) -> WinResult<Self> {
-        let (device, context) = openvr_overlay::create_d3d11_device(adapter)
+    fn create(adapter: u32) -> WinResult<Self> {
+        let (device, immediate) = openvr_overlay::create_d3d11_device(adapter)
             .map_err(|error| Error::new(E_FAIL, error))?;
         let dxgi: IDXGIDevice = device.cast()?;
-        let context = CaptureContext { immediate: context };
+        let context = CaptureContext { immediate };
         // SAFETY: Capture and composition share the BGRA device on SteamVR's adapter.
         let dc = unsafe {
             D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
         };
-        let outputs = [Output::new(&dc)?, Output::new(&dc)?];
+        let brush = |r, g, b| {
+            let color = D2D1_COLOR_F { r, g, b, a: 1.0 };
+            // SAFETY: Direct2D copies the color into a solid brush on this context.
+            unsafe { dc.CreateSolidColorBrush(&color, None) }
+        };
+        let base = Output::new(&dc)?;
+        let outputs = [
+            Output::new(&dc)?,
+            Output::new(&dc)?,
+            Output::new(&dc)?,
+            Output::new(&dc)?,
+        ];
+        let rings = [(11.0, brush(0.0, 0.0, 0.0)?), (7.5, brush(1.0, 1.0, 1.0)?)];
+        let pressed_brush = brush(0.22, 0.74, 0.97)?;
         Ok(Self {
-            capture: Capture::start(target, &device)?,
-            dc,
+            adapter,
+            rings,
+            pressed_brush,
             outputs,
+            base,
+            dc,
             context,
+            device,
+            next: 0,
         })
     }
 
-    pub(super) fn frame(&mut self) -> Result<Option<Frame<'_>>, String> {
-        self.read_frame().map_err(|e| e.to_string())
+    pub(super) fn adapter(&self) -> u32 {
+        self.adapter
     }
 
-    pub(super) fn awaiting_frame(&self) -> bool {
-        self.capture.awaiting_frame()
+    pub(super) fn device(&self) -> &ID3D11Device {
+        &self.device
     }
 
-    pub(super) fn submitted(&mut self) {
-        // Never draw over the last texture accepted by SteamVR.
-        self.outputs.swap(0, 1);
-    }
-
-    fn read_frame(&mut self) -> WinResult<Option<Frame<'_>>> {
-        let Some(frame) = self.capture.next_frame()? else {
-            return Ok(None);
-        };
-        let fit = self.draw_frame(&frame)?;
-        frame.close()?;
-        Ok(Some(Frame {
-            size: fit.size,
-            texture: &self.outputs[0].texture,
-        }))
-    }
-
-    fn draw_frame(&self, frame: &CaptureFrame) -> WinResult<Fit> {
+    fn draw_capture(&mut self, frame: &CaptureFrame) -> WinResult<Fit> {
         let client = &frame.client;
         let region = D2D_RECT_F {
             left: client.region.left as f32,
@@ -136,15 +145,15 @@ impl Window {
         };
         let source: IDXGISurface = frame.texture()?.cast()?;
         let props = bitmap_properties(D2D1_BITMAP_OPTIONS_NONE, D2D1_ALPHA_MODE_IGNORE);
-        let output = &self.outputs[0];
         let dc = &self.dc;
         // SAFETY: The input belongs to the live capture frame. Both bitmaps use the
-        // same device, and the draw ends before the frame goes back to the pool.
+        // same device, and drawing finishes before the frame returns to WGC's pool.
         unsafe {
             let image = dc.CreateBitmapFromDxgiSurface(&source, Some(&props))?;
-            dc.SetTarget(&output.bitmap);
+            dc.SetTarget(&self.base.bitmap);
             dc.BeginDraw();
             dc.Clear(None);
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
             dc.DrawBitmap(
                 &image,
                 Some(&dest),
@@ -156,9 +165,105 @@ impl Window {
             let result = dc.EndDraw(None, None);
             dc.SetTarget(None::<&ID2D1Image>);
             result?;
-            self.context.immediate.Flush();
         }
         Ok(fit)
+    }
+
+    pub(super) fn present_base(&mut self, cursor: Option<CursorTip>) -> WinResult<ID3D11Texture2D> {
+        let slot = self.next;
+        let output = &self.outputs[slot];
+        let dc = &self.dc;
+        // SAFETY: `self.base` and `output` belong to this context; drawing completes
+        // and flushes before OpenVR reads the returned texture handle.
+        unsafe {
+            dc.SetTarget(&output.bitmap);
+            dc.BeginDraw();
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+            dc.DrawBitmap(
+                &self.base.bitmap,
+                None,
+                1.0,
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                None,
+                None,
+            );
+            if let Some(tip) = cursor {
+                dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+                let mut circle = D2D1_ELLIPSE::default();
+                circle.point.X = tip.pixel[0] as f32;
+                circle.point.Y = tip.pixel[1] as f32;
+                let (outer_radius, outer_brush) = &self.rings[0];
+                circle.radiusX = *outer_radius;
+                circle.radiusY = *outer_radius;
+                dc.FillEllipse(&circle, outer_brush);
+                let (inner_radius, default_inner) = &self.rings[1];
+                let inner_brush = if tip.pressed {
+                    &self.pressed_brush
+                } else {
+                    default_inner
+                };
+                circle.radiusX = if tip.pressed {
+                    inner_radius + 1.5
+                } else {
+                    *inner_radius
+                };
+                circle.radiusY = circle.radiusX;
+                dc.FillEllipse(&circle, inner_brush);
+            }
+            let result = dc.EndDraw(None, None);
+            dc.SetTarget(None::<&ID2D1Image>);
+            result?;
+            self.context.immediate.Flush();
+        }
+        self.next = (slot + 1) % self.outputs.len();
+        Ok(output.texture.clone())
+    }
+}
+
+pub(super) struct Window {
+    capture: Capture,
+}
+
+impl Window {
+    pub(super) fn open(pid: u32, renderer: &Renderer) -> Result<Self, String> {
+        Target::parent(pid, "NshWindow", Title::Exact("DangoFBT"))
+            .and_then(|target| Self::start(target, renderer))
+            .map_err(|e| e.to_string())
+    }
+
+    fn start(target: Target, renderer: &Renderer) -> WinResult<Self> {
+        Ok(Self {
+            capture: Capture::start(target, renderer.device())?,
+        })
+    }
+
+    pub(super) fn frame(
+        &mut self,
+        renderer: &mut Renderer,
+        cursor: Option<CursorTip>,
+    ) -> Result<Option<Frame>, String> {
+        self.read_frame(renderer, cursor).map_err(|e| e.to_string())
+    }
+
+    pub(super) fn awaiting_frame(&self) -> bool {
+        self.capture.awaiting_frame()
+    }
+
+    fn read_frame(
+        &mut self,
+        renderer: &mut Renderer,
+        cursor: Option<CursorTip>,
+    ) -> WinResult<Option<Frame>> {
+        let Some(frame) = self.capture.next_frame()? else {
+            return Ok(None);
+        };
+        let fit = renderer.draw_capture(&frame)?;
+        frame.close()?;
+        let texture = renderer.present_base(cursor)?;
+        Ok(Some(Frame {
+            size: fit.size,
+            texture,
+        }))
     }
 
     pub(super) fn pointer(
@@ -192,19 +297,19 @@ mod tests {
             let target = Target::find(pid, "NshWindow", Title::Exact("DangoFBT")).unwrap();
             let path = target.image_path().unwrap().into_string().unwrap();
             assert!(path.to_ascii_lowercase().ends_with("\\dangofbt.exe"));
-            let mut window = Window::start(target, 0).unwrap();
+            let mut renderer = Renderer::create(0).unwrap();
+            let mut window = Window::start(target, &renderer).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut frames = 0;
-            let mut submitted = None;
+            let mut submitted: Vec<ID3D11Texture2D> = Vec::new();
             while Instant::now() < deadline {
                 let start = Instant::now();
-                if let Some(frame) = window.frame().unwrap() {
+                if let Some(frame) = window.frame(&mut renderer, None).unwrap() {
                     let elapsed = start.elapsed();
                     let fit = Fit::new(frame.size);
-                    assert_ne!(submitted.as_ref(), Some(frame.texture));
-                    submitted = Some(frame.texture.clone());
-                    let pixels = readback(&window);
-                    window.submitted();
+                    assert!(!submitted.contains(&frame.texture));
+                    let pixels = readback(&renderer, &frame.texture);
+                    submitted.push(frame.texture);
                     let center = pixels.pixel(WIDTH / 2, HEIGHT / 2).unwrap();
                     assert_eq!(center.alpha(), 255);
                     if fit.x > 1.0 || fit.y > 1.0 {
@@ -236,14 +341,15 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(16));
             }
             assert_eq!(frames, 2, "no desktop frames on capture {pass}");
-            drop(submitted);
+            submitted.clear();
             let callback = Arc::downgrade(window.capture.closed());
-            let released = watch_d3d_release(&window);
+            let released = watch_d3d_release(&renderer);
             assert_eq!(
                 released.try_recv(),
                 Err(std::sync::mpsc::TryRecvError::Empty)
             );
             drop(window);
+            drop(renderer);
             assert_eq!(
                 released.recv_timeout(Duration::from_secs(2)),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
@@ -256,7 +362,7 @@ mod tests {
         }
     }
 
-    fn watch_d3d_release(window: &Window) -> std::sync::mpsc::Receiver<()> {
+    fn watch_d3d_release(renderer: &Renderer) -> std::sync::mpsc::Receiver<()> {
         use windows::Foundation::DeferralCompletedHandler;
 
         // D3D retains this COM object as private data until the last owner dies.
@@ -270,9 +376,16 @@ mod tests {
         let marker = marker.cast::<windows::core::IUnknown>().unwrap();
         // SAFETY: The device and textures are live and retain their own COM references.
         unsafe {
-            let device = window.context.immediate.GetDevice().unwrap();
-            device.SetPrivateDataInterface(&key, &marker).unwrap();
-            for output in &window.outputs {
+            renderer
+                .device
+                .SetPrivateDataInterface(&key, &marker)
+                .unwrap();
+            renderer
+                .base
+                .texture
+                .SetPrivateDataInterface(&key, &marker)
+                .unwrap();
+            for output in &renderer.outputs {
                 output
                     .texture
                     .SetPrivateDataInterface(&key, &marker)
@@ -282,20 +395,25 @@ mod tests {
         receiver
     }
 
-    fn readback(window: &Window) -> tiny_skia::Pixmap {
+    fn readback(renderer: &Renderer, texture: &ID3D11Texture2D) -> tiny_skia::Pixmap {
         let mut pixels = tiny_skia::Pixmap::new(WIDTH, HEIGHT).unwrap();
         let props = bitmap_properties(
             D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             D2D1_ALPHA_MODE_PREMULTIPLIED,
         );
+        let src_props = bitmap_properties(D2D1_BITMAP_OPTIONS_NONE, D2D1_ALPHA_MODE_PREMULTIPLIED);
         // SAFETY: The copy matches the output format. Read only mapped rows before Unmap.
         unsafe {
-            let output = &window.outputs[0].bitmap;
-            let bitmap = window
+            let surface: IDXGISurface = texture.cast().unwrap();
+            let src = renderer
                 .dc
-                .CreateBitmap(output.GetPixelSize(), None, 0, &props)
+                .CreateBitmapFromDxgiSurface(&surface, Some(&src_props))
                 .unwrap();
-            bitmap.CopyFromBitmap(None, output, None).unwrap();
+            let bitmap = renderer
+                .dc
+                .CreateBitmap(src.GetPixelSize(), None, 0, &props)
+                .unwrap();
+            bitmap.CopyFromBitmap(None, &src, None).unwrap();
             let map = bitmap.Map(D2D1_MAP_OPTIONS_READ).unwrap();
             const ROW_BYTES: usize = WIDTH as usize * 4;
             let (rows, _) = pixels.data_mut().as_chunks_mut::<ROW_BYTES>();

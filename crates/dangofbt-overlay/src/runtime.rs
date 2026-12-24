@@ -11,8 +11,52 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(any(windows, target_os = "linux"))]
-use crate::{Click, Prompt, Update, desktop::Desktop, feed, panel, steamvr};
+use crate::{
+    Click, Prompt, Update,
+    desktop::{Desktop, FloatingInput},
+    feed, panel, steamvr,
+};
 use crate::{ClientEvent, Motion, Panel, Surface};
+
+const MIRROR_HOLD: Duration = Duration::from_millis(400);
+const BLUR_CANCEL_DEBOUNCE: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct BlurCancel {
+    lost_since: Option<Instant>,
+    sent: bool,
+}
+
+impl BlurCancel {
+    fn reset(&mut self) {
+        self.lost_since = None;
+        self.sent = false;
+    }
+
+    fn fire_now(&mut self) -> bool {
+        if self.sent {
+            return false;
+        }
+        self.sent = true;
+        true
+    }
+
+    fn sample(&mut self, focused: bool, now: Instant) -> bool {
+        if focused {
+            self.lost_since = None;
+            return false;
+        }
+        if self.sent {
+            return false;
+        }
+        let since = *self.lost_since.get_or_insert(now);
+        if now.duration_since(since) >= BLUR_CANCEL_DEBOUNCE {
+            self.sent = true;
+            return true;
+        }
+        false
+    }
+}
 
 #[cfg(any(windows, target_os = "linux"))]
 mod body;
@@ -56,9 +100,7 @@ impl Presentation {
         self.mirror = match (window_visible, self.mirror) {
             (true, _) => MirrorState::Visible,
             // SteamVR can briefly hide the main handle while moving it between docks.
-            (false, MirrorState::Visible) => {
-                MirrorState::HoldingUntil(now + Duration::from_millis(250))
-            }
+            (false, MirrorState::Visible) => MirrorState::HoldingUntil(now + MIRROR_HOLD),
             (false, MirrorState::HoldingUntil(until)) if now < until => self.mirror,
             _ => MirrorState::Closed,
         };
@@ -184,8 +226,10 @@ fn present(
     #[cfg(target_os = "linux")]
     let autoplay = true;
     let mut animate = autoplay;
+    let mut pushed = None;
     let mut displayed = None;
-    let mut focus_cancel_sent = false;
+    let mut blur_cancel = BlurCancel::default();
+    let mut floating_input = FloatingInput::default();
     loop {
         let quit_requested = body.quit_requested(&overlay);
         let now = Instant::now();
@@ -210,8 +254,10 @@ fn present(
                         overlay.hide_panel();
                         view = None;
                     }
+                    pushed = None;
                     displayed = None;
                 } else if controls_changed(&update, &next) {
+                    pushed = None;
                     displayed = None;
                     if let Some(view) = &mut view {
                         view.surface.cancel_input();
@@ -222,7 +268,7 @@ fn present(
                     animate = autoplay;
                 }
                 update = next;
-                focus_cancel_sent = false;
+                blur_cancel.reset();
             }
         } else if quit_requested || now.duration_since(started) >= Duration::from_secs(timeout) {
             break;
@@ -230,6 +276,7 @@ fn present(
         let panel = &update.panel;
         let dashboard_visible = overlay.dashboard_visible();
         let window_visible = desktop.is_some() && overlay.dashboard_overlay_visible();
+        let floating_mirror = desktop.is_some() && overlay.dashboard_floating_visible();
         let event = presentation.update(now, panel.surface, dashboard_visible, window_visible);
         if live.is_some()
             && let Some(report) = &event
@@ -240,110 +287,152 @@ fn present(
         if let Some(deadline) = body.present(&mut overlay, panel, dashboard_visible, changed)? {
             wake = wake.min(deadline);
         }
+        let interactive = panel.controls().next().is_some();
+        if (presentation.guide && interactive) || floating_mirror {
+            overlay.poll_input();
+        }
+        let mut guide_hits = [false; 2];
+        if !presentation.guide {
+            overlay.hide_panel();
+            view = None;
+            pushed = None;
+            displayed = None;
+            if let Some(action) = panel.cancel_on_blur.as_ref()
+                && blur_cancel.fire_now()
+            {
+                send(&Click {
+                    attempt: update.attempt,
+                    revision: update.revision,
+                    action,
+                })?;
+            }
+        } else {
+            if displayed.is_none() {
+                overlay.place(
+                    steamvr::geometry(
+                        centered || panel.surface == Surface::Centered,
+                        panel.placement,
+                    ),
+                    panel.placement.pinned,
+                )?;
+            }
+            let view = match &mut view {
+                Some(view) => view,
+                None => {
+                    last_input = now;
+                    unavailable = !overlay.has_input();
+                    pushed = None;
+                    displayed = None;
+                    view.insert(panel::PanelView::open(&panel.locale)?)
+                }
+            };
+            if displayed.is_some() && interactive {
+                let rays = overlay.pointers(|uv| view.surface.hit(uv));
+                let mut hands = rays.unwrap_or_default();
+                if hands.iter().any(Option::is_some) {
+                    last_input = now;
+                }
+                let missing = !overlay.has_input()
+                    || now.duration_since(last_input) >= Duration::from_millis(500);
+                if missing != unavailable {
+                    unavailable = missing;
+                    view.surface.cancel_input();
+                }
+                if let Some(action) = panel.cancel_on_blur.as_ref()
+                    && blur_cancel.sample(rays.is_some() && !unavailable, now)
+                {
+                    send(&Click {
+                        attempt: update.attempt,
+                        revision: update.revision,
+                        action,
+                    })?;
+                }
+                if !unavailable {
+                    if panel.motion.is_none() && panel.tools.is_empty() {
+                        for ray in hands.iter_mut().flatten() {
+                            ray.point = ray.point.filter(|[_, v]| {
+                                *v * steamvr::HEIGHT as f32 >= steamvr::HEADROOM as f32
+                            });
+                        }
+                    }
+                    for (slot, ray) in guide_hits.iter_mut().zip(&hands) {
+                        *slot = ray.is_some_and(|r| r.point.is_some());
+                    }
+                    if let Some((hand, clicked)) = view.surface.point(hands, true) {
+                        overlay.pulse(hand, clicked);
+                    }
+                }
+            }
+        }
+
         if let Some(desktop) = &mut desktop {
             if presentation.mirror == MirrorState::Closed {
                 // Retry a failed ClearOverlayTexture without touching the guide.
                 overlay.clear_dashboard();
+                floating_input.reset();
                 if event.is_some() {
                     desktop.stop();
                 }
             }
             if dashboard_visible || presentation.mirror != MirrorState::Closed {
-                let (mouse, scroll) = overlay.dashboard_input(window_visible);
-                if window_visible {
-                    wake = wake.min(desktop.present(&mut overlay, mouse, scroll, now));
+                if window_visible && !floating_mirror {
+                    floating_input.reset();
+                    let (mouse, scroll) = overlay.dashboard_input(true);
+                    wake = wake.min(desktop.present(&mut overlay, mouse, scroll, None, now));
+                } else if floating_mirror {
+                    let _ = overlay.dashboard_input(false);
+                    let floating = overlay.dashboard_floating_rays().map(|mut hands| {
+                        for (hand, hit) in hands.iter_mut().zip(guide_hits) {
+                            if hit && let Some(sample) = hand {
+                                sample.ray.point = None;
+                                sample.scroll = 0.0;
+                            }
+                        }
+                        hands
+                    });
+                    let sample = floating_input.sample(floating, now);
+                    if let Some((hand, clicked)) = sample.haptic {
+                        overlay.pulse(hand, clicked);
+                    }
+                    wake = wake.min(desktop.present(
+                        &mut overlay,
+                        sample.ray,
+                        sample.scroll,
+                        sample.cursor,
+                        now,
+                    ));
                 } else if let MirrorState::HoldingUntil(until) = presentation.mirror {
+                    let _ = overlay.dashboard_input(false);
+                    floating_input.reset();
                     desktop.cancel_input();
                     wake = wake.min(until);
-                }
-            }
-        }
-        if !presentation.guide {
-            overlay.hide_panel();
-            view = None;
-            displayed = None;
-            if !focus_cancel_sent && let Some(action) = panel.cancel_on_blur.as_ref() {
-                send(&Click {
-                    attempt: update.attempt,
-                    revision: update.revision,
-                    action,
-                })?;
-                focus_cancel_sent = true;
-            }
-            std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
-            continue;
-        }
-        let interactive = panel.controls().next().is_some();
-        if interactive {
-            overlay.poll_input();
-        }
-        if displayed.is_none() {
-            overlay.place(
-                steamvr::geometry(
-                    centered || panel.surface == Surface::Centered,
-                    panel.placement,
-                ),
-                panel.placement.pinned,
-            )?;
-        }
-        let view = match &mut view {
-            Some(view) => view,
-            None => {
-                last_input = now;
-                unavailable = !overlay.has_input();
-                view.insert(panel::PanelView::open(&panel.locale)?)
-            }
-        };
-        if displayed.is_some() && interactive {
-            let rays = overlay.pointers(|uv| view.surface.hit(uv));
-            let mut hands = rays.unwrap_or_default();
-            if hands.iter().any(Option::is_some) {
-                last_input = now;
-            }
-            let missing = !overlay.has_input()
-                || now.duration_since(last_input) >= Duration::from_millis(500);
-            if missing != unavailable {
-                unavailable = missing;
-                view.surface.cancel_input();
-            }
-            if (rays.is_none() || unavailable)
-                && !focus_cancel_sent
-                && let Some(action) = panel.cancel_on_blur.as_ref()
-            {
-                focus_cancel_sent = true;
-                send(&Click {
-                    attempt: update.attempt,
-                    revision: update.revision,
-                    action,
-                })?;
-            }
-            if !unavailable {
-                if panel.motion.is_none() && panel.tools.is_empty() {
-                    for ray in hands.iter_mut().flatten() {
-                        ray.point = ray.point.filter(|[_, v]| {
-                            *v * steamvr::HEIGHT as f32 >= steamvr::HEADROOM as f32
-                        });
-                    }
-                }
-                if let Some((hand, clicked)) = view.surface.point(hands, true) {
-                    overlay.pulse(hand, clicked);
+                } else {
+                    let _ = overlay.dashboard_input(false);
                 }
             }
         }
 
+        if !presentation.guide {
+            std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
+            continue;
+        }
+        let view = view.as_mut().expect("opened guide panel");
         let key = (update.revision, unavailable);
-        if displayed != Some(key) {
+        if pushed != Some(key) {
             view.update(&visible_panel(panel, unavailable))?;
+            pushed = Some(key);
         }
         let playing = playback(
             panel.motion,
             now.saturating_duration_since(started),
             animate,
         );
-        view.guide.set(panel.motion, playing.unwrap_or(0.5))?;
+        if view.guide.set(panel.motion, playing.unwrap_or(0.5))? {
+            view.surface.wait_for_gpu_frame();
+        }
         // A cold device, font or model load can outlast the prompt.
         let mut stale = false;
-        view.surface.submit_if(&mut overlay, false, || {
+        let submitted = view.surface.submit_if(&mut overlay, false, || {
             stale = live.as_ref().is_some_and(|feed| {
                 feed.lock()
                     .expect("overlay input lock")
@@ -355,10 +444,13 @@ fn present(
         })?;
         if stale {
             view.discard_input();
+            pushed = None;
             displayed = None;
             continue;
         }
-        displayed = Some(key);
+        if submitted || displayed == Some(key) {
+            displayed = Some(key);
+        }
         if let Some(action) = view.selection(panel)
             && !unavailable
         {
@@ -521,12 +613,12 @@ mod tests {
             (90, false, false),
             (180, false, true),
             (500, false, false),
-            (730, false, false),
-            (800, false, false),
-            (900, true, false),
-            (1000, true, true),
-            (1100, true, false),
-            (1400, true, false),
+            (880, false, false),
+            (950, false, false),
+            (1050, true, false),
+            (1150, true, true),
+            (1250, true, false),
+            (1700, true, false),
         ] {
             let now = start + Duration::from_millis(ms);
             if let Some(event) = display.update(now, Surface::Idle, dashboard, visible) {
@@ -538,9 +630,27 @@ mod tests {
         }
         assert_eq!(
             events,
-            [(10, true), (800, false), (1000, true), (1400, false)]
+            [(10, true), (950, false), (1150, true), (1700, false)]
                 .map(|(ms, dashboard_open)| (ms, ClientEvent::Dashboard { dashboard_open }))
         );
+    }
+
+    #[test]
+    fn blur_cancel_ignores_brief_input_glitches_and_fires_after_sustained_loss() {
+        let start = Instant::now();
+        let mut blur = BlurCancel::default();
+        assert!(!blur.sample(false, start));
+        assert!(!blur.sample(false, start + Duration::from_millis(250)));
+        // Recovering focus cancels the pending blur timer.
+        assert!(!blur.sample(true, start + Duration::from_millis(300)));
+        assert!(!blur.sample(false, start + Duration::from_millis(400)));
+        assert!(!blur.sample(false, start + Duration::from_millis(850)));
+        assert!(blur.sample(false, start + Duration::from_millis(900)));
+        // Fires at most once per revision until reset.
+        assert!(!blur.sample(false, start + Duration::from_millis(1200)));
+        blur.reset();
+        assert!(blur.fire_now());
+        assert!(!blur.fire_now());
     }
 
     #[test]
