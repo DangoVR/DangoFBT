@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::{MaybeUninit, offset_of, size_of};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
@@ -36,9 +37,12 @@ const SOL_SOCKET: i32 = 0xffff;
 const SO_SNDTIMEO: i32 = 0x1005;
 const SO_RCVTIMEO: i32 = 0x1006;
 const FILE_READ_ATTRIBUTES: u32 = 0x80;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
 const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+const INVALID_HANDLE_VALUE: RawHandle = ptr::without_provenance_mut(usize::MAX);
 const WSA_FLAG_OVERLAPPED: u32 = 0x01;
 const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
 const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
@@ -73,6 +77,45 @@ struct FileAttributeTagInfo {
 }
 
 #[repr(C)]
+struct Win32FindDataW {
+    file_attributes: u32,
+    creation_time: [u32; 2],
+    last_access_time: [u32; 2],
+    last_write_time: [u32; 2],
+    file_size_high: u32,
+    file_size_low: u32,
+    reserved0: u32,
+    reserved1: u32,
+    file_name: [u16; 260],
+    alternate_file_name: [u16; 14],
+}
+
+impl Win32FindDataW {
+    const fn zeroed() -> Self {
+        Self {
+            file_attributes: 0,
+            creation_time: [0; 2],
+            last_access_time: [0; 2],
+            last_write_time: [0; 2],
+            file_size_high: 0,
+            file_size_low: 0,
+            reserved0: 0,
+            reserved1: 0,
+            file_name: [0; 260],
+            alternate_file_name: [0; 14],
+        }
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Win32FindDataW>() == 592);
+    assert!(offset_of!(Win32FindDataW, file_attributes) == 0);
+    assert!(offset_of!(Win32FindDataW, reserved0) == 36);
+    assert!(offset_of!(Win32FindDataW, file_name) == 44);
+    assert!(offset_of!(Win32FindDataW, alternate_file_name) == 564);
+};
+
+#[repr(C)]
 struct WsaPollFd {
     fd: usize,
     events: i16,
@@ -105,6 +148,8 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn FindFirstFileW(file_name: *const u16, find_file_data: *mut Win32FindDataW) -> RawHandle;
+    fn FindClose(find_file: RawHandle) -> i32;
     fn GetFileInformationByHandleEx(
         file: RawHandle,
         class: i32,
@@ -337,17 +382,59 @@ fn connect_addr(address: &SocketAddress) -> io::Result<WinUnixStream> {
     Ok(WinUnixStream { socket })
 }
 
-fn is_socket_file(path: &Path) -> bool {
+struct FindHandle(RawHandle);
+
+impl Drop for FindHandle {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is a live search handle returned by `FindFirstFileW`.
+        unsafe { FindClose(self.0) };
+    }
+}
+
+fn encode_find_path(path: &Path) -> Option<Vec<u16>> {
+    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.is_empty() {
+        return None;
+    }
+    let body = wide.strip_prefix(&VERBATIM_PREFIX).unwrap_or(&wide);
+    if body.is_empty()
+        || body
+            .iter()
+            .any(|&unit| unit == 0 || unit == u16::from(b'*') || unit == u16::from(b'?'))
+    {
+        return None;
+    }
+    wide.push(0);
+    Some(wide)
+}
+
+fn is_socket_file_via_find(path: &Path) -> Option<bool> {
+    let wide = encode_find_path(path)?;
+    let mut data = Win32FindDataW::zeroed();
+    // SAFETY: `wide` is NUL-terminated UTF-16 and `data` is writable `WIN32_FIND_DATAW` storage.
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let _guard = FindHandle(handle);
+    Some(
+        (data.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            && data.reserved0 == IO_REPARSE_TAG_AF_UNIX,
+    )
+}
+
+fn is_socket_file_via_handle(path: &Path) -> bool {
     // Open the reparse point itself, not whatever it might refer to.
     let Ok(file) = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
     else {
         return false;
     };
     let mut info = FileAttributeTagInfo::default();
-    // SAFETY: file owns a live handle and info is writable FILE_ATTRIBUTE_TAG_INFO storage.
+    // SAFETY: `file` owns a live handle and `info` is writable `FILE_ATTRIBUTE_TAG_INFO` storage.
     let result = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -356,7 +443,13 @@ fn is_socket_file(path: &Path) -> bool {
             size_of::<FileAttributeTagInfo>() as u32,
         )
     };
-    result != 0 && info.reparse_tag == IO_REPARSE_TAG_AF_UNIX
+    result != 0
+        && (info.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        && info.reparse_tag == IO_REPARSE_TAG_AF_UNIX
+}
+
+fn is_socket_file(path: &Path) -> bool {
+    is_socket_file_via_find(path).unwrap_or_else(|| is_socket_file_via_handle(path))
 }
 
 #[derive(Debug)]
@@ -393,7 +486,11 @@ impl BoundWinListener {
                     };
                     return Self::bind_fallback(&path, dir_name);
                 }
-                fs::remove_file(&path)?;
+                if let Err(remove_error) = fs::remove_file(&path)
+                    && remove_error.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(remove_error);
+                }
                 let listener = Socket::new()?;
                 listener.bind(&address)?;
                 listener
@@ -609,7 +706,8 @@ fn poll_sockets(
 mod tests {
     use super::{
         BoundWinListener, DESKTOP_IPC_SOCKET_NAME, DesktopIpc, Socket, SocketAddress,
-        WINDOWS_IPC_FALLBACK_DIR, connect_desktop_ipc, poll_sockets,
+        WINDOWS_IPC_FALLBACK_DIR, Win32FindDataW, connect_desktop_ipc, encode_find_path,
+        is_socket_file, is_socket_file_via_find, is_socket_file_via_handle, poll_sockets,
     };
     use dangofbt_host_core::DesktopIpcWaker;
     use dangofbt_protocol::SLIMEVR_COMPAT_IPC_SOCKET_NAME;
@@ -829,5 +927,89 @@ mod tests {
         drop(child_stdin);
         let status = child.wait().unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn win32_find_data_layout_and_encode_find_path() {
+        use std::ffi::OsString;
+        use std::mem::{align_of, offset_of, size_of};
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::path::Path;
+
+        assert_eq!(size_of::<Win32FindDataW>(), 592);
+        assert_eq!(align_of::<Win32FindDataW>(), 4);
+        assert_eq!(offset_of!(Win32FindDataW, file_attributes), 0);
+        assert_eq!(offset_of!(Win32FindDataW, reserved0), 36);
+        assert_eq!(offset_of!(Win32FindDataW, file_name), 44);
+        assert_eq!(offset_of!(Win32FindDataW, alternate_file_name), 564);
+
+        assert_eq!(encode_find_path(Path::new("")), None);
+        assert_eq!(encode_find_path(Path::new(r"\\?\")), None);
+        assert_eq!(encode_find_path(Path::new(r"C:\Temp\Dango*")), None);
+        assert_eq!(encode_find_path(Path::new(r"C:\Temp\Dango?")), None);
+        assert_eq!(encode_find_path(Path::new(r"\\?\C:\Temp\Dango?")), None);
+        let with_nul = OsString::from_wide(&[b'a' as u16, 0, b'b' as u16]);
+        assert_eq!(encode_find_path(Path::new(&with_nul)), None);
+
+        let normal = Path::new(r"C:\Users\ADMINI~1\AppData\Local\Temp\DangoFBTRpc");
+        let expected_normal: Vec<u16> = normal
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        assert_eq!(encode_find_path(normal), Some(expected_normal));
+
+        let verbatim = Path::new(r"\\?\C:\Users\ADMINI~1\AppData\Local\Temp\DangoFBTRpc");
+        let expected_verbatim: Vec<u16> = verbatim
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        assert_eq!(encode_find_path(verbatim), Some(expected_verbatim));
+    }
+
+    #[test]
+    fn is_socket_file_distinguishes_stale_sockets_from_regular_files_and_wildcards() {
+        let directory = std::env::temp_dir().join(format!("svr-probe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir(&directory).unwrap();
+        let directory = TempDir(directory);
+
+        let missing = directory.0.join("missing");
+        assert_eq!(is_socket_file_via_find(&missing), None);
+        assert!(!is_socket_file(&missing));
+
+        let empty_file = directory.0.join("empty");
+        fs::write(&empty_file, b"").unwrap();
+        assert_eq!(is_socket_file_via_find(&empty_file), Some(false));
+        assert!(!is_socket_file_via_handle(&empty_file));
+        assert!(!is_socket_file(&empty_file));
+
+        let regular_file = directory.0.join("regular");
+        fs::write(&regular_file, b"normal file").unwrap();
+        assert_eq!(is_socket_file_via_find(&regular_file), Some(false));
+        assert!(!is_socket_file_via_handle(&regular_file));
+        assert!(!is_socket_file(&regular_file));
+
+        assert_eq!(is_socket_file_via_find(&directory.0), Some(false));
+        assert!(!is_socket_file_via_handle(&directory.0));
+        assert!(!is_socket_file(&directory.0));
+
+        let stale_path = directory.0.join("stale_sock");
+        let address = SocketAddress::from_path(&stale_path).unwrap();
+        let listener = Socket::new().unwrap();
+        listener.bind(&address).unwrap();
+        listener.listen().unwrap();
+        drop(listener);
+        assert_eq!(is_socket_file_via_find(&stale_path), Some(true));
+        assert!(is_socket_file(&stale_path));
+
+        let star_wildcard = directory.0.join("stale_*");
+        assert_eq!(is_socket_file_via_find(&star_wildcard), None);
+        assert!(!is_socket_file(&star_wildcard));
+
+        let qmark_wildcard = directory.0.join("stale_soc?");
+        assert_eq!(is_socket_file_via_find(&qmark_wildcard), None);
+        assert!(!is_socket_file(&qmark_wildcard));
     }
 }
