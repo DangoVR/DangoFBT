@@ -1,4 +1,4 @@
-//! Painted rigid mesh placement and colored bone segments for all 61 anatomical bones.
+//! Articulated rigid mesh placement and colored bone segments for the skeleton preview.
 
 use dangofbt_domain::{BONE_COUNT, Bone, Vector};
 
@@ -8,6 +8,9 @@ use crate::{ImuModelKind, StagedSkeletonPose, TrackerMount, case_size_m};
 
 /// Path relative to the application asset root.
 pub const BODY_MODEL_PATH: &str = "models/skeleton/body.glb";
+
+/// Number of rigid body mesh assemblies placed from `body.glb`.
+pub const BODY_PART_COUNT: usize = 17;
 
 /// Diameter of the bone segments in logical pixels.
 pub const SKELETON_LINE_WIDTH: f32 = 4.0;
@@ -19,9 +22,9 @@ pub struct RigidPartInstance {
     pub bone: Bone,
     pub mesh_node_name: &'static str,
     pub model_matrix: [[f32; 4]; 4],
-    /// Linear RGBA modulation of the glTF base-color texture.
+    /// Linear RGBA modulation of the glTF base-color texture and material factor.
     pub base_rgba: [f32; 4],
-    /// Linear RGB modulation of that same texture, with intensity in the fourth component.
+    /// Linear RGB modulation of the surface color, with intensity in the fourth component.
     pub emissive_rgba: [f32; 4],
     /// Negative determinant; reverse front-face winding when culling this instance.
     pub mirrored: bool,
@@ -45,55 +48,319 @@ pub struct LineSegmentVertex {
     pub color: [f32; 4],
 }
 
-/// Allocates one rigid instance for each bone in topological order.
+/// Allocates one rigid instance for each articulated body part in topological order.
 #[must_use]
 pub fn build_skeleton_instances(
     pose: &StagedSkeletonPose,
     user_height_m: f32,
 ) -> Vec<RigidPartInstance> {
-    let mut output = Vec::with_capacity(BONE_COUNT);
+    let mut output = Vec::with_capacity(BODY_PART_COUNT);
     build_skeleton_instances_into(pose, user_height_m, &mut output);
     output
 }
 
-/// Replaces the instance list without allocating if its capacity is at least 61.
+// Reference dimensions from Alba-VR-Stride.glb (`extras.fit.lengths` and node pivots, metres).
+// Alba's authored rest frame faces +Z with +Y up and wearer's left along +X.
+const ALBA_HEIGHT_M: f32 = 1.976_4;
+const ALBA_HIP_SPAN: f32 = 0.210;
+const ALBA_SHOULDER_SPAN: f32 = 0.431;
+const ALBA_PELVIS_H: f32 = 0.119_142_86;
+const ALBA_ABDOMEN_H: f32 = 0.158_857_15;
+const ALBA_CHEST_H: f32 = 0.275_5;
+const ALBA_TORSO_H: f32 = ALBA_PELVIS_H + ALBA_ABDOMEN_H + ALBA_CHEST_H;
+const ALBA_CHEST_SHOULDER_Y: f32 = 0.208;
+const ALBA_CHEST_NECK_TO_SHOULDER: f32 = ALBA_CHEST_H - ALBA_CHEST_SHOULDER_Y;
+const ALBA_NECK_H: f32 = 0.078_340_83;
+const ALBA_NECK_HEAD_Z: f32 = 0.016_208_45;
+const ALBA_HEAD_EYE_Y: f32 = 0.036;
+const ALBA_UPPER_ARM: f32 = 0.343;
+const ALBA_FOREARM: f32 = 0.303;
+const ALBA_HAND_SPAN: f32 = 0.089_7;
+const ALBA_THIGH: f32 = 0.520;
+const ALBA_SHIN: f32 = 0.505;
+const ALBA_FOOT_SOLE_Y: f32 = 0.085;
+const ALBA_FOOT_BALL_Z: f32 = 0.145;
+
+const BODY_BASE_RGBA: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const BODY_EMISSIVE_RGBA: [f32; 4] = [1.0, 1.0, 1.0, 0.18];
+
+/// Replaces the instance list without allocating if its capacity is at least `BODY_PART_COUNT`.
 /// Nonpositive or nonfinite stature uses the length of the standing bone chain.
 pub fn build_skeleton_instances_into(
     pose: &StagedSkeletonPose,
     user_height_m: f32,
     output: &mut Vec<RigidPartInstance>,
 ) {
+    use Bone::*;
+
     output.clear();
-    output.reserve(BONE_COUNT);
-    let proportions = Proportions::new(pose, user_height_m);
-    for (bone, state) in Bone::ALL.into_iter().zip(&pose.bones) {
-        let profile = profile(bone);
-        let mirrored = is_right_side(bone);
-        let bone_length = state.length.0.max(1e-4);
-        let orientation = math::rotation_columns(state.output_orientation.xyzw());
-        let span_vec = math::sub(state.tail.0, state.head.0);
-        let foot_drop = math::dot(span_vec, orientation[2]).max(0.0);
-        let fit_length = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
-            let horiz = math::dot(span_vec, math::scale(orientation[1], -1.0));
-            if horiz > 1e-4 { horiz } else { bone_length }
+    output.reserve(BODY_PART_COUNT);
+    let p = Proportions::new(pose, user_height_m);
+    let stature_scale = p.stature * (REFERENCE_HEIGHT_M / ALBA_HEIGHT_M);
+    let head_scale = 0.84 * p.stature.sqrt().sqrt();
+
+    let state = |bone: Bone| &pose.bones[bone.index()];
+    let orient = |bone: Bone| math::rotation_columns(state(bone).output_orientation.xyzw());
+
+    let hip_spacing = positive_or(
+        math::length(math::sub(
+            state(LeftUpperLeg).head.0,
+            state(RightUpperLeg).head.0,
+        )),
+        || 0.23 * p.stature,
+    );
+    let shoulder_spacing = positive_or(
+        math::length(math::sub(
+            state(LeftUpperArm).head.0,
+            state(RightUpperArm).head.0,
+        )),
+        || 0.35 * p.stature,
+    );
+
+    let chest_sx = shoulder_spacing / ALBA_SHOULDER_SPAN;
+    let chest_sz = 0.5 * (chest_sx + stature_scale);
+    let abdomen_sx = chest_sx * 0.96;
+    let abdomen_sz = chest_sz * 0.96;
+    let pelvis_sx = 0.45 * chest_sx + 0.55 * (hip_spacing / ALBA_HIP_SPAN);
+    let pelvis_sz = stature_scale * 0.96;
+    let arm_girth = 0.5 * (chest_sx + stature_scale);
+    let leg_girth = stature_scale * 0.96;
+    let hand_girth = p.hand * (0.08 / ALBA_HAND_SPAN);
+
+    let torso_len = [UpperChest, LowerChest, UpperWaist, LowerWaist, Hip]
+        .into_iter()
+        .map(|bone| state(bone).length.0)
+        .sum::<f32>();
+    let torso_sy = positive_or(torso_len / ALBA_TORSO_H, || stature_scale);
+
+    // 1. Head: skull base sits below the HMD eye point and aligns with the neck pivot.
+    let head_orient = orient(Head);
+    let head_origin = math::sub(
+        math::sub(
+            state(Head).head.0,
+            math::scale(head_orient[1], ALBA_HEAD_EYE_Y * head_scale),
+        ),
+        math::scale(head_orient[2], ALBA_NECK_HEAD_Z * head_scale),
+    );
+    push_alba_part(
+        output,
+        Head,
+        "Head",
+        head_orient,
+        [head_scale; 3],
+        head_origin,
+    );
+
+    // 2. Spine landmarks: Pelvis rises from Hip.tail, Chest anchors shoulders/collar on UpperChest,
+    //    and Abdomen & Neck bridge the adjacent sockets seamlessly even under spine bend/twist.
+    let hip_orient = orient(Hip);
+    let pelvis_h = (ALBA_PELVIS_H * torso_sy).max(1e-4);
+    let pelvis_sy = pelvis_h / ALBA_PELVIS_H;
+    let pelvis_origin = state(Hip).tail.0;
+    let pelvis_top = math::add(pelvis_origin, math::scale(hip_orient[1], pelvis_h));
+
+    let chest_orient = orient(UpperChest);
+    let shoulder_mid = math::scale(
+        math::add(state(LeftUpperArm).head.0, state(RightUpperArm).head.0),
+        0.5,
+    );
+    let shoulder_drop = math::dot(
+        math::sub(state(UpperChest).head.0, shoulder_mid),
+        chest_orient[1],
+    )
+    .clamp(0.0, 0.12 * p.stature);
+    let chest_sy = (0.65 * torso_sy + 0.35 * stature_scale).max(1e-4);
+    let chest_h = ALBA_CHEST_H * chest_sy;
+    let collar_lift =
+        (ALBA_CHEST_NECK_TO_SHOULDER * chest_sy - shoulder_drop).clamp(0.0, 0.008 * p.stature);
+    let chest_top = math::add(
+        state(UpperChest).head.0,
+        math::scale(chest_orient[1], collar_lift),
+    );
+    let chest_origin = math::sub(chest_top, math::scale(chest_orient[1], chest_h));
+
+    // Neck bridges from chest collar up to skull base.
+    let neck_orient = orient(Neck);
+    let neck_girth = stature_scale * 0.94;
+    // Compensate for the neck mesh's authored forward lean (+ALBA_NECK_HEAD_Z in Alba +Z -> -Z).
+    let neck_target = math::add(
+        head_origin,
+        math::scale(neck_orient[2], ALBA_NECK_HEAD_Z * neck_girth),
+    );
+    let neck_span = math::sub(neck_target, chest_top);
+    let neck_len = math::length(neck_span);
+    let neck_basis = bridge_basis(neck_span, neck_orient);
+    let neck_sy = if neck_len > 1e-4 {
+        (neck_len / ALBA_NECK_H).clamp(0.4 * stature_scale, 2.0 * stature_scale)
+    } else {
+        stature_scale
+    };
+    push_alba_part(
+        output,
+        Neck,
+        "Neck",
+        neck_basis,
+        [neck_girth, neck_sy, neck_girth],
+        chest_top,
+    );
+
+    // Chest
+    push_alba_part(
+        output,
+        UpperChest,
+        "Chest",
+        chest_orient,
+        [chest_sx, chest_sy, chest_sz],
+        chest_origin,
+    );
+
+    // Abdomen bridges from Pelvis top up to Chest base.
+    let waist_orient = orient(UpperWaist);
+    let abdomen_span = math::sub(chest_origin, pelvis_top);
+    let abdomen_len = math::length(abdomen_span);
+    let abdomen_basis = bridge_basis(abdomen_span, waist_orient);
+    let abdomen_sy = if abdomen_len > 1e-4 {
+        (abdomen_len / ALBA_ABDOMEN_H).max(0.2 * stature_scale)
+    } else {
+        torso_sy
+    };
+    push_alba_part(
+        output,
+        UpperWaist,
+        "Abdomen",
+        abdomen_basis,
+        [abdomen_sx, abdomen_sy, abdomen_sz],
+        pelvis_top,
+    );
+
+    // Pelvis
+    push_alba_part(
+        output,
+        Hip,
+        "Pelvis",
+        hip_orient,
+        [pelvis_sx, pelvis_sy, pelvis_sz],
+        pelvis_origin,
+    );
+
+    // 3. Limbs (joint pivots at each bone's head, extending along -Y to the distal joint).
+    let push_limb = |output: &mut Vec<RigidPartInstance>,
+                     bone: Bone,
+                     name: &'static str,
+                     ref_len: f32,
+                     girth: f32| {
+        let s = state(bone);
+        let len = s.length.0.max(1e-4);
+        push_alba_part(
+            output,
+            bone,
+            name,
+            orient(bone),
+            [girth, len / ref_len, girth],
+            s.head.0,
+        );
+    };
+
+    let push_foot = |output: &mut Vec<RigidPartInstance>, bone: Bone, name: &'static str| {
+        let s = state(bone);
+        let o = orient(bone);
+        let span_vec = math::sub(s.tail.0, s.head.0);
+        let bone_length = s.length.0.max(1e-4);
+        let foot_drop = math::dot(span_vec, o[2]).max(0.0);
+        let horiz = math::dot(span_vec, math::scale(o[1], -1.0));
+        let fit_length = if horiz > 1e-4 { horiz } else { bone_length };
+        let sz = fit_length / ALBA_FOOT_BALL_Z;
+        let sx = sz;
+        let sy = if foot_drop > 1e-4 {
+            foot_drop / ALBA_FOOT_SOLE_Y
         } else {
-            bone_length
+            stature_scale
         };
-        let (size, offset) = profile.fit(fit_length, &proportions, mirrored, foot_drop);
-        let translation = math::add(state.head.0, math::transform_direction(orientation, offset));
-        let mut basis: [Vec3; 3] =
-            std::array::from_fn(|axis| math::scale(orientation[axis], size[axis]));
-        if let Some(tilt) = profile.tilt {
-            basis = tilt.map(|column| math::transform_direction(basis, column));
-        }
+        // Foot output_orientation has +90° X baked in: +X right, +Y heelward, +Z down.
+        // Map Alba (+X left, +Y up, +Z toeward) -> (-o[0], -o[2], -o[1]) (det = +1).
+        let basis = [
+            math::scale(o[0], -sx),
+            math::scale(o[2], -sy),
+            math::scale(o[1], -sz),
+        ];
         output.push(RigidPartInstance {
             bone,
-            mesh_node_name: profile.name,
-            model_matrix: math::affine(basis, translation),
-            base_rgba: [0.89, 0.89, 0.94, 1.0],
-            emissive_rgba: [1.0, 1.0, 1.0, 0.2],
-            mirrored,
+            mesh_node_name: name,
+            model_matrix: math::affine(basis, s.head.0),
+            base_rgba: BODY_BASE_RGBA,
+            emissive_rgba: BODY_EMISSIVE_RGBA,
+            mirrored: false,
         });
+    };
+
+    push_limb(output, LeftUpperLeg, "ThighL", ALBA_THIGH, leg_girth);
+    push_limb(output, LeftLowerLeg, "ShinL", ALBA_SHIN, leg_girth);
+    push_foot(output, LeftFoot, "FootL");
+    push_limb(output, RightUpperLeg, "ThighR", ALBA_THIGH, leg_girth);
+    push_limb(output, RightLowerLeg, "ShinR", ALBA_SHIN, leg_girth);
+    push_foot(output, RightFoot, "FootR");
+
+    push_limb(output, LeftUpperArm, "UpperArmL", ALBA_UPPER_ARM, arm_girth);
+    push_limb(output, LeftLowerArm, "ForearmL", ALBA_FOREARM, arm_girth);
+    push_limb(output, LeftHand, "HandL", ALBA_HAND_SPAN, hand_girth);
+    push_limb(
+        output,
+        RightUpperArm,
+        "UpperArmR",
+        ALBA_UPPER_ARM,
+        arm_girth,
+    );
+    push_limb(output, RightLowerArm, "ForearmR", ALBA_FOREARM, arm_girth);
+    push_limb(output, RightHand, "HandR", ALBA_HAND_SPAN, hand_girth);
+}
+
+fn push_alba_part(
+    output: &mut Vec<RigidPartInstance>,
+    bone: Bone,
+    name: &'static str,
+    orient: [Vec3; 3],
+    scale: Vec3,
+    translation: Vec3,
+) {
+    // Rotate Alba's +Z-forward / +X-left local frame by 180° around +Y into DangoFBT's
+    // -Z-forward / -X-left bone frame (det = +1, preserving CCW triangle winding).
+    let basis = [
+        math::scale(orient[0], -scale[0]),
+        math::scale(orient[1], scale[1]),
+        math::scale(orient[2], -scale[2]),
+    ];
+    output.push(RigidPartInstance {
+        bone,
+        mesh_node_name: name,
+        model_matrix: math::affine(basis, translation),
+        base_rgba: BODY_BASE_RGBA,
+        emissive_rgba: BODY_EMISSIVE_RGBA,
+        mirrored: false,
+    });
+}
+
+fn bridge_basis(span: Vec3, fallback: [Vec3; 3]) -> [Vec3; 3] {
+    let len = math::length(span);
+    if len <= 1e-4 {
+        return fallback;
+    }
+    let y = math::scale(span, len.recip());
+    let back_proj = math::sub(fallback[2], math::scale(y, math::dot(fallback[2], y)));
+    let back_len = math::length(back_proj);
+    if back_len > 1e-4 {
+        let z = math::scale(back_proj, back_len.recip());
+        let x = math::cross(y, z);
+        [x, y, z]
+    } else {
+        let right_proj = math::sub(fallback[0], math::scale(y, math::dot(fallback[0], y)));
+        let right_len = math::length(right_proj);
+        if right_len > 1e-4 {
+            let x = math::scale(right_proj, right_len.recip());
+            let z = math::cross(x, y);
+            [x, y, z]
+        } else {
+            fallback
+        }
     }
 }
 
@@ -558,14 +825,6 @@ fn bone_color(bone: Bone) -> LineColor {
     }
 }
 
-fn is_right_side(bone: Bone) -> bool {
-    use Bone::*;
-    (RightUpperLeg..=RightFoot).contains(&bone)
-        || (RightShoulder..=RightHand).contains(&bone)
-        || (RightThumbMetacarpal..=RightLittleDistal).contains(&bone)
-        || (RightBigToe..=RightLittleToe).contains(&bone)
-}
-
 struct Proportions {
     stature: f32,
     shoulders: f32,
@@ -599,231 +858,6 @@ fn positive_or(value: f32, fallback: impl FnOnce() -> f32) -> f32 {
         value
     } else {
         fallback()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Girth {
-    Stature,
-    Shoulders,
-    Hips,
-    Hand,
-    Neck,
-}
-
-enum Placement {
-    Span {
-        girth: Girth,
-        ratios: Vec3,
-        offset: Vec3,
-    },
-    Head,
-    Foot,
-    Finger,
-}
-
-struct Profile {
-    name: &'static str,
-    extent: f32,
-    placement: Placement,
-    tilt: Option<[Vec3; 3]>,
-}
-
-impl Profile {
-    fn span(name: &'static str, extent: f32, girth: Girth, ratios: Vec3, offset: Vec3) -> Self {
-        Self {
-            name,
-            extent,
-            placement: Placement::Span {
-                girth,
-                ratios,
-                offset,
-            },
-            tilt: None,
-        }
-    }
-
-    fn finger(name: &'static str, extent: f32) -> Self {
-        Self {
-            name,
-            extent,
-            placement: Placement::Finger,
-            tilt: Some(BEND_FINGER),
-        }
-    }
-
-    fn toe(name: &'static str, extent: f32, depth: f32) -> Self {
-        // +Y is back toward the ankle, so the painted cap stays tucked into the foot.
-        Self::span(
-            name,
-            extent,
-            Girth::Stature,
-            [1.0, 1.5, depth],
-            [0.0, 0.5, -0.02],
-        )
-    }
-
-    fn tilted(mut self, tilt: [Vec3; 3]) -> Self {
-        self.tilt = Some(tilt);
-        self
-    }
-
-    fn fit(&self, length: f32, p: &Proportions, mirrored: bool, foot_drop: f32) -> (Vec3, Vec3) {
-        let side = if mirrored { -1.0 } else { 1.0 };
-        let (mut size, offset) = match self.placement {
-            Placement::Span {
-                girth,
-                ratios: [width, span, depth],
-                offset: [x, y, z],
-            } => {
-                let girth = match girth {
-                    Girth::Stature => p.stature,
-                    Girth::Shoulders => p.shoulders,
-                    Girth::Hips => p.hips,
-                    Girth::Hand => p.hand,
-                    Girth::Neck => p.stature.powf(0.6),
-                };
-                (
-                    [width * girth, span * length / self.extent, depth * girth],
-                    [side * x * length, y * length, z * length],
-                )
-            }
-            Placement::Head => {
-                // A zero-length head still has a skull; only its girth follows stature.
-                let size = p.stature.sqrt().sqrt();
-                ([size, 1.04 * size, size], [0.0, 0.03 * size, 0.0])
-            }
-            Placement::Foot => {
-                let foot = length / 0.13;
-                (
-                    [0.91 * foot, 1.12 * foot, 1.1 * p.stature],
-                    [0.0, -0.1 * length, foot_drop - 0.1 * p.stature],
-                )
-            }
-            Placement::Finger => (
-                [p.hand, length / self.extent, p.hand],
-                [-0.003 * p.stature * side, -0.008 * p.stature * side, 0.0],
-            ),
-        };
-        size[0] *= side;
-        (size, offset)
-    }
-}
-
-const fn around_x(sin: f32, cos: f32) -> [Vec3; 3] {
-    [[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]]
-}
-
-const TILT_SHOULDER: [Vec3; 3] = around_x(-0.275_637_36, 0.961_261_7); // -16°
-const TILT_FOOT: [Vec3; 3] = around_x(-0.669_130_6, 0.743_144_8); // -42°
-const TILT_HAND: [Vec3; 3] = [
-    // Three Euler XYZ (5°, 180°, -5°)
-    [-0.996_194_7, -0.086_824_09, -0.007_596_123_5],
-    [-0.087_155_74, 0.992_403_86, 0.086_824_09],
-    [0.0, 0.087_155_74, -0.996_194_7],
-];
-const BEND_FINGER: [Vec3; 3] = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
-
-fn profile(bone: Bone) -> Profile {
-    use Bone::*;
-    use Girth::{Hand, Hips, Shoulders, Stature};
-
-    // Extents are abs(min.y) of each node's local POSITION accessor in body.glb.
-    // The tilt maps asset axes to bone axes before the latter are scaled.
-    let span =
-        |name, extent, girth, ratios, y| Profile::span(name, extent, girth, ratios, [0.0, y, 0.0]);
-    match bone {
-        Head => Profile {
-            name: "head",
-            extent: 0.095_952_75,
-            placement: Placement::Head,
-            tilt: None,
-        },
-        Neck => span("neck", 0.098_428_01, Girth::Neck, [1.0; 3], -0.1),
-        UpperChest => span(
-            "upper_chest",
-            0.157_484_89,
-            Shoulders,
-            [0.95, 1.0, 0.95],
-            -0.25,
-        ),
-        LowerChest => span(
-            "lower_chest",
-            0.146_686_67,
-            Shoulders,
-            [0.95, 1.0, 0.95],
-            -0.07,
-        ),
-        UpperWaist => span("upper_waist", 0.102_982_52, Hips, [1.0, 1.05, 1.0], 0.02),
-        LowerWaist => span("lower_waist", 0.103_702_13, Hips, [1.0; 3], -0.48),
-        Hip => span("hip", 0.040_340_602, Hips, [0.98, 0.95, 1.0], -2.6),
-        LeftUpperLeg | RightUpperLeg => span("upper_leg", 0.413_397_55, Hips, [1.0; 3], -0.1),
-        LeftLowerLeg | RightLowerLeg => {
-            span("lower_leg", 0.404_465_44, Hips, [1.0, 0.78, 1.0], -0.08)
-        }
-        LeftFoot | RightFoot => Profile {
-            name: "foot",
-            extent: 0.145_185_34,
-            placement: Placement::Foot,
-            tilt: Some(TILT_FOOT),
-        },
-        LeftShoulder | RightShoulder => Profile::span(
-            "shoulder",
-            0.177_508_06,
-            Stature,
-            [1.0; 3],
-            [0.05, -0.33, 0.0],
-        )
-        .tilted(TILT_SHOULDER),
-        LeftUpperArm | RightUpperArm => span(
-            "upper_arm",
-            0.255_912_9,
-            Shoulders,
-            [0.87, 1.0, 0.87],
-            -0.07,
-        ),
-        LeftLowerArm | RightLowerArm => span(
-            "lower_arm",
-            0.255_912_87,
-            Shoulders,
-            [0.89, 1.0, 0.89],
-            -0.03,
-        ),
-        LeftHand | RightHand => span("hand", 0.071_467_75, Hand, [1.0; 3], -0.1).tilted(TILT_HAND),
-        LeftThumbMetacarpal | RightThumbMetacarpal => {
-            Profile::finger("thumb_metacarpal", 0.029_053_558)
-        }
-        LeftThumbProximal | RightThumbProximal => Profile::finger("thumb_proximal", 0.016_202_24),
-        LeftThumbDistal | RightThumbDistal => Profile::finger("thumb_distal", 0.018_041_603),
-        LeftIndexProximal | RightIndexProximal => Profile::finger("index_proximal", 0.031_693_764),
-        LeftIndexIntermediate | RightIndexIntermediate => {
-            Profile::finger("index_intermediate", 0.017_938_737)
-        }
-        LeftIndexDistal | RightIndexDistal => Profile::finger("index_distal", 0.018_019_33),
-        LeftMiddleProximal | RightMiddleProximal => {
-            Profile::finger("middle_proximal", 0.036_221_57)
-        }
-        LeftMiddleIntermediate | RightMiddleIntermediate => {
-            Profile::finger("middle_intermediate", 0.020_501_379)
-        }
-        LeftMiddleDistal | RightMiddleDistal => Profile::finger("middle_distal", 0.018_019_33),
-        LeftRingProximal | RightRingProximal => Profile::finger("ring_proximal", 0.031_693_883),
-        LeftRingIntermediate | RightRingIntermediate => {
-            Profile::finger("ring_intermediate", 0.017_938_737)
-        }
-        LeftRingDistal | RightRingDistal => Profile::finger("ring_distal", 0.018_019_33),
-        LeftLittleProximal | RightLittleProximal => {
-            Profile::finger("little_proximal", 0.027_166_136)
-        }
-        LeftLittleIntermediate | RightLittleIntermediate => {
-            Profile::finger("little_intermediate", 0.015_376_035)
-        }
-        LeftLittleDistal | RightLittleDistal => Profile::finger("little_distal", 0.018_019_33),
-        LeftBigToe | RightBigToe => Profile::toe("big_toe", 0.038_978_882, 1.1),
-        LeftIndexToe | RightIndexToe => Profile::toe("index_toe", 0.026_887_044, 1.0),
-        LeftMiddleToe | RightMiddleToe => Profile::toe("middle_toe", 0.024_393_998, 1.0),
-        LeftRingToe | RightRingToe => Profile::toe("ring_toe", 0.021_137, 1.0),
-        LeftLittleToe | RightLittleToe => Profile::toe("little_toe", 0.013_035_346, 1.0),
     }
 }
 
@@ -1147,54 +1181,48 @@ mod tests {
     fn t_pose_meshes_are_finite_with_correct_winding() {
         let pose = t_pose();
         let instances = build_skeleton_instances(&pose, REFERENCE_HEIGHT_M);
-        assert_eq!(instances.len(), BONE_COUNT);
-        assert_eq!(instances.iter().filter(|part| part.mirrored).count(), 27);
-        for (part, bone) in instances.iter().zip(Bone::ALL) {
-            assert_eq!(part.bone, bone);
+        assert_eq!(instances.len(), BODY_PART_COUNT);
+        assert!(instances.iter().all(|part| !part.mirrored));
+        for part in &instances {
+            let bone = part.bone;
             assert!(part.model_matrix.iter().flatten().all(|n| n.is_finite()));
             let [x, y, z, _] = part.model_matrix.map(|[x, y, z, _]| [x, y, z]);
             let det = math::dot(x, math::cross(y, z));
-            assert!(det.abs() > 1e-4, "degenerate transform for {bone:?}");
-            assert_eq!(det < 0.0, part.mirrored, "incorrect winding for {bone:?}");
+            assert!(det > 1e-4, "degenerate or inverted transform for {bone:?}");
             let [nx, ny, nz] = part.normal_matrix();
             assert_near(math::dot(nx, x), 1.0);
             assert_near(math::dot(nx, z), 0.0);
             assert_near(math::dot(ny, y), 1.0);
             assert_near(math::dot(nz, z), 1.0);
         }
-        let (left, right) = (
-            &instances[Bone::LeftFoot.index()],
-            &instances[Bone::RightFoot.index()],
-        );
-        assert_eq!(left.mesh_node_name, "foot");
-        assert_eq!(left.mesh_node_name, right.mesh_node_name);
+        let left = instances
+            .iter()
+            .find(|part| part.bone == Bone::LeftFoot)
+            .unwrap();
+        let right = instances
+            .iter()
+            .find(|part| part.bone == Bone::RightFoot)
+            .unwrap();
+        assert_eq!(left.mesh_node_name, "FootL");
+        assert_eq!(right.mesh_node_name, "FootR");
     }
 
     #[test]
-    fn zero_length_head_scales_by_stature_and_toes_tuck_into_foot() {
+    fn zero_length_head_scales_by_stature_and_faces_forward() {
         let pose = t_pose();
         let meshes = build_skeleton_instances(&pose, REFERENCE_HEIGHT_M * 2.0);
-        let head = &meshes[Bone::Head.index()];
-        let size = 2.0_f32.powf(0.25);
+        let head = &meshes[0];
+        let size = 0.84 * 2.0_f32.powf(0.25);
+        assert_eq!(head.bone, Bone::Head);
         assert_eq!(pose.bones[Bone::Head.index()].length.0, 0.0);
-        assert_near(head.model_matrix[0][0], size);
-        assert_near(head.model_matrix[1][1], 1.04 * size);
+        // Alba +X (left) maps to world -X and Alba +Z (forward) maps to world -Z.
+        assert_near(head.model_matrix[0][0], -size);
+        assert_near(head.model_matrix[1][1], size);
+        assert_near(head.model_matrix[2][2], -size);
         assert_near(
             head.model_matrix[3][1],
-            pose.bones[Bone::Head.index()].head.0[1] + 0.03 * size,
+            pose.bones[Bone::Head.index()].head.0[1] - ALBA_HEAD_EYE_Y * size,
         );
-        for toe in [Bone::LeftBigToe, Bone::RightBigToe] {
-            let state = &pose.bones[toe.index()];
-            let mesh = &meshes[toe.index()];
-            let tip = mul_vec4(&mesh.model_matrix, [0.0, -0.038_978_882, 0.0, 1.0]);
-            let sole_offset = math::transform_direction(
-                math::rotation_columns(state.output_orientation.xyzw()),
-                [0.0, 0.0, -0.02 * state.length.0],
-            );
-            for (computed, expected) in tip.into_iter().zip(math::add(state.tail.0, sole_offset)) {
-                assert_near(computed, expected);
-            }
-        }
     }
 
     #[test]
@@ -1241,16 +1269,21 @@ mod tests {
         ankle_pose.bones[foot_idx].tail.0 = [head[0], head[1] - 0.07, head[2] - 0.115];
         ankle_pose.bones[foot_idx].length = dangofbt_domain::Metres(0.07_f32.hypot(0.115));
 
-        let flat_foot = &build_skeleton_instances(&flat_pose, REFERENCE_HEIGHT_M)[foot_idx];
-        let ankle_foot = &build_skeleton_instances(&ankle_pose, REFERENCE_HEIGHT_M)[foot_idx];
+        let flat_foot = build_skeleton_instances(&flat_pose, REFERENCE_HEIGHT_M)
+            .into_iter()
+            .find(|part| part.bone == Bone::LeftFoot)
+            .unwrap();
+        let ankle_foot = build_skeleton_instances(&ankle_pose, REFERENCE_HEIGHT_M)
+            .into_iter()
+            .find(|part| part.bone == Bone::LeftFoot)
+            .unwrap();
 
-        // Foot mesh X width and Y span must match the horizontal length, not the 17%-longer diagonal.
+        // Foot width (local X -> world -X) and forward length (local Z -> world -Z) must match
+        // the horizontal foot span rather than the 17%-longer diagonal.
         assert_near(ankle_foot.model_matrix[0][0], flat_foot.model_matrix[0][0]);
-        assert_near(ankle_foot.model_matrix[1][2], flat_foot.model_matrix[1][2]);
-        // Vertical position shifts downward by foot_drop (0.07 m along world -Y).
-        assert_near(
-            flat_foot.model_matrix[3][1] - ankle_foot.model_matrix[3][1],
-            0.07,
-        );
+        assert_near(ankle_foot.model_matrix[2][2], flat_foot.model_matrix[2][2]);
+        // The sole at local y = -ALBA_FOOT_SOLE_Y touches world y = ankle_y - 0.07.
+        let sole = mul_vec4(&ankle_foot.model_matrix, [0.0, -ALBA_FOOT_SOLE_Y, 0.0, 1.0]);
+        assert_near(head[1] - sole[1], 0.07);
     }
 }

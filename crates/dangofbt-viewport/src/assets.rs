@@ -51,6 +51,7 @@ pub(crate) struct Vertex {
     pub(crate) position: Vec3,
     pub(crate) normal: Vec3,
     pub(crate) uv: [f32; 2],
+    pub(crate) color: [f32; 3],
 }
 
 #[derive(Debug)]
@@ -183,12 +184,14 @@ impl Model<'_> {
         let positions = reader.read_positions().ok_or("missing POSITION data")?;
         let normals = reader.read_normals().ok_or("missing NORMAL data")?;
         let mut uv = reader.read_tex_coords(uv_set).map(|value| value.into_f32());
+        let mut colors = reader.read_colors(0).map(|value| value.into_rgb_f32());
         let vertices: Vec<_> = positions
             .zip(normals)
             .map(|(position, normal)| Vertex {
                 position,
                 normal,
                 uv: uv.as_mut().and_then(Iterator::next).unwrap_or_default(),
+                color: colors.as_mut().and_then(Iterator::next).unwrap_or([1.0; 3]),
             })
             .collect();
         let indices: Vec<_> = reader.read_indices().map_or_else(
@@ -332,16 +335,19 @@ fn unit_cone() -> MeshPrimitive {
                 position: [a0.cos(), 0.0, a0.sin()],
                 normal: [a0.cos() * slope_r, slope_y, a0.sin() * slope_r],
                 uv: [0.0, 0.0],
+                color: [1.0; 3],
             },
             Vertex {
                 position: [0.0, 1.0, 0.0],
                 normal: [am.cos() * slope_r, slope_y, am.sin() * slope_r],
                 uv: [0.5, 1.0],
+                color: [1.0; 3],
             },
             Vertex {
                 position: [a1.cos(), 0.0, a1.sin()],
                 normal: [a1.cos() * slope_r, slope_y, a1.sin() * slope_r],
                 uv: [1.0, 0.0],
+                color: [1.0; 3],
             },
         ]);
         indices.extend([base, base + 2, base + 1]);
@@ -351,6 +357,7 @@ fn unit_cone() -> MeshPrimitive {
         position: [0.0, 0.0, 0.0],
         normal: [0.0, -1.0, 0.0],
         uv: [0.5, 0.5],
+        color: [1.0; 3],
     });
     for i in 0..SEGMENTS {
         let a = std::f32::consts::TAU * (i as f32) / (SEGMENTS as f32);
@@ -358,6 +365,7 @@ fn unit_cone() -> MeshPrimitive {
             position: [a.cos(), 0.0, a.sin()],
             normal: [0.0, -1.0, 0.0],
             uv: [0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()],
+            color: [1.0; 3],
         });
     }
     for i in 0..SEGMENTS {
@@ -390,6 +398,7 @@ fn unit_box() -> MeshPrimitive {
                 position,
                 normal,
                 uv: [u, v],
+                color: [1.0; 3],
             });
         }
         indices.extend([0, 1, 2, 0, 2, 3].map(|index| start + index));
@@ -420,6 +429,7 @@ mod tests {
                     .iter()
                     .chain(&vertex.normal)
                     .chain(&vertex.uv)
+                    .chain(&vertex.color)
                     .all(|x| x.is_finite())
             );
             for (axis, x) in vertex.position.into_iter().enumerate() {
@@ -432,22 +442,27 @@ mod tests {
     }
 
     #[test]
-    fn body_has_both_painted_sides_for_every_rigid_part() {
+    fn body_provides_shaded_primitives_for_every_rigid_part() {
         let assets_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let assets = ViewportAssets::load_from_dir(&assets_dir).expect("load application assets");
-        for part in build_skeleton_instances(&t_pose(), 1.7) {
+        let parts = build_skeleton_instances(&t_pose(), 1.7);
+        assert_eq!(parts.len(), assets.body.len());
+        let mut saw_ao_variation = false;
+        for part in parts {
             let meshes = &assets.body[part.mesh_node_name];
-            assert_eq!(meshes.len(), 2, "{}", part.mesh_node_name);
-            assert_eq!(meshes[0].texture, Some(0));
-            assert_eq!(meshes[1].texture, Some(1));
+            assert!(!meshes.is_empty(), "{}", part.mesh_node_name);
             for mesh in meshes {
                 bounds(mesh);
+                if mesh
+                    .vertices
+                    .iter()
+                    .any(|v| v.color[0] < 0.9 && v.color[0] > 0.0)
+                {
+                    saw_ao_variation = true;
+                }
             }
         }
-        for texture in &assets.textures[..2] {
-            assert_eq!((texture.width, texture.height), (144, 144));
-            assert_eq!(texture.rgba.len(), 144 * 144 * 4);
-        }
+        assert!(saw_ao_variation, "expected baked vertex AO in body.glb");
         assert_eq!(bounds(&assets.fallback), [[-0.5; 3], [0.5; 3]]);
     }
 
