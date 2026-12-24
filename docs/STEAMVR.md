@@ -69,7 +69,7 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 ## Check your skeleton in VR
 
-Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux package. Use the DangoFBT driver with SteamVR room setup complete. Check the floor level, put on your trackers and complete a full reset and mounting calibration.
+Open **Check skeleton in VR** from the top bar of **Body proportions** (**Height & legs**, **Manual**, **AutoBone**, or **Game offsets**) in the Windows or Linux package. Use the DangoFBT driver with SteamVR room setup complete. Check the floor level, put on your trackers and complete a full reset and mounting calibration.
 
 1. Choose **Joint measurements**, a joint and the controller in your free hand. Close the dashboard and look down. The cyan skeleton follows DangoFBT’s physical pose, before game offsets. Amber dots show estimated tracker positions.
 2. The white dot starts at the controller’s tracking origin. Adjust **Contact point** until it sits where the controller touches your body. The axes turn with the controller. Check the point against a known surface before measuring.
@@ -81,13 +81,15 @@ Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux pac
 
 Use the layer switches to compare your cyan physical skeleton with the dashed pink game skeleton and yellow binding points. Enable **Use game offsets** and save the adjustments you want to compare first. The points show the target positions, including those without a route. Measuring a joint always uses the physical skeleton, even if you hide it.
 
-You can adjust manual body proportions in real time while the VR check stays active. On wide windows, the VR check controls dock beside the proportions list and share the right pane with **3D preview**; switching to **3D preview** keeps the VR overlay running and shows a compact bar with live readings and quick layer switches. On narrow windows, closing the floating panel (or selecting **Hide panel**) keeps the VR check running in the same bar until you select **Stop VR check**.
+You can adjust body proportions or game offsets in real time while the VR check stays active across workspace tabs. On wide windows, the VR check controls dock beside the active editor and share the right pane with **3D preview**; switching to **3D preview** keeps the VR overlay running and shows a compact bar with live readings and quick layer switches. On narrow windows, closing the floating panel (or selecting **Hide panel**) keeps the VR check running in the same bar until you select **Stop VR check**.
+
+To measure any arbitrary 3D span (such as hip width, shoulder width, or limb length), switch to **Free tape**. Close the dashboard, hold the controller’s trigger at point A, move to point B while watching the golden 3D ruler segment and midpoint centimetre readout in the headset, and release the trigger to lock the 3D distance, vertical ΔY, and horizontal span (taps shorter than 2 cm are ignored). Select a target bone length to apply the measured distance directly.
 
 To record a strap location, choose **Tracker position** and the segment the tracker is assigned to. Place the dot at the center of the case, squeeze the trigger, then choose **Save tracker position**. The green dot and the desktop preview follow that point as the segment turns. The position belongs to the segment in your user profile. Measure again after moving the strap, or choose **Use estimated position**. This changes the preview, not mounting rotation, joint locations or game output.
 
 If you move or turn the play space with OVR Advanced Settings, the skeleton, controller dot and marks follow SteamVR’s standing origin together. The measurements still use your physical floor and joints.
 
-**Stop VR check** closes the overlay. Hiding the panel or switching to **3D preview** keeps the overlay running. Switching joints keeps marks for the same controller and contact point. A reset or change of proportions clears the marks while keeping the live overlay active. Switching profiles or leaving the manual page ends the check.
+**Stop VR check** closes the overlay. Hiding the panel or switching to **3D preview** keeps the overlay running. Switching joints keeps marks for the same controller and contact point. A reset or change of proportions clears the marks while keeping the live overlay active. Switching profiles or leaving the Body Proportions workspace ends the check.
 
 ## Guided calibration in a headset
 
@@ -186,12 +188,13 @@ VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full*
 
 ## Adjust virtual tracker positions
 
-If a game binds a tracker to the wrong spot, open **Settings → Bone Routing → Edit game offsets**. Start with zero offsets. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
+If a game binds a tracker to the wrong spot, open the **Game offsets** tab in **Body proportions** (or **Settings → Bone Routing → Edit game offsets**). Start with zero offsets. Controls are grouped into **Game proportions** (Arm / Leg / Torso) and **Binding point offsets** (Chest / Hip / Knee / Foot / Elbow), each with its own layer switch beside the 3D skeleton preview. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
 
-1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons above it. Turn on **Close-up** to isolate one point.
+1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons beside it. Turn on **Close-up** to isolate one point.
 2. Move the solid preview dot up to 15 cm in either direction on each axis. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh.
-3. Turn on **Use game offsets** to try changes in the game as you drag. Switch it off to compare with the original positions. **Save offsets** keeps the values for this user profile. **Cancel** or leaving the editor discards unsaved changes. You can switch back to the game or close the SteamVR dashboard without leaving the editor.
-4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
+3. Use the quick **Full Reset**, **Yaw Reset**, and **Mounting Calibration** buttons in the preview header (or top card in Settings) at any time without discarding your unsaved draft.
+4. Turn on **Use game offsets** to try changes in the game as you drag. Switch it off to compare with the original positions. **Save offsets** keeps the values for this user profile. **Cancel** discards unsaved changes; navigating away with unsaved edits prompts you to **Save & switch**, **Discard & switch**, or **Cancel**. You can switch back to the game or close the SteamVR dashboard without leaving the editor.
+5. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
 **Foot Shift** in **Body proportions** sets the ankle’s position relative to the knee. It turns with the shin. A game binding offset starts at the end of the foot segment and turns with the foot. If your ankle is in the right place but the game binds the tracker too far forward, adjust **Forward / back** on the foot. Leave **Foot Shift** alone.
 

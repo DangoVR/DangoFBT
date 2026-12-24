@@ -31,6 +31,25 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   or testing.
 - Check and allow unrestricted background battery usage in Android **Remote HID receivers**
   so USB forwarding stays active in the background and when the screen turns off.
+- Measure arbitrary 3D distances in **Check skeleton in VR** with the new **Free tape** mode:
+  hold the controller trigger from point A to point B to see a golden 3D ruler segment and
+  midpoint centimetre readout in the headset, inspect vertical ΔY and horizontal span, and
+  apply the distance directly to hip width, shoulder width, or limb lengths.
+- Run **Full Reset**, **Yaw Reset**, and **Mounting Calibration** directly from **Game offsets**
+  without discarding unsaved drafts.
+
+### Changed
+
+- Unified **Body proportions** into a 4-tab workspace (**Height & legs**, **Manual**,
+  **AutoBone**, and **Game offsets**) that shares an unobstructed side-by-side 3D skeleton
+  preview and keeps **Check skeleton in VR** active across tab switches.
+- Redesigned **Game offsets** with grouped **Game proportions** and **Binding point offsets**
+  layer controls, a sticky Save/Cancel bar in the workspace, and a leave confirmation prompt
+  (**Save & switch**, **Discard & switch**, or **Cancel**) whenever navigating away with
+  unsaved changes.
+- Relaxed **Quick Measure Legs** grip-tilt and repeat-spread tolerances (`20°` soft warning /
+  `35°` hard limit; `1.5 cm` warning / `3.0 cm` limit), adding live tilt feedback, a SteamVR
+  room-floor option to skip bending down, and single-sample undo.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
