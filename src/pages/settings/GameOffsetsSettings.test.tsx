@@ -559,3 +559,37 @@ test("router leave guard protects all exits and survives avatar remounts", async
   expect(app.texts()).toContain("route:/settings/game-offsets");
   expect(app.value(up)).toBe("4");
 });
+
+test("unified layout places grouped controls left of preview in Settings and pins full-height preview plus action bar in workspace mode", async () => {
+  const settingsApp = await open(fixture, { ...options, width: 960, height: 920 });
+  const settingsControls = settingsApp.layout("id:game-offsets-controls-pane")!;
+  const settingsPreview = settingsApp.layout("id:game-offsets-preview-pane")!;
+  expect(settingsApp.shows("id:game-offsets-proportions-group")).toBe(true);
+  expect(settingsApp.shows("id:game-offsets-points-group")).toBe(true);
+  expect(settingsControls.x + settingsControls.width).toBeLessThanOrEqual(settingsPreview.x + 1);
+
+  const wsApp = await open(fixture, { ...options, width: 1280, height: 860 });
+  await wsApp.host.send("embedded", true);
+  await wsApp.waitFor("id:game-offsets-workspace-split");
+  const wsControls = wsApp.layout("id:game-offsets-controls-pane")!;
+  const wsPreviewPane = wsApp.layout("id:game-offsets-preview-pane")!;
+  const wsViewport = wsApp.layout("id:game-offsets-preview")!;
+  const wsActionBar = wsApp.layout("id:game-offsets-action-bar")!;
+  const wsQuickCal = wsApp.layout("id:quick-calibration-bar")!;
+  expect(wsControls.x + wsControls.width).toBeLessThanOrEqual(wsPreviewPane.x + 1);
+  expect(wsPreviewPane.width).toBeGreaterThanOrEqual(380);
+  expect(wsViewport.height).toBeGreaterThanOrEqual(360);
+  expect(wsActionBar.y + wsActionBar.height).toBeLessThanOrEqual(861);
+  // Quick calibration lives at the top of the right preview pane in workspace mode.
+  expect(wsQuickCal.x).toBeGreaterThanOrEqual(wsPreviewPane.x - 1);
+  expect(wsQuickCal.y + wsQuickCal.height).toBeLessThanOrEqual(wsViewport.y + 2);
+
+  // Compact workspace stacks preview below controls with a collapse toggle keeping quick calibration visible.
+  const compactWs = await open(fixture, { ...options, width: 760, height: 820 });
+  await compactWs.host.send("embedded", true);
+  await compactWs.waitFor("id:game-offsets-toggle-preview-pane");
+  expect(compactWs.shows("id:game-offsets-preview")).toBe(true);
+  await compactWs.press("id:game-offsets-toggle-preview-pane");
+  expect(compactWs.shows("id:game-offsets-preview")).toBe(false);
+  expect(compactWs.shows("id:quick-calibration-bar")).toBe(true);
+});

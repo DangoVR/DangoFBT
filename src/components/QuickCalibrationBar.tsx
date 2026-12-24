@@ -24,6 +24,8 @@ export interface QuickCalibrationBarProps {
   onSelectMountingMethod?: (method: MountingMethodChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
   audio?: ResetCountdownAudio;
   resetDelaysMs?: () => Partial<ResetDelaysMs>;
+  /** Omit outer top border and default padding when embedded inside a custom header container. */
+  bare?: boolean;
   /** Extra trailing actions (e.g. jump to body proportions). */
   trailing?: () => import("nsh").JSX.Element;
 }
@@ -205,7 +207,10 @@ export function QuickCalibrationBar(props: QuickCalibrationBarProps) {
         : undefined;
 
   return (
-    <View testID="quick-calibration-bar" class="gap-1.5 border-t border-border/60 px-3 py-2">
+    <View
+      testID="quick-calibration-bar"
+      class={props.bare ? "gap-1.5" : "gap-1.5 border-t border-border/60 px-3 py-2"}
+    >
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Button

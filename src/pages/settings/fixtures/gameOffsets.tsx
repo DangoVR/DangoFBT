@@ -1,4 +1,4 @@
-import { batch, cleanup, host, mount, Scroll, signal, Text } from "nsh";
+import { batch, cleanup, host, mount, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { createEngineStore, createRouter, type RouteId } from "../../../store";
@@ -36,12 +36,14 @@ mount(() => {
   const preview = signal<GameOffsetEdit | null>(null);
   const active = signal(true);
   const mounted = signal(true);
+  const embedded = signal(false);
   const mountingMethod = signal<"unknown" | "step" | "pose" | "manual">("step");
   const selectedMethods = signal<string[]>([]);
   const router = createRouter("/onboarding/body-proportions/manual");
   router.navigate("/settings/game-offsets", { alonePage: true });
   host.on<boolean>("active", active.set);
   host.on<boolean>("mounted", mounted.set);
+  host.on<boolean>("embedded", embedded.set);
   host.on<"unknown" | "step" | "pose" | "manual">("mountingMethod", mountingMethod.set);
   host.on<RouteId>("navigate", (to) => router.navigate(to));
   host.on("goBack", () => { router.goBack(); });
@@ -120,25 +122,43 @@ mount(() => {
   };
   return (
     <Window id="main" title="Game offsets">
-      <Scroll class="flex-1">
-        <If when={mounted() && router.route() === "/settings/game-offsets"}>
-          <GameOffsetsSettings
-            store={store}
-            settings={settings}
-            router={router}
-            resetDelaysMs={() => ({ full: 0, yaw: 0, mounting: 0 })}
-            onSelectMountingMethod={async (method, algorithm) => {
-              selectedMethods.set([...selectedMethods(), algorithm ? `${method}:${algorithm}` : method]);
-              mountingMethod.set(method);
-            }}
-          />
-        </If>
-        <Text>{`preview:${JSON.stringify(preview())}`}</Text>
-        <Text>{`resets:${resets().join(",")}`}</Text>
-        <Text>{`route:${router.route()}`}</Text>
-        <Text>{`methods:${selectedMethods().join(",")}`}</Text>
-        <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>
-      </Scroll>
+      <If when={embedded()} else={(
+        <Scroll class="flex-1">
+          <If when={mounted() && router.route() === "/settings/game-offsets"}>
+            <GameOffsetsSettings
+              store={store}
+              settings={settings}
+              router={router}
+              resetDelaysMs={() => ({ full: 0, yaw: 0, mounting: 0 })}
+              onSelectMountingMethod={async (method, algorithm) => {
+                selectedMethods.set([...selectedMethods(), algorithm ? `${method}:${algorithm}` : method]);
+                mountingMethod.set(method);
+              }}
+            />
+          </If>
+          <Text>{`preview:${JSON.stringify(preview())}`}</Text>
+          <Text>{`resets:${resets().join(",")}`}</Text>
+          <Text>{`route:${router.route()}`}</Text>
+          <Text>{`methods:${selectedMethods().join(",")}`}</Text>
+          <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>
+        </Scroll>
+      )}>
+        <View class="min-h-0 flex-1 flex-col">
+          <If when={mounted() && router.route() === "/settings/game-offsets"}>
+            <GameOffsetsSettings
+              store={store}
+              settings={settings}
+              router={router}
+              embeddedInWorkspace
+              resetDelaysMs={() => ({ full: 0, yaw: 0, mounting: 0 })}
+              onSelectMountingMethod={async (method, algorithm) => {
+                selectedMethods.set([...selectedMethods(), algorithm ? `${method}:${algorithm}` : method]);
+                mountingMethod.set(method);
+              }}
+            />
+          </If>
+        </View>
+      </If>
     </Window>
   );
 });

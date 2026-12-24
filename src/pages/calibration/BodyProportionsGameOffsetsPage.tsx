@@ -1,7 +1,8 @@
-import { computed, LayoutAnimation, reduceMotion, Scroll, View, windowSize } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, View, windowSize } from "nsh";
 import type { QuickMountingMethod, QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore } from "../../store";
+import { Tabs } from "../../ui";
 import { GameOffsetsSettings, type SettingsBackend } from "../settings";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
@@ -22,6 +23,9 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
   const showDockedBodyCheck = computed(() =>
     Boolean(props.bodyCheckController?.available() && dockedBodyCheck()
       && props.bodyCheckController.state() !== "off" && props.bodyCheckController.panelOpen()),
+  );
+  const showBodyCheckTabs = computed(() =>
+    Boolean(props.bodyCheckController?.available() && dockedBodyCheck() && props.bodyCheckController.active()),
   );
   const showActiveBodyCheckBar = computed(() =>
     Boolean(props.bodyCheckController?.available() && props.bodyCheckController.active()
@@ -53,26 +57,45 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
           </View>
         )}
       </If>
-      <View class="min-h-0 flex-1 flex-col lg:flex-row">
-        <Scroll class="min-h-0 min-w-0 flex-1" contentClass="p-3 sm:p-4">
-          <GameOffsetsSettings
-            store={props.store}
-            settings={props.settings}
-            router={props.router}
-            audio={props.audio}
-            resetDelaysMs={props.resetDelaysMs}
-            onSelectMountingMethod={props.onSelectMountingMethod}
-            embeddedInWorkspace
+      <GameOffsetsSettings
+        store={props.store}
+        settings={props.settings}
+        router={props.router}
+        audio={props.audio}
+        resetDelaysMs={props.resetDelaysMs}
+        onSelectMountingMethod={props.onSelectMountingMethod}
+        embeddedInWorkspace
+        onBeforeLayoutChange={animatePane}
+        showAsideTabs={() => showBodyCheckTabs()}
+        renderAsideTabs={() => (
+          <View class="shrink-0 border-t border-border px-3 py-2">
+            <Tabs
+              testID="body-check-pane-tabs"
+              size="sm"
+              options={[
+                { value: "vr", label: props.store.t("body-check-panel-tab") },
+                { value: "preview", label: props.store.t("body-check-preview-tab") },
+              ]}
+              value={props.bodyCheckController?.panelOpen() ? "vr" : "preview"}
+              onChange={({ value }) => {
+                animatePane();
+                if (value === "vr") props.bodyCheckController?.openPanel();
+                else props.bodyCheckController?.hidePanel();
+              }}
+            />
+          </View>
+        )}
+        showAsideOverride={() => showDockedBodyCheck()}
+        renderAsideOverride={() => (
+          <BodyCheckPanel
+            controller={props.bodyCheckController!}
+            showHeader={!showBodyCheckTabs()}
+            showHide={false}
+            topBorder
+            onBeforeLayoutChange={animatePane}
           />
-        </Scroll>
-        <If when={showDockedBodyCheck() ? props.bodyCheckController ?? null : null}>
-          {(ctrl) => (
-            <View testID="body-check-docked-pane" class="min-h-0 w-96 shrink-0 flex-col border-s border-border bg-background">
-              <BodyCheckPanel controller={ctrl()} showHeader showHide onBeforeLayoutChange={animatePane} />
-            </View>
-          )}
-        </If>
-      </View>
+        )}
+      />
       <If when={props.bodyCheckController?.available() && !dockedBodyCheck() ? props.bodyCheckController : null}>
         {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
       </If>
