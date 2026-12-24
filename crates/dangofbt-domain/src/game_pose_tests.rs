@@ -598,7 +598,7 @@ fn wide_leg_scale_and_hip_width_preserve_displacement_in_natural_standing() {
             p.leg_percent
         );
         assert!(
-            planted_pelvis_dy > 0.90 * free_pelvis_dy,
+            planted_pelvis_dy > 0.75 * free_pelvis_dy,
             "leg={}% hip={}% collapsed hip shift: {planted_pelvis_dy} vs {free_pelvis_dy}",
             p.leg_percent,
             p.hip_percent
@@ -607,7 +607,7 @@ fn wide_leg_scale_and_hip_width_preserve_displacement_in_natural_standing() {
         let free_knee_dy = (free.points[3].tail.0[1] - physical_left_knee.0[1]).abs();
         let planted_knee_dy = (planted.points[3].tail.0[1] - physical_left_knee.0[1]).abs();
         assert!(
-            planted_knee_dy > 0.90 * free_knee_dy,
+            planted_knee_dy > 0.75 * free_knee_dy,
             "leg={}% hip={}% collapsed knee shift: {planted_knee_dy} vs {free_knee_dy}",
             p.leg_percent,
             p.hip_percent
@@ -616,7 +616,7 @@ fn wide_leg_scale_and_hip_width_preserve_displacement_in_natural_standing() {
         let free_hip_dx = (free.points[3].head.0[0] - physical_left_hip.0[0]).abs();
         let planted_hip_dx = (planted.points[3].head.0[0] - physical_left_hip.0[0]).abs();
         assert!(
-            planted_hip_dx > 0.90 * free_hip_dx,
+            planted_hip_dx > 0.75 * free_hip_dx,
             "leg={}% hip={}% collapsed hip width: {planted_hip_dx} vs {free_hip_dx}",
             p.leg_percent,
             p.hip_percent

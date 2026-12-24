@@ -24,7 +24,7 @@ pub struct GamePose {
 }
 
 const LEGS: [[crate::Bone; 2]; 2] = [[LeftUpperLeg, LeftLowerLeg], [RightUpperLeg, RightLowerLeg]];
-const CONTACT_TOLERANCE: f32 = 0.015;
+const CONTACT_TOLERANCE: f32 = 0.005;
 const CUSP_TOLERANCE: f32 = 0.0005;
 
 pub fn game_pose(

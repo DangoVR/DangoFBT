@@ -443,3 +443,73 @@ pub struct BridgeTopology {
     pub active_routes: [u8; BONE_COUNT],
     pub driver_trackers: Box<[(TrackerKey, Option<Bone>, TrackerStatus)]>,
 }
+
+#[cfg(test)]
+mod summary_codec_tests {
+    use super::*;
+    use dangofbt_domain::ActiveStatus;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn tracker_summary_bincode_round_trip_omits_transient_accel_anomaly() {
+        let summary = TrackerSummary {
+            key: TrackerKey {
+                slot: 3,
+                generation: NonZeroU64::new(2).unwrap(),
+            },
+            row_revision: Revision(9),
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {
+                wireless_addr: [0, 1, 2, 3, 4, 5],
+            }),
+            hardware: None,
+            dongle_id: None,
+            assigned_bone: Some(Bone::Hip),
+            status: TrackerStatus::Active(ActiveStatus::Ok),
+            tps: 100,
+            battery_pct: Some(0.85),
+            battery_volts: Some(4.05),
+            battery_runtime_us: Some(123_456),
+            temp_c: Some(31.5),
+            rssi_dbm: Some(-42),
+            ping_ms: Some(4),
+            rotation_deg: Some([1.0, 2.0, 3.0]),
+            raw_rotation_deg: Some([4.0, 5.0, 6.0]),
+            rotation_xyzw: Some([0.0, 0.0, 0.0, 1.0]),
+            accel_mps2: Some([0.1, 0.2, 0.3]),
+            position_m: None,
+            mag_ut: None,
+            packet_loss_pct: Some(0.5),
+            packets_received: Some(500),
+            packets_lost: Some(2),
+            total_packets_received: Some(1000),
+            total_packets_lost: Some(4),
+            continuous_calibration_yaw_deg: Some(1.5),
+            continuous_calibration_sigma_deg: Some(0.8),
+            mounting: None,
+            mounting_orientation: None,
+            mounting_reset_orientation: None,
+            last_mounting_method: MountingMethod::Step,
+            bone_offset: None,
+            mounting_fixed: true,
+            mounting_mismatch_deg: Some(6.5),
+            accel_calibration_anomaly_mps2: Some(1.73),
+            continuous_calibration_locked: true,
+            drift_rate_deg_per_min: Some(0.4),
+            drift_stability_deg_per_min: Some(0.2),
+            fallback_active: false,
+            warmup_state: TrackerWarmupState::Stable,
+            firmware_state: TrackerFirmwareState::default(),
+        };
+        let config = bincode::config::standard();
+        let bytes = bincode::encode_to_vec(&summary, config).unwrap();
+        let (decoded, len): (TrackerSummary, usize) =
+            bincode::decode_from_slice(&bytes, config).unwrap();
+        assert_eq!(len, bytes.len());
+        assert_eq!(decoded.key, summary.key);
+        assert_eq!(decoded.assigned_bone, summary.assigned_bone);
+        assert_eq!(decoded.mounting_mismatch_deg, Some(6.5));
+        assert_eq!(decoded.accel_calibration_anomaly_mps2, None);
+        assert_eq!(decoded.warmup_state, TrackerWarmupState::Stable);
+        assert_eq!(decoded.total_packets_received, Some(1000));
+    }
+}
