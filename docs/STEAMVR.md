@@ -204,7 +204,7 @@ Game offsets leave your physical skeleton, VMC output and motion recordings unch
 
 In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. **Knee height**, **Chest length** and **Elbow position** each allow adjustments from −10 to +10 cm. Start with small changes and check **Live** before you save.
 
-- **Leg proportions**. Adjust **Total leg length** (90–110%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
+- **Leg proportions**. Adjust **Total leg length** (75–125%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
 - **Torso proportions**. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
 - **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. When the wrist is beyond reach, the game arm extends toward it and the editor shows the gap. The controller stays in place. If wrist tracking drops out, that elbow moves back to the physical pose over a short transition. The reverse happens when tracking returns.
 
@@ -225,7 +225,7 @@ Enable **Receive avatar information** under **Settings → VRChat OSC**. When Da
 - Open **Saved avatar profiles** to copy proportions into the draft or delete a saved set. Deleting the active set restores the general proportions.
 - Save before switching avatars. A switch discards unsaved edits. An unknown avatar uses the general proportions. **Clear recognition** returns to those proportions without deleting any saved set or turning off reception. Use it if you disconnect a manually configured client.
 
-Check **Last saved in VRChat** and use **Read again** after changing VRChat settings. **Height** fits the avatar by stature rather than arm span. In [VRChat IK 2.0](https://docs.vrchat.com/docs/ik-20-features-and-options#lock-types), **Lock Head** and **Lock Hip** use only the chest tracker’s rotation. **Lock Both** also uses its position. These settings do not disable DangoFBT adjustments. Recalibrate inside VRChat after changing output positions.
+Check **Last saved in VRChat** and use **Read again** after changing VRChat settings. **Height** fits the avatar by stature rather than arm span. In [VRChat IK 2.0](https://docs.vrchat.com/docs/ik-20-features-and-options#lock-types), **Lock Head** and **Lock Hip** use only the chest tracker’s rotation. **Lock Both** also uses its position. These settings do not disable DangoFBT adjustments. Enable **Game proportions** and **Use game offsets** before recalibrating inside VRChat; static standing shifts are absorbed by VRChat's standing calibration, so the change shows mainly when sitting, squatting, or kneeling.
 
 ## Using VRChat OSC with SteamVR
 
@@ -249,7 +249,7 @@ On Windows and Linux, the tracking checklist links to VRChat OSC settings when t
 
 ## Windows socket conflicts
 
-A file named `%TEMP%\DangoFBTRpc` (or compatibility `%TEMP%\SlimeVRRpc`) can cause Windows error `10048` even when no server is running. DangoFBT listens concurrently on primary `DangoFBTRpc` and non-fatal compatibility `SlimeVRRpc` (disableable via `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1`). DangoFBT reuses the default path after removing a confirmed stale socket. If an ordinary file blocks `%TEMP%\DangoFBTRpc`, it leaves the file intact and listens on `%TEMP%\dangofbt\DangoFBTRpc`. The `desktop-ipc` log shows both bound paths.
+A file named `%TEMP%\DangoFBTRpc` (or compatibility `%TEMP%\SlimeVRRpc`) can cause Windows error `10048` even when no server is running. DangoFBT listens concurrently on primary `DangoFBTRpc` and non-fatal compatibility `SlimeVRRpc` (disableable via `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1`). DangoFBT probes `IO_REPARSE_TAG_AF_UNIX` via `FindFirstFileW` (before falling back to handle open) so older Windows 10 builds also identify stale sockets reliably, and reuses the default path after removing a confirmed stale socket. If an ordinary file blocks `%TEMP%\DangoFBTRpc` or removing a stale socket fails, it leaves any ordinary file intact and listens on `%TEMP%\dangofbt\DangoFBTRpc`. The `desktop-ipc` log shows both bound paths.
 
 The bundled `dangofbt` driver checks `DangoFBTRpc` first (including `%TEMP%\DangoFBTRpc` and `%TEMP%\dangofbt\DangoFBTRpc`) and falls back to `SlimeVRRpc` (including legacy `%TEMP%\slimevr-rust\SlimeVRRpc`). Restart SteamVR after updating the driver. For a client that only checks the default path, close the server, rename the conflicting ordinary file, then restart the server. A live listener on the primary socket still blocks startup; a live listener on `SlimeVRRpc` is logged non-fatally while `DangoFBTRpc` continues serving. Setting `DANGOFBT_SOCKET_DIR` (or `SLIMEVR_SOCKET_DIR`) restricts discovery and binding to that directory.
 

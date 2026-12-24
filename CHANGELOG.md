@@ -37,6 +37,12 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   apply the distance directly to hip width, shoulder width, or limb lengths.
 - Run **Full Reset**, **Yaw Reset**, and **Mounting Calibration** directly from **Game offsets**
   without discarding unsaved drafts.
+- Surface a stationary IMU calibration anomaly warning in **Tracker details** when sustained
+  linear acceleration remains while the tracker is still, helping diagnose accelerometer or
+  gyroscope miscalibration before it causes spin-induced waist or limb twist.
+- Enter tape-measured **Hip**, **Knee**, and **Eye** heights (in cm) directly inside a collapsible
+  **Measured key heights** panel in **Body proportions → Manual** to scale lower-body segments in
+  one step.
 
 ### Changed
 
@@ -47,9 +53,27 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   layer controls, a sticky Save/Cancel bar in the workspace, and a leave confirmation prompt
   (**Save & switch**, **Discard & switch**, or **Cancel**) whenever navigating away with
   unsaved changes.
+- Widened **Game proportions → Total leg length** from `90–110%` to `75–125%`, allowed `5 mm` of
+  planted-contact conflict tolerance so proportion shifts apply reliably in natural standing
+  without lifting planted feet off the floor, and added an inline status banner with VRChat
+  calibration-order guidance. *(Profiles saved with `legPercent` outside `90–110%` are not
+  backward-compatible with older beta releases.)*
 - Relaxed **Quick Measure Legs** grip-tilt and repeat-spread tolerances (`20°` soft warning /
   `35°` hard limit; `1.5 cm` warning / `3.0 cm` limit), adding live tilt feedback, a SteamVR
   room-floor option to skip bending down, and single-sample undo.
+
+### Fixed
+
+- Fixed Windows 10 builds (such as 2004 / Build 19041) failing to remove stale
+  `%TEMP%\DangoFBTRpc` / `SlimeVRRpc` sockets (`os error 10048`) after restarting the app by
+  probing `IO_REPARSE_TAG_AF_UNIX` via `FindFirstFileW` and falling back to
+  `%TEMP%\dangofbt\DangoFBTRpc` if stale removal fails.
+- Improved **Guided step mounting** leg accuracy and completion speed: deferred oblique stride
+  legs to knee bend / heel raise, preserved verified Bend/Heels angles over Step 1 stride
+  estimates, aligned Guided leg angles to the stride heading, and used mean-hold return limits
+  with a `600 ms` settled early-finish guard to prevent post-motion waiting stalls.
+- Attenuated supine upper-chest over-pitch arching when the upper chest is untracked so lying
+  flat with a pitched-back waist no longer makes the chest bulge upward.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
