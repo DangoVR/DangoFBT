@@ -511,6 +511,34 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         value={angle(entry().mountingMismatchDeg)}
                       />
                     </View>
+                    <If
+                      when={
+                        typeof entry().accelCalibrationAnomalyMps2 === "number"
+                          && Number.isFinite(entry().accelCalibrationAnomalyMps2)
+                          ? entry().accelCalibrationAnomalyMps2
+                          : null
+                      }
+                    >
+                      {(anomaly) => (
+                        <View
+                          testID="tracker-detail-accel-anomaly"
+                          class="gap-1 rounded-md border border-warning/40 bg-warning/10 p-2.5"
+                        >
+                          <View class="flex-row flex-wrap items-center justify-between gap-2">
+                            <Text class="text-(length:--type-xs) font-medium text-foreground">
+                              {t("tracker-detail-accel_calibration_anomaly")}
+                            </Text>
+                            <Badge
+                              label={measurement(anomaly(), " m/s²", 2) ?? ""}
+                              status="warning"
+                            />
+                          </View>
+                          <Text class="text-(length:--type-xs) text-muted-foreground">
+                            {t("tracker-detail-accel_calibration_anomaly_hint")}
+                          </Text>
+                        </View>
+                      )}
+                    </If>
                     <If when={props.imuViewportSlot}>
                       <Button
                         size="sm"

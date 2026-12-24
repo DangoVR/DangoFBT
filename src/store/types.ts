@@ -176,6 +176,7 @@ export interface TrackerSummary {
   readonly mountingYawOffsetDeg?: number;
   readonly mountingFixed?: boolean;
   readonly mountingMismatchDeg?: number | null;
+  readonly accelCalibrationAnomalyMps2?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
   readonly rawRotationDeg?: readonly [number, number, number] | null;

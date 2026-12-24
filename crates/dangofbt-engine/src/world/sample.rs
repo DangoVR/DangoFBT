@@ -46,6 +46,7 @@ struct ObservedSample {
     continuous_calibration_yaw_deg: Option<f32>,
     continuous_calibration_sigma_deg: Option<f32>,
     mounting_mismatch_deg: Option<f32>,
+    accel_calibration_anomaly_mps2: Option<f32>,
     origin: TransportOrigin,
     linear_accel: Option<Vector<WorldSpace>>,
 }
@@ -121,6 +122,7 @@ impl World {
                 if disconnected {
                     input.temp_history.clear();
                     input.clear_heading_histories();
+                    input.clear_accel_anomaly();
                     if let Some(bone) = bone
                         && !is_wrist_controller
                     {
@@ -145,6 +147,7 @@ impl World {
                     *telemetry.continuous_calibration_yaw_deg = None;
                     *telemetry.continuous_calibration_sigma_deg = None;
                     *telemetry.mounting_mismatch_deg = None;
+                    *telemetry.accel_calibration_anomaly_mps2 = None;
                     *telemetry.warmup_state = TrackerWarmupState::Unknown;
                 }
                 self.sync_status(key, solver);
@@ -255,6 +258,7 @@ impl World {
                 input.clear_last_sent();
                 input.temp_history.clear();
                 input.clear_heading_histories();
+                input.clear_accel_anomaly();
             } else if !prev_present {
                 input.first_seen = self.last_engine_at;
                 input.temp_history.clear();
@@ -292,6 +296,7 @@ impl World {
             *telemetry.continuous_calibration_yaw_deg = None;
             *telemetry.continuous_calibration_sigma_deg = None;
             *telemetry.mounting_mismatch_deg = None;
+            *telemetry.accel_calibration_anomaly_mps2 = None;
             *telemetry.warmup_state = TrackerWarmupState::Unknown;
             *telemetry.firmware_state = dangofbt_state::TrackerFirmwareState::default();
         } else if present_changed {
@@ -990,6 +995,11 @@ impl World {
                     tracker.pos_history.push(pos_at, pos, prune_cutoff);
                 }
             }
+            if !tracker.is_reliable_reference && tracker.origin.policy().accel_in_sensor_space() {
+                tracker
+                    .accel_anomaly
+                    .observe(sample.pose_time, sample.rotation, sample.accel_mps2);
+            }
         }
         let position_presence_changed = had_position != tracker.position.is_some();
         let status = tracker.status();
@@ -1000,6 +1010,7 @@ impl World {
             tracker.continuous_calibration_sigma_deg(continuous_calibration_enabled);
         let mounting_mismatch_deg =
             tracker.continuous_calibration_mounting_mismatch_deg(continuous_calibration_enabled);
+        let accel_calibration_anomaly_mps2 = tracker.accel_calibration_anomaly_mps2();
         let linear_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, applying));
@@ -1015,6 +1026,7 @@ impl World {
             continuous_calibration_yaw_deg,
             continuous_calibration_sigma_deg,
             mounting_mismatch_deg,
+            accel_calibration_anomaly_mps2,
             origin: tracker.origin,
             linear_accel,
         };
@@ -1357,6 +1369,11 @@ impl World {
                 0.1,
             )
             || opt_f32_changed(row.mounting_mismatch_deg, obs.mounting_mismatch_deg, 0.5)
+            || opt_f32_changed(
+                row.accel_calibration_anomaly_mps2,
+                obs.accel_calibration_anomaly_mps2,
+                0.1,
+            )
             || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
             || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
             || opt_quat_changed(row.rotation_xyzw, rotation_xyzw, 5e-4)
@@ -1381,6 +1398,7 @@ impl World {
             *row.continuous_calibration_yaw_deg = obs.continuous_calibration_yaw_deg;
             *row.continuous_calibration_sigma_deg = obs.continuous_calibration_sigma_deg;
             *row.mounting_mismatch_deg = obs.mounting_mismatch_deg;
+            *row.accel_calibration_anomaly_mps2 = obs.accel_calibration_anomaly_mps2;
             if let Some(rate) = obs.tps {
                 *row.tps = rate;
             }

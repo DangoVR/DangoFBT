@@ -675,6 +675,7 @@ mod tests {
             bone_offset: None,
             mounting_fixed: false,
             mounting_mismatch_deg: None,
+            accel_calibration_anomaly_mps2: None,
             continuous_calibration_locked: false,
             warmup_state: dangofbt_state::TrackerWarmupState::Unknown,
             firmware_state: dangofbt_state::TrackerFirmwareState::default(),

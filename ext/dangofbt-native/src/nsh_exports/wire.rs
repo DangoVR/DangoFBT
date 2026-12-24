@@ -352,6 +352,7 @@ struct WireTrackerSummary<'a> {
     mounting_yaw_offset_deg: Option<f32>,
     mounting_fixed: bool,
     mounting_mismatch_deg: Option<f32>,
+    accel_calibration_anomaly_mps2: Option<f32>,
     continuous_calibration_locked: bool,
     warmup_state: WireWarmupState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -516,6 +517,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             mounting_yaw_offset_deg: row.mounting.map(|m| m.yaw_offset_deg).filter(|&v| v != 0.0),
             mounting_fixed: row.mounting_fixed,
             mounting_mismatch_deg: row.mounting_mismatch_deg,
+            accel_calibration_anomaly_mps2: row.accel_calibration_anomaly_mps2,
             continuous_calibration_locked: row.continuous_calibration_locked,
             warmup_state: row.warmup_state.into(),
             firmware_state: WireTrackerFirmwareState::from_state(row.firmware_state),

@@ -578,3 +578,240 @@ fn hid_freshness_is_per_channel_and_late_motion_does_not_refresh_watchdog() {
         TrackerStatus::Active(ActiveStatus::TimedOut)
     );
 }
+
+#[test]
+fn stationary_accel_anomaly_flags_bad_imu_and_ignores_healthy_moving_and_reference() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(512, 16);
+
+    let bad_ch = channel(1, 0);
+    let healthy_ch = channel(1, 1);
+    let head_ch = channel(2, 0);
+
+    let bad_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [1; 8],
+    };
+    let healthy_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [2; 8],
+    };
+    let head_id = HardwareTrackerId::Driver {
+        hardware_id: "hmd".into(),
+    };
+
+    admit(&mut ring, 0, open(bad_ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(bad_ch, bad_id.clone(), Some(Bone::Hip)),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(healthy_ch, healthy_id.clone(), Some(Bone::UpperChest)),
+    );
+    admit(&mut ring, 0, open(head_ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: head_ch,
+            identity: TrackerIdentity::Persistent(head_id.clone()),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+
+    let push_sample =
+        |ring: &mut AdmissionRing, ch: LiveChannel, t_ms: u64, yaw_deg: f32, accel: [f32; 3]| {
+            let q =
+                Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, yaw_deg.to_radians(), 0.0);
+            admit(
+                ring,
+                t_ms,
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: ch,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t_ms)),
+                        pose_time: PoseTime(ms(t_ms)),
+                        rotation: Some(RawRotation::from_wire_xyzw(q.xyzw())),
+                        position: None,
+                        accel_mps2: Some(Vector::new(accel[0], accel[1], accel[2])),
+                        mag_ut: None,
+                    },
+                }),
+            );
+        };
+
+    // Phase 1 (0..1200ms at 50 Hz):
+    // - bad_ch: stationary with sustained ~1.74 m/s^2 gravity-leakage bias.
+    // - healthy_ch: stationary with alternating +-2.0 m/s^2 vibration (cancels in vector EMA).
+    // - head_ch: reliable reference with high accel (must be ignored).
+    for step in 0..=60 {
+        let t = step * 20;
+        push_sample(&mut ring, bad_ch, t, 0.0, [-1.7, -0.3, 0.2]);
+        let sign = if step % 2 == 0 { 1.0 } else { -1.0 };
+        push_sample(&mut ring, healthy_ch, t, 0.0, [2.0 * sign, 0.0, 0.0]);
+        push_sample(&mut ring, head_ch, t, 0.0, [2.5, 0.0, 0.0]);
+        if t == 600 || t == 1200 {
+            core.advance(ring.seal(ms(t)), &mut out);
+            let ov = core.project_overview();
+            let find = |id: &HardwareTrackerId| {
+                ov.trackers
+                    .iter()
+                    .find(
+                        |row| matches!(&row.identity, TrackerIdentity::Persistent(hw) if hw == id),
+                    )
+                    .unwrap()
+                    .accel_calibration_anomaly_mps2
+            };
+            if t == 600 {
+                assert_eq!(find(&bad_id), None, "must not fire before 0.8s sustained");
+            } else {
+                let anomaly = find(&bad_id).expect("bad Hip IMU should latch anomaly after >=0.8s");
+                assert!(
+                    (1.5..=1.8).contains(&anomaly),
+                    "unexpected anomaly magnitude: {anomaly}"
+                );
+            }
+            assert_eq!(
+                find(&healthy_id),
+                None,
+                "oscillatory vibration must not trigger"
+            );
+            assert_eq!(find(&head_id), None, "reliable reference must not trigger");
+        }
+    }
+
+    // Phase 2 (1220..2800ms):
+    // - bad_ch relaxes to clean rest (0.1 m/s^2) -> anomaly stays latched for inspection.
+    // - healthy_ch spins at 40 deg/s with 2.5 m/s^2 centripetal accel -> must NOT trigger.
+    for step in 61..=140 {
+        let t = step * 20;
+        let yaw_deg = (step - 60) as f32 * 0.8; // 40 deg/s
+        push_sample(&mut ring, bad_ch, t, 0.0, [0.1, 0.0, 0.0]);
+        push_sample(&mut ring, healthy_ch, t, yaw_deg, [2.5, 0.0, 0.0]);
+    }
+    core.advance(ring.seal(ms(2800)), &mut out);
+    let ov = core.project_overview();
+    let bad = ov
+        .trackers
+        .iter()
+        .find(|row| matches!(&row.identity, TrackerIdentity::Persistent(hw) if hw == &bad_id))
+        .unwrap();
+    let healthy = ov
+        .trackers
+        .iter()
+        .find(|row| matches!(&row.identity, TrackerIdentity::Persistent(hw) if hw == &healthy_id))
+        .unwrap();
+    assert!(
+        bad.accel_calibration_anomaly_mps2.is_some(),
+        "latched anomaly must persist after VQF relaxes"
+    );
+    assert_eq!(
+        healthy.accel_calibration_anomaly_mps2, None,
+        "moving IMU with high centripetal accel must not trigger"
+    );
+}
+
+#[test]
+fn stationary_accel_anomaly_clears_on_accel_calibration_success_and_disconnect() {
+    use dangofbt_domain::{
+        TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    };
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(512, 16);
+    let ch = channel(1, 0);
+
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch,
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [9; 8],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+
+    let feed_bad_window =
+        |core: &mut TrackingCore, ring: &mut AdmissionRing, out: &mut Collect, start_ms: u64| {
+            for step in 0..=60 {
+                let t = start_ms + step * 20;
+                admit(
+                    ring,
+                    t,
+                    WorldInput::Ingress(IngressEvent::Sample {
+                        channel: ch,
+                        sample: RawSample {
+                            captured_at: CaptureTime(ms(t)),
+                            pose_time: PoseTime(ms(t)),
+                            rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                            position: None,
+                            accel_mps2: Some(Vector::new(-1.8, 0.0, 0.0)),
+                            mag_ut: None,
+                        },
+                    }),
+                );
+            }
+            core.advance(ring.seal(ms(start_ms + 1200)), out);
+        };
+
+    feed_bad_window(&mut core, &mut ring, &mut out, 0);
+    assert!(
+        core.project_overview().trackers[0]
+            .accel_calibration_anomaly_mps2
+            .is_some()
+    );
+
+    // Completing 6-sided accelerometer calibration on the tracker clears the warning.
+    admit(
+        &mut ring,
+        1300,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(1300)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x1234_5678,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::Calibration {
+                    kind: TrackerCalibrationKind::AccelPoses,
+                    auto_origin: false,
+                    event: TrackerCalibrationEvent::End,
+                    outcome: TrackerCalibrationOutcome::Success,
+                    operation_id: 1,
+                    phase: 6,
+                    detail: 0,
+                },
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(1300)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].accel_calibration_anomaly_mps2,
+        None
+    );
+
+    // Re-trigger and verify disconnect also clears the warning.
+    feed_bad_window(&mut core, &mut ring, &mut out, 2000);
+    assert!(
+        core.project_overview().trackers[0]
+            .accel_calibration_anomaly_mps2
+            .is_some()
+    );
+    admit(&mut ring, 3300, close(ch));
+    core.advance(ring.seal(ms(3300)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0].accel_calibration_anomaly_mps2,
+        None
+    );
+}

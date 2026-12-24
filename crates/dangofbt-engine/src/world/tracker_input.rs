@@ -20,6 +20,174 @@ pub(super) const WOM_ROLLOVER_GRACE: Duration = Duration::from_secs(15);
 pub(super) const UNANNOUNCED_WAKE_NONCE_WINDOW: Duration = Duration::from_secs(5);
 pub(super) const FIRMWARE_NOTICE_TTL: Duration = Duration::from_secs(3);
 
+const ACCEL_ANOMALY_ROT_WINDOW_SECS: f32 = 0.10;
+const ACCEL_ANOMALY_MAX_GAP_SECS: f32 = 0.50;
+const ACCEL_ANOMALY_STILL_OMEGA_DEG_PER_SEC: f32 = 12.0;
+const ACCEL_ANOMALY_FAST_STEP_DEG: f32 = 3.0;
+const ACCEL_ANOMALY_FAST_RATE_DEG_PER_SEC: f32 = 60.0;
+const ACCEL_ANOMALY_FAST_RATE_MIN_STEP_DEG: f32 = 0.25;
+const ACCEL_ANOMALY_EMA_TAU_SECS: f32 = 0.20;
+const ACCEL_ANOMALY_THRESHOLD_MPS2: f32 = 1.2;
+const ACCEL_ANOMALY_MIN_DURATION_SECS: f32 = 0.8;
+
+/// Zero-allocation rolling detector for sustained linear acceleration while an IMU tracker is
+/// rotationally stationary — the signature of a bad 6-sided accelerometer calibration.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct AccelCalibrationAnomalyDetector {
+    rot_anchor: Option<(PoseTime, RawRotation)>,
+    last_rot: Option<(PoseTime, RawRotation)>,
+    still: bool,
+    last_accel_at: Option<PoseTime>,
+    accel_vec_ema: [f32; 3],
+    accel_ema_initialized: bool,
+    anomaly_secs: f32,
+    latched_mps2: Option<f32>,
+}
+
+// Transient live-session diagnostic state; omitted from DANGO v3 checkpoints so existing
+// recordings remain readable and recompute diagnostics directly from raw samples.
+impl bincode::Encode for AccelCalibrationAnomalyDetector {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for AccelCalibrationAnomalyDetector {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
+bincode::impl_borrow_decode!(AccelCalibrationAnomalyDetector);
+
+impl AccelCalibrationAnomalyDetector {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) const fn latched_mps2(&self) -> Option<f32> {
+        self.latched_mps2
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        pose_time: PoseTime,
+        rotation: Option<RawRotation>,
+        accel_mps2: Option<Vector<SensorSpace>>,
+    ) {
+        if let Some(rot) = rotation {
+            let mut gap_reset = false;
+            if let Some((last_at, last_rot)) = self.last_rot {
+                let Some(dt_dur) = pose_time.0.checked_since(last_at.0) else {
+                    return;
+                };
+                let dt = dt_dur.as_secs_f32();
+                if dt > ACCEL_ANOMALY_MAX_GAP_SECS {
+                    self.rot_anchor = Some((pose_time, rot));
+                    self.still = false;
+                    self.anomaly_secs = 0.0;
+                    self.accel_ema_initialized = false;
+                    gap_reset = true;
+                } else if dt > 0.001 {
+                    let step_deg = last_rot
+                        .attitude()
+                        .angle_between(rot.attitude())
+                        .to_degrees();
+                    if step_deg > ACCEL_ANOMALY_FAST_STEP_DEG
+                        || (step_deg / dt > ACCEL_ANOMALY_FAST_RATE_DEG_PER_SEC
+                            && step_deg > ACCEL_ANOMALY_FAST_RATE_MIN_STEP_DEG)
+                    {
+                        self.still = false;
+                        self.anomaly_secs = 0.0;
+                        self.rot_anchor = Some((pose_time, rot));
+                    }
+                }
+            }
+            self.last_rot = Some((pose_time, rot));
+            if !gap_reset {
+                if let Some((anchor_at, anchor_rot)) = self.rot_anchor {
+                    if let Some(dt_anchor) = pose_time.0.checked_since(anchor_at.0) {
+                        let dt_anchor = dt_anchor.as_secs_f32();
+                        if dt_anchor > ACCEL_ANOMALY_MAX_GAP_SECS {
+                            self.still = false;
+                            self.anomaly_secs = 0.0;
+                            self.rot_anchor = Some((pose_time, rot));
+                        } else if dt_anchor >= ACCEL_ANOMALY_ROT_WINDOW_SECS {
+                            let omega_deg_s = anchor_rot
+                                .attitude()
+                                .angle_between(rot.attitude())
+                                .to_degrees()
+                                / dt_anchor;
+                            if omega_deg_s < ACCEL_ANOMALY_STILL_OMEGA_DEG_PER_SEC {
+                                self.still = true;
+                            } else {
+                                self.still = false;
+                                self.anomaly_secs = 0.0;
+                            }
+                            self.rot_anchor = Some((pose_time, rot));
+                        }
+                    }
+                } else {
+                    self.rot_anchor = Some((pose_time, rot));
+                }
+            }
+        }
+
+        if let Some(accel) = accel_mps2
+            && accel.0.iter().all(|axis| axis.is_finite())
+        {
+            let dt = match self.last_accel_at {
+                Some(prev) => match pose_time.0.checked_since(prev.0) {
+                    Some(dur) => Some(dur.as_secs_f32()),
+                    None => return,
+                },
+                None => None,
+            };
+            self.last_accel_at = Some(pose_time);
+            if !self.accel_ema_initialized || dt.is_none_or(|d| d > ACCEL_ANOMALY_MAX_GAP_SECS) {
+                self.accel_vec_ema = accel.0;
+                self.accel_ema_initialized = true;
+                self.anomaly_secs = 0.0;
+            } else if let Some(dt) = dt
+                && dt > 0.0
+            {
+                let alpha = 1.0 - (-dt / ACCEL_ANOMALY_EMA_TAU_SECS).exp();
+                for i in 0..3 {
+                    self.accel_vec_ema[i] += (accel.0[i] - self.accel_vec_ema[i]) * alpha;
+                }
+                let rot_fresh = self.last_rot.is_some_and(|(rot_at, _)| {
+                    pose_time
+                        .0
+                        .checked_since(rot_at.0)
+                        .is_some_and(|gap| gap.as_secs_f32() <= ACCEL_ANOMALY_MAX_GAP_SECS)
+                });
+                if self.still && rot_fresh {
+                    let vmag = (self.accel_vec_ema[0] * self.accel_vec_ema[0]
+                        + self.accel_vec_ema[1] * self.accel_vec_ema[1]
+                        + self.accel_vec_ema[2] * self.accel_vec_ema[2])
+                        .sqrt();
+                    if vmag >= ACCEL_ANOMALY_THRESHOLD_MPS2 {
+                        self.anomaly_secs += dt;
+                        if self.anomaly_secs >= ACCEL_ANOMALY_MIN_DURATION_SECS {
+                            self.latched_mps2 =
+                                Some(self.latched_mps2.map_or(vmag, |prev| prev.max(vmag)));
+                        }
+                    } else {
+                        self.anomaly_secs = 0.0;
+                    }
+                } else {
+                    self.anomaly_secs = 0.0;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Session {
     pub(super) origin: TransportOrigin,
@@ -64,6 +232,7 @@ pub(super) struct TrackerInput {
     pub(super) heading_yaw_rad: f32,
     pub(super) heading_sigma_deg: Option<f32>,
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
+    pub(super) accel_anomaly: AccelCalibrationAnomalyDetector,
     pub(super) heading_locked: bool,
     pub(super) heading_gap_pending: bool,
     pub(super) firmware_rest: Option<bool>,
@@ -126,6 +295,7 @@ impl TrackerInput {
             heading_yaw_rad: 0.0,
             heading_sigma_deg: None,
             heading_mounting_mismatch_deg: None,
+            accel_anomaly: AccelCalibrationAnomalyDetector::default(),
             heading_locked: false,
             heading_gap_pending: false,
             firmware_rest: None,
@@ -344,6 +514,18 @@ impl TrackerInput {
             && self.yaw_rate != 0.0)
             .then_some(self.heading_mounting_mismatch_deg)
             .flatten()
+    }
+
+    pub(super) fn clear_accel_anomaly(&mut self) {
+        self.accel_anomaly.clear();
+    }
+
+    pub(super) fn accel_calibration_anomaly_mps2(&self) -> Option<f32> {
+        (self.status().is_present()
+            && !self.is_reliable_reference
+            && self.origin.policy().accel_in_sensor_space())
+        .then_some(self.accel_anomaly.latched_mps2())
+        .flatten()
     }
 
     pub(super) fn recalibrate(&mut self, applying: bool) {

@@ -156,7 +156,7 @@ pub struct MountingProjection {
     pub sensor_to_bone: Option<Rotation<SensorSpace, BoneSpace>>,
 }
 
-#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
+#[derive(Debug, Clone)]
 pub struct TrackerSummary {
     pub key: TrackerKey,
     pub row_revision: Revision,
@@ -206,6 +206,8 @@ pub struct TrackerSummary {
     pub mounting_fixed: bool,
     /// Diagnosed functional-axis mounting mismatch (degrees) from Laidig 5D joint identification.
     pub mounting_mismatch_deg: Option<f32>,
+    /// Sustained stationary linear-acceleration residual (m/s²) indicating bad accelerometer calibration.
+    pub accel_calibration_anomaly_mps2: Option<f32>,
     /// Whether Continuous Calibration is actively applying and this tracker is in its resting state.
     pub continuous_calibration_locked: bool,
     /// Observational yaw drift rate (deg/min) measured between resets, never driving correction.
@@ -219,6 +221,108 @@ pub struct TrackerSummary {
     /// Latest firmware rest, fusion-rest, power, and calibration telemetry (SlimeNRF tracker events).
     pub firmware_state: TrackerFirmwareState,
 }
+
+// Preserves DANGO v3 recording checkpoint wire layout; transient `accel_calibration_anomaly_mps2`
+// is recomputed live from raw IMU samples during replay.
+impl bincode::Encode for TrackerSummary {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        self.key.encode(encoder)?;
+        self.row_revision.encode(encoder)?;
+        self.identity.encode(encoder)?;
+        self.hardware.encode(encoder)?;
+        self.dongle_id.encode(encoder)?;
+        self.assigned_bone.encode(encoder)?;
+        self.status.encode(encoder)?;
+        self.tps.encode(encoder)?;
+        self.battery_pct.encode(encoder)?;
+        self.battery_volts.encode(encoder)?;
+        self.battery_runtime_us.encode(encoder)?;
+        self.temp_c.encode(encoder)?;
+        self.rssi_dbm.encode(encoder)?;
+        self.ping_ms.encode(encoder)?;
+        self.rotation_deg.encode(encoder)?;
+        self.raw_rotation_deg.encode(encoder)?;
+        self.rotation_xyzw.encode(encoder)?;
+        self.accel_mps2.encode(encoder)?;
+        self.position_m.encode(encoder)?;
+        self.mag_ut.encode(encoder)?;
+        self.packet_loss_pct.encode(encoder)?;
+        self.packets_received.encode(encoder)?;
+        self.packets_lost.encode(encoder)?;
+        self.total_packets_received.encode(encoder)?;
+        self.total_packets_lost.encode(encoder)?;
+        self.continuous_calibration_yaw_deg.encode(encoder)?;
+        self.continuous_calibration_sigma_deg.encode(encoder)?;
+        self.mounting.encode(encoder)?;
+        self.mounting_orientation.encode(encoder)?;
+        self.mounting_reset_orientation.encode(encoder)?;
+        self.last_mounting_method.encode(encoder)?;
+        self.bone_offset.encode(encoder)?;
+        self.mounting_fixed.encode(encoder)?;
+        self.mounting_mismatch_deg.encode(encoder)?;
+        self.continuous_calibration_locked.encode(encoder)?;
+        self.drift_rate_deg_per_min.encode(encoder)?;
+        self.drift_stability_deg_per_min.encode(encoder)?;
+        self.fallback_active.encode(encoder)?;
+        self.warmup_state.encode(encoder)?;
+        self.firmware_state.encode(encoder)
+    }
+}
+
+impl<C> bincode::Decode<C> for TrackerSummary {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self {
+            key: bincode::Decode::decode(decoder)?,
+            row_revision: bincode::Decode::decode(decoder)?,
+            identity: bincode::Decode::decode(decoder)?,
+            hardware: bincode::Decode::decode(decoder)?,
+            dongle_id: bincode::Decode::decode(decoder)?,
+            assigned_bone: bincode::Decode::decode(decoder)?,
+            status: bincode::Decode::decode(decoder)?,
+            tps: bincode::Decode::decode(decoder)?,
+            battery_pct: bincode::Decode::decode(decoder)?,
+            battery_volts: bincode::Decode::decode(decoder)?,
+            battery_runtime_us: bincode::Decode::decode(decoder)?,
+            temp_c: bincode::Decode::decode(decoder)?,
+            rssi_dbm: bincode::Decode::decode(decoder)?,
+            ping_ms: bincode::Decode::decode(decoder)?,
+            rotation_deg: bincode::Decode::decode(decoder)?,
+            raw_rotation_deg: bincode::Decode::decode(decoder)?,
+            rotation_xyzw: bincode::Decode::decode(decoder)?,
+            accel_mps2: bincode::Decode::decode(decoder)?,
+            position_m: bincode::Decode::decode(decoder)?,
+            mag_ut: bincode::Decode::decode(decoder)?,
+            packet_loss_pct: bincode::Decode::decode(decoder)?,
+            packets_received: bincode::Decode::decode(decoder)?,
+            packets_lost: bincode::Decode::decode(decoder)?,
+            total_packets_received: bincode::Decode::decode(decoder)?,
+            total_packets_lost: bincode::Decode::decode(decoder)?,
+            continuous_calibration_yaw_deg: bincode::Decode::decode(decoder)?,
+            continuous_calibration_sigma_deg: bincode::Decode::decode(decoder)?,
+            mounting: bincode::Decode::decode(decoder)?,
+            mounting_orientation: bincode::Decode::decode(decoder)?,
+            mounting_reset_orientation: bincode::Decode::decode(decoder)?,
+            last_mounting_method: bincode::Decode::decode(decoder)?,
+            bone_offset: bincode::Decode::decode(decoder)?,
+            mounting_fixed: bincode::Decode::decode(decoder)?,
+            mounting_mismatch_deg: bincode::Decode::decode(decoder)?,
+            accel_calibration_anomaly_mps2: None,
+            continuous_calibration_locked: bincode::Decode::decode(decoder)?,
+            drift_rate_deg_per_min: bincode::Decode::decode(decoder)?,
+            drift_stability_deg_per_min: bincode::Decode::decode(decoder)?,
+            fallback_active: bincode::Decode::decode(decoder)?,
+            warmup_state: bincode::Decode::decode(decoder)?,
+            firmware_state: bincode::Decode::decode(decoder)?,
+        })
+    }
+}
+
+bincode::impl_borrow_decode!(TrackerSummary);
 
 impl TrackerSummary {
     #[must_use]

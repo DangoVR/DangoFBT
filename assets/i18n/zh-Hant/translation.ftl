@@ -744,7 +744,6 @@ hid-forward-battery-restricted-help = 系統省電最佳化可能會在關閉螢
 hid-forward-battery-unrestricted-help = 已允許背景無限制執行。部分機型在關閉螢幕後仍可能降低 Wi-Fi 回應速度或限制 USB 供電。
 hid-forward-battery-allow = 允許無限制
 hid-forward-service-inactive = Android 前景追蹤服務未執行。請重新開啟應用程式，或在系統設定中允許通知與背景執行。
-
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支援的 Wi-Fi 追蹤器上啟用磁力計
@@ -2814,6 +2813,8 @@ settings-interface-sounds-slot-mew = 重設提示音
 tracker-status-fallback = 回退保持
 tracker-detail-drift_rate = 偏擺漂移率
 tracker-detail-mounting_axis_offset = 安裝軸偏角
+tracker-detail-accel_calibration_anomaly = 加速度計校準異常
+tracker-detail-accel_calibration_anomaly_hint = 靜止時偵測到偏高的線性加速度殘留，建議重新對該追蹤器執行六面加速度計校準。
 settings-routing-fallback-label = 斷線時保持軀幹與腿部路由輸出
 settings-routing-fallback-description = 當同一鏈路仍有線上兄弟追蹤器時，為軀幹與腿部保持 SteamVR 與 VRChat OSC 輸出；手臂與手肘鏈會自動停用回退以交由遊戲 IK 接手。
 settings-general-tracker_mechanics-filtering-adaptive_smoothing = 速度自適應平滑

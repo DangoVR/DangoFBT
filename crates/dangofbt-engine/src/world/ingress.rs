@@ -779,6 +779,25 @@ impl World {
                             self.heading.on_continuity_gap(bone);
                         }
                     }
+                    if cal_event == TrackerCalibrationEvent::End
+                        && outcome == TrackerCalibrationOutcome::Success
+                        && kind == TrackerCalibrationKind::AccelPoses
+                    {
+                        if let Some(input) = self.inputs.get_mut(&key) {
+                            input.clear_accel_anomaly();
+                        }
+                        if self
+                            .trackers
+                            .get(key)
+                            .is_some_and(|row| row.accel_calibration_anomaly_mps2.is_some())
+                        {
+                            let revision = self.telemetry_changed();
+                            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                                *telemetry.accel_calibration_anomaly_mps2 = None;
+                                *telemetry.row_revision = revision;
+                            }
+                        }
+                    }
                 }
             }
             TrackerFirmwareEventKind::ButtonClickGroup { .. } => {
@@ -820,6 +839,7 @@ impl World {
         self.glove.invalidate(key);
         solver.clear_supine_foot_reset();
         if let Some(input) = self.inputs.get_mut(&key) {
+            input.clear_accel_anomaly();
             input.calibration.heading_correction = Rotation::IDENTITY;
             input.yaw_smoothing = None;
             if rollback_mounting {
@@ -832,6 +852,17 @@ impl World {
             let _ = self.trackers.clear_mounting_reset(key);
         }
         self.invalidate_continuous_calibration_drift(key);
+        if self
+            .trackers
+            .get(key)
+            .is_some_and(|row| row.accel_calibration_anomaly_mps2.is_some())
+        {
+            let revision = self.telemetry_changed();
+            if let Some(row) = self.trackers.telemetry_mut(key) {
+                *row.accel_calibration_anomaly_mps2 = None;
+                *row.row_revision = revision;
+            }
+        }
         if self.trackers.mark_needs_full_reset(key) || rollback_mounting {
             let revision = self.changed();
             if rollback_mounting && let Some(row) = self.trackers.telemetry_mut(key) {
@@ -951,6 +982,7 @@ impl World {
             *row.continuous_calibration_yaw_deg = None;
             *row.continuous_calibration_sigma_deg = None;
             *row.mounting_mismatch_deg = None;
+            *row.accel_calibration_anomaly_mps2 = None;
             *row.continuous_calibration_locked = false;
             *row.warmup_state = TrackerWarmupState::Unknown;
             *row.firmware_state = dangofbt_state::TrackerFirmwareState::default();
@@ -1385,6 +1417,7 @@ impl World {
         *row.continuous_calibration_yaw_deg = Some(0.0);
         *row.continuous_calibration_sigma_deg = None;
         *row.mounting_mismatch_deg = None;
+        *row.accel_calibration_anomaly_mps2 = None;
         *row.continuous_calibration_locked = false;
         self.sync_status(key, solver);
         self.refresh_warmup_for(key, at);
