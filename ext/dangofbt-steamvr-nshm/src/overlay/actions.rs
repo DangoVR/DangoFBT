@@ -271,10 +271,27 @@ impl Session {
     }
 
     pub(super) fn accepts_since(&self, update: &Update, controls_since: u64, click: Click) -> bool {
-        let first = self
-            .countdown
-            .as_ref()
-            .map_or(controls_since.min(update.revision), |c| c.first_revision);
+        // Discrete navigation and display-setting steps require the latest revision so rapid
+        // double-clicks cannot skip two pages or two increments against stale state.
+        let strict_revision = matches!(
+            click.action,
+            Action::Details
+                | Action::Back
+                | Action::Previous
+                | Action::Next
+                | Action::Settings
+                | Action::Decrease
+                | Action::Increase
+                | Action::TogglePin
+                | Action::Defaults
+        );
+        let first = if let Some(countdown) = &self.countdown {
+            countdown.first_revision
+        } else if strict_revision {
+            update.revision
+        } else {
+            controls_since.min(update.revision)
+        };
         click.attempt == self.attempt
             && (first..=update.revision).contains(&click.revision)
             && click.action != Action::Replay
@@ -417,12 +434,12 @@ impl Session {
         let latest = engine.calibration_status();
         if latest.step_attempt_id != self.attempt {
             self.countdown = None;
-            return false;
+            return true;
         }
         if let Some(click) = click {
             let command = match click.action {
                 Action::RepeatMotion => {
-                    if latest.step_mounting_lifecycle != ResetLifecycle::Running
+                    if !guidance::available(&latest, Action::RepeatMotion)
                         || latest.step_progress.motion != status.step_progress.motion
                         || latest.step_progress.retry != status.step_progress.retry
                     {

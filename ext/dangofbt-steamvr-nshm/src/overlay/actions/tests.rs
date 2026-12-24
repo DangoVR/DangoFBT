@@ -812,6 +812,30 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             action: Action::Retry,
         }
     ));
+    // Navigation actions still require the exact current revision to prevent double page skips.
+    let mut nav_update = update.clone();
+    nav_update.panel.tools.push(dangofbt_overlay::Button {
+        action: Action::Next,
+        label: "Next".into(),
+    });
+    assert!(!session.accepts_since(
+        &nav_update,
+        10,
+        Click {
+            attempt: canceled.step_attempt_id,
+            revision: 10,
+            action: Action::Next,
+        }
+    ));
+    assert!(session.accepts_since(
+        &nav_update,
+        10,
+        Click {
+            attempt: canceled.step_attempt_id,
+            revision: 12,
+            action: Action::Next,
+        }
+    ));
     assert!(session.advance(
         &engine,
         &stale_snapshot,

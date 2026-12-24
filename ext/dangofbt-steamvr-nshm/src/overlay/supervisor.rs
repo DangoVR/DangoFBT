@@ -554,6 +554,7 @@ struct Message {
 
 fn same_controls(a: &Panel, b: &Panel) -> bool {
     a.surface == b.surface
+        && a.prompt.title == b.prompt.title
         && a.buttons.len() == b.buttons.len()
         && a.tools.len() == b.tools.len()
         && a.buttons

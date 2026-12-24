@@ -293,11 +293,12 @@ mod tests {
             .parse()
             .unwrap();
         let _desktop = super::super::Desktop::new(pid).unwrap();
+        let mut renderer = Renderer::create(0).unwrap();
+        let released = watch_d3d_release(&renderer);
         for pass in 1..=3 {
             let target = Target::find(pid, "NshWindow", Title::Exact("DangoFBT")).unwrap();
             let path = target.image_path().unwrap().into_string().unwrap();
             assert!(path.to_ascii_lowercase().ends_with("\\dangofbt.exe"));
-            let mut renderer = Renderer::create(0).unwrap();
             let mut window = Window::start(target, &renderer).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut frames = 0;
@@ -343,23 +344,22 @@ mod tests {
             assert_eq!(frames, 2, "no desktop frames on capture {pass}");
             submitted.clear();
             let callback = Arc::downgrade(window.capture.closed());
-            let released = watch_d3d_release(&renderer);
             assert_eq!(
                 released.try_recv(),
                 Err(std::sync::mpsc::TryRecvError::Empty)
             );
             drop(window);
-            drop(renderer);
-            assert_eq!(
-                released.recv_timeout(Duration::from_secs(2)),
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
-                "capture {pass} retained its D3D11 device or output textures"
-            );
             assert!(
                 callback.upgrade().is_none(),
                 "capture {pass} retained Closed"
             );
         }
+        drop(renderer);
+        assert_eq!(
+            released.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+            "warm renderer retained its D3D11 device or output textures"
+        );
     }
 
     fn watch_d3d_release(renderer: &Renderer) -> std::sync::mpsc::Receiver<()> {

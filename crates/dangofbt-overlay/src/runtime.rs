@@ -20,6 +20,55 @@ use crate::{ClientEvent, Motion, Panel, Surface};
 
 const MIRROR_HOLD: Duration = Duration::from_millis(400);
 const BLUR_CANCEL_DEBOUNCE: Duration = Duration::from_millis(500);
+const DISPLAY_SETTLE: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+struct DisplayState {
+    pushed: Option<((u64, bool), Instant)>,
+    displayed: Option<(u64, bool)>,
+}
+
+impl DisplayState {
+    fn clear(&mut self) {
+        self.pushed = None;
+        self.displayed = None;
+    }
+
+    fn needs_push(&self, key: (u64, bool)) -> bool {
+        self.pushed.is_none_or(|(pushed, _)| pushed != key)
+    }
+
+    fn mark_pushed(&mut self, key: (u64, bool), now: Instant) {
+        self.pushed = Some((key, now));
+    }
+
+    fn is_displayed(&self) -> bool {
+        self.displayed.is_some()
+    }
+
+    fn is_current(&self, key: (u64, bool)) -> bool {
+        self.displayed == Some(key)
+    }
+
+    fn observe_submit(&mut self, key: (u64, bool), submitted: bool, now: Instant) {
+        if submitted {
+            self.displayed = Some(key);
+        } else if let Some((pushed, at)) = self.pushed
+            && pushed == key
+            && now.saturating_duration_since(at) >= DISPLAY_SETTLE
+        {
+            self.displayed = Some(key);
+        }
+    }
+
+    fn settle_deadline(&self, key: (u64, bool)) -> Option<Instant> {
+        if self.displayed == Some(key) {
+            return None;
+        }
+        let (pushed, at) = self.pushed?;
+        (pushed == key).then_some(at + DISPLAY_SETTLE)
+    }
+}
 
 #[derive(Default)]
 struct BlurCancel {
@@ -226,8 +275,7 @@ fn present(
     #[cfg(target_os = "linux")]
     let autoplay = true;
     let mut animate = autoplay;
-    let mut pushed = None;
-    let mut displayed = None;
+    let mut display_state = DisplayState::default();
     let mut blur_cancel = BlurCancel::default();
     let mut floating_input = FloatingInput::default();
     loop {
@@ -254,11 +302,9 @@ fn present(
                         overlay.hide_panel();
                         view = None;
                     }
-                    pushed = None;
-                    displayed = None;
+                    display_state.clear();
                 } else if controls_changed(&update, &next) {
-                    pushed = None;
-                    displayed = None;
+                    display_state.clear();
                     if let Some(view) = &mut view {
                         view.surface.cancel_input();
                     }
@@ -295,8 +341,7 @@ fn present(
         if !presentation.guide {
             overlay.hide_panel();
             view = None;
-            pushed = None;
-            displayed = None;
+            display_state.clear();
             if let Some(action) = panel.cancel_on_blur.as_ref()
                 && blur_cancel.fire_now()
             {
@@ -307,7 +352,8 @@ fn present(
                 })?;
             }
         } else {
-            if displayed.is_none() {
+            let key = (update.revision, unavailable);
+            if !display_state.is_current(key) {
                 overlay.place(
                     steamvr::geometry(
                         centered || panel.surface == Surface::Centered,
@@ -321,12 +367,11 @@ fn present(
                 None => {
                     last_input = now;
                     unavailable = !overlay.has_input();
-                    pushed = None;
-                    displayed = None;
+                    display_state.clear();
                     view.insert(panel::PanelView::open(&panel.locale)?)
                 }
             };
-            if displayed.is_some() && interactive {
+            if display_state.is_displayed() && interactive {
                 let rays = overlay.pointers(|uv| view.surface.hit(uv));
                 let mut hands = rays.unwrap_or_default();
                 if hands.iter().any(Option::is_some) {
@@ -381,6 +426,8 @@ fn present(
                     wake = wake.min(desktop.present(&mut overlay, mouse, scroll, None, now));
                 } else if floating_mirror {
                     let _ = overlay.dashboard_input(false);
+                    // The guided panel always takes hand priority over a floated dashboard tab
+                    // so one trigger pull never clicks both surfaces when they overlap.
                     let floating = overlay.dashboard_floating_rays().map(|mut hands| {
                         for (hand, hit) in hands.iter_mut().zip(guide_hits) {
                             if hit && let Some(sample) = hand {
@@ -418,9 +465,9 @@ fn present(
         }
         let view = view.as_mut().expect("opened guide panel");
         let key = (update.revision, unavailable);
-        if pushed != Some(key) {
+        if display_state.needs_push(key) {
             view.update(&visible_panel(panel, unavailable))?;
-            pushed = Some(key);
+            display_state.mark_pushed(key, now);
         }
         let playing = playback(
             panel.motion,
@@ -444,12 +491,12 @@ fn present(
         })?;
         if stale {
             view.discard_input();
-            pushed = None;
-            displayed = None;
+            display_state.clear();
             continue;
         }
-        if submitted || displayed == Some(key) {
-            displayed = Some(key);
+        display_state.observe_submit(key, submitted, now);
+        if let Some(deadline) = display_state.settle_deadline(key) {
+            wake = wake.min(deadline);
         }
         if let Some(action) = view.selection(panel)
             && !unavailable
@@ -710,5 +757,30 @@ mod tests {
             assert_eq!(display.guide, !dashboard);
             assert_eq!(display.mirror, MirrorState::Closed);
         }
+    }
+
+    #[test]
+    fn display_state_settles_unchanged_revisions_without_starving_input() {
+        let start = Instant::now();
+        let mut state = DisplayState::default();
+        let key1 = (1, false);
+        assert!(state.needs_push(key1));
+        state.mark_pushed(key1, start);
+        state.observe_submit(key1, true, start);
+        assert!(state.is_displayed());
+        assert!(state.is_current(key1));
+        assert_eq!(state.settle_deadline(key1), None);
+
+        // A stale bounce or non-visual revision that emits no frame settles after DISPLAY_SETTLE.
+        state.clear();
+        let key2 = (2, false);
+        state.mark_pushed(key2, start);
+        state.observe_submit(key2, false, start + Duration::from_millis(120));
+        assert!(!state.is_displayed());
+        assert_eq!(state.settle_deadline(key2), Some(start + DISPLAY_SETTLE));
+        state.observe_submit(key2, false, start + DISPLAY_SETTLE);
+        assert!(state.is_displayed());
+        assert!(state.is_current(key2));
+        assert_eq!(state.settle_deadline(key2), None);
     }
 }
