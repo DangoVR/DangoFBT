@@ -342,7 +342,7 @@ test("Step modal replaces knee bend instructions with next-run advice for two un
     { bone: "LeftLowerLeg", issue: "Weak" }, { bone: "RightLowerLeg", issue: "Weak" },
     { bone: "LeftFoot", issue: "Ready" }, { bone: "RightFoot", issue: "Ready" },
   ] });
-  await app.waitFor("双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。");
+  await app.waitFor("双脚平行、双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖正前方前移（避免外八），脚跟贴地。站直后再停稳片刻。");
   expect(app.shows("小腿方向尚不明确")).toBe(true);
   expect(app.shows("方向尚不明确")).toBe(false);
   await app.host.send("state", { algorithm: "Enhanced", status: "Partial", attemptId: 1, bones: [
