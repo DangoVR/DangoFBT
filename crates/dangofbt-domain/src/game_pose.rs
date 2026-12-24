@@ -24,7 +24,8 @@ pub struct GamePose {
 }
 
 const LEGS: [[crate::Bone; 2]; 2] = [[LeftUpperLeg, LeftLowerLeg], [RightUpperLeg, RightLowerLeg]];
-const CONTACT_TOLERANCE: f32 = 0.0005;
+const CONTACT_TOLERANCE: f32 = 0.015;
+const CUSP_TOLERANCE: f32 = 0.0005;
 
 pub fn game_pose(
     bones: &[BoneState; BONE_COUNT],
@@ -305,7 +306,7 @@ impl Leg {
         let along = ((a - b) * outer + d * d) / (2.0 * d);
         // Round the square-root cusp without moving the ankle. At full reach the
         // added slack is width / 4; never round past the measured bend.
-        let width = (outer - chord).min(4.0 * CONTACT_TOLERANCE);
+        let width = (outer - chord).min(4.0 * CUSP_TOLERANCE);
         let slack = if width > 0.0 && outer - distance < width {
             (outer - distance + width).max(0.0).powi(2) / (4.0 * width)
         } else {

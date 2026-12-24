@@ -80,6 +80,23 @@ function destination(props: SettingsFormProps, bone: Bone) {
   return labels.join(" · ") || t("game-offsets-unrouted");
 }
 
+function activeGameOutputs(props: SettingsFormProps): { checked: boolean; targets: string[] } {
+  const { settings, store: { t } } = props;
+  const matrix = settings?.routing?.();
+  if (!matrix) return { checked: false, targets: [] };
+  const values = settings?.values?.();
+  const hasDriver = supportsSteamVrOutputs()
+    && values?.driverEnabled !== false
+    && values?.driverTrackerOutput !== false
+    && bones.some((bone) => routed(matrix[bone]?.driver));
+  const hasVrc = values?.vrcEnabled !== false
+    && bones.some((bone) => routed(matrix[bone]?.vrchat));
+  const targets: string[] = [];
+  if (hasDriver) targets.push(t("settings-routing-output-driver"));
+  if (hasVrc) targets.push(t("settings-routing-output-vrc_osc"));
+  return { checked: true, targets };
+}
+
 export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
   const avatarId = computed(() => props.settings?.vrcOscStatus?.()?.avatarId || null);
   const discarded = signal(false);
@@ -446,6 +463,65 @@ function Editor(props: GameOffsetsSettingsProps & {
     props.router?.navigate("/onboarding/body-proportions/manual", { alonePage: true });
   }
 
+  const renderStatusStrip = () => {
+    const enabled = props.saved.enabled;
+    const allLayersOff = !offsets().proportionsEnabled && !offsets().pointsEnabled;
+    const layerMuted = proportions() ? !offsets().proportionsEnabled : !offsets().pointsEnabled;
+    const routes = enabled ? activeGameOutputs(props) : { checked: false, targets: [] as string[] };
+    const noRoute = enabled && routes.checked && routes.targets.length === 0;
+    const badgeStatus = !enabled
+      ? "disconnected"
+      : allLayersOff || layerMuted || noRoute
+        ? "warning"
+        : "ok";
+    const badgeLabel = t(
+      !enabled
+        ? "game-offsets-status-off"
+        : allLayersOff
+          ? "game-offsets-status-layers-off"
+          : layerMuted
+            ? "game-offsets-status-layer-muted"
+            : noRoute
+              ? "game-offsets-status-no-route"
+              : "game-offsets-status-active",
+    );
+    const scopeText = !avatar
+      ? t("game-offsets-scope-general")
+      : !props.saved.avatarId
+        ? t("game-offsets-scope-general-for-avatar", { id: avatar })
+        : editingGeneral()
+          ? t("game-offsets-scope-general-overridden", { id: avatar })
+          : t("game-offsets-scope-avatar", { id: avatar });
+    const detailText = !enabled
+      ? t("game-offsets-status-disabled-hint")
+      : allLayersOff
+        ? t("game-offsets-status-layers-off-hint")
+        : layerMuted
+          ? t("game-offsets-status-layer-muted-hint")
+          : noRoute
+            ? t("game-offsets-status-no-route-hint")
+            : routes.targets.length > 0
+              ? t("game-offsets-status-targets", { targets: routes.targets.join(" · ") })
+              : null;
+    const warningTone = badgeStatus === "warning";
+    return (
+      <View
+        testID="game-offsets-status-banner"
+        class={`gap-1 border-t px-4 py-2.5 ${warningTone ? "border-warning/40 bg-warning/10" : "border-border/60 bg-secondary/35"}`}
+      >
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Badge testID="game-offsets-status-badge" status={badgeStatus} label={badgeLabel} />
+          <Text testID="game-offsets-scope-summary" class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">
+            {scopeText}
+          </Text>
+        </View>
+        <If when={detailText}>
+          {(line) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{line()}</Text>}
+        </If>
+      </View>
+    );
+  };
+
   const renderTopCard = () => (
     <Card class="gap-0 p-0">
       <SettingsField inlineControl label={t("game-offsets-enabled")} description={t("game-offsets-description")}>
@@ -453,6 +529,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           checked={props.saved.enabled} disabled={action.pending()}
           onChange={({ checked }) => void save({ ...props.saved, enabled: checked, currentAvatarId: avatar }, false)} />
       </SettingsField>
+      {renderStatusStrip()}
       <If when={!props.embeddedInWorkspace}>
         <QuickCalibrationBar
           store={props.store}
@@ -641,6 +718,9 @@ function Editor(props: GameOffsetsSettingsProps & {
             </Each>
             <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
               {t(section() === "torso" ? "game-offsets-chest-shift-hint" : `game-offsets-${section()}-hint`)}
+            </Text>
+            <Text testID="game-offsets-vrc-workflow" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+              {t("game-offsets-vrc-workflow-hint")}
             </Text>
           </View>
           <View class="gap-1.5 rounded-lg bg-secondary/40 px-3 py-2">

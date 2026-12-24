@@ -976,6 +976,8 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
 
     assert_eq!(driver_only["gameOffsetLimits"]["cm"], 15.0);
     assert_eq!(driver_only["gameOffsetLimits"]["shiftCm"], 10.0);
+    assert_eq!(driver_only["gameOffsetLimits"]["legMin"], 75);
+    assert_eq!(driver_only["gameOffsetLimits"]["legMax"], 125);
     let mut edit = driver_only["gameOffsets"].clone();
     assert_eq!(edit["armPercent"], 100);
     edit["enabled"] = json!(true);
@@ -1068,8 +1070,8 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         ("armPercent", json!(79)),
         ("armPercent", json!(121)),
         ("armPercent", json!(102.5)),
-        ("legPercent", json!(89)),
-        ("legPercent", json!(111)),
+        ("legPercent", json!(74)),
+        ("legPercent", json!(126)),
         ("shoulderPercent", json!(79)),
         ("hipPercent", json!(121)),
     ] {

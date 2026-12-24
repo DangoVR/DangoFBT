@@ -517,6 +517,13 @@ export function resolveProportionUpdate(
   if (update.kind === "armFromControllers") {
     return { __FROM_CONTROLLERS__: 1 };
   }
+  if (update.kind === "measuredHeights") {
+    return {
+      ...resolveProportionUpdate(measurements, { kind: "length", bone: "LOWER_LEG", metres: update.lowerLegMetres }),
+      ...resolveProportionUpdate(measurements, { kind: "length", bone: "UPPER_LEG", metres: update.upperLegMetres }),
+      ...resolveProportionUpdate(measurements, { kind: "groupLength", group: "torso", metres: update.torsoMetres }),
+    };
+  }
   const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
   const clamp = (row: ProportionMeasurement, value: number) =>
     Math.max(row.minMetres, Math.min(row.maxMetres, value));

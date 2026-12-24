@@ -292,13 +292,56 @@ test("leg length and torso widths preview together and reset by group", async ()
   await app.press("id:game-chest-shift-more");
   await app.drag(messageLabel("shoulder-width"), { x: -app.layout("id:game-shoulder-width-slider")!.width, y: 0 });
   await app.press("id:game-hip-width-more");
-  expect(preview(app.texts())).toMatchObject({ legPercent: 110, chestShiftCm: 0.1, shoulderPercent: 80, hipPercent: 101 });
+  expect(preview(app.texts())).toMatchObject({ legPercent: 125, chestShiftCm: 0.1, shoulderPercent: 80, hipPercent: 101 });
   await app.press("id:game-torso-reset");
-  expect(preview(app.texts())).toMatchObject({ ...initial, legPercent: 110 });
+  expect(preview(app.texts())).toMatchObject({ ...initial, legPercent: 125 });
   await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-reset");
   expect(preview(app.texts())).toBeNull();
   expect(app.enabled(apply)).toBe(false);
+});
+
+test("status strip reflects enabled state, scope, muted layer, routing, and VRChat workflow guidance", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  expect(app.shows(message("status-off"))).toBe(true);
+  expect(app.shows(message("status-disabled-hint"))).toBe(true);
+  expect(app.shows(message("scope-general"))).toBe(true);
+
+  await app.press("id:game-offsets-enabled");
+  expect(app.shows(message("status-active"))).toBe(true);
+  expect(app.texts().some((line) => line.includes("Sending to"))).toBe(true);
+
+  // Proportions view shows VRChat calibration-order workflow hint and warns when layer is off.
+  await app.press("id:game-offsets-leg");
+  expect(app.shows("id:game-offsets-vrc-workflow")).toBe(true);
+  expect(app.shows(message("vrc-workflow-hint"))).toBe(true);
+  await app.drag(messageLabel("leg-length"), { x: -app.layout("id:game-leg-slider")!.width, y: 0 });
+  expect(preview(app.texts()).legPercent).toBe(75);
+  expect(app.enabled("id:game-leg-less")).toBe(false);
+  await app.press("id:game-leg-reset");
+
+  await app.press(proportions);
+  expect(app.shows(message("status-layer-muted"))).toBe(true);
+  expect(app.shows(message("status-layer-muted-hint"))).toBe(true);
+  await app.press(proportions);
+  expect(app.shows(message("status-active"))).toBe(true);
+
+  // Removing all SteamVR/VRChat routes surfaces the no-game-output warning.
+  await app.host.send("routing", { Hip: { vmc: "on" } });
+  expect(app.shows(message("status-no-route"))).toBe(true);
+  expect(app.shows(message("status-no-route-hint"))).toBe(true);
+  await app.host.send("routing", { Hip: { driver: "on" } });
+  expect(app.shows(message("status-active"))).toBe(true);
+
+  // Avatar scope reflects general vs avatar override vs editing general with override kept.
+  await app.host.send("avatar", "avtr_anime");
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: "avtr_anime" }));
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-leg-more");
+  await app.press("id:game-offsets-avatar-save");
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-avatar", { id: "avtr_anime" }));
+  await app.press("id:game-offsets-edit-general");
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-overridden", { id: "avtr_anime" }));
 });
 
 test("avatar proportions survive switching while points and switches stay shared", async () => {

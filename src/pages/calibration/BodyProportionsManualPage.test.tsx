@@ -1,8 +1,8 @@
 import { expect, open, test } from "nsh/test";
 import { NativeI18n } from "dangofbt-native";
 import legacyProportions from "../../test/fixtures/body-proportions-v21.json";
-import type { ProportionMeasurement } from "./BodyProportionsManualPage";
-import { createLiveProportionsAdapter, parseImportedProportions } from "./liveProportions";
+import { computeMeasuredHeightsPlan, type ProportionMeasurement } from "./BodyProportionsManualPage";
+import { createLiveProportionsAdapter, parseImportedProportions, resolveProportionUpdate } from "./liveProportions";
 
 const fixture = "../../test/fixtures/proportionsTransfer.tsx";
 const message = (key: string, args?: Record<string, string>) => NativeI18n.format("en", key, args);
@@ -175,4 +175,77 @@ test("canceling import or changing profiles in its picker leaves measurements un
   await app.waitFor(`text:${message("calibration-proportions-import_error")} The active profile changed.`);
   expect(app.shows("id:proportions-transfer-status")).toBe(false);
   expect(app.shows("id:proportion-UPPER_ARM >> text:29 cm")).toBe(true);
+});
+
+test("measured heights calculation matches quick leg measure geometry and rejects implausible input", () => {
+  const rows: readonly ProportionMeasurement[] = [
+    { bone: "NECK", metres: 0.10, minMetres: 0, maxMetres: 1.5 },
+    { bone: "UPPER_CHEST", metres: 0.17, minMetres: 0, maxMetres: 1.5 },
+    { bone: "LOWER_CHEST", metres: 0.17, minMetres: 0, maxMetres: 1.5 },
+    { bone: "UPPER_WAIST", metres: 0.11, minMetres: 0, maxMetres: 1.5 },
+    { bone: "LOWER_WAIST", metres: 0.11, minMetres: 0, maxMetres: 1.5 },
+    { bone: "HIP", metres: 0.05, minMetres: 0, maxMetres: 1.5 },
+    { bone: "UPPER_LEG", metres: 0.43, minMetres: 0, maxMetres: 1.5 },
+    { bone: "LOWER_LEG", metres: 0.44, minMetres: 0, maxMetres: 1.5 },
+    { bone: "FOOT_DISTANCE", metres: 0.07, minMetres: 0, maxMetres: 0.5 },
+  ];
+  const byBone = new Map(rows.map((row) => [row.bone, row] as const));
+  const result = computeMeasuredHeightsPlan(byBone, { eyeCm: "165", hipCm: "90", kneeCm: "50" });
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(Math.abs(result.plan.lowerLegMetres - 0.43)).toBeLessThan(1e-6);
+    expect(Math.abs(result.plan.upperLegMetres - 0.40)).toBeLessThan(1e-6);
+    expect(Math.abs(result.plan.inferredTorsoMetres - 0.65)).toBeLessThan(1e-6);
+    const updates = resolveProportionUpdate(rows, {
+      kind: "measuredHeights",
+      lowerLegMetres: result.plan.lowerLegMetres,
+      upperLegMetres: result.plan.upperLegMetres,
+      torsoMetres: result.plan.inferredTorsoMetres,
+    });
+    expect(Math.abs(updates.LOWER_LEG! - 0.43)).toBeLessThan(1e-6);
+    expect(Math.abs(updates.UPPER_LEG! - 0.40)).toBeLessThan(1e-6);
+    const torsoSum = updates.UPPER_CHEST! + updates.LOWER_CHEST! + updates.UPPER_WAIST! + updates.LOWER_WAIST! + updates.HIP!;
+    expect(Math.abs(torsoSum - 0.65)).toBeLessThan(1e-5);
+  }
+  expect(computeMeasuredHeightsPlan(byBone, { eyeCm: "165", hipCm: "50", kneeCm: "50" }).ok).toBe(false);
+  expect(computeMeasuredHeightsPlan(byBone, { eyeCm: "165", hipCm: "145", kneeCm: "50" }).ok).toBe(false);
+  expect(computeMeasuredHeightsPlan(byBone, { eyeCm: "165", hipCm: "abc", kneeCm: "50" }).ok).toBe(false);
+});
+
+test("measured heights panel computes and applies hip, knee, and eye heights atomically", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press(`label:${message("calibration-measured_heights-title")}`);
+  await app.waitFor("id:measured-heights-panel");
+  expect(app.enabled("id:measured-heights-apply")).toBe(false);
+
+  // Fixture starts with NECK=0.10, torso=0.55, UPPER_LEG=0.42, LOWER_LEG=0.42, FOOT_DISTANCE=0.04
+  // (eye=153.0 cm, hip=88.0 cm, knee=46.0 cm).
+  await app.clear("id:measured-heights-hip");
+  await app.type("id:measured-heights-hip", "90");
+  await app.clear("id:measured-heights-knee");
+  await app.type("id:measured-heights-knee", "50");
+  await app.clear("id:measured-heights-eye");
+  await app.type("id:measured-heights-eye", "165");
+
+  expect(app.shows("id:measured-heights-preview")).toBe(true);
+  expect(app.texts()).toContain(message("calibration-measured_heights-preview", {
+    thighCm: "40.0",
+    shinCm: "46.0",
+    torsoCm: "65.0",
+  }));
+  expect(app.enabled("id:measured-heights-apply")).toBe(true);
+  await app.press("id:measured-heights-apply");
+  await app.waitFor("id:measured-heights-applied");
+  expect(app.shows("id:proportion-torso >> text:65 cm")).toBe(true);
+  expect(app.shows("id:proportion-legs >> text:86 cm")).toBe(true);
+
+  await app.press("id:proportions-toggle-grouped");
+  expect(app.shows("id:proportion-UPPER_LEG >> text:40 cm")).toBe(true);
+  expect(app.shows("id:proportion-LOWER_LEG >> text:46 cm")).toBe(true);
+
+  // Invalid geometry disables apply and shows validation copy.
+  await app.clear("id:measured-heights-knee");
+  await app.type("id:measured-heights-knee", "95");
+  expect(app.shows("id:measured-heights-error")).toBe(true);
+  expect(app.enabled("id:measured-heights-apply")).toBe(false);
 });

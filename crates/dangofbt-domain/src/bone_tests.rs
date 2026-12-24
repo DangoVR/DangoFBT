@@ -445,6 +445,18 @@ fn game_offsets_recorded_command_keeps_legacy_layouts() {
             offsets.arm_percent = percent;
             assert!(!offsets.is_valid());
         }
+        offsets.arm_percent = 100;
+        for percent in [GameOffsets::MIN_LEG_PERCENT, GameOffsets::MAX_LEG_PERCENT] {
+            offsets.leg_percent = percent;
+            assert!(offsets.is_valid());
+        }
+        for percent in [
+            GameOffsets::MIN_LEG_PERCENT - 1,
+            GameOffsets::MAX_LEG_PERCENT + 1,
+        ] {
+            offsets.leg_percent = percent;
+            assert!(!offsets.is_valid());
+        }
     }
 }
 

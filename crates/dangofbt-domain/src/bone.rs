@@ -702,8 +702,8 @@ impl GameOffsets {
     pub const SHIFT_LIMIT_CM: f32 = 10.0;
     pub const MIN_ARM_PERCENT: u8 = 80;
     pub const MAX_ARM_PERCENT: u8 = 120;
-    pub const MIN_LEG_PERCENT: u8 = 90;
-    pub const MAX_LEG_PERCENT: u8 = 110;
+    pub const MIN_LEG_PERCENT: u8 = 75;
+    pub const MAX_LEG_PERCENT: u8 = 125;
 
     #[must_use]
     pub fn proportions(self) -> GameProportions {

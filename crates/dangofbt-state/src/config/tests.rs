@@ -124,8 +124,8 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"armPercent":121}"#,
         r#"{"armPercent":99.5}"#,
         r#"{"armPercent":356}"#,
-        r#"{"legPercent":89}"#,
-        r#"{"legPercent":111}"#,
+        r#"{"legPercent":74}"#,
+        r#"{"legPercent":126}"#,
         r#"{"legPercent":99.5}"#,
         r#"{"shoulderPercent":79}"#,
         r#"{"shoulderPercent":121}"#,
@@ -152,21 +152,21 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
 fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     let raw = r#"{
         "version":2,
-        "gameOffsets":{"legPercent":90,"chestShift":-0.1,"shoulderPercent":120,"hipPercent":80},
+        "gameOffsets":{"legPercent":75,"chestShift":-0.1,"shoulderPercent":120,"hipPercent":80},
         "gameAvatars":{"avtr_A":{
-            "armPercent":80,"legPercent":110,"shoulderPercent":80,"hipPercent":120,
+            "armPercent":80,"legPercent":125,"shoulderPercent":80,"hipPercent":120,
             "elbowShift":-0.1,"kneeShift":0.1,"chestShift":0.1
         }}
     }"#;
     let mut user = UserProfile::from_json(raw).unwrap();
     let general = user.game_offsets.proportions();
-    assert_eq!(general.leg_percent, 90);
+    assert_eq!(general.leg_percent, 75);
     assert_eq!(general.chest_shift.0, -0.1);
     assert_eq!(general.shoulder_percent, 120);
     assert_eq!(general.hip_percent, 80);
     let avatar = user.game_avatars["avtr_A"];
     assert_eq!(avatar.arm_percent, 80);
-    assert_eq!(avatar.leg_percent, 110);
+    assert_eq!(avatar.leg_percent, 125);
     assert_eq!(avatar.shoulder_percent, 80);
     assert_eq!(avatar.hip_percent, 120);
     assert_eq!(avatar.elbow_shift.0, -0.1);
@@ -185,8 +185,8 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
 
     for invalid in [
         raw.replace("avtr_A", "bad/id"),
-        raw.replace("110", "111"),
-        raw.replace("110", "99.5"),
+        raw.replace("125", "126"),
+        raw.replace("125", "99.5"),
         raw.replace("\"hipPercent\":120", "\"hipPercent\":121"),
         raw.replace("\"chestShift\":0.1", "\"chestShift\":-0.101"),
         raw.replace("\"elbowShift\":-0.1,", ""),
@@ -195,7 +195,7 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     ] {
         assert!(UserProfile::from_json(&invalid).is_err(), "{invalid}");
     }
-    user.game_avatars.get_mut("avtr_A").unwrap().leg_percent = 89;
+    user.game_avatars.get_mut("avtr_A").unwrap().leg_percent = 74;
     assert!(user.to_json().is_err());
     user.game_avatars.clear();
     user.game_avatars.insert("bad/id".into(), avatar);
@@ -232,7 +232,7 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
         assert!(bincode::decode_from_slice::<UserProfile, _>(&bytes, config).is_err());
     };
     reject(&legacy);
-    for invalid in [89.0, 111.0, 99.5, f32::NAN] {
+    for invalid in [74.0, 126.0, 99.5, f32::NAN] {
         legacy.2.insert(key.clone(), invalid);
         reject(&legacy);
     }
@@ -322,7 +322,8 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         ("gameOffsets.armPercent", 121.0),
         ("gameOffsets.armPercent", 99.5),
         ("gameOffsets.armPercent", f32::NAN),
-        ("gameOffsets.legPercent", 89.0),
+        ("gameOffsets.legPercent", 74.0),
+        ("gameOffsets.legPercent", 126.0),
         ("gameOffsets.legPercent", 110.5),
         ("gameOffsets.shoulderPercent", 121.0),
         ("gameOffsets.hipPercent", 79.0),

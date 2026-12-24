@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Bone, BoneSpace, game_arm};
+use crate::{Bone, BoneSpace, GameOffsets, game_arm};
 use std::f32::consts::FRAC_PI_2;
 
 const PLANTED: GameSupport = GameSupport {
@@ -107,7 +107,7 @@ fn neutral_and_isolated_adjustments_keep_existing_outputs() {
 fn standing_preserves_height_signed_shin_shift_and_foot_output() {
     for shift in [-0.06, 0.0, 0.05] {
         let bones = rig([0.0; 4], [[0.0; 2]; 2], shift);
-        for percent in [90, 110] {
+        for percent in [75, 90, 110, 125] {
             let p = GameProportions {
                 knee_shift: Metres(0.03),
                 ..length(percent)
@@ -275,7 +275,7 @@ fn kneeling_holds_the_loaded_knee_while_the_free_shin_follows() {
     );
     let pose = game_pose(&bones, [None; 2], [kneel; 2], length(110));
     let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
-    assert!(knee.distance(bones[LeftUpperLeg.index()].tail) < 0.00051);
+    assert!(knee.distance(bones[LeftUpperLeg.index()].tail) < CONTACT_TOLERANCE + 1e-5);
     near(hip.distance(knee), knee.distance(ankle));
     near((ankle - knee).normalize_or_zero().dot(Vector::Z), 1.0);
     near(ankle.distance(pose.points[1].head), 0.0);
@@ -408,13 +408,16 @@ fn loading_one_foot_keeps_the_torso_and_opposite_leg_continuous() {
                 }
             }
             if other == PLANTED {
-                assert!(pose.points[2].head.distance(bones[RightFoot.index()].head) < 0.00051);
+                assert!(
+                    pose.points[2].head.distance(bones[RightFoot.index()].head)
+                        < CONTACT_TOLERANCE + 1e-5
+                );
             } else {
                 assert!(
                     pose.points[3]
                         .tail
                         .distance(bones[LeftUpperLeg.index()].tail)
-                        < 0.00051
+                        < CONTACT_TOLERANCE + 1e-5
                 );
             }
             previous = Some(pose);
@@ -448,7 +451,7 @@ fn extending_into_contact_keeps_the_knee_continuous_and_the_ankle_on_target() {
             assert!((knee.distance(ankle) - 0.403_f32.hypot(0.043)).abs() < 0.0003);
         }
         if frame == 100 {
-            assert!(ankle.distance(target) < 0.00051);
+            assert!(ankle.distance(target) < CONTACT_TOLERANCE + 1e-5);
         }
         previous = Some(knee);
     }
@@ -477,8 +480,8 @@ fn opposing_extended_legs_reduce_together_as_contact_builds() {
             near(hip.distance(knee), knee.distance(ankle));
             near(ankle.distance(pose.points[1 + i].head), 0.0);
             if frame == 100 {
-                assert!(ankle.distance(bones[foot.index()].head) < 0.00051);
-                assert!(pelvis.distance(bones[Hip.index()].tail) < 0.001);
+                assert!(ankle.distance(bones[foot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+                assert!(pelvis.distance(bones[Hip.index()].tail) < CONTACT_TOLERANCE + 1e-5);
             }
         }
     }
@@ -513,4 +516,162 @@ fn widths_follow_local_lateral_axes_and_leave_the_tracked_wrist_fixed() {
     near(pose.points[3].head.0[2], 0.08);
     near(pose.points[4].head.0[2], -0.08);
     assert_eq!(pose.points[7], bones[RightUpperArm.index()]);
+}
+
+#[test]
+fn wide_leg_scale_and_hip_width_preserve_displacement_in_natural_standing() {
+    // Realistic standing stances with slight torso tilt or wide stance produce 1.5-5 mm
+    // geometric reach mismatches; a realistic contact tolerance preserves >90% of the
+    // intended hip/knee displacement instead of collapsing back toward the physical pose.
+    let stance_rig = |torso_pitch: [f32; 4], leg_roll: f32, socket_x: f32| {
+        let mut bones = rig(torso_pitch, [[0.0; 2]; 2], -0.02);
+        let hip = bones[Hip.index()];
+        for (side, [upper, lower, foot]) in [
+            [LeftUpperLeg, LeftLowerLeg, LeftFoot],
+            [RightUpperLeg, RightLowerLeg, RightFoot],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let roll =
+                Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::Z, -sign * leg_roll);
+            let socket = hip.tail + Vector::X.scale(sign * socket_x);
+            let thigh_span = roll.rotate_vector(Vector::new(0.0, -0.40, 0.0));
+            let thigh_align = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), thigh_span);
+            let thigh =
+                BoneState::new(socket, socket + thigh_span, thigh_align).with_rotation(roll);
+            let shin_span = roll.rotate_vector(Vector::new(0.0, -0.40, 0.02));
+            let shin_align = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), shin_span);
+            let shin =
+                BoneState::new(thigh.tail, thigh.tail + shin_span, shin_align).with_rotation(roll);
+            bones[upper.index()] = thigh;
+            bones[lower.index()] = shin;
+            bones[foot.index()] = segment(shin.tail, 0.07, 0.12, 0.0);
+        }
+        bones
+    };
+
+    let cases = [
+        // Upright with shoulder-width stance + narrower avatar hips (~1.6 mm mismatch).
+        (
+            stance_rig([0.0; 4], 0.15, 0.15),
+            GameProportions {
+                leg_percent: 120,
+                hip_percent: 85,
+                ..Default::default()
+            },
+        ),
+        // Slight upper-back slouch + chest shift + long legs and narrow hips (~4 mm mismatch).
+        (
+            stance_rig([0.30, 0.30, 0.0, 0.0], 0.12, 0.115),
+            GameProportions {
+                leg_percent: 120,
+                hip_percent: 85,
+                chest_shift: Metres(0.03),
+                ..Default::default()
+            },
+        ),
+        // Slight forward torso pitch + shorter avatar legs and wider hips (~4 mm mismatch).
+        (
+            stance_rig([0.22; 4], -0.05, 0.115),
+            GameProportions {
+                leg_percent: 80,
+                hip_percent: 115,
+                ..Default::default()
+            },
+        ),
+    ];
+
+    for (bones, p) in cases {
+        let physical_pelvis = bones[Hip.index()].tail;
+        let physical_left_knee = bones[LeftUpperLeg.index()].tail;
+        let physical_left_hip = bones[LeftUpperLeg.index()].head;
+        let free = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let planted = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+
+        let free_pelvis_dy = (free.points[0].tail.0[1] - physical_pelvis.0[1]).abs();
+        let planted_pelvis_dy = (planted.points[0].tail.0[1] - physical_pelvis.0[1]).abs();
+        assert!(
+            free_pelvis_dy > 0.14,
+            "expected large intended hip shift for leg={}%, got {free_pelvis_dy}",
+            p.leg_percent
+        );
+        assert!(
+            planted_pelvis_dy > 0.90 * free_pelvis_dy,
+            "leg={}% hip={}% collapsed hip shift: {planted_pelvis_dy} vs {free_pelvis_dy}",
+            p.leg_percent,
+            p.hip_percent
+        );
+
+        let free_knee_dy = (free.points[3].tail.0[1] - physical_left_knee.0[1]).abs();
+        let planted_knee_dy = (planted.points[3].tail.0[1] - physical_left_knee.0[1]).abs();
+        assert!(
+            planted_knee_dy > 0.90 * free_knee_dy,
+            "leg={}% hip={}% collapsed knee shift: {planted_knee_dy} vs {free_knee_dy}",
+            p.leg_percent,
+            p.hip_percent
+        );
+
+        let free_hip_dx = (free.points[3].head.0[0] - physical_left_hip.0[0]).abs();
+        let planted_hip_dx = (planted.points[3].head.0[0] - physical_left_hip.0[0]).abs();
+        assert!(
+            planted_hip_dx > 0.90 * free_hip_dx,
+            "leg={}% hip={}% collapsed hip width: {planted_hip_dx} vs {free_hip_dx}",
+            p.leg_percent,
+            p.hip_percent
+        );
+
+        for (i, foot) in [LeftFoot, RightFoot].into_iter().enumerate() {
+            assert!(
+                planted.points[1 + i]
+                    .head
+                    .distance(bones[foot.index()].head)
+                    < CONTACT_TOLERANCE + 1e-5
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_leg_scale_keeps_torso_segments_non_inverted_and_falls_back_when_torso_collapses() {
+    let bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    for percent in [GameOffsets::MIN_LEG_PERCENT, GameOffsets::MAX_LEG_PERCENT] {
+        let pose = game_pose(&bones, [None; 2], [PLANTED; 2], length(percent));
+        let spine = pose.spine.unwrap();
+        for i in 0..4 {
+            assert!(
+                (spine[i + 1] - spine[i]).0[1] < 0.0,
+                "torso span {i} inverted at leg={percent}%"
+            );
+        }
+    }
+
+    // Short torso with max leg scaling and chest shift drives waist_ratio <= 0 and must fall back.
+    let mut short_torso = bones;
+    let neck = Position::new(0.0, 1.42, 0.0);
+    let mut root = neck;
+    for (bone, len) in [
+        (UpperChest, 0.12),
+        (LowerChest, 0.08),
+        (UpperWaist, 0.06),
+        (LowerWaist, 0.04),
+    ] {
+        let part = segment(root, len, 0.0, 0.0);
+        short_torso[bone.index()] = part;
+        root = part.tail;
+    }
+    let p = GameProportions {
+        leg_percent: GameOffsets::MAX_LEG_PERCENT,
+        chest_shift: Metres(0.10),
+        ..Default::default()
+    };
+    let collapsed = game_pose(&short_torso, [None; 2], [PLANTED; 2], p);
+    assert_eq!(collapsed.spine, None);
+    assert_eq!(collapsed.limbs[2], Err(ArmReachError::Ambiguous));
+    assert_eq!(collapsed.limbs[3], Err(ArmReachError::Ambiguous));
+    assert_eq!(
+        collapsed.points,
+        GAME_OFFSET_BONES.map(|b| short_torso[b.index()])
+    );
 }

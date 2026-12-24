@@ -39,12 +39,18 @@ mount(() => {
   const embedded = signal(false);
   const mountingMethod = signal<"unknown" | "step" | "pose" | "manual">("step");
   const selectedMethods = signal<string[]>([]);
+  const routing = signal<Record<string, { driver?: "on" | "off" | "required"; vrchat?: "on" | "off" | "required"; vmc?: "on" | "off" | "required" }>>({
+    Hip: { driver: "on", vrchat: "off" },
+    LeftUpperLeg: { vrchat: "on" },
+    RightUpperLeg: { vmc: "required" },
+  });
   const router = createRouter("/onboarding/body-proportions/manual");
   router.navigate("/settings/game-offsets", { alonePage: true });
   host.on<boolean>("active", active.set);
   host.on<boolean>("mounted", mounted.set);
   host.on<boolean>("embedded", embedded.set);
   host.on<"unknown" | "step" | "pose" | "manual">("mountingMethod", mountingMethod.set);
+  host.on<typeof routing extends { (): infer T } ? T : never>("routing", routing.set);
   host.on<RouteId>("navigate", (to) => router.navigate(to));
   host.on("goBack", () => { router.goBack(); });
   host.on("returnToGameOffsets", () => router.navigate("/settings/game-offsets", { alonePage: true }));
@@ -91,7 +97,7 @@ mount(() => {
       trackingDataState: "received", lastTrackingElapsedMs: 0, outputState: "ready", outputAddress: "127.0.0.1",
       outputPort: 9000, targetSource: "manual", lastFrameSentElapsedMs: 0, oscqueryState: "disabled", oscqueryPort: null,
     }),
-    gameOffsetLimits: () => ({ cm: 15, shiftCm: 10, armMin: 80, armMax: 120, legMin: 90, legMax: 110 }),
+    gameOffsetLimits: () => ({ cm: 15, shiftCm: 10, armMin: 80, armMax: 120, legMin: 75, legMax: 125 }),
     gameOffsetsActive: active,
     previewGameOffsets(offsets, epoch) {
       if (epoch !== store.profileEpoch() || (offsets && (reject || offsets.currentAvatarId !== avatar()))) {
@@ -117,7 +123,7 @@ mount(() => {
         saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, points });
       });
     },
-    routing: () => ({ Hip: { driver: "on", vrchat: "off" }, LeftUpperLeg: { vrchat: "on" }, RightUpperLeg: { vmc: "required" } }),
+    routing,
     driverBindings: () => "connected",
   };
   return (

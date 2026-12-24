@@ -1,7 +1,7 @@
 import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { ProfileEpoch, Translate } from "../../store";
-import { AlertDialog, Button, Collapsible, IconButton, Select, Tabs, Tooltip } from "../../ui";
+import { AlertDialog, Button, Collapsible, IconButton, Input, Select, Tabs, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckHeaderAction, BodyCheckPanel, createBodyCheckController, type BodyCheckController } from "./BodyCheck";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
@@ -24,7 +24,78 @@ export type ProportionsUpdate =
   | { kind: "length"; bone: ProportionBone; metres: number }
   | { kind: "groupLength"; group: ProportionGroup; metres: number }
   | { kind: "groupRatio"; group: ProportionGroup; bone: ProportionBone; ratio: number }
+  | { kind: "measuredHeights"; lowerLegMetres: number; upperLegMetres: number; torsoMetres: number }
   | { kind: "armFromControllers" };
+
+export interface MeasuredHeightsPlan {
+  readonly eyeHeightMetres: number;
+  readonly hipHeightMetres: number;
+  readonly kneeHeightMetres: number;
+  readonly lowerLegMetres: number;
+  readonly upperLegMetres: number;
+  readonly inferredTorsoMetres: number;
+}
+
+const MEASURED_MIN_SHIN_M = 0.15;
+const MEASURED_MIN_THIGH_M = 0.15;
+const MEASURED_MIN_TORSO_M = 0.18;
+const MEASURED_MIN_EYE_M = 0.9;
+const MEASURED_MAX_EYE_M = 2.5;
+const TORSO_BONES = ["UPPER_CHEST", "LOWER_CHEST", "UPPER_WAIST", "LOWER_WAIST", "HIP"] as const satisfies readonly ProportionBone[];
+
+function parseCentimetres(raw: string): number | null {
+  const normalized = raw.trim().replace(",", ".");
+  if (!/^\d+(?:\.\d+)?$|^\.\d+$/.test(normalized)) return null;
+  const cm = Number(normalized);
+  return Number.isFinite(cm) && cm > 0 ? cm / 100 : null;
+}
+
+/**
+ * Derives thigh, shin, and torso lengths from tape-measured floor-to-joint heights using
+ * the same geometry convention as `evaluate_quick_leg_measure`.
+ */
+export function computeMeasuredHeightsPlan(
+  byBone: ReadonlyMap<ProportionBone, ProportionMeasurement>,
+  input: { hipCm: string; kneeCm: string; eyeCm: string },
+): { readonly ok: true; readonly plan: MeasuredHeightsPlan } | { readonly ok: false; readonly reason: "missing" | "parse" | "range" } {
+  const neckRow = byBone.get("NECK");
+  const footRow = byBone.get("FOOT_DISTANCE");
+  const upperRow = byBone.get("UPPER_LEG");
+  const lowerRow = byBone.get("LOWER_LEG");
+  const torsoRows = TORSO_BONES.map((bone) => byBone.get(bone));
+  if (!neckRow || !footRow || !upperRow || !lowerRow || torsoRows.some((row) => !row)) {
+    return { ok: false, reason: "missing" };
+  }
+  const hipHeightMetres = parseCentimetres(input.hipCm);
+  const kneeHeightMetres = parseCentimetres(input.kneeCm);
+  const eyeHeightMetres = parseCentimetres(input.eyeCm);
+  if (hipHeightMetres === null || kneeHeightMetres === null || eyeHeightMetres === null) {
+    return { ok: false, reason: "parse" };
+  }
+  const lowerLegMetres = kneeHeightMetres - footRow.metres;
+  const upperLegMetres = hipHeightMetres - kneeHeightMetres;
+  const inferredTorsoMetres = eyeHeightMetres - neckRow.metres - hipHeightMetres;
+  const torsoMin = torsoRows.reduce((sum, row) => sum + row!.minMetres, 0);
+  const torsoMax = torsoRows.reduce((sum, row) => sum + row!.maxMetres, 0);
+  const validEye = eyeHeightMetres >= MEASURED_MIN_EYE_M && eyeHeightMetres <= MEASURED_MAX_EYE_M;
+  const validLower = lowerLegMetres >= Math.max(MEASURED_MIN_SHIN_M, lowerRow.minMetres) && lowerLegMetres <= lowerRow.maxMetres;
+  const validUpper = upperLegMetres >= Math.max(MEASURED_MIN_THIGH_M, upperRow.minMetres) && upperLegMetres <= upperRow.maxMetres;
+  const validTorso = inferredTorsoMetres >= Math.max(MEASURED_MIN_TORSO_M, torsoMin) && inferredTorsoMetres <= torsoMax;
+  if (!validEye || !validLower || !validUpper || !validTorso) {
+    return { ok: false, reason: "range" };
+  }
+  return {
+    ok: true,
+    plan: {
+      eyeHeightMetres,
+      hipHeightMetres,
+      kneeHeightMetres,
+      lowerLegMetres,
+      upperLegMetres,
+      inferredTorsoMetres,
+    },
+  };
+}
 
 export type ProportionsFormat = "current" | "v21";
 
@@ -230,6 +301,224 @@ function GroupRows(props: EditorProps & { group: typeof groups[number]; byBone: 
             </Each>
           </Collapsible>
         </View>
+      </View>
+    </If>
+  );
+}
+
+function MeasuredHeightsPanel(props: {
+  t: Translate;
+  epoch: () => ProfileEpoch | null;
+  byBone: ReadonlyMap<ProportionBone, ProportionMeasurement>;
+  disabled: boolean;
+  onSave: (update: ProportionsUpdate) => Promise<boolean>;
+}) {
+  const open = signal(false);
+  const hipDraft = signal<{ epoch: ProfileEpoch | null; value: string } | null>(null);
+  const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: string } | null>(null);
+  const eyeDraft = signal<{ epoch: ProfileEpoch | null; value: string } | null>(null);
+  const appliedEpoch = signal<ProfileEpoch | null>(null);
+
+  const currentHeights = computed(() => {
+    const neck = props.byBone.get("NECK");
+    const foot = props.byBone.get("FOOT_DISTANCE");
+    const upper = props.byBone.get("UPPER_LEG");
+    const lower = props.byBone.get("LOWER_LEG");
+    const torsoRows = TORSO_BONES.map((bone) => props.byBone.get(bone));
+    if (!neck || !foot || !upper || !lower || torsoRows.some((row) => !row)) return null;
+    const torso = torsoRows.reduce((sum, row) => sum + row!.metres, 0);
+    const knee = lower.metres + foot.metres;
+    const hip = upper.metres + knee;
+    const eye = neck.metres + torso + hip;
+    return { eye, hip, knee };
+  });
+
+  const activeDraft = (draft: { epoch: ProfileEpoch | null; value: string } | null) =>
+    draft && draft.epoch === props.epoch() ? draft.value : null;
+
+  const hipValue = () => {
+    const h = currentHeights();
+    return activeDraft(hipDraft()) ?? (h ? (h.hip * 100).toFixed(1) : "");
+  };
+  const kneeValue = () => {
+    const h = currentHeights();
+    return activeDraft(kneeDraft()) ?? (h ? (h.knee * 100).toFixed(1) : "");
+  };
+  const eyeValue = () => {
+    const h = currentHeights();
+    return activeDraft(eyeDraft()) ?? (h ? (h.eye * 100).toFixed(1) : "");
+  };
+
+  const hasDraft = () =>
+    activeDraft(hipDraft()) !== null || activeDraft(kneeDraft()) !== null || activeDraft(eyeDraft()) !== null;
+
+  const evaluated = computed(() =>
+    computeMeasuredHeightsPlan(props.byBone, {
+      hipCm: hipValue(),
+      kneeCm: kneeValue(),
+      eyeCm: eyeValue(),
+    }),
+  );
+
+  const changed = computed(() => {
+    const cur = currentHeights();
+    const res = evaluated();
+    if (!cur || !res.ok) return false;
+    return Math.abs(res.plan.hipHeightMetres - cur.hip) > 1e-4
+      || Math.abs(res.plan.kneeHeightMetres - cur.knee) > 1e-4
+      || Math.abs(res.plan.eyeHeightMetres - cur.eye) > 1e-4;
+  });
+
+  function clearDrafts() {
+    hipDraft.set(null);
+    kneeDraft.set(null);
+    eyeDraft.set(null);
+  }
+
+  function setField(target: typeof hipDraft, value: string) {
+    appliedEpoch.set(null);
+    target.set({ epoch: props.epoch(), value });
+  }
+
+  async function apply() {
+    if (props.disabled) return;
+    const res = evaluated();
+    if (!res.ok || !changed()) return;
+    const targetEpoch = props.epoch();
+    const ok = await props.onSave({
+      kind: "measuredHeights",
+      lowerLegMetres: res.plan.lowerLegMetres,
+      upperLegMetres: res.plan.upperLegMetres,
+      torsoMetres: res.plan.inferredTorsoMetres,
+    });
+    if (ok && props.epoch() === targetEpoch) {
+      clearDrafts();
+      appliedEpoch.set(targetEpoch);
+    }
+  }
+
+  const showApplied = () => appliedEpoch() !== null && appliedEpoch() === props.epoch();
+
+  return (
+    <If when={currentHeights()}>
+      <View class="rounded-lg border border-border/70 bg-secondary/25 px-1 py-0.5">
+        <Collapsible
+          open={open()}
+          label={props.t("calibration-measured_heights-title")}
+          onOpenChange={(event) => open.set(event.open)}
+        >
+          <View testID="measured-heights-panel" class="gap-2.5">
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+              {props.t("calibration-measured_heights-desc")}
+            </Text>
+            <View class="flex-row flex-wrap gap-2.5">
+              <View class="min-w-28 flex-1 gap-1">
+                <Text class="text-(length:--type-xs) font-medium text-foreground">
+                  {`${props.t("calibration-measured_heights-hip")} (${props.t("unit-cm")})`}
+                </Text>
+                <Input
+                  testID="measured-heights-hip"
+                  size="sm"
+                  class="tabular-nums"
+                  accessibilityLabel={`${props.t("calibration-measured_heights-hip")} (${props.t("unit-cm")})`}
+                  value={hipValue()}
+                  disabled={props.disabled}
+                  keyboardType="numbers-and-punctuation"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  onSubmit={() => { void apply(); }}
+                  onChange={({ value }) => setField(hipDraft, value)}
+                />
+              </View>
+              <View class="min-w-28 flex-1 gap-1">
+                <Text class="text-(length:--type-xs) font-medium text-foreground">
+                  {`${props.t("calibration-measured_heights-knee")} (${props.t("unit-cm")})`}
+                </Text>
+                <Input
+                  testID="measured-heights-knee"
+                  size="sm"
+                  class="tabular-nums"
+                  accessibilityLabel={`${props.t("calibration-measured_heights-knee")} (${props.t("unit-cm")})`}
+                  value={kneeValue()}
+                  disabled={props.disabled}
+                  keyboardType="numbers-and-punctuation"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  onSubmit={() => { void apply(); }}
+                  onChange={({ value }) => setField(kneeDraft, value)}
+                />
+              </View>
+              <View class="min-w-28 flex-1 gap-1">
+                <Text class="text-(length:--type-xs) font-medium text-foreground">
+                  {`${props.t("calibration-measured_heights-eye")} (${props.t("unit-cm")})`}
+                </Text>
+                <Input
+                  testID="measured-heights-eye"
+                  size="sm"
+                  class="tabular-nums"
+                  accessibilityLabel={`${props.t("calibration-measured_heights-eye")} (${props.t("unit-cm")})`}
+                  value={eyeValue()}
+                  disabled={props.disabled}
+                  keyboardType="numbers-and-punctuation"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  onSubmit={() => { void apply(); }}
+                  onChange={({ value }) => setField(eyeDraft, value)}
+                />
+              </View>
+            </View>
+            <If when={evaluated().ok ? evaluated() : null} else={(
+              <Text testID="measured-heights-error" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-destructive">
+                {props.t("calibration-measured_heights-invalid")}
+              </Text>
+            )}>
+              {(valid) => {
+                const plan = () => (valid() as { readonly ok: true; readonly plan: MeasuredHeightsPlan }).plan;
+                return (
+                  <Text testID="measured-heights-preview" class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                    {props.t("calibration-measured_heights-preview", {
+                      thighCm: (plan().upperLegMetres * 100).toFixed(1),
+                      shinCm: (plan().lowerLegMetres * 100).toFixed(1),
+                      torsoCm: (plan().inferredTorsoMetres * 100).toFixed(1),
+                    })}
+                  </Text>
+                );
+              }}
+            </If>
+            <If when={showApplied()}>
+              <Text testID="measured-heights-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
+                {props.t("calibration-measured_heights-applied")}
+              </Text>
+            </If>
+            <View class="flex-row flex-wrap items-center justify-end gap-2">
+              <Button
+                testID="measured-heights-reset"
+                size="sm"
+                variant="ghost"
+                label={props.t("calibration-measured_heights-reset")}
+                disabled={props.disabled || !hasDraft()}
+                onPress={() => {
+                  clearDrafts();
+                  appliedEpoch.set(null);
+                }}
+              />
+              <Button
+                testID="measured-heights-apply"
+                size="sm"
+                variant="primary"
+                label={props.t("calibration-measured_heights-apply")}
+                disabled={props.disabled || !evaluated().ok || !changed()}
+                onPress={() => { void apply(); }}
+              />
+            </View>
+          </View>
+        </Collapsible>
       </View>
     </If>
   );
@@ -539,6 +828,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <If when={(props.proportions?.length ?? 0) > 0} else={
             <Text class="text-muted-foreground">{t("calibration-proportions-empty")}</Text>
           }>
+            <MeasuredHeightsPanel t={t} epoch={epoch} byBone={byBone()} disabled={editingDisabled()} onSave={change} />
             <If when={grouped()}>
               <Each of={groups} key={(group) => group.id}>
                 {(group) => <GroupRows group={group()} byBone={byBone()} t={t} precise={precise()} disabled={editingDisabled()} onSave={change} />}
