@@ -1,10 +1,15 @@
 use dangofbt_domain::Vector;
 
-/// Maximum allowable controller tilt drift from the floor reference grip (degrees).
-/// At an 8 cm tip offset, 10 deg bounds vertical projection error below ~1.4 cm.
-pub const QUICK_MEASURE_MAX_TILT_DEG: f32 = 10.0;
-/// Maximum allowable repeatability spread (max - min) across captures at one landmark.
-pub const QUICK_MEASURE_MAX_SPREAD_M: f32 = 0.015;
+/// Ideal controller tilt drift from the reference grip (degrees).
+/// Natural vertical grips within 20 deg keep vertical cosine projection error under ~0.5 cm.
+pub const QUICK_MEASURE_WARN_TILT_DEG: f32 = 20.0;
+/// Maximum allowable controller tilt drift before rejecting as an inverted or flipped grip (degrees).
+/// Tilts in `(20, 35]` succeed with `tilt_warning = true` so users can review and apply without retrying.
+pub const QUICK_MEASURE_MAX_TILT_DEG: f32 = 35.0;
+/// Ideal repeatability spread (max - min) across captures at one landmark (metres).
+pub const QUICK_MEASURE_WARN_SPREAD_M: f32 = 0.015;
+/// Maximum allowable repeatability spread before rejecting a landmark's captures (metres).
+pub const QUICK_MEASURE_MAX_SPREAD_M: f32 = 0.030;
 const QUICK_MEASURE_MIN_SHIN_M: f32 = 0.15;
 const QUICK_MEASURE_MIN_THIGH_M: f32 = 0.15;
 const QUICK_MEASURE_MIN_TORSO_M: f32 = 0.18;
@@ -29,8 +34,10 @@ pub struct QuickMeasureResult {
     pub upper_leg_metres: f32,
     pub inferred_torso_metres: f32,
     pub max_tilt_deg: f32,
+    pub tilt_warning: bool,
     pub knee_spread_metres: f32,
     pub hip_spread_metres: f32,
+    pub spread_warning: bool,
     pub knee_samples: usize,
     pub hip_samples: usize,
 }
@@ -146,6 +153,10 @@ pub fn evaluate_quick_leg_measure(
         return Err(QuickMeasureError::ImplausibleGeometry);
     }
 
+    let tilt_warning = max_tilt_deg > QUICK_MEASURE_WARN_TILT_DEG + 1e-4;
+    let spread_warning = knee_spread > QUICK_MEASURE_WARN_SPREAD_M + 1e-6
+        || hip_spread > QUICK_MEASURE_WARN_SPREAD_M + 1e-6;
+
     Ok(QuickMeasureResult {
         hip_height_metres,
         knee_height_metres,
@@ -153,8 +164,10 @@ pub fn evaluate_quick_leg_measure(
         upper_leg_metres,
         inferred_torso_metres,
         max_tilt_deg,
+        tilt_warning,
         knee_spread_metres: knee_spread,
         hip_spread_metres: hip_spread,
+        spread_warning,
         knee_samples: knee_samples.len(),
         hip_samples: hip_samples.len(),
     })
@@ -209,34 +222,51 @@ mod tests {
         assert!((res.upper_leg_metres - 0.416).abs() < 1e-4);
         assert!((res.inferred_torso_metres - (1.60 - 0.10 - 0.918)).abs() < 1e-4);
         assert!(res.max_tilt_deg < 1e-3);
+        assert!(!res.tilt_warning);
+        assert!(!res.spread_warning);
     }
 
     #[test]
-    fn rejects_excessive_grip_tilt_spread_and_mismatched_controller() {
+    fn accepts_moderate_tilt_and_spread_with_warning_and_rejects_extreme_drift() {
         let floor = QuickMeasureSample {
             side: 0,
             y_metres: 0.08,
             gravity_local: [0.0, 1.0, 0.0],
-        };
-        let tilted_rot =
-            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(15_f32.to_radians(), 0.0, 0.0);
-        let tilted_g = tilted_rot.inverse().rotate_vector(Vector::Y).0;
-        let bad_tilt = QuickMeasureSample {
-            side: 0,
-            y_metres: 0.58,
-            gravity_local: tilted_g,
         };
         let ok_hip = QuickMeasureSample {
             side: 0,
             y_metres: 0.98,
             gravity_local: [0.0, 1.0, 0.0],
         };
+
+        // 25 deg tilt is accepted with a soft warning rather than blocking the user.
+        let warn_tilt_rot =
+            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(25_f32.to_radians(), 0.0, 0.0);
+        let warn_tilt = QuickMeasureSample {
+            side: 0,
+            y_metres: 0.58,
+            gravity_local: warn_tilt_rot.inverse().rotate_vector(Vector::Y).0,
+        };
+        let warn_res =
+            evaluate_quick_leg_measure(floor, &[warn_tilt], &[ok_hip], 1.60, 0.10, 0.07).unwrap();
+        assert!(warn_res.tilt_warning);
+        assert!(!warn_res.spread_warning);
+
+        // 40 deg tilt exceeds the 35 deg hard ceiling and is rejected.
+        let extreme_rot =
+            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(40_f32.to_radians(), 0.0, 0.0);
+        let bad_tilt = QuickMeasureSample {
+            side: 0,
+            y_metres: 0.58,
+            gravity_local: extreme_rot.inverse().rotate_vector(Vector::Y).0,
+        };
         assert!(matches!(
             evaluate_quick_leg_measure(floor, &[bad_tilt], &[ok_hip], 1.60, 0.10, 0.07),
             Err(QuickMeasureError::GripTiltExceeded { .. })
         ));
 
-        let spread_knee = [
+        // 2.2 cm spread succeeds with a soft warning; 3.5 cm exceeds 3.0 cm and is rejected.
+        let warn_spread_knee = [
             QuickMeasureSample {
                 side: 0,
                 y_metres: 0.55,
@@ -244,12 +274,30 @@ mod tests {
             },
             QuickMeasureSample {
                 side: 0,
-                y_metres: 0.58,
+                y_metres: 0.572,
+                gravity_local: [0.0, 1.0, 0.0],
+            },
+        ];
+        let spread_res =
+            evaluate_quick_leg_measure(floor, &warn_spread_knee, &[ok_hip], 1.60, 0.10, 0.07)
+                .unwrap();
+        assert!(!spread_res.tilt_warning);
+        assert!(spread_res.spread_warning);
+
+        let bad_spread_knee = [
+            QuickMeasureSample {
+                side: 0,
+                y_metres: 0.55,
+                gravity_local: [0.0, 1.0, 0.0],
+            },
+            QuickMeasureSample {
+                side: 0,
+                y_metres: 0.585,
                 gravity_local: [0.0, 1.0, 0.0],
             },
         ];
         assert!(matches!(
-            evaluate_quick_leg_measure(floor, &spread_knee, &[ok_hip], 1.60, 0.10, 0.07),
+            evaluate_quick_leg_measure(floor, &bad_spread_knee, &[ok_hip], 1.60, 0.10, 0.07),
             Err(QuickMeasureError::KneeSpreadExceeded { .. })
         ));
 
@@ -271,7 +319,7 @@ mod tests {
             y_metres: 0.02,
             gravity_local: [0.0, 1.0, 0.0],
         };
-        // Exact decimal 1.5 cm spread (0.535 - 0.520 == 0.015000045 in f32) must be accepted.
+        // Exact decimal 3.0 cm spread must be accepted (with warning); 20 deg has no warning.
         let exact_knee = [
             QuickMeasureSample {
                 side: 0,
@@ -280,31 +328,31 @@ mod tests {
             },
             QuickMeasureSample {
                 side: 0,
-                y_metres: 0.535,
+                y_metres: 0.550,
                 gravity_local: [0.0, 1.0, 0.0],
             },
         ];
-        // Exact 10.0 degree tilt must be accepted.
-        let tilt_10 =
-            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(10.0_f32.to_radians(), 0.0, 0.0)
+        let tilt_35 =
+            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(35.0_f32.to_radians(), 0.0, 0.0)
                 .inverse()
                 .rotate_vector(Vector::Y)
                 .0;
         let ok_hip = QuickMeasureSample {
             side: 0,
             y_metres: 0.92,
-            gravity_local: tilt_10,
+            gravity_local: tilt_35,
         };
-        assert!(
-            evaluate_quick_leg_measure(floor, &exact_knee, &[ok_hip], 1.60, 0.10, 0.07).is_ok()
-        );
+        let boundary =
+            evaluate_quick_leg_measure(floor, &exact_knee, &[ok_hip], 1.60, 0.10, 0.07).unwrap();
+        assert!(boundary.tilt_warning);
+        assert!(boundary.spread_warning);
 
-        // Hip spread above 1.5 cm is rejected with HipSpreadExceeded.
+        // Hip spread above 3.0 cm is rejected with HipSpreadExceeded.
         let bad_hip = [
             ok_hip,
             QuickMeasureSample {
                 side: 0,
-                y_metres: 0.94,
+                y_metres: 0.955,
                 gravity_local: [0.0, 1.0, 0.0],
             },
         ];

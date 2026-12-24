@@ -16,17 +16,20 @@ use serde_json::{Value, json};
 
 mod layers;
 mod lengths;
+mod tape;
 
 use layers::Layers;
 use lengths::Measurements;
+use tape::{TapeBone, TapeSession};
 
-const FRESH: Duration = Duration::from_millis(250);
+pub(super) const FRESH: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
     Joint,
     Mount,
+    Tape,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -44,6 +47,8 @@ struct Selection {
     hand: Hand,
     tip_cm: [f32; 3],
     #[serde(default)]
+    tape_bone: Option<TapeBone>,
+    #[serde(default)]
     layers: Layers,
 }
 
@@ -59,9 +64,12 @@ struct Reading {
 impl Reading {
     fn write(self, value: &mut Value) {
         let cm = |m: f32| (m * 1000.0).round() / 10.0;
+        let diff = self.probe - self.target;
         value["probeCm"] = cm(self.probe.0[1]).into();
         value["targetCm"] = cm(self.target.0[1]).into();
-        value["deltaCm"] = cm(self.probe.0[1] - self.target.0[1]).into();
+        value["deltaCm"] = cm(diff.0[1]).into();
+        value["distanceCm"] = cm(diff.length()).into();
+        value["horizontalCm"] = cm(diff.0[0].hypot(diff.0[2])).into();
         if let Some((_, local)) = self.mount {
             value["localCm"] = json!(local.map(cm));
         }
@@ -78,6 +86,7 @@ struct Session {
     layers: Layers,
     offsets: GameOffsets,
     measurements: Measurements,
+    tape: TapeSession,
     profile_revision: Option<Revision>,
     reset: Option<u64>,
     state: &'static str,
@@ -110,6 +119,7 @@ impl Session {
             layers: selection.layers,
             offsets: GameOffsets::default(),
             measurements: Measurements::default(),
+            tape: TapeSession::new(selection.tape_bone),
             profile_revision: None,
             reset: None,
             state: "waiting",
@@ -126,9 +136,16 @@ impl Session {
         next.profile_revision = self.profile_revision;
         next.measurements.baseline = self.measurements.baseline;
         if next.hand == self.hand && next.tip_cm == self.tip_cm && next.mode == self.mode {
-            next.measurements = std::mem::take(&mut self.measurements);
-            next.mark = next.measurements.latest(next.bone);
-            next.layers.preview = self.layers.preview;
+            if next.mode == Mode::Tape {
+                if next.tape.target == self.tape.target {
+                    next.tape = std::mem::take(&mut self.tape);
+                    next.layers.preview = self.layers.preview;
+                }
+            } else {
+                next.measurements = std::mem::take(&mut self.measurements);
+                next.mark = next.measurements.latest(next.bone);
+                next.layers.preview = self.layers.preview;
+            }
         }
         *self = next;
     }
@@ -136,6 +153,7 @@ impl Session {
     fn clear_marks(&mut self) {
         self.mark = None;
         self.measurements = Measurements::new(self.measurements.baseline);
+        self.tape.clear();
         self.layers.preview = false;
         self.recent.clear();
         self.save_failed = false;
@@ -164,6 +182,14 @@ impl Session {
         }
     }
 
+    fn proposed_preview(&self) -> Option<SkeletonProportions> {
+        match self.mode {
+            Mode::Joint => self.measurements.preview(),
+            Mode::Tape => self.tape.preview(&self.measurements.baseline),
+            Mode::Mount => None,
+        }
+    }
+
     fn status(&self) -> Value {
         let state = if self.save_failed {
             "error"
@@ -171,14 +197,18 @@ impl Session {
             self.state
         };
         let mut out = json!({"state": state, "saved": self.saved});
-        self.measurements.write(&mut out);
-        if self.state == "ready"
-            && let Some((_, _, live)) = self.recent.back()
-        {
-            live.write(&mut out);
-        }
-        if let Some(mark) = self.mark {
-            mark.write(&mut out["mark"]);
+        if self.mode == Mode::Tape {
+            self.tape.write(&self.measurements.baseline, &mut out);
+        } else {
+            self.measurements.write(&mut out);
+            if self.state == "ready"
+                && let Some((_, _, live)) = self.recent.back()
+            {
+                live.write(&mut out);
+            }
+            if let Some(mark) = self.mark {
+                mark.write(&mut out["mark"]);
+            }
         }
         out
     }
@@ -205,6 +235,7 @@ impl Session {
     fn suspend(&mut self, state: &'static str) {
         self.state = state;
         self.recent.clear();
+        self.tape.cancel_drag();
     }
 
     fn sample(
@@ -218,7 +249,7 @@ impl Session {
     ) {
         let mut layers = self.layers;
         if layers.preview
-            && let Some(proposed) = self.measurements.preview()
+            && let Some(proposed) = self.proposed_preview()
         {
             layers = Layers::default();
             layers.project(frame, pose, meta, &self.offsets);
@@ -229,6 +260,9 @@ impl Session {
         frame.estimated.clear();
         frame.measured.clear();
         frame.hand = self.hand as usize;
+        frame.tape_mode = self.mode == Mode::Tape;
+        frame.tape = None;
+        frame.tape_mm = None;
         let bone = &pose.bones[self.bone.index()];
         let mut target = None;
         self.saved = false;
@@ -257,6 +291,31 @@ impl Session {
                 }
             });
         }
+        let probe = meta.room_controllers[frame.hand].map(|hand| {
+            let [x, y, z] = self.tip_cm;
+            hand.position
+                + hand
+                    .rotation
+                    .rotate_vector(Vector::new(x, y, z).scale(0.01))
+        });
+
+        if self.mode == Mode::Tape {
+            frame.target = None;
+            frame.mark = None;
+            frame.probe = probe.map(|p| mm(p.0));
+            if let Some(probe) = probe {
+                self.state = "ready";
+                self.tape.record_probe(frame.sample, now, probe);
+            } else {
+                self.suspend("hand");
+            }
+            if let Some(tape) = self.tape.display() {
+                frame.tape = Some([mm(tape.start.0), mm(tape.end.0)]);
+                frame.tape_mm = self.tape.label_mm(now);
+            }
+            return;
+        }
+
         if self.mode == Mode::Joint {
             target = Some(if self.bone == Bone::Hip {
                 bone.tail
@@ -283,13 +342,6 @@ impl Session {
                 self.tracker = tracker;
             }
         }
-        let probe = meta.room_controllers[frame.hand].map(|hand| {
-            let [x, y, z] = self.tip_cm;
-            hand.position
-                + hand
-                    .rotation
-                    .rotate_vector(Vector::new(x, y, z).scale(0.01))
-        });
         frame.target = target.map(|p| mm(p.0));
         frame.probe = probe.map(|p| mm(p.0));
         frame.mark = self.mark.map(|m| mm(m.probe.0));
@@ -373,19 +425,28 @@ impl BodyCheck {
             match action {
                 "layers" => {
                     if let Ok(mut layers) = serde_json::from_value::<Layers>(options) {
-                        layers.preview &= session.measurements.preview().is_some();
+                        layers.preview &= session.proposed_preview().is_some();
                         session.layers = layers;
                     }
                 }
                 "reset" => session.clear_marks(),
                 "apply" => {
-                    let applied = session.mode == Mode::Joint
+                    let command = options["sample"]
+                        .as_u64()
+                        .and_then(|id| match session.mode {
+                            Mode::Joint => session.measurements.command(epoch, id),
+                            Mode::Tape => {
+                                session
+                                    .tape
+                                    .command(epoch, id, &session.measurements.baseline)
+                            }
+                            Mode::Mount => None,
+                        });
+                    let applied = matches!(session.mode, Mode::Joint | Mode::Tape)
                         && session.state != "busy"
                         && !overview.tracking_paused
-                        && options["sample"]
-                            .as_u64()
-                            .and_then(|id| session.measurements.command(epoch, id))
-                            .and_then(|command| engine.submit_command(command).ok())
+                        && command
+                            .and_then(|cmd| engine.submit_command(cmd).ok())
                             .is_some_and(|ticket| ticket.wait_blocking().is_ok());
                     if applied {
                         session.clear_marks();
@@ -420,6 +481,16 @@ impl BodyCheck {
     pub(super) fn waiting(&mut self) {
         if let Some(s) = &mut self.session {
             s.suspend("waiting");
+        }
+    }
+
+    pub(super) fn tape_trigger(&mut self, id: u64, held: bool, now: Instant) {
+        if let Some(s) = &mut self.session
+            && s.mode == Mode::Tape
+            && s.tape.trigger(id, held, now)
+        {
+            s.layers.preview &= s.proposed_preview().is_some();
+            s.save_failed = false;
         }
     }
 
@@ -847,5 +918,130 @@ mod tests {
         assert_eq!(session.status()["state"], "tracker");
         assert!(session.command(true).is_none());
         assert!(frame.mark.is_none());
+    }
+
+    #[test]
+    fn tape_mode_measures_3d_distance_ignores_short_taps_and_applies_hip_width() {
+        let session = Session::new(
+            json!({
+                "hand": "right",
+                "mode": "tape",
+                "bone": "LeftLowerLeg",
+                "tapeBone": "HIPS_WIDTH",
+                "tipCm": [0, 0, 0]
+            }),
+            ProfileEpoch(3),
+        )
+        .unwrap();
+        let pose = PoseFrame {
+            sequence: 1,
+            solved_at: PoseTime(MonoTime::ZERO),
+            profile_epoch: session.epoch,
+            topology_revision: Revision(1),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let mut meta = FallbackFrameMeta {
+            room_head: true,
+            room_controllers: [
+                None,
+                Some(RoomController {
+                    position: Point::new(-0.15, 0.90, 0.0),
+                    rotation: Rotation::IDENTITY,
+                }),
+            ],
+            ..Default::default()
+        };
+        let mut body = BodyCheck {
+            session: Some(session),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let mut frame = BodyFrame {
+            sample: 1,
+            ..Default::default()
+        };
+        // Even with zero assigned trackers, tape mode enters ready when the hand is tracked.
+        body.session
+            .as_mut()
+            .unwrap()
+            .sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        assert!(frame.tape_mode);
+        assert!(frame.target.is_none());
+        assert_eq!(body.session.as_ref().unwrap().status()["state"], "ready");
+
+        // Press trigger at x = -0.15, drag to x = +0.15 (30 cm horizontal + 4 cm vertical -> 30.27 cm 3D).
+        // While dragging, the VR midpoint label quantizes to 5 mm (305 mm) and throttles updates to 10 Hz.
+        body.tape_trigger(1, true, now);
+        meta.room_controllers[1].as_mut().unwrap().position = Point::new(0.15, 0.94, 0.0);
+        frame.sample = 2;
+        body.session
+            .as_mut()
+            .unwrap()
+            .sample(&mut frame, &pose, &meta, &[], 1.7, now);
+        assert_eq!(frame.tape, Some([[-150, 900, 0], [150, 940, 0]]));
+        assert_eq!(frame.tape_mm, Some(305));
+        assert_eq!(
+            body.session.as_ref().unwrap().status()["tapeDragging"],
+            true
+        );
+
+        // Moving 12 mm within the 100 ms throttle keeps the cached 305 mm label until release.
+        meta.room_controllers[1].as_mut().unwrap().position = Point::new(0.162, 0.94, 0.0);
+        frame.sample = 3;
+        body.session.as_mut().unwrap().sample(
+            &mut frame,
+            &pose,
+            &meta,
+            &[],
+            1.7,
+            now + Duration::from_millis(33),
+        );
+        assert_eq!(frame.tape_mm, Some(305));
+
+        // Release at sample 2's exact position commits and immediately displays exact 303 mm on VR label.
+        body.tape_trigger(2, false, now + Duration::from_millis(40));
+        frame.sample = 4;
+        body.session.as_mut().unwrap().sample(
+            &mut frame,
+            &pose,
+            &meta,
+            &[],
+            1.7,
+            now + Duration::from_millis(40),
+        );
+        assert_eq!(frame.tape_mm, Some(303));
+        let status = body.session.as_ref().unwrap().status();
+        assert_eq!(status["tapeDragging"], false);
+        assert_eq!(status["tapeLast"]["distanceCm"], 30.3);
+        assert_eq!(status["tapeLast"]["dyCm"], 4.0);
+        assert_eq!(status["tapeLast"]["horizontalCm"], 30.0);
+        assert_eq!(status["lengths"][0]["bone"], "HIPS_WIDTH");
+        assert!((status["lengths"][0]["after"].as_f64().unwrap() - 0.303).abs() < 1e-6);
+
+        // A tiny accidental tap (< 2 cm) must not overwrite the saved 30.3 cm measurement.
+        body.tape_trigger(4, true, now + Duration::from_millis(50));
+        meta.room_controllers[1].as_mut().unwrap().position = Point::new(0.167, 0.94, 0.0);
+        frame.sample = 5;
+        body.session.as_mut().unwrap().sample(
+            &mut frame,
+            &pose,
+            &meta,
+            &[],
+            1.7,
+            now + Duration::from_millis(50),
+        );
+        body.tape_trigger(5, false, now + Duration::from_millis(50));
+        let status = body.session.as_ref().unwrap().status();
+        assert_eq!(status["tapeLast"]["distanceCm"], 30.3);
+        assert_eq!(status["tapeHistory"].as_array().unwrap().len(), 1);
+
+        let s = body.session.as_ref().unwrap();
+        let Some(Command::SetBoneProportions { updates, .. }) =
+            s.tape.command(s.epoch, 2, &s.measurements.baseline)
+        else {
+            panic!("expected HIPS_WIDTH update command");
+        };
+        assert_eq!(&*updates, &[(Box::<str>::from("HIPS_WIDTH"), 0.303)]);
     }
 }

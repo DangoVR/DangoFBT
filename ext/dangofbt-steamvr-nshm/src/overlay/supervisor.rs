@@ -4,6 +4,7 @@ mod window;
 
 use super::{Action, Click, Panel, Update, app::App, body::BodyCheck};
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 #[cfg(windows)]
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
@@ -440,8 +441,12 @@ fn supervise(
             if let Some(first) = process.first_report {
                 startup.rendered(first, process.render_deadline - REPORT_TIMEOUT);
             }
-            if let Some(id) = process.body_mark.take() {
-                body.lock().expect("body check lock").capture(id, now);
+            while let Some(ev) = process.body_events.pop_front() {
+                let mut guard = body.lock().expect("body check lock");
+                match ev {
+                    BodyInputEvent::Mark(id) => guard.capture(id, now),
+                    BodyInputEvent::Tape { id, held } => guard.tape_trigger(id, held, now),
+                }
             }
             if !changed && app.due(now) {
                 if !process.partial.is_empty()
@@ -606,9 +611,14 @@ impl Message {
 
 const REPORT_TIMEOUT: Duration = Duration::from_secs(4);
 
+enum BodyInputEvent {
+    Mark(u64),
+    Tape { id: u64, held: bool },
+}
+
 struct OverlayProcess {
     child: Child,
-    body_mark: Option<u64>,
+    body_events: VecDeque<BodyInputEvent>,
     partial: Vec<u8>,
     window: Option<window::WindowRestore>,
     render_deadline: Instant,
@@ -627,7 +637,7 @@ impl OverlayProcess {
                 .stdout(Stdio::piped())
                 .spawn()?,
             partial: Vec::new(),
-            body_mark: None,
+            body_events: VecDeque::new(),
             window: None,
             // Allow a cold OpenVR connection before expecting regular render-loop reports.
             render_deadline: Instant::now() + Duration::from_secs(10),
@@ -705,7 +715,15 @@ impl OverlayProcess {
                 if byte == b'\n' {
                     match serde_json::from_slice::<ClientEvent<Action>>(&self.partial) {
                         Ok(ClientEvent::Click(click)) => dispatch(click),
-                        Ok(ClientEvent::BodyMark { body_mark }) => self.body_mark = Some(body_mark),
+                        Ok(ClientEvent::BodyMark { body_mark }) => {
+                            self.body_events.push_back(BodyInputEvent::Mark(body_mark));
+                        }
+                        Ok(ClientEvent::BodyTape { body_tape, held }) => {
+                            self.body_events.push_back(BodyInputEvent::Tape {
+                                id: body_tape,
+                                held,
+                            });
+                        }
                         Ok(ClientEvent::Dashboard {
                             dashboard_open: open,
                         }) => {

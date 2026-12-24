@@ -5,7 +5,7 @@ use openvr_overlay::{Overlay, TRACKING_UNIVERSE_STANDING};
 #[cfg(windows)]
 use windows::core::Interface;
 
-use super::{GetInterface, Transform, interface};
+use super::{GetInterface, Transform, artwork, interface};
 
 #[cfg(windows)]
 mod images;
@@ -25,8 +25,8 @@ struct Texture {
 
 const INPUT_NONE: i32 = 0;
 // The 23-segment preview replaces the larger game + bindings group (19 + 8).
-// Physical segments (including hip links), game + bindings, mounts and probe markers.
-pub(super) const MAX_LAYERS: usize = 23 + 19 + 8 + 21 + 3;
+// Physical segments (including hip links), game + bindings, mounts, probe markers, and tape (line + anchor + label).
+pub(super) const MAX_LAYERS: usize = 23 + 19 + 8 + 21 + 3 + 3;
 
 // OpenVR v2.12.14, openvr_capi.h: VR_IVROverlay_FnTable (028).
 type Slot = *const c_void;
@@ -89,11 +89,28 @@ pub(super) struct WorldTexture {
     pub(super) rgba: Vec<u8>,
 }
 
+/// Either a cached static texture or a lightweight dynamic VR tape readout badge.
+#[derive(Clone, Copy)]
+pub(super) enum QuadImage {
+    Static(&'static WorldTexture),
+    TapeLabel { mm: i32 },
+}
+
+impl QuadImage {
+    fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Static(a), Self::Static(b)) => std::ptr::eq(a, b),
+            (Self::TapeLabel { mm: a }, Self::TapeLabel { mm: b }) => a == b,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WorldQuad {
     pub(super) transform: Transform,
     pub(super) width_m: f32,
-    pub(super) image: &'static WorldTexture,
+    pub(super) image: QuadImage,
 }
 
 struct Layer {
@@ -133,34 +150,75 @@ impl Layer {
             if self.current.is_none() {
                 check("SetOverlayInputMethod", (api.set_input)(handle, INPUT_NONE))?;
             }
-            if self
-                .current
-                .is_none_or(|q| !std::ptr::eq(q.image, quad.image))
-            {
-                let WorldTexture {
-                    width,
-                    height,
-                    rgba,
-                } = quad.image;
-                let bytes = width.checked_mul(*height).and_then(|n| n.checked_mul(4));
-                if rgba.is_empty() || bytes.map(|n| n as usize) != Some(rgba.len()) {
-                    return Err("invalid standing overlay texture".into());
+            if self.current.is_none_or(|q| !q.image.same(quad.image)) {
+                match quad.image {
+                    QuadImage::Static(image) => {
+                        let WorldTexture {
+                            width,
+                            height,
+                            rgba,
+                        } = image;
+                        let bytes = width.checked_mul(*height).and_then(|n| n.checked_mul(4));
+                        if rgba.is_empty() || bytes.map(|n| n as usize) != Some(rgba.len()) {
+                            return Err("invalid standing overlay texture".into());
+                        }
+                        // SteamVR can exhaust its SetOverlayRaw shared blocks across repeated shows.
+                        #[cfg(windows)]
+                        {
+                            let texture = Texture {
+                                handle: images.get(image)?.as_raw(),
+                                kind: TEXTURE_DIRECTX,
+                                color_space: COLOR_SPACE_GAMMA,
+                            };
+                            check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
+                        }
+                        #[cfg(target_os = "linux")]
+                        check(
+                            "SetOverlayRaw",
+                            (api.set_raw)(
+                                handle,
+                                rgba.as_ptr().cast_mut().cast(),
+                                *width,
+                                *height,
+                                4,
+                            ),
+                        )?;
+                    }
+                    QuadImage::TapeLabel { mm } => {
+                        #[cfg(windows)]
+                        {
+                            let texture = Texture {
+                                handle: images.get_tape_label(mm)?.as_raw(),
+                                kind: TEXTURE_DIRECTX,
+                                color_space: COLOR_SPACE_GAMMA,
+                            };
+                            check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            let label = artwork::tape_label(mm);
+                            let bytes = label
+                                .width
+                                .checked_mul(label.height)
+                                .and_then(|n| n.checked_mul(4));
+                            if label.rgba.is_empty()
+                                || bytes.map(|n| n as usize) != Some(label.rgba.len())
+                            {
+                                return Err("invalid standing overlay tape label texture".into());
+                            }
+                            check(
+                                "SetOverlayRaw",
+                                (api.set_raw)(
+                                    handle,
+                                    label.rgba.as_ptr().cast_mut().cast(),
+                                    label.width,
+                                    label.height,
+                                    4,
+                                ),
+                            )?;
+                        }
+                    }
                 }
-                // SteamVR can exhaust its SetOverlayRaw shared blocks across repeated shows.
-                #[cfg(windows)]
-                {
-                    let texture = Texture {
-                        handle: images.get(quad.image)?.as_raw(),
-                        kind: TEXTURE_DIRECTX,
-                        color_space: COLOR_SPACE_GAMMA,
-                    };
-                    check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
-                }
-                #[cfg(target_os = "linux")]
-                check(
-                    "SetOverlayRaw",
-                    (api.set_raw)(handle, rgba.as_ptr().cast_mut().cast(), *width, *height, 4),
-                )?;
             }
             if self.current.is_none_or(|q| q.width_m != quad.width_m) {
                 check(
@@ -237,9 +295,10 @@ impl World {
             let images = match self.images.as_mut() {
                 Some(images) => images,
                 None => {
-                    let (device, _) =
+                    let (device, context) =
                         openvr_overlay::create_d3d11_device(_overlay.adapter_index()?)?;
-                    self.images.insert(images::WorldImages::new(device))
+                    self.images
+                        .insert(images::WorldImages::new(device, context))
                 }
             };
             self.layers[used].present(

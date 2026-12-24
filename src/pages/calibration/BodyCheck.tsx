@@ -5,8 +5,18 @@ import { Badge, Button, Checkbox, Dialog, NumberInput, Select, StatusDot, Switch
 const layerNames = ["physical", "game", "bindings"] as const;
 type Layer = typeof layerNames[number];
 
+export type TapeBone =
+  | "HIPS_WIDTH"
+  | "SHOULDERS_WIDTH"
+  | "UPPER_LEG"
+  | "LOWER_LEG"
+  | "UPPER_ARM"
+  | "LOWER_ARM"
+  | "FOOT_LENGTH"
+  | "TORSO";
+
 interface Length {
-  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG" | "SHOULDERS_WIDTH" | "HIPS_WIDTH" | "TORSO";
+  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG" | "SHOULDERS_WIDTH" | "HIPS_WIDTH" | "FOOT_LENGTH" | "TORSO";
   before: number;
   after: number | null;
   count: number;
@@ -18,15 +28,24 @@ interface Length {
 
 interface Selection {
   bone: Bone;
-  mode: "joint" | "mount";
+  mode: "joint" | "mount" | "tape";
   hand: "left" | "right";
   tipCm: [number, number, number];
+  tapeBone: TapeBone | null;
 }
 
 interface Reading {
   probeCm: number;
   targetCm: number;
   deltaCm: number;
+  distanceCm?: number;
+  horizontalCm?: number;
+}
+
+interface TapeReading {
+  distanceCm: number;
+  dyCm: number;
+  horizontalCm: number;
 }
 
 interface Snapshot extends Partial<Reading> {
@@ -38,6 +57,10 @@ interface Snapshot extends Partial<Reading> {
   counts?: Partial<Record<Bone, number>>;
   lengths?: Length[];
   applied?: boolean;
+  tapeDragging?: boolean;
+  tapeLive?: TapeReading;
+  tapeLast?: TapeReading;
+  tapeHistory?: TapeReading[];
 }
 
 type BodyCheckRequest = (action: string, options: unknown) => unknown;
@@ -51,6 +74,9 @@ const mounts: readonly Bone[] = [
   "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg", "LeftFoot", "RightFoot",
   "LeftShoulder", "RightShoulder", "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm", "LeftHand", "RightHand",
 ];
+const tapeBones: readonly TapeBone[] = [
+  "HIPS_WIDTH", "SHOULDERS_WIDTH", "UPPER_LEG", "LOWER_LEG", "UPPER_ARM", "LOWER_ARM", "FOOT_LENGTH", "TORSO",
+];
 const jointNames: Record<string, string> = {
   UpperLeg: "hip", LowerLeg: "knee", Foot: "ankle", LowerArm: "elbow", Hand: "wrist",
 };
@@ -60,6 +86,7 @@ const defaultSelection = (): Selection => ({
   mode: "joint",
   hand: "right",
   tipCm: [0, 0, 0],
+  tapeBone: null,
 });
 
 const defaultLayers = () => ({ physical: true, game: false, bindings: false, preview: false });
@@ -73,12 +100,30 @@ function targetLabel(t: Translate, mode: Selection["mode"], bone: Bone) {
   return t(`body_part-${bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`);
 }
 
+function tapeBoneLabel(t: Translate, bone: TapeBone | null) {
+  if (bone === null) return t("body-check-tape-free");
+  return t(`skeleton_bone-${bone === "TORSO" ? "torso_group" : bone}`);
+}
+
+function signedOneDecimal(value: number) {
+  const fixed = value.toFixed(1);
+  return Number(fixed) > 0 ? `+${fixed}` : fixed === "-0.0" ? "0.0" : fixed;
+}
+
 function values(t: Translate, { probeCm, targetCm, deltaCm }: Partial<Reading>) {
   if (probeCm == null || targetCm == null || deltaCm == null) return "";
-  const delta = deltaCm.toFixed(1);
   return t("body-check-values", {
-    probe: probeCm.toFixed(1), target: targetCm.toFixed(1),
-    delta: Number(delta) > 0 ? `+${delta}` : delta === "-0.0" ? "0.0" : delta,
+    probe: probeCm.toFixed(1),
+    target: targetCm.toFixed(1),
+    delta: signedOneDecimal(deltaCm),
+  });
+}
+
+function distanceBreakdown(t: Translate, { distanceCm, horizontalCm }: Partial<Reading>) {
+  if (distanceCm == null || horizontalCm == null) return "";
+  return t("body-check-distance_breakdown", {
+    distance: distanceCm.toFixed(1),
+    horizontal: horizontalCm.toFixed(1),
   });
 }
 
@@ -94,8 +139,12 @@ export interface BodyCheckController {
   layers: () => ReturnType<typeof defaultLayers>;
   mode: () => Selection["mode"];
   targets: () => { value: Bone; title: string }[];
+  tapeTargets: () => { value: string; title: string }[];
   live: () => string;
+  liveDistance: () => string;
   mark: () => string | undefined;
+  markDistance: () => string;
+  tapeDisplay: () => TapeReading | null;
   pointCount: () => number | undefined;
   marked: () => string | undefined;
   hasChange: () => boolean;
@@ -139,20 +188,33 @@ export function createBodyCheckController(options: {
   const targets = computed(() => (mode() === "joint" ? joints : mounts).map((bone) => ({
     value: bone, title: targetLabel(t, mode(), bone),
   })));
+  const tapeTargets = computed(() => [
+    { value: "FREE", title: t("body-check-tape-free") },
+    ...tapeBones.map((bone) => ({ value: bone, title: tapeBoneLabel(t, bone) })),
+  ]);
   const marked = computed(() => {
     const { marked, counts } = snapshot();
     return marked?.map((bone) => `${targetLabel(t, "joint", bone)} ×${counts?.[bone]}`).join(" · ");
   });
   const hasChange = computed(() => Boolean(
-    selection().mode === "joint"
+    (selection().mode === "joint" || selection().mode === "tape")
     && snapshot().sample != null
     && snapshot().lengths?.some((row) => row.after != null && row.after !== row.before),
   ));
   const live = computed(() => values(t, snapshot()));
+  const liveDistance = computed(() => distanceBreakdown(t, snapshot()));
   const pointCount = computed(() => mode() === "joint" ? snapshot().counts?.[selection().bone] : undefined);
   const mark = computed(() => {
     const reading = snapshot().mark;
     return reading && values(t, reading);
+  });
+  const markDistance = computed(() => {
+    const reading = snapshot().mark;
+    return reading ? distanceBreakdown(t, reading) : "";
+  });
+  const tapeDisplay = computed<TapeReading | null>(() => {
+    const s = snapshot();
+    return s.tapeLive ?? s.tapeLast ?? null;
   });
   const statusTone = computed<Status>(() => {
     switch (state()) {
@@ -165,6 +227,12 @@ export function createBodyCheckController(options: {
   const barSummary = computed(() => {
     const current = state();
     if (current !== "ready") return t(`body-check-${current}`);
+    if (mode() === "tape") {
+      const reading = tapeDisplay();
+      const target = tapeBoneLabel(t, selection().tapeBone);
+      if (!reading) return `${t("body-check-tape")} · ${target}`;
+      return `${target} · ${reading.distanceCm.toFixed(1)} ${t("unit-cm")}`;
+    }
     const reading = live() || mark();
     if (!reading) return t("body-check-active");
     return `${targetLabel(t, mode(), selection().bone)} · ${reading}`;
@@ -191,7 +259,17 @@ export function createBodyCheckController(options: {
     const request = options.request();
     if (!request) return;
     let payload: unknown = {};
-    if (action === "start" || action === "select") payload = { ...selection(), layers: layers() };
+    if (action === "start" || action === "select") {
+      const sel = selection();
+      payload = {
+        bone: sel.bone,
+        mode: sel.mode,
+        hand: sel.hand,
+        tipCm: sel.tipCm,
+        ...(sel.mode === "tape" && sel.tapeBone ? { tapeBone: sel.tapeBone } : {}),
+        layers: layers(),
+      };
+    }
     if (action === "layers") payload = layers();
     if (action === "apply") payload = { sample: confirmed() };
     try {
@@ -204,7 +282,7 @@ export function createBodyCheckController(options: {
         return;
       }
       if (action === "apply" || confirmed() !== next.sample || !hasChange()) confirmed.set(null);
-      if (action !== "read" || next.marked?.length) applied.set(next.applied === true);
+      if (action !== "read" || next.marked?.length || next.lengths?.length) applied.set(next.applied === true);
     } catch {
       snapshot.set({ state: "error" });
       confirmed.set(null);
@@ -288,9 +366,15 @@ export function createBodyCheckController(options: {
   }
 
   function select(change: Partial<Selection>) {
-    const next = { ...selection(), ...change };
+    const prev = selection();
+    const next = { ...prev, ...change };
     if (next.mode === "joint" && !joints.includes(next.bone)) next.bone = "LeftLowerLeg";
-    if (next.hand !== selection().hand || next.mode !== selection().mode || next.tipCm !== selection().tipCm) {
+    if (
+      next.hand !== prev.hand
+      || next.mode !== prev.mode
+      || next.tipCm !== prev.tipCm
+      || next.tapeBone !== prev.tapeBone
+    ) {
       layers.set({ ...layers(), preview: false });
     }
     selection.set(next);
@@ -315,8 +399,12 @@ export function createBodyCheckController(options: {
     layers,
     mode,
     targets,
+    tapeTargets,
     live,
+    liveDistance,
     mark,
+    markDistance,
+    tapeDisplay,
     pointCount,
     marked,
     hasChange,
@@ -456,6 +544,10 @@ function confidenceTone(confidence: Length["confidence"]): Status {
 function BodyCheckBody(props: { controller: BodyCheckController }) {
   const ctrl = props.controller;
   const t = ctrl.t;
+  const hasLengthSection = () =>
+    (ctrl.mode() === "joint" || ctrl.mode() === "tape")
+    && (ctrl.applied() || Boolean(ctrl.marked()) || (ctrl.snapshot().lengths?.length ?? 0) > 0);
+
   return (
     <>
       <If when={ctrl.state() !== "ready" && ctrl.state() !== "off"}>
@@ -507,20 +599,40 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
               accessibilityLabel={t("body-check-title")}
               value={ctrl.mode()}
               items={[
+                { value: "tape", title: t("body-check-tape") },
                 { value: "joint", title: t("body-check-joint") },
                 { value: "mount", title: t("body-check-mount") },
               ]}
-              onChange={({ value }) => { if (value === "joint" || value === "mount") ctrl.select({ mode: value }); }}
+              onChange={({ value }) => {
+                if (value === "joint" || value === "mount" || value === "tape") {
+                  ctrl.select({ mode: value });
+                }
+              }}
             />
-            <Select
-              testID="body-check-target"
-              size="sm"
-              class="min-w-36 flex-1"
-              accessibilityLabel={t(`body-check-${ctrl.mode()}`)}
-              items={ctrl.targets()}
-              value={ctrl.selection().bone}
-              onChange={({ value }) => { if (value) ctrl.select({ bone: value as Bone }); }}
-            />
+            <If when={ctrl.mode() === "tape"} else={(
+              <Select
+                testID="body-check-target"
+                size="sm"
+                class="min-w-36 flex-1"
+                accessibilityLabel={t(`body-check-${ctrl.mode()}`)}
+                items={ctrl.targets()}
+                value={ctrl.selection().bone}
+                onChange={({ value }) => { if (value) ctrl.select({ bone: value as Bone }); }}
+              />
+            )}>
+              <Select
+                testID="body-check-tape-target"
+                size="sm"
+                class="min-w-36 flex-1"
+                accessibilityLabel={t("body-check-tape-target")}
+                items={ctrl.tapeTargets()}
+                value={ctrl.selection().tapeBone ?? "FREE"}
+                onChange={({ value }) => {
+                  if (!value) return;
+                  ctrl.select({ tapeBone: value === "FREE" ? null : (value as TapeBone) });
+                }}
+              />
+            </If>
           </View>
           <View class="flex-row flex-wrap items-center gap-2">
             <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-controller")}</Text>
@@ -537,42 +649,97 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
               onChange={({ value }) => { if (value === "left" || value === "right") ctrl.select({ hand: value }); }}
             />
           </View>
-          <View class="gap-1 rounded-lg bg-secondary/40 px-3 py-2">
-            <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-live")}</Text>
-            <Text testID="body-check-live" class="text-(length:--type-sm) tabular-nums text-foreground">{ctrl.live() || "—"}</Text>
-            <Text class="text-(length:--type-xs) text-muted-foreground">
-              {ctrl.pointCount() ? `${t("body-check-mark")} ×${ctrl.pointCount()}` : t("body-check-mark")}
-            </Text>
-            <Text testID="body-check-mark" accessibilityLiveRegion="polite" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
-              {ctrl.mark() || "—"}
-            </Text>
-            <If when={ctrl.mode() === "mount"}>
-              <If when={ctrl.snapshot().saved}>
-                <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t("body-check-saved")}</Text>
+
+          <If when={ctrl.mode() === "tape"} else={(
+            <View class="gap-1 rounded-lg bg-secondary/40 px-3 py-2">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-live")}</Text>
+              <Text testID="body-check-live" class="text-(length:--type-sm) tabular-nums text-foreground">{ctrl.live() || "—"}</Text>
+              <If when={ctrl.liveDistance()}>
+                {(line) => <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{line()}</Text>}
               </If>
-              <View class="flex-row flex-wrap gap-2 pt-1">
-                <Button
-                  testID="body-check-save"
-                  size="sm"
-                  label={t("body-check-save")}
-                  variant="primary"
-                  disabled={!ctrl.snapshot().mark || ctrl.state() === "busy" || ctrl.state() === "tracker"}
-                  onPress={() => ctrl.send("save")}
-                />
-                <Button
-                  testID="body-check-clear"
-                  size="sm"
-                  label={t("body-check-clear")}
-                  variant="secondary"
-                  disabled={!ctrl.snapshot().saved || ctrl.state() === "busy"}
-                  onPress={() => ctrl.send("clear")}
-                />
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {ctrl.pointCount() ? `${t("body-check-mark")} ×${ctrl.pointCount()}` : t("body-check-mark")}
+              </Text>
+              <Text testID="body-check-mark" accessibilityLiveRegion="polite" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                {ctrl.mark() || "—"}
+              </Text>
+              <If when={ctrl.markDistance()}>
+                {(line) => <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{line()}</Text>}
+              </If>
+              <If when={ctrl.mode() === "mount"}>
+                <If when={ctrl.snapshot().saved}>
+                  <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t("body-check-saved")}</Text>
+                </If>
+                <View class="flex-row flex-wrap gap-2 pt-1">
+                  <Button
+                    testID="body-check-save"
+                    size="sm"
+                    label={t("body-check-save")}
+                    variant="primary"
+                    disabled={!ctrl.snapshot().mark || ctrl.state() === "busy" || ctrl.state() === "tracker"}
+                    onPress={() => ctrl.send("save")}
+                  />
+                  <Button
+                    testID="body-check-clear"
+                    size="sm"
+                    label={t("body-check-clear")}
+                    variant="secondary"
+                    disabled={!ctrl.snapshot().saved || ctrl.state() === "busy"}
+                    onPress={() => ctrl.send("clear")}
+                  />
+                </View>
+              </If>
+            </View>
+          )}>
+            <View testID="body-check-tape-card" class="gap-1.5 rounded-lg bg-secondary/40 px-3 py-2.5">
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t(ctrl.snapshot().tapeDragging ? "body-check-tape-live" : "body-check-tape-last")}
+                </Text>
+                <If when={ctrl.snapshot().tapeDragging}>
+                  <Badge status="info" label={t("body-check-tape-dragging")} />
+                </If>
               </View>
-            </If>
-          </View>
+              <Text testID="body-check-tape-distance" accessibilityLiveRegion="polite" class="text-(length:--type-2xl) font-bold tabular-nums text-foreground">
+                {ctrl.tapeDisplay() ? `${ctrl.tapeDisplay()!.distanceCm.toFixed(1)} ${t("unit-cm")}` : "—"}
+              </Text>
+              <If when={ctrl.tapeDisplay()}>
+                {(reading) => (
+                  <Text testID="body-check-tape-axes" class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                    {t("body-check-tape-axes", {
+                      dy: signedOneDecimal(reading().dyCm),
+                      horizontal: reading().horizontalCm.toFixed(1),
+                    })}
+                  </Text>
+                )}
+              </If>
+              <If when={(ctrl.snapshot().tapeHistory?.length ?? 0) > 0}>
+                <View class="flex-row flex-wrap items-center gap-1.5 pt-1">
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-tape-history")}</Text>
+                  <Each of={ctrl.snapshot().tapeHistory ?? []} key={(_, idx) => idx}>
+                    {(item) => (
+                      <Badge status="info" label={`${item().distanceCm.toFixed(1)} ${t("unit-cm")}`} />
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <If when={ctrl.selection().tapeBone === null && Boolean(ctrl.snapshot().tapeLast)}>
+                <View class="pt-1">
+                  <Button
+                    testID="body-check-reset"
+                    size="sm"
+                    variant="secondary"
+                    class="self-start"
+                    label={t("body-check-reset")}
+                    onPress={() => ctrl.send("reset")}
+                  />
+                </View>
+              </If>
+            </View>
+          </If>
         </View>
 
-        <If when={ctrl.mode() === "joint" && (ctrl.applied() || Boolean(ctrl.marked()))}>
+        <If when={hasLengthSection()}>
           <View class="gap-2 border-t border-border/60 pt-2.5">
             <If when={ctrl.applied()}>
               <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t("body-check-applied")}</Text>
@@ -581,39 +748,41 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
               <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) tabular-nums text-foreground">
                 {t("body-check-marked", { joints: ctrl.marked() ?? "" })}
               </Text>
-              <Each of={ctrl.snapshot().lengths ?? []} key={(row) => row.bone}>
-                {(row) => (
-                  <View class="gap-1 border-t border-border pt-2">
-                    <View class="flex-row flex-wrap justify-between gap-2">
-                      <Text class="text-(length:--type-sm) font-medium text-foreground">
-                        {t(`skeleton_bone-${row().bone === "TORSO" ? "torso_group" : row().bone}`)}
-                      </Text>
-                      <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
-                        {ctrl.comparison(row())}
-                      </Text>
-                    </View>
-                    <If when={row().left != null || row().right != null}>
-                      <Text class="text-(length:--type-xs) tabular-nums text-foreground">{ctrl.sides(row())}</Text>
-                    </If>
-                    <View class="flex-row flex-wrap items-center gap-2">
-                      <Badge status={confidenceTone(row().confidence)} label={t(`body-check-${row().confidence}`)} />
-                      <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                        {t("body-check-stats", { count: String(row().count), spread: ctrl.cm(row().spread) })}
-                      </Text>
-                    </View>
+            </If>
+            <Each of={ctrl.snapshot().lengths ?? []} key={(row) => row.bone}>
+              {(row) => (
+                <View class="gap-1 border-t border-border pt-2">
+                  <View class="flex-row flex-wrap justify-between gap-2">
+                    <Text class="text-(length:--type-sm) font-medium text-foreground">
+                      {t(`skeleton_bone-${row().bone === "TORSO" ? "torso_group" : row().bone}`)}
+                    </Text>
+                    <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                      {ctrl.comparison(row())}
+                    </Text>
                   </View>
-                )}
-              </Each>
-              <If when={ctrl.hasChange()}>
-                <Checkbox
-                  testID="body-check-confirm"
-                  size="sm"
-                  label={t("body-check-confirm")}
-                  class="self-stretch"
-                  checked={ctrl.confirmed() != null && ctrl.confirmed() === ctrl.snapshot().sample}
-                  onChange={({ checked }) => ctrl.setConfirmed(checked ? ctrl.snapshot().sample ?? null : null)}
-                />
-              </If>
+                  <If when={row().left != null || row().right != null}>
+                    <Text class="text-(length:--type-xs) tabular-nums text-foreground">{ctrl.sides(row())}</Text>
+                  </If>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Badge status={confidenceTone(row().confidence)} label={t(`body-check-${row().confidence}`)} />
+                    <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                      {t("body-check-stats", { count: String(row().count), spread: ctrl.cm(row().spread) })}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </Each>
+            <If when={ctrl.hasChange()}>
+              <Checkbox
+                testID="body-check-confirm"
+                size="sm"
+                label={t("body-check-confirm")}
+                class="self-stretch"
+                checked={ctrl.confirmed() != null && ctrl.confirmed() === ctrl.snapshot().sample}
+                onChange={({ checked }) => ctrl.setConfirmed(checked ? ctrl.snapshot().sample ?? null : null)}
+              />
+            </If>
+            <If when={Boolean(ctrl.marked()) || (ctrl.snapshot().lengths?.length ?? 0) > 0}>
               <View class="flex-row flex-wrap gap-2">
                 <If when={ctrl.hasChange()}>
                   <Button
@@ -664,7 +833,9 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
         </View>
 
         <View class="gap-1.5 border-t border-border/60 pt-2.5">
-          <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-how")}</Text>
+          <Text class="text-(length:--type-xs) text-muted-foreground">
+            {t(ctrl.mode() === "tape" ? "body-check-tape-how" : "body-check-how")}
+          </Text>
           <If when={ctrl.layers().physical && !ctrl.layers().preview}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-colors")}</Text>
           </If>

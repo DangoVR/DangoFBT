@@ -31,7 +31,8 @@ export type OnboardingOutcome = { readonly kind: "skipped" } | {
 
 export type OnboardingHandoffRoute = "/onboarding/trackers-assign" | "/onboarding/firmware-tool"
   | "/onboarding/mounting/choose" | "/onboarding/mounting/auto" | "/onboarding/mounting/step" | "/onboarding/mounting/manual"
-  | "/onboarding/body-proportions/auto" | "/onboarding/body-proportions/manual" | "/onboarding/body-proportions/scaled";
+  | "/onboarding/body-proportions/auto" | "/onboarding/body-proportions/manual" | "/onboarding/body-proportions/scaled"
+  | "/onboarding/body-proportions/game-offsets";
 
 export interface OnboardingHandoff {
   readonly route: OnboardingHandoffRoute;
@@ -67,6 +68,7 @@ const setup = {
   "/onboarding/body-proportions/scaled": [70, "onboarding-user_height-title"],
   "/onboarding/body-proportions/manual": [70, "onboarding-user_height-manual-proportions"],
   "/onboarding/body-proportions/auto": [70, "onboarding-automatic_proportions-title"],
+  "/onboarding/body-proportions/game-offsets": [70, "game-offsets-title"],
   "/onboarding/quiz/usage": [80, "onboarding-quiz-usage-title"],
   "/onboarding/quiz/runtime": [90, "onboarding-quiz-runtime-title"],
   "/onboarding/quiz/mocap-pos": [90, "onboarding-quiz-mocap_preferences-title"],
@@ -87,6 +89,7 @@ const defaultBack: Record<Exclude<OnboardingRoute, "/onboarding/home">, Onboardi
   "/onboarding/body-proportions/scaled": "/onboarding/mounting/choose",
   "/onboarding/body-proportions/manual": "/onboarding/body-proportions/scaled",
   "/onboarding/body-proportions/auto": "/onboarding/body-proportions/scaled",
+  "/onboarding/body-proportions/game-offsets": "/onboarding/body-proportions/manual",
   "/onboarding/quiz/usage": "/onboarding/body-proportions/scaled",
   "/onboarding/quiz/runtime": "/onboarding/quiz/usage",
   "/onboarding/quiz/mocap-pos": "/onboarding/quiz/usage",
@@ -478,7 +481,8 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/mounting/manual": return handoff(current, "/onboarding/body-proportions/scaled");
       case "/onboarding/body-proportions/auto":
       case "/onboarding/body-proportions/manual":
-      case "/onboarding/body-proportions/scaled": return handoff(current, "/onboarding/quiz/usage");
+      case "/onboarding/body-proportions/scaled":
+      case "/onboarding/body-proportions/game-offsets": return handoff(current, "/onboarding/quiz/usage");
       case "/onboarding/firmware-tool": return handoff(current, "/onboarding/add-trackers");
     }
   };

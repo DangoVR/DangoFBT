@@ -1358,10 +1358,21 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .unwrap();
     assert_eq!(quick_clamped["ok"], json!(false));
     assert_eq!(quick_clamped["error"], json!("implausible"));
-    let quick_tilt = session
+    // Moderate 20.5 deg tilt is accepted with a soft warning rather than blocking the user.
+    let quick_warn_tilt = session
         .evaluate_quick_leg_measure(
             json!({ "side": "right", "yMetres": 0.06, "gravityLocal": [0.0, 1.0, 0.0] }),
             json!([{ "side": "right", "yMetres": 0.54, "gravityLocal": [0.35, 0.936, 0.0] }]),
+            json!([{ "side": "right", "yMetres": 0.94, "gravityLocal": [0.0, 1.0, 0.0] }]),
+        )
+        .unwrap();
+    assert_eq!(quick_warn_tilt["ok"], json!(true));
+    assert_eq!(quick_warn_tilt["tiltWarning"], json!(true));
+    // Extreme 45 deg tilt exceeds the 35 deg hard ceiling and is rejected.
+    let quick_tilt = session
+        .evaluate_quick_leg_measure(
+            json!({ "side": "right", "yMetres": 0.06, "gravityLocal": [0.0, 1.0, 0.0] }),
+            json!([{ "side": "right", "yMetres": 0.54, "gravityLocal": [0.707, 0.707, 0.0] }]),
             json!([{ "side": "right", "yMetres": 0.94, "gravityLocal": [0.0, 1.0, 0.0] }]),
         )
         .unwrap();

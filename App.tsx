@@ -40,8 +40,10 @@ import { BodyAssignmentPage } from "./src/pages/assignment";
 import {
   AutoMountingPage,
   BodyProportionsAutoPage,
+  BodyProportionsGameOffsetsPage,
   BodyProportionsManualPage,
   BodyProportionsScaledPage,
+  createBodyCheckController,
   createLiveMountingAdapter,
   createLiveProportionsAdapter,
   ManualMountingPage,
@@ -480,7 +482,9 @@ export function App(props: AppProps) {
         onShortcutRecordingChange: (recording) => shortcutRecording.set(recording),
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
-        gameOffsetsActive: () => currentRoute() === "/settings/game-offsets",
+        gameOffsetsActive: () =>
+          currentRoute() === "/settings/game-offsets"
+          || currentRoute() === "/onboarding/body-proportions/game-offsets",
         previewGameOffsets: (offsets, epoch) => nativeHandle.session.previewGameOffsets(offsets, epoch),
         setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
         listGameAvatars: (epoch) => nativeHandle.session.listGameAvatars(epoch),
@@ -526,6 +530,7 @@ export function App(props: AppProps) {
           && (currentRoute() === "/settings/driver"
             || currentRoute() === "/settings/routing"
             || currentRoute() === "/settings/game-offsets"
+            || currentRoute() === "/onboarding/body-proportions/game-offsets"
             || currentRoute() === "/settings/osc/vrchat"
             || currentRoute() === "/settings/osc/vmc"),
         syncStartOnBoot: capabilities.desktopLifecycle ? syncStartOnBoot : undefined,
@@ -776,7 +781,8 @@ export function App(props: AppProps) {
         store,
         active: () =>
           windowVisible()
-          && (currentRoute().startsWith("/onboarding/body-proportions")
+          && ((currentRoute().startsWith("/onboarding/body-proportions")
+              && currentRoute() !== "/onboarding/body-proportions/game-offsets")
             || currentRoute() === "/onboarding/mounting/step"
             || currentRoute() === "/onboarding/mounting/auto"),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
@@ -1178,6 +1184,25 @@ export function App(props: AppProps) {
       }
     : undefined;
 
+  const sharedBodyCheck = nativeHandle && supportsSteamVrOutputs(capabilities)
+    ? createBodyCheckController({
+        request: () => (action, options) => nativeHandle.session.bodyCheck(action, options),
+        epoch: () => store.profileEpoch(),
+        onApplied: () => proportions?.refresh(),
+        t: store.t,
+      })
+    : undefined;
+
+  if (sharedBodyCheck) {
+    effect(() => {
+      if (!currentRoute().startsWith("/onboarding/body-proportions/")) {
+        untracked(() => {
+          if (sharedBodyCheck.active()) sharedBodyCheck.stop();
+        });
+      }
+    });
+  }
+
   const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
     switch (handoff.route) {
       case "/onboarding/trackers-assign":
@@ -1264,6 +1289,7 @@ export function App(props: AppProps) {
           <BodyProportionsAutoPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             footDistanceMetres={proportions?.measurements()?.find((row) => row.bone === "FOOT_DISTANCE")?.metres ?? null}
             autobone={proportions?.autobone() ?? null}
@@ -1273,6 +1299,7 @@ export function App(props: AppProps) {
             onApplyAutoBone={proportions?.onApplyAutoBone}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
+            bodyCheckController={sharedBodyCheck}
             skeletonSlot={() => renderSkeleton("default")}
             onBack={handoff.back}
             onNext={handoff.next}
@@ -1283,13 +1310,12 @@ export function App(props: AppProps) {
           <BodyProportionsManualPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
             onBodyLengthsApplied={proportions?.refresh}
-            bodyCheck={nativeHandle && supportsSteamVrOutputs(capabilities)
-              ? (action, options) => nativeHandle.session.bodyCheck(action, options)
-              : undefined}
+            bodyCheckController={sharedBodyCheck}
             skeletonSlot={() => renderSkeleton("manual", manualCameraReset)}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => manualCameraReset.set(manualCameraReset() + 1)}
@@ -1302,6 +1328,18 @@ export function App(props: AppProps) {
             audio={audio}
             onBack={handoff.back}
             onNext={handoff.next}
+          />
+        );
+      case "/onboarding/body-proportions/game-offsets":
+        return (
+          <BodyProportionsGameOffsetsPage
+            store={store}
+            router={router}
+            settings={settings}
+            audio={audio}
+            resetDelaysMs={resetDelaysMs}
+            onSelectMountingMethod={selectMountingMethod}
+            bodyCheckController={sharedBodyCheck}
           />
         );
       case "/onboarding/body-proportions/scaled":
@@ -1320,6 +1358,7 @@ export function App(props: AppProps) {
             onSaveHeight={proportions?.onSaveHeight}
             onSetMacroProportions={proportions?.onSetMacroProportions}
             onSampleControllerHeight={proportions?.onSampleControllerHeight}
+            onPollControllerTilt={proportions?.onSampleControllerHeight}
             onEvaluateQuickLegMeasure={proportions?.onEvaluateQuickLegMeasure}
             onResetDefaults={proportions?.onResetDefaults}
             customProportions={proportions?.customProportions() ?? false}
@@ -1334,6 +1373,7 @@ export function App(props: AppProps) {
             onToggleSkeletonMesh={toggleSkeletonMesh}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
+            bodyCheckController={sharedBodyCheck}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -1556,6 +1596,9 @@ export function App(props: AppProps) {
           settings={settings}
           buildInfo={buildInfo}
           updates={updates}
+          audio={audio}
+          resetDelaysMs={resetDelaysMs}
+          onSelectMountingMethod={selectMountingMethod}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}

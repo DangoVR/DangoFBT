@@ -14,8 +14,9 @@ mod window;
 
 pub use diagnostics::{StepAxisReport, StepMotionWindow};
 pub use quick_measure::{
-    QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureResult,
-    QuickMeasureSample, evaluate_quick_leg_measure, quick_measure_tilt_deg,
+    QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_SPREAD_M,
+    QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureResult, QuickMeasureSample,
+    evaluate_quick_leg_measure, quick_measure_tilt_deg,
 };
 use window::{Movement, StepPose};
 

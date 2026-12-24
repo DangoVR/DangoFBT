@@ -1,5 +1,7 @@
 import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
+import type { QuickMountingMethod, QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import type { CustomSoundSlot } from "../../desktop/audio";
+import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppUpdateController } from "../../desktop/updates";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
@@ -44,6 +46,9 @@ export interface SettingsRouterProps {
   updates?: AppUpdateController;
   continuousCalibrationSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
+  audio?: ResetCountdownAudio;
+  resetDelaysMs?: () => Partial<ResetDelaysMs>;
+  onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
 }
 
 type Section = (typeof SETTINGS_SECTIONS)[number];
@@ -71,7 +76,16 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
     case "routing": return <RoutingSettings store={props.store} settings={props.settings} router={props.router} />;
-    case "game-offsets": return <GameOffsetsSettings store={props.store} settings={props.settings} />;
+    case "game-offsets": return (
+      <GameOffsetsSettings
+        store={props.store}
+        settings={props.settings}
+        router={props.router}
+        audio={props.audio}
+        resetDelaysMs={props.resetDelaysMs}
+        onSelectMountingMethod={props.onSelectMountingMethod}
+      />
+    );
     case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
@@ -400,6 +414,9 @@ export function SettingsRouter(props: SettingsRouterProps) {
           pendingWheelIdleAfterSwitch = false;
           return (
             <SettingsContent store={props.store} router={props.router} settings={props.settings}
+              audio={props.audio}
+              resetDelaysMs={props.resetDelaysMs}
+              onSelectMountingMethod={props.onSelectMountingMethod}
               onPreviewResetSound={props.onPreviewResetSound}
               onPreviewSoundSlot={props.onPreviewSoundSlot}
               androidNotificationPermission={props.androidNotificationPermission}

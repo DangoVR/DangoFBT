@@ -127,6 +127,8 @@ function replaceRoute(history: readonly HistoryEntry[], next: HistoryEntry): rea
   return previous;
 }
 
+export type BeforeNavigateGuard = (target: RouteId) => Promise<boolean> | boolean;
+
 export interface AppRouter {
   route: () => RouteId;
   alonePage: () => boolean;
@@ -134,6 +136,7 @@ export interface AppRouter {
   breakpoints: () => ResponsiveBreakpoints;
   highlightedSetting?: () => SettingHighlight | null;
   clearHighlight?: () => void;
+  registerBeforeNavigate?: (guard: BeforeNavigateGuard) => () => void;
   navigate: (route: RouteId, options?: { replace?: boolean; alonePage?: boolean; highlight?: string }) => void;
   goBack: () => boolean;
   setWidth: (width: number) => void;
@@ -148,6 +151,46 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
   ]);
   const route = computed(() => stack().at(-1)!.route);
   const alonePage = computed(() => stack().at(-1)!.alonePage);
+  const guards = new Set<BeforeNavigateGuard>();
+  let guardInFlight = false;
+
+  function runBeforeNavigate(target: RouteId, expectedPrev: RouteId, onAllowed: () => void) {
+    if (guards.size === 0) {
+      onAllowed();
+      return;
+    }
+    if (guardInFlight) return;
+    const snapshot = [...guards];
+    const runAsync = async (startIndex: number, pending: Promise<boolean>) => {
+      guardInFlight = true;
+      try {
+        if (!(await pending)) return;
+        for (let i = startIndex; i < snapshot.length; i++) {
+          if (route() !== expectedPrev) return;
+          if (!(await snapshot[i]!(target))) return;
+        }
+        if (route() === expectedPrev) onAllowed();
+      } catch {
+        // Stay on the current route if a leave guard fails unexpectedly.
+      } finally {
+        guardInFlight = false;
+      }
+    };
+    for (let i = 0; i < snapshot.length; i++) {
+      let outcome: boolean | Promise<boolean>;
+      try {
+        outcome = snapshot[i]!(target);
+      } catch {
+        return;
+      }
+      if (outcome === false) return;
+      if (outcome !== true) {
+        void runAsync(i + 1, outcome);
+        return;
+      }
+    }
+    if (route() === expectedPrev) onAllowed();
+  }
 
   return {
     route,
@@ -156,6 +199,10 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
     breakpoints: () => layout() ?? DESKTOP,
     highlightedSetting: activeSettingHighlight,
     clearHighlight: () => setActiveHighlight(null),
+    registerBeforeNavigate(guard) {
+      guards.add(guard);
+      return () => { guards.delete(guard); };
+    },
     navigate(to, options) {
       const prev = route();
       const next = resolveRoute(to, layout());
@@ -175,27 +222,58 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
         setActiveHighlight(null);
         return;
       }
-      batch(() => {
-        setActiveHighlight(nextHighlight);
-        if (next !== prev || nextAlone !== alonePage()) {
-          const entry: HistoryEntry = { route: next, alonePage: nextAlone };
-          stack.update((history) => (options?.replace || next === prev) ? replaceRoute(history, entry) : [...history, entry]);
-        }
-      });
+      const commit = () => {
+        const current = route();
+        const resolvedNext = resolveRoute(to, layout());
+        const currentAlone = alonePage();
+        const resolvedAlone = options?.alonePage !== undefined
+          ? options.alonePage
+          : resolvedNext === "/onboarding/home"
+            ? false
+            : resolvedNext.startsWith("/onboarding/") && current.startsWith("/onboarding/")
+              ? currentAlone
+              : true;
+        batch(() => {
+          setActiveHighlight(nextHighlight);
+          if (resolvedNext !== current || resolvedAlone !== currentAlone) {
+            const entry: HistoryEntry = { route: resolvedNext, alonePage: resolvedAlone };
+            stack.update((history) => (options?.replace || resolvedNext === current) ? replaceRoute(history, entry) : [...history, entry]);
+          }
+        });
+      };
+      if (next === prev) {
+        commit();
+        return;
+      }
+      runBeforeNavigate(next, prev, commit);
     },
     goBack() {
       const history = stack();
       if (history.length === 1) return false;
-      const previous = history.slice(0, -1);
       const sizes = layout();
       const current = route();
-      while (previous.length > 1 && resolveRoute(previous.at(-1)!.route, sizes) === current) previous.pop();
-      const top = previous[previous.length - 1]!;
-      previous[previous.length - 1] = { route: resolveRoute(top.route, sizes), alonePage: top.alonePage };
-      batch(() => {
-        setActiveHighlight(null);
-        stack.set(previous);
-      });
+      const preview = history.slice(0, -1);
+      while (preview.length > 1 && resolveRoute(preview.at(-1)!.route, sizes) === current) preview.pop();
+      const target = resolveRoute(preview[preview.length - 1]!.route, sizes);
+      const commit = () => {
+        const latest = stack();
+        if (latest.length === 1) return;
+        const latestSizes = layout();
+        const latestCurrent = route();
+        const previous = latest.slice(0, -1);
+        while (previous.length > 1 && resolveRoute(previous.at(-1)!.route, latestSizes) === latestCurrent) previous.pop();
+        const top = previous[previous.length - 1]!;
+        previous[previous.length - 1] = { route: resolveRoute(top.route, latestSizes), alonePage: top.alonePage };
+        batch(() => {
+          setActiveHighlight(null);
+          stack.set(previous);
+        });
+      };
+      if (target === current) {
+        commit();
+        return true;
+      }
+      runBeforeNavigate(target, current, commit);
       return true;
     },
     setWidth(width) {

@@ -15,10 +15,11 @@ pub use autobone::{
 };
 pub use calibration::{
     AccelerationSample, HeightCalibration, HeightCalibrationStatus, HeightObservation,
-    QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureResult,
-    QuickMeasureSample, StepAxisReport, StepIssue, StepMotion, StepMotionWindow, StepMounting,
-    StepMountingAlgorithm, StepMountingResult, StepMountingStatus, StepProgress, StrideFit,
-    estimate_step_mounting, evaluate_quick_leg_measure, quick_measure_tilt_deg,
+    QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_SPREAD_M,
+    QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureResult, QuickMeasureSample,
+    StepAxisReport, StepIssue, StepMotion, StepMotionWindow, StepMounting, StepMountingAlgorithm,
+    StepMountingResult, StepMountingStatus, StepProgress, StrideFit, estimate_step_mounting,
+    evaluate_quick_leg_measure, quick_measure_tilt_deg,
 };
 pub use heading::{
     HeadingEstimator, HeadingOutput, HeadingTrackerSnapshot, JointSensorAxes, has_yaw, tracker_yaw,

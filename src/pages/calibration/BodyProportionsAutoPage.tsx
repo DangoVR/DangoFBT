@@ -4,7 +4,9 @@ import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetC
 import { Badge, Button, Card, Collapsible, Icon, Progress, Switch, type Status } from "../../ui";
 import type { ProfileEpoch } from "../../store";
 import { StepMotionGuide } from "./StepMotionGuide";
+import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 import type {
   AutoBoneBoneEstimate,
   AutoBoneBoneSupport,
@@ -26,6 +28,8 @@ export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
   fullResetDelayMs?: number | (() => number | undefined);
   /** Desktop audio cue player for reset countdowns. */
   audio?: ResetCountdownAudio;
+  /** Shared VR BodyCheck controller persisted across workspace tabs. */
+  bodyCheckController?: BodyCheckController;
 }
 
 const SUPPORT_STATUS: Readonly<Record<AutoBoneBoneSupport, Status>> = {
@@ -96,6 +100,8 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t = (key: string, args?: Readonly<Record<string, string | number>>) => props.store.t(key, args);
+  const isStandalone = () => props.alonePage ?? !props.onNext;
+  const bodyCheck = props.bodyCheckController;
 
   const ab = () => props.autobone ?? null;
   const phase = () => ab()?.phase ?? "idle";
@@ -688,35 +694,60 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   );
 
   return (
-    <If
-      when={props.skeletonSlot}
-      else={
-        <CalibrationLayout
-          title={t("onboarding-automatic_proportions-title")}
-          description={phase() === "idle" ? t("calibration-autobone-intro") : undefined}
-        >
-          {content}
-        </CalibrationLayout>
-      }
-    >
-      <View class="min-h-0 flex-1 flex-col lg:flex-row">
-        <Scroll class="min-h-0 flex-1" contentClass="w-full max-w-3xl self-center gap-5 p-4">
-          <View class="gap-2">
-            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
-              {t("onboarding-automatic_proportions-title")}
-            </Text>
-            <If when={phase() === "idle"}>
-              <Text class="text-muted-foreground">{t("calibration-autobone-intro")}</Text>
+    <View class="min-h-0 flex-1 flex-col">
+      <If when={isStandalone()}>
+        <ProportionsWorkspaceBar
+          active="auto"
+          router={props.router}
+          t={t}
+          disabled={phase() === "recording" || phase() === "processing"}
+          bodyCheck={bodyCheck}
+        />
+      </If>
+      <If when={bodyCheck?.available() && bodyCheck.active() && !bodyCheck.panelOpen() ? bodyCheck : null}>
+        {(ctrl) => (
+          <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
+            <BodyCheckActiveBar controller={ctrl()} showQuickLayers={false} />
+          </View>
+        )}
+      </If>
+      <If
+        when={props.skeletonSlot}
+        else={
+          <CalibrationLayout
+            title={t("onboarding-automatic_proportions-title")}
+            description={phase() === "idle" ? t("calibration-autobone-intro") : undefined}
+          >
+            {content}
+          </CalibrationLayout>
+        }
+      >
+        <View class="min-h-0 flex-1 flex-col lg:flex-row">
+          <Scroll class="min-h-0 flex-1" contentClass="w-full max-w-3xl self-center gap-5 p-4">
+            <View class="gap-2">
+              <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
+                {t("onboarding-automatic_proportions-title")}
+              </Text>
+              <If when={phase() === "idle"}>
+                <Text class="text-muted-foreground">{t("calibration-autobone-intro")}</Text>
+              </If>
+            </View>
+            {content}
+          </Scroll>
+          <View class="relative h-64 w-full shrink-0 border-t border-border bg-viewport lg:h-auto lg:w-80 lg:border-s lg:border-t-0">
+            <If when={bodyCheck?.available() && bodyCheck.state() !== "off" && bodyCheck.panelOpen() ? bodyCheck : null} else={(
+              <View class="min-h-0 flex-1">
+                {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
+              </View>
+            )}>
+              {(ctrl) => <BodyCheckPanel controller={ctrl()} showHeader showHide />}
             </If>
           </View>
-          {content}
-        </Scroll>
-        <View class="relative h-64 w-full shrink-0 border-t border-border bg-viewport lg:h-auto lg:w-80 lg:border-s lg:border-t-0">
-          <View class="min-h-0 flex-1">
-            {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
-          </View>
         </View>
-      </View>
-    </If>
+      </If>
+      <If when={bodyCheck?.available() && !props.skeletonSlot ? bodyCheck : null}>
+        {(ctrl) => <BodyCheckDialog controller={ctrl()} />}
+      </If>
+    </View>
   );
 }

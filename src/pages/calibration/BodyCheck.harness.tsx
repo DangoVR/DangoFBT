@@ -66,8 +66,10 @@ function onChangeProportions({ update }: { update: ProportionsUpdate }) {
 
 function bodyCheck(action: string, options: unknown) {
   if (action === "select" || action === "start") {
-    const { hand, mode, bone, tipCm } = options as { hand: string; mode: string; bone: string; tipCm: number[] };
-    selected.set(`${hand} ${mode} ${bone} ${tipCm.join(",")}`);
+    const { hand, mode, bone, tipCm, tapeBone } = options as {
+      hand: string; mode: string; bone: string; tipCm: number[]; tapeBone?: string;
+    };
+    selected.set(`${hand} ${mode} ${mode === "tape" ? (tapeBone ?? "FREE") : bone} ${tipCm.join(",")}`);
     frame = { ...frame, mark: undefined };
   }
   if (action === "layers") {

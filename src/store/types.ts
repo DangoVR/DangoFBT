@@ -366,7 +366,8 @@ export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;
 export const ONBOARDING_STEPS = [
   "home", "quiz/slime-set", "quiz/usage", "quiz/runtime", "quiz/mocap-pos", "dongle", "firmware-tool",
   "add-trackers", "connect-trackers", "trackers-assign", "mounting/choose", "mounting/auto", "mounting/step",
-  "mounting/manual", "body-proportions/auto", "body-proportions/manual", "body-proportions/scaled", "done",
+  "mounting/manual", "body-proportions/auto", "body-proportions/manual", "body-proportions/scaled",
+  "body-proportions/game-offsets", "done",
 ] as const;
 export type OnboardingRoute = `/onboarding/${typeof ONBOARDING_STEPS[number]}`;
 

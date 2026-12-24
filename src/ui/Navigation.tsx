@@ -48,7 +48,7 @@ export function SidebarLink(props: SidebarLinkProps) {
   );
 }
 
-export type TabOption<T extends string = string> = { value: T; label: string; disabled?: boolean };
+export type TabOption<T extends string = string> = { value: T; label: string; disabled?: boolean; testID?: string };
 export type TabsProps<T extends string = string> = Omit<BaseTabsProps, "children" | "indicatorClass" | "indicatorStyle"> & {
   options: readonly TabOption<T>[];
   value: T;
@@ -89,6 +89,7 @@ function TabsOnAxis<T extends string>(props: TabsProps<T> & { orientation: "hori
           }));
           return (
             <BaseTab
+              testID={option().testID}
               ref={(node) => { tabRef = node; }}
               selected={own.value === option().value}
               disabled={option().disabled}

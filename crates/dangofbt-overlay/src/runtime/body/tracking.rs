@@ -430,7 +430,7 @@ mod tests {
         let probe = WorldQuad {
             transform: [[1., 0., 0., 0.3], [0., 1., 0., 0.9], [0., 0., 1., -0.4]],
             width_m: 0.015,
-            image: &IMAGE,
+            image: super::super::QuadImage::Static(&IMAGE),
         };
         let original = [[0., 0., -1., 2.], [0., 1., 0., 0.2], [1., 0., 0., 1.]];
         let shifted = [[0., 0., -1., 3.], [0., 1., 0., 0.6], [1., 0., 0., 0.5]];

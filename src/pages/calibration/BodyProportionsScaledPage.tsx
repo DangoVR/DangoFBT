@@ -1,13 +1,15 @@
-import { computed, Image, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, Image, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
 import risePose from "../../../assets/images/user-height/stand-still.webp";
 import forwardPose from "../../../assets/images/user-height/look-forward-ok.webp";
-import { AlertDialog, Button, Collapsible, Icon, IconButton, Progress, Slider, Tooltip } from "../../ui";
-import type { ProfileEpoch } from "../../store";
+import { AlertDialog, Button, Collapsible, Icon, IconButton, Progress, Slider, Tabs, Tooltip } from "../../ui";
+import type { ProfileEpoch, Translate } from "../../store";
 import type { ProportionsUpdate } from "./BodyProportionsManualPage";
+import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 
 export interface HeightCalibrationState {
@@ -56,6 +58,11 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
     preferredSide: "left" | "right" | null,
     referenceGravity: readonly [number, number, number] | null,
   ) => Promise<QuickMeasureSampleResponse>;
+  /** Optional read-only poller for live controller tilt feedback while positioning. */
+  onPollControllerTilt?: (
+    preferredSide: "left" | "right" | null,
+    referenceGravity: readonly [number, number, number] | null,
+  ) => Promise<QuickMeasureSampleResponse>;
   onEvaluateQuickLegMeasure?: (
     floor: QuickMeasureSample,
     knee: readonly QuickMeasureSample[],
@@ -82,6 +89,8 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   fullResetDelayMs?: number | (() => number | undefined);
   /** Desktop audio cue player for reset countdowns. */
   audio?: ResetCountdownAudio;
+  /** Shared VR BodyCheck controller persisted across Body Proportions workspace tabs. */
+  bodyCheckController?: BodyCheckController;
 }
 
 type Unit = "metric" | "imperial";
@@ -136,12 +145,29 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const quickMeasureOpen = signal(false);
   const quickMeasureBusy = signal(false);
   const quickMeasureAppliedEpoch = signal<ProfileEpoch | null>(null);
+  const previewCollapsedCompact = signal(false);
   const hipDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
-  const t = (key: string, args?: Record<string, string>) => props.store.t(key, args);
+  const t: Translate = (key, args) => props.store.t(key, args);
   const status = computed(() => props.heightCalibration?.status ?? "None");
+  const dockedLayout = computed(() => windowSize().width >= 1024);
+  const bodyCheck = props.bodyCheckController;
+  const showDockedBodyCheck = computed(() =>
+    Boolean(bodyCheck?.available() && dockedLayout() && bodyCheck.state() !== "off" && bodyCheck.panelOpen()),
+  );
+  const showBodyCheckTabs = computed(() =>
+    Boolean(props.skeletonSlot && bodyCheck?.available() && dockedLayout() && bodyCheck.active()),
+  );
+  const showActiveBodyCheckBar = computed(() =>
+    Boolean(bodyCheck?.available() && bodyCheck.active() && !bodyCheck.panelOpen()),
+  );
+  const animatePane = () => {
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    }
+  };
 
   const phase = computed(() => {
     const current = status();
@@ -370,45 +396,58 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     );
   };
 
+  const renderFullResetButton = (fullWidth: boolean) => (
+    <Button
+      testID="scaled-full-reset"
+      size={fullWidth ? "md" : "sm"}
+      variant="secondary"
+      icon={fullResetCountdown.counting() ? undefined : "reset"}
+      class={`${fullWidth ? "min-h-12 flex-1 rounded-lg" : ""} ${fullResetCountdown.counting() ? "border-2 border-ring" : ""}`.trim() || undefined}
+      accessibilityLabel={t("reset-full")}
+      label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
+      busy={fullResetPending()}
+      disabled={busy() || !!armsCountdown.counting() || quickMeasureBusy()}
+      onPress={runFullReset}
+    />
+  );
+
   const renderManual = () => (
-    <View class="relative min-h-0 flex-1">
-      <If when={props.skeletonSlot} else={<View class="min-h-0 flex-1" />}>
-        <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
+    <View class="min-h-0 flex-1 flex-col bg-background">
+      <If when={isStandalone()}>
+        <ProportionsWorkspaceBar
+          active="scaled"
+          router={props.router}
+          t={t}
+          disabled={locked()}
+          bodyCheck={bodyCheck}
+          onBeforeLayoutChange={animatePane}
+        />
       </If>
+      <View class="min-h-0 flex-1 flex-col lg:flex-row">
+        {/* Left Pane: Unobstructed Scrollable Form + Pinned Footer */}
+        <View class="min-h-0 min-w-0 flex-1 flex-col">
+          <If when={showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
+          {(ctrl) => (
+            <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
+              <BodyCheckActiveBar
+                controller={ctrl()}
+                showQuickLayers={dockedLayout()}
+                onBeforeLayoutChange={animatePane}
+              />
+            </View>
+          )}
+        </If>
 
-      <View class="absolute left-3 right-3 top-3 flex-row items-start justify-between gap-2 sm:left-4 sm:right-4 sm:top-4 sm:gap-3">
-        <View class="hidden w-16 shrink-0 sm:flex" />
-        <View class="min-w-0 flex-1 max-w-xl flex-row items-center gap-2.5 rounded-xl border border-primary/40 bg-accent/90 px-4 py-2.5">
-          <Icon name="info" size={16} tone="ring" />
-          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-tip")}</Text>
-        </View>
-        <View class="shrink-0 flex-row items-center gap-1.5">
-          <If when={props.onResetCamera}>
-            <IconButton
-              testID="scaled-reset-camera"
-              size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
-              accessibilityLabel={t("preview-reset_camera")}
-              tooltip={<Tooltip label={t("preview-reset_camera")} />}
-              onPress={() => props.onResetCamera?.()}
-            />
-          </If>
-          <If when={props.onToggleSkeletonMesh}>
-            <IconButton
-              size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
-              class="rounded-full bg-secondary/90"
-              accessibilityLabel={t("preview-render_mode")}
-              tooltip={<Tooltip label={t("preview-render_mode")} />}
-              onPress={() => props.onToggleSkeletonMesh?.()}
-            />
-          </If>
-        </View>
-      </View>
+        <Scroll class="min-h-0 flex-1" contentClass="gap-3 p-3 sm:p-4">
+          <View class="mx-auto w-full max-w-2xl gap-3">
+            {/* Concise inline guidance strip (no longer floats over the 3D preview) */}
+            <View class="flex-row items-center gap-2 rounded-lg border border-primary/35 bg-accent/60 px-3 py-2">
+              <Icon name="info" size={16} tone="ring" />
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-tip")}</Text>
+            </View>
 
-      <View class="absolute bottom-3 left-3 right-3 top-20 items-center justify-end sm:bottom-4 sm:left-4 sm:right-4">
-        <Scroll class="min-h-0 w-full max-w-xl shrink rounded-xl border border-border bg-card/95" contentClass="gap-3 p-3 sm:p-4">
-          <View class="gap-3">
             {/* Standing Height */}
-            <View class="gap-2">
+            <View class="gap-2 rounded-xl border border-border bg-card p-3 sm:p-4">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-height-standing")}</Text>
                 <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(sourceKeys[standingSource()])}</Text>
@@ -464,12 +503,12 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </If>
             </View>
 
-            {/* Primary VR Height Calibration CTA & Optional 3-Point Controller Quick Measure */}
+            {/* Primary VR Height Calibration CTA & Controller Quick Tools */}
             <View class="flex-row flex-wrap items-center gap-2">
               <Button
                 testID="start-height-calibration"
                 variant="primary"
-                class="min-w-0 flex-1 rounded-lg"
+                class="min-w-44 flex-1 rounded-lg"
                 label={t("calibration-height-measure_vr")}
                 disabled={!devicesReady() || locked()}
                 busy={action.busy()}
@@ -489,6 +528,31 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                   }}
                 />
               </If>
+              <If when={props.onChangeProportions}>
+                <Button
+                  testID="scaled-arms-from-controllers"
+                  variant={armsCountdown.counting() ? "primary" : "secondary"}
+                  icon={armsCountdown.counting() ? undefined : "controller"}
+                  class={`rounded-lg ${armsCountdown.counting() ? "border border-ring" : ""}`.trim()}
+                  accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
+                  label={
+                    armsCountdown.counting()
+                      ? `${armsCountdown.counting()!.secondsLeft}s`
+                      : t("onboarding-manual_proportions-arms_from_controllers")
+                  }
+                  tooltip={(
+                    <Tooltip
+                      label={t(
+                        props.armFromControllersAvailable === false
+                          ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
+                          : "calibration-quick_measure-arms_only_note",
+                      )}
+                    />
+                  )}
+                  disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
+                  onPress={runArmsFromControllers}
+                />
+              </If>
             </View>
             <If when={quickMeasureOpen() && props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
               <Each of={[quickMeasureSessionKey()]} key={(key) => key}>
@@ -505,6 +569,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                       audio={props.audio}
                       onActiveChange={(active) => quickMeasureBusy.set(active)}
                       onSample={props.onSampleControllerHeight!}
+                      onPollTilt={props.onPollControllerTilt}
                       onEvaluate={props.onEvaluateQuickLegMeasure!}
                       onApply={async ({ hipHeightMetres, kneeHeightMetres, epoch }) => {
                         await props.onSetMacroProportions!({ hipHeightMetres, kneeHeightMetres, epoch });
@@ -536,7 +601,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </Text>
             </If>
 
-            {/* Eye Height Mismatch Warning (shown inline whenever skeleton diverges from saved eye height) */}
+            {/* Eye Height Mismatch Warning */}
             <If when={eyeMismatch()}>
               <View testID="height-eye-mismatch" class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
                 <Text class="min-w-0 flex-1 text-(length:--type-xs) text-foreground">
@@ -563,7 +628,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               {(macro) => (
                 <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
                   {() => (
-                    <View testID="macro-proportions-section" class="gap-3 rounded-lg border border-border bg-secondary/40 p-3">
+                    <View testID="macro-proportions-section" class="gap-3 rounded-xl border border-border bg-card p-3 sm:p-4">
                       <View class="gap-1">
                         <View class="flex-row items-baseline justify-between gap-2">
                           <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_hip")}</Text>
@@ -700,12 +765,12 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </Text>
               <If when={isStandalone()}>
                 <Button
-                  testID="scaled-game-offsets"
+                  testID="scaled-game-offsets-link"
                   size="sm"
                   variant="ghost"
                   label={t("calibration-height-open_game_offsets")}
                   disabled={locked()}
-                  onPress={() => props.router.navigate("/settings/game-offsets")}
+                  onPress={() => props.router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true })}
                 />
               </If>
             </View>
@@ -714,61 +779,139 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
             </If>
             <CalibrationError message={action.error()} />
-
-            {/* Footer Navigation & Actions */}
-            <View class="flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-2">
-                <If when={props.onBack}>
-                  <Button size="sm" variant="ghost" icon="arrow-left" disabled={locked()} label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
-                </If>
-                <Button testID="scaled-manual-proportions" size="sm" variant="secondary" disabled={locked()} label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
-                <Button testID="scaled-autobone" size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
-                <If when={props.onChangeProportions}>
-                  <Button
-                    testID="scaled-arms-from-controllers"
-                    size="sm"
-                    variant={armsCountdown.counting() ? "secondary" : "ghost"}
-                    icon={armsCountdown.counting() ? undefined : "controller"}
-                    class={armsCountdown.counting() ? "border border-ring" : undefined}
-                    accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
-                    label={
-                      armsCountdown.counting()
-                        ? `${armsCountdown.counting()!.secondsLeft}s`
-                        : t("onboarding-manual_proportions-arms_from_controllers")
-                    }
-                    tooltip={(
-                      <Tooltip
-                        label={t(
-                          props.armFromControllersAvailable === false
-                            ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
-                            : "calibration-quick_measure-arms_only_note",
-                        )}
-                      />
-                    )}
-                    disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
-                    onPress={runArmsFromControllers}
-                  />
-                </If>
-              </View>
-              <View class="flex-row flex-wrap items-center justify-end gap-2">
-                <Button
-                  testID="scaled-full-reset"
-                  size="sm" variant="secondary"
-                  icon={fullResetCountdown.counting() ? undefined : "reset"}
-                  class={fullResetCountdown.counting() ? "border-2 border-ring" : undefined}
-                  accessibilityLabel={t("reset-full")}
-                  label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
-                  busy={fullResetPending()}
-                  disabled={busy() || !!armsCountdown.counting() || quickMeasureBusy()}
-                  onPress={runFullReset}
-                />
-                <If when={props.onNext}>
-                  <Button size="sm" variant="primary" disabled={locked()} label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
-                </If>
-              </View>
-            </View>
           </View>
         </Scroll>
+
+        {/* Pinned Footer for Wizard Navigation or Standalone Fallback Full Reset */}
+        <If when={!isStandalone() || !props.skeletonSlot}>
+          <View class="shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-t border-border bg-background px-3 py-2.5 sm:px-4">
+            <View class="min-w-0 flex-row flex-wrap items-center gap-2">
+              <If when={props.onBack}>
+                <Button size="sm" variant="ghost" icon="arrow-left" disabled={locked()} label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+              </If>
+              <If when={!isStandalone()}>
+                <Button testID="scaled-manual-proportions" size="sm" variant="secondary" disabled={locked()} label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
+                <Button testID="scaled-autobone" size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
+              </If>
+            </View>
+            <View class="flex-row flex-wrap items-center justify-end gap-2">
+              <If when={!props.skeletonSlot}>
+                {renderFullResetButton(false)}
+              </If>
+              <If when={props.onNext}>
+                <Button size="sm" variant="primary" disabled={locked()} label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
+              </If>
+            </View>
+          </View>
+        </If>
+      </View>
+
+      {/* Right Pane (Desktop) / Bottom Pane (Compact): Dedicated Unobstructed 3D Preview or Docked VR BodyCheck */}
+      <If when={props.skeletonSlot} else={(
+        <If when={showDockedBodyCheck() ? bodyCheck ?? null : null}>
+          {(ctrl) => (
+            <View testID="body-check-docked-pane" class="min-h-0 w-96 shrink-0 flex-col border-s border-border bg-background">
+              <BodyCheckPanel controller={ctrl()} showHeader showHide onBeforeLayoutChange={animatePane} />
+            </View>
+          )}
+        </If>
+      )}>
+        <View
+          testID="scaled-preview-pane"
+          class={`${
+            dockedLayout()
+              ? "h-auto w-96 xl:w-[440px] border-s border-t-0"
+              : previewCollapsedCompact()
+                ? "h-auto w-full border-t"
+                : showActiveBodyCheckBar()
+                  ? "h-44 sm:h-52 w-full border-t"
+                  : "h-56 sm:h-72 w-full border-t"
+          } shrink-0 flex-col border-border bg-background`}
+        >
+          <View class="shrink-0 flex-row items-center gap-2 p-3">
+            {renderFullResetButton(true)}
+            <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-3 py-2">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-skeleton")}</Text>
+              <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">
+                {formatHeight(skeletonEye() / eyeHeightRatio, unit())}
+              </Text>
+            </View>
+            <If when={!dockedLayout()}>
+              <IconButton
+                testID="scaled-toggle-preview-pane"
+                size="sm"
+                variant="secondary"
+                icon={previewCollapsedCompact() ? "eye" : "eye-off"}
+                accessibilityLabel={t(previewCollapsedCompact() ? "preview-enable_render" : "preview-disable_render")}
+                onPress={() => {
+                  animatePane();
+                  previewCollapsedCompact.update((v) => !v);
+                }}
+              />
+            </If>
+          </View>
+          <If when={showBodyCheckTabs() ? bodyCheck ?? null : null}>
+            {(ctrl) => (
+              <View class="shrink-0 border-t border-border px-3 py-2">
+                <Tabs
+                  testID="body-check-pane-tabs"
+                  size="sm"
+                  options={[
+                    { value: "vr", label: t("body-check-panel-tab") },
+                    { value: "preview", label: t("body-check-preview-tab") },
+                  ]}
+                  value={ctrl().panelOpen() ? "vr" : "preview"}
+                  onChange={({ value }) => {
+                    animatePane();
+                    if (value === "vr") ctrl().openPanel();
+                    else ctrl().hidePanel();
+                  }}
+                />
+              </View>
+            )}
+          </If>
+          <If when={showDockedBodyCheck() ? bodyCheck ?? null : null} else={(
+            <If when={dockedLayout() || !previewCollapsedCompact()}>
+              <View class="relative min-h-0 flex-1 border-t border-border bg-viewport">
+                {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
+                <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
+                  <If when={props.onResetCamera}>
+                    <IconButton
+                      testID="scaled-reset-camera"
+                      size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
+                      accessibilityLabel={t("preview-reset_camera")}
+                      tooltip={<Tooltip label={t("preview-reset_camera")} />}
+                      onPress={() => props.onResetCamera?.()}
+                    />
+                  </If>
+                  <If when={props.onToggleSkeletonMesh}>
+                    <IconButton
+                      size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
+                      class="rounded-full bg-secondary/90"
+                      accessibilityLabel={t("preview-render_mode")}
+                      tooltip={<Tooltip label={t("preview-render_mode")} />}
+                      onPress={() => props.onToggleSkeletonMesh?.()}
+                    />
+                  </If>
+                </View>
+              </View>
+            </If>
+          )}>
+            {(ctrl) => (
+              <BodyCheckPanel
+                controller={ctrl()}
+                showHeader={!showBodyCheckTabs()}
+                showHide={false}
+                topBorder
+                onBeforeLayoutChange={animatePane}
+              />
+            )}
+          </If>
+        </View>
+      </If>
+      <If when={bodyCheck?.available() && !dockedLayout() ? bodyCheck : null}>
+        {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
+      </If>
       </View>
     </View>
   );

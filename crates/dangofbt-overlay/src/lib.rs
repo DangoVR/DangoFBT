@@ -101,6 +101,10 @@ pub struct Button<A = String> {
     pub label: String,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Room positions in millimeters. Hand 0 is left, 1 is right.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BodyFrame {
@@ -116,6 +120,12 @@ pub struct BodyFrame {
     pub target: Option<[i32; 3]>,
     pub probe: Option<[i32; 3]>,
     pub mark: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tape_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tape: Option<[[i32; 3]; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tape_mm: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +195,7 @@ pub enum ClientEvent<A = String> {
     Click(Click<A>),
     Dashboard { dashboard_open: bool },
     BodyMark { body_mark: u64 },
+    BodyTape { body_tape: u64, held: bool },
 }
 
 /// A heartbeat repeats the current revision without requesting a redraw.

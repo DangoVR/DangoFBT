@@ -49,6 +49,80 @@ fn press_requires_release_on_the_selected_hand_after_activation_or_loss() {
     assert_eq!(body.mark(&frame, held), None);
 }
 
+fn static_texture(image: QuadImage) -> &'static WorldTexture {
+    match image {
+        QuadImage::Static(tex) => tex,
+        QuadImage::TapeLabel { .. } => panic!("expected static texture"),
+    }
+}
+
+#[test]
+fn tape_mode_emits_press_and_release_without_requiring_a_bone_target() {
+    let mut marker = Marker::default();
+    let mut frame = BodyFrame {
+        hand: 1,
+        probe: Some([0, 1000, 0]),
+        target: None,
+        tape_mode: true,
+        sample: 10,
+        ..BodyFrame::default()
+    };
+    let held = |_| Some(true);
+    let released = |_| Some(false);
+    // Must observe release first before arming press.
+    assert_eq!(marker.mark(&frame, held), None);
+    assert_eq!(marker.mark(&frame, released), None);
+    frame.sample = 11;
+    let press = marker.mark(&frame, held).unwrap();
+    assert_eq!(
+        serde_json::to_string(&press).unwrap(),
+        r#"{"body_tape":11,"held":true}"#
+    );
+    // Holding continuously emits nothing extra.
+    frame.sample = 12;
+    assert_eq!(marker.mark(&frame, held), None);
+    // Releasing emits the end event and re-arms for the next pull.
+    frame.sample = 13;
+    let release = marker.mark(&frame, released).unwrap();
+    assert_eq!(
+        serde_json::to_string(&release).unwrap(),
+        r#"{"body_tape":13,"held":false}"#
+    );
+    frame.sample = 14;
+    assert_eq!(
+        marker.mark(&frame, held),
+        Some(ClientEvent::BodyTape {
+            body_tape: 14,
+            held: true
+        })
+    );
+}
+
+#[test]
+fn tape_renders_segment_anchor_and_midpoint_label_with_distinct_digits() {
+    let frame = BodyFrame {
+        tape_mode: true,
+        tape: Some([[0, 1000, -500], [384, 1000, -500]]),
+        tape_mm: Some(384),
+        probe: Some([384, 1000, -500]),
+        ..BodyFrame::default()
+    };
+    let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
+    let mut spans = BoneSpans::default();
+    let scene: Vec<_> = quads(&frame, head, &mut spans).collect();
+    assert_eq!(scene.len(), 4);
+    assert!(matches!(scene[2].image, QuadImage::TapeLabel { mm: 384 }));
+    assert!((scene[2].transform[0][3] - 0.192).abs() < 1e-5);
+    assert!((scene[2].transform[1][3] - 1.045).abs() < 1e-5);
+
+    let a = artwork::tape_label(384);
+    let b = artwork::tape_label(1205);
+    assert_eq!(a.width, artwork::TAPE_LABEL_WIDTH);
+    assert_eq!(a.height, artwork::TAPE_LABEL_HEIGHT);
+    assert_eq!(a.rgba.len(), (a.width * a.height * 4) as usize);
+    assert_ne!(a.rgba, b.rgba);
+}
+
 #[test]
 fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
     let a = [600, 1200, -300];
@@ -58,8 +132,10 @@ fn end_dots_remain_at_the_solved_joints_even_when_looking_along_the_bone() {
         let game = segment([a, b], eye, BoneStyle::Game, &mut None).unwrap();
         assert_eq!(game.transform, q.transform);
         assert_eq!(game.width_m, q.width_m);
-        assert_ne!(game.image.rgba, q.image.rgba);
-        let inset = q.width_m * 0.5 * q.image.height as f32 / q.image.width as f32;
+        let q_img = static_texture(q.image);
+        let game_img = static_texture(game.image);
+        assert_ne!(game_img.rgba, q_img.rgba);
+        let inset = q.width_m * 0.5 * q_img.height as f32 / q_img.width as f32;
         let axis =
             |i: usize| Direction::new(q.transform[0][i], q.transform[1][i], q.transform[2][i]);
         assert!((axis(0).cross(axis(1)).dot(axis(2)) - 1.0).abs() < 1e-5);
@@ -83,12 +159,13 @@ fn bone_texture_bucket_uses_hysteresis_and_keeps_end_dots_exact() {
             ..BodyFrame::default()
         };
         let q = quads(&frame, head, spans).next().unwrap();
-        let inset = q.width_m * 0.5 * q.image.height as f32 / q.image.width as f32;
+        let q_img = static_texture(q.image);
+        let inset = q.width_m * 0.5 * q_img.height as f32 / q_img.width as f32;
         let axis =
             |i: usize| Direction::new(q.transform[0][i], q.transform[1][i], q.transform[2][i]);
         let end = axis(3) + axis(0).scale(q.width_m * 0.5 - inset);
         assert!((end.0[0] - mm as f32 * 0.001).abs() < 1e-5);
-        q.image.width
+        q_img.width
     };
 
     // Nominal 90 mm threshold sits between 80x16 (4 spans) and 112x16 (6 spans).
@@ -115,7 +192,9 @@ fn coincident_segments_share_one_layer_and_keep_both_colors() {
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
     let mut spans = BoneSpans::default();
     let mut scene = quads(&frame, head, &mut spans);
-    let (pixels, _) = scene.next().unwrap().image.rgba.as_chunks::<4>();
+    let (pixels, _) = static_texture(scene.next().unwrap().image)
+        .rgba
+        .as_chunks::<4>();
     assert!(scene.next().is_none());
     assert!(pixels.contains(&[255, 134, 201, 255]));
     assert!(pixels.contains(&[48, 170, 255, 255]));
@@ -138,7 +217,10 @@ fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
         .take(world::MAX_LAYERS)
         .collect();
     assert_eq!(scene.len(), 23 + 23 + 21 + 3);
-    assert!(std::ptr::eq(scene.last().unwrap().image, &*artwork::MARK));
+    assert!(std::ptr::eq(
+        static_texture(scene.last().unwrap().image),
+        &*artwork::MARK
+    ));
 
     frame.game[0] = frame.segments[0];
     assert_eq!(quads(&frame, head, &mut spans).count(), scene.len() - 1);
@@ -167,11 +249,20 @@ fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
         for (row, expected) in q.transform.iter().zip([0.25, 0.5, -0.75]) {
             assert!((row[3] - expected).abs() < 1e-6);
         }
-        assert!(std::ptr::eq(q.image, &*artwork::BINDING));
+        assert!(std::ptr::eq(static_texture(q.image), &*artwork::BINDING));
     }
-    assert!(std::ptr::eq(scene[end].image, &*artwork::TARGET));
-    assert!(std::ptr::eq(scene[end + 1].image, &*artwork::PROBE));
-    assert!(std::ptr::eq(scene[end + 2].image, &*artwork::MARK));
+    assert!(std::ptr::eq(
+        static_texture(scene[end].image),
+        &*artwork::TARGET
+    ));
+    assert!(std::ptr::eq(
+        static_texture(scene[end + 1].image),
+        &*artwork::PROBE
+    ));
+    assert!(std::ptr::eq(
+        static_texture(scene[end + 2].image),
+        &*artwork::MARK
+    ));
 }
 
 // Intersect a pinhole eye ray with the exact matrices and RGBA textures submitted to OpenVR.
@@ -180,7 +271,14 @@ fn sample(q: &WorldQuad, eye: Position, ray: Direction) -> Option<[u8; 3]> {
     let to_center = axis(3) - (eye - Position::ORIGIN);
     let depth = to_center.dot(axis(2)) / ray.dot(axis(2));
     let local = ray.scale(depth) - to_center;
-    let image = q.image;
+    let owned;
+    let image = match q.image {
+        QuadImage::Static(tex) => tex,
+        QuadImage::TapeLabel { mm } => {
+            owned = artwork::tape_label(mm);
+            &owned
+        }
+    };
     let scale = image.width as f32 / q.width_m;
     let u = image.width as f32 * 0.5 + local.dot(axis(0)) * scale;
     let v = image.height as f32 * 0.5 - local.dot(axis(1)) * scale;

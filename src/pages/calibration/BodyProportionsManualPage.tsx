@@ -3,7 +3,8 @@ import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetC
 import type { ProfileEpoch, Translate } from "../../store";
 import { AlertDialog, Button, Collapsible, IconButton, Select, Tabs, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
-import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckHeaderAction, BodyCheckPanel, createBodyCheckController } from "./BodyCheck";
+import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckHeaderAction, BodyCheckPanel, createBodyCheckController, type BodyCheckController } from "./BodyCheck";
+import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
 export type ProportionBone = "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
@@ -40,6 +41,8 @@ export interface ProportionsFileOptions {
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   bodyCheck?: (action: string, options: unknown) => unknown;
+  /** Optional shared BodyCheck controller preserved across workspace tabs. */
+  bodyCheckController?: BodyCheckController;
   onBodyLengthsApplied?: () => void;
   proportions?: readonly ProportionMeasurement[] | null;
   heightMetres?: number | null;
@@ -247,7 +250,8 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
   const epoch = () => props.store.profileEpoch();
-  const bodyCheck = createBodyCheckController({
+  const isStandalone = () => props.alonePage ?? !props.onNext;
+  const bodyCheck = props.bodyCheckController ?? createBodyCheckController({
     request: () => props.bodyCheck,
     epoch,
     onApplied: () => props.onBodyLengthsApplied?.(),
@@ -389,17 +393,29 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   }
 
   return (
-    <View testID="body-proportions-manual" class="min-h-0 flex-1 flex-col lg:flex-row">
-      <View class="min-h-0 min-w-0 flex-1 flex-col">
-        <View class="shrink-0 gap-2 border-b border-border px-4 py-3">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Button
-              size="sm" variant="ghost" icon="arrow-left" class="px-1"
-              label={t("onboarding-manual_proportions-back-scaled")}
-              onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
-            />
-            <BodyCheckHeaderAction controller={bodyCheck} onBeforeLayoutChange={animatePane} />
-          </View>
+    <View testID="body-proportions-manual" class="min-h-0 flex-1 flex-col">
+      <If when={isStandalone()}>
+        <ProportionsWorkspaceBar
+          active="manual"
+          router={props.router}
+          t={t}
+          bodyCheck={bodyCheck}
+          onBeforeLayoutChange={animatePane}
+        />
+      </If>
+      <View class="min-h-0 flex-1 flex-col lg:flex-row">
+        <View class="min-h-0 min-w-0 flex-1 flex-col">
+          <View class="shrink-0 gap-2 border-b border-border px-4 py-2.5">
+          <If when={!isStandalone()}>
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <Button
+                size="sm" variant="ghost" icon="arrow-left" class="px-1"
+                label={t("onboarding-manual_proportions-back-scaled")}
+                onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
+              />
+              <BodyCheckHeaderAction controller={bodyCheck} onBeforeLayoutChange={animatePane} />
+            </View>
+          </If>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row flex-wrap items-center gap-1.5">
               <Button
@@ -420,11 +436,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 disabled={!props.onResetDefaults || action.busy()}
                 onPress={() => { void resetDefaults(); }}
               />
-              <Button
-                size="sm" variant="ghost" icon="user"
-                label={t("onboarding-manual_proportions-fine_tuning_button")}
-                onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
-              />
+              <If when={!isStandalone()}>
+                <Button
+                  size="sm" variant="ghost" icon="user"
+                  label={t("onboarding-manual_proportions-fine_tuning_button")}
+                  onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
+                />
+              </If>
               <Button
                 testID="manual-arms-from-controllers"
                 size="sm"
@@ -614,6 +632,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
       <If when={bodyCheck.available() && !dockedBodyCheck()}>
         <BodyCheckDialog controller={bodyCheck} onBeforeLayoutChange={animatePane} />
       </If>
+      </View>
     </View>
   );
 }

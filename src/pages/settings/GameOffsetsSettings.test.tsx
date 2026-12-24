@@ -440,3 +440,122 @@ test("preview distinguishes examples from live tracking and only names the selec
   await app.press("id:game-offsets-side-1");
   expect(app.texts().some((line) => line.includes(NativeI18n.format("en", "game-offsets-unrouted")))).toBe(true);
 });
+
+test("quick reset and mounting calibration run in place without discarding unsaved offset drafts", async () => {
+  const app = await open(fixture, options);
+  expect(app.enabled("id:quick-cal-full")).toBe(false);
+  expect(app.enabled("id:quick-cal-mounting")).toBe(false);
+  await app.host.send("tracker");
+  expect(app.enabled("id:quick-cal-full")).toBe(true);
+  expect(app.enabled("id:quick-cal-yaw")).toBe(true);
+  expect(app.enabled("id:quick-cal-mounting")).toBe(true);
+
+  // Create an unsaved live draft, then trigger Full Reset and Step Mounting in place.
+  await app.press("id:game-offsets-enabled");
+  await app.clear(up);
+  await app.type(up, "2.5");
+  expect(preview(app.texts()).points[0].up).toBe(2.5);
+  await app.press("id:quick-cal-full");
+  await app.waitFor("text:resets:Full");
+  await app.press("id:quick-cal-mounting");
+  await app.waitFor("text:resets:Full,MountingStep");
+  // Unsaved draft and live preview remain intact.
+  expect(app.value(up)).toBe("2.5");
+  expect(preview(app.texts()).points[0].up).toBe(2.5);
+});
+
+test("quick calibration mounting button shows localized label and picker resolves real copy without losing drafts", async () => {
+  const app = await open(fixture, options);
+  await app.host.send("tracker");
+  expect(app.accessibility("id:quick-cal-mounting")?.label).toBe(
+    NativeI18n.format("en", "toolbar-mounting_calibration"),
+  );
+
+  // Unknown method opens the shared mounting picker with translated titles & descriptions.
+  await app.host.send("mountingMethod", "unknown");
+  await app.press("id:game-offsets-enabled");
+  await app.clear(up);
+  await app.type(up, "1.5");
+  await app.press("id:quick-cal-mounting");
+  await app.waitFor("id:quick-cal-pick-pose");
+  expect(app.texts()).toContain(NativeI18n.format("en", "mounting_method-step"));
+  expect(app.texts()).toContain(NativeI18n.format("en", "mounting_method-pose"));
+  expect(app.texts()).toContain(NativeI18n.format("en", "mounting_method-pose-description"));
+  expect(app.texts().some((line) => line.includes("-title") || line.includes("-desc"))).toBe(false);
+
+  // Selecting Pose saves "pose" and runs MountingPose in place without dropping the draft.
+  await app.press("id:quick-cal-pick-pose");
+  await app.waitFor("text:methods:pose");
+  await app.waitFor("text:resets:MountingPose");
+  expect(app.value(up)).toBe("1.5");
+
+  // Resetting to unknown and selecting Step uses the shared StepAlgorithmSelector.
+  await app.host.send("mountingMethod", "unknown");
+  await app.press("id:quick-cal-mounting");
+  await app.waitFor("id:quick-cal-pick-step");
+  await app.press("id:quick-cal-pick-step");
+  await app.waitFor("id:step-choice-enhanced");
+  await app.press("id:step-choice-enhanced");
+  await app.waitFor("text:methods:pose,step:enhanced");
+  await app.waitFor("text:resets:MountingPose,MountingStep");
+  expect(app.value(up)).toBe("1.5");
+});
+
+test("router leave guard protects all exits and survives avatar remounts", async () => {
+  const answers = ["cancel", "save", "discard", "cancel"];
+  let promptCount = 0;
+  const app = await open(fixture, {
+    ...options,
+    modules: {
+      "nsh/base": {
+        "AlertDialog.show": async () => {
+          promptCount += 1;
+          return { action: answers.shift() ?? null, value: null };
+        },
+      },
+    },
+  });
+  // Clean state leaves immediately via router without showing a dialog.
+  await app.host.send("navigate", "/");
+  await app.waitFor("text:route:/");
+  expect(promptCount).toBe(0);
+  await app.host.send("returnToGameOffsets");
+  await app.waitFor("text:route:/settings/game-offsets");
+
+  // Dirty state + navbar navigation to "/" + Cancel stays on page and keeps the draft.
+  await app.press("id:game-offsets-enabled");
+  await app.clear(up);
+  await app.type(up, "3");
+  await app.host.send("navigate", "/");
+  expect(promptCount).toBe(1);
+  expect(app.texts()).toContain("route:/settings/game-offsets");
+  expect(app.value(up)).toBe("3");
+
+  // Dirty state + open proportions button + Save persists edits and navigates.
+  await app.press("id:game-offsets-open-proportions");
+  await app.waitFor("text:route:/onboarding/body-proportions/manual");
+  expect(promptCount).toBe(2);
+  expect(writes(app.texts())[1].points[0].up).toBe(3);
+
+  // Return, edit again, trigger router.goBack(), Discard reverts and navigates back.
+  await app.host.send("returnToGameOffsets");
+  await app.waitFor("text:route:/settings/game-offsets");
+  await app.clear(up);
+  await app.type(up, "6");
+  expect(app.value(up)).toBe("6");
+  await app.host.send("goBack");
+  await app.waitFor("text:route:/onboarding/body-proportions/manual");
+  expect(promptCount).toBe(3);
+  expect(writes(app.texts())).toHaveLength(2);
+
+  // Switching avatarId remounts Editor without clobbering the new Editor's leave guard.
+  await app.host.send("returnToGameOffsets");
+  await app.waitFor("text:route:/settings/game-offsets");
+  await app.host.send("avatar", "avtr_guard_test");
+  await app.clear(up);
+  await app.type(up, "4");
+  await app.host.send("navigate", "/settings/tracking");
+  expect(promptCount).toBe(4);
+  expect(app.texts()).toContain("route:/settings/game-offsets");
+  expect(app.value(up)).toBe("4");
+});

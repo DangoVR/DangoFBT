@@ -295,3 +295,36 @@ test("an ended native session closes the panel and stops reading", async () => {
   await app.clock!.runFor(600);
   expect(app.texts()).toContain(stopped);
 });
+
+test("free tape mode displays live 3D span, vertical/horizontal axes, and applies targeted hip width", async () => {
+  const app = await open(fixture, { ...desktop, height: 1280 });
+  await app.press("id:body-check-start");
+  await app.press("id:body-check-mode");
+  await app.press(`role:option[${message("tape")}]`);
+  await app.waitFor("id:body-check-tape-card");
+  expect(app.shows("text:right tape FREE 0,0,0")).toBe(true);
+
+  await app.press("id:body-check-tape-target");
+  await app.press(`role:option[${NativeI18n.format("en", "skeleton_bone-HIPS_WIDTH")}]`);
+  await app.waitFor("text:right tape HIPS_WIDTH 0,0,0");
+
+  await app.host.send("frame", {
+    state: "ready",
+    sample: 14,
+    tapeDragging: true,
+    tapeLive: { distanceCm: 30.3, dyCm: 4.0, horizontalCm: 30.0 },
+    tapeLast: { distanceCm: 30.3, dyCm: 4.0, horizontalCm: 30.0 },
+    tapeHistory: [{ distanceCm: 30.3, dyCm: 4.0, horizontalCm: 30.0 }],
+    lengths: [{ bone: "HIPS_WIDTH", before: 0.26, after: 0.303, count: 1, spread: 0.0, confidence: "single" }],
+  });
+  await app.clock!.runFor(210);
+  expect(app.shows("id:body-check-tape-card >> text:30.3 cm")).toBe(true);
+  expect(app.texts()).toContain(message("tape-dragging"));
+  expect(app.texts()).toContain(message("tape-axes", { dy: "+4.0", horizontal: "30.0" }));
+  expect(app.texts()).toContain("26.0 cm → 30.3 cm");
+  await app.press("id:body-check-confirm");
+  expect(app.enabled("id:body-check-apply")).toBe(true);
+  await app.press("id:body-check-apply");
+  await app.waitFor(`text:${message("applied")}`);
+  await app.press("id:body-check-stop");
+});

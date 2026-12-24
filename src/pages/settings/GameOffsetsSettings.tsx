@@ -1,11 +1,22 @@
 import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { QuickCalibrationBar, type QuickMountingMethod, type QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
-import type { Bone } from "../../store";
+import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
+import type { AppRouter, Bone } from "../../store";
 import { activeSettingHighlight } from "../../store/router";
-import { Button, Card, IconButton, Input, Slider, Switch } from "../../ui";
+import { AlertDialog, Button, Card, IconButton, Input, Slider, Switch } from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
 import type { GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
+
+export interface GameOffsetsSettingsProps extends SettingsFormProps {
+  router?: AppRouter;
+  audio?: ResetCountdownAudio;
+  resetDelaysMs?: () => Partial<ResetDelaysMs>;
+  onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
+  /** True when mounted inside the unified Body Proportions workspace. */
+  embeddedInWorkspace?: boolean;
+}
 
 const bones = ["Hip", "LeftFoot", "RightFoot", "LeftUpperLeg", "RightUpperLeg", "UpperChest", "LeftUpperArm", "RightUpperArm"] as const satisfies readonly Bone[];
 const groups = [
@@ -61,7 +72,7 @@ function destination(props: SettingsFormProps, bone: Bone) {
   return labels.join(" · ") || t("game-offsets-unrouted");
 }
 
-export function GameOffsetsSettings(props: SettingsFormProps) {
+export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
   const avatarId = computed(() => props.settings?.vrcOscStatus?.()?.avatarId || null);
   const discarded = signal(false);
   const saved = computed<GameOffsetEdit | null>(() => {
@@ -76,8 +87,19 @@ export function GameOffsetsSettings(props: SettingsFormProps) {
       <Text class="text-(length:--type-sm) text-muted-foreground">{props.store.t("game-offsets-unavailable")}</Text>
     }>
       <Each of={[`${props.store.profileEpoch()}:${avatarId() ?? ""}`]} key={(key) => key}>
-        {() => <Editor store={props.store} settings={props.settings} saved={saved()!} avatarId={avatarId()}
-          discarded={discarded()} onDiscarded={discarded.set} />}
+        {() => <Editor
+          store={props.store}
+          settings={props.settings}
+          router={props.router}
+          audio={props.audio}
+          resetDelaysMs={props.resetDelaysMs}
+          onSelectMountingMethod={props.onSelectMountingMethod}
+          embeddedInWorkspace={props.embeddedInWorkspace}
+          saved={saved()!}
+          avatarId={avatarId()}
+          discarded={discarded()}
+          onDiscarded={discarded.set}
+        />}
       </Each>
     </If>
   );
@@ -118,7 +140,7 @@ function ProportionSlider(props: {
   );
 }
 
-function Editor(props: SettingsFormProps & {
+function Editor(props: GameOffsetsSettingsProps & {
   saved: GameOffsetEdit;
   avatarId: string | null;
   discarded: boolean;
@@ -244,7 +266,39 @@ function Editor(props: SettingsFormProps & {
       } else updatePreview(mode === "live");
     });
   });
+  async function promptConfirmLeave(): Promise<boolean> {
+    const canSave = !blocked() && !action.pending();
+    const actions: { id: string; label: string; role?: "cancel" | "destructive" }[] = [
+      { id: "cancel", label: t("settings-profiles-cancel"), role: "cancel" },
+      { id: "discard", label: t("game-offsets-leave_discard"), role: "destructive" },
+    ];
+    if (canSave) {
+      actions.push({ id: "save", label: t("game-offsets-leave_save") });
+    }
+    const result = await AlertDialog.show({
+      title: t("game-offsets-leave_title"),
+      description: t("game-offsets-leave_desc"),
+      actions,
+      closeOnEscape: true,
+    });
+    if (result.action === "save") {
+      return await save(offsets(), true);
+    }
+    if (result.action === "discard") {
+      discard();
+      return true;
+    }
+    return false;
+  }
+
+  function confirmLeave(): boolean | Promise<boolean> {
+    if (!dirty()) return true;
+    return promptConfirmLeave();
+  }
+
+  const unregisterLeaveGuard = props.router?.registerBeforeNavigate?.(confirmLeave);
   cleanup(() => {
+    unregisterLeaveGuard?.();
     if (dirty()) props.onDiscarded(true);
     updatePreview(false);
   });
@@ -347,15 +401,15 @@ function Editor(props: SettingsFormProps & {
     void save({ ...props.settings!.gameOffsets!()!, currentAvatarId: avatar, avatarId: id, removeAvatar: true }, true);
   }
 
-  async function save(next: GameOffsetEdit & { currentAvatarId: string | null }, apply: boolean, keepShared = false) {
-    if (action.pending() || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return;
+  async function save(next: GameOffsetEdit & { currentAvatarId: string | null }, apply: boolean, keepShared = false): Promise<boolean> {
+    if (action.pending() || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return false;
     const before = props.saved;
     const remaining = keepShared ? {
       points: offsets().points, pointsEnabled: offsets().pointsEnabled, proportionsEnabled: offsets().proportionsEnabled,
     } : null;
     notice.set(null);
     const ok = await action.run(() => props.settings!.setGameOffsets!(next, epoch));
-    if (!ok || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return;
+    if (!ok || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return false;
     batch(() => {
       props.onDiscarded(false);
       deleting.set(null);
@@ -368,6 +422,11 @@ function Editor(props: SettingsFormProps & {
       notice.set(outputChanged(before, props.saved) ? "recalibrate" : apply && !next.enabled ? "saved" : null);
     });
     if (apply && profiles() && next.avatarId) loadProfiles();
+    return true;
+  }
+
+  function openBodyProportions() {
+    props.router?.navigate("/onboarding/body-proportions/manual", { alonePage: true });
   }
 
   return (
@@ -388,6 +447,25 @@ function Editor(props: SettingsFormProps & {
             checked={offsets().pointsEnabled} disabled={blocked() || action.pending()}
             onChange={({ checked }) => patch({ pointsEnabled: checked })} />
         </View>
+        <QuickCalibrationBar
+          store={props.store}
+          router={props.router}
+          mountingMethod={() => props.settings?.values?.()?.mountingMethod}
+          resetMountingFeet={() => props.settings?.values?.()?.resetMountingFeet === true}
+          onSelectMountingMethod={props.onSelectMountingMethod}
+          audio={props.audio}
+          resetDelaysMs={props.resetDelaysMs}
+          trailing={!props.embeddedInWorkspace && props.router ? () => (
+            <Button
+              testID="game-offsets-open-proportions"
+              size="sm"
+              variant="ghost"
+              icon="ruler"
+              label={t("game-offsets-open_proportions")}
+              onPress={openBodyProportions}
+            />
+          ) : undefined}
+        />
       </Card>
       <View class="flex-row flex-wrap gap-1.5">
         <Each of={groups} key={(item) => item.id}>

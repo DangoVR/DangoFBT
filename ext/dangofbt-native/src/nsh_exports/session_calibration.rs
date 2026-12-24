@@ -9,8 +9,8 @@ use dangofbt_domain::{
 use dangofbt_host::LogLevel;
 use dangofbt_native_core::ui_prefs::BONE_DISPLAY_ORDER;
 use dangofbt_solver::{
-    QUICK_MEASURE_MAX_TILT_DEG, QuickMeasureError, QuickMeasureSample, evaluate_quick_leg_measure,
-    quick_measure_tilt_deg,
+    QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureSample,
+    evaluate_quick_leg_measure, quick_measure_tilt_deg,
 };
 use dangofbt_state::{BodyProportionsFormat, export_body_proportions};
 use nsh_core::JsonValue;
@@ -412,6 +412,9 @@ impl DangoFbtEngineSession {
         if let Some(tilt) = tilt_deg {
             out["tiltDeg"] = json!(tilt);
             out["tiltOk"] = (tilt <= QUICK_MEASURE_MAX_TILT_DEG + 1e-4).into();
+            out["tiltWarn"] = (tilt > QUICK_MEASURE_WARN_TILT_DEG + 1e-4
+                && tilt <= QUICK_MEASURE_MAX_TILT_DEG + 1e-4)
+                .into();
         }
         Ok(out)
     }
@@ -465,8 +468,10 @@ impl DangoFbtEngineSession {
                     ("upperLegMetres", json!(res.upper_leg_metres)),
                     ("inferredTorsoMetres", json!(res.inferred_torso_metres)),
                     ("maxTiltDeg", json!(res.max_tilt_deg)),
+                    ("tiltWarning", json!(res.tilt_warning)),
                     ("kneeSpreadMetres", json!(res.knee_spread_metres)),
                     ("hipSpreadMetres", json!(res.hip_spread_metres)),
+                    ("spreadWarning", json!(res.spread_warning)),
                     ("kneeSamples", json!(res.knee_samples)),
                     ("hipSamples", json!(res.hip_samples)),
                 ]))

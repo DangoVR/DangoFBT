@@ -12,6 +12,7 @@ const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { curr
 const armUpdates = signal(0);
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
+const showScaledSkeleton = signal(false);
 const height = signal(1.72);
 const eye = signal(1.61);
 const hasStanding = signal(true);
@@ -134,6 +135,9 @@ host.on<number>("delayMs", (next) => {
 host.on<boolean>("armAvailable", (next) => {
   armAvailable.set(next);
 });
+host.on<boolean>("showScaledSkeleton", (next) => {
+  showScaledSkeleton.set(next);
+});
 
 host.on<TapSetupEvent | null>("tapSetup", (event) => {
   latestTapSetup = event;
@@ -224,6 +228,7 @@ function AssignmentAndArmsFixture() {
             const med = (arr: number[]) => arr.length % 2 ? arr[arr.length >> 1]! : 0.5 * (arr[(arr.length >> 1) - 1]! + arr[arr.length >> 1]!);
             const kMed = med(ks);
             const hMed = med(hs);
+            const maxTilt = Math.max(0, ...knee.map((s) => s.tiltDeg ?? 0), ...hip.map((s) => s.tiltDeg ?? 0));
             return {
               ok: true,
               hipHeightMetres: hMed - floor.yMetres,
@@ -231,13 +236,20 @@ function AssignmentAndArmsFixture() {
               lowerLegMetres: kMed - floor.yMetres - 0.07,
               upperLegMetres: hMed - kMed,
               inferredTorsoMetres: eye() - 0.10 - (hMed - floor.yMetres),
-              maxTiltDeg: 1.2,
+              maxTiltDeg: maxTilt || 1.2,
+              tiltWarning: maxTilt > 20.0001,
               kneeSpreadMetres: kSpread,
               hipSpreadMetres: hSpread,
+              spreadWarning: kSpread > 0.015 + 1e-6 || hSpread > 0.015 + 1e-6,
               kneeSamples: knee.length,
               hipSamples: hip.length,
             };
           }}
+          skeletonSlot={showScaledSkeleton() ? () => (
+            <View testID="scaled-skeleton-placeholder" class="flex-1 items-center justify-center">
+              <Text>3D</Text>
+            </View>
+          ) : undefined}
           onSaveHeight={({ kind, metres }) => {
             if (kind === "eye") eye.set(metres);
             else if (kind !== "match_eye") {

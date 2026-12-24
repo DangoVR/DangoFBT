@@ -2,8 +2,8 @@ import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text,
 import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
-import { GloveCalibration } from "../../components";
-import { CalibrationError, createCalibrationAction, StepAlgorithmSelector, type StepAlgorithmChoice } from "../calibration";
+import { GloveCalibration, MOUNTING_METHOD_CARDS, StepAlgorithmSelector, type MountingMethodChoice, type StepAlgorithmChoice } from "../../components";
+import { CalibrationError, createCalibrationAction } from "../calibration";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
@@ -86,7 +86,7 @@ export interface HomePageProps {
   /** Currently selected mounting calibration method. */
   mountingMethod?: MaybeAccessor<"unknown" | "step" | "pose" | "manual" | undefined>;
   /** Persists the user's chosen mounting method from the Home modal. */
-  onSelectMountingMethod?: (method: MountingChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
+  onSelectMountingMethod?: (method: MountingMethodChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
   /** Renders the Home Settings modal body when clicking the top-right layout icon. */
   homeSettingsSlot?: () => JSX.Element;
   /** Custom dongle names keyed by dongle ID. */
@@ -175,13 +175,6 @@ const resetActions = [
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
 ] as const;
 type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | MountingGroup | "MountingStep";
-type MountingChoice = "step" | "pose" | "manual";
-
-const MOUNTING_CARDS: readonly { id: MountingChoice; icon: IconName; recommended?: boolean }[] = [
-  { id: "step", icon: "activity", recommended: true },
-  { id: "pose", icon: "tracker" },
-  { id: "manual", icon: "sliders" },
-];
 
 function resetSoundOf(kind: HomeReset): ResetSoundType | null {
   switch (kind) {
@@ -292,7 +285,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     );
   }
 
-  function runMounting(method: MountingChoice) {
+  function runMounting(method: MountingMethodChoice) {
     if (method === "step") {
       reset("MountingStep");
     } else if (method === "pose") {
@@ -316,7 +309,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     choosingStep.set(false);
   }
 
-  async function chooseMethod(method: MountingChoice, algorithm?: StepAlgorithmChoice) {
+  async function chooseMethod(method: MountingMethodChoice, algorithm?: StepAlgorithmChoice) {
     if (method === "step" && !algorithm) {
       selection.error.set(null);
       choosingStep.set(true);
@@ -503,7 +496,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
             </View>
             <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3 pb-1" : undefined}>
               <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
-                <Each of={MOUNTING_CARDS} key={(card) => card.id}>
+                <Each of={MOUNTING_METHOD_CARDS} key={(card) => card.id}>
                   {(card) => {
                     const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
                     return (

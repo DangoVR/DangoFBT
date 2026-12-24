@@ -1078,7 +1078,7 @@ test("controller 3-point quick measure enforces order, rejects tilted grips, res
     { ok: true, side: "right", yMetres: 0.98, gravityLocal: [0, 1, 0], tiltDeg: 1.2, tiltOk: true },
   ]);
   await app.press("id:tab-scaled-props");
-  expect(app.shows("id:scaled-game-offsets")).toBe(true);
+  expect(app.shows("id:proportions-tab-game-offsets")).toBe(true);
   await app.press("id:scaled-quick-measure");
   await app.waitFor("id:quick-measure-panel");
   // Floor -> Knee -> Hip order is enforced.
@@ -1114,4 +1114,38 @@ test("controller 3-point quick measure enforces order, rejects tilted grips, res
   await app.waitFor("id:quick-measure-applied");
   await app.waitFor("text:92.0 cm");
   await app.waitFor("text:51.0 cm");
+});
+
+test("scaled proportions keeps 3D preview unobstructed beside controls, and quick measure accepts moderate tilts and room-floor mode", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", { width: 1380, height: 960, platform: "linux" });
+  await app.host.send("delayMs", 0);
+  await app.host.send("armAvailable", true);
+  await app.host.send("showScaledSkeleton", true);
+  await app.press("id:tab-scaled-props");
+  await app.waitFor("id:scaled-preview-pane");
+  const controls = app.layout("id:macro-proportions-section")!;
+  const preview = app.layout("id:scaled-preview-pane")!;
+  // Desktop split layout places controls and 3D preview side-by-side without overlapping.
+  expect(controls.x + controls.width).toBeLessThanOrEqual(preview.x + 1);
+  expect(preview.width).toBeGreaterThanOrEqual(360);
+
+  // Room-floor mode skips floor touch and accepts a 25° tilted grip with a soft warning.
+  await app.host.send("quickSamples", [
+    { ok: true, side: "right", yMetres: 0.49, gravityLocal: [0, 1, 0], tiltDeg: 0, tiltOk: true },
+    { ok: true, side: "right", yMetres: 0.91, gravityLocal: [0.42, 0.91, 0], tiltDeg: 25.0, tiltOk: true, tiltWarn: true },
+  ]);
+  await app.press("id:scaled-quick-measure");
+  await app.waitFor("id:quick-measure-panel");
+  await app.press("id:quick-measure-room-floor");
+  await app.waitFor("id:quick-measure-room-floor-badge");
+  expect(app.enabled("id:quick-measure-knee")).toBe(true);
+  await app.press("id:quick-measure-knee");
+  expect(app.enabled("id:quick-measure-hip")).toBe(true);
+  await app.press("id:quick-measure-hip");
+  await app.waitFor("id:quick-measure-preview");
+  expect(app.shows("id:quick-measure-tilt-warning")).toBe(true);
+  await app.press("id:quick-measure-apply");
+  await app.waitFor("id:quick-measure-applied");
+  await app.waitFor("text:91.0 cm");
+  await app.waitFor("text:49.0 cm");
 });

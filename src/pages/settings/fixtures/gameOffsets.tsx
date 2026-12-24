@@ -1,15 +1,21 @@
 import { batch, cleanup, host, mount, Scroll, signal, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
-import { createEngineStore } from "../../../store";
+import { createEngineStore, createRouter, type RouteId } from "../../../store";
 import { GameOffsetsSettings } from "../GameOffsetsSettings";
 import type { GameOffsetEdit, GameOffsets, GameProportions, SettingsBackend } from "../settingsBackend";
 
 mount(() => {
+  const resets = signal<string[]>([]);
   const store = createEngineStore({
     onOverview: () => () => {},
     onUiState: () => () => {},
-    dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    dispatchCommand: async (command) => {
+      if (command.kind === "Reset") {
+        resets.set([...resets(), command.reset.kind]);
+      }
+      return { kind: "Applied", acceptedRev: 1 };
+    },
     format: (_, key, args) => NativeI18n.format("en", key, args),
     formatRich: (_, key, args) => [{ kind: "Text", text: NativeI18n.format("en", key, args) }],
   });
@@ -30,8 +36,16 @@ mount(() => {
   const preview = signal<GameOffsetEdit | null>(null);
   const active = signal(true);
   const mounted = signal(true);
+  const mountingMethod = signal<"unknown" | "step" | "pose" | "manual">("step");
+  const selectedMethods = signal<string[]>([]);
+  const router = createRouter("/onboarding/body-proportions/manual");
+  router.navigate("/settings/game-offsets", { alonePage: true });
   host.on<boolean>("active", active.set);
   host.on<boolean>("mounted", mounted.set);
+  host.on<"unknown" | "step" | "pose" | "manual">("mountingMethod", mountingMethod.set);
+  host.on<RouteId>("navigate", (to) => router.navigate(to));
+  host.on("goBack", () => { router.goBack(); });
+  host.on("returnToGameOffsets", () => router.navigate("/settings/game-offsets", { alonePage: true }));
   store.applyDelta({ initial: true, profileEpoch: 7, updatedTrackers: [], removedTrackers: [] });
   let reject = false;
   host.on<boolean>("reject", (value) => { reject = value; });
@@ -52,6 +66,7 @@ mount(() => {
     }],
   }));
   const settings: SettingsBackend = {
+    values: () => ({ mountingMethod: mountingMethod() }),
     gameOffsets: saved,
     listGameAvatars: () => avatars(),
     async clearGameAvatar(epoch) {
@@ -106,10 +121,22 @@ mount(() => {
   return (
     <Window id="main" title="Game offsets">
       <Scroll class="flex-1">
-        <If when={mounted()}>
-          <GameOffsetsSettings store={store} settings={settings} />
+        <If when={mounted() && router.route() === "/settings/game-offsets"}>
+          <GameOffsetsSettings
+            store={store}
+            settings={settings}
+            router={router}
+            resetDelaysMs={() => ({ full: 0, yaw: 0, mounting: 0 })}
+            onSelectMountingMethod={async (method, algorithm) => {
+              selectedMethods.set([...selectedMethods(), algorithm ? `${method}:${algorithm}` : method]);
+              mountingMethod.set(method);
+            }}
+          />
         </If>
         <Text>{`preview:${JSON.stringify(preview())}`}</Text>
+        <Text>{`resets:${resets().join(",")}`}</Text>
+        <Text>{`route:${router.route()}`}</Text>
+        <Text>{`methods:${selectedMethods().join(",")}`}</Text>
         <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>
       </Scroll>
     </Window>
