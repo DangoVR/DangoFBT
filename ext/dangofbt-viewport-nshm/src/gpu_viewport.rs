@@ -138,6 +138,7 @@ fn encode(
             frame.encoder(),
         )
     } else {
+        gpu.set_joint_accent(scene.joint_accent());
         gpu.encode_skeleton_to_view(
             scene.pose(),
             scene.height(),

@@ -1,4 +1,4 @@
-import { batch, platform, setColorScheme, setTheme, untracked } from "nsh";
+import { batch, platform, setColorScheme, setTheme, signal, untracked } from "nsh";
 import defaultTheme from "../../theme.json";
 import { activeSansStyle } from "../ui/styles";
 import { resolveSansFontStack, WINDOWS_MONO_STACK, type DangoFbtFontId } from "./fonts";
@@ -155,6 +155,9 @@ export type DangoFbtThemeId = keyof typeof DANGOFBT_THEMES;
 
 export const DEFAULT_THEME_ID: DangoFbtThemeId = "dango-dark";
 
+/** Reactive sRGB hex accent used by 3D skeleton viewports for themed joint lacquer. */
+export const activeViewportAccent = signal<string>(DANGOFBT_THEMES[DEFAULT_THEME_ID].colors.primary);
+
 /** Normalizes current and legacy persisted theme IDs into a valid DangoFBT theme ID. */
 export function normalizeThemeId(raw: unknown): DangoFbtThemeId {
   if (typeof raw === "string" && Object.hasOwn(DANGOFBT_THEMES, raw)) {
@@ -263,6 +266,9 @@ export function applyDangoFbtTheme(
   untracked(() => batch(() => {
     setTheme({ cssVars: { theme, light: preset.colors, dark: preset.colors } });
     setColorScheme(preset.appearance);
+    if (activeViewportAccent() !== preset.colors.primary) {
+      activeViewportAccent.set(preset.colors.primary);
+    }
     const fontFamily = platform.desktop ? family : undefined;
     if (activeSansStyle()?.fontFamily !== fontFamily) {
       activeSansStyle.set(fontFamily ? { fontFamily } : undefined);

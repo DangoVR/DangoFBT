@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { activeViewportAccent, applyDangoFbtTheme, DANGOFBT_THEMES, DEFAULT_THEME_ID } from "../themes/presets";
 import { createViewportCamera } from "./Viewport3D";
 
 const point = (pageX: number, pageY: number) => ({ pageX, pageY });
@@ -87,4 +88,13 @@ test("mouse pan and wheel zoom accumulate until a deliberate double tap", () => 
   expect(camera.state()).toEqual({
     resetCamera: 3, camera: { orbitX: 0, orbitY: 0, panX: 0, panY: 0, zoom: 0 },
   });
+});
+
+test("applyDangoFbtTheme updates activeViewportAccent for 3D skeleton joints", () => {
+  applyDangoFbtTheme("sakura-dark");
+  expect(activeViewportAccent()).toBe(DANGOFBT_THEMES["sakura-dark"].colors.primary);
+  applyDangoFbtTheme("matcha-light");
+  expect(activeViewportAccent()).toBe(DANGOFBT_THEMES["matcha-light"].colors.primary);
+  applyDangoFbtTheme(DEFAULT_THEME_ID);
+  expect(activeViewportAccent()).toBe(DANGOFBT_THEMES[DEFAULT_THEME_ID].colors.primary);
 });

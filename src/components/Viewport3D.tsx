@@ -1,6 +1,7 @@
 import { computed, effect, gpuView, linkedSignal, nativeComponent, platform, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "dangofbt-viewport-nshm";
 import type { Bone, Translate } from "../store/types";
+import { activeViewportAccent } from "../themes/presets";
 
 export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
@@ -212,6 +213,7 @@ export function Viewport3D(props: ViewportProps) {
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
     replay: props.replay, replaySide: props.replaySide, gamePoint: props.gamePoint, pick: pick(),
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
+    accentColor: activeViewportAccent(),
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));

@@ -27,6 +27,36 @@ mod test_pose;
 
 use dangofbt_domain::{BONE_COUNT, BoneSpace, BoneState, PoseFrame, Rotation, SensorSpace};
 
+/// Default sRGB accent color (`dango-dark` / SteamVR overlay `#36D9D9`) for accented body joints.
+pub const DEFAULT_JOINT_ACCENT_SRGB: [u8; 3] = [0x36, 0xD9, 0xD9];
+
+/// Converts an 8-bit sRGB color into linear RGB for the GPU shader.
+#[must_use]
+pub fn srgb_to_linear_rgb([r, g, b]: [u8; 3]) -> [f32; 3] {
+    [r, g, b].map(|channel| {
+        let c = f32::from(channel) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+/// Parses a 6-digit hex color (`#RRGGBB` or `RRGGBB`) into sRGB bytes.
+#[must_use]
+pub fn parse_hex_srgb(hex: &str) -> Option<[u8; 3]> {
+    let raw = hex.trim();
+    let raw = raw.strip_prefix('#').unwrap_or(raw);
+    if raw.len() != 6 || !raw.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
 /// Selects the skeleton's painted rigid parts or its colored bone segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkeletonStyle {

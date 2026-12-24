@@ -171,6 +171,7 @@ impl Presenter {
                 .imu(geometry, &imu, imu.model_kind, camera, target);
             (projection, Floor::Imu)
         } else {
+            self.buffers.set_joint_accent(scene.joint_accent());
             self.buffers.skeleton(
                 geometry,
                 scene.pose(),

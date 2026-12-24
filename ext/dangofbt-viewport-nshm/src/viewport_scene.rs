@@ -50,6 +50,7 @@ struct Config<'a> {
     guide_loop: bool,
     guide_playing: bool,
     style_mode: Option<&'a str>,
+    accent_color: Option<&'a str>,
     camera_preset: Option<&'a str>,
     tracker_key: Option<&'a str>,
     imu_model: Option<&'a str>,
@@ -233,6 +234,7 @@ pub(crate) struct Scene {
     imu_cursor: u64,
     imu_batch: Vec<TelemetrySample>,
     imu_sample: Option<ImuSample>,
+    joint_accent: [f32; 3],
     scratch: RefCell<FrameScratch>,
 }
 
@@ -264,6 +266,9 @@ impl Default for Scene {
             imu_cursor: 0,
             imu_batch: Vec::new(),
             imu_sample: None,
+            joint_accent: dangofbt_viewport::srgb_to_linear_rgb(
+                dangofbt_viewport::DEFAULT_JOINT_ACCENT_SRGB,
+            ),
             scratch: RefCell::default(),
         }
     }
@@ -343,14 +348,21 @@ impl Scene {
         self.dirty |= self.presenter.set_guide_run(next.guide_run);
         self.dirty |= self.presenter.set_guide_loop(next.guide_loop);
         self.dirty |= self.presenter.set_guide_playing(next.guide_playing);
+        let joint_accent = dangofbt_viewport::srgb_to_linear_rgb(
+            next.accent_color
+                .and_then(dangofbt_viewport::parse_hex_srgb)
+                .unwrap_or(dangofbt_viewport::DEFAULT_JOINT_ACCENT_SRGB),
+        );
         self.dirty |= reset
             || self.size != [next.width, next.height]
             || prefs != self.presenter.preferences()
+            || self.joint_accent != joint_accent
             || self.imu_model_override != model
             || self.input != next.camera
             || self.paused != next.paused
             || self.throttled != next.throttled;
         self.presenter.set_preferences(prefs);
+        self.joint_accent = joint_accent;
         self.is_imu = is_imu;
         self.imu_model_override = model;
         self.size = [next.width, next.height];
@@ -656,6 +668,10 @@ impl Scene {
 
     pub(crate) fn style(&self) -> SkeletonStyle {
         self.presenter.preferences().skeleton_style
+    }
+
+    pub(crate) fn joint_accent(&self) -> [f32; 3] {
+        self.joint_accent
     }
 
     pub(crate) fn height(&self) -> f32 {
@@ -2119,5 +2135,26 @@ pub(crate) mod tests {
         assert_ne!(wifi.pixels, scene.draw_software(target).pixels);
         scene.configure(r#"{"scene":"imu","trackerKey":"1:2","imuModel":"auto"}"#);
         assert_eq!(scene.imu().unwrap().model_kind, ImuModelKind::Generic);
+    }
+
+    #[test]
+    fn accent_color_config_updates_joint_accent_and_falls_back_to_default() {
+        let mut scene = Scene::default();
+        let default_accent =
+            dangofbt_viewport::srgb_to_linear_rgb(dangofbt_viewport::DEFAULT_JOINT_ACCENT_SRGB);
+        assert_eq!(scene.joint_accent(), default_accent);
+        scene.dirty = false;
+        scene.configure(r##"{"accentColor":"#FF8FB1"}"##);
+        assert!(scene.dirty);
+        assert_eq!(
+            scene.joint_accent(),
+            dangofbt_viewport::srgb_to_linear_rgb([0xFF, 0x8F, 0xB1])
+        );
+        scene.dirty = false;
+        scene.configure(r##"{"accentColor":"#FF8FB1"}"##);
+        assert!(!scene.dirty);
+        scene.configure(r##"{"accentColor":"not-a-color"}"##);
+        assert!(scene.dirty);
+        assert_eq!(scene.joint_accent(), default_accent);
     }
 }
