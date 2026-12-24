@@ -741,6 +741,13 @@ hid-forward-active = Активные трекеры и передаваемые
 hid-forward-invalid-target = Введите верные адрес и порт хоста или ссылку для сопряжения.
 hid-forward-denied = Запрос на сопряжение отклонён или истёк. Начните заново на обоих устройствах.
 hid-forward-pin-changed = Идентификатор хоста изменился. Проверьте устройство, прежде чем удалять сохранённый идентификатор.
+hid-forward-interfaces = Доступные интерфейсы
+hid-forward-redundancy-mode = Избыточность данных движения
+hid-forward-redundancy-mode-help = В автоматическом режиме копии пакетов включаются только при обнаружении потерь в сети. Задайте фиксированный уровень для нестабильного Wi-Fi или тестирования.
+hid-forward-redundancy-auto = Авто
+hid-forward-redundancy-off = Выкл.
+hid-forward-redundancy-copy1 = Принудительно Copy-1
+hid-forward-redundancy-copy2 = Принудительно Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Магнитометр · Wi-Fi-трекеры
 settings-general-tracker_mechanics-connection_group = Подключение

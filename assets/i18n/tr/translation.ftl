@@ -731,6 +731,13 @@ hid-forward-active = Etkin izleyiciler ve iletilen alıcılar · { $count }
 hid-forward-invalid-target = Geçerli bir ana makine adresi ve bağlantı noktası veya eşleştirme bağlantısı girin.
 hid-forward-denied = Eşleştirme reddedildi veya süresi doldu. Her iki cihazda da yeniden başlatın.
 hid-forward-pin-changed = Ana makinenin kimliği değişti. Kayıtlı kimliği silmeden önce cihazı doğrulayın.
+hid-forward-interfaces = Kullanılabilir arayüzler
+hid-forward-redundancy-mode = Hareket yedekliliği
+hid-forward-redundancy-mode-help = Otomatik mod, paket kopyalarını yalnızca ağ kaybı algılandığında etkinleştirir. Parazitli Wi-Fi veya test için sabit bir düzey zorlayın.
+hid-forward-redundancy-auto = Otomatik
+hid-forward-redundancy-off = Kapalı
+hid-forward-redundancy-copy1 = Copy-1 zorla
+hid-forward-redundancy-copy2 = Copy-2 zorla
 
 settings-general-tracker_mechanics-magnetometer_group = Manyetometre · Wi-Fi takipçileri
 settings-general-tracker_mechanics-connection_group = Bağlantı

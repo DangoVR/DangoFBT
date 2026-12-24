@@ -732,6 +732,13 @@ hid-forward-active = Aktive trackere og videresendte modtagere · { $count }
 hid-forward-invalid-target = Indtast en gyldig værtsadresse og port eller et parringslink.
 hid-forward-denied = Parringen er afvist eller udløbet. Start forfra på begge enheder.
 hid-forward-pin-changed = Værtens identitet er ændret. Kontrollér enheden, før du sletter den gemte identitet.
+hid-forward-interfaces = Tilgængelige netværksgrænseflader
+hid-forward-redundancy-mode = Bevægelsesredundans
+hid-forward-redundancy-mode-help = Auto aktiverer kun pakkekopier, når netværkstab registreres. Tving et fast niveau ved forstyrret Wi-Fi eller test.
+hid-forward-redundancy-auto = Auto
+hid-forward-redundancy-off = Fra
+hid-forward-redundancy-copy1 = Tving Copy-1
+hid-forward-redundancy-copy2 = Tving Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wi-Fi-trackere
 settings-general-tracker_mechanics-connection_group = Forbindelse

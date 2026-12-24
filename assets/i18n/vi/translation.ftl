@@ -728,6 +728,13 @@ hid-forward-active = Bộ theo dõi đang hoạt động và bộ thu được c
 hid-forward-invalid-target = Nhập địa chỉ và cổng máy chủ hợp lệ hoặc liên kết ghép đôi.
 hid-forward-denied = Yêu cầu ghép đôi bị từ chối hoặc đã hết hạn. Hãy bắt đầu lại trên cả hai thiết bị.
 hid-forward-pin-changed = Danh tính máy chủ đã thay đổi. Hãy xác minh thiết bị trước khi xóa danh tính đã lưu.
+hid-forward-interfaces = Giao diện khả dụng
+hid-forward-redundancy-mode = Dự phòng dữ liệu chuyển động
+hid-forward-redundancy-mode-help = Chế độ tự động chỉ bật bản sao gói tin khi phát hiện mất gói mạng. Ép mức cố định khi Wi-Fi nhiễu hoặc để kiểm thử.
+hid-forward-redundancy-auto = Tự động
+hid-forward-redundancy-off = Tắt
+hid-forward-redundancy-copy1 = Ép Copy-1
+hid-forward-redundancy-copy2 = Ép Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Từ kế · Bộ theo dõi Wi-Fi
 settings-general-tracker_mechanics-connection_group = Kết nối

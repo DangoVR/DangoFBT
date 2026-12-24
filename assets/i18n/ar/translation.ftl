@@ -735,6 +735,13 @@ hid-forward-active = أجهزة التتبع النشطة والمستقبلات
 hid-forward-invalid-target = أدخل عنوان مضيف ومنفذًا صالحين أو رابط إقران.
 hid-forward-denied = رُفض الإقران أو انتهت مهلته. ابدأ من جديد على كلا الجهازين.
 hid-forward-pin-changed = تغيّرت هوية المضيف. تحقّق من الجهاز قبل حذف الهوية المحفوظة.
+hid-forward-interfaces = الواجهات المتاحة
+hid-forward-redundancy-mode = تكرار بيانات الحركة
+hid-forward-redundancy-mode-help = يُفعّل الوضع التلقائي نسخ الحزم فقط عند اكتشاف فقدان في الشبكة. افرض مستوى ثابتاً لشبكات Wi-Fi المزدحمة أو للاختبار.
+hid-forward-redundancy-auto = تلقائي
+hid-forward-redundancy-off = إيقاف
+hid-forward-redundancy-copy1 = فرض Copy-1
+hid-forward-redundancy-copy2 = فرض Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = مقياس المغناطيسية · أجهزة تتبع Wi-Fi
 settings-general-tracker_mechanics-connection_group = الاتصال

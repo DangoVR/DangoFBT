@@ -4,7 +4,10 @@ mod auth;
 mod device;
 mod identity;
 mod settings;
-pub use settings::{Approval, Discovered, Forwarding, Mode, Peer, RemoteDongleStatus, Status};
+pub use settings::{
+    Approval, Discovered, Forwarding, LocalAddress, Mode, Peer, RedundancyPolicy,
+    RemoteDongleStatus, Status,
+};
 mod discovery;
 mod driver;
 mod link;

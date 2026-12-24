@@ -729,6 +729,13 @@ hid-forward-active = 사용 중인 트래커와 전달 중인 수신기 총 { $c
 hid-forward-invalid-target = 올바른 호스트 주소와 포트 또는 페어링 링크를 입력하세요.
 hid-forward-denied = 페어링이 거부되었거나 만료되었습니다. 두 기기에서 다시 시작하세요.
 hid-forward-pin-changed = 호스트 식별 정보가 변경되었습니다. 저장된 정보를 삭제하기 전에 기기를 확인하세요.
+hid-forward-interfaces = 사용 가능한 인터페이스
+hid-forward-redundancy-mode = 모션 중복 전송
+hid-forward-redundancy-mode-help = 자동 모드는 네트워크 손실이 감지될 때만 패킷 복제를 활성화합니다. 간섭이 심한 Wi-Fi나 테스트 시 고정 단계를 강제할 수 있습니다.
+hid-forward-redundancy-auto = 자동
+hid-forward-redundancy-off = 끔
+hid-forward-redundancy-copy1 = Copy-1 강제
+hid-forward-redundancy-copy2 = Copy-2 강제
 
 settings-general-tracker_mechanics-magnetometer_group = 지자기 센서 · Wi-Fi 트래커
 settings-general-tracker_mechanics-connection_group = 연결

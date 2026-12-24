@@ -740,6 +740,13 @@ hid-forward-active = Aktivní trackery a přeposílané přijímače · { $count
 hid-forward-invalid-target = Zadejte platnou adresu hostitele a port nebo odkaz pro párování.
 hid-forward-denied = Párování bylo odmítnuto nebo vypršelo. Začněte znovu na obou zařízeních.
 hid-forward-pin-changed = Identita hostitele se změnila. Před odstraněním uložené identity zařízení ověřte.
+hid-forward-interfaces = Dostupná rozhraní
+hid-forward-redundancy-mode = Redundance pohybu
+hid-forward-redundancy-mode-help = Automatický režim zapíná kopie paketů jen při zjištění ztráty v síti. Pro rušenou Wi-Fi nebo testování můžete vynutit pevnou úroveň.
+hid-forward-redundancy-auto = Automaticky
+hid-forward-redundancy-off = Vypnuto
+hid-forward-redundancy-copy1 = Vynutit Copy-1
+hid-forward-redundancy-copy2 = Vynutit Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Wi-Fi trackery
 settings-general-tracker_mechanics-connection_group = Připojení

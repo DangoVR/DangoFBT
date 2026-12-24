@@ -710,6 +710,13 @@ hid-forward-active = 使用中のトラッカーと転送中のレシーバー�
 hid-forward-invalid-target = 有効なホストのアドレスとポート、またはペアリングリンクを入力してください。
 hid-forward-denied = ペアリングが拒否されたか期限が切れました。両方のデバイスでやり直してください。
 hid-forward-pin-changed = ホストの識別情報が変わりました。保存した情報を削除する前にデバイスを確認してください。
+hid-forward-interfaces = 利用可能なインターフェース
+hid-forward-redundancy-mode = モーション冗長化
+hid-forward-redundancy-mode-help = 自動ではネットワーク損失を検出したときのみパケット複製を有効にします。電波干渉の多い Wi-Fi やテスト時は固定レベルを強制できます。
+hid-forward-redundancy-auto = 自動
+hid-forward-redundancy-off = オフ
+hid-forward-redundancy-copy1 = Copy-1 を強制
+hid-forward-redundancy-copy2 = Copy-2 を強制
 
 settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー · Wi-Fi トラッカー
 settings-general-tracker_mechanics-connection_group = 接続

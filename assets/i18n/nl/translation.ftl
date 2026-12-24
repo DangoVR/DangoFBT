@@ -729,6 +729,13 @@ hid-forward-active = Actieve trackers en doorgestuurde ontvangers · { $count }
 hid-forward-invalid-target = Voer een geldig hostadres en poortnummer of een koppelingslink in.
 hid-forward-denied = De koppeling is geweigerd of verlopen. Begin opnieuw op beide apparaten.
 hid-forward-pin-changed = De identiteit van de host is gewijzigd. Controleer het apparaat voordat je de opgeslagen identiteit verwijdert.
+hid-forward-interfaces = Beschikbare interfaces
+hid-forward-redundancy-mode = Bewegingsredundantie
+hid-forward-redundancy-mode-help = Automatisch schakelt pakketkopieën alleen in wanneer netwerkverlies wordt gedetecteerd. Forceer een vast niveau voor storingsgevoelige wifi of tests.
+hid-forward-redundancy-auto = Automatisch
+hid-forward-redundancy-off = Uit
+hid-forward-redundancy-copy1 = Forceer Copy-1
+hid-forward-redundancy-copy2 = Forceer Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wifi-trackers
 settings-general-tracker_mechanics-connection_group = Verbinding

@@ -17,7 +17,7 @@ use crate::identity::{Binding, Identity};
 use crate::link::Device;
 use crate::settings::MAX_DEVICES;
 use crate::streams::{Stream, protocol};
-use crate::{Forwarding, RemoteDongleStatus};
+use crate::{Forwarding, RedundancyPolicy, RemoteDongleStatus};
 
 pub(crate) struct Resources {
     pub service: Arc<Forwarding>,
@@ -537,6 +537,11 @@ impl Peer {
             } else {
                 self.open_devices()?;
             }
+            let policy = RedundancyPolicy::from_u8(
+                ctx.service
+                    .redundancy_policy
+                    .load(std::sync::atomic::Ordering::Acquire),
+            );
             let mut reset = Vec::new();
             for (&id, device) in &mut self.devices {
                 let stream = self.streams.get_mut(&id).ok_or_else(protocol)?;
@@ -545,6 +550,7 @@ impl Peer {
                         .poll(
                             us,
                             &self.clock,
+                            policy,
                             stream,
                             &mut self.control,
                             &mut self.packets,

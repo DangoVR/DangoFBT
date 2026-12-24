@@ -732,6 +732,13 @@ hid-forward-active = Ενεργοί ιχνηλάτες και προωθούμε
 hid-forward-invalid-target = Εισαγάγετε έγκυρη διεύθυνση και θύρα υπολογιστή ή σύνδεσμο σύζευξης.
 hid-forward-denied = Η σύζευξη απορρίφθηκε ή έληξε. Ξεκινήστε ξανά και στις δύο συσκευές.
 hid-forward-pin-changed = Η ταυτότητα του κεντρικού υπολογιστή άλλαξε. Ελέγξτε τη συσκευή πριν διαγράψετε την αποθηκευμένη ταυτότητα.
+hid-forward-interfaces = Διαθέσιμες διεπαφές
+hid-forward-redundancy-mode = Πλεονασμός κίνησης
+hid-forward-redundancy-mode-help = Η αυτόματη λειτουργία ενεργοποιεί αντίγραφα πακέτων μόνο όταν εντοπίζεται απώλεια δικτύου. Επιβάλετε σταθερό επίπεδο για θορυβώδες Wi-Fi ή δοκιμές.
+hid-forward-redundancy-auto = Αυτόματο
+hid-forward-redundancy-off = Ανενεργό
+hid-forward-redundancy-copy1 = Επιβολή Copy-1
+hid-forward-redundancy-copy2 = Επιβολή Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο · Ανιχνευτές Wi-Fi
 settings-general-tracker_mechanics-connection_group = Σύνδεση

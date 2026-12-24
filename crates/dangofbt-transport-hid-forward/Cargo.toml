@@ -15,6 +15,7 @@ dangofbt-protocol = { workspace = true, features = ["hid-forward"] }
 dangofbt-transport-slimenrf = { workspace = true, features = ["legacy-ext", "v3"] }
 base64 = "0.22"
 bytes = "1"
+if-addrs = "0.15"
 mio = { version = "1", features = ["net", "os-poll"] }
 quinn-proto = { version = "0.11.19", default-features = false, features = ["rustls-ring", "log"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }

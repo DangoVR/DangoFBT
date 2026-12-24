@@ -732,6 +732,13 @@ hid-forward-active = Aktiiviset seurantalaitteet ja välitetyt vastaanottimet ·
 hid-forward-invalid-target = Anna kelvollinen isännän osoite ja portti tai pariliitoslinkki.
 hid-forward-denied = Pariliitos hylättiin tai vanheni. Aloita uudelleen molemmilla laitteilla.
 hid-forward-pin-changed = Isännän tunniste on muuttunut. Tarkista laite ennen tallennetun tunnisteen poistamista.
+hid-forward-interfaces = Käytettävissä olevat liitännät
+hid-forward-redundancy-mode = Liikkeen toisteisuus
+hid-forward-redundancy-mode-help = Automaattinen ottaa pakettikopiot käyttöön vain verkkohäviötä havaittaessa. Pakota kiinteä taso häiriöiselle Wi-Fi-verkolle tai testausta varten.
+hid-forward-redundancy-auto = Automaattinen
+hid-forward-redundancy-off = Pois
+hid-forward-redundancy-copy1 = Pakota Copy-1
+hid-forward-redundancy-copy2 = Pakota Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometri · Wi-Fi-jäljittimet
 settings-general-tracker_mechanics-connection_group = Yhteys

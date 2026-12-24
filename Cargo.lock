@@ -819,6 +819,7 @@ dependencies = [
  "dangofbt-host-core",
  "dangofbt-protocol",
  "dangofbt-transport-slimenrf",
+ "if-addrs",
  "mio",
  "quinn-proto",
  "rcgen",

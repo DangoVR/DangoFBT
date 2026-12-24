@@ -21,8 +21,11 @@ test("HID host validates the port, cancels links and waits for both approvals", 
   await app.type("id:hid-port", "21121");
   await app.press("id:hid-listen");
   await app.waitFor("text:UDP 21121");
+  await app.waitFor("id:hid-local-addr-192.0.2.3:21121");
+  await app.press("id:hid-local-addr-100.64.0.9:21121");
   await app.press("id:hid-copy");
   await app.waitFor("id:hid-cancel-link");
+  await app.waitFor("text:createLink:100.64.0.9:21121");
   await app.press("id:hid-cancel-link");
   await app.waitUntil(() => !app.shows("id:hid-cancel-link"));
   await app.press("id:hid-copy");
@@ -39,6 +42,16 @@ test("HID host validates the port, cancels links and waits for both approvals", 
   expect(app.shows("text:Radio loss 0.4%")).toBe(true);
   expect(app.shows("text:RTT 2.2 ms")).toBe(true);
   expect(app.shows("text:Redundancy Copy-1")).toBe(true);
+  await app.press("id:hid-redundancy");
+  await app.waitFor("text:Force Copy-2");
+  await app.press("text:Force Copy-2");
+  await app.waitFor("text:redundancy:copy2");
+  await app.waitFor("text:Redundancy Copy-2");
+  await app.press("id:hid-redundancy");
+  await app.waitFor("text:Off");
+  await app.press("text:Off");
+  await app.waitFor("text:redundancy:off");
+  await app.waitFor("text:Redundancy Off");
   await app.press("id:hid-forget-fixture");
   await app.waitUntil(() => !app.shows("id:hid-forget-fixture"));
   await app.press("id:hid-stop");

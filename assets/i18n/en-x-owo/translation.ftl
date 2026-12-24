@@ -734,6 +734,13 @@ hid-forward-active = Active trackers and forwarded receivers · { $count }
 hid-forward-invalid-target = Entew a vawid host addwess and powt ow a paiwing wink.
 hid-forward-denied = Paiwing was wejected ow expiwed. Stawt again on both devices.
 hid-forward-pin-changed = The host identity changed. Vewify the device befowe fowgetting its saved identity.
+hid-forward-interfaces = Avaiwabwe intewfaces
+hid-forward-redundancy-mode = Motion wedundancy
+hid-forward-redundancy-mode-help = Auto enabwes packet copies onwy when netwowk woss is detected. Fowce a fixed wevew fow noisy Wi-Fi ow testing.
+hid-forward-redundancy-auto = Auto
+hid-forward-redundancy-off = Off
+hid-forward-redundancy-copy1 = Fowce Copy-1
+hid-forward-redundancy-copy2 = Fowce Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometew · Wi-Fi twackews
 settings-general-tracker_mechanics-connection_group = Connection

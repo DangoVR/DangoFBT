@@ -17,6 +17,13 @@ mount(() => {
   };
   let publish: (next: HidForwardStatus) => void = () => {};
   const lastAction = signal("");
+  const lastDetail = signal("");
+  const hostAddresses = (port: number) => [
+    { interface: "Wi-Fi", address: `192.0.2.3:${port}` },
+    { interface: "Tailscale", address: `100.64.0.9:${port}` },
+  ];
+  const resolveRedundancy = (mode: HidForwardStatus["redundancy"]) =>
+    mode === "off" ? 0 : mode === "copy1" ? 1 : mode === "copy2" ? 2 : device.redundancy;
   const store = createEngineStore({
     onOverview: () => () => {},
     onUiState: () => () => {},
@@ -29,14 +36,39 @@ mount(() => {
       async run(command) {
         lastAction.set(command.kind);
         switch (command.kind) {
-          case "host":
-            update({ mode: "host", listening: true, name: command.name, port: command.port });
+          case "host": {
+            const addresses = hostAddresses(command.port);
+            update({
+              mode: "host",
+              listening: true,
+              name: command.name,
+              port: command.port,
+              localAddress: addresses[0].address,
+              localAddresses: addresses,
+            });
             break;
+          }
           case "disable":
-            update({ mode: "off", connected: false, listening: false, pending: [], devices: [], pairingAvailable: false });
+            update({
+              mode: "off",
+              connected: false,
+              listening: false,
+              localAddress: null,
+              localAddresses: [],
+              pending: [],
+              devices: [],
+              pairingAvailable: false,
+            });
             break;
           case "permission": update({ networkGranted: true }); break;
           case "keepAwake": update({ keepAwake: command.enabled }); break;
+          case "redundancy":
+            lastDetail.set(`redundancy:${command.mode}`);
+            update({
+              redundancy: command.mode,
+              devices: state.devices.map((row) => ({ ...row, redundancy: resolveRedundancy(command.mode) })),
+            });
+            break;
           case "browse":
             update({ browsing: command.enabled, discovered: command.enabled ? [{ ...peer, address: "192.0.2.42:21120" }] : [] });
             break;
@@ -48,7 +80,10 @@ mount(() => {
             update({ pending: command.approved ? state.pending.map((row) => ({ ...row, confirmed: true })) : [] });
             break;
           case "revoke": update({ peers: [], connected: false, devices: [] }); break;
-          case "createLink": update({ pairingAvailable: true }); return "dhid://fixture.invalid:21120?fp=demo&k=example";
+          case "createLink":
+            lastDetail.set(`createLink:${command.address}`);
+            update({ pairingAvailable: true });
+            return `dhid://${command.address}?fp=demo&k=example`;
           case "cancelLink": update({ pairingAvailable: false }); break;
         }
         return null;
@@ -75,6 +110,7 @@ mount(() => {
           </View>
         </Scroll>
         <Text testID="hid-action" class="text-muted-foreground">{lastAction()}</Text>
+        <Text testID="hid-detail" class="text-muted-foreground">{lastDetail()}</Text>
       </View>
     </Window>
   );

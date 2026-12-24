@@ -452,15 +452,28 @@ fn active(
     };
     let mut udp = Udp::bind(poll, if host { config.port } else { 0 }, loopback, remote)?;
     let mut net = Network::new(host, ctx.identity, Instant::now(), remote)?;
+    let initial_addresses = if host {
+        if loopback {
+            vec![crate::LocalAddress {
+                interface: "loopback".into(),
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, config.port)).to_string(),
+            }]
+        } else {
+            let lan = dangofbt_host_core::mdns::local_ipv4().ok();
+            crate::discovery::local_addresses(config.port, lan)
+        }
+    } else {
+        Vec::new()
+    };
     {
         let mut state = shared.service.lock();
         if shared.service.revision.load(Ordering::Acquire) != ctx.revision {
             return Ok(());
         }
         state.status.listening = host;
-        if host && loopback {
-            state.status.local_address =
-                Some(SocketAddr::from((Ipv4Addr::LOCALHOST, config.port)).to_string());
+        if host {
+            state.status.local_address = initial_addresses.first().map(|a| a.address.clone());
+            state.status.local_addresses = initial_addresses;
         }
     }
     let mut next_status = Instant::now();
@@ -566,6 +579,8 @@ fn active(
     let mut state = shared.service.lock();
     state.status.listening = false;
     state.status.connected = false;
+    state.status.local_address = None;
+    state.status.local_addresses.clear();
     state.status.devices.clear();
     state.status.udp_packets = 0;
     state.status.udp_payload_bytes = 0;

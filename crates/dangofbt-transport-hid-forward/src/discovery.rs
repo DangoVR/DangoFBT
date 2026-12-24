@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Discovered, Forwarding, Mode, driver,
+    Discovered, Forwarding, LocalAddress, Mode, driver,
     identity::{decode, encode},
     session::Resources,
     settings::valid_name,
@@ -100,6 +100,99 @@ fn resolve(rows: Vec<Resolved>, own: Option<&str>, lan: Option<Ipv4Addr>) -> Vec
         .collect()
 }
 
+fn sanitize_interface(name: &str, ip: IpAddr) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        if ip.is_ipv4() {
+            "IPv4".into()
+        } else {
+            "IPv6".into()
+        }
+    } else {
+        cleaned
+    }
+}
+
+fn usable_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_loopback() && !v4.is_unspecified() && !v4.is_multicast() && !v4.is_link_local()
+        }
+        IpAddr::V6(v6) => {
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !v6.is_unicast_link_local()
+        }
+    }
+}
+
+fn collect_local_addresses(
+    entries: impl IntoIterator<Item = (String, IpAddr)>,
+    port: u16,
+    preferred: Option<Ipv4Addr>,
+) -> Vec<LocalAddress> {
+    let mut by_ip: BTreeMap<IpAddr, (u8, String)> = BTreeMap::new();
+    let insert = |by_ip: &mut BTreeMap<IpAddr, (u8, String)>, interface: String, ip: IpAddr| {
+        if !usable_local_ip(ip) {
+            return;
+        }
+        let rank = match ip {
+            IpAddr::V4(v4) if preferred == Some(v4) => 0,
+            IpAddr::V4(_) => 1,
+            IpAddr::V6(_) => 2,
+        };
+        let label = sanitize_interface(&interface, ip);
+        by_ip
+            .entry(ip)
+            .and_modify(|existing| {
+                if (rank, label.to_ascii_lowercase())
+                    < (existing.0, existing.1.to_ascii_lowercase())
+                {
+                    *existing = (rank, label.clone());
+                }
+            })
+            .or_insert((rank, label));
+    };
+    for (interface, ip) in entries {
+        insert(&mut by_ip, interface, ip);
+    }
+    if let Some(lan) = preferred
+        && !by_ip.contains_key(&IpAddr::V4(lan))
+    {
+        insert(&mut by_ip, "LAN".into(), IpAddr::V4(lan));
+    }
+    let mut list: Vec<_> = by_ip
+        .into_iter()
+        .map(|(ip, (rank, interface))| {
+            let address = SocketAddr::new(ip, port).to_string();
+            (rank, interface.to_ascii_lowercase(), address, interface)
+        })
+        .collect();
+    list.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    list.into_iter()
+        .take(16)
+        .map(|(_, _, address, interface)| LocalAddress { interface, address })
+        .collect()
+}
+
+pub(crate) fn local_addresses(port: u16, preferred: Option<Ipv4Addr>) -> Vec<LocalAddress> {
+    let entries = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|iface| iface.is_oper_up())
+        .map(|iface| {
+            let ip = iface.ip();
+            (iface.name, ip)
+        });
+    collect_local_addresses(entries, port, preferred)
+}
+
 fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
     let mut active = None;
     let mut last = (None, false);
@@ -126,7 +219,10 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
             let mut state = service.lock();
             state.status.discovered.clear();
             state.status.discovery_error = None;
-            state.status.local_address = None;
+            if advert.is_none() {
+                state.status.local_address = None;
+                state.status.local_addresses.clear();
+            }
         }
         let enabled = advert.is_some() || browse;
         if enabled && now >= refresh {
@@ -140,8 +236,18 @@ fn run(service: &Forwarding, done: &mpsc::Receiver<()>) {
             }
             lan = route;
             if let Some(advert) = &advert {
-                service.lock().status.local_address =
-                    lan.map(|ip| SocketAddr::from((ip, advert.port)).to_string());
+                let addresses = local_addresses(advert.port, lan);
+                let mut state = service.lock();
+                if state.config.mode == Mode::Host
+                    && state.status.listening
+                    && state.config.port == advert.port
+                {
+                    state.status.local_address = addresses
+                        .first()
+                        .map(|entry| entry.address.clone())
+                        .or_else(|| lan.map(|ip| SocketAddr::from((ip, advert.port)).to_string()));
+                    state.status.local_addresses = addresses;
+                }
             }
             refresh = now + Duration::from_secs(5);
         }
@@ -225,5 +331,46 @@ mod tests {
         assert_eq!(found[0].name, "Hôte");
         assert!(found.iter().any(|r| r.address == "[fe80::2%4]:99"));
         assert!(found.iter().any(|r| r.address == "192.0.2.3:66"));
+    }
+
+    #[test]
+    fn local_addresses_prioritize_active_lan_and_filter_unroutable_ips() {
+        let entries = vec![
+            ("lo".into(), "127.0.0.1".parse().unwrap()),
+            ("lo".into(), "::1".parse().unwrap()),
+            ("en0".into(), "fe80::1".parse().unwrap()),
+            ("en0".into(), "169.254.1.9".parse().unwrap()),
+            ("tailscale0".into(), "100.64.0.9".parse().unwrap()),
+            ("eth0".into(), "2001:db8::5".parse().unwrap()),
+            ("Wi-Fi".into(), "192.168.1.20".parse().unwrap()),
+            ("dup".into(), "192.168.1.20".parse().unwrap()),
+        ];
+        let list = collect_local_addresses(entries, 21120, Some(Ipv4Addr::new(192, 168, 1, 20)));
+        assert_eq!(
+            list,
+            vec![
+                LocalAddress {
+                    interface: "dup".into(),
+                    address: "192.168.1.20:21120".into(),
+                },
+                LocalAddress {
+                    interface: "tailscale0".into(),
+                    address: "100.64.0.9:21120".into(),
+                },
+                LocalAddress {
+                    interface: "eth0".into(),
+                    address: "[2001:db8::5]:21120".into(),
+                },
+            ]
+        );
+        // Falls back to the routed LAN IP when interface enumeration omits it.
+        let fallback = collect_local_addresses(Vec::new(), 21120, Some(Ipv4Addr::new(10, 0, 0, 5)));
+        assert_eq!(
+            fallback,
+            vec![LocalAddress {
+                interface: "LAN".into(),
+                address: "10.0.0.5:21120".into(),
+            }]
+        );
     }
 }

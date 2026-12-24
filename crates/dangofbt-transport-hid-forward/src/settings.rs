@@ -4,10 +4,10 @@ use std::fs;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use dangofbt_protocol::hid_forward::DEFAULT_PORT;
+use dangofbt_protocol::hid_forward::{DEFAULT_PORT, Redundancy};
 use dangofbt_transport_slimenrf::DongleArbitrator;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,45 @@ pub enum Mode {
     Relay,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RedundancyPolicy {
+    #[default]
+    Auto,
+    Off,
+    Copy1,
+    Copy2,
+}
+
+impl RedundancyPolicy {
+    pub(crate) const fn to_u8(self) -> u8 {
+        match self {
+            Self::Auto => 0,
+            Self::Off => 1,
+            Self::Copy1 => 2,
+            Self::Copy2 => 3,
+        }
+    }
+
+    pub(crate) const fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Off,
+            2 => Self::Copy1,
+            3 => Self::Copy2,
+            _ => Self::Auto,
+        }
+    }
+
+    pub(crate) const fn resolve(self, adaptive: Redundancy) -> Redundancy {
+        match self {
+            Self::Auto => adaptive,
+            Self::Off => Redundancy::Off,
+            Self::Copy1 => Redundancy::Copy1,
+            Self::Copy2 => Redundancy::Copy2,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
@@ -37,6 +76,7 @@ pub(crate) struct Settings {
     pub pins: BTreeMap<String, String>,
     pub secret: Option<String>,
     pub keep_awake: bool,
+    pub redundancy: RedundancyPolicy,
 }
 
 impl Default for Settings {
@@ -50,6 +90,7 @@ impl Default for Settings {
             pins: BTreeMap::new(),
             secret: None,
             keep_awake: false,
+            redundancy: RedundancyPolicy::Auto,
         }
     }
 }
@@ -132,11 +173,13 @@ pub struct Status {
     pub target: String,
     pub port: u16,
     pub keep_awake: bool,
+    pub redundancy: RedundancyPolicy,
     pub pairing_available: bool,
     pub listening: bool,
     pub connected: bool,
     pub browsing: bool,
     pub local_address: Option<String>,
+    pub local_addresses: Vec<LocalAddress>,
     pub discovery_error: Option<String>,
     pub error: Option<String>,
     pub peers: Vec<Peer>,
@@ -147,6 +190,13 @@ pub struct Status {
     /// Byte counts are UDP payloads and exclude IP, UDP and tunnel headers.
     pub udp_packets: u64,
     pub udp_payload_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAddress {
+    pub interface: String,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -211,6 +261,7 @@ pub struct Forwarding {
     pub(crate) state: Mutex<State>,
     pub(crate) revision: AtomicU64,
     pub(crate) relay: AtomicBool,
+    pub(crate) redundancy_policy: AtomicU8,
     pub(crate) waker: Mutex<Option<Arc<mio::Waker>>>,
     pub(crate) owners: DongleArbitrator,
 }
@@ -246,12 +297,14 @@ impl Forwarding {
                 }
             }
         }
+        let redundancy_policy = AtomicU8::new(config.redundancy.to_u8());
         Self {
             dir: dir.to_owned(),
             session_defaults: None,
             started: std::time::Instant::now(),
             revision: AtomicU64::new(0),
             relay: AtomicBool::new(config.mode == Mode::Relay),
+            redundancy_policy,
             state: Mutex::new(State {
                 runtime: None,
                 lookup: None,
@@ -290,6 +343,7 @@ impl Forwarding {
             target: c.target.clone(),
             port: c.port,
             keep_awake: c.keep_awake,
+            redundancy: c.redundancy,
             pairing_available: c.secret.is_some(),
             peers: c
                 .trusted
@@ -455,6 +509,18 @@ impl Forwarding {
         config.keep_awake = enabled;
         self.save(&config)?;
         state.config = config;
+        Ok(())
+    }
+
+    pub fn set_redundancy(&self, policy: RedundancyPolicy) -> io::Result<()> {
+        let mut state = self.lock();
+        let mut config = state.config.clone();
+        config.redundancy = policy;
+        self.save(&config)?;
+        state.config = config;
+        self.redundancy_policy
+            .store(policy.to_u8(), Ordering::Release);
+        self.wake();
         Ok(())
     }
 

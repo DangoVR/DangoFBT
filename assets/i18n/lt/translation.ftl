@@ -735,6 +735,13 @@ hid-forward-active = Aktyvūs sekikliai ir persiunčiami imtuvai · { $count }
 hid-forward-invalid-target = Įveskite tinkamą pagrindinio kompiuterio adresą ir prievadą arba susiejimo nuorodą.
 hid-forward-denied = Susiejimas atmestas arba baigėsi jo galiojimas. Pradėkite iš naujo abiejuose įrenginiuose.
 hid-forward-pin-changed = Pasikeitė pagrindinio kompiuterio tapatybė. Patikrinkite įrenginį prieš šalindami įrašytą tapatybę.
+hid-forward-interfaces = Galimos sąsajos
+hid-forward-redundancy-mode = Judesio dubliavimas
+hid-forward-redundancy-mode-help = Automatinis režimas įjungia paketų kopijas tik aptikus tinklo nuostolius. Triukšmingam „Wi-Fi“ arba bandymams galite priverstinai nustatyti fiksuotą lygį.
+hid-forward-redundancy-auto = Automatinis
+hid-forward-redundancy-off = Išjungta
+hid-forward-redundancy-copy1 = Priverstinis Copy-1
+hid-forward-redundancy-copy2 = Priverstinis Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometras · „Wi-Fi“ sekikliai
 settings-general-tracker_mechanics-connection_group = Ryšys

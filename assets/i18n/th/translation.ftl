@@ -727,6 +727,13 @@ hid-forward-active = ตัวติดตามที่ใช้งานแ�
 hid-forward-invalid-target = ป้อนที่อยู่และพอร์ตของโฮสต์ที่ถูกต้องหรือลิงก์จับคู่
 hid-forward-denied = การจับคู่ถูกปฏิเสธหรือหมดอายุ โปรดเริ่มใหม่บนทั้งสองอุปกรณ์
 hid-forward-pin-changed = ข้อมูลประจำตัวของโฮสต์เปลี่ยนไป โปรดตรวจสอบอุปกรณ์ก่อนลบข้อมูลประจำตัวที่บันทึกไว้
+hid-forward-interfaces = อินเทอร์เฟซที่ใช้ได้
+hid-forward-redundancy-mode = การส่งซ้ำข้อมูลการเคลื่อนไหว
+hid-forward-redundancy-mode-help = โหมดอัตโนมัติจะเปิดใช้สำเนาแพ็กเก็ตเมื่อตรวจพบการสูญหายบนเครือข่ายเท่านั้น บังคับระดับคงที่สำหรับ Wi-Fi ที่มีสัญญาณรบกวนหรือการทดสอบ
+hid-forward-redundancy-auto = อัตโนมัติ
+hid-forward-redundancy-off = ปิด
+hid-forward-redundancy-copy1 = บังคับ Copy-1
+hid-forward-redundancy-copy2 = บังคับ Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์ · แทร็กเกอร์ Wi-Fi
 settings-general-tracker_mechanics-connection_group = การเชื่อมต่อ

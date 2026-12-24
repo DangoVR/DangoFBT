@@ -732,6 +732,13 @@ hid-forward-active = Aktiivsed jälgijad ja edastatud vastuvõtjad · { $count }
 hid-forward-invalid-target = Sisesta kehtiv hosti aadress ja port või sidumislink.
 hid-forward-denied = Sidumine lükati tagasi või aegus. Alusta mõlemas seadmes uuesti.
 hid-forward-pin-changed = Hosti identiteet on muutunud. Kontrolli seadet enne salvestatud identiteedi kustutamist.
+hid-forward-interfaces = Saadaolevad liidesed
+hid-forward-redundancy-mode = Liikumise liiasus
+hid-forward-redundancy-mode-help = Automaatne lülitab paketikoopiad sisse ainult võrgukao tuvastamisel. Mürarikka Wi-Fi või testimise jaoks saad sundida kindla taseme.
+hid-forward-redundancy-auto = Automaatne
+hid-forward-redundancy-off = Väljas
+hid-forward-redundancy-copy1 = Sundida Copy-1
+hid-forward-redundancy-copy2 = Sundida Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetomeeter · Wi-Fi-jälgijad
 settings-general-tracker_mechanics-connection_group = Ühendus

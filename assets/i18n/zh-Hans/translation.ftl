@@ -727,6 +727,13 @@ hid-forward-active = 活跃追踪器和已转发接收器共 { $count } 个
 hid-forward-invalid-target = 请输入有效的主机地址和端口，或配对链接。
 hid-forward-denied = 配对请求被拒绝或已过期。请在两台设备上重新开始。
 hid-forward-pin-changed = 主机身份已更改。请先核实设备，再移除已保存的身份。
+hid-forward-interfaces = 可用网络接口
+hid-forward-redundancy-mode = 运动数据冗余
+hid-forward-redundancy-mode-help = 自动模式仅在检测到网络丢包时启用冗余副本。可在高干扰 Wi-Fi 或测试时强制指定等级。
+hid-forward-redundancy-auto = 自动
+hid-forward-redundancy-off = 关闭
+hid-forward-redundancy-copy1 = 强制 Copy-1
+hid-forward-redundancy-copy2 = 强制 Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = 磁力计
 settings-general-tracker_mechanics-connection_group = 连接

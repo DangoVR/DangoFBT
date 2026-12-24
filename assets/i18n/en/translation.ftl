@@ -764,6 +764,13 @@ hid-forward-active = Active trackers and forwarded receivers · { $count }
 hid-forward-invalid-target = Enter a valid host address and port or a pairing link.
 hid-forward-denied = Pairing was rejected or expired. Start again on both devices.
 hid-forward-pin-changed = The host identity changed. Verify the device before forgetting its saved identity.
+hid-forward-interfaces = Available interfaces
+hid-forward-redundancy-mode = Motion redundancy
+hid-forward-redundancy-mode-help = Auto enables packet copies only when network loss is detected. Force a fixed level for noisy Wi-Fi or testing.
+hid-forward-redundancy-auto = Auto
+hid-forward-redundancy-off = Off
+hid-forward-redundancy-copy1 = Force Copy-1
+hid-forward-redundancy-copy2 = Force Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
 settings-general-tracker_mechanics-connection_group = Connection

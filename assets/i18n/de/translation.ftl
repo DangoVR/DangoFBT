@@ -730,6 +730,13 @@ hid-forward-active = Aktive Tracker und weitergeleitete Empfänger · { $count }
 hid-forward-invalid-target = Gib eine gültige Hostadresse mit Port oder einen Kopplungslink ein.
 hid-forward-denied = Die Kopplung wurde abgelehnt oder ist abgelaufen. Starte sie auf beiden Geräten neu.
 hid-forward-pin-changed = Die Identität des Hosts hat sich geändert. Prüfe das Gerät, bevor du die gespeicherte Identität löschst.
+hid-forward-interfaces = Verfügbare Schnittstellen
+hid-forward-redundancy-mode = Bewegungsredundanz
+hid-forward-redundancy-mode-help = Automatisch aktiviert Paketkopien nur bei erkanntem Netzwerkverlust. Für gestörtes WLAN oder Tests lässt sich eine feste Stufe erzwingen.
+hid-forward-redundancy-auto = Automatisch
+hid-forward-redundancy-off = Aus
+hid-forward-redundancy-copy1 = Copy-1 erzwingen
+hid-forward-redundancy-copy2 = Copy-2 erzwingen
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · WLAN-Tracker
 settings-general-tracker_mechanics-connection_group = Verbindung

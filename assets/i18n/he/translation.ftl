@@ -732,6 +732,13 @@ hid-forward-active = התקני מעקב פעילים ומקלטים מועבר�
 hid-forward-invalid-target = יש להזין כתובת מארח ויציאה תקינות או קישור לצימוד.
 hid-forward-denied = הצימוד נדחה או שתוקפו פג. יש להתחיל מחדש בשני המכשירים.
 hid-forward-pin-changed = זהות המארח השתנתה. יש לאמת את המכשיר לפני מחיקת הזהות השמורה.
+hid-forward-interfaces = ממשקים זמינים
+hid-forward-redundancy-mode = יתירות תנועה
+hid-forward-redundancy-mode-help = מצב אוטומטי מפעיל העתקי מנות רק כשמתגלה אובדן ברשת. ניתן לאלץ רמה קבועה עבור Wi-Fi רועש או לבדיקות.
+hid-forward-redundancy-auto = אוטומטי
+hid-forward-redundancy-off = כבוי
+hid-forward-redundancy-copy1 = אלץ Copy-1
+hid-forward-redundancy-copy2 = אלץ Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = מגנטומטר · גששי Wi-Fi
 settings-general-tracker_mechanics-connection_group = חיבור

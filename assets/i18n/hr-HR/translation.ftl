@@ -733,6 +733,13 @@ hid-forward-active = Aktivni uređaji za praćenje i proslijeđeni prijamnici ·
 hid-forward-invalid-target = Unesite valjanu adresu i priključak domaćina ili poveznicu za uparivanje.
 hid-forward-denied = Uparivanje je odbijeno ili je isteklo. Počnite ispočetka na oba uređaja.
 hid-forward-pin-changed = Identitet domaćina se promijenio. Provjerite uređaj prije brisanja spremljenog identiteta.
+hid-forward-interfaces = Dostupna sučelja
+hid-forward-redundancy-mode = Zalihost pokreta
+hid-forward-redundancy-mode-help = Automatski uključuje kopije paketa samo kada se otkrije gubitak na mreži. Prisilite fiksnu razinu za nestabilan Wi-Fi ili testiranje.
+hid-forward-redundancy-auto = Automatski
+hid-forward-redundancy-off = Isključeno
+hid-forward-redundancy-copy1 = Prisili Copy-1
+hid-forward-redundancy-copy2 = Prisili Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometar · Wi-Fi trackeri
 settings-general-tracker_mechanics-connection_group = Veza

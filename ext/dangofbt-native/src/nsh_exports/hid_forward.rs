@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::DangoFbtEngineSession;
-use dangofbt_host::hid_forward::{Forwarding, Mode};
+use dangofbt_host::hid_forward::{Forwarding, Mode, RedundancyPolicy};
 use nsh_core::JsonValue;
 use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking};
 use serde::Deserialize;
@@ -40,6 +40,9 @@ enum Action {
     KeepAwake {
         enabled: bool,
     },
+    Redundancy {
+        mode: RedundancyPolicy,
+    },
     #[cfg(target_os = "android")]
     Permission,
     #[cfg(target_os = "android")]
@@ -66,6 +69,7 @@ fn execute(svc: &Forwarding, action: Action) -> io::Result<JsonValue> {
         Action::Confirm { id, approved } => svc.confirm(&id, approved)?,
         Action::Revoke { fingerprint } => svc.revoke(&fingerprint)?,
         Action::KeepAwake { enabled } => svc.keep_awake(enabled)?,
+        Action::Redundancy { mode } => svc.set_redundancy(mode)?,
         #[cfg(target_os = "android")]
         Action::Permission | Action::Window { .. } => {
             unreachable!("handled on Android main thread")

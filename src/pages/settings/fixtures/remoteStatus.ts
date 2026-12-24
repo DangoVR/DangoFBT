@@ -9,7 +9,12 @@ export const device: RemoteReceiver = {
 
 export const initial: HidForwardStatus = {
   mode: "off", networkGranted: true, name: "Living room", port: 21120,
-  localAddress: "192.0.2.3:21120", keepAwake: false, target: "", pairingAvailable: false,
+  localAddress: "192.0.2.3:21120",
+  localAddresses: [
+    { interface: "Wi-Fi", address: "192.0.2.3:21120" },
+    { interface: "Tailscale", address: "100.64.0.9:21120" },
+  ],
+  keepAwake: false, redundancy: "auto", target: "", pairingAvailable: false,
   listening: false, connected: false, browsing: false, error: null, discoveryError: null,
   devices: [], discovered: [], peers: [], pending: [],
 };

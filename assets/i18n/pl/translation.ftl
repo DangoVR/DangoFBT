@@ -734,6 +734,13 @@ hid-forward-active = Aktywne trackery i przekazywane odbiorniki · { $count }
 hid-forward-invalid-target = Podaj prawidłowy adres i port hosta lub link do parowania.
 hid-forward-denied = Parowanie odrzucono lub upłynął jego czas. Zacznij od nowa na obu urządzeniach.
 hid-forward-pin-changed = Tożsamość hosta uległa zmianie. Sprawdź urządzenie przed usunięciem zapisanej tożsamości.
+hid-forward-interfaces = Dostępne interfejsy
+hid-forward-redundancy-mode = Redundancja ruchu
+hid-forward-redundancy-mode-help = Tryb automatyczny włącza kopie pakietów tylko po wykryciu utraty w sieci. Wymuś stały poziom przy zakłóconym Wi-Fi lub do testów.
+hid-forward-redundancy-auto = Automatyczny
+hid-forward-redundancy-off = Wyłączona
+hid-forward-redundancy-copy1 = Wymuś Copy-1
+hid-forward-redundancy-copy2 = Wymuś Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Trackery Wi-Fi
 settings-general-tracker_mechanics-connection_group = Połączenie

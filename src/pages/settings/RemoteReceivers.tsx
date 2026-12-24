@@ -2,8 +2,14 @@ import { cleanup, Clipboard, computed, linkedSignal, signal, Text, View } from "
 import { AppSettings } from "nsh/mobile";
 import { RemoteHidLink } from "../../components/RemoteHidLink";
 import type { Translate } from "../../store";
-import type { HidForwardAction, HidForwardController, HidForwardStatus, HidPeer } from "../../store/hidForward";
-import { AlertDialog, Badge, Button, Input, Switch, Tabs } from "../../ui";
+import type {
+  HidForwardAction,
+  HidForwardController,
+  HidForwardStatus,
+  HidPeer,
+  HidRedundancyPolicy,
+} from "../../store/hidForward";
+import { AlertDialog, Badge, Button, Input, Select, Switch, Tabs } from "../../ui";
 import { createAction, SettingsError, SettingsField, SettingsGroup } from "./SettingsControls";
 
 type Props = { controller: HidForwardController; t: Translate; android: boolean };
@@ -37,7 +43,20 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
   const currentPort = () => port() ?? String(props.state.port);
   const currentTarget = () => target() ?? props.state.target;
   const currentAddress = () => address() ?? props.state.localAddress ?? "";
+  const setAddress = (value: string | undefined) => {
+    address.set(value);
+    if (invitation) {
+      invitation = "";
+      link.set("");
+    }
+  };
   const validPort = () => /^\d{1,5}$/.test(currentPort()) && Number(currentPort()) > 0 && Number(currentPort()) <= 65535;
+  const redundancyOptions = computed(() => [
+    { value: "auto", title: t("hid-forward-redundancy-auto") },
+    { value: "off", title: t("hid-forward-redundancy-off") },
+    { value: "copy1", title: t("hid-forward-redundancy-copy1") },
+    { value: "copy2", title: t("hid-forward-redundancy-copy2") },
+  ]);
   const run = (request: HidForwardAction) => action.run(() => props.controller.run(request));
   const stopBrowsing = () => {
     if (props.state.browsing) void props.controller.run({ kind: "browse", enabled: false }).catch(() => {});
@@ -155,7 +174,10 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
                 accessibilityLabel={t("hid-forward-port")} value={currentPort()} maxLength={5} onChange={(e) => port.set(e.value)} />
               <Button class={touch} testID="hid-listen" label={t("settings-continuous_calibration-recorder-start")}
                 disabled={action.pending() || !currentName() || !validPort()}
-                onPress={() => void run({ kind: "host", name: currentName(), port: Number(currentPort()) })} />
+                onPress={() => {
+                  setAddress(undefined);
+                  void run({ kind: "host", name: currentName(), port: Number(currentPort()) });
+                }} />
             </View>
           </SettingsField>
           <If when={!validPort()}><SettingsError message={t("hid-forward-port-error")} /></If>
@@ -166,7 +188,10 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
         <SettingsField label={props.state.name} description={props.state.mode === "host" ? `UDP ${props.state.port}` : props.state.target}
           details={<Badge status={props.state.connected ? "ok" : "info"} label={statusLabel()} />}>
           <Button class={touch} testID="hid-stop" label={t("settings-maintenance-bindings-stop")} variant="secondary"
-            disabled={action.pending()} onPress={() => void run({ kind: "disable" })} />
+            disabled={action.pending()} onPress={() => {
+              setAddress(undefined);
+              void run({ kind: "disable" });
+            }} />
         </SettingsField>
       </If>
       <Each of={props.state.pending} key={(request) => request.id}>
@@ -190,7 +215,27 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
         <SettingsField label={t("settings-osc-vrchat-network-address")} description={t("hid-forward-link-help")} below={(
           <View class="gap-2">
             <Input class={`w-full ${touch}`} accessibilityLabel={t("settings-osc-vrchat-network-address")} autoComplete="off"
-              autoCapitalize="none" testID="hid-address" value={currentAddress()} onChange={(e) => address.set(e.value)} />
+              autoCapitalize="none" testID="hid-address" value={currentAddress()} onChange={(e) => setAddress(e.value)} />
+            <If when={props.state.localAddresses.length > 0}>
+              <View class="gap-1.5">
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("hid-forward-interfaces")}</Text>
+                <View class="flex-row flex-wrap gap-1.5">
+                  <Each of={props.state.localAddresses} key={(entry) => entry.address}>
+                    {(entry) => (
+                      <Button
+                        size="sm"
+                        variant={currentAddress().trim() === entry().address ? "primary" : "card"}
+                        class={`max-w-full ${touch}`}
+                        testID={`hid-local-addr-${entry().address}`}
+                        label={`${entry().interface} · ${entry().address}`}
+                        accessibilityLabel={`${entry().interface} ${entry().address}`}
+                        onPress={() => setAddress(entry().address)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </If>
             <View class="flex-row flex-wrap items-center gap-2">
               <Button class={touch} testID="hid-copy" variant="secondary" label={t("hid-forward-copy")}
                 disabled={action.pending() || !currentAddress().trim()} onPress={copyLink} />
@@ -208,6 +253,25 @@ function ReceiverForm(props: Props & { state: HidForwardStatus }) {
             </If>
           </View>
         )} />
+      </If>
+      <If when={props.state.mode === "host" || (props.state.mode === "off" && props.state.networkGranted && role() === "host")}>
+        <SettingsField label={t("hid-forward-redundancy-mode")} description={t("hid-forward-redundancy-mode-help")}>
+          <Select
+            testID="hid-redundancy"
+            size={props.android ? "lg" : "md"}
+            class="w-full sm:w-48"
+            accessibilityLabel={t("hid-forward-redundancy-mode")}
+            value={props.state.redundancy}
+            items={redundancyOptions()}
+            disabled={action.pending()}
+            onChange={(e) => {
+              const mode = e.value as HidRedundancyPolicy | null;
+              if (mode && mode !== props.state.redundancy) {
+                void run({ kind: "redundancy", mode });
+              }
+            }}
+          />
+        </SettingsField>
       </If>
       <If when={props.android && (props.state.mode === "relay" || (props.state.mode === "off" && role() === "relay"))}>
         <SettingsField inlineControl label={t("hid-forward-awake")} description={t("hid-forward-awake-help")}>

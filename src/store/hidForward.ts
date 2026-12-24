@@ -1,5 +1,12 @@
 import type { Stop } from "./types";
 
+export type HidRedundancyPolicy = "auto" | "off" | "copy1" | "copy2";
+
+export interface LocalHidAddress {
+  readonly interface: string;
+  readonly address: string;
+}
+
 export interface HidPeer {
   readonly name: string;
   readonly fingerprint: string;
@@ -29,7 +36,9 @@ export interface HidForwardStatus {
   readonly target: string;
   readonly port: number;
   readonly localAddress: string | null;
+  readonly localAddresses: readonly LocalHidAddress[];
   readonly keepAwake: boolean;
+  readonly redundancy: HidRedundancyPolicy;
   readonly pairingAvailable: boolean;
   readonly listening: boolean;
   readonly connected: boolean;
@@ -46,6 +55,7 @@ export type HidForwardAction =
   | { kind: "host"; port: number; name: string }
   | { kind: "relay"; target: string; name: string }
   | { kind: "browse" | "keepAwake" | "window"; enabled: boolean }
+  | { kind: "redundancy"; mode: HidRedundancyPolicy }
   | { kind: "createLink"; address: string }
   | { kind: "confirm"; id: string; approved: boolean }
   | { kind: "revoke"; fingerprint: string }

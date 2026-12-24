@@ -9,9 +9,9 @@ use dangofbt_protocol::hid_forward::{
 };
 use dangofbt_transport_slimenrf::DongleLease;
 
-use crate::RemoteDongleStatus;
 use crate::device::{HostEvent, HostPort, InReport, MAX_UNACKED, UsbEvent, UsbOpen, next_usb};
 use crate::streams::{Stream, protocol};
+use crate::{RedundancyPolicy, RemoteDongleStatus};
 
 pub(crate) struct Device {
     pub generation: u32,
@@ -33,6 +33,7 @@ pub(crate) struct Receiving {
     next_feedback: u64,
     previous: LinkStats,
     redundancy: Redundancy,
+    policy: RedundancyPolicy,
     last_write: u32,
     acked: u32,
 }
@@ -67,6 +68,7 @@ impl Device {
                 next_feedback: 0,
                 previous: LinkStats::default(),
                 redundancy: Redundancy::Off,
+                policy: RedundancyPolicy::Auto,
                 last_write: 0,
                 acked: 0,
             })),
@@ -218,6 +220,7 @@ impl Device {
         &mut self,
         now: u64,
         clock: &ClockSync,
+        policy: RedundancyPolicy,
         stream: &mut Stream,
         control: &mut Stream,
         packets: &mut VecDeque<Datagram>,
@@ -248,6 +251,7 @@ impl Device {
                 }
                 rx.dispatch(None, now, clock, &mut self.status)?;
                 if now >= rx.next_feedback {
+                    rx.policy = policy;
                     let s = rx.motion.stats;
                     let delta = LinkStats {
                         observed: s.observed - rx.previous.observed,
@@ -264,10 +268,11 @@ impl Device {
                             .redundancy
                             .update(self.status.loss_permille, delta.bursts != 0);
                     }
+                    let effective = policy.resolve(rx.redundancy);
                     self.status.recovered = s.recovered;
                     self.status.lost = s.lost;
                     self.status.jitter_us = s.jitter_us;
-                    self.status.redundancy = rx.redundancy as u8;
+                    self.status.redundancy = effective as u8;
                     control.queue(Frame::Link {
                         generation: self.generation,
                         loss_permille: self.status.loss_permille,
@@ -277,6 +282,17 @@ impl Device {
                     })?;
                     rx.previous = s;
                     rx.next_feedback = now.saturating_add(200_000);
+                } else if rx.policy != policy {
+                    rx.policy = policy;
+                    let effective = policy.resolve(rx.redundancy);
+                    self.status.redundancy = effective as u8;
+                    control.queue(Frame::Link {
+                        generation: self.generation,
+                        loss_permille: self.status.loss_permille,
+                        bursts: 0,
+                        jitter_us: self.status.jitter_us,
+                        redundancy: self.status.redundancy,
+                    })?;
                 }
             }
             Side::Relay(tx) => {
@@ -441,6 +457,7 @@ mod tests {
             .poll(
                 1,
                 &clock,
+                RedundancyPolicy::Auto,
                 &mut Stream::default(),
                 &mut Stream::default(),
                 &mut VecDeque::new(),
@@ -558,5 +575,84 @@ mod tests {
             )
             .unwrap();
         assert_eq!(device.status.reliable, 1);
+    }
+
+    #[test]
+    fn forced_redundancy_policy_overrides_adaptive_mode_immediately() {
+        use crate::device::input_channel;
+        let (inputs, _rx) = input_channel();
+        let (acks, _ack_rx) = mpsc::sync_channel(MAX_UNACKED);
+        let (_event_tx, events) = mpsc::sync_channel(8);
+        let port = HostPort {
+            lease: dangofbt_transport_slimenrf::DongleArbitrator::default().local(),
+            inputs,
+            acks,
+            events,
+        };
+        let mut device = Device::host(
+            1,
+            Descriptor {
+                serial: Some("rx".into()),
+                product: None,
+                manufacturer: None,
+                vid: 0x1209,
+                pid: 0x7690,
+            },
+            port,
+        );
+        let clock = ClockSync::default();
+        let mut stream = Stream::default();
+        let mut control = Stream::default();
+        let mut packets = VecDeque::new();
+
+        // Initial poll at t = 10_000 with Auto keeps redundancy at Off (0).
+        device
+            .poll(
+                10_000,
+                &clock,
+                RedundancyPolicy::Auto,
+                &mut stream,
+                &mut control,
+                &mut packets,
+            )
+            .unwrap();
+        assert_eq!(device.status.redundancy, 0);
+
+        // Policy change to Copy2 emits immediately even before the 200 ms feedback deadline.
+        device
+            .poll(
+                20_000,
+                &clock,
+                RedundancyPolicy::Copy2,
+                &mut stream,
+                &mut control,
+                &mut packets,
+            )
+            .unwrap();
+        assert_eq!(device.status.redundancy, 2);
+
+        device
+            .poll(
+                30_000,
+                &clock,
+                RedundancyPolicy::Copy1,
+                &mut stream,
+                &mut control,
+                &mut packets,
+            )
+            .unwrap();
+        assert_eq!(device.status.redundancy, 1);
+
+        device
+            .poll(
+                40_000,
+                &clock,
+                RedundancyPolicy::Off,
+                &mut stream,
+                &mut control,
+                &mut packets,
+            )
+            .unwrap();
+        assert_eq!(device.status.redundancy, 0);
     }
 }

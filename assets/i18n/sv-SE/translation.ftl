@@ -731,6 +731,13 @@ hid-forward-active = Aktiva spårare och vidarebefordrade mottagare · { $count 
 hid-forward-invalid-target = Ange en giltig värdadress och port eller en parkopplingslänk.
 hid-forward-denied = Parkopplingen nekades eller löpte ut. Börja om på båda enheterna.
 hid-forward-pin-changed = Värdens identitet har ändrats. Kontrollera enheten innan du tar bort den sparade identiteten.
+hid-forward-interfaces = Tillgängliga gränssnitt
+hid-forward-redundancy-mode = Rörelseredundans
+hid-forward-redundancy-mode-help = Automatiskt aktiverar paketkopior endast när nätverksförlust upptäcks. Tvinga en fast nivå för stört Wi-Fi eller testning.
+hid-forward-redundancy-auto = Automatiskt
+hid-forward-redundancy-off = Av
+hid-forward-redundancy-copy1 = Tvinga Copy-1
+hid-forward-redundancy-copy2 = Tvinga Copy-2
 
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wi-Fi-spårare
 settings-general-tracker_mechanics-connection_group = Anslutning
