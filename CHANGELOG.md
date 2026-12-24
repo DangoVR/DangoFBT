@@ -21,10 +21,16 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ### Added
 
-- Plug a SlimeNRF receiver into a computer or Android device near your trackers and forward it
-  to the tracking host. Pair the devices under **Settings → Trackers → Remote HID receivers**.
-  You can also run a headless relay with `dangofbt-server --forward-hid HOST:PORT`.
-  Saved tracker assignments follow the receiver when you plug it back into the host.
+- Forward a SlimeNRF USB receiver from another computer or Android device to the tracking host
+  over an authenticated QUIC link. Pair devices under **Settings → Trackers → Remote HID receivers**
+  using local discovery or a one-time pairing link, or run a headless relay with
+  `dangofbt-server --forward-hid HOST:PORT`. Saved tracker assignments follow the receiver when
+  you plug it back into the host.
+- Pick any active host network interface to fill the pairing link address, and override host
+  motion redundancy (**Auto**, **Off**, **Force Copy-1**, or **Force Copy-2**) for noisy Wi-Fi
+  or testing.
+- Check and allow unrestricted background battery usage in Android **Remote HID receivers**
+  so USB forwarding stays active in the background and when the screen turns off.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
