@@ -294,21 +294,22 @@ impl Udp {
 }
 
 fn transient_udp_error(error: &io::Error) -> bool {
-    if matches!(
+    let common = matches!(
         error.kind(),
         io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionRefused
             | io::ErrorKind::HostUnreachable
             | io::ErrorKind::NetworkUnreachable
             | io::ErrorKind::OutOfMemory
-    ) {
-        return true;
-    }
+    );
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    if matches!(error.raw_os_error(), Some(100 | 105)) {
-        return true;
+    {
+        common || matches!(error.raw_os_error(), Some(100 | 105))
     }
-    false
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        common
+    }
 }
 
 fn clock(shared: &Resources, host: bool) -> u64 {
