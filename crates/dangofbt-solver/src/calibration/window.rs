@@ -6,6 +6,7 @@ use super::{
 use super::functional::MAX_GAP;
 const QUIET: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(300);
+const SETTLED_RETURN_HOLD: Duration = Duration::from_millis(600);
 const POSE_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
 
 #[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
@@ -14,13 +15,14 @@ pub(super) struct StepPose {
     pub(super) rotation: Rotation<BoneSpace, WorldSpace>,
 }
 
-#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Movement {
     pub(super) poses: Vec<StepPose>,
     pub(super) gap: bool,
     pose_anchor: Option<StepPose>,
     pose_motion: Option<MonoTime>,
     excursion: f32,
+    swing_excursion: f32,
     accel_motion: Option<MonoTime>,
     last: Option<MonoTime>,
     mean: Option<Vector<WorldSpace>>,
@@ -28,6 +30,57 @@ pub(super) struct Movement {
     weight: f32,
     pub(super) intensity: f32,
 }
+
+// Preserves DANGO v3 recording checkpoint wire layout; `swing_excursion` is recomputed from `poses`.
+impl bincode::Encode for Movement {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        self.poses.encode(encoder)?;
+        self.gap.encode(encoder)?;
+        self.pose_anchor.encode(encoder)?;
+        self.pose_motion.encode(encoder)?;
+        self.excursion.encode(encoder)?;
+        self.accel_motion.encode(encoder)?;
+        self.last.encode(encoder)?;
+        self.mean.encode(encoder)?;
+        self.scatter.encode(encoder)?;
+        self.weight.encode(encoder)?;
+        self.intensity.encode(encoder)
+    }
+}
+
+impl<C> bincode::Decode<C> for Movement {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        let poses: Vec<StepPose> = bincode::Decode::decode(decoder)?;
+        let swing_excursion = poses.first().map_or(0.0, |start| {
+            let start_inv = start.rotation.inverse();
+            poses.iter().fold(0.0_f32, |acc, pose| {
+                let (swing, _) = (pose.rotation * start_inv).swing_twist_y();
+                acc.max(Rotation::IDENTITY.angle_between(swing))
+            })
+        });
+        Ok(Self {
+            poses,
+            gap: bincode::Decode::decode(decoder)?,
+            pose_anchor: bincode::Decode::decode(decoder)?,
+            pose_motion: bincode::Decode::decode(decoder)?,
+            excursion: bincode::Decode::decode(decoder)?,
+            swing_excursion,
+            accel_motion: bincode::Decode::decode(decoder)?,
+            last: bincode::Decode::decode(decoder)?,
+            mean: bincode::Decode::decode(decoder)?,
+            scatter: bincode::Decode::decode(decoder)?,
+            weight: bincode::Decode::decode(decoder)?,
+            intensity: bincode::Decode::decode(decoder)?,
+        })
+    }
+}
+
+bincode::impl_borrow_decode!(Movement);
 
 fn recent(now: MonoTime, then: Option<MonoTime>, age: Duration) -> bool {
     then.is_some_and(|at| now.as_duration().saturating_sub(at.as_duration()) <= age)
@@ -52,6 +105,10 @@ impl Movement {
             self.excursion = self
                 .excursion
                 .max(start.rotation.angle_between(pose.rotation));
+            let (swing, _) = (pose.rotation * start.rotation.inverse()).swing_twist_y();
+            self.swing_excursion = self
+                .swing_excursion
+                .max(Rotation::IDENTITY.angle_between(swing));
         }
         self.poses.push(pose);
     }
@@ -130,17 +187,43 @@ impl Movement {
         self.excursion >= threshold
     }
 
+    fn return_excursion(&self, motion: super::StepMotion) -> f32 {
+        if matches!(
+            motion,
+            super::StepMotion::Bend | super::StepMotion::Heels | super::StepMotion::Lean
+        ) {
+            self.swing_excursion
+        } else {
+            self.excursion
+        }
+    }
+
+    fn return_peak(&self, motion: super::StepMotion) -> f32 {
+        let excursion = self.return_excursion(motion);
+        if excursion >= super::functional::MIN_EXCURSION {
+            (0.95 * excursion).max(super::functional::MIN_EXCURSION)
+        } else {
+            excursion
+        }
+    }
+
     pub(super) fn heel_landed(&self, bone: super::Bone) -> bool {
-        let Some((start, end)) = self.poses.first().zip(self.poses.last()) else {
+        let Some(end) = self.poses.last() else {
             return false;
         };
-        let limit = super::functional::return_limit(bone, super::StepMotion::Heels, self.excursion);
-        let closure = start.rotation.angle_between(end.rotation);
-        self.excursion >= 2.0 * super::functional::MIN_EXCURSION
+        let Some((neutral, returned)) = super::functional::hold_endpoints(&self.poses) else {
+            return false;
+        };
+        let limit = super::functional::return_limit(
+            bone,
+            super::StepMotion::Heels,
+            self.return_peak(super::StepMotion::Heels),
+        );
+        let closure = neutral.angle_between(returned);
+        self.swing_excursion >= 2.0 * super::functional::MIN_EXCURSION
             && closure > limit
             && closure <= std::f32::consts::SQRT_2 * limit
             && !recent(end.at, self.pose_motion, HOLD + super::functional::HOLD)
-            && super::functional::end_hold_ready(&self.poses)
     }
 
     pub(super) fn returned(
@@ -149,7 +232,7 @@ impl Movement {
         motion: super::StepMotion,
         at: MonoTime,
     ) -> bool {
-        let (Some(start), Some(end)) = (self.poses.first(), self.poses.last()) else {
+        let Some(end) = self.poses.last() else {
             return false;
         };
         // Silence after a movement is not evidence of a held return.
@@ -160,13 +243,39 @@ impl Movement {
         {
             return false;
         }
-        let limit = super::functional::return_limit(bone, motion, self.excursion);
-        self.poses
-            .iter()
-            .rev()
-            .take_while(|p| recent(end.at, Some(p.at), HOLD))
-            .all(|p| start.rotation.angle_between(p.rotation) <= limit)
-            && super::functional::end_hold_ready(&self.poses)
+        let Some((neutral, returned)) = super::functional::hold_endpoints(&self.poses) else {
+            return false;
+        };
+        let limit = super::functional::return_limit(bone, motion, self.return_peak(motion));
+        neutral.angle_between(returned) <= limit
+    }
+
+    pub(super) fn settled_near_return(
+        &self,
+        bone: super::Bone,
+        motion: super::StepMotion,
+        at: MonoTime,
+    ) -> bool {
+        let Some(end) = self.poses.last() else {
+            return false;
+        };
+        if !self.pose_fresh(at)
+            && self.pose_motion.is_some_and(|last| {
+                end.at.checked_since(last).unwrap_or_default() < SETTLED_RETURN_HOLD
+            })
+        {
+            return false;
+        }
+        if recent(at, self.pose_motion, SETTLED_RETURN_HOLD) {
+            return false;
+        }
+        let Some((neutral, returned)) = super::functional::hold_endpoints(&self.poses) else {
+            return false;
+        };
+        let excursion = self.return_excursion(motion);
+        let limit = super::functional::return_limit(bone, motion, self.return_peak(motion));
+        let closure = neutral.angle_between(returned);
+        closure <= (1.5 * limit).max(10_f32.to_radians()) && closure <= 0.35 * excursion
     }
 
     pub(super) fn begin_action(&mut self, at: MonoTime) {
@@ -194,6 +303,7 @@ impl Movement {
         self.gap = false;
         self.pose_anchor = self.poses.first().copied();
         self.excursion = 0.0;
+        self.swing_excursion = 0.0;
         self.pose_motion = None;
         self.accel_motion = None;
     }

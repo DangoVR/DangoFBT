@@ -924,6 +924,9 @@ impl StepMounting {
         }
         let oblique =
             quick && forward.is_some_and(|d| d < head_disp_len * 20_f32.to_radians().cos());
+        let oblique_leg_stride =
+            !quick && forward.is_some_and(|d| d < head_disp_len * 8_f32.to_radians().cos());
+        let stride_yaw = crate::yaw_rotation((-head_disp_xz.0[0]).atan2(-head_disp_xz.0[2]));
         self.total_head_path_metres += seg_head_path;
 
         let mut any_bone = false;
@@ -1325,9 +1328,10 @@ impl StepMounting {
                 yaw = seg_vel_sin.atan2(seg_vel_cos);
             }
 
-            if functional::supports(bone, StepMotion::Step)
-                && let Some(reference) = self.reference_yaw
-            {
+            if functional::supports(bone, StepMotion::Step) && self.reference_yaw.is_some() {
+                if oblique_leg_stride {
+                    continue;
+                }
                 if quick && !m.pose_fresh(last_head.at) {
                     self.progress.bones[index] = Some(StepIssue::Gap);
                     continue;
@@ -1336,7 +1340,7 @@ impl StepMounting {
                     &m.poses,
                     bone,
                     StepMotion::Step,
-                    reference,
+                    stride_yaw,
                     self.progress.algorithm,
                 ) {
                     Ok(axis) => {
@@ -2607,7 +2611,7 @@ mod tests {
         for (reverse_seconds, bias, expected) in [
             (0.4, 0.33, None),
             (0.4, 0.10, Some(0.10)),
-            (0.4, -0.05, Some(0.0)),
+            (0.4, -0.05, Some(-0.05)),
             (0.08, -0.05, Some(-0.05)),
             (0.0, 0.02, Some(0.02)),
         ] {

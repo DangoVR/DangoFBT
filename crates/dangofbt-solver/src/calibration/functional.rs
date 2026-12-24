@@ -28,7 +28,10 @@ fn thigh_bend(bone: Bone, motion: StepMotion) -> bool {
 pub(super) fn return_limit(bone: Bone, motion: StepMotion, peak: f32) -> f32 {
     if motion != StepMotion::Step && peak < MIN_EXCURSION {
         MAX_HOLD_DRIFT
-    } else if matches!(motion, StepMotion::Heels | StepMotion::Lean) || thigh_bend(bone, motion) {
+    } else if motion == StepMotion::Lean {
+        (0.18 * peak).clamp(MAX_RETURN, 8.5_f32.to_radians())
+    } else if motion == StepMotion::Heels || (motion == StepMotion::Bend && supports(bone, motion))
+    {
         (0.18 * peak).clamp(MAX_RETURN, 7_f32.to_radians())
     } else {
         MAX_RETURN
@@ -242,7 +245,11 @@ fn solve_axis(
     let heels = motion == StepMotion::Heels && algorithm == StepMountingAlgorithm::Enhanced;
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if leg_bend || heels || torso_bend || motion == StepMotion::Step {
+        let v = if leg_bend
+            || heels
+            || torso_bend
+            || matches!(motion, StepMotion::Step | StepMotion::Lean)
+        {
             // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;
@@ -351,12 +358,14 @@ fn solve_axis(
     };
     let limit = if quick_gait {
         6_f32.to_radians()
-    } else if motion == StepMotion::Bend && !thigh_bend {
-        return_limit(bone, motion, peak).min(MAX_RETURN)
     } else {
         return_limit(bone, motion, peak)
     };
-    let closure_energy = if thigh_bend || heels { swing } else { total };
+    let closure_energy = if leg_bend || heels || motion == StepMotion::Lean {
+        swing
+    } else {
+        total
+    };
     let (cross_ratio, off_axis_floor) = if motion == StepMotion::Step {
         (MAX_CURVED_STRIDE_RATIO, MAX_HOLD_DRIFT)
     } else {
@@ -626,7 +635,47 @@ fn mean_rotation(samples: &[StepPose], start: MonoTime, end: MonoTime) -> Option
     Rotation::try_from_xyzw(sum).ok()
 }
 
-pub(super) fn end_hold_ready(samples: &[StepPose]) -> bool {
+pub(super) fn hold_endpoints(samples: &[StepPose]) -> Option<(Orientation, Orientation)> {
+    let (initial, last) = samples.first().zip(samples.last())?;
+    let mut start_index = 0;
+    let mut resting = true;
+    for (i, pair) in samples.windows(2).enumerate() {
+        let dt = pair[1].at.checked_since(pair[0].at).unwrap_or_default();
+        if dt.is_zero() {
+            return None;
+        }
+        if resting && initial.rotation.angle_between(pair[1].rotation) > MAX_HOLD_DRIFT {
+            resting = false;
+        }
+        if dt > MAX_REST_GAP {
+            if !resting {
+                return None;
+            }
+            start_index = i + 1;
+        }
+    }
+    let samples = &samples[start_index..];
+    let first = samples.first()?;
+    if last.at.checked_since(first.at).unwrap_or_default() < MIN_RECORDING {
+        return None;
+    }
+    let pre_end = MonoTime::from_elapsed(first.at.as_duration() + HOLD);
+    let post_start = MonoTime::from_elapsed(last.at.as_duration().checked_sub(HOLD)?);
+    let before = samples.partition_point(|p| p.at < pre_end);
+    let neutral = mean_rotation(
+        &samples[..(before + 1).min(samples.len())],
+        first.at,
+        pre_end,
+    )?;
+    let after = samples.partition_point(|p| p.at <= post_start);
+    let returned = (after > 0)
+        .then(|| quiet_hold(&samples[after - 1..], post_start, last.at, None))
+        .flatten()?;
+    Some((neutral, returned))
+}
+
+#[cfg(test)]
+fn end_hold_ready(samples: &[StepPose]) -> bool {
     let Some(last) = samples.last() else {
         return false;
     };
