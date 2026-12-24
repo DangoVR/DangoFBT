@@ -74,6 +74,11 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   with a `600 ms` settled early-finish guard to prevent post-motion waiting stalls.
 - Attenuated supine upper-chest over-pitch arching when the upper chest is untracked so lying
   flat with a pitched-back waist no longer makes the chest bulge upward.
+- Stabilized **Game proportions** leg tracking under longer leg scales and kneeling/W-sit
+  postures by keeping the 32 ms foot-contact window active even when skating correction is off
+  or released, smoothing support weights and 500 Hz mapped velocities, and preventing seated
+  knee-hugging poses from locking skating correction, collapsing floor-clip IK across short
+  hip-ankle chords, or crossing knees under leg-length and knee-height adjustments.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
