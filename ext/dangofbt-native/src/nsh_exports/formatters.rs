@@ -4,7 +4,9 @@ use dangofbt_domain::{
     DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, TrackerHardwareMeta,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use dangofbt_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
+use dangofbt_host::serial_console::{
+    SerialConsoleSnapshot, SerialDeviceKind, SerialLineEntry, SerialPortInfo, SerialSystemEvent,
+};
 use dangofbt_host::{
     AutoBonePhase, AutoBoneStatusSnapshot, DiscoveredOfficialConfig, FirmwareJobSnapshot,
     FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, OfficialImportMode,
@@ -24,41 +26,185 @@ use serde_json::{Map, json};
 use super::wire::wire_object;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn port_json(port: SerialPortInfo) -> JsonValue {
+#[derive(Debug, Default)]
+pub(super) struct SerialDeviceMatchIndex {
+    /// Uppercase USB serial -> (canonical DongleId, preferred display name if any).
+    pub(super) dongles: BTreeMap<String, (String, Option<String>)>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn serial_device_kind_str(kind: SerialDeviceKind) -> &'static str {
+    match kind {
+        SerialDeviceKind::EspBridge => "esp-bridge",
+        SerialDeviceKind::SlimeNrfReceiver => "slimenrf-receiver",
+        SerialDeviceKind::SlimeNrfTracker => "slimenrf-tracker",
+        SerialDeviceKind::NativeUsbNrf => "native-nrf",
+        SerialDeviceKind::Other => "other",
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn serial_kind_display_name(kind: SerialDeviceKind) -> &'static str {
+    match kind {
+        SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
+        SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
+        SerialDeviceKind::NativeUsbNrf => "Native nRF USB",
+        SerialDeviceKind::EspBridge => "ESP serial bridge",
+        SerialDeviceKind::Other => "USB Serial",
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn short_serial_suffix(serial: &str) -> &str {
+    let trimmed = serial.trim();
+    if trimmed.len() <= 10 {
+        return trimmed;
+    }
+    let start = trimmed
+        .char_indices()
+        .rev()
+        .nth(7)
+        .map_or(0, |(idx, _)| idx);
+    &trimmed[start..]
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn port_json(
+    port: SerialPortInfo,
+    matches: &SerialDeviceMatchIndex,
+    log_counts: &BTreeMap<String, usize>,
+    online: bool,
+) -> JsonValue {
+    let log_count = log_counts.get(&port.id).copied().unwrap_or(0);
+    let matched = port
+        .serial_number
+        .as_deref()
+        .and_then(|sn| matches.dongles.get(&sn.trim().to_ascii_uppercase()));
+    let matched_dongle_id = matched.map(|(id, _)| id.as_str());
+    let matched_name = matched.and_then(|(_, name)| name.as_deref());
+
+    let label = if let Some(dongle_id) = matched_dongle_id {
+        let kind_label = serial_kind_display_name(port.kind);
+        if let Some(custom) = matched_name.filter(|s| !s.trim().is_empty()) {
+            if port.id.starts_with('/') {
+                format!("{custom} — {} ({kind_label})", port.id)
+            } else {
+                format!("{} — {custom} ({kind_label})", port.id)
+            }
+        } else {
+            let base = port.product.as_deref().unwrap_or(kind_label);
+            let sn = short_serial_suffix(dongle_id);
+            if port.id.starts_with('/') {
+                format!("{base} — {} (S/N {sn})", port.id)
+            } else {
+                format!("{} — {base} (S/N {sn})", port.id)
+            }
+        }
+    } else {
+        port.label
+    };
+
     wire_object([
         ("id", port.id.into()),
-        ("label", port.label.into()),
+        ("label", label.into()),
         ("commands", port.commands.into()),
+        ("kind", serial_device_kind_str(port.kind).into()),
+        ("serialNumber", port.serial_number.into()),
+        ("matchedDongleId", matched_dongle_id.into()),
+        ("matchedName", matched_name.into()),
+        ("online", online.into()),
+        ("logCount", (log_count as u64).into()),
     ])
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(super) fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
+fn system_event_json(event: &SerialSystemEvent) -> JsonValue {
+    match event {
+        SerialSystemEvent::Connected { port_id, baud }
+        | SerialSystemEvent::Reconnected { port_id, baud }
+        | SerialSystemEvent::ResumedAfterTool { port_id, baud } => wire_object([
+            ("code", event.code().into()),
+            ("portId", port_id.as_str().into()),
+            ("baud", u64::from(*baud).into()),
+        ]),
+        SerialSystemEvent::ConnectionLost { reason } | SerialSystemEvent::ScanFailed { reason } => {
+            wire_object([
+                ("code", event.code().into()),
+                ("reason", reason.as_str().into()),
+            ])
+        }
+        SerialSystemEvent::ReconnectFailed { port_id, reason }
+        | SerialSystemEvent::OpenFailed { port_id, reason } => wire_object([
+            ("code", event.code().into()),
+            ("portId", port_id.as_str().into()),
+            ("reason", reason.as_str().into()),
+        ]),
+        SerialSystemEvent::Disconnected | SerialSystemEvent::PausedForTool => {
+            wire_object([("code", event.code().into())])
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn serial_line_json(entry: SerialLineEntry) -> JsonValue {
+    wire_object([
+        ("id", entry.id.to_string().into()),
+        ("text", entry.text.into()),
+        ("timeMs", (entry.time_ms as f64).into()),
+        ("kind", entry.kind.as_str().into()),
+        (
+            "systemEvent",
+            entry
+                .event
+                .as_ref()
+                .map(system_event_json)
+                .unwrap_or(JsonValue::Null),
+        ),
+    ])
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn serial_json(
+    snapshot: SerialConsoleSnapshot,
+    matches: &SerialDeviceMatchIndex,
+) -> JsonValue {
+    let counts = snapshot.port_log_counts;
     wire_object([
         (
             "ports",
-            JsonValue::Array(snapshot.ports.into_iter().map(port_json).collect()),
-        ),
-        ("selection", snapshot.selection.into()),
-        ("openedPort", snapshot.opened_port.map(port_json).into()),
-        ("reconnecting", snapshot.reconnecting.into()),
-        (
-            "lines",
             JsonValue::Array(
                 snapshot
-                    .lines
+                    .ports
                     .into_iter()
-                    .enumerate()
-                    .map(|(idx, (id, text))| {
-                        let time_ms = snapshot.line_timestamps_ms.get(idx).copied().unwrap_or(0);
-                        wire_object([
-                            ("id", id.to_string().into()),
-                            ("text", text.into()),
-                            ("timeMs", (time_ms as f64).into()),
-                        ])
-                    })
+                    .map(|port| port_json(port, matches, &counts, true))
                     .collect(),
             ),
+        ),
+        (
+            "offlineLoggedPorts",
+            JsonValue::Array(
+                snapshot
+                    .offline_logged_ports
+                    .into_iter()
+                    .map(|port| port_json(port, matches, &counts, false))
+                    .collect(),
+            ),
+        ),
+        ("selection", snapshot.selection.into()),
+        ("viewedPort", snapshot.viewed_port.into()),
+        (
+            "openedPort",
+            snapshot
+                .opened_port
+                .map(|port| port_json(port, matches, &counts, true))
+                .into(),
+        ),
+        ("reconnecting", snapshot.reconnecting.into()),
+        ("linesRevision", (snapshot.lines_revision as f64).into()),
+        ("lineCount", (snapshot.line_count as u64).into()),
+        (
+            "lines",
+            JsonValue::Array(snapshot.lines.into_iter().map(serial_line_json).collect()),
         ),
         (
             "wifiScan",

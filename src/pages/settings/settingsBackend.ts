@@ -96,6 +96,7 @@ export interface SettingValues {
   homeTableColumnOrder: string;
   homeTableSort: string;
   logSortOrder: LogSortOrder;
+  serialKeepOpen: boolean;
   radioChartWindowSec: number;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
@@ -179,19 +180,67 @@ export interface VrcWarning {
 }
 
 export type SerialCommand = "reboot" | "factory-reset" | "clear-pairing" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan" | "meow";
+export type SerialDeviceKind = "esp-bridge" | "slimenrf-receiver" | "slimenrf-tracker" | "native-nrf" | "other";
+export type SerialLineKind = "device" | "command" | "system";
+export interface SerialSystemEvent {
+  readonly code:
+    | "connected"
+    | "reconnected"
+    | "disconnected"
+    | "connection_lost"
+    | "reconnect_failed"
+    | "open_failed"
+    | "scan_failed"
+    | "paused_for_tool"
+    | "resumed_after_tool";
+  readonly portId?: string;
+  readonly baud?: number;
+  readonly reason?: string;
+}
 export interface SerialPort {
   id: string;
   label: string;
   commands: readonly SerialCommand[];
+  kind?: SerialDeviceKind;
+  serialNumber?: string | null;
+  matchedDongleId?: string | null;
+  matchedName?: string | null;
+  online?: boolean;
+  logCount?: number;
 }
-export interface SerialLine { id: string; text: string; timeMs?: number }
+export interface SerialLine {
+  id: string;
+  text: string;
+  timeMs?: number;
+  kind?: SerialLineKind;
+  systemEvent?: SerialSystemEvent | null;
+}
 export interface SerialState {
   ports: readonly SerialPort[];
+  offlineLoggedPorts?: readonly SerialPort[];
   /** Selection is null for Auto; openedPort identifies the actual device. */
   selection: string | null;
+  /** Port whose retained logs are currently surfaced in `lines`, even when disconnected or offline. */
+  viewedPort?: string | null;
   openedPort: SerialPort | null;
   reconnecting: boolean;
+  linesRevision?: number;
+  lineCount?: number;
   lines: readonly SerialLine[];
+}
+export interface SerialBackgroundStatus {
+  readonly active: boolean;
+  readonly reconnecting: boolean;
+  readonly portId: string | null;
+  readonly label: string | null;
+}
+export interface SerialUiSessionState {
+  commandHistory: readonly string[];
+  minLevel: "all" | "trace" | "debug" | "info" | "warn" | "error" | "fatal";
+  autoScroll: boolean;
+  searchQuery: string;
+  moduleByPort: Record<string, string>;
+  lastSelection: { value: string; title: string } | null;
 }
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
@@ -425,14 +474,22 @@ export interface SettingsBackend {
   vrcWarnings?: () => readonly VrcWarning[] | null;
   refreshVrcWarnings?: () => void;
   setVrcWarningMuted?: (id: string, muted: boolean) => Promise<void>;
-  /** Opens a 115200 baud session; stopping observation closes it. */
+  /** Opens or resumes a 115200 baud session; stopping closes or keeps it in background per `serialKeepOpen`. */
   observeSerial?: (listener: (state: SerialState) => void, baud: 115200) => () => void;
   selectSerialPort?: (port: string | null) => Promise<void>;
+  inspectSerialPort?: (port: string | null) => Promise<void>;
   disconnectSerial?: () => Promise<void>;
+  clearSerialLogs?: (port?: string | null) => Promise<void>;
   sendSerialCommand?: (port: string, command: SerialCommand) => Promise<void>;
   sendSerialRawCommand?: (port: string, command: string) => Promise<void>;
   sendSerialWifi?: (port: string, ssid: string, password: string) => Promise<void>;
   exportSerialLogs?: (content: string) => Promise<string>;
+  serialBackgroundStatus?: () => SerialBackgroundStatus;
+  requestSerialPort?: (portId: string) => void;
+  findSerialPortForDongle?: (dongleId: string) => SerialPort | null;
+  serialUiState?: SerialUiSessionState;
+  suspendSerialForTool?: () => void;
+  resumeSerialAfterTool?: () => void;
   logs?: () => readonly LogEntry[];
   setLogsViewState?: (state: LogsViewState) => void;
   clearLogs?: () => Promise<void> | void;

@@ -1,7 +1,6 @@
 import { Clipboard, cleanup, computed, effect, linkedSignal, Scroll, signal, Text, token, untracked, View, type ScrollRef, type ViewRef } from "nsh";
-import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch } from "../../ui";
+import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch, Tooltip } from "../../ui";
 import {
-  isDefaultAnsiStyle,
   parseAnsiSpans,
   resolveAnsiSpanStyle,
   stripAnsi,
@@ -14,8 +13,9 @@ import {
   serialModuleColor,
   type SerialLogLevel,
 } from "../../lib/serialLogParser";
+import type { Translate } from "../../store";
 import { createAction, SettingsError, type ScrollableSettingsFormProps } from "./SettingsControls";
-import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
+import type { SerialCommand, SerialLine, SerialLineKind, SerialState, SerialSystemEvent } from "./settingsBackend";
 import { normalizeThemeId, DANGOFBT_THEMES } from "../../themes/presets";
 
 const serialLabels: Record<SerialCommand, string> = {
@@ -39,12 +39,61 @@ type LevelFilterValue = SerialLogLevel | "all";
 
 interface ParsedSerialRow {
   readonly id: string;
+  readonly kind: SerialLineKind;
+  readonly systemEvent: SerialSystemEvent | null;
   readonly timeText: string;
   readonly level: SerialLogLevel | null;
   readonly module: string | null;
   readonly moduleColor: string | null;
   readonly message: string;
   readonly plain: string;
+}
+
+function formatSystemEventText(
+  event: SerialSystemEvent,
+  fallbackText: string,
+  t: Translate,
+): string {
+  switch (event.code) {
+    case "connected":
+      return t("settings-serial-event-connected", { port: event.portId ?? "", baud: String(event.baud ?? 115200) });
+    case "reconnected":
+      return t("settings-serial-event-reconnected", { port: event.portId ?? "", baud: String(event.baud ?? 115200) });
+    case "disconnected":
+      return t("settings-serial-event-disconnected");
+    case "connection_lost":
+      return t("settings-serial-event-connection_lost", { reason: event.reason ?? "" });
+    case "reconnect_failed":
+      return t("settings-serial-event-reconnect_failed", { port: event.portId ?? "", reason: event.reason ?? "" });
+    case "open_failed":
+      return t("settings-serial-event-open_failed", { port: event.portId ?? "", reason: event.reason ?? "" });
+    case "scan_failed":
+      return t("settings-serial-event-scan_failed", { reason: event.reason ?? "" });
+    case "paused_for_tool":
+      return t("settings-serial-event-paused_for_tool");
+    case "resumed_after_tool":
+      return t("settings-serial-event-resumed_after_tool", { port: event.portId ?? "", baud: String(event.baud ?? 115200) });
+    default:
+      return fallbackText;
+  }
+}
+
+function systemEventColor(event: SerialSystemEvent | null): string {
+  switch (event?.code) {
+    case "connected":
+    case "reconnected":
+    case "resumed_after_tool":
+      return token("success");
+    case "connection_lost":
+    case "paused_for_tool":
+      return token("warning-text");
+    case "reconnect_failed":
+    case "open_failed":
+    case "scan_failed":
+      return token("destructive");
+    default:
+      return token("muted-foreground");
+  }
 }
 
 /** Strips ANSI sequences from serial lines and joins matching rows for plain-text copy/export. */
@@ -81,11 +130,13 @@ function InlineSerialLogRow(props: {
   palette: AnsiPaletteOptions;
   isLast: boolean;
 }) {
-  const isUserCommand = () => props.row.message.startsWith("> ");
-  const commandBody = () => props.row.message.slice(2);
+  const isUserCommand = () => props.row.kind === "command";
+  const isSystem = () => props.row.kind === "system";
+  const commandBody = () => (props.row.message.startsWith("> ") ? props.row.message.slice(2) : props.row.message);
   const spans = computed(() => parseAnsiSpans(props.row.message));
   const mutedFg = () => token("muted-foreground");
   const fallbackColor = () => levelMessageColor(props.row.level);
+  const sysColor = () => systemEventColor(props.row.systemEvent);
   const paddedModule = () => {
     const raw = props.row.module ?? "-";
     return raw.length > props.moduleWidth
@@ -96,27 +147,37 @@ function InlineSerialLogRow(props: {
   return (
     <Text>
       <Text style={{ color: mutedFg() }}>{`${props.row.timeText}  `}</Text>
-      <Text style={{ color: isUserCommand() ? token("primary") : (props.row.moduleColor ?? mutedFg()) }}>
-        {isUserCommand() ? "❯ " : (props.row.moduleColor ? "● " : "○ ")}
-      </Text>
-      <Text style={{ color: isUserCommand() ? token("primary") : mutedFg() }}>
-        {isUserCommand() ? `${"cmd".padEnd(props.moduleWidth, " ")}  ` : `${paddedModule()}  `}
-      </Text>
-      <If when={isUserCommand()} else={(
-        <Each of={spans()}>
-          {(span) => {
-            const style = () => {
-              const resolved = resolveAnsiSpanStyle(span().style, props.palette);
-              if (!resolved.color && fallbackColor()) {
-                return { ...resolved, color: fallbackColor() };
-              }
-              return resolved;
-            };
-            return <Text style={style()}>{span().text}</Text>;
-          }}
-        </Each>
+      <If when={isSystem()} else={(
+        <>
+          <Text style={{ color: isUserCommand() ? token("primary") : (props.row.moduleColor ?? mutedFg()) }}>
+            {isUserCommand() ? "❯ " : (props.row.moduleColor ? "● " : "○ ")}
+          </Text>
+          <Text style={{ color: isUserCommand() ? token("primary") : mutedFg() }}>
+            {isUserCommand() ? `${"cmd".padEnd(props.moduleWidth, " ")}  ` : `${paddedModule()}  `}
+          </Text>
+          <If when={isUserCommand()} else={(
+            <Each of={spans()}>
+              {(span) => {
+                const style = () => {
+                  const resolved = resolveAnsiSpanStyle(span().style, props.palette);
+                  if (!resolved.color && fallbackColor()) {
+                    return { ...resolved, color: fallbackColor() };
+                  }
+                  return resolved;
+                };
+                return <Text style={style()}>{span().text}</Text>;
+              }}
+            </Each>
+          )}>
+            <Text style={{ color: token("primary"), fontWeight: "600" }}>{`> ${commandBody()}`}</Text>
+          </If>
+        </>
       )}>
-        <Text style={{ color: token("primary"), fontWeight: "600" }}>{`> ${commandBody()}`}</Text>
+        <>
+          <Text style={{ color: sysColor() }}>{"◆ "}</Text>
+          <Text style={{ color: mutedFg() }}>{`${"sys".padEnd(props.moduleWidth, " ")}  `}</Text>
+          <Text style={{ color: sysColor(), fontWeight: "600" }}>{`─── ${props.row.message} ───`}</Text>
+        </>
       </If>
       {props.isLast ? "" : "\n"}
     </Text>
@@ -137,23 +198,25 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     session();
     return null;
   });
-  const portId = computed(() => state()?.openedPort?.id ?? null);
+  const uiState = props.settings?.serialUiState;
+  const viewedPortId = computed(() => state()?.openedPort?.id ?? state()?.viewedPort ?? null);
   function consoleSource() {
     session();
-    portId();
+    viewedPortId();
   }
-  const searchQuery = signal("");
-  const minLevel = signal<LevelFilterValue>("debug");
+  const searchQuery = signal(uiState?.searchQuery ?? "");
+  const minLevel = signal<LevelFilterValue>(uiState?.minLevel ?? "debug");
   const selectedModule = linkedSignal<string>(() => {
     consoleSource();
-    return ALL_MODULES;
+    const id = viewedPortId();
+    return (id && uiState?.moduleByPort[id]) ? uiState.moduleByPort[id]! : ALL_MODULES;
   });
   const commandDraft = signal("");
-  const commandHistory = signal<readonly string[]>([]);
+  const commandHistory = signal<readonly string[]>(uiState?.commandHistory ?? []);
   const historyIndex = signal<number | null>(null);
   const commandsOpen = signal(false);
-  const lastSelection = signal<{ value: string; title: string } | null>(null);
-  const autoScroll = signal(true);
+  const lastSelection = signal<{ value: string; title: string } | null>(uiState?.lastSelection ?? null);
+  const autoScroll = signal(uiState?.autoScroll ?? true);
   const pausedSnapshot = linkedSignal<readonly SerialLine[] | null>(() => {
     consoleSource();
     return null;
@@ -161,6 +224,17 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   const cleared = linkedSignal<{ after: number | null; ids: ReadonlySet<string> } | null>(() => {
     consoleSource();
     return null;
+  });
+
+  effect(() => {
+    if (!uiState) return;
+    uiState.searchQuery = searchQuery();
+    uiState.minLevel = minLevel();
+    uiState.autoScroll = autoScroll();
+    uiState.commandHistory = commandHistory();
+    uiState.lastSelection = lastSelection();
+    const id = viewedPortId();
+    if (id) uiState.moduleByPort[id] = selectedModule();
   });
   const copiedFeedback = signal(false);
   const savedLogPath = signal<string | null>(null);
@@ -204,13 +278,27 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     };
   });
 
-  const ports = computed(() => [
-    { value: "auto", title: t("settings-serial-auto") },
-    ...(state()?.ports.map((port) => ({
+  const ports = computed(() => {
+    const snap = state();
+    const reconnectingId = snap?.reconnecting ? (snap.selection ?? snap.viewedPort ?? null) : null;
+    const onlineItems = (snap?.ports ?? []).map((port) => ({
       value: `port:${port.id}`,
       title: port.label,
-    })) ?? []),
-  ]);
+      online: true as const,
+    }));
+    const offlineItems = (snap?.offlineLoggedPorts ?? [])
+      .filter((port) => port.id !== reconnectingId)
+      .map((port) => ({
+        value: `port:${port.id}`,
+        title: `${port.label} (${t("settings-serial-port-offline_history", { count: port.logCount ?? 0 })})`,
+        online: false as const,
+      }));
+    return [
+      { value: "auto", title: t("settings-serial-auto"), online: true as const },
+      ...onlineItems,
+      ...offlineItems,
+    ];
+  });
 
   effect(() => {
     const observe = session()?.observeSerial;
@@ -247,10 +335,44 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
 
   const parsedRows = computed<readonly ParsedSerialRow[]>(() =>
     activeRawLines().map((line) => {
+      const timeText = formatSerialTimestamp(line.timeMs);
+      const kind: SerialLineKind = line.kind ?? (line.text.startsWith("> ") ? "command" : "device");
+      if (kind === "system") {
+        const message = line.systemEvent
+          ? formatSystemEventText(line.systemEvent, line.text, t)
+          : line.text;
+        return {
+          id: line.id,
+          kind: "system",
+          systemEvent: line.systemEvent ?? null,
+          timeText,
+          level: null,
+          module: null,
+          moduleColor: null,
+          message,
+          plain: `[${timeText}] --- ${message} ---`,
+        };
+      }
+      if (kind === "command") {
+        const plain = stripAnsi(line.text);
+        return {
+          id: line.id,
+          kind: "command",
+          systemEvent: null,
+          timeText,
+          level: null,
+          module: null,
+          moduleColor: null,
+          message: line.text,
+          plain,
+        };
+      }
       const parsed = parseSerialLogLine(line.text);
       return {
         id: line.id,
-        timeText: formatSerialTimestamp(line.timeMs),
+        kind: "device",
+        systemEvent: null,
+        timeText,
         level: parsed.level,
         module: parsed.module,
         moduleColor: parsed.module ? serialModuleColor(parsed.module) : null,
@@ -293,11 +415,12 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     const level = minLevel();
     const mod = selectedModule();
     const needle = searchQuery().trim().toLowerCase();
-    return parsedRows().filter((row) =>
-      passesSerialLevel(row.level, level)
-      && (mod === ALL_MODULES || row.module === mod)
-      && (needle.length === 0 || row.plain.toLowerCase().includes(needle)),
-    );
+    return parsedRows().filter((row) => {
+      if (needle.length > 0 && !row.plain.toLowerCase().includes(needle)) return false;
+      if (row.kind !== "device") return true;
+      return passesSerialLevel(row.level, level)
+        && (mod === ALL_MODULES || row.module === mod);
+    });
   });
 
   effect(() => {
@@ -318,25 +441,38 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   });
 
   const selectedValue = () => {
-    const id = state()?.selection;
-    return id ? `port:${id}` : lastSelection()?.value ?? "auto";
+    const snap = state();
+    if (snap?.selection) return `port:${snap.selection}`;
+    if (!snap?.openedPort && !snap?.reconnecting && snap?.viewedPort) {
+      return `port:${snap.viewedPort}`;
+    }
+    return lastSelection()?.value ?? "auto";
   };
   const needsPortSelection = computed(() => selectedValue() === "auto" && (state()?.ports.length ?? 0) > 1);
   const canConnect = () => {
     const selected = selectedValue();
-    return selected === "auto"
-      ? state()?.ports.length === 1
-      : ports().some((port) => port.value === selected);
+    if (selected === "auto") return state()?.ports.length === 1;
+    const id = selected.slice("port:".length);
+    return Boolean(state()?.ports.some((port) => port.id === id));
   };
 
   function selectPort(value: string | null) {
     const select = props.settings?.selectSerialPort;
     const option = ports().find((item) => item.value === value);
     if (!select || !option || !value) return;
-    lastSelection.set(option);
+    lastSelection.set({ value: option.value, title: option.title });
     cleared.set(null);
     pausedSnapshot.set(null);
-    void action.run(() => select(value === "auto" ? null : value.slice("port:".length)));
+    if (value === "auto") {
+      void action.run(() => select(null));
+      return;
+    }
+    const port = value.slice("port:".length);
+    if (!option.online && props.settings?.inspectSerialPort) {
+      void action.run(() => props.settings!.inspectSerialPort!(port));
+      return;
+    }
+    void action.run(() => select(port));
   }
 
   function disconnectPort() {
@@ -446,6 +582,13 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   }
 
   function clearConsole() {
+    if (props.settings?.clearSerialLogs) {
+      const target = viewedPortId();
+      if (pausedSnapshot() !== null) pausedSnapshot.set([]);
+      cleared.set(null);
+      void action.run(() => props.settings!.clearSerialLogs!(target));
+      return;
+    }
     const current = state()?.lines ?? [];
     const previous = cleared();
     let maxNumeric = previous?.after ?? null;
@@ -779,6 +922,18 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
           </View>
 
           <View class="flex-row flex-wrap items-center gap-2">
+            <If when={props.settings?.set && props.settings?.values}>
+              <Switch
+                testID="serial-console-keep-open"
+                size="sm"
+                label={t("settings-serial-keep_open")}
+                tooltip={<Tooltip label={t("settings-serial-keep_open-tooltip")} />}
+                checked={props.settings?.values?.()?.serialKeepOpen === true}
+                onChange={({ checked }) => {
+                  void props.settings?.set?.("serialKeepOpen", checked, props.store.profileEpoch());
+                }}
+              />
+            </If>
             <Switch
               size="sm"
               label={t("official-import-serial-autoscroll")}
@@ -809,6 +964,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
               }}
             />
             <Button
+              testID="serial-console-clear"
               size="sm"
               variant="ghost"
               label={t("settings-logs-clear")}

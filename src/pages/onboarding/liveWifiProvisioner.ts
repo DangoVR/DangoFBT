@@ -17,6 +17,8 @@ export interface ProvisioningAdapter {
   serialSendCommand?(port: string, command: string): void;
   serialClear?(): void;
   serialStop(): void;
+  onSerialToolSuspend?(): void;
+  onSerialToolResume?(): void;
   allowWifiDiscovery(macOrAny: string | null, durationSecs: number): void;
 }
 
@@ -29,6 +31,7 @@ interface SerialPortSnapshot {
 interface SerialLineSnapshot {
   readonly id?: string;
   readonly text: string;
+  readonly kind?: "device" | "command" | "system";
 }
 
 interface SerialWifiScanSnapshot {
@@ -95,6 +98,7 @@ const ECHOED_PROBE_CMD = /^>\s*(?:GET\s+INFO|GET\s+WIFISCAN)\b/i;
 const SLIMEVR_LOG_HINT = /\b(?:slimevr|wifihandler|firmware|board|imu|cmd\s+get\s+info)\b|\[(?:info|warn|err|wscan)\]/i;
 
 function isDeviceOutputLine(line: SerialLineSnapshot): boolean {
+  if (line.kind === "system" || line.kind === "command") return false;
   const trimmed = line.text.trim();
   return trimmed.length > 0 && !ECHOED_PROBE_CMD.test(trimmed);
 }
@@ -126,12 +130,14 @@ export function createLiveWifiProvisioner(
 
   const provision: WifiProvisioner = async (credentials, session) => {
     const { signal, report, portId, reportPort } = session;
+    adapter.onSerialToolSuspend?.();
     // Release synchronously on navigation, before a Settings console can acquire the same native session.
     let released = false;
     const release = () => {
       if (!released) {
         released = true;
         adapter.serialStop();
+        adapter.onSerialToolResume?.();
       }
     };
     signal.addEventListener("abort", release, { once: true });
@@ -371,11 +377,13 @@ export function createLiveWifiProvisioner(
   provision.listEspPorts = () => listEspPortsFrom(adapter);
 
   provision.scanNetworks = async ({ signal, portId, onStatus }): Promise<WifiScanResult> => {
+    adapter.onSerialToolSuspend?.();
     let released = false;
     const release = () => {
       if (!released) {
         released = true;
         adapter.serialStop();
+        adapter.onSerialToolResume?.();
       }
     };
     signal.addEventListener("abort", release, { once: true });

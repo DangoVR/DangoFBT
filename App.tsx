@@ -545,11 +545,29 @@ export function App(props: AppProps) {
         serialStart: capabilities.desktopSerialAndFlash
           ? (selection, baud) => nativeHandle.session.serialStart(selection, baud)
           : undefined,
+        serialResumeAfterTool: capabilities.desktopSerialAndFlash
+          ? (selection, baud) => nativeHandle.session.serialResumeAfterTool(selection, baud)
+          : undefined,
         serialPoll: capabilities.desktopSerialAndFlash
           ? () => nativeHandle.session.serialPoll()
           : undefined,
+        serialPollStatus: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialPollStatus()
+          : undefined,
+        serialInspect: capabilities.desktopSerialAndFlash
+          ? (port) => nativeHandle.session.serialInspect(port)
+          : undefined,
         serialDisconnect: capabilities.desktopSerialAndFlash
           ? () => nativeHandle.session.serialDisconnect()
+          : undefined,
+        serialCloseSession: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialCloseSession()
+          : undefined,
+        serialPauseForTool: capabilities.desktopSerialAndFlash
+          ? () => nativeHandle.session.serialPauseForTool()
+          : undefined,
+        serialClear: capabilities.desktopSerialAndFlash
+          ? (port) => nativeHandle.session.serialClear(port)
           : undefined,
         serialSendCommand: capabilities.desktopSerialAndFlash
           ? (port, command) => nativeHandle.session.serialSendCommand(port, command)
@@ -884,8 +902,10 @@ export function App(props: AppProps) {
         serialStart: (port, baud) => nativeHandle.session.serialStart(port, baud),
         serialSetWifi: (port, ssid, password) => nativeHandle.session.serialSetWifi(port, ssid, password),
         serialSendCommand: (port, command) => nativeHandle.session.serialSendCommand(port, command),
-        serialClear: () => nativeHandle.session.serialClear(),
+        serialClear: () => nativeHandle.session.serialClear(null),
         serialStop: () => nativeHandle.session.serialStop(),
+        onSerialToolSuspend: () => settings?.suspendSerialForTool?.(),
+        onSerialToolResume: () => settings?.resumeSerialAfterTool?.(),
         allowWifiDiscovery: (macOrAny, durationSecs) =>
           nativeHandle.session.allowWifiDiscovery(macOrAny, durationSecs),
       })
@@ -1704,6 +1724,13 @@ export function App(props: AppProps) {
           source={dongleDetailSource}
           charts={DongleDiagnosticScopes}
           dateFormat={() => settings?.values?.()?.dateFormat}
+          findSerialPort={settings?.findSerialPortForDongle}
+          onOpenSerialConsole={settings?.requestSerialPort
+            ? (portId) => {
+                settings.requestSerialPort!(portId);
+                router.navigate("/settings/serial");
+              }
+            : undefined}
         />
       );
     }
@@ -1838,6 +1865,8 @@ export function App(props: AppProps) {
         onOpenUpdatePrompt={updates ? () => updates.openPrompt() : undefined}
         announcements={announcements}
         dateFormat={() => settings?.values?.()?.dateFormat}
+        serialBackground={settings?.serialBackgroundStatus}
+        onDisconnectSerial={settings?.disconnectSerial}
         updateBanner={(
           <If when={platform.os === "linux" && store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
             <View testID="linux-udev-banner" class="gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">

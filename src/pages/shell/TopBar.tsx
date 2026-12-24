@@ -5,6 +5,7 @@ import { AnnouncementCenterButton, QuickSearchDialog } from "../../components";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import type { AnnouncementsController } from "../../desktop";
 import type { DateFormatPreference } from "../../lib/dateFormat";
+import type { SerialBackgroundStatus } from "../settings";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
 import { APP_NAME, APP_VERSION, DOCS_LINKS } from "../../brand";
@@ -38,6 +39,9 @@ export interface TopBarProps {
   onOpenUpdatePrompt?: () => void;
   announcements?: AnnouncementsController;
   dateFormat?: () => DateFormatPreference | undefined;
+  /** Active background serial console state shown when navigating away from `/settings/serial`. */
+  serialBackground?: () => SerialBackgroundStatus;
+  onDisconnectSerial?: () => void | Promise<void>;
   updateBanner?: JSX.Element;
 }
 
@@ -336,6 +340,60 @@ export function TopBar(props: TopBarProps) {
                 </View>
               )}
             </If>
+          </If>
+          <If when={!props.wizardMode && props.router.route() !== "/settings/serial" && props.serialBackground?.().active}>
+            {() => {
+              const status = () => props.serialBackground!();
+              const reconnecting = () => status().reconnecting;
+              const pillLabel = () => props.store.t(
+                reconnecting() ? "settings-serial-topbar-reconnecting" : "settings-serial-topbar-active",
+                { port: status().label ?? status().portId ?? "" },
+              );
+              const toneBg = () => reconnecting() ? "bg-warning/15" : "bg-success/15";
+              const toneText = () => reconnecting() ? "text-warning-text" : "text-success";
+              const toneHover = () => reconnecting() ? "hover:bg-warning/25" : "hover:bg-success/25";
+              const iconTone = () => reconnecting() ? "warning-text" : "success";
+              return (
+                <View
+                  testID="topbar-serial-pill"
+                  desktop={{ windowDrag: false }}
+                  class={`min-h-[22px] shrink-0 flex-row items-center overflow-hidden rounded-md ${toneBg()}`}
+                >
+                  <Button
+                    testID="topbar-serial-open"
+                    role="link"
+                    variant="ghost"
+                    size="sm"
+                    accessibilityLabel={pillLabel()}
+                    tooltip={<Tooltip label={pillLabel()} />}
+                    class={`min-h-0 h-[22px] shrink-0 items-center justify-center gap-1 rounded-none px-2 py-0 ${toneHover()}`}
+                    onPress={() => { props.router.navigate("/settings/serial"); }}
+                  >
+                    <Icon name={reconnecting() ? "clock" : "usb"} size={12} tone={iconTone()} />
+                    <Text
+                      style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                      class={`max-w-36 shrink self-stretch truncate text-(length:--type-xs) font-semibold leading-tight ${toneText()}`}
+                    >
+                      {pillLabel()}
+                    </Text>
+                  </Button>
+                  <If when={props.onDisconnectSerial}>
+                    <View class="h-3 w-px shrink-0 bg-border/60" />
+                    <Button
+                      testID="topbar-serial-disconnect"
+                      variant="ghost"
+                      size="sm"
+                      accessibilityLabel={props.store.t("settings-serial-topbar-disconnect")}
+                      tooltip={<Tooltip label={props.store.t("settings-serial-topbar-disconnect")} />}
+                      class={`min-h-0 h-[22px] w-[22px] shrink-0 items-center justify-center rounded-none p-0 ${toneHover()}`}
+                      onPress={() => { void props.onDisconnectSerial?.(); }}
+                    >
+                      <Icon name="close" size={11} tone={iconTone()} />
+                    </Button>
+                  </If>
+                </View>
+              );
+            }}
           </If>
           <If when={props.wizardMode ? null : (props.availableUpdateVersion?.() ?? null)}>
             {(version) => (

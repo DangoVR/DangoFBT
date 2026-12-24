@@ -4,18 +4,20 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use dangofbt_protocol::serial_ota::{SerialCommand, SerialDeviceKind};
+use dangofbt_protocol::serial_ota::SerialCommand;
+pub use dangofbt_protocol::serial_ota::SerialDeviceKind;
 use serialport::{SerialPort, SerialPortType};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(100);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 const RECONNECT_WINDOW: Duration = Duration::from_secs(12);
-const MAX_LINES: usize = 500;
+const MAX_LINES: usize = 2000;
+const MAX_RETAINED_PORTS: usize = 16;
 // A device that emits binary data or never terminates a line must not grow the reader buffer.
 const MAX_LINE_BYTES: usize = 4096;
 /// Upstream keepalive grace period before an unrenewed remote serial lease is reclaimed.
@@ -28,13 +30,35 @@ pub struct SerialPortInfo {
     pub label: String,
     pub vid: Option<u16>,
     pub pid: Option<u16>,
+    pub serial_number: Option<String>,
+    pub product: Option<String>,
     pub kind: SerialDeviceKind,
     pub commands: Vec<&'static str>,
 }
 
 impl SerialPortInfo {
+    fn same_usb_identity(&self, other: &Self) -> bool {
+        self.vid.is_some()
+            && self.vid == other.vid
+            && self.pid == other.pid
+            && self
+                .serial_number
+                .as_deref()
+                .zip(other.serial_number.as_deref())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+
     fn same_device(&self, other: &Self) -> bool {
-        self.id == other.id && self.vid == other.vid && self.pid == other.pid
+        if self.id != other.id || self.vid != other.vid || self.pid != other.pid {
+            return false;
+        }
+        match (
+            self.serial_number.as_deref(),
+            other.serial_number.as_deref(),
+        ) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => true,
+        }
     }
 }
 
@@ -130,16 +154,110 @@ pub struct WifiScanSnapshot {
     pub networks: Vec<WifiScanNetwork>,
 }
 
-/// Current device list, requested and actual port, and the entire retained console tail.
+/// Origin classification for one line in a serial console ring.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SerialLineKind {
+    #[default]
+    Device,
+    Command,
+    System,
+}
+
+impl SerialLineKind {
+    /// Returns the wire-format line kind string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Device => "device",
+            Self::Command => "command",
+            Self::System => "system",
+        }
+    }
+}
+
+/// Structured lifecycle or transport event emitted into a port's log stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialSystemEvent {
+    Connected { port_id: String, baud: u32 },
+    Reconnected { port_id: String, baud: u32 },
+    Disconnected,
+    ConnectionLost { reason: String },
+    ReconnectFailed { port_id: String, reason: String },
+    OpenFailed { port_id: String, reason: String },
+    ScanFailed { reason: String },
+    PausedForTool,
+    ResumedAfterTool { port_id: String, baud: u32 },
+}
+
+impl SerialSystemEvent {
+    /// Returns the wire-format event identifier.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Connected { .. } => "connected",
+            Self::Reconnected { .. } => "reconnected",
+            Self::Disconnected => "disconnected",
+            Self::ConnectionLost { .. } => "connection_lost",
+            Self::ReconnectFailed { .. } => "reconnect_failed",
+            Self::OpenFailed { .. } => "open_failed",
+            Self::ScanFailed { .. } => "scan_failed",
+            Self::PausedForTool => "paused_for_tool",
+            Self::ResumedAfterTool { .. } => "resumed_after_tool",
+        }
+    }
+
+    /// Returns a human-readable plain-text fallback for logs, search, and headless callers.
+    #[must_use]
+    pub fn fallback_text(&self) -> String {
+        match self {
+            Self::Connected { port_id, baud } => format!("Connected to {port_id} ({baud} baud)"),
+            Self::Reconnected { port_id, baud } => {
+                format!("Reconnected to {port_id} ({baud} baud)")
+            }
+            Self::Disconnected => "Disconnected".into(),
+            Self::ConnectionLost { reason } => {
+                format!("Connection lost ({reason}); reconnecting...")
+            }
+            Self::ReconnectFailed { port_id, reason } => {
+                format!("cannot reconnect {port_id}: {reason}")
+            }
+            Self::OpenFailed { port_id, reason } => format!("cannot open {port_id}: {reason}"),
+            Self::ScanFailed { reason } => format!("cannot enumerate serial ports: {reason}"),
+            Self::PausedForTool => "Paused while another tool uses the serial port".into(),
+            Self::ResumedAfterTool { port_id, baud } => {
+                format!("Resumed connection to {port_id} ({baud} baud)")
+            }
+        }
+    }
+}
+
+/// One retained line in a port's serial console ring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialLineEntry {
+    pub id: u64,
+    pub time_ms: u64,
+    pub kind: SerialLineKind,
+    pub text: String,
+    pub event: Option<SerialSystemEvent>,
+}
+
+/// Current device list, requested and actual port, and the retained console tail for the viewed port.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SerialConsoleSnapshot {
     pub ports: Vec<SerialPortInfo>,
+    /// Unplugged ports that still have retained logs in memory.
+    pub offline_logged_ports: Vec<SerialPortInfo>,
+    /// Retained line count per port ID across both online and offline ports.
+    pub port_log_counts: BTreeMap<String, usize>,
     /// `None` means automatic selection, even when a device is open.
     pub selection: Option<String>,
+    /// Port whose retained logs are currently surfaced in `lines`, even when disconnected.
+    pub viewed_port: Option<String>,
     pub opened_port: Option<SerialPortInfo>,
     pub reconnecting: bool,
-    pub lines: Vec<(u64, String)>,
-    pub line_timestamps_ms: Vec<u64>,
+    pub lines_revision: u64,
+    pub line_count: usize,
+    pub lines: Vec<SerialLineEntry>,
     pub wifi_scan: WifiScanSnapshot,
 }
 
@@ -202,34 +320,55 @@ fn product_name<'a>(product: &'a str, id: &str) -> Option<&'a str> {
     Some(name)
 }
 
-fn describe_port(id: String, usb: Option<(u16, u16, Option<&str>)>) -> SerialPortInfo {
-    let (vid, pid, kind, label) = if let Some((vid, pid, product)) = usb {
-        let kind = SerialDeviceKind::from_usb_ids(vid, pid);
-        let name = product
-            .and_then(|value| product_name(value, &id))
-            .unwrap_or(match kind {
+fn clean_serial_number(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    // Windows synthesizes composite instance IDs containing '&' when a USB device lacks iSerialNumber.
+    if trimmed.is_empty() || trimmed.contains('&') {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn describe_port(
+    id: String,
+    usb: Option<(u16, u16, Option<&str>, Option<&str>)>,
+) -> SerialPortInfo {
+    let (vid, pid, serial_number, product_clean, kind, label) =
+        if let Some((vid, pid, product, serial_number)) = usb {
+            let kind = SerialDeviceKind::from_usb_ids(vid, pid);
+            let cleaned_product = product.and_then(|value| product_name(value, &id));
+            let name = cleaned_product.unwrap_or(match kind {
                 SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
                 SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
                 SerialDeviceKind::NativeUsbNrf => "Native nRF USB",
                 SerialDeviceKind::EspBridge => "ESP serial bridge",
                 SerialDeviceKind::Other => "",
             });
-        let label = if name.is_empty() {
-            format!("{id} (VID:{vid:04X} PID:{pid:04X})")
-        } else if id.starts_with('/') {
-            format!("{name} — {id} (VID:{vid:04X} PID:{pid:04X})")
+            let label = if name.is_empty() {
+                format!("{id} (VID:{vid:04X} PID:{pid:04X})")
+            } else if id.starts_with('/') {
+                format!("{name} — {id} (VID:{vid:04X} PID:{pid:04X})")
+            } else {
+                format!("{id} — {name} (VID:{vid:04X} PID:{pid:04X})")
+            };
+            (
+                Some(vid),
+                Some(pid),
+                clean_serial_number(serial_number),
+                cleaned_product.map(str::to_owned),
+                kind,
+                label,
+            )
         } else {
-            format!("{id} — {name} (VID:{vid:04X} PID:{pid:04X})")
+            (None, None, None, None, SerialDeviceKind::Other, id.clone())
         };
-        (Some(vid), Some(pid), kind, label)
-    } else {
-        (None, None, SerialDeviceKind::Other, id.clone())
-    };
     SerialPortInfo {
         id,
         label,
         vid,
         pid,
+        serial_number,
+        product: product_clean,
         kind,
         commands: commands(kind).iter().map(|&(name, _)| name).collect(),
     }
@@ -246,7 +385,12 @@ fn scan_ports() -> serialport::Result<Vec<SerialPortInfo>> {
         .map(|port| match port.port_type {
             SerialPortType::UsbPort(usb) => describe_port(
                 port.port_name,
-                Some((usb.vid, usb.pid, usb.product.as_deref())),
+                Some((
+                    usb.vid,
+                    usb.pid,
+                    usb.product.as_deref(),
+                    usb.serial_number.as_deref(),
+                )),
             ),
             _ => describe_port(port.port_name, None),
         })
@@ -506,40 +650,102 @@ fn now_epoch_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct LineRing {
-    next_id: u64,
-    entries: VecDeque<(u64, u64, String)>,
+    next_id: Arc<AtomicU64>,
+    global_revision: Arc<AtomicU64>,
+    entries: VecDeque<SerialLineEntry>,
     wifi_scan: WifiScanTracker,
 }
 
+impl Default for LineRing {
+    fn default() -> Self {
+        Self::with_counters(Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)))
+    }
+}
+
 impl LineRing {
-    fn push(&mut self, text: String) -> u64 {
-        self.wifi_scan.observe_line(&text);
+    fn with_counters(next_id: Arc<AtomicU64>, global_revision: Arc<AtomicU64>) -> Self {
+        Self {
+            next_id,
+            global_revision,
+            entries: VecDeque::new(),
+            wifi_scan: WifiScanTracker::default(),
+        }
+    }
+
+    fn bump_revision(&self) {
+        self.global_revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn push_entry(
+        &mut self,
+        kind: SerialLineKind,
+        text: String,
+        event: Option<SerialSystemEvent>,
+    ) -> u64 {
+        if kind == SerialLineKind::Device {
+            self.wifi_scan.observe_line(&text);
+        }
         if self.entries.len() == MAX_LINES {
             self.entries.pop_front();
         }
-        let id = self.next_id;
-        self.entries.push_back((id, now_epoch_ms(), text));
-        self.next_id += 1;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.entries.push_back(SerialLineEntry {
+            id,
+            time_ms: now_epoch_ms(),
+            kind,
+            text,
+            event,
+        });
+        self.bump_revision();
         id
+    }
+
+    fn push(&mut self, text: String) -> u64 {
+        self.push_entry(SerialLineKind::Device, text, None)
+    }
+
+    fn push_command(&mut self, command_line: &str, starts_wifi_scan: bool) -> u64 {
+        let id = self.push_entry(SerialLineKind::Command, format!("> {command_line}"), None);
+        if starts_wifi_scan {
+            self.wifi_scan.begin_scan();
+        }
+        id
+    }
+
+    fn push_system(&mut self, event: SerialSystemEvent) -> u64 {
+        let text = event.fallback_text();
+        self.push_entry(SerialLineKind::System, text, Some(event))
     }
 
     fn update_or_push(&mut self, id: Option<u64>, text: String) -> u64 {
         self.wifi_scan.observe_line(&text);
         if let Some(id) = id
-            && let Some(entry) = self.entries.iter_mut().rev().find(|(eid, _, _)| *eid == id)
+            && let Some(entry) = self
+                .entries
+                .iter_mut()
+                .rev()
+                .find(|entry| entry.id == id && entry.kind == SerialLineKind::Device)
         {
-            entry.1 = now_epoch_ms();
-            entry.2 = text;
+            entry.time_ms = now_epoch_ms();
+            entry.text = text;
+            self.bump_revision();
             return id;
         }
         self.push(text)
     }
 
-    fn clear_all(&mut self) {
-        self.entries.clear();
+    fn reset_wifi_scan(&mut self) {
         self.wifi_scan.reset();
+    }
+
+    fn clear_all(&mut self) {
+        if !self.entries.is_empty() || self.wifi_scan.status != WifiScanStatus::Idle {
+            self.entries.clear();
+            self.wifi_scan.reset();
+            self.bump_revision();
+        }
     }
 }
 
@@ -1157,9 +1363,11 @@ fn spawn_reader(
     stop: Arc<AtomicBool>,
     lines: Arc<Mutex<LineRing>>,
 ) -> io::Result<JoinHandle<io::Result<()>>> {
-    // A handshake belongs to one device. Retire its predecessor's tail before the
-    // new reader or the first snapshot can see it; next_id spans sessions.
-    lines.lock().expect("serial line ring poisoned").clear_all();
+    // Reset only the transient Wi-Fi scan parser so per-port console history stays intact across reconnects.
+    lines
+        .lock()
+        .expect("serial line ring poisoned")
+        .reset_wifi_scan();
     thread::Builder::new()
         .name("serial-console".into())
         .spawn(move || read_lines(input, &stop, &lines))
@@ -1167,6 +1375,7 @@ fn spawn_reader(
 
 struct OpenPort {
     info: SerialPortInfo,
+    ring: Arc<Mutex<LineRing>>,
     writer: Box<dyn Write + Send>,
     stop: Arc<AtomicBool>,
     reader: JoinHandle<io::Result<()>>,
@@ -1192,20 +1401,21 @@ impl OpenPort {
         let reader = spawn_reader(input, Arc::clone(&stop), Arc::clone(lines))?;
         Ok(Self {
             info: info.clone(),
+            ring: Arc::clone(lines),
             writer,
             stop,
             reader,
         })
     }
 
-    fn close(self) -> (SerialPortInfo, io::Result<()>) {
+    fn close(self) -> (SerialPortInfo, Arc<Mutex<LineRing>>, io::Result<()>) {
         self.stop.store(true, Ordering::Relaxed);
         drop(self.writer);
         let result = self
             .reader
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("serial reader panicked")));
-        (self.info, result)
+        (self.info, self.ring, result)
     }
 }
 
@@ -1218,36 +1428,38 @@ struct Recovery {
 }
 
 impl Recovery {
-    fn retry(
+    fn find_candidate<'a>(&self, ports: &'a [SerialPortInfo]) -> Option<&'a SerialPortInfo> {
+        if let Some(exact) = ports.iter().find(|port| port.same_device(&self.target)) {
+            return Some(exact);
+        }
+        if self.target.serial_number.is_some() {
+            let mut matches = ports
+                .iter()
+                .filter(|port| port.same_usb_identity(&self.target));
+            let first = matches.next()?;
+            if matches.next().is_none() {
+                return Some(first);
+            }
+        }
+        None
+    }
+
+    fn due_candidate<'a>(
         &mut self,
         now: Instant,
-        ports: &[SerialPortInfo],
-        open: impl FnOnce(&SerialPortInfo) -> serialport::Result<OpenPort>,
-    ) -> Result<Option<OpenPort>, String> {
+        ports: &'a [SerialPortInfo],
+    ) -> Result<Option<&'a SerialPortInfo>, String> {
         if now >= self.deadline {
-            return Err(format!(
-                "cannot reconnect {}: {}",
-                self.target.id, self.reason
-            ));
+            return Err(self.reason.clone());
         }
         if now < self.retry_at {
             return Ok(None);
         }
-        let Some(port) = ports.iter().find(|port| port.same_device(&self.target)) else {
+        let Some(port) = self.find_candidate(ports) else {
             return Ok(None);
         };
         self.retry_at = now + RECONNECT_INTERVAL;
-        match open(port) {
-            Ok(open) => Ok(Some(open)),
-            Err(err) if err.kind() == serialport::ErrorKind::InvalidInput => {
-                Err(format!("cannot reconnect {}: {err}", port.id))
-            }
-            // The OS may enumerate a returning port before it accepts opens or DCB changes.
-            Err(err) => {
-                self.reason = err.description;
-                Ok(None)
-            }
-        }
+        Ok(Some(port))
     }
 }
 
@@ -1262,18 +1474,55 @@ fn console_candidate<'a>(
     }
 }
 
-/// Discovers system ports passively and owns at most one explicitly started console session.
-#[derive(Debug, Default)]
+#[derive(Debug)]
+struct PortHistory {
+    info: SerialPortInfo,
+    ring: Arc<Mutex<LineRing>>,
+    last_touched: Instant,
+}
+
+/// Discovers system ports passively, owns at most one active console session,
+/// and retains bounded per-port log history across port switches, disconnects, and reconnects.
+#[derive(Debug)]
 pub struct SerialConsoleManager {
     baud: Option<u32>,
     selection: Option<String>,
+    viewed_port: Option<String>,
     opened: Option<OpenPort>,
     recovery: Option<Recovery>,
     // A manual start or disappearance from enumeration makes a failed port eligible again.
     failed: Option<SerialPortInfo>,
     scan_error: Option<String>,
     lease_deadline: Option<Instant>,
-    lines: Arc<Mutex<LineRing>>,
+    next_id: Arc<AtomicU64>,
+    global_revision: Arc<AtomicU64>,
+    histories: HashMap<String, PortHistory>,
+    system_ring: Arc<Mutex<LineRing>>,
+}
+
+impl Default for SerialConsoleManager {
+    fn default() -> Self {
+        let next_id = Arc::new(AtomicU64::new(0));
+        let global_revision = Arc::new(AtomicU64::new(0));
+        let system_ring = Arc::new(Mutex::new(LineRing::with_counters(
+            Arc::clone(&next_id),
+            Arc::clone(&global_revision),
+        )));
+        Self {
+            baud: None,
+            selection: None,
+            viewed_port: None,
+            opened: None,
+            recovery: None,
+            failed: None,
+            scan_error: None,
+            lease_deadline: None,
+            next_id,
+            global_revision,
+            histories: HashMap::new(),
+            system_ring,
+        }
+    }
 }
 
 impl SerialConsoleManager {
@@ -1285,7 +1534,18 @@ impl SerialConsoleManager {
         baud: u32,
     ) -> Result<SerialConsoleSnapshot, String> {
         let ports = self.discover();
-        self.start_ports(selection, baud, ports, OpenPort::open)
+        self.start_ports(selection, baud, ports, false, OpenPort::open)
+    }
+
+    /// Reopens a console after an external tool (such as Wi-Fi provisioning) finishes,
+    /// appending a resumed lifecycle entry instead of a generic connect line.
+    pub fn resume_after_tool(
+        &mut self,
+        selection: Option<&str>,
+        baud: u32,
+    ) -> Result<SerialConsoleSnapshot, String> {
+        let ports = self.discover();
+        self.start_ports(selection, baud, ports, true, OpenPort::open)
     }
 
     fn start_ports(
@@ -1293,8 +1553,13 @@ impl SerialConsoleManager {
         selection: Option<&str>,
         baud: u32,
         ports: Result<Vec<SerialPortInfo>, String>,
+        resumed_after_tool: bool,
         open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
     ) -> Result<SerialConsoleSnapshot, String> {
+        let now = Instant::now();
+        if let Ok(list) = &ports {
+            self.refresh_history_metadata(list);
+        }
         let initial = console_candidate(ports.as_deref().unwrap_or_default(), selection);
         // Reject unsafe settings before disturbing a running session, including idle Auto.
         open_lines(
@@ -1302,28 +1567,34 @@ impl SerialConsoleManager {
             baud,
         )?;
         if self.baud != Some(baud) {
-            self.close_port();
+            self.close_port(true);
         }
         self.baud = Some(baud);
         self.selection = selection.map(str::to_owned);
-        self.reap(Instant::now(), None);
+        self.reap(now, None);
         self.recovery = None;
         self.failed = None;
         if let Err(err) = ports {
-            if selection.is_some() {
-                self.close_port();
+            if let Some(id) = selection {
+                self.set_viewed_port(Some(id.to_owned()));
+                self.close_port(true);
                 return Err(err);
             }
-            return Ok(self.snapshot(Vec::new()));
+            return Ok(self.snapshot(Vec::new(), true));
         }
-        let result = self.reconcile(initial, baud, open);
+        if let Some(id) = selection {
+            self.set_viewed_port(Some(id.to_owned()));
+        } else if initial.is_none() {
+            self.set_viewed_port(None);
+        }
+        let result = self.reconcile(initial, baud, now, resumed_after_tool, open);
         if let Some(id) = selection {
             result?;
             if self.opened.is_none() {
                 return Err(format!("serial port {id} is not available"));
             }
         }
-        Ok(self.snapshot(ports?))
+        Ok(self.snapshot(ports?, true))
     }
 
     /// Starts a console session governed by the upstream 15-second remote keepalive lease.
@@ -1364,15 +1635,26 @@ impl SerialConsoleManager {
     /// Lists ports without opening any until started, then also reconciles hotplug and reader exit.
     pub fn poll(&mut self) -> SerialConsoleSnapshot {
         let ports = self.discover().ok();
-        self.poll_ports(ports, Instant::now(), OpenPort::open)
+        self.poll_ports(ports, Instant::now(), true, OpenPort::open)
+    }
+
+    /// Reconciles hotplug and reconnect state like [`Self::poll`], but omits the `lines` payload
+    /// for lightweight background status polling while the console page is not visible.
+    pub fn poll_status(&mut self) -> SerialConsoleSnapshot {
+        let ports = self.discover().ok();
+        self.poll_ports(ports, Instant::now(), false, OpenPort::open)
     }
 
     fn poll_ports(
         &mut self,
         ports: Option<Vec<SerialPortInfo>>,
         now: Instant,
+        include_lines: bool,
         open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
     ) -> SerialConsoleSnapshot {
+        if let Some(list) = &ports {
+            self.refresh_history_metadata(list);
+        }
         self.expire_lease_if_needed(now);
         self.reap(now, ports.as_deref());
         if let Some(baud) = self.baud {
@@ -1381,25 +1663,173 @@ impl SerialConsoleManager {
                 if self.recovery.as_ref().is_some_and(|r| now >= r.retry_at) {
                     self.recovery = None;
                 }
-            } else if let Some(recovery) = &mut self.recovery {
-                match recovery.retry(now, ports.as_deref().unwrap_or_default(), |port| {
-                    open(port, baud, &self.lines)
-                }) {
-                    Ok(open) => self.opened = open,
-                    Err(err) => {
+            } else if self.recovery.is_some() {
+                let candidate = {
+                    let recovery = self.recovery.as_mut().expect("checked Some");
+                    recovery
+                        .due_candidate(now, ports.as_deref().unwrap_or_default())
+                        .map(|port| port.cloned())
+                };
+                match candidate {
+                    Ok(Some(port)) => {
+                        let old_id = self
+                            .recovery
+                            .as_ref()
+                            .expect("checked Some")
+                            .target
+                            .id
+                            .clone();
+                        let ring = self.migrate_or_ensure_port_ring(&old_id, &port, now);
+                        match open(&port, baud, &ring) {
+                            Ok(opened) => {
+                                self.set_viewed_port(Some(opened.info.id.clone()));
+                                ring.lock().expect("serial line ring poisoned").push_system(
+                                    SerialSystemEvent::Reconnected {
+                                        port_id: opened.info.id.clone(),
+                                        baud,
+                                    },
+                                );
+                                self.opened = Some(opened);
+                            }
+                            Err(err) if err.kind() == serialport::ErrorKind::InvalidInput => {
+                                let reason = err.to_string();
+                                self.baud = None;
+                                self.recovery = None;
+                                self.set_viewed_port(Some(port.id.clone()));
+                                ring.lock().expect("serial line ring poisoned").push_system(
+                                    SerialSystemEvent::ReconnectFailed {
+                                        port_id: port.id,
+                                        reason,
+                                    },
+                                );
+                            }
+                            // The OS may enumerate a returning port before it accepts opens or DCB changes.
+                            Err(err) => {
+                                if let Some(recovery) = self.recovery.as_mut() {
+                                    recovery.reason = err.description;
+                                }
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(reason) => {
+                        let target = self.recovery.take().expect("checked Some").target;
                         self.baud = None;
-                        self.recovery = None;
-                        self.record(err);
+                        self.set_viewed_port(Some(target.id.clone()));
+                        self.record_system_for_port(
+                            &target,
+                            now,
+                            SerialSystemEvent::ReconnectFailed {
+                                port_id: target.id.clone(),
+                                reason,
+                            },
+                        );
                     }
                 }
             } else if let Some(ports) = &ports {
                 self.failed
                     .take_if(|failed| !ports.iter().any(|port| port.same_device(failed)));
                 let candidate = console_candidate(ports, self.selection.as_deref());
-                let _ = self.reconcile(candidate, baud, open);
+                let _ = self.reconcile(candidate, baud, now, false, open);
             }
         }
-        self.snapshot(ports.unwrap_or_default())
+        self.snapshot(ports.unwrap_or_default(), include_lines)
+    }
+
+    fn set_viewed_port(&mut self, next: Option<String>) {
+        if self.viewed_port != next {
+            self.viewed_port = next;
+            self.global_revision.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn refresh_history_metadata(&mut self, ports: &[SerialPortInfo]) {
+        for port in ports {
+            if let Some(entry) = self.histories.get_mut(&port.id) {
+                entry.info = port.clone();
+            }
+        }
+    }
+
+    fn ensure_port_ring(&mut self, info: &SerialPortInfo, now: Instant) -> Arc<Mutex<LineRing>> {
+        if let Some(entry) = self.histories.get_mut(&info.id) {
+            entry.info = info.clone();
+            entry.last_touched = now;
+            return Arc::clone(&entry.ring);
+        }
+        let ring = Arc::new(Mutex::new(LineRing::with_counters(
+            Arc::clone(&self.next_id),
+            Arc::clone(&self.global_revision),
+        )));
+        self.histories.insert(
+            info.id.clone(),
+            PortHistory {
+                info: info.clone(),
+                ring: Arc::clone(&ring),
+                last_touched: now,
+            },
+        );
+        self.evict_histories_if_needed();
+        ring
+    }
+
+    fn migrate_or_ensure_port_ring(
+        &mut self,
+        old_id: &str,
+        new_info: &SerialPortInfo,
+        now: Instant,
+    ) -> Arc<Mutex<LineRing>> {
+        if old_id != new_info.id
+            && !self.histories.contains_key(&new_info.id)
+            && let Some(mut old) = self.histories.remove(old_id)
+        {
+            old.info = new_info.clone();
+            old.last_touched = now;
+            let ring = Arc::clone(&old.ring);
+            self.histories.insert(new_info.id.clone(), old);
+            if self.selection.as_deref() == Some(old_id) {
+                self.selection = Some(new_info.id.clone());
+            }
+            if self.viewed_port.as_deref() == Some(old_id) {
+                self.viewed_port = Some(new_info.id.clone());
+            }
+            self.global_revision.fetch_add(1, Ordering::Relaxed);
+            return ring;
+        }
+        self.ensure_port_ring(new_info, now)
+    }
+
+    fn evict_histories_if_needed(&mut self) {
+        while self.histories.len() > MAX_RETAINED_PORTS {
+            let active_open = self.opened.as_ref().map(|o| o.info.id.as_str());
+            let active_recovery = self.recovery.as_ref().map(|r| r.target.id.as_str());
+            let viewed = self.viewed_port.as_deref();
+            let candidate = self
+                .histories
+                .iter()
+                .filter(|(id, _)| {
+                    let id = id.as_str();
+                    Some(id) != active_open && Some(id) != active_recovery && Some(id) != viewed
+                })
+                .min_by_key(|(_, entry)| entry.last_touched)
+                .map(|(id, _)| id.clone());
+            let Some(victim) = candidate else {
+                break;
+            };
+            self.histories.remove(&victim);
+        }
+    }
+
+    fn record_system_for_port(
+        &mut self,
+        info: &SerialPortInfo,
+        now: Instant,
+        event: SerialSystemEvent,
+    ) {
+        let ring = self.ensure_port_ring(info, now);
+        ring.lock()
+            .expect("serial line ring poisoned")
+            .push_system(event);
     }
 
     fn discover(&mut self) -> Result<Vec<SerialPortInfo>, String> {
@@ -1409,12 +1839,16 @@ impl SerialConsoleManager {
                 Ok(ports)
             }
             Err(err) => {
-                let err = format!("cannot enumerate serial ports: {err}");
-                if self.scan_error.as_ref() != Some(&err) {
-                    self.record(err.clone());
-                    self.scan_error = Some(err.clone());
+                let reason = err.to_string();
+                let formatted = format!("cannot enumerate serial ports: {reason}");
+                if self.scan_error.as_ref() != Some(&formatted) {
+                    self.system_ring
+                        .lock()
+                        .expect("serial line ring poisoned")
+                        .push_system(SerialSystemEvent::ScanFailed { reason });
+                    self.scan_error = Some(formatted.clone());
                 }
-                Err(err)
+                Err(formatted)
             }
         }
     }
@@ -1423,10 +1857,12 @@ impl SerialConsoleManager {
         &mut self,
         candidate: Option<&SerialPortInfo>,
         baud: u32,
+        now: Instant,
+        resumed_after_tool: bool,
         open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
     ) -> Result<(), String> {
         let Some(port) = candidate else {
-            self.close_port();
+            self.close_port(true);
             return Ok(());
         };
         if self
@@ -1434,9 +1870,10 @@ impl SerialConsoleManager {
             .as_ref()
             .is_some_and(|current| current.info.same_device(port))
         {
+            self.set_viewed_port(Some(port.id.clone()));
             return Ok(());
         }
-        self.close_port();
+        self.close_port(true);
         if self
             .failed
             .as_ref()
@@ -1444,15 +1881,37 @@ impl SerialConsoleManager {
         {
             return Ok(());
         }
-        match open(port, baud, &self.lines) {
-            Ok(open) => {
-                self.opened = Some(open);
+        let ring = self.ensure_port_ring(port, now);
+        self.set_viewed_port(Some(port.id.clone()));
+        match open(port, baud, &ring) {
+            Ok(opened) => {
+                let event = if resumed_after_tool {
+                    SerialSystemEvent::ResumedAfterTool {
+                        port_id: opened.info.id.clone(),
+                        baud,
+                    }
+                } else {
+                    SerialSystemEvent::Connected {
+                        port_id: opened.info.id.clone(),
+                        baud,
+                    }
+                };
+                ring.lock()
+                    .expect("serial line ring poisoned")
+                    .push_system(event);
+                self.opened = Some(opened);
                 Ok(())
             }
             Err(err) => {
                 self.failed = Some(port.clone());
-                let message = format!("cannot open {}: {err}", port.id);
-                self.record(message.clone());
+                let reason = err.to_string();
+                let message = format!("cannot open {}: {reason}", port.id);
+                ring.lock().expect("serial line ring poisoned").push_system(
+                    SerialSystemEvent::OpenFailed {
+                        port_id: port.id.clone(),
+                        reason,
+                    },
+                );
                 Err(message)
             }
         }
@@ -1463,7 +1922,16 @@ impl SerialConsoleManager {
             open.reader.is_finished()
                 || ports.is_some_and(|ports| !ports.iter().any(|p| p.same_device(&open.info)))
         }) {
-            let (target, result) = open.close();
+            let (target, ring, result) = open.close();
+            self.set_viewed_port(Some(target.id.clone()));
+            let reason = result
+                .err()
+                .map_or_else(|| "port disappeared".into(), |err| err.to_string());
+            ring.lock().expect("serial line ring poisoned").push_system(
+                SerialSystemEvent::ConnectionLost {
+                    reason: reason.clone(),
+                },
+            );
             self.recovery = Some(Recovery {
                 target,
                 retry_at: now + RECONNECT_INTERVAL,
@@ -1471,42 +1939,95 @@ impl SerialConsoleManager {
                     .recovery
                     .as_ref()
                     .map_or(now + RECONNECT_WINDOW, |r| r.deadline),
-                reason: result
-                    .err()
-                    .map_or_else(|| "port disappeared".into(), |err| err.to_string()),
+                reason,
             });
         }
     }
 
-    fn close_port(&mut self) {
-        if let Some(open) = self.opened.take()
-            && let (_, Err(err)) = open.close()
-        {
-            self.record(format!("serial reader stopped: {err}"));
+    fn close_port(&mut self, record_disconnect: bool) {
+        if let Some(open) = self.opened.take() {
+            let (_, ring, result) = open.close();
+            let mut locked = ring.lock().expect("serial line ring poisoned");
+            if let Err(err) = result {
+                locked.push_system(SerialSystemEvent::ConnectionLost {
+                    reason: err.to_string(),
+                });
+            } else if record_disconnect {
+                locked.push_system(SerialSystemEvent::Disconnected);
+            }
         }
     }
 
-    fn record(&self, message: String) {
-        self.lines
-            .lock()
-            .expect("serial line ring poisoned")
-            .push(message);
+    fn active_ring(&self) -> Option<(&str, &Arc<Mutex<LineRing>>)> {
+        let port_id = self
+            .opened
+            .as_ref()
+            .map(|open| open.info.id.as_str())
+            .or_else(|| self.recovery.as_ref().map(|rec| rec.target.id.as_str()))
+            .or(self.viewed_port.as_deref())?;
+        self.histories
+            .get(port_id)
+            .map(|entry| (port_id, &entry.ring))
     }
 
-    fn snapshot(&self, ports: Vec<SerialPortInfo>) -> SerialConsoleSnapshot {
-        let ring = self.lines.lock().expect("serial line ring poisoned");
+    fn snapshot(&self, ports: Vec<SerialPortInfo>, include_lines: bool) -> SerialConsoleSnapshot {
+        let mut port_log_counts = BTreeMap::new();
+        let mut offline_logged_ports = Vec::new();
+        for (id, entry) in &self.histories {
+            let count = entry
+                .ring
+                .lock()
+                .expect("serial line ring poisoned")
+                .entries
+                .len();
+            if count > 0 {
+                port_log_counts.insert(id.clone(), count);
+                if !ports.iter().any(|port| port.id == *id) {
+                    offline_logged_ports.push(entry.info.clone());
+                }
+            }
+        }
+        offline_logged_ports.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+
+        let viewed_port = self
+            .opened
+            .as_ref()
+            .map(|open| open.info.id.clone())
+            .or_else(|| self.recovery.as_ref().map(|rec| rec.target.id.clone()))
+            .or_else(|| self.viewed_port.clone());
+
+        let (line_count, lines, wifi_scan) = if let Some((_, ring)) = self.active_ring() {
+            let locked = ring.lock().expect("serial line ring poisoned");
+            let count = locked.entries.len();
+            let lines = if include_lines {
+                locked.entries.iter().cloned().collect()
+            } else {
+                Vec::new()
+            };
+            (count, lines, locked.wifi_scan.snapshot())
+        } else {
+            let locked = self.system_ring.lock().expect("serial line ring poisoned");
+            let count = locked.entries.len();
+            let lines = if include_lines {
+                locked.entries.iter().cloned().collect()
+            } else {
+                Vec::new()
+            };
+            (count, lines, WifiScanSnapshot::default())
+        };
+
         SerialConsoleSnapshot {
             ports,
+            offline_logged_ports,
+            port_log_counts,
             selection: self.selection.clone(),
+            viewed_port,
             opened_port: self.opened.as_ref().map(|open| open.info.clone()),
             reconnecting: self.opened.is_none() && self.recovery.is_some(),
-            lines: ring
-                .entries
-                .iter()
-                .map(|(id, _, text)| (*id, text.clone()))
-                .collect(),
-            line_timestamps_ms: ring.entries.iter().map(|(_, ts, _)| *ts).collect(),
-            wifi_scan: ring.wifi_scan.snapshot(),
+            lines_revision: self.global_revision.load(Ordering::Relaxed),
+            line_count,
+            lines,
+            wifi_scan,
         }
     }
 
@@ -1519,16 +2040,17 @@ impl SerialConsoleManager {
     }
 
     /// Sends an advertised command only to the specified currently open port
-    /// and echoes the wire command into the console ring.
+    /// and echoes the wire command into that port's console ring.
     pub fn send_command(&mut self, port_id: &str, command: &str) -> Result<(), String> {
         let open = self.opened(port_id)?;
         let wire = encode_command(open.info.kind, command)?;
         open.writer
             .write_all(wire.as_bytes())
             .map_err(|e| format!("writing to {port_id}: {e}"))?;
-        let mut ring = self.lines.lock().expect("serial line ring poisoned");
+        let ring = Arc::clone(&open.ring);
+        let mut locked = ring.lock().expect("serial line ring poisoned");
         record_sent_command(
-            &mut ring,
+            &mut locked,
             wire.trim_end_matches(['\r', '\n']),
             command == "wifi-scan",
         );
@@ -1536,7 +2058,7 @@ impl SerialConsoleManager {
     }
 
     /// Sends a raw user-typed command line (CRLF-terminated) to the specified open port
-    /// and echoes it into the console ring.
+    /// and echoes it into that port's console ring.
     pub fn send_raw_command(&mut self, port_id: &str, command: &str) -> Result<(), String> {
         let trimmed = command.trim_end_matches(['\r', '\n']);
         if trimmed.trim().is_empty() {
@@ -1550,26 +2072,101 @@ impl SerialConsoleManager {
         open.writer
             .write_all(wire.as_bytes())
             .map_err(|e| format!("writing to {port_id}: {e}"))?;
-        let mut ring = self.lines.lock().expect("serial line ring poisoned");
+        let ring = Arc::clone(&open.ring);
+        let mut locked = ring.lock().expect("serial line ring poisoned");
         record_sent_command(
-            &mut ring,
+            &mut locked,
             trimmed,
             trimmed.trim().eq_ignore_ascii_case("GET WIFISCAN"),
         );
         Ok(())
     }
 
-    /// Disconnects the currently open serial port without clearing retained console lines.
+    /// Disconnects the currently open serial port without clearing retained per-port logs.
     /// Subsequent `poll()` calls continue passive port discovery without auto-reopening.
     pub fn disconnect(&mut self) -> SerialConsoleSnapshot {
+        let had_recovery = self.recovery.take();
         self.baud = None;
         self.selection = None;
         self.lease_deadline = None;
-        self.recovery = None;
-        self.close_port();
+        self.close_port(true);
+        if let Some(recovery) = had_recovery {
+            self.set_viewed_port(Some(recovery.target.id.clone()));
+            self.record_system_for_port(
+                &recovery.target,
+                Instant::now(),
+                SerialSystemEvent::Disconnected,
+            );
+        }
         self.failed = None;
         let ports = self.discover().unwrap_or_default();
-        self.snapshot(ports)
+        self.snapshot(ports, true)
+    }
+
+    /// Closes any active serial handle while preserving `selection`, `viewed_port`,
+    /// and all per-port retained logs (used when leaving the console page with background mode off).
+    pub fn close_keeping_history(&mut self) -> SerialConsoleSnapshot {
+        let had_recovery = self.recovery.take();
+        self.baud = None;
+        self.lease_deadline = None;
+        self.close_port(true);
+        if let Some(recovery) = had_recovery {
+            self.set_viewed_port(Some(recovery.target.id.clone()));
+            self.record_system_for_port(
+                &recovery.target,
+                Instant::now(),
+                SerialSystemEvent::Disconnected,
+            );
+        }
+        self.failed = None;
+        let ports = self.discover().unwrap_or_default();
+        self.snapshot(ports, false)
+    }
+
+    /// Temporarily releases the active port so another tool (such as Wi-Fi provisioning)
+    /// can use serial hardware without losing the port's log history.
+    pub fn pause_for_tool(&mut self) -> SerialConsoleSnapshot {
+        let had_recovery = self.recovery.take();
+        self.baud = None;
+        self.lease_deadline = None;
+        if let Some(open) = self.opened.take() {
+            let (info, ring, _) = open.close();
+            self.set_viewed_port(Some(info.id));
+            ring.lock()
+                .expect("serial line ring poisoned")
+                .push_system(SerialSystemEvent::PausedForTool);
+        } else if let Some(recovery) = had_recovery {
+            self.set_viewed_port(Some(recovery.target.id.clone()));
+            self.record_system_for_port(
+                &recovery.target,
+                Instant::now(),
+                SerialSystemEvent::PausedForTool,
+            );
+        }
+        self.failed = None;
+        let ports = self.discover().unwrap_or_default();
+        self.snapshot(ports, false)
+    }
+
+    /// Views retained logs for `port_id` (including offline ports) without opening a serial handle.
+    /// Closes any currently open port so the viewed logs always match the active port state.
+    pub fn inspect_port(&mut self, port_id: Option<&str>) -> SerialConsoleSnapshot {
+        let had_recovery = self.recovery.take();
+        self.baud = None;
+        self.lease_deadline = None;
+        self.close_port(true);
+        if let Some(recovery) = had_recovery {
+            self.record_system_for_port(
+                &recovery.target,
+                Instant::now(),
+                SerialSystemEvent::Disconnected,
+            );
+        }
+        self.failed = None;
+        self.selection = port_id.map(str::to_owned);
+        self.set_viewed_port(port_id.map(str::to_owned));
+        let ports = self.discover().unwrap_or_default();
+        self.snapshot(ports, true)
     }
 
     /// Sends UTF-8 base64 Wi-Fi credentials (`SET BWIFI`) to an ESP provisioning console without echoing the command.
@@ -1586,24 +2183,57 @@ impl SerialConsoleManager {
             .map_err(|e| format!("writing to {port_id}: {e}"))
     }
 
-    /// Clears retained console lines without closing the open port.
-    pub fn clear(&self) {
-        self.lines
-            .lock()
-            .expect("serial line ring poisoned")
-            .clear_all();
+    /// Clears retained logs for the specified port (or the currently active/viewed port when `None`)
+    /// without closing any open port or affecting other ports' histories.
+    pub fn clear_port(&mut self, port_id: Option<&str>) {
+        let target = port_id
+            .map(str::to_owned)
+            .or_else(|| self.opened.as_ref().map(|open| open.info.id.clone()))
+            .or_else(|| self.recovery.as_ref().map(|rec| rec.target.id.clone()))
+            .or_else(|| self.viewed_port.clone());
+        if let Some(id) = target {
+            if let Some(entry) = self.histories.get(&id) {
+                entry
+                    .ring
+                    .lock()
+                    .expect("serial line ring poisoned")
+                    .clear_all();
+            }
+            let is_active = self.opened.as_ref().is_some_and(|o| o.info.id == id)
+                || self.recovery.as_ref().is_some_and(|r| r.target.id == id);
+            if !is_active {
+                self.histories.remove(&id);
+            }
+        } else {
+            self.system_ring
+                .lock()
+                .expect("serial line ring poisoned")
+                .clear_all();
+        }
     }
 
-    /// Returns to passive discovery, joins the timed reader, and releases both serial handles.
+    /// Clears retained console lines for the active or currently viewed port without closing the open port.
+    pub fn clear(&self) {
+        if let Some((_, ring)) = self.active_ring() {
+            ring.lock().expect("serial line ring poisoned").clear_all();
+        } else {
+            self.system_ring
+                .lock()
+                .expect("serial line ring poisoned")
+                .clear_all();
+        }
+    }
+
+    /// Returns to passive discovery, joins the timed reader, and releases both serial handles
+    /// while preserving per-port log histories.
     pub fn stop(&mut self) {
         self.baud = None;
         self.selection = None;
         self.lease_deadline = None;
         self.recovery = None;
-        self.close_port();
+        self.close_port(false);
         self.failed = None;
         self.scan_error = None;
-        self.clear();
     }
 }
 
@@ -1614,10 +2244,7 @@ impl Drop for SerialConsoleManager {
 }
 
 fn record_sent_command(ring: &mut LineRing, command_line: &str, starts_wifi_scan: bool) {
-    ring.push(format!("> {command_line}"));
-    if starts_wifi_scan {
-        ring.wifi_scan.begin_scan();
-    }
+    ring.push_command(command_line, starts_wifi_scan);
 }
 
 #[cfg(test)]
@@ -1625,43 +2252,65 @@ mod tests {
     use super::*;
     use SerialDeviceKind::{EspBridge, NativeUsbNrf, Other, SlimeNrfReceiver, SlimeNrfTracker};
 
+    fn usb_port(
+        id: &str,
+        vid: u16,
+        pid: u16,
+        product: Option<&str>,
+        serial: Option<&str>,
+    ) -> SerialPortInfo {
+        describe_port(id.into(), Some((vid, pid, product, serial)))
+    }
+
     #[test]
     fn serial_labels_show_the_product_and_each_port_once() {
-        let tracker = describe_port(
-            "COM4".into(),
-            Some((0x1209, 0x7692, Some(" SlimeNRF Tracker ProMicro "))),
+        let tracker = usb_port(
+            "COM4",
+            0x1209,
+            0x7692,
+            Some(" SlimeNRF Tracker ProMicro "),
+            Some("AABB1122"),
         );
         assert_eq!(
             tracker.label,
             "COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)"
         );
+        assert_eq!(tracker.serial_number.as_deref(), Some("AABB1122"));
+        assert_eq!(
+            tracker.product.as_deref(),
+            Some("SlimeNRF Tracker ProMicro")
+        );
+
         for product in ["USB 串行设备 (COM4)", "USB Serial Device (COM4)", "  "] {
-            let port = describe_port("COM4".into(), Some((0x1209, 0x7692, Some(product))));
+            let port = usb_port("COM4", 0x1209, 0x7692, Some(product), None);
             assert_eq!(port.label, "COM4 — SlimeNRF Tracker (VID:1209 PID:7692)");
+            assert!(port.product.is_none());
         }
         for id in ["COM5", "COM30"] {
             let friendly_name = format!("Receiver SK ({id})");
-            let port = describe_port(id.into(), Some((0x1209, 0x7690, Some(&friendly_name))));
+            let port = usb_port(id, 0x1209, 0x7690, Some(&friendly_name), None);
             assert_eq!(
                 port.label,
                 format!("{id} — Receiver SK (VID:1209 PID:7690)")
             );
         }
         for id in ["/dev/ttyACM0", "/dev/cu.usbmodem1234"] {
-            let port = describe_port(id.into(), Some((0x1209, 0x7690, Some("Receiver SK"))));
+            let port = usb_port(id, 0x1209, 0x7690, Some("Receiver SK"), Some("1234ABCD"));
             assert_eq!(
                 port.label,
                 format!("Receiver SK — {id} (VID:1209 PID:7690)")
             );
+            assert_eq!(port.serial_number.as_deref(), Some("1234ABCD"));
         }
-        let unknown = describe_port("COM1".into(), Some((0x1209, 0x7691, None)));
+        let unknown = usb_port("COM1", 0x1209, 0x7691, None, Some("6&A694CA9&0&0000"));
         assert_eq!(unknown.label, "COM1 (VID:1209 PID:7691)");
+        assert!(unknown.serial_number.is_none());
         assert_eq!(describe_port("COM1".into(), None).label, "COM1");
     }
 
     #[test]
     fn usb_identity_controls_advertised_commands_and_labels() {
-        let receiver = describe_port("COM5".into(), Some((0x1209, 0x7690, Some("Receiver"))));
+        let receiver = usb_port("COM5", 0x1209, 0x7690, Some("Receiver"), Some("DONGLE01"));
         assert_eq!(receiver.kind, SlimeNrfReceiver);
         assert_eq!(receiver.label, "COM5 — Receiver (VID:1209 PID:7690)");
         assert_eq!((receiver.vid, receiver.pid), (Some(0x1209), Some(0x7690)));
@@ -1671,7 +2320,7 @@ mod tests {
         assert!(!receiver.commands.contains(&"calibrate"));
         assert!(!receiver.commands.contains(&"6-side"));
 
-        let gestures = describe_port("COM8".into(), Some((0x4e76, 0xd201, None)));
+        let gestures = usb_port("COM8", 0x4e76, 0xd201, None, None);
         assert_eq!(gestures.kind, SlimeNrfReceiver);
         assert_eq!(
             gestures.label,
@@ -1680,7 +2329,7 @@ mod tests {
         assert!(gestures.commands.contains(&"pair"));
         assert!(gestures.commands.contains(&"exit"));
 
-        let tracker = describe_port("COM7".into(), Some((0x1209, 0x7692, None)));
+        let tracker = usb_port("COM7", 0x1209, 0x7692, None, None);
         assert_eq!(tracker.kind, SlimeNrfTracker);
         assert_eq!(tracker.label, "COM7 — SlimeNRF Tracker (VID:1209 PID:7692)");
         assert!(tracker.commands.contains(&"calibrate"));
@@ -1688,15 +2337,15 @@ mod tests {
         assert!(tracker.commands.contains(&"clear-pairing"));
         assert!(!tracker.commands.contains(&"exit"));
 
-        let generic_nrf = describe_port("COM9".into(), Some((0x1915, 0x521f, None)));
+        let generic_nrf = usb_port("COM9", 0x1915, 0x521f, None, None);
         assert_eq!(generic_nrf.kind, NativeUsbNrf);
         assert_eq!(generic_nrf.commands, ["get-info", "reboot"]);
 
-        let esp = describe_port("COM6".into(), Some((0x10c4, 0xea60, None)));
+        let esp = usb_port("COM6", 0x10c4, 0xea60, None, None);
         assert_eq!(esp.kind, EspBridge);
         assert!(esp.commands.contains(&"wifi-scan"));
         assert!(esp.commands.contains(&"factory-reset"));
-        for unknown in [None, Some((0x1209, 0x7691, None))] {
+        for unknown in [None, Some((0x1209, 0x7691, None, None))] {
             let port = describe_port("COM1".into(), unknown);
             assert_eq!(port.kind, Other);
             assert_eq!(port.commands, ["get-info", "reboot"]);
@@ -1769,15 +2418,15 @@ mod tests {
         assert_eq!(
             ring.entries
                 .iter()
-                .map(|(_, _, s)| s.as_str())
+                .map(|entry| entry.text.as_str())
                 .collect::<Vec<_>>(),
             ["one", "two", ""]
         );
         decoder.feed(&[b'x'; MAX_LINE_BYTES + 17], &mut ring);
         assert_eq!(decoder.visible_bytes, MAX_LINE_BYTES);
         decoder.feed(b"\nnext\r", &mut ring);
-        assert!(ring.entries[3].2.ends_with('…'));
-        assert_eq!(ring.entries[4].2, "next");
+        assert!(ring.entries[3].text.ends_with('…'));
+        assert_eq!(ring.entries[4].text, "next");
     }
 
     #[test]
@@ -1790,7 +2439,11 @@ mod tests {
                 decoder.feed(chunk, &mut ring);
             }
             decoder.finish(&mut ring);
-            let lines: Vec<&str> = ring.entries.iter().map(|(_, _, s)| s.as_str()).collect();
+            let lines: Vec<&str> = ring
+                .entries
+                .iter()
+                .map(|entry| entry.text.as_str())
+                .collect();
             assert_eq!(
                 lines,
                 [
@@ -1809,36 +2462,47 @@ mod tests {
         let mut ring = LineRing::default();
         decoder.feed(b"Flashing 10%", &mut ring);
         assert_eq!(ring.entries.len(), 1);
-        assert_eq!(ring.entries[0].2, "Flashing 10%");
-        let first_id = ring.entries[0].0;
+        assert_eq!(ring.entries[0].text, "Flashing 10%");
+        let first_id = ring.entries[0].id;
         decoder.feed(b"\rFlashing 100%\r\nDone\n", &mut ring);
         assert_eq!(ring.entries.len(), 2);
-        assert_eq!(ring.entries[0].0, first_id);
-        assert_eq!(ring.entries[0].2, "Flashing 100%");
-        assert_eq!(ring.entries[1].2, "Done");
+        assert_eq!(ring.entries[0].id, first_id);
+        assert_eq!(ring.entries[0].text, "Flashing 100%");
+        assert_eq!(ring.entries[1].text, "Done");
     }
 
     #[test]
-    fn polling_snapshots_retains_the_last_500_lines_and_their_ids() {
-        let manager = SerialConsoleManager::default();
-        for i in 0..MAX_LINES + 7 {
-            manager.record(i.to_string());
+    fn polling_snapshots_retains_the_last_max_lines_and_their_ids() {
+        let mut manager = SerialConsoleManager::default();
+        let port = tracker();
+        let ring = manager.ensure_port_ring(&port, Instant::now());
+        manager.set_viewed_port(Some(port.id.clone()));
+        {
+            let mut locked = ring.lock().unwrap();
+            for i in 0..MAX_LINES + 7 {
+                locked.push(i.to_string());
+            }
         }
-        let snapshot = manager.snapshot(Vec::new());
+        let snapshot = manager.snapshot(vec![port], true);
         assert_eq!(snapshot.lines.len(), MAX_LINES);
-        assert_eq!(snapshot.lines[0], (7, "7".into()));
-        assert_eq!(snapshot.lines.last().unwrap(), &(506, "506".into()));
-        assert_eq!(manager.snapshot(Vec::new()), snapshot);
+        assert_eq!(snapshot.lines[0].id, 7);
+        assert_eq!(snapshot.lines[0].text, "7");
+        let last = snapshot.lines.last().unwrap();
+        assert_eq!(last.id, (MAX_LINES + 6) as u64);
+        assert_eq!(last.text, (MAX_LINES + 6).to_string());
+        assert_eq!(manager.snapshot(snapshot.ports.clone(), true), snapshot);
     }
 
     #[test]
     fn stopped_poll_lists_provisioning_choices_without_attempting_to_open_them() {
         let mut manager = SerialConsoleManager::default();
         let ports = vec![
-            describe_port("A".into(), Some((0x1209, 0x7690, None))),
-            describe_port("B".into(), Some((0x10c4, 0xea60, None))),
+            usb_port("A", 0x1209, 0x7690, None, None),
+            usb_port("B", 0x10c4, 0xea60, None, None),
         ];
-        let snapshot = manager.poll_ports(Some(ports), Instant::now(), |_, _, _| panic!("stopped"));
+        let snapshot = manager.poll_ports(Some(ports), Instant::now(), true, |_, _, _| {
+            panic!("stopped")
+        });
         assert_eq!(snapshot.ports[0].kind, SlimeNrfReceiver);
         assert_eq!(snapshot.ports[1].kind, EspBridge);
         assert!(snapshot.selection.is_none() && snapshot.opened_port.is_none());
@@ -1846,14 +2510,11 @@ mod tests {
     }
 
     #[test]
-    fn new_reader_replaces_previous_device_tail_without_reusing_ids() {
+    fn new_reader_preserves_same_port_tail_without_reusing_ids() {
         let lines = Arc::new(Mutex::new(LineRing::default()));
-        lines
-            .lock()
-            .unwrap()
-            .push("previous device acknowledged Wi-Fi".into());
+        lines.lock().unwrap().push("previous session output".into());
         let reader = spawn_reader(
-            &b"new device ready\n"[..],
+            &b"new session ready\n"[..],
             Arc::new(AtomicBool::new(false)),
             Arc::clone(&lines),
         )
@@ -1863,13 +2524,19 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
         let ring = lines.lock().unwrap();
-        assert_eq!(ring.entries.len(), 1);
-        assert_eq!(ring.entries[0].0, 1);
-        assert_eq!(ring.entries[0].2, "new device ready");
+        assert_eq!(ring.entries.len(), 2);
+        assert_eq!(ring.entries[0].id, 0);
+        assert_eq!(ring.entries[0].text, "previous session output");
+        assert_eq!(ring.entries[1].id, 1);
+        assert_eq!(ring.entries[1].text, "new session ready");
     }
 
     fn tracker() -> SerialPortInfo {
-        describe_port("COM4".into(), Some((0x1209, 0x7692, None)))
+        usb_port("COM4", 0x1209, 0x7692, None, Some("TRACKER04"))
+    }
+
+    fn receiver() -> SerialPortInfo {
+        usb_port("COM5", 0x1209, 0x7690, Some("Dongle A"), Some("DONGLE05"))
     }
 
     fn pipe_port(info: &SerialPortInfo, lines: &Arc<Mutex<LineRing>>) -> OpenPort {
@@ -1877,6 +2544,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         OpenPort {
             info: info.clone(),
+            ring: Arc::clone(lines),
             writer: Box::new(writer),
             reader: spawn_reader(input, Arc::clone(&stop), Arc::clone(lines)).unwrap(),
             stop,
@@ -1884,75 +2552,108 @@ mod tests {
     }
 
     #[test]
-    fn reader_failure_retries_the_same_auto_device_without_observing_unplug() {
+    fn reader_failure_retries_the_same_auto_device_and_logs_lost_and_reconnected() {
         let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
         manager.baud = Some(115200);
+        let ring = manager.ensure_port_ring(&tracker(), now);
+        ring.lock().unwrap().push("before reboot".into());
         let reader = thread::spawn(|| Err(io::Error::from_raw_os_error(22)));
         while !reader.is_finished() {
             thread::yield_now();
         }
         manager.opened = Some(OpenPort {
             info: tracker(),
+            ring,
             writer: Box::new(io::sink()),
             stop: Arc::new(AtomicBool::new(false)),
             reader,
         });
         let ports = || {
             Some(vec![
-                describe_port("COM30".into(), Some((0x1209, 0x7690, None))),
+                usb_port("COM30", 0x1209, 0x7690, None, None),
                 tracker(),
-                describe_port("COM5".into(), Some((0x1209, 0x7690, None))),
+                usb_port("COM5", 0x1209, 0x7690, None, None),
             ])
         };
-        let now = Instant::now();
-        let lost = manager.poll_ports(ports(), now, |_, _, _| panic!("reopened too soon"));
+        let lost = manager.poll_ports(ports(), now, true, |_, _, _| panic!("reopened too soon"));
         assert!(lost.opened_port.is_none() && lost.reconnecting);
-        assert!(lost.lines.is_empty());
+        assert_eq!(lost.lines.len(), 2);
+        assert_eq!(lost.lines[0].text, "before reboot");
+        assert!(matches!(
+            lost.lines[1].event,
+            Some(SerialSystemEvent::ConnectionLost { .. })
+        ));
         assert!(manager.send_raw_command("COM4", "reboot").is_err());
         assert!(manager.send_command("COM4", "reboot").is_err());
 
         let retry = now + RECONNECT_INTERVAL;
-        let waiting = manager.poll_ports(ports(), retry, |port, _, _| {
+        let waiting = manager.poll_ports(ports(), retry, true, |port, _, _| {
             assert_eq!(port, &tracker());
             Err(io::Error::from(io::ErrorKind::NotFound).into())
         });
-        assert!(waiting.reconnecting && waiting.lines.is_empty());
-        manager.poll_ports(ports(), retry + RECONNECT_INTERVAL / 2, |_, _, _| {
+        assert!(waiting.reconnecting && waiting.lines.len() == 2);
+        manager.poll_ports(ports(), retry + RECONNECT_INTERVAL / 2, true, |_, _, _| {
             panic!("no cooldown")
         });
-        let connected =
-            manager.poll_ports(ports(), retry + RECONNECT_INTERVAL, |port, baud, lines| {
+        let connected = manager.poll_ports(
+            ports(),
+            retry + RECONNECT_INTERVAL,
+            true,
+            |port, baud, lines| {
                 assert_eq!(baud, 115200);
                 Ok(pipe_port(port, lines))
-            });
+            },
+        );
         assert_eq!(connected.opened_port, Some(tracker()));
         assert!(!connected.reconnecting && connected.selection.is_none());
+        assert_eq!(connected.lines.len(), 3);
+        assert_eq!(connected.lines[0].text, "before reboot");
+        assert!(matches!(
+            connected.lines[2].event,
+            Some(SerialSystemEvent::Reconnected { baud: 115200, .. })
+        ));
     }
 
     #[test]
     fn vanished_tracker_ignores_reused_port_and_times_out_to_passive_discovery() {
         let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
         manager.baud = Some(115200);
         manager.selection = Some("COM4".into());
-        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
-        let now = Instant::now();
-        let lost = manager.poll_ports(Some(vec![]), now, OpenPort::open);
+        let ring = manager.ensure_port_ring(&tracker(), now);
+        manager.opened = Some(pipe_port(&tracker(), &ring));
+        let lost = manager.poll_ports(Some(vec![]), now, true, OpenPort::open);
         assert!(lost.opened_port.is_none() && lost.reconnecting);
-        let receiver = describe_port("COM4".into(), Some((0x1209, 0x7690, None)));
-        let waiting =
-            manager.poll_ports(Some(vec![receiver]), now + RECONNECT_INTERVAL, |_, _, _| {
-                panic!("wrong PID")
-            });
+        assert!(matches!(
+            lost.lines.last().and_then(|l| l.event.as_ref()),
+            Some(SerialSystemEvent::ConnectionLost { .. })
+        ));
+        let wrong_device = usb_port("COM4", 0x1209, 0x7690, None, None);
+        let waiting = manager.poll_ports(
+            Some(vec![wrong_device]),
+            now + RECONNECT_INTERVAL,
+            true,
+            |_, _, _| panic!("wrong PID"),
+        );
         assert!(waiting.reconnecting);
         let deadline = now + RECONNECT_WINDOW;
-        let expired = manager.poll_ports(None, deadline, OpenPort::open);
+        let expired = manager.poll_ports(None, deadline, true, OpenPort::open);
         assert!(!expired.reconnecting && expired.opened_port.is_none());
         assert_eq!(expired.selection.as_deref(), Some("COM4"));
-        assert!(expired.lines[0].1.contains("cannot reconnect COM4"));
+        assert!(
+            expired
+                .lines
+                .last()
+                .unwrap()
+                .text
+                .contains("cannot reconnect COM4")
+        );
         assert!(manager.baud.is_none());
         let passive = manager.poll_ports(
             Some(vec![tracker()]),
             deadline + RECONNECT_INTERVAL,
+            true,
             OpenPort::open,
         );
         assert_eq!(passive.lines, expired.lines);
@@ -1960,15 +2661,75 @@ mod tests {
     }
 
     #[test]
+    fn recovery_follows_same_usb_serial_across_port_renumbering_and_migrates_history() {
+        let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
+        let acm0 = usb_port(
+            "/dev/ttyACM0",
+            0x1209,
+            0x7692,
+            Some("Tracker"),
+            Some("NRF-9988"),
+        );
+        let acm1 = usb_port(
+            "/dev/ttyACM1",
+            0x1209,
+            0x7692,
+            Some("Tracker"),
+            Some("NRF-9988"),
+        );
+        let started = manager
+            .start_ports(
+                Some("/dev/ttyACM0"),
+                115200,
+                Ok(vec![acm0.clone()]),
+                false,
+                |port, _, lines| Ok(pipe_port(port, lines)),
+            )
+            .unwrap();
+        assert_eq!(started.opened_port, Some(acm0.clone()));
+        manager.histories["/dev/ttyACM0"]
+            .ring
+            .lock()
+            .unwrap()
+            .push("pre-reboot boot log".into());
+
+        let lost = manager.poll_ports(Some(vec![]), now, true, OpenPort::open);
+        assert!(lost.reconnecting);
+
+        let reconnected = manager.poll_ports(
+            Some(vec![acm1.clone()]),
+            now + RECONNECT_INTERVAL,
+            true,
+            |port, _, lines| Ok(pipe_port(port, lines)),
+        );
+        assert_eq!(reconnected.opened_port, Some(acm1));
+        assert_eq!(reconnected.selection.as_deref(), Some("/dev/ttyACM1"));
+        assert_eq!(reconnected.viewed_port.as_deref(), Some("/dev/ttyACM1"));
+        assert!(
+            reconnected
+                .lines
+                .iter()
+                .any(|l| l.text == "pre-reboot boot log")
+        );
+        assert!(matches!(
+            reconnected.lines.last().and_then(|l| l.event.as_ref()),
+            Some(SerialSystemEvent::Reconnected { port_id, baud: 115200 }) if port_id == "/dev/ttyACM1"
+        ));
+    }
+
+    #[test]
     fn permanent_reopen_error_stops_auto_and_reports_the_cause_once() {
         let mut manager = SerialConsoleManager::default();
-        manager.baud = Some(115200);
-        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
         let now = Instant::now();
-        manager.poll_ports(Some(vec![]), now, OpenPort::open);
+        manager.baud = Some(115200);
+        let ring = manager.ensure_port_ring(&tracker(), now);
+        manager.opened = Some(pipe_port(&tracker(), &ring));
+        manager.poll_ports(Some(vec![]), now, true, OpenPort::open);
         let failed = manager.poll_ports(
             Some(vec![tracker()]),
             now + RECONNECT_INTERVAL,
+            true,
             |_, _, _| {
                 Err(serialport::Error::new(
                     serialport::ErrorKind::InvalidInput,
@@ -1977,11 +2738,12 @@ mod tests {
             },
         );
         assert!(manager.baud.is_none() && !failed.reconnecting);
-        assert_eq!(failed.lines.len(), 1);
-        assert!(failed.lines[0].1.contains("unsupported baud"));
+        assert_eq!(failed.lines.len(), 2);
+        assert!(failed.lines[1].text.contains("unsupported baud"));
         let next = manager.poll_ports(
             Some(vec![tracker()]),
             now + RECONNECT_INTERVAL * 2,
+            true,
             OpenPort::open,
         );
         assert_eq!(next.lines, failed.lines);
@@ -1991,11 +2753,12 @@ mod tests {
     fn stop_and_lease_expiration_cancel_recovery() {
         for expire in [false, true] {
             let mut manager = SerialConsoleManager::default();
+            let now = Instant::now();
             manager.baud = Some(115200);
             manager.selection = Some("COM4".into());
-            manager.opened = Some(pipe_port(&tracker(), &manager.lines));
-            let now = Instant::now();
-            let lost = manager.poll_ports(Some(vec![]), now, OpenPort::open);
+            let ring = manager.ensure_port_ring(&tracker(), now);
+            manager.opened = Some(pipe_port(&tracker(), &ring));
+            let lost = manager.poll_ports(Some(vec![]), now, true, OpenPort::open);
             assert!(lost.reconnecting);
             if expire {
                 manager.lease_deadline = Some(now + RECONNECT_INTERVAL);
@@ -2005,6 +2768,7 @@ mod tests {
             let stopped = manager.poll_ports(
                 Some(vec![tracker()]),
                 now + RECONNECT_INTERVAL,
+                true,
                 |_, _, _| panic!("cancelled"),
             );
             assert!(stopped.opened_port.is_none() && !stopped.reconnecting);
@@ -2017,29 +2781,31 @@ mod tests {
         let mut manager = SerialConsoleManager::default();
         let now = Instant::now();
         let other = || describe_port("COM5".into(), None);
-        let receiver = || describe_port("COM30".into(), Some((0x1209, 0x7690, None)));
+        let dongle = || usb_port("COM30", 0x1209, 0x7690, None, None);
         for ports in [
             vec![],
             vec![other()],
-            vec![receiver(), tracker()],
+            vec![dongle(), tracker()],
             vec![tracker(), other()],
         ] {
             let idle = manager
-                .start_ports(None, 115200, Ok(ports.clone()), |_, _, _| {
+                .start_ports(None, 115200, Ok(ports.clone()), false, |_, _, _| {
                     panic!("unexpected open")
                 })
                 .unwrap();
             assert_eq!(idle.ports, ports);
             assert!(idle.opened_port.is_none() && !idle.reconnecting && idle.lines.is_empty());
-            let polled = manager.poll_ports(Some(ports), now, |_, _, _| panic!("unexpected open"));
+            let polled =
+                manager.poll_ports(Some(ports), now, true, |_, _, _| panic!("unexpected open"));
             assert_eq!(polled, idle);
         }
-        let connected = manager.poll_ports(Some(vec![tracker()]), now, |port, baud, lines| {
-            assert_eq!(baud, 115200);
-            Ok(pipe_port(port, lines))
-        });
+        let connected =
+            manager.poll_ports(Some(vec![tracker()]), now, true, |port, baud, lines| {
+                assert_eq!(baud, 115200);
+                Ok(pipe_port(port, lines))
+            });
         assert_eq!(connected.opened_port, Some(tracker()));
-        let retained = manager.poll_ports(Some(vec![receiver(), tracker()]), now, |_, _, _| {
+        let retained = manager.poll_ports(Some(vec![dongle(), tracker()]), now, true, |_, _, _| {
             panic!("already connected")
         });
         assert_eq!(retained.opened_port, Some(tracker()));
@@ -2052,34 +2818,214 @@ mod tests {
         let ports = || Ok(vec![tracker(), other()]);
         for port in [other(), tracker()] {
             let manual = manager
-                .start_ports(Some(&port.id), 115200, ports(), |info, _, lines| {
+                .start_ports(Some(&port.id), 115200, ports(), false, |info, _, lines| {
                     Ok(pipe_port(info, lines))
                 })
                 .unwrap();
             assert_eq!(manual.opened_port, Some(port));
             let auto = manager
-                .start_ports(None, 115200, ports(), |_, _, _| panic!("ambiguous"))
+                .start_ports(None, 115200, ports(), false, |_, _, _| panic!("ambiguous"))
                 .unwrap();
             assert!(auto.selection.is_none() && auto.opened_port.is_none() && !auto.reconnecting);
+            assert!(auto.viewed_port.is_none());
+            assert!(auto.lines.is_empty());
         }
+    }
+
+    #[test]
+    fn per_port_history_survives_port_switch_close_and_offline_inspection() {
+        let mut manager = SerialConsoleManager::default();
+        let ports = vec![tracker(), receiver()];
+
+        let snap_a = manager
+            .start_ports(
+                Some("COM4"),
+                115200,
+                Ok(ports.clone()),
+                false,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        assert_eq!(snap_a.viewed_port.as_deref(), Some("COM4"));
+        manager.histories["COM4"]
+            .ring
+            .lock()
+            .unwrap()
+            .push("tracker log A".into());
+
+        // Switch to COM5; COM4 closes with Disconnected while keeping its log.
+        let snap_b = manager
+            .start_ports(
+                Some("COM5"),
+                115200,
+                Ok(ports.clone()),
+                false,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        assert_eq!(snap_b.viewed_port.as_deref(), Some("COM5"));
+        assert!(!snap_b.lines.iter().any(|l| l.text == "tracker log A"));
+        manager.histories["COM5"]
+            .ring
+            .lock()
+            .unwrap()
+            .push("dongle log B".into());
+
+        // Simulate leaving the page with keepOpen = false.
+        let closed = manager.close_keeping_history();
+        assert!(closed.opened_port.is_none());
+        assert_eq!(closed.selection.as_deref(), Some("COM5"));
+        assert_eq!(closed.viewed_port.as_deref(), Some("COM5"));
+        assert!(closed.lines.is_empty()); // close_keeping_history returns lightweight status snapshot
+        assert!(closed.port_log_counts["COM4"] >= 3);
+        assert!(closed.port_log_counts["COM5"] >= 3);
+
+        // Returning to the page sees COM5 logs immediately without reopening.
+        let returned = manager.poll_ports(Some(ports.clone()), Instant::now(), true, |_, _, _| {
+            panic!("must not reopen closed manual port")
+        });
+        assert_eq!(returned.selection.as_deref(), Some("COM5"));
+        assert!(returned.lines.iter().any(|l| l.text == "dongle log B"));
+        assert!(matches!(
+            returned.lines.last().and_then(|l| l.event.as_ref()),
+            Some(SerialSystemEvent::Disconnected)
+        ));
+
+        // Unplug COM4 and inspect its retained logs read-only.
+        let only_b = vec![receiver()];
+        let after_unplug = manager.poll_ports(Some(only_b), Instant::now(), true, OpenPort::open);
+        assert_eq!(after_unplug.offline_logged_ports.len(), 1);
+        assert_eq!(after_unplug.offline_logged_ports[0].id, "COM4");
+
+        let inspected = manager.inspect_port(Some("COM4"));
+        assert_eq!(inspected.viewed_port.as_deref(), Some("COM4"));
+        assert!(inspected.opened_port.is_none());
+        assert!(inspected.lines.iter().any(|l| l.text == "tracker log A"));
+
+        // Clear COM4 only; COM5 logs remain intact and empty offline COM4 disappears.
+        manager.clear_port(Some("COM4"));
+        let after_clear = manager.snapshot(vec![receiver()], true);
+        assert!(after_clear.offline_logged_ports.is_empty());
+        assert!(!after_clear.port_log_counts.contains_key("COM4"));
+        assert!(
+            after_clear
+                .port_log_counts
+                .get("COM5")
+                .copied()
+                .unwrap_or(0)
+                >= 3
+        );
+    }
+
+    #[test]
+    fn poll_status_omits_lines_and_reports_revision_and_counts() {
+        let mut manager = SerialConsoleManager::default();
+        let port = tracker();
+        let started = manager
+            .start_ports(
+                Some("COM4"),
+                115200,
+                Ok(vec![port.clone()]),
+                false,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        let rev0 = started.lines_revision;
+        manager.histories["COM4"]
+            .ring
+            .lock()
+            .unwrap()
+            .push("hello".into());
+
+        let status = manager.poll_ports(Some(vec![port]), Instant::now(), false, OpenPort::open);
+        assert!(status.lines.is_empty());
+        assert_eq!(status.line_count, 2);
+        assert_eq!(status.port_log_counts.get("COM4"), Some(&2));
+        assert!(status.lines_revision > rev0);
+    }
+
+    #[test]
+    fn pause_and_resume_for_tool_preserves_history_and_logs_events() {
+        let mut manager = SerialConsoleManager::default();
+        let port = tracker();
+        manager
+            .start_ports(
+                Some("COM4"),
+                115200,
+                Ok(vec![port.clone()]),
+                false,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        manager.histories["COM4"]
+            .ring
+            .lock()
+            .unwrap()
+            .push("before pause".into());
+
+        let paused = manager.pause_for_tool();
+        assert!(paused.opened_port.is_none());
+        assert_eq!(paused.viewed_port.as_deref(), Some("COM4"));
+
+        let resumed = manager
+            .start_ports(
+                Some("COM4"),
+                115200,
+                Ok(vec![port]),
+                true,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        assert!(resumed.opened_port.is_some());
+        assert!(resumed.lines.iter().any(|l| l.text == "before pause"));
+        assert!(
+            resumed
+                .lines
+                .iter()
+                .any(|l| matches!(l.event, Some(SerialSystemEvent::PausedForTool)))
+        );
+        assert!(matches!(
+            resumed.lines.last().and_then(|l| l.event.as_ref()),
+            Some(SerialSystemEvent::ResumedAfterTool { baud: 115200, .. })
+        ));
+    }
+
+    #[test]
+    fn lru_evicts_oldest_inactive_port_history_beyond_limit() {
+        let mut manager = SerialConsoleManager::default();
+        let base = Instant::now();
+        for i in 0..MAX_RETAINED_PORTS + 3 {
+            let port = describe_port(format!("COM{i}"), None);
+            let ring = manager.ensure_port_ring(&port, base + Duration::from_secs(i as u64));
+            ring.lock().unwrap().push(format!("line {i}"));
+        }
+        assert_eq!(manager.histories.len(), MAX_RETAINED_PORTS);
+        assert!(!manager.histories.contains_key("COM0"));
+        assert!(!manager.histories.contains_key("COM1"));
+        assert!(!manager.histories.contains_key("COM2"));
+        assert!(manager.histories.contains_key("COM3"));
     }
 
     #[test]
     fn auto_preflight_does_not_use_an_esp_bridge_among_multiple_ports_for_1200_baud() {
         let mut manager = SerialConsoleManager::default();
-        let esp = describe_port("COM30".into(), Some((0x10c4, 0xea60, None)));
+        let esp = usb_port("COM30", 0x10c4, 0xea60, None, None);
         let connected = manager
-            .start_ports(None, 1200, Ok(vec![esp.clone()]), |info, _, lines| {
-                Ok(pipe_port(info, lines))
-            })
+            .start_ports(
+                None,
+                1200,
+                Ok(vec![esp.clone()]),
+                false,
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
             .unwrap();
         assert_eq!(connected.opened_port, Some(esp.clone()));
-        let result = manager.start_ports(None, 1200, Ok(vec![esp, tracker()]), |_, _, _| {
+        let result = manager.start_ports(None, 1200, Ok(vec![esp, tracker()]), false, |_, _, _| {
             panic!("unsafe")
         });
         assert!(result.unwrap_err().contains("1200"));
         assert_eq!(
-            manager.snapshot(Vec::new()).opened_port,
+            manager.snapshot(Vec::new(), true).opened_port,
             connected.opened_port
         );
     }
@@ -2092,21 +3038,21 @@ mod tests {
             Err(io::Error::from(io::ErrorKind::PermissionDenied).into())
         };
         let failed = manager
-            .start_ports(None, 115200, Ok(vec![tracker()]), busy)
+            .start_ports(None, 115200, Ok(vec![tracker()]), false, busy)
             .unwrap();
         assert!(failed.opened_port.is_none());
         assert_eq!(failed.lines.len(), 1);
-        assert!(failed.lines[0].1.contains("cannot open COM4"));
+        assert!(failed.lines[0].text.contains("cannot open COM4"));
         for ports in [
             vec![tracker(), describe_port("COM5".into(), None)],
             vec![tracker()],
         ] {
             let waiting =
-                manager.poll_ports(Some(ports), now, |_, _, _| panic!("still plugged in"));
+                manager.poll_ports(Some(ports), now, true, |_, _, _| panic!("still plugged in"));
             assert_eq!(waiting.lines, failed.lines);
         }
-        manager.poll_ports(Some(vec![]), now, |_, _, _| panic!("unplugged"));
-        let retried = manager.poll_ports(Some(vec![tracker()]), now, busy);
+        manager.poll_ports(Some(vec![]), now, true, |_, _, _| panic!("unplugged"));
+        let retried = manager.poll_ports(Some(vec![tracker()]), now, true, busy);
         assert_eq!(retried.lines.len(), 2);
         assert!(manager.send_command("COM4", "dfu").is_err());
         assert!(manager.set_wifi("COM4", "network", "password").is_err());
@@ -2115,6 +3061,7 @@ mod tests {
                 Some("COM4"),
                 115200,
                 Ok(vec![tracker()]),
+                false,
                 |info, _, lines| Ok(pipe_port(info, lines)),
             )
             .unwrap();
@@ -2206,23 +3153,25 @@ mod tests {
     #[test]
     fn disconnect_releases_session_while_preserving_retained_lines() {
         let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
         manager.baud = Some(115200);
         manager.selection = Some("COM4".into());
-        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
-        manager.reap(Instant::now(), Some(&[]));
+        let ring = manager.ensure_port_ring(&tracker(), now);
+        manager.opened = Some(pipe_port(&tracker(), &ring));
+        manager.reap(now, Some(&[]));
         assert!(manager.recovery.is_some());
-        manager
-            .lines
-            .lock()
-            .unwrap()
-            .push("retained console line".into());
+        ring.lock().unwrap().push("retained console line".into());
 
         let snap = manager.disconnect();
         assert!(snap.opened_port.is_none() && !snap.reconnecting);
         assert!(snap.selection.is_none());
+        assert_eq!(snap.viewed_port.as_deref(), Some("COM4"));
         assert!(manager.baud.is_none());
-        assert_eq!(snap.lines.len(), 1);
-        assert_eq!(snap.lines[0].1, "retained console line");
+        assert!(snap.lines.iter().any(|l| l.text == "retained console line"));
+        assert!(matches!(
+            snap.lines.last().and_then(|l| l.event.as_ref()),
+            Some(SerialSystemEvent::Disconnected)
+        ));
     }
 
     #[test]
@@ -2240,12 +3189,14 @@ mod tests {
         let wire = encode_command(SerialDeviceKind::SlimeNrfReceiver, "get-info").unwrap();
         record_sent_command(&mut ring, wire.trim_end_matches(['\r', '\n']), false);
         assert_eq!(ring.entries.len(), 1);
-        assert_eq!(ring.entries[0].2, "> info");
+        assert_eq!(ring.entries[0].kind, SerialLineKind::Command);
+        assert_eq!(ring.entries[0].text, "> info");
         assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Idle);
 
         let scan_wire = encode_command(SerialDeviceKind::EspBridge, "wifi-scan").unwrap();
         record_sent_command(&mut ring, scan_wire.trim_end_matches(['\r', '\n']), true);
-        assert_eq!(ring.entries[1].2, "> GET WIFISCAN");
+        assert_eq!(ring.entries[1].kind, SerialLineKind::Command);
+        assert_eq!(ring.entries[1].text, "> GET WIFISCAN");
         assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Scanning);
     }
 }

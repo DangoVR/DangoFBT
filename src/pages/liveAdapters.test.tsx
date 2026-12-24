@@ -222,7 +222,7 @@ test("auto provisioning falls back past occupied and silent CH340 ports without 
   const rows = new Map<TrackerKeyId, TrackerSummary>();
   const calls: string[] = [];
   let openedPort: string | null = null;
-  let lines: { text: string }[] = [];
+  let lines: { text: string; kind?: "device" | "command" | "system" }[] = [];
 
   const provisioner = createLiveWifiProvisioner({
     store: { trackersByKey: () => rows },
@@ -275,12 +275,12 @@ test("auto provisioning falls back past occupied and silent CH340 ports without 
 test("silent CH340 port echoing only > GET INFO fails with no_serial_log and never sends credentials", async () => {
   const silent = { id: "COM4", commands: ["get-info", "wifi-scan"] };
   const calls: string[] = [];
-  let lines: { text: string }[] = [];
+  let lines: { text: string; kind?: "device" | "command" | "system" }[] = [];
 
   const provisioner = createLiveWifiProvisioner({
     store: { trackersByKey: () => new Map() },
     serialPoll: () => ({ ports: [silent], lines: [...lines] }),
-    serialStart: (port: string) => { calls.push(`open ${port}`); lines = []; },
+    serialStart: (port: string) => { calls.push(`open ${port}`); lines = [{ text: "Connected to COM4 (115200 baud)", kind: "system" }]; },
     serialClear: () => { lines = []; },
     serialSendCommand: (port: string, command: string) => {
       calls.push(`cmd ${port} ${command}`);
@@ -306,7 +306,7 @@ test("scanNetworks falls back past occupied/silent CH340 ports and distinguishes
 
   // 1. Auto scan skips occupied COM3 and silent COM4 (which only has echoed `> GET WIFISCAN`) and succeeds on COM5.
   let currentPort: string | null = null;
-  let lines: { text: string }[] = [];
+  let lines: { text: string; kind?: "device" | "command" | "system" }[] = [];
   const multiProvisioner = createLiveWifiProvisioner({
     store: { trackersByKey: () => new Map() },
     serialPoll: () => ({

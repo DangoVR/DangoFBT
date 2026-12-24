@@ -3,6 +3,7 @@ import { remoteReceiver } from "../../store/hidForward";
 import { computed, ErrorBoundary, Scroll, signal, Text, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import type { DateFormatPreference } from "../../lib/dateFormat";
+import type { SerialPort } from "../settings";
 import { donglePluginPanels, type PluginDongleContext } from "../../lib/plugins";
 import { trackerRoute, type AppRouter, type DeviceFirmware, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
@@ -50,6 +51,8 @@ export interface DongleDetailPageProps<T> {
   source?: DongleDetailSource<T>;
   charts: DiagnosticSlot<T>;
   dateFormat?: () => DateFormatPreference | undefined;
+  findSerialPort?: (dongleId: string) => SerialPort | null;
+  onOpenSerialConsole?: (portId: string) => void;
 }
 
 const NO_TRACKERS: readonly PairedTracker[] = [];
@@ -68,7 +71,18 @@ function sameDonglePluginContext(a: PluginDongleContext | null, b: PluginDongleC
 export function DongleDetailPage<T>(props: DongleDetailPageProps<T>) {
   return (
     <Each of={[props.id]}>
-      {(id) => <DongleDetails id={id()} store={props.store} router={props.router} source={props.source} charts={props.charts} dateFormat={props.dateFormat} />}
+      {(id) => (
+        <DongleDetails
+          id={id()}
+          store={props.store}
+          router={props.router}
+          source={props.source}
+          charts={props.charts}
+          dateFormat={props.dateFormat}
+          findSerialPort={props.findSerialPort}
+          onOpenSerialConsole={props.onOpenSerialConsole}
+        />
+      )}
     </Each>
   );
 }
@@ -86,6 +100,15 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
   const draft = signal<string | null>(null);
   const currentName = () => details.value()?.customName ?? "";
   const renameReady = () => details.value() !== null && props.source?.rename !== undefined;
+  const matchedSerialPort = computed<SerialPort | null>(() => {
+    const entry = dongle();
+    if (!entry?.connected || !props.findSerialPort || !props.onOpenSerialConsole) return null;
+    try {
+      return props.findSerialPort(entry.id);
+    } catch {
+      return null;
+    }
+  });
   const t: Translate = (key, args) => props.store.t(key, args);
   const Scopes = (scopeProps: DiagnosticSlotProps<T>) => props.charts(scopeProps);
   const pluginContext = computed<PluginDongleContext | null>(() => {
@@ -135,10 +158,24 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                 <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                   {details.value()?.customName || details.value()?.displayName || t("dongle-settings-title")}
                 </Text>
-                <Badge
-                  status={entry().connected ? "ok" : "disconnected"}
-                  label={t(entry().connected ? "dongle-status-connected" : "dongle-status-disconnected")}
-                />
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <If when={matchedSerialPort()}>
+                    {(port) => (
+                      <Button
+                        testID="dongle-open-serial"
+                        size="sm"
+                        variant="secondary"
+                        icon="usb"
+                        label={t("dongle-detail-open_serial_console", { port: port().id })}
+                        onPress={() => props.onOpenSerialConsole?.(port().id)}
+                      />
+                    )}
+                  </If>
+                  <Badge
+                    status={entry().connected ? "ok" : "disconnected"}
+                    label={t(entry().connected ? "dongle-status-connected" : "dongle-status-disconnected")}
+                  />
+                </View>
               </View>
               <If when={remoteReceiver(props.store.hidForward?.status(), props.id)}>
                 {(device) => <RemoteHidLink device={device()} t={t} detailed />}

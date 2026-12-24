@@ -813,9 +813,28 @@ impl DangoFbtEngineSession {
         self.serial_start_impl(selection, baud)
     }
 
-    /// Returns current port availability and the active console's bounded line history.
+    /// Reopens a serial console after an external tool (such as Wi-Fi provisioning) finishes.
+    pub fn serial_resume_after_tool(
+        &mut self,
+        selection: Option<String>,
+        baud: u32,
+    ) -> Result<JsonValue, String> {
+        self.serial_resume_after_tool_impl(selection, baud)
+    }
+
+    /// Returns current port availability and the viewed port's bounded line history.
     pub fn serial_poll(&mut self) -> JsonValue {
         self.serial_poll_impl()
+    }
+
+    /// Reconciles serial hotplug/reconnect state without serializing the full line array.
+    pub fn serial_poll_status(&mut self) -> JsonValue {
+        self.serial_poll_status_impl()
+    }
+
+    /// Switches the viewed port history without opening a serial handle.
+    pub fn serial_inspect(&mut self, port: Option<String>) -> JsonValue {
+        self.serial_inspect_impl(port)
     }
 
     /// Sends a supported console command to the named open port.
@@ -828,9 +847,19 @@ impl DangoFbtEngineSession {
         self.serial_send_raw_command_impl(port, command)
     }
 
-    /// Disconnects the currently open serial port while preserving retained log lines.
+    /// Disconnects the currently open serial port while preserving retained per-port log lines.
     pub fn serial_disconnect(&mut self) -> JsonValue {
         self.serial_disconnect_impl()
+    }
+
+    /// Closes the active serial port on page leave while keeping selection, viewed port, and logs.
+    pub fn serial_close_session(&mut self) -> JsonValue {
+        self.serial_close_session_impl()
+    }
+
+    /// Temporarily releases the active serial port while another tool uses serial hardware.
+    pub fn serial_pause_for_tool(&mut self) -> JsonValue {
+        self.serial_pause_for_tool_impl()
     }
 
     /// Exports plain-text serial console output to `<config_dir>/logs/serial-logs-<secs>.txt`.
@@ -848,12 +877,12 @@ impl DangoFbtEngineSession {
         self.serial_set_wifi_impl(port, ssid, password)
     }
 
-    /// Clears retained serial console output without closing the active USB port.
-    pub fn serial_clear(&self) {
-        self.serial_clear_impl();
+    /// Clears retained serial console output for the specified (or active/viewed) port.
+    pub fn serial_clear(&mut self, port: Option<String>) {
+        self.serial_clear_impl(port);
     }
 
-    /// Closes the serial port and stops its reader.
+    /// Closes the serial port and stops its reader while preserving per-port log histories.
     pub fn serial_stop(&mut self) {
         self.serial_stop_impl();
     }

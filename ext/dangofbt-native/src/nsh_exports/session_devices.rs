@@ -8,7 +8,7 @@ use serde_json::{Map, json};
 
 use super::DangoFbtEngineSession;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::formatters::serial_json;
+use super::formatters::{SerialDeviceMatchIndex, serial_json};
 use super::formatters::{
     dongle_metadata, firmware_job_json, firmware_target_json, tracker_metadata,
     tracker_network_addresses,
@@ -157,9 +157,13 @@ impl DangoFbtEngineSession {
     fn empty_serial_json() -> JsonValue {
         wire_object([
             ("ports", JsonValue::Array(Vec::new())),
+            ("offlineLoggedPorts", JsonValue::Array(Vec::new())),
             ("selection", JsonValue::Null),
+            ("viewedPort", JsonValue::Null),
             ("openedPort", JsonValue::Null),
             ("reconnecting", false.into()),
+            ("linesRevision", 0.0.into()),
+            ("lineCount", 0u64.into()),
             ("lines", JsonValue::Array(Vec::new())),
             (
                 "wifiScan",
@@ -172,6 +176,52 @@ impl DangoFbtEngineSession {
         ])
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn serial_match_index(&self) -> SerialDeviceMatchIndex {
+        let mut index = SerialDeviceMatchIndex::default();
+        if let Ok(snapshot) = self.config_snapshot() {
+            for (id, cfg) in &snapshot.devices().dongles {
+                let key = id.trim().to_ascii_uppercase();
+                if !key.is_empty() {
+                    let custom = cfg
+                        .custom_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    index.dongles.insert(key, (id.clone(), custom));
+                }
+            }
+        }
+        let overview = self.overview.borrow();
+        if let Some(engine) = overview.bridge.engine() {
+            for row in &engine.overview_snapshot().dongles {
+                let id = row.id.0.as_ref();
+                let key = id.trim().to_ascii_uppercase();
+                if key.is_empty() {
+                    continue;
+                }
+                let fallback_model = row
+                    .hardware
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                index
+                    .dongles
+                    .entry(key)
+                    .and_modify(|(_, name)| {
+                        if name.is_none() {
+                            *name = fallback_model.clone();
+                        }
+                    })
+                    .or_insert_with(|| (id.to_owned(), fallback_model));
+            }
+        }
+        index
+    }
+
     pub(super) fn serial_start_impl(
         &mut self,
         selection: Option<String>,
@@ -179,9 +229,29 @@ impl DangoFbtEngineSession {
     ) -> Result<JsonValue, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
+            let matches = self.serial_match_index();
             self.serial
                 .start(selection.as_deref(), baud)
-                .map(serial_json)
+                .map(|snap| serial_json(snap, &matches))
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let _ = (selection, baud);
+            Err("USB serial console is not supported on this mobile platform".into())
+        }
+    }
+
+    pub(super) fn serial_resume_after_tool_impl(
+        &mut self,
+        selection: Option<String>,
+        baud: u32,
+    ) -> Result<JsonValue, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let matches = self.serial_match_index();
+            self.serial
+                .resume_after_tool(selection.as_deref(), baud)
+                .map(|snap| serial_json(snap, &matches))
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -193,10 +263,36 @@ impl DangoFbtEngineSession {
     pub(super) fn serial_poll_impl(&mut self) -> JsonValue {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            serial_json(self.serial.poll())
+            let matches = self.serial_match_index();
+            serial_json(self.serial.poll(), &matches)
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
+            Self::empty_serial_json()
+        }
+    }
+
+    pub(super) fn serial_poll_status_impl(&mut self) -> JsonValue {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let matches = self.serial_match_index();
+            serial_json(self.serial.poll_status(), &matches)
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            Self::empty_serial_json()
+        }
+    }
+
+    pub(super) fn serial_inspect_impl(&mut self, port: Option<String>) -> JsonValue {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let matches = self.serial_match_index();
+            serial_json(self.serial.inspect_port(port.as_deref()), &matches)
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let _ = port;
             Self::empty_serial_json()
         }
     }
@@ -236,7 +332,32 @@ impl DangoFbtEngineSession {
     pub(super) fn serial_disconnect_impl(&mut self) -> JsonValue {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            serial_json(self.serial.disconnect())
+            let matches = self.serial_match_index();
+            serial_json(self.serial.disconnect(), &matches)
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            Self::empty_serial_json()
+        }
+    }
+
+    pub(super) fn serial_close_session_impl(&mut self) -> JsonValue {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let matches = self.serial_match_index();
+            serial_json(self.serial.close_keeping_history(), &matches)
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            Self::empty_serial_json()
+        }
+    }
+
+    pub(super) fn serial_pause_for_tool_impl(&mut self) -> JsonValue {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let matches = self.serial_match_index();
+            serial_json(self.serial.pause_for_tool(), &matches)
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -273,9 +394,11 @@ impl DangoFbtEngineSession {
         }
     }
 
-    pub(super) fn serial_clear_impl(&self) {
+    pub(super) fn serial_clear_impl(&mut self, port: Option<String>) {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        self.serial.clear();
+        self.serial.clear_port(port.as_deref());
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = port;
     }
 
     pub(super) fn serial_stop_impl(&mut self) {

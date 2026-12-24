@@ -2149,3 +2149,119 @@ fn custom_sound_chime_falls_back_to_legacy_mew_sound_and_clears_both() {
     assert!(!legacy_file.exists());
     assert_eq!(session.read_custom_sound("chime".into()).unwrap(), None);
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[test]
+fn serial_json_enriches_dongles_by_usb_serial_and_serializes_system_events() {
+    use std::collections::BTreeMap;
+
+    use dangofbt_host::serial_console::{
+        SerialConsoleSnapshot, SerialDeviceKind, SerialLineEntry, SerialLineKind, SerialPortInfo,
+        SerialSystemEvent, WifiScanSnapshot,
+    };
+
+    use super::formatters::{SerialDeviceMatchIndex, serial_json};
+
+    let mut matches = SerialDeviceMatchIndex::default();
+    matches.dongles.insert(
+        "AABBCC112233".into(),
+        ("AABBCC112233".into(), Some("Living Room Dongle".into())),
+    );
+    matches
+        .dongles
+        .insert("DD44EE55FF66".into(), ("DD44EE55FF66".into(), None));
+
+    let named = SerialPortInfo {
+        id: "COM5".into(),
+        label: "COM5 — SlimeNRF Receiver (VID:1209 PID:7690)".into(),
+        vid: Some(0x1209),
+        pid: Some(0x7690),
+        serial_number: Some("aabbcc112233".into()),
+        product: Some("Receiver SK".into()),
+        kind: SerialDeviceKind::SlimeNrfReceiver,
+        commands: vec!["get-info", "reboot"],
+    };
+    let unnamed = SerialPortInfo {
+        id: "/dev/ttyACM0".into(),
+        label: "Receiver SK — /dev/ttyACM0 (VID:1209 PID:7690)".into(),
+        vid: Some(0x1209),
+        pid: Some(0x7690),
+        serial_number: Some("DD44EE55FF66".into()),
+        product: Some("Receiver SK".into()),
+        kind: SerialDeviceKind::SlimeNrfReceiver,
+        commands: vec!["get-info"],
+    };
+    let offline = SerialPortInfo {
+        id: "COM9".into(),
+        label: "COM9 — SlimeNRF Tracker (VID:1209 PID:7692)".into(),
+        vid: Some(0x1209),
+        pid: Some(0x7692),
+        serial_number: None,
+        product: None,
+        kind: SerialDeviceKind::SlimeNrfTracker,
+        commands: vec!["get-info"],
+    };
+
+    let mut counts = BTreeMap::new();
+    counts.insert("COM5".into(), 2);
+    counts.insert("COM9".into(), 7);
+
+    let snapshot = SerialConsoleSnapshot {
+        ports: vec![named.clone(), unnamed],
+        offline_logged_ports: vec![offline],
+        port_log_counts: counts,
+        selection: Some("COM5".into()),
+        viewed_port: Some("COM5".into()),
+        opened_port: Some(named),
+        reconnecting: false,
+        lines_revision: 4,
+        line_count: 2,
+        lines: vec![
+            SerialLineEntry {
+                id: 10,
+                time_ms: 1_700_000_000_000,
+                kind: SerialLineKind::System,
+                text: "Connected to COM5 (115200 baud)".into(),
+                event: Some(SerialSystemEvent::Connected {
+                    port_id: "COM5".into(),
+                    baud: 115200,
+                }),
+            },
+            SerialLineEntry {
+                id: 11,
+                time_ms: 1_700_000_001_000,
+                kind: SerialLineKind::Command,
+                text: "> info".into(),
+                event: None,
+            },
+        ],
+        wifi_scan: WifiScanSnapshot::default(),
+    };
+
+    let wire = serial_json(snapshot, &matches);
+    assert_eq!(wire["viewedPort"], "COM5");
+    assert_eq!(wire["linesRevision"], json!(4.0));
+    assert_eq!(wire["lineCount"], json!(2));
+    assert_eq!(
+        wire["ports"][0]["label"],
+        "COM5 — Living Room Dongle (SlimeNRF Receiver)"
+    );
+    assert_eq!(wire["ports"][0]["matchedDongleId"], "AABBCC112233");
+    assert_eq!(wire["ports"][0]["matchedName"], "Living Room Dongle");
+    assert_eq!(wire["ports"][0]["online"], json!(true));
+    assert_eq!(wire["ports"][0]["logCount"], json!(2));
+    assert_eq!(
+        wire["ports"][1]["label"],
+        "Receiver SK — /dev/ttyACM0 (S/N EE55FF66)"
+    );
+    assert_eq!(wire["ports"][1]["matchedDongleId"], "DD44EE55FF66");
+    assert_eq!(wire["offlineLoggedPorts"][0]["id"], "COM9");
+    assert_eq!(wire["offlineLoggedPorts"][0]["online"], json!(false));
+    assert_eq!(wire["offlineLoggedPorts"][0]["logCount"], json!(7));
+    assert_eq!(wire["lines"][0]["kind"], "system");
+    assert_eq!(wire["lines"][0]["systemEvent"]["code"], "connected");
+    assert_eq!(wire["lines"][0]["systemEvent"]["portId"], "COM5");
+    assert_eq!(wire["lines"][0]["systemEvent"]["baud"], json!(115200));
+    assert_eq!(wire["lines"][1]["kind"], "command");
+    assert_eq!(wire["lines"][1]["systemEvent"], JsonValue::Null);
+}

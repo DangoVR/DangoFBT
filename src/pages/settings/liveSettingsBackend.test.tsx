@@ -714,3 +714,157 @@ test("pickExtensionPackage passes the 64 MiB maxSize limit and surfaces tooLarge
   expect(seenMaxSize).toBe(64 * 1024 * 1024);
   store.dispose();
 });
+
+test("liveSettingsBackend serial session keeps per-port logs on leave and supports persistent background mode", async () => {
+  const store = mockStore();
+  const calls: string[] = [];
+  let storedPrefs: Record<string, unknown> = { serialKeepOpen: false };
+  const com4 = {
+    id: "COM4",
+    label: "COM4 — Living Room Dongle (SlimeNRF Receiver)",
+    commands: ["get-info", "reboot"] as const,
+    serialNumber: "AABB1122",
+    matchedDongleId: "AABB1122",
+    matchedName: "Living Room Dongle",
+    online: true,
+    logCount: 1,
+  };
+  let opened: typeof com4 | null = null;
+  let selection: string | null = null;
+  let viewedPort: string | null = null;
+  let rev = 1;
+  const lines = [{ id: "1", text: "boot ok", timeMs: 1000, kind: "device" as const }];
+
+  const snap = (includeLines = true) => ({
+    ports: [com4],
+    offlineLoggedPorts: [],
+    selection,
+    viewedPort,
+    openedPort: opened,
+    reconnecting: false,
+    linesRevision: rev,
+    lineCount: lines.length,
+    lines: includeLines ? [...lines] : [],
+  });
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    getPreferences: () => storedPrefs,
+    setPreference: (key, value) => {
+      storedPrefs = { ...storedPrefs, [key]: value };
+      return storedPrefs;
+    },
+    serialStart: (port, baud) => {
+      calls.push(`start:${port ?? "auto"}:${baud}`);
+      selection = port;
+      if (port === "COM4" || port === null) {
+        opened = com4;
+        viewedPort = "COM4";
+      }
+      rev++;
+      return snap(true);
+    },
+    serialResumeAfterTool: (port, baud) => {
+      calls.push(`resume:${port ?? "auto"}:${baud}`);
+      selection = port;
+      opened = com4;
+      viewedPort = "COM4";
+      rev++;
+      return snap(true);
+    },
+    serialPoll: () => {
+      calls.push("poll");
+      return snap(true);
+    },
+    serialPollStatus: () => {
+      calls.push("poll-status");
+      return snap(false);
+    },
+    serialCloseSession: () => {
+      calls.push("close-session");
+      opened = null;
+      rev++;
+      return snap(false);
+    },
+    serialDisconnect: () => {
+      calls.push("disconnect");
+      opened = null;
+      selection = null;
+      rev++;
+      return snap(true);
+    },
+    serialPauseForTool: () => {
+      calls.push("pause-tool");
+      opened = null;
+      rev++;
+      return snap(false);
+    },
+    serialClear: (port) => {
+      calls.push(`clear:${port ?? "null"}`);
+      lines.length = 0;
+      rev++;
+    },
+    serialStop: () => {
+      calls.push("stop");
+      opened = null;
+    },
+  });
+
+  // 1. Dongle HWID lookup works before opening the console.
+  expect(backend.findSerialPortForDongle!("aabb1122")?.id).toBe("COM4");
+  expect(backend.findSerialPortForDongle!("unknown")).toBeNull();
+
+  // 2. Normal mode (serialKeepOpen=false): open COM4, leave page -> closes handle but retains viewedPort & logs.
+  let latest: import("./settingsBackend").SerialState | null = null;
+  let stop = backend.observeSerial!((s) => { latest = s; }, 115200);
+  await backend.selectSerialPort!("COM4");
+  expect(latest!.openedPort?.id).toBe("COM4");
+  expect(backend.serialBackgroundStatus!()).toEqual({
+    active: true,
+    reconnecting: false,
+    portId: "COM4",
+    label: "Living Room Dongle",
+  });
+  stop();
+  expect(calls).toContain("close-session");
+  expect(backend.serialBackgroundStatus!().active).toBe(false);
+
+  // Returning to the page shows COM4's previous logs without silently reopening the manual port.
+  const callsBeforeReturn = calls.length;
+  stop = backend.observeSerial!((s) => { latest = s; }, 115200);
+  expect(latest!.openedPort).toBeNull();
+  expect(latest!.viewedPort).toBe("COM4");
+  expect(latest!.lines.map((l) => l.text)).toEqual(["boot ok"]);
+  expect(calls.slice(callsBeforeReturn)).toEqual(["poll"]);
+
+  // 3. Persistent mode (serialKeepOpen=true): stays open after leaving page, supports tool suspend/resume and TopBar disconnect.
+  await backend.set!("serialKeepOpen", true, null);
+  await backend.selectSerialPort!("COM4");
+  stop();
+  expect(backend.serialBackgroundStatus!()).toEqual({
+    active: true,
+    reconnecting: false,
+    portId: "COM4",
+    label: "Living Room Dongle",
+  });
+
+  backend.suspendSerialForTool!();
+  expect(calls).toContain("pause-tool");
+  expect(backend.serialBackgroundStatus!().active).toBe(false);
+  backend.resumeSerialAfterTool!();
+  expect(calls).toContain("resume:COM4:115200");
+  expect(backend.serialBackgroundStatus!().active).toBe(true);
+
+  // Disconnect from another page (e.g. TopBar button) works while console page is unmounted.
+  await backend.disconnectSerial!();
+  expect(backend.serialBackgroundStatus!().active).toBe(false);
+
+  // 4. requestSerialPort pre-selects the port on next mount.
+  backend.requestSerialPort!("COM4");
+  stop = backend.observeSerial!((s) => { latest = s; }, 115200);
+  expect(latest!.openedPort?.id).toBe("COM4");
+  await backend.clearSerialLogs!("COM4");
+  expect(latest!.lines).toEqual([]);
+  stop();
+  store.dispose();
+});

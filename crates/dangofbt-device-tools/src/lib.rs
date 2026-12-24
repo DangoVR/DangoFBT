@@ -17,7 +17,7 @@ pub use firmware_manager::{
 };
 #[cfg(feature = "serial")]
 pub use serial_console::{
-    REMOTE_LEASE_DURATION, SerialConsoleManager, SerialConsoleSnapshot, SerialPortInfo,
-    WifiAuthMode, WifiScanNetwork, WifiScanSnapshot, WifiScanStatus, enumerate_serial_ports,
-    parse_wifi_scan_entry,
+    REMOTE_LEASE_DURATION, SerialConsoleManager, SerialConsoleSnapshot, SerialLineEntry,
+    SerialLineKind, SerialPortInfo, SerialSystemEvent, WifiAuthMode, WifiScanNetwork,
+    WifiScanSnapshot, WifiScanStatus, enumerate_serial_ports, parse_wifi_scan_entry,
 };

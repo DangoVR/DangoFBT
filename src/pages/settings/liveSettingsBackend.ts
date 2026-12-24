@@ -37,6 +37,7 @@ import {
   type VrcOscStatus,
   type VrcWarning,
 } from "./settingsBackend";
+import { createSerialConsoleSession } from "./serialConsoleSession";
 
 export interface RawShortcut {
   readonly id: string;
@@ -67,8 +68,14 @@ export interface NativeSettingsAdapter {
   deleteProfile(kind: ProfileKind, name: string): unknown;
   setChecklistMuted(step: ChecklistStepId, muted: boolean): unknown;
   serialStart?(selection: string | null, baud: number): unknown;
+  serialResumeAfterTool?(selection: string | null, baud: number): unknown;
   serialPoll?(): unknown;
+  serialPollStatus?(): unknown;
+  serialInspect?(port: string | null): unknown;
   serialDisconnect?(): unknown;
+  serialCloseSession?(): unknown;
+  serialPauseForTool?(): unknown;
+  serialClear?(port: string | null): void;
   serialSendCommand?(port: string, command: SerialCommand): void | Promise<void>;
   serialSendRawCommand?(port: string, command: string): void | Promise<void>;
   serialSetWifi?(port: string, ssid: string, password: string): void | Promise<void>;
@@ -179,6 +186,7 @@ const defaults = {
   homeTableColumnOrder: "",
   homeTableSort: "",
   logSortOrder: "asc" as LogSortOrder,
+  serialKeepOpen: false,
   radioChartWindowSec: 60,
   showBatteryVoltage: true,
   showNumericSignal: true,
@@ -618,7 +626,37 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     if (disposed) return;
     applySnapshot(adapter.getEngineSettings(), epoch);
   };
-  let serialListener: ((state: SerialState) => void) | null = null;
+  const serialSession = adapter.serialStart && adapter.serialPoll && adapter.serialStop
+    ? createSerialConsoleSession(
+        {
+          serialStart: (selection, baud) => adapter.serialStart!(selection, baud),
+          serialResumeAfterTool: adapter.serialResumeAfterTool
+            ? (selection, baud) => adapter.serialResumeAfterTool!(selection, baud)
+            : undefined,
+          serialPoll: () => adapter.serialPoll!(),
+          serialPollStatus: adapter.serialPollStatus ? () => adapter.serialPollStatus!() : undefined,
+          serialInspect: adapter.serialInspect ? (port) => adapter.serialInspect!(port) : undefined,
+          serialDisconnect: adapter.serialDisconnect ? () => adapter.serialDisconnect!() : undefined,
+          serialCloseSession: adapter.serialCloseSession ? () => adapter.serialCloseSession!() : undefined,
+          serialPauseForTool: adapter.serialPauseForTool ? () => adapter.serialPauseForTool!() : undefined,
+          serialClear: adapter.serialClear ? (port) => adapter.serialClear!(port) : undefined,
+          serialSendCommand: adapter.serialSendCommand
+            ? (port, command) => adapter.serialSendCommand!(port, command)
+            : undefined,
+          serialSendRawCommand: adapter.serialSendRawCommand
+            ? (port, command) => adapter.serialSendRawCommand!(port, command)
+            : undefined,
+          serialSetWifi: adapter.serialSetWifi
+            ? (port, ssid, password) => adapter.serialSetWifi!(port, ssid, password)
+            : undefined,
+          serialExportLogs: adapter.serialExportLogs
+            ? (content) => adapter.serialExportLogs!(content)
+            : undefined,
+          serialStop: () => adapter.serialStop!(),
+        },
+        () => preferences().serialKeepOpen === true,
+      )
+    : null;
   const values = computed(() => ({
     ...engine().values,
     ...preferences(),
@@ -1009,47 +1047,49 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       if (next !== undefined) rawWarnings.set(next);
       else if (adapter.getVrcWarnings) rawWarnings.set(adapter.getVrcWarnings());
     }),
-    observeSerial: adapter.serialStart && adapter.serialPoll && adapter.serialStop
-      ? (listener, baud) => {
-          if (serialListener) throw new Error("The serial console is already open.");
-          const initial = adapter.serialStart!(null, baud) as SerialState;
-          try {
-            listener(initial);
-          } catch (err) {
-            adapter.serialStop!();
-            throw err;
-          }
-          serialListener = listener;
-          const timer = setInterval(() => listener(adapter.serialPoll!() as SerialState), 250);
-          return () => {
-            if (serialListener !== listener) return;
-            clearInterval(timer);
-            serialListener = null;
-            adapter.serialStop!();
-          };
-        }
+    observeSerial: serialSession
+      ? (listener, baud) => serialSession.observe(listener, baud)
       : undefined,
-    selectSerialPort: adapter.serialStart && (async (port) => {
-      if (!serialListener) throw new Error("The serial console is not open.");
-      serialListener(adapter.serialStart!(port, 115200) as SerialState);
-    }),
-    disconnectSerial: adapter.serialDisconnect && (async () => {
-      if (!serialListener) throw new Error("The serial console is not open.");
-      serialListener(adapter.serialDisconnect!() as SerialState);
-    }),
-    sendSerialCommand: adapter.serialSendCommand && (async (port, command) => {
-      await adapter.serialSendCommand!(port, command);
-    }),
-    sendSerialRawCommand: adapter.serialSendRawCommand && adapter.serialPoll && (async (port, command) => {
-      await adapter.serialSendRawCommand!(port, command);
-      if (serialListener) serialListener(adapter.serialPoll!() as SerialState);
-    }),
-    sendSerialWifi: adapter.serialSetWifi && (async (port, ssid, password) => {
-      await adapter.serialSetWifi!(port, ssid, password);
-    }),
-    exportSerialLogs: adapter.serialExportLogs && (async (content) => {
-      return await adapter.serialExportLogs!(content);
-    }),
+    selectSerialPort: serialSession
+      ? (port) => serialSession.selectPort(port)
+      : undefined,
+    inspectSerialPort: serialSession && adapter.serialInspect
+      ? (port) => serialSession.inspectPort(port)
+      : undefined,
+    disconnectSerial: serialSession && adapter.serialDisconnect
+      ? () => serialSession.disconnect()
+      : undefined,
+    clearSerialLogs: serialSession && adapter.serialClear
+      ? (port) => serialSession.clearLogs(port)
+      : undefined,
+    sendSerialCommand: serialSession && adapter.serialSendCommand
+      ? (port, command) => serialSession.sendCommand(port, command)
+      : undefined,
+    sendSerialRawCommand: serialSession && adapter.serialSendRawCommand
+      ? (port, command) => serialSession.sendRawCommand(port, command)
+      : undefined,
+    sendSerialWifi: serialSession && adapter.serialSetWifi
+      ? (port, ssid, password) => serialSession.sendWifi(port, ssid, password)
+      : undefined,
+    exportSerialLogs: serialSession && adapter.serialExportLogs
+      ? (content) => serialSession.exportLogs(content)
+      : undefined,
+    serialBackgroundStatus: serialSession
+      ? () => serialSession.backgroundStatus()
+      : undefined,
+    requestSerialPort: serialSession
+      ? (portId) => serialSession.requestPort(portId)
+      : undefined,
+    findSerialPortForDongle: serialSession
+      ? (dongleId) => serialSession.findPortForDongle(dongleId)
+      : undefined,
+    serialUiState: serialSession?.uiState,
+    suspendSerialForTool: serialSession
+      ? () => serialSession.suspendForTool()
+      : undefined,
+    resumeSerialAfterTool: serialSession
+      ? () => serialSession.resumeAfterTool()
+      : undefined,
     logs: adapter.getLogs ? () => rawLogs() : undefined,
     setLogsViewState(mode) {
       logsViewState = mode;
