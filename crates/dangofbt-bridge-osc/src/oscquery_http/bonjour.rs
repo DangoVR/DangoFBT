@@ -1,98 +1,54 @@
-//! Publish and browse declared service types through Apple's system responder.
-//! The connection stays on the OSCQuery thread, including teardown and retries.
-#![allow(
-    unsafe_code,
-    reason = "Narrow interface to the Apple DNS-SD adapter in bonjour.c"
-)]
-
-use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, CString, c_char, c_void};
-use std::net::Ipv4Addr;
-use std::ptr::NonNull;
-use std::time::{Duration, Instant};
-
+//! OSC-specific filtering on the shared Apple DNS-SD adapter.
 use super::{
     CachedOscPort, DiscoveredService, MDNS_QUERY_INTERVAL, NAME, ServerLogBuffer,
     VrchatOscSharedState, is_vrchat_client_name, mdns, normalize_dns_name,
 };
+use dangofbt_host_core::mdns::{Announcement, Resolved, bonjour::Connection};
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Service {
-    name: [u8; 64],
-    ip: [u8; 4],
-    port: u16,
-    http: u8,
-}
-
-impl Service {
-    const EMPTY: Self = Self {
-        name: [0; 64],
-        ip: [0; 4],
-        port: 0,
-        http: 0,
+fn target(service: &Resolved) -> Option<DiscoveredService> {
+    let name = &service.instance;
+    if !is_vrchat_client_name(name) || service.address.port() == 0 {
+        return None;
+    }
+    let IpAddr::V4(ip) = service.address.ip() else {
+        return None;
     };
+    let http = service.slot == 0;
+    let kind = if http {
+        mdns::OSC_QUERY_SERVICE
+    } else {
+        mdns::OSC_UDP_SERVICE
+    };
+    Some(DiscoveredService {
+        id: format!("{name}.{kind}"),
+        ip,
+        port: service.address.port(),
+        http,
+    })
+}
 
-    fn target(&self) -> Option<DiscoveredService> {
-        let name = CStr::from_bytes_until_nul(&self.name).ok()?.to_str().ok()?;
-        if !is_vrchat_client_name(name) || self.port == 0 {
-            return None;
-        }
-        let http = self.http != 0;
-        let service = if http {
-            mdns::OSC_QUERY_SERVICE
-        } else {
-            mdns::OSC_UDP_SERVICE
+fn open(name: &str, http: u16, osc: u16, discover: bool, interface: u32) -> io::Result<Connection> {
+    let mut connection = Connection::new()?;
+    for (slot, kind, port) in [(0, "_oscjson._tcp", http), (1, "_osc._udp", osc)] {
+        let advert = Announcement {
+            instance: name.into(),
+            port,
+            txt: vec![("txtvers".into(), "1".into())],
         };
-        Some(DiscoveredService {
-            id: format!("{name}.{service}"),
-            ip: Ipv4Addr::from(self.ip),
-            port: self.port,
-            http,
-        })
+        connection.add(
+            kind,
+            Some(&advert),
+            discover.then_some(c"VRChat-Client"),
+            slot,
+            interface,
+            false,
+        )?;
     }
-}
-
-unsafe extern "C" {
-    fn dango_bonjour_open(
-        out: *mut *mut c_void,
-        name: *const c_char,
-        http_port: u16,
-        osc_port: u16,
-        discover: bool,
-        interface: u32,
-    ) -> i32;
-    fn dango_bonjour_poll(session: *mut c_void, out: *mut Service, capacity: usize) -> i32;
-    fn dango_bonjour_close(session: *mut c_void);
-}
-
-struct Connection(NonNull<c_void>);
-
-impl Connection {
-    fn open(name: &CStr, http: u16, osc: u16, discover: bool, interface: u32) -> Result<Self, i32> {
-        let mut ptr = std::ptr::null_mut();
-        // SAFETY: The out slot is writable and DNSServiceRegister copies the C string
-        // during this call. The adapter hands us exclusive ownership on success.
-        let status = unsafe {
-            dango_bonjour_open(&raw mut ptr, name.as_ptr(), http, osc, discover, interface)
-        };
-        NonNull::new(ptr).map(Self).ok_or(status)
-    }
-
-    fn snapshot<'a>(&mut self, buffer: &'a mut [Service]) -> Result<&'a [Service], i32> {
-        // SAFETY: The session is live and exclusive. The adapter writes at most
-        // buffer.len() matching repr(C) values and never retains this pointer.
-        let count =
-            unsafe { dango_bonjour_poll(self.0.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
-        buffer.get(..count as usize).ok_or(count)
-    }
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        // SAFETY: We own the only handle and no callback can run outside poll.
-        unsafe { dango_bonjour_close(self.0.as_ptr()) };
-    }
+    Ok(connection)
 }
 
 pub(super) struct Bonjour {
@@ -128,11 +84,10 @@ impl Bonjour {
             return;
         }
         self.next_poll = Instant::now() + Duration::from_millis(150);
-        let mut buffer = [Service::EMPTY; 64];
-        match self.snapshot(&mut buffer) {
+        match self.snapshot() {
             Ok(services) => {
                 state.set_mdns_available(true);
-                self.update(services, state, now_ms, logs);
+                self.update(&services, state, now_ms, logs);
             }
             Err(code) => {
                 // iPadOS can reject the first operation while the permission
@@ -151,11 +106,10 @@ impl Bonjour {
         }
     }
 
-    fn snapshot<'a>(&mut self, buffer: &'a mut [Service]) -> Result<&'a [Service], i32> {
+    fn snapshot(&mut self) -> io::Result<Vec<Resolved>> {
         if self.connection.is_none() {
-            let name = CString::new(format!("{NAME}-{}", self.http)).expect("valid service name");
-            self.connection = Some(Connection::open(
-                &name,
+            self.connection = Some(open(
+                &format!("{NAME}-{}", self.http),
                 self.http,
                 self.osc,
                 self.discover,
@@ -165,18 +119,18 @@ impl Bonjour {
         self.connection
             .as_mut()
             .expect("open connection")
-            .snapshot(buffer)
+            .snapshot()
     }
 
     fn update(
         &mut self,
-        services: &[Service],
+        services: &[Resolved],
         state: &VrchatOscSharedState,
         now_ms: u64,
         logs: &ServerLogBuffer,
     ) {
         let mut current = HashSet::new();
-        for service in services.iter().filter_map(Service::target) {
+        for service in services.iter().filter_map(target) {
             // An instance may be visible on more than one network interface.
             if current.insert(normalize_dns_name(&service.id)) {
                 service.upsert(&mut self.ports, state, now_ms, Some(logs));
@@ -200,18 +154,17 @@ mod tests {
         state.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
         let logs = ServerLogBuffer::default();
         let mut browser = Bonjour::new(8000, 9001, true);
-        let mut peer = Service {
-            ip: [192, 168, 1, 2],
-            port: 9010,
-            ..Service::EMPTY
+        let peer = Resolved {
+            instance: "VRChat-Client-test".into(),
+            address: "192.168.1.2:9010".parse().unwrap(),
+            slot: 1,
+            txt: Default::default(),
         };
-        let name = b"VRChat-Client-test";
-        peer.name[..name.len()].copy_from_slice(name);
-        let other = Service {
-            ip: [192, 168, 2, 2],
-            ..peer
+        let other = Resolved {
+            address: "192.168.2.2:9010".parse().unwrap(),
+            ..peer.clone()
         };
-        browser.update(&[peer, other], &state, 1, &logs);
+        browser.update(&[peer, other.clone()], &state, 1, &logs);
         assert_eq!(
             state.current_output(),
             Some("192.168.1.2:9010".parse().unwrap())
@@ -229,11 +182,10 @@ mod tests {
     fn system_bonjour_registers_browses_and_withdraws_on_the_local_machine() {
         // kDNSServiceInterfaceIndexLocalOnly keeps this test off the LAN.
         const LOCAL_ONLY: u32 = u32::MAX;
-        let name = CString::new(format!("VRChat-Client-test-{}", std::process::id())).unwrap();
-        let publisher = Connection::open(&name, 0, 9012, false, LOCAL_ONLY).unwrap();
+        let name = format!("VRChat-Client-test-{}", std::process::id());
+        let publisher = open(&name, 0, 9012, false, LOCAL_ONLY).unwrap();
         let mut browser = Bonjour::new(8090, 9001, true);
-        browser.connection =
-            Some(Connection::open(c"DangoFBT-test", 8090, 9001, true, LOCAL_ONLY).unwrap());
+        browser.connection = Some(open("DangoFBT-test", 8090, 9001, true, LOCAL_ONLY).unwrap());
         let state = VrchatOscSharedState::default();
         state.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
         let logs = ServerLogBuffer::default();

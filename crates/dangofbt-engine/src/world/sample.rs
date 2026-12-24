@@ -783,6 +783,55 @@ impl World {
         let assigned_bone = row.assigned_bone;
         let old_status = row.status;
         let was_active = old_status.active().is_some();
+        // HID motion and control can arrive on different QUIC channels. Keep
+        // late measurements for interpolation only. An accelerometer packet
+        // must never suppress a valid, slightly older rotation (or vice versa).
+        // Driver poses retain their separate head-rewind and calibration policy.
+        let filtered;
+        let input = &self.inputs[&key];
+        let sample = if matches!(
+            input.origin,
+            TransportOrigin::HidLegacy | TransportOrigin::HidV3
+        ) {
+            let t = sample.pose_time;
+            let late_rot = sample.rotation.is_some() && input.raw.is_some_and(|(time, _)| time > t);
+            let late_accel = sample.accel_mps2.is_some()
+                && input
+                    .accel_history
+                    .latest()
+                    .is_some_and(|(time, _)| time > t);
+            let late_pos =
+                sample.position.is_some() && input.raw_position.is_some_and(|(time, _)| time > t);
+            if late_rot || late_accel || late_pos {
+                let input = self.inputs.get_mut(&key).expect("registered HID tracker");
+                let mut current = sample.clone();
+                if late_rot && let Some(raw) = current.rotation.take() {
+                    input.raw_rot_history.push(t, raw, None);
+                    current.mag_ut = None;
+                }
+                if late_accel && let Some(accel) = current.accel_mps2.take() {
+                    input.accel_history.push(t, accel, None);
+                }
+                if late_pos && let Some(position) = current.position.take() {
+                    let offset = input.offset_position(assigned_bone, position, input.calibrated);
+                    input.pos_history.push(t, offset, None);
+                }
+                if current.rotation.is_none()
+                    && current.position.is_none()
+                    && current.accel_mps2.is_none()
+                    && current.mag_ut.is_none()
+                {
+                    self.record_late_step_sample(at, key, sample);
+                    return;
+                }
+                filtered = current;
+                &filtered
+            } else {
+                sample
+            }
+        } else {
+            sample
+        };
         let input = &self.inputs[&key];
         let waking = input.transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
         let gap_pending = waking || input.heading_gap_pending;

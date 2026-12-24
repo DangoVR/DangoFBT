@@ -1,3 +1,5 @@
+import { RemoteHidLink } from "../../components/RemoteHidLink";
+import { remoteReceiver } from "../../store/hidForward";
 import { computed, ErrorBoundary, Scroll, signal, Text, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import type { DateFormatPreference } from "../../lib/dateFormat";
@@ -138,6 +140,9 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   label={t(entry().connected ? "dongle-status-connected" : "dongle-status-disconnected")}
                 />
               </View>
+              <If when={remoteReceiver(props.store.hidForward?.status(), props.id)}>
+                {(device) => <RemoteHidLink device={device()} t={t} detailed />}
+              </If>
               <View class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 <Card>
                   <CardTitle>{t("dongle-settings-name_section")}</CardTitle>

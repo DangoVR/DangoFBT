@@ -1,4 +1,5 @@
 import { appInfo, Clipboard, cleanup, computed, effect, ErrorBoundary, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { forwardedCount, type HidForwardStatus } from "./src/store/hidForward";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { AppUpdateDialog } from "./src/components";
 import { Application, currentWindow, FileDialog, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
@@ -99,6 +100,10 @@ function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receip
 } {
   const session = new DangoFbtEngineSession();
   const bridge: DangoFbtNativeBridge = {
+    hidForward: platform.os === "ios" ? undefined : {
+      subscribe: (listener) => session.onHidForward((value) => listener(value as HidForwardStatus)),
+      run: (action) => session.hidForward(action),
+    },
     onOverview(listener) {
       return session.onOverview((delta) => {
         listener(delta as OverviewDelta);
@@ -324,11 +329,19 @@ export function App(props: AppProps) {
     return count;
   });
 
+  const forwardedReceivers = computed(() => forwardedCount(store.hidForward?.status()));
+  const hidModeActive = computed(() => {
+    const mode = store.hidForward?.status()?.mode;
+    return mode === "relay" || mode === "host";
+  });
   const syncAndroidNotification = () => {
     if (!capabilities.isAndroid || !nativeHandle) return;
-    const count = connectedTrackerCount();
+    const forwarded = forwardedReceivers();
+    const keepAlive = hidModeActive() || forwarded > 0;
+    const count = connectedTrackerCount() + forwarded;
     const { body, exitLabel } = formatAndroidTrackingNotification(store.t, count);
-    nativeHandle.session.updateAndroidNotification(count, APP_NAME, body, exitLabel);
+    const message = forwarded ? store.t("hid-forward-active", { count }) : body;
+    nativeHandle.session.updateAndroidNotification(count, APP_NAME, message, exitLabel, keepAlive);
   };
 
   const refreshAndroidNotificationPermission = async (): Promise<AndroidNotificationPermission> => {
@@ -357,6 +370,15 @@ export function App(props: AppProps) {
   };
 
   if (capabilities.isAndroid && !props.bridge) {
+    const keepAwake = computed(() => {
+      const status = store.hidForward?.status();
+      return status?.mode === "relay" && status.keepAwake;
+    });
+    effect(() => {
+      if (lifecycle() !== "active") return;
+      void store.hidForward?.run({ kind: "window", enabled: keepAwake() })
+        .catch(() => console.warn("Android could not update the receiver screen setting"));
+    });
     effect(() => {
       // Re-check permission on launch and whenever returning from Android App Settings.
       const lc = lifecycle();
@@ -374,10 +396,14 @@ export function App(props: AppProps) {
       }
     });
     effect(() => {
-      // Keep the Android foreground-service notification synced with live tracker count & locale.
+      // Keep the Android foreground-service notification synced with live tracker count,
+      // active remote HID role, locale, and foreground resume.
       void store.locale();
       void connectedTrackerCount();
+      void forwardedReceivers();
+      void hidModeActive();
       void androidNotificationPermission();
+      void lifecycle();
       syncAndroidNotification();
     });
   }

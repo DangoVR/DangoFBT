@@ -135,7 +135,7 @@ main() {
   trap cleanup_server_work EXIT
 
   local cargo_args=(
-    build --locked --release -p dangofbt-host --features hid,serial
+    build --locked --release -p dangofbt-host --features hid,serial,transport-hid-forward
     --bin dangofbt-server --message-format=json-render-diagnostics
   )
   if [ -n "$rust_target" ]; then
@@ -168,7 +168,12 @@ main() {
   archive_name="${root_name}.tar.gz"
   archive_path="$out_dir/$archive_name"
   rm -f "$archive_path" "${archive_path}.sha256"
-  tar -czf "$archive_path" -C "$work" "$root_name"
+  # Keep macOS extended attributes and AppleDouble files out of the portable server archive.
+  if [ "$(uname -s)" = "Darwin" ]; then
+    COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$archive_path" -C "$work" "$root_name"
+  else
+    tar -czf "$archive_path" -C "$work" "$root_name"
+  fi
   write_sha256_file "$archive_path"
 
   echo "packaged: $archive_path"

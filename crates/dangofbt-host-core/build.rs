@@ -44,4 +44,17 @@ fn main() {
     println!("cargo:rustc-env=DANGOFBT_APP_NAME={app_name}");
     println!("cargo:rustc-env=DANGOFBT_APP_ID={app_id}");
     println!("cargo:rustc-env=DANGOFBT_APP_VERSION={app_version}");
+
+    #[cfg(target_vendor = "apple")]
+    if std::env::var_os("CARGO_FEATURE_MDNS").is_some()
+        && matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("ios" | "macos")
+        )
+    {
+        // macOS runs the DNS-SD integration test against the same system API.
+        let source = "src/mdns/bonjour.c";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new().file(source).compile("dango_bonjour");
+    }
 }

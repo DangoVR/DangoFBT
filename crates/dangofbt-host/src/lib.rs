@@ -55,6 +55,8 @@ pub use dangofbt_host_core::{
 pub use dangofbt_steamvr::configure_application_autolaunch;
 #[cfg(feature = "steamvr")]
 pub use dangofbt_steamvr::{bindings_provider, steamvr_driver, steamvr_status};
+#[cfg(feature = "transport-hid-forward")]
+pub use dangofbt_transport_hid_forward as hid_forward;
 #[cfg(all(
     feature = "hid",
     any(

@@ -8,6 +8,8 @@ pub mod bvh;
 pub mod fallback;
 #[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
 pub mod hid;
+#[cfg(feature = "hid-forward")]
+pub mod hid_forward;
 #[cfg(feature = "ipc")]
 pub mod ipc;
 #[cfg(feature = "osc-wire")]

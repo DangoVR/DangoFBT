@@ -46,8 +46,8 @@ done
 step "cargo test --workspace"
 cargo test --workspace
 
-step "cargo test -p dangofbt-host --features hid,serial"
-cargo test -p dangofbt-host --features hid,serial
+step "cargo test -p dangofbt-host --features hid,serial,transport-hid-forward"
+cargo test -p dangofbt-host --features hid,serial,transport-hid-forward
 
 for manifest in ext/*/Cargo.toml; do
   step "cargo test ${manifest%/Cargo.toml}"

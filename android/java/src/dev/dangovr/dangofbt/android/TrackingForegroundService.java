@@ -1,5 +1,6 @@
 package dev.dangovr.dangofbt.android;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,13 +8,17 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Process;
+import android.provider.Settings;
 import android.util.Log;
+import android.view.WindowManager;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -37,8 +42,11 @@ public final class TrackingForegroundService extends Service {
     private static final String ACTION_EXIT = "dev.dangovr.dangofbt.android.ACTION_EXIT_APP";
 
     private static volatile boolean running = false;
+    private static volatile TrackingForegroundService activeInstance = null;
     private static volatile boolean nativeExitHookRegistered = false;
-    private static volatile int connectedTrackerCount = 0;
+    private static volatile int connectedDeviceCount = 0;
+    private static volatile boolean forwarding = false;
+    private static final String LAN_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     private static volatile String notificationTitle = "DangoFBT";
     private static volatile String notificationBody = "Tracking service active";
     private static volatile String exitActionLabel = "Exit";
@@ -46,6 +54,83 @@ public final class TrackingForegroundService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock latencyLock;
+    private WifiManager.WifiLock highPerfLock;
+
+    public static boolean localNetworkGranted(Context context) {
+        return Build.VERSION.SDK_INT < 37 ||
+            context.checkSelfPermission(LAN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static void requestLocalNetwork(Activity activity) {
+        if (activity == null || localNetworkGranted(activity)) return;
+        activity.runOnUiThread(() -> {
+            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                activity.requestPermissions(new String[] {LAN_PERMISSION}, 0x4448);
+            }
+        });
+    }
+
+    public static boolean isIgnoringBatteryOptimizations(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        try {
+            PowerManager pm = (PowerManager) context.getApplicationContext().getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isIgnoringBatteryOptimizations(context.getPackageName());
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to query battery optimization status", error);
+            return false;
+        }
+    }
+
+    public static void requestIgnoreBatteryOptimizations(Activity activity) {
+        if (activity == null || isIgnoringBatteryOptimizations(activity)) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+            String pkg = activity.getPackageName();
+            try {
+                Intent direct = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + pkg)
+                );
+                activity.startActivity(direct);
+                return;
+            } catch (Throwable error) {
+                Log.w(TAG, "Direct battery optimization prompt failed; falling back to settings", error);
+            }
+            try {
+                activity.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return;
+            } catch (Throwable error) {
+                Log.w(TAG, "Battery optimization settings intent failed; opening app details", error);
+            }
+            try {
+                Intent details = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg)
+                );
+                activity.startActivity(details);
+            } catch (Throwable error) {
+                Log.w(TAG, "Unable to open application settings for battery optimization", error);
+            }
+        });
+    }
+
+    /** Android clears this window flag's effect automatically when backgrounded. */
+    public static void keepScreenOn(Activity activity, boolean enabled) {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            if (enabled) activity.getWindow().addFlags(flag);
+            else activity.getWindow().clearFlags(flag);
+        });
+    }
 
     /** Registered from Rust via JNI RegisterNatives to cleanly flush & stop the server. */
     private static native void nativeRequestShutdown();
@@ -82,11 +167,13 @@ public final class TrackingForegroundService extends Service {
     public static void updateStatus(
         Context context,
         int connectedCount,
+        boolean relaying,
         String title,
         String body,
         String exitLabel
     ) {
-        connectedTrackerCount = Math.max(0, connectedCount);
+        connectedDeviceCount = Math.max(0, connectedCount);
+        forwarding = relaying;
         if (title != null && !title.trim().isEmpty()) {
             notificationTitle = title;
         }
@@ -110,6 +197,10 @@ public final class TrackingForegroundService extends Service {
             app.startService(intent);
         } catch (Throwable error) {
             // Fall back to direct notification refresh if background startService is restricted.
+            TrackingForegroundService service = activeInstance;
+            if (service != null) {
+                service.updateWifiLocks(forwarding);
+            }
             try {
                 NotificationManager manager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (manager != null) {
@@ -136,6 +227,7 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         ensureNotificationChannel(this);
         acquireLocks();
     }
@@ -152,6 +244,7 @@ public final class TrackingForegroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        updateWifiLocks(forwarding);
         if (ACTION_UPDATE.equals(action) && running) {
             refreshNotification();
             return START_NOT_STICKY;
@@ -163,10 +256,10 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
-        // When no trackers are connected, swiping the app away cleanly shuts down the server
-        // and releases wake/multicast locks so the phone does not drain battery in the background.
-        if (connectedTrackerCount <= 0) {
-            Log.i(TAG, "App task removed with 0 connected trackers; exiting cleanly.");
+        // When no trackers are connected and remote HID forwarding is off, swiping the app away
+        // cleanly shuts down the server and releases wake/multicast locks.
+        if (connectedDeviceCount <= 0 && !forwarding) {
+            Log.i(TAG, "App task removed with 0 connected devices and forwarding off; exiting cleanly.");
             performCleanExit();
         }
     }
@@ -174,6 +267,7 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        activeInstance = null;
         releaseLocks();
         super.onDestroy();
     }
@@ -186,11 +280,11 @@ public final class TrackingForegroundService extends Service {
     private void promoteToForeground() {
         try {
             Notification notification = buildNotificationFor(this);
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 );
             } else {
                 startForeground(NOTIFICATION_ID, notification);
@@ -351,7 +445,50 @@ public final class TrackingForegroundService extends Service {
         }
     }
 
+    // Low-latency Wi-Fi is honored while lit and in the foreground; on Android 10-13,
+    // also hold HIGH_PERF while forwarding so Wi-Fi resists deep sleep with the screen off.
+    @SuppressWarnings("deprecation")
+    private synchronized void updateWifiLocks(boolean enabled) {
+        if (enabled && activeInstance != this) return;
+        WifiManager wm = enabled
+            ? (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)
+            : null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                if (enabled && latencyLock == null && wm != null) {
+                    WifiManager.WifiLock lock = wm.createWifiLock(
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "DangoFBT:HID");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                    latencyLock = lock;
+                } else if (!enabled && latencyLock != null) {
+                    if (latencyLock.isHeld()) latencyLock.release();
+                    latencyLock = null;
+                }
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Unable to update low latency Wi-Fi lock", error);
+            }
+        }
+        if (Build.VERSION.SDK_INT < 34) {
+            try {
+                if (enabled && highPerfLock == null && wm != null) {
+                    WifiManager.WifiLock lock = wm.createWifiLock(
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DangoFBT:HIDHighPerf");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                    highPerfLock = lock;
+                } else if (!enabled && highPerfLock != null) {
+                    if (highPerfLock.isHeld()) highPerfLock.release();
+                    highPerfLock = null;
+                }
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Unable to update high-performance Wi-Fi lock", error);
+            }
+        }
+    }
+
     private void releaseLocks() {
+        updateWifiLocks(false);
         if (wakeLock != null) {
             try {
                 if (wakeLock.isHeld()) {

@@ -4,6 +4,8 @@
 
 pub mod brand;
 pub mod game_routing;
+#[cfg(feature = "mdns")]
+pub mod mdns;
 pub mod net_util;
 pub mod network_profile;
 pub mod os_clock;

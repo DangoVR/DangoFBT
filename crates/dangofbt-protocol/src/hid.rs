@@ -54,6 +54,22 @@ const PACKET_LOSS_WINDOW: Duration = Duration::from_secs(1);
 #[cfg(feature = "hid-legacy-ext")]
 const TRACKER_EVENT_WOM_ADVANCE: Duration = Duration::from_secs(5);
 
+/// Arrival and optional synchronized capture clocks for a single HID IN report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportTiming {
+    pub captured_at: CaptureTime,
+    pub pose_time: Option<PoseTime>,
+}
+
+impl From<CaptureTime> for ReportTiming {
+    fn from(captured_at: CaptureTime) -> Self {
+        Self {
+            captured_at,
+            pose_time: None,
+        }
+    }
+}
+
 /// Protocol version selected by host negotiation or first-report auto-detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HidProtocolVersion {
@@ -684,7 +700,7 @@ fn dongle_info(raw: &[u8]) -> Option<DongleInfo<'_>> {
 }
 
 #[cfg(feature = "hid-v3")]
-fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn v3_packet_len(bytes: &[u8]) -> Option<usize> {
     let id = *bytes.get(1)?;
     if id == 0
         && bytes
@@ -1335,8 +1351,27 @@ impl SlimeHidDecoder {
         &mut self,
         report: &[u8],
         captured_at: CaptureTime,
+        emit: impl FnMut(IngressEvent),
+    ) -> Result<(), DecodeError> {
+        self.decode_timed(report, captured_at.into(), emit)
+    }
+
+    /// Liveness, firmware events and diagnostics always use the arrival clock.
+    pub fn decode_timed(
+        &mut self,
+        report: &[u8],
+        timing: ReportTiming,
         mut emit: impl FnMut(IngressEvent),
     ) -> Result<(), DecodeError> {
+        let mut emit = |mut event| {
+            if let IngressEvent::Sample { ref mut sample, .. } = event
+                && let Some(pose_time) = timing.pose_time
+            {
+                sample.pose_time = pose_time;
+            }
+            emit(event);
+        };
+        let captured_at = timing.captured_at;
         if report.is_empty() {
             return Ok(());
         }

@@ -139,6 +139,12 @@ impl HeadingEstimator {
         Self::default()
     }
 
+    /// Existing solver-clock stamp for pacing the estimator independently of interpolation lag.
+    #[must_use]
+    pub const fn last_step_at(&self) -> Option<MonoTime> {
+        self.last_step_at
+    }
+
     pub fn reset_all(&mut self) {
         self.filter.reset_all();
         for detector in &mut self.rest {

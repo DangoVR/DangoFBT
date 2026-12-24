@@ -1,12 +1,10 @@
 use std::fmt;
 use std::io;
-use std::net::SocketAddr;
 #[cfg(feature = "bridge-solarxr-ws")]
 use std::net::TcpListener;
 #[cfg(feature = "transport-udp")]
 use std::net::UdpSocket;
-#[cfg(not(feature = "transport-udp"))]
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 #[cfg(feature = "bvh")]
 use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
@@ -88,7 +86,7 @@ type Worker = JoinHandle<HostResult<()>>;
 
 struct BoundEndpoints {
     #[cfg(feature = "transport-udp")]
-    udp: UdpSocket,
+    udp: Option<UdpSocket>,
     udp_addr: SocketAddr,
     #[cfg(feature = "bridge-solarxr-ws")]
     solarxr_ws: Option<TcpListener>,
@@ -132,6 +130,7 @@ fn load_tracking_core(
 fn bind_network_endpoints(
     options: &HostOptions,
     snapshot: &PersistentSnapshot,
+    bind_udp: bool,
 ) -> HostResult<BoundEndpoints> {
     let bind_loopback_only = options.bind_loopback_only
         || std::env::var_os("DANGOFBT_BIND_LOOPBACK").is_some()
@@ -148,7 +147,7 @@ fn bind_network_endpoints(
         || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
 
     #[cfg(feature = "transport-udp")]
-    let (udp, udp_addr) = {
+    let (udp, udp_addr) = if bind_udp {
         let initial_udp_port = if udp_port_pinned {
             options.udp_tracker_port
         } else {
@@ -161,11 +160,18 @@ fn bind_network_endpoints(
         let udp_addr = udp.local_addr().map_err(|error| {
             StartupError::new(StartupStage::UdpTrackerBind, &udp_endpoint, error)
         })?;
-        (udp, udp_addr)
+        (Some(udp), udp_addr)
+    } else {
+        let ip = if bind_loopback_only {
+            Ipv4Addr::LOCALHOST
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+        (None, SocketAddr::V4(SocketAddrV4::new(ip, 0)))
     };
     #[cfg(not(feature = "transport-udp"))]
     let udp_addr = {
-        let _ = snapshot;
+        let _ = (snapshot, bind_udp);
         let ip = if bind_loopback_only {
             Ipv4Addr::LOCALHOST
         } else {
@@ -412,6 +418,8 @@ impl EgressBridge for OscSupervisorBridge {
 /// Configures optional session trials, ingress transports, and egress bridges before startup.
 pub struct ServerBuilder {
     options: HostOptions,
+    #[cfg(feature = "transport-hid-forward")]
+    forwarding: Option<Arc<crate::hid_forward::Forwarding>>,
     #[cfg(feature = "bridge-osc")]
     trial: Option<Arc<vrchat_trial::Trial>>,
     ingress: Vec<Box<dyn IngressTransport>>,
@@ -436,6 +444,8 @@ impl ServerBuilder {
     fn new(options: HostOptions) -> Self {
         Self {
             options,
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding: None,
             #[cfg(feature = "bridge-osc")]
             trial: None,
             ingress: Vec::new(),
@@ -452,6 +462,30 @@ impl ServerBuilder {
     ) -> Self {
         self.trial = trial.into();
         self
+    }
+
+    /// Configure exclusive USB relay mode before starting the physical watcher.
+    #[cfg(all(feature = "hid", feature = "transport-hid-forward"))]
+    pub fn with_hid_relay(
+        mut self,
+        target: &str,
+        uri: Option<&str>,
+        name: &str,
+    ) -> io::Result<Self> {
+        self.forwarding = Some(Arc::new(crate::hid_forward::Forwarding::headless(
+            &self.options.config_dir,
+            target,
+            uri,
+            name,
+        )?));
+        self.options.enable_hid = true;
+        self.options.enable_desktop_ipc = false;
+        self.options.solarxr_ws_port = None;
+        self.options.solarxr_ws_compat_port = None;
+        self.options.udp_tracker_port = 0;
+        self.options.auto_allow_unknown_udp = false;
+        self.options.bindings_provider_auto_start = false;
+        Ok(self)
     }
 
     /// Registers an additional ingress transport to spawn during startup.
@@ -475,52 +509,64 @@ impl ServerBuilder {
     pub fn start(self) -> HostResult<RunningServer> {
         let Self {
             options,
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding,
             #[cfg(feature = "bridge-osc")]
             trial,
             ingress: custom_ingress,
             egress: custom_egress,
         } = self;
+        #[cfg(feature = "transport-hid-forward")]
+        let hid_relay_only = forwarding.is_some();
+        #[cfg(not(feature = "transport-hid-forward"))]
+        let hid_relay_only = false;
+
         let (store, snapshot, mut core) = load_tracking_core(&options.config_dir)?;
-        let endpoints = bind_network_endpoints(&options, &snapshot)?;
+        let endpoints = bind_network_endpoints(&options, &snapshot, !hid_relay_only)?;
 
         let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
         let handoff_path = options.config_dir.join(SESSION_HANDOFF_FILE);
-        match std::fs::read_to_string(&handoff_path) {
-            Ok(raw) => match std::fs::remove_file(&handoff_path) {
-                Ok(()) => {
-                    if snapshot.settings().driver_keep_output_on_exit() {
-                        match SessionHandoff::from_json(&raw) {
-                            Ok(handoff) if handoff.is_fresh(unix_now_ms()) => {
-                                core.install_pending_handoff(handoff, MonoTime::ZERO);
-                            }
-                            Ok(_) => {}
-                            Err(err) => {
-                                logs.warn(
-                                    "host",
-                                    format!("Ignoring invalid {}: {err}", handoff_path.display()),
-                                );
+        if !hid_relay_only {
+            match std::fs::read_to_string(&handoff_path) {
+                Ok(raw) => match std::fs::remove_file(&handoff_path) {
+                    Ok(()) => {
+                        if snapshot.settings().driver_keep_output_on_exit() {
+                            match SessionHandoff::from_json(&raw) {
+                                Ok(handoff) if handoff.is_fresh(unix_now_ms()) => {
+                                    core.install_pending_handoff(handoff, MonoTime::ZERO);
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    logs.warn(
+                                        "host",
+                                        format!(
+                                            "Ignoring invalid {}: {err}",
+                                            handoff_path.display()
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
-                }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        logs.warn(
+                            "host",
+                            format!(
+                                "Failed to remove {}: {err}; skipping session handoff restore",
+                                handoff_path.display()
+                            ),
+                        );
+                    }
+                },
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => {
                     logs.warn(
                         "host",
-                        format!(
-                            "Failed to remove {}: {err}; skipping session handoff restore",
-                            handoff_path.display()
-                        ),
+                        format!("Failed to read {}: {err}", handoff_path.display()),
                     );
+                    let _ = std::fs::remove_file(&handoff_path);
                 }
-            },
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => {
-                logs.warn(
-                    "host",
-                    format!("Failed to read {}: {err}", handoff_path.display()),
-                );
-                let _ = std::fs::remove_file(&handoff_path);
             }
         }
 
@@ -603,6 +649,10 @@ impl ServerBuilder {
             .set_hid_firmware_hook(Arc::clone(&hid_firmware) as Arc<dyn HidFirmwareBridge>);
 
         let services = Arc::new(HostServices {
+            #[cfg(feature = "transport-hid-forward")]
+            forwarding: forwarding.unwrap_or_else(|| {
+                Arc::new(crate::hid_forward::Forwarding::load(&options.config_dir))
+            }),
             #[cfg(feature = "bridge-osc")]
             vrc_osc,
             #[cfg(feature = "bridge-vmc")]
@@ -664,6 +714,7 @@ impl ServerBuilder {
             pose,
             endpoints,
             enable_hid,
+            !hid_relay_only,
             run_host_checklist,
             custom_ingress,
             custom_egress,
@@ -720,6 +771,7 @@ impl RunningServer {
         pose: PosePool,
         endpoints: BoundEndpoints,
         enable_hid: bool,
+        enable_bridges: bool,
         run_host_checklist: bool,
         custom_ingress: Vec<Box<dyn IngressTransport>>,
         custom_egress: Vec<Box<dyn EgressBridge>>,
@@ -730,7 +782,7 @@ impl RunningServer {
         #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
         let (bridge_changed, bridge_changes) = mpsc::sync_channel(1);
         #[cfg(not(any(feature = "bridge-osc", feature = "bridge-vmc")))]
-        let _ = snapshot;
+        let _ = (snapshot, enable_bridges);
 
         #[cfg(feature = "bvh")]
         let (bvh, recorder) = {
@@ -775,10 +827,9 @@ impl RunningServer {
         )?;
 
         #[cfg(feature = "transport-udp")]
-        self.spawn_ingress(Box::new(UdpTransport::new(
-            endpoints.udp,
-            forgotten_devices,
-        )))?;
+        if let Some(udp) = endpoints.udp {
+            self.spawn_ingress(Box::new(UdpTransport::new(udp, forgotten_devices)))?;
+        }
 
         #[cfg(any(feature = "bridge-solarxr-ipc", feature = "bridge-solarxr-ws"))]
         let driver_registry = Arc::new(DriverRegistry::new());
@@ -813,11 +864,13 @@ impl RunningServer {
         let _ = endpoints;
 
         #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]
-        self.spawn_egress(Box::new(OscSupervisorBridge {
-            engine: self.handle(),
-            initial_snapshot: snapshot,
-            bridge_changes,
-        }))?;
+        if enable_bridges {
+            self.spawn_egress(Box::new(OscSupervisorBridge {
+                engine: self.handle(),
+                initial_snapshot: snapshot,
+                bridge_changes,
+            }))?;
+        }
 
         #[cfg(all(
             feature = "hid",
@@ -832,6 +885,8 @@ impl RunningServer {
                 .with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
             #[cfg(not(feature = "transport-slimenrf-legacy-ext"))]
             let transport = SlimeNrfHidTransport::new();
+            #[cfg(feature = "transport-hid-forward")]
+            let transport = transport.with_routing(self.handle.hid_forwarding());
             self.spawn_ingress(Box::new(transport))?;
         }
         #[cfg(not(all(
@@ -842,6 +897,12 @@ impl RunningServer {
             )
         )))]
         let _ = enable_hid;
+
+        #[cfg(feature = "transport-hid-forward")]
+        self.spawn_ingress(Box::new(crate::hid_forward::HidForwardTransport {
+            service: self.handle.hid_forwarding(),
+            firmware: Arc::clone(&self.handle.services.hid_firmware),
+        }))?;
 
         if run_host_checklist {
             let engine = self.handle();
@@ -1054,6 +1115,10 @@ impl RunningServer {
             return Ok(());
         }
         self.signal_shutdown();
+        #[cfg(feature = "transport-hid-forward")]
+        if let Some(worker) = self.handle.services.forwarding.take_shutdown_worker() {
+            self.workers.push(worker);
+        }
         let result = self.join_workers();
         #[cfg(feature = "device-ota")]
         self.handle.services.firmware.shutdown();

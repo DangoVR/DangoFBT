@@ -44,6 +44,7 @@ default = [
     "discord-rpc",
     "gamepad",
 ]
+transport-hid-forward = ["dep:dangofbt-transport-hid-forward", "transport-slimenrf-v3", "transport-slimenrf-legacy-ext"]
 transport-udp = ["dep:dangofbt-transport-udp", "dangofbt-protocol/udp"]
 transport-slimenrf = ["dep:dangofbt-transport-slimenrf"]
 transport-slimenrf-legacy = [
@@ -90,6 +91,7 @@ dangofbt-engine.workspace = true
 dangofbt-protocol.workspace = true
 dangofbt-solver.workspace = true
 dangofbt-host-core.workspace = true
+dangofbt-transport-hid-forward = { workspace = true, optional = true }
 dangofbt-transport-udp = { workspace = true, optional = true }
 dangofbt-transport-slimenrf = { workspace = true, optional = true }
 dangofbt-bridge-solarxr = { workspace = true, optional = true }

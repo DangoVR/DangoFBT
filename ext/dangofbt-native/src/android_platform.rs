@@ -37,10 +37,7 @@ pub(crate) fn app_context<'local>(
     }
     // SAFETY: NSH registers a process-lived global `android.content.Context` reference via `ndk-context`.
     let borrowed = unsafe { JObject::from_raw(raw.cast()) };
-    let local = env.new_local_ref(&borrowed)?;
-    // Do not drop `borrowed` as a local ref since it wraps the global reference pointer.
-    std::mem::forget(borrowed);
-    Ok(local)
+    env.new_local_ref(&borrowed)
 }
 
 /// Loads an app-bundled Java class through `Context.getClassLoader().loadClass(...)`,
@@ -254,6 +251,7 @@ pub(crate) fn start_foreground_service() {
 /// live connected tracker count (used to auto-exit on task removal when 0 trackers are connected).
 pub(crate) fn update_foreground_notification(
     connected_count: u32,
+    relaying: bool,
     title: &str,
     body: &str,
     exit_label: &str,
@@ -269,10 +267,11 @@ pub(crate) fn update_foreground_notification(
         env.call_static_method(
             &class,
             "updateStatus",
-            "(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "(Landroid/content/Context;IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             &[
                 JValue::Object(&context),
                 JValue::Int(count),
+                JValue::Bool(relaying.into()),
                 JValue::Object(&j_title),
                 JValue::Object(&j_body),
                 JValue::Object(&j_exit),
@@ -283,6 +282,98 @@ pub(crate) fn update_foreground_notification(
     if let Err(err) = result {
         log::warn!("android: failed to update TrackingForegroundService notification: {err}");
     }
+}
+
+pub(crate) fn local_network_granted() -> bool {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(
+            &class,
+            "localNetworkGranted",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(&context)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn battery_optimization_ignored() -> bool {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(
+            &class,
+            "isIgnoringBatteryOptimizations",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(&context)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn foreground_service_running() -> bool {
+    nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        env.call_static_method(&class, "isRunning", "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) async fn request_battery_optimization() -> Result<(), String> {
+    nsh_core::element::run_on_main_thread(move || {
+        nsh_platform_android::with_env(|env| {
+            let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
+                nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+            )?;
+            let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
+            env.call_static_method(
+                &class,
+                "requestIgnoreBatteryOptimizations",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(activity.as_obj())],
+            )?;
+            Ok(())
+        })
+        .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// NSH exposes the presenting Activity only inside a main-thread operation.
+pub(crate) async fn forwarding_window(keep_awake: Option<bool>) -> Result<(), String> {
+    nsh_core::element::run_on_main_thread(move || {
+        nsh_platform_android::with_env(|env| {
+            let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
+                nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+            )?;
+            let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
+            let activity = JValue::Object(activity.as_obj());
+            if let Some(on) = keep_awake {
+                env.call_static_method(
+                    &class,
+                    "keepScreenOn",
+                    "(Landroid/app/Activity;Z)V",
+                    &[activity, JValue::Bool(on.into())],
+                )?;
+            } else {
+                env.call_static_method(
+                    &class,
+                    "requestLocalNetwork",
+                    "(Landroid/app/Activity;)V",
+                    &[activity],
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Stops the Android `TrackingForegroundService` and releases its locks.
@@ -413,10 +504,11 @@ fn run_usb_otg_scanner(
                 Arc::clone(&receiver_loop)
             };
             let key = dev.device_name.clone();
+            let forwarding = engine.hid_forwarding();
             if let Ok(handle) = thread::Builder::new()
                 .name("dangofbt-android-hid".into())
                 .spawn(move || {
-                    run_usb_hid_worker(dev, receiver, thread_stop, global_stop);
+                    run_usb_hid_worker(dev, receiver, forwarding, thread_stop, global_stop);
                 })
             {
                 active.insert(
@@ -447,15 +539,18 @@ fn run_usb_otg_scanner(
 fn run_usb_hid_worker(
     device: UsbDeviceEntry,
     receiver: Arc<HidReceiverLoop>,
+    forwarding: Arc<dangofbt_host::hid_forward::Forwarding>,
     worker_stop: Arc<AtomicBool>,
     global_stop: Arc<AtomicBool>,
 ) {
     let Ok(transport) = UsbOtgHidTransport::open(&device) else {
         return;
     };
-    match receiver.run(transport, || {
-        worker_stop.load(Ordering::Acquire) || global_stop.load(Ordering::Acquire)
-    }) {
+    match (*receiver).clone().run_routed(
+        transport,
+        || worker_stop.load(Ordering::Acquire) || global_stop.load(Ordering::Acquire),
+        Some(forwarding.as_ref()),
+    ) {
         Ok(HidReceiverExit::Stopped | HidReceiverExit::Reopen) => {}
         Err(HidReceiverError::Io(err)) => {
             log::info!("android usb-otg HID {} closed: {err}", device.device_name);
@@ -556,6 +651,8 @@ struct UsbOtgHidTransport {
     manufacturer: Option<String>,
     bridge_class: GlobalRef,
     app_ctx: GlobalRef,
+    // Owned by this USB worker only. Never shared with a second physical open.
+    read_buffer: GlobalRef,
 }
 
 impl UsbOtgHidTransport {
@@ -564,6 +661,10 @@ impl UsbOtgHidTransport {
             let context = app_context(env)?;
             let class = load_app_class(env, &context, USB_BRIDGE_CLASS)?;
             let name = env.new_string(&device.device_name)?;
+            let array = env.new_byte_array(HID_REPORT_SIZE as i32)?;
+            let read_buffer = env.new_global_ref(array)?;
+            let bridge_class = env.new_global_ref(&class)?;
+            let app_ctx = env.new_global_ref(&context)?;
             let handle = env
                 .call_static_method(
                     &class,
@@ -575,13 +676,11 @@ impl UsbOtgHidTransport {
             if handle <= 0 {
                 return Ok(None);
             }
-            let bridge_class = env.new_global_ref(class)?;
-            let app_ctx = env.new_global_ref(context)?;
-            Ok(Some((handle, bridge_class, app_ctx)))
+            Ok(Some((handle, bridge_class, app_ctx, read_buffer)))
         })
         .map_err(|err| io::Error::other(format!("JNI openDevice failed: {err}")))?;
 
-        let Some((handle, bridge_class, app_ctx)) = opened else {
+        let Some((handle, bridge_class, app_ctx, read_buffer)) = opened else {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "could not open USB OTG HID device",
@@ -595,6 +694,7 @@ impl UsbOtgHidTransport {
             manufacturer: device.manufacturer.clone(),
             bridge_class,
             app_ctx,
+            read_buffer,
         })
     }
 }
@@ -626,7 +726,7 @@ impl HidDeviceTransport for UsbOtgHidTransport {
         let class_ref = &self.bridge_class;
         let ctx_ref = &self.app_ctx;
         let read_res = nsh_platform_android::with_env(|env| {
-            let jbuf: JByteArray<'_> = env.new_byte_array(HID_REPORT_SIZE as i32)?;
+            let jbuf = <&JByteArray<'_>>::from(self.read_buffer.as_obj());
             let count = env
                 .call_static_method(
                     <&JClass<'_>>::from(class_ref.as_obj()),
@@ -635,7 +735,7 @@ impl HidDeviceTransport for UsbOtgHidTransport {
                     &[
                         JValue::Object(ctx_ref.as_obj()),
                         JValue::Int(handle),
-                        JValue::Object(&jbuf),
+                        JValue::Object(jbuf),
                         JValue::Int(timeout_ms),
                     ],
                 )?
@@ -643,7 +743,7 @@ impl HidDeviceTransport for UsbOtgHidTransport {
             if count > 0 {
                 let copy_len = (count as usize).min(HID_REPORT_SIZE);
                 let mut signed = [0_i8; HID_REPORT_SIZE];
-                env.get_byte_array_region(&jbuf, 0, &mut signed[..copy_len])?;
+                env.get_byte_array_region(jbuf, 0, &mut signed[..copy_len])?;
                 for (dst, src) in buf[..copy_len].iter_mut().zip(&signed[..copy_len]) {
                     *dst = *src as u8;
                 }
@@ -677,7 +777,9 @@ impl HidDeviceTransport for UsbOtgHidTransport {
         })
         .map_err(|err| io::Error::other(format!("JNI writeReport failed: {err}")))?;
 
-        if written < 0 {
+        if written == -2 {
+            Err(io::ErrorKind::Unsupported.into())
+        } else if written < 0 {
             Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "USB OTG HID write failed",

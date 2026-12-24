@@ -336,6 +336,7 @@ export type Translate = (key: string, args?: FluentArgs) => string;
 
 /** One native session, or a headless test implementation of that same boundary. */
 export interface DangoFbtNativeBridge {
+  readonly hidForward?: import("./hidForward").HidForwardBridge;
   /** First delivery is a full overview; subsequent ones are relative to this subscriber. */
   onOverview(listener: (delta: OverviewDelta) => void): Stop;
   /** Deliver the current session state first, then each replacement as it changes. */
