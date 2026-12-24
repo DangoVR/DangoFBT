@@ -489,6 +489,9 @@ impl BoundWinListener {
                 if let Err(remove_error) = fs::remove_file(&path)
                     && remove_error.kind() != io::ErrorKind::NotFound
                 {
+                    if let Some(dir_name) = fallback_dir {
+                        return Self::bind_fallback(&path, dir_name);
+                    }
                     return Err(remove_error);
                 }
                 let listener = Socket::new()?;
