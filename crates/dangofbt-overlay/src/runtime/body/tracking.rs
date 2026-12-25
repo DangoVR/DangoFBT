@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use openvr_chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
 use openvr_overlay::TRACKING_UNIVERSE_STANDING as STANDING;
 
-use super::{GetInterface, Transform, WorldQuad, interface};
+use super::{Direction, GetInterface, Transform, WorldQuad, interface};
 
 type Slot = *const c_void;
 type GetHandle = unsafe extern "system" fn(*const c_char, *mut u64) -> i32;
@@ -85,7 +85,11 @@ struct HmdMatrix34(Transform);
 
 #[repr(C)]
 struct SystemTable {
-    _before_poses: [Slot; 11],
+    _before_projection: [Slot; 2],
+    projection_raw: unsafe extern "system" fn(i32, *mut f32, *mut f32, *mut f32, *mut f32),
+    _compute_distortion: Slot,
+    eye_to_head: unsafe extern "system" fn(i32) -> HmdMatrix34,
+    _before_poses: [Slot; 6],
     poses: unsafe extern "system" fn(i32, f32, *mut TrackedPose, u32),
     _seated_to_standing: Slot,
     raw_to_standing: unsafe extern "system" fn() -> HmdMatrix34,
@@ -106,6 +110,8 @@ const _: () = {
     assert!(size_of::<Event>() == 64 && offset_of!(Event, data) == 16);
     #[cfg(target_os = "linux")]
     assert!(size_of::<Event>() == 60 && offset_of!(Event, data) == 12);
+    assert!(offset_of!(SystemTable, projection_raw) == 2 * size_of::<Slot>());
+    assert!(offset_of!(SystemTable, eye_to_head) == 4 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, raw_to_standing) == 13 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, uint64_property) == 24 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, string_property) == 27 * size_of::<Slot>());
@@ -158,6 +164,7 @@ pub(super) struct Tracking {
     system: *const SystemTable,
     input: Option<Input>,
     room: Option<Calibration>,
+    optics: Option<Optics>,
 }
 
 impl Tracking {
@@ -166,6 +173,7 @@ impl Tracking {
             system: interface(get, c"FnTable:IVRSystem_023")?.cast(),
             input: Input::guided(get),
             room: None,
+            optics: None,
         })
     }
 
@@ -205,6 +213,12 @@ impl Tracking {
                 if reference_changed(&event) {
                     self.room = None;
                 }
+                // IPD, lens distortion, display reconnect or an updated HMD.
+                if matches!(event.kind, 105 | 110 | 1413)
+                    || (event.device == HMD && matches!(event.kind, 100..=102))
+                {
+                    self.optics = None;
+                }
                 if event.kind == VR_EVENT_QUIT {
                     (system.acknowledge_quit_exiting)();
                     return true;
@@ -233,7 +247,17 @@ impl Tracking {
         // SAFETY: IVRSystem_023 returns HmdMatrix34_t by value. Playspace movers can
         // change it without changing the saved chaperone or emitting a reset event.
         let live = unsafe { (system.raw_to_standing)() }.0;
-        Some(RoomView::new(head, &live, &calibration.room_to_raw))
+        // Some drivers change projection without a corresponding lens event.
+        let optics = self.optics.get_or_insert_with(|| system.optics(now));
+        if now >= optics.refresh {
+            *optics = system.optics(now);
+        }
+        Some(RoomView::new(
+            head,
+            &live,
+            &calibration.room_to_raw,
+            optics.eyes.as_ref(),
+        ))
     }
 }
 
@@ -249,6 +273,23 @@ fn reference_changed(event: &Event) -> bool {
 }
 
 impl SystemTable {
+    fn optics(&self, now: Instant) -> Optics {
+        let [left, right] = [0, 1].map(|eye| {
+            let mut raw = [0.; 4];
+            let [l, r, t, b] = &mut raw;
+            // SAFETY: EVREye is left (0) or right (1), with four distinct float outputs.
+            let transform = unsafe {
+                (self.projection_raw)(eye, l, r, t, b);
+                (self.eye_to_head)(eye).0
+            };
+            Lens::new(transform, raw)
+        });
+        Optics {
+            eyes: left.zip(right).map(|(l, r)| [l, r]),
+            refresh: now + Duration::from_secs(1),
+        }
+    }
+
     fn hmd_string(&self, property: i32) -> Option<String> {
         let mut error = 0;
         // SAFETY: A null buffer requests the byte count including the terminator.
@@ -296,19 +337,113 @@ impl SystemTable {
     }
 }
 
+struct Optics {
+    eyes: Option<[Lens; 2]>,
+    refresh: Instant,
+}
+
+struct Lens {
+    eye_to_head: Transform,
+    slopes: [f32; 4],
+}
+
+fn column(matrix: &Transform, i: usize) -> Direction {
+    Direction::new(matrix[0][i], matrix[1][i], matrix[2][i])
+}
+
+impl Lens {
+    fn new(eye_to_head: Transform, [left, right, top, bottom]: [f32; 4]) -> Option<Self> {
+        // OpenVR calls the -Y tangent "top" and the +Y tangent "bottom".
+        let slopes = [-left, right, -top, bottom];
+        if !slopes.iter().all(|s| s.is_finite() && *s > 0.)
+            || !eye_to_head.iter().flatten().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let [x, y, z] = [0, 1, 2].map(|i| column(&eye_to_head, i));
+        if (x.cross(y).dot(z) - 1.).abs() > 0.01 {
+            return None;
+        }
+        Some(Self {
+            eye_to_head,
+            slopes,
+        })
+    }
+
+    fn in_room(&self, head: &Transform) -> Frustum {
+        let eye = compose(head, &self.eye_to_head);
+        let [x, y, z, origin] = [0, 1, 2, 3].map(|i| column(&eye, i));
+        // Rotate normals for head motion without taking tan(half-FOV + 5°) near 90°.
+        const MARGIN: f32 = 0.087_488_666; // tan(5°)
+        let inward = |axis: Direction, slope: f32| {
+            axis.scale((1. - slope * MARGIN).max(0.)) - z.scale(slope + MARGIN)
+        };
+        let [left, right, down, up] = self.slopes;
+        Frustum {
+            origin,
+            normals: [
+                z.scale(-1.),
+                inward(x, left),
+                inward(x.scale(-1.), right),
+                inward(y, down),
+                inward(y.scale(-1.), up),
+            ],
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct Frustum {
+    origin: Direction,
+    normals: [Direction; 5],
+}
+
 /// Head pose and display transform for one frame of the physical skeleton.
+#[derive(PartialEq)]
 pub(super) struct RoomView {
     pub(super) head: Transform,
     pub(super) room_to_standing: Transform,
+    eyes: Option<[Frustum; 2]>,
 }
 
 impl RoomView {
-    fn new(head: &Transform, raw_to_standing: &Transform, room_to_raw: &Transform) -> Self {
+    fn new(
+        head: &Transform,
+        raw_to_standing: &Transform,
+        room_to_raw: &Transform,
+        lenses: Option<&[Lens; 2]>,
+    ) -> Self {
         let room_to_standing = compose(raw_to_standing, room_to_raw);
+        let head = compose(&inverse(&room_to_standing), head);
         Self {
-            head: compose(&inverse(&room_to_standing), head),
+            head,
             room_to_standing,
+            eyes: lenses.map(|eyes| eyes.each_ref().map(|lens| lens.in_room(&head))),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn stereo(head: Transform, eye_to_head: [Transform; 2], raw: [[f32; 4]; 2]) -> Self {
+        let identity = openvr_chaperone::StandingOrigin::default().to_raw();
+        let [left, right] = [0, 1].map(|i| Lens::new(eye_to_head[i], raw[i]));
+        let lenses = left.zip(right).map(|(l, r)| [l, r]);
+        Self::new(&head, &identity, &identity, lenses.as_ref())
+    }
+
+    pub(super) fn visible(&self, quad: &WorldQuad) -> bool {
+        let Some(eyes) = &self.eyes else {
+            return true;
+        };
+        let center = column(&quad.transform, 3);
+        let x = column(&quad.transform, 0).scale(quad.width_m * 0.5);
+        let y = column(&quad.transform, 1).scale(quad.height_m() * 0.5);
+        eyes.iter().any(|eye| {
+            let offset = center - eye.origin;
+            // Only reject if all four corners lie outside the same plane.
+            eye.normals
+                .iter()
+                .all(|n| n.dot(offset) + n.dot(x).abs() + n.dot(y).abs() >= 0.)
+        })
     }
 
     pub(super) fn in_standing(&self, mut quad: WorldQuad) -> WorldQuad {
@@ -337,6 +472,104 @@ mod tests {
     use super::super::WorldTexture;
     use super::*;
     use openvr_chaperone::StandingOrigin;
+
+    const IDENTITY: Transform = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+    const RAW: [f32; 4] = [-1., 1., -1., 1.];
+
+    fn marker(x: f32, y: f32, z: f32) -> WorldQuad {
+        static IMAGE: WorldTexture = WorldTexture {
+            width: 1,
+            height: 1,
+            rgba: Vec::new(),
+        };
+        WorldQuad {
+            transform: [[1., 0., 0., x], [0., 1., 0., y], [0., 0., 1., z]],
+            width_m: 0.01,
+            image: super::super::QuadImage::Static(&IMAGE),
+            order: super::super::world::Order::Tool,
+        }
+    }
+
+    #[test]
+    fn asymmetric_frusta_keep_either_eye_and_use_openvr_vertical_tangents() {
+        let raw = [[-1., 0.45, -0.4, 1.], [-0.45, 1., -0.4, 1.]];
+        let view = RoomView::stereo(IDENTITY, [IDENTITY; 2], raw);
+        for x in [-0.95, 0.95] {
+            assert!(view.visible(&marker(x, 0., -1.)));
+        }
+        assert!(view.visible(&marker(0., 0.9, -1.)));
+        assert!(!view.visible(&marker(0., -0.9, -1.)));
+        assert!(!view.visible(&marker(1.4, 0., -1.)));
+        assert!(!view.visible(&marker(0., 0., 0.1)));
+    }
+
+    #[test]
+    fn ipd_and_cant_move_the_view_with_the_head() {
+        let head = [[0., 0., 1., 1.], [0., 1., 0., 1.6], [-1., 0., 0., 2.]];
+        let mut eyes = [IDENTITY; 2];
+        eyes[0][0][3] = -0.032;
+        eyes[1][0][3] = 0.032;
+        let centered = RoomView::stereo(head, [IDENTITY; 2], [RAW; 2]);
+        let parallel = RoomView::stereo(head, eyes, [RAW; 2]);
+        let near = marker(0.9, 1.6, 1.86);
+        assert!(!centered.visible(&near));
+        assert!(parallel.visible(&near));
+        let (s, c) = 20_f32.to_radians().sin_cos();
+        eyes[1] = [[c, 0., -s, 0.032], [0., 1., 0., 0.], [s, 0., c, 0.]];
+        let canted = RoomView::stereo(head, eyes, [RAW; 2]);
+        let right = marker(0., 1.6, 0.3);
+        assert!(!parallel.visible(&right));
+        assert!(canted.visible(&right));
+        assert!(!canted.visible(&marker(0., 1.6, 3.7)));
+        assert!(canted != parallel);
+    }
+
+    #[test]
+    fn motion_margin_and_oriented_extents_keep_partial_quads() {
+        let view = RoomView::stereo(IDENTITY, [IDENTITY; 2], [RAW; 2]);
+        assert!(view.visible(&marker(1.1, 0., -1.)));
+        let mut edge = marker(1.35, 0., -1.);
+        assert!(!view.visible(&edge));
+        edge.width_m = 0.8;
+        assert!(view.visible(&edge));
+        edge.transform[0][3] = 0.;
+        edge.transform[1][3] = 1.35;
+        assert!(view.visible(&edge));
+
+        static STRIP: WorldTexture = WorldTexture {
+            width: 100,
+            height: 1,
+            rgba: Vec::new(),
+        };
+        // Both ends are outside the frustum, but the middle crosses the view.
+        let mut long = WorldQuad {
+            width_m: 1.,
+            image: super::super::QuadImage::Static(&STRIP),
+            ..marker(0., 0., -0.25)
+        };
+        assert!(view.visible(&long));
+        long.transform[1][3] = 0.4;
+        assert!(!view.visible(&long));
+        long.transform = [[0., -1., 0., 0.], [1., 0., 0., 0.4], [0., 0., 1., -0.25]];
+        assert!(view.visible(&long));
+        long.transform = [[0., 0., 1., 0.], [0., 1., 0., 0.], [-1., 0., 0., 0.2]];
+        assert!(view.visible(&long));
+        long.transform[2][3] = 0.6;
+        assert!(!view.visible(&long));
+    }
+
+    #[test]
+    fn invalid_optics_in_one_eye_disable_culling() {
+        let behind = marker(0., 0., 1.);
+        for raw in [[0.; 4], [1., -1., -1., 1.], [-1., 1., f32::NAN, 1.]] {
+            assert!(RoomView::stereo(IDENTITY, [IDENTITY; 2], [RAW, raw]).visible(&behind));
+        }
+        let mut invalid = IDENTITY;
+        invalid[0][3] = f32::INFINITY;
+        for eye in [invalid, [[0.; 4]; 3]] {
+            assert!(RoomView::stereo(IDENTITY, [eye, IDENTITY], [RAW; 2]).visible(&behind));
+        }
+    }
 
     #[test]
     fn standing_overlays_require_a_connected_fully_tracked_head() {
@@ -416,11 +649,7 @@ mod tests {
 
     #[test]
     fn playspace_motion_moves_the_probe_once_and_keeps_the_view_in_the_room() {
-        static IMAGE: WorldTexture = WorldTexture {
-            width: 1,
-            height: 1,
-            rgba: Vec::new(),
-        };
+        let lenses = [RAW; 2].map(|raw| Lens::new(IDENTITY, raw).unwrap());
         let room_to_raw = StandingOrigin {
             translation: [1.0, 0.2, -2.0],
             yaw: std::f32::consts::FRAC_PI_2,
@@ -428,9 +657,8 @@ mod tests {
         .to_raw();
         let head = [[1., 0., 0., 0.1], [0., 1., 0., 1.6], [0., 0., 1., -0.2]];
         let probe = WorldQuad {
-            transform: [[1., 0., 0., 0.3], [0., 1., 0., 0.9], [0., 0., 1., -0.4]],
             width_m: 0.015,
-            image: super::super::QuadImage::Static(&IMAGE),
+            ..marker(0.3, 0.9, -0.4)
         };
         let original = [[0., 0., -1., 2.], [0., 1., 0., 0.2], [1., 0., 0., 1.]];
         let shifted = [[0., 0., -1., 3.], [0., 1., 0., 0.6], [1., 0., 0., 0.5]];
@@ -449,8 +677,10 @@ mod tests {
             ),
             (original, head, probe.transform),
         ] {
-            let view = RoomView::new(&display_head, &live, &room_to_raw);
+            let view = RoomView::new(&display_head, &live, &room_to_raw, Some(&lenses));
             close(view.head, head);
+            assert!(view.visible(&marker(0.1, 1.6, -1.)));
+            assert!(!view.visible(&marker(0.1, 1.6, 1.)));
             close(view.in_standing(probe).transform, expected);
         }
     }

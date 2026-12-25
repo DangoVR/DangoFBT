@@ -5,8 +5,8 @@ use artwork::BoneStyle;
 use dangofbt_domain::{Point, Vector, WorldSpace};
 use libloading::Library;
 use openvr_overlay::Overlay;
-use tracking::Tracking;
-use world::{QuadImage, World, WorldQuad, WorldTexture};
+use tracking::{RoomView, Tracking};
+use world::{Order, QuadImage, World, WorldQuad, WorldTexture};
 
 use crate::{BodyFrame, ClientEvent, Panel, Surface};
 
@@ -85,7 +85,7 @@ pub(super) struct Body {
     standing: Option<Standing>,
     marker: Marker,
     retry: Option<Instant>,
-    displayed: Option<(Instant, Transform)>,
+    displayed: Option<(Instant, RoomView)>,
     bone_spans: BoneSpans,
 }
 
@@ -128,17 +128,19 @@ impl Body {
             return Ok(None);
         };
         let deadline = changed + MAX_AGE;
-        let scene = (changed, view.room_to_standing);
-        if self.displayed != Some(scene) {
-            let layers =
-                quads(frame, view.head, &mut self.bone_spans).map(|quad| view.in_standing(quad));
+        if self
+            .displayed
+            .as_ref()
+            .is_none_or(|(last, previous)| *last != changed || *previous != view)
+        {
+            let layers = visible_quads(frame, &view, &mut self.bone_spans);
             if let Err(error) = standing.world.submit(overlay, layers) {
                 eprintln!("OpenVR body overlay unavailable: {error}");
                 self.hide();
                 self.retry = Some(now + Duration::from_secs(1));
                 return Ok(None);
             }
-            self.displayed = Some(scene);
+            self.displayed = Some((changed, view));
         }
         if Instant::now() >= deadline {
             self.hide();
@@ -272,7 +274,22 @@ fn segment(
         // The end dots are inset half a texture height from either edge.
         width_m: length * image.width as f32 / (image.width - image.height) as f32,
         image: QuadImage::Static(image),
+        order: match style {
+            BoneStyle::Physical | BoneStyle::Both => Order::Physical,
+            BoneStyle::Game => Order::Game,
+            BoneStyle::Tape => Order::Tool,
+        },
     })
+}
+
+fn visible_quads<'a>(
+    frame: &'a BodyFrame,
+    view: &'a RoomView,
+    spans: &'a mut BoneSpans,
+) -> impl Iterator<Item = WorldQuad> + 'a {
+    quads(frame, view.head, spans)
+        .filter(|quad| view.visible(quad))
+        .map(|quad| view.in_standing(quad))
 }
 
 fn quads<'a>(
@@ -280,10 +297,13 @@ fn quads<'a>(
     head: Transform,
     spans: &'a mut BoneSpans,
 ) -> impl Iterator<Item = WorldQuad> + 'a {
+    if spans.physical.len() != frame.segments.len() || spans.game.len() != frame.game.len() {
+        spans.clear();
+    }
     spans.physical.resize(frame.segments.len(), None);
     spans.game.resize(frame.game.len(), None);
     let eye = Position::new(head[0][3], head[1][3], head[2][3]);
-    let marker = move |p, width_m, image: QuadImage| {
+    let marker = move |p, width_m, image: QuadImage, order| {
         let center = meters(p);
         let mut transform = head;
         for (row, value) in transform.iter_mut().zip(center.0) {
@@ -293,74 +313,78 @@ fn quads<'a>(
             transform,
             width_m,
             image,
+            order,
         }
     };
-    let static_marker = move |p, width_m, image: &'static WorldTexture| {
-        marker(p, width_m, QuadImage::Static(image))
+    let static_marker = move |p, width_m, image: &'static WorldTexture, order| {
+        marker(p, width_m, QuadImage::Static(image), order)
     };
-    let estimated = frame
-        .estimated
-        .iter()
-        .map(move |&p| static_marker(p, 0.027, &artwork::ESTIMATED));
-    let measured = frame
-        .measured
-        .iter()
-        .map(move |&p| static_marker(p, 0.027, &artwork::MEASURED));
-    let physical = frame
-        .segments
-        .iter()
-        .zip(spans.physical.iter_mut())
-        .filter_map(move |(&s, prev)| {
-            let style = if frame.game.contains(&s) {
+    let BoneSpans {
+        physical: physical_spans,
+        game: game_spans,
+        tape,
+    } = spans;
+    let bones = (0..frame.segments.len().max(frame.game.len())).flat_map(move |i| {
+        let physical = frame.segments.get(i).and_then(|&s| {
+            let shared = frame
+                .game
+                .iter()
+                .zip(game_spans.iter())
+                .any(|(game, span)| span.is_none() && *game == s);
+            let style = if shared {
                 BoneStyle::Both
             } else {
                 BoneStyle::Physical
             };
-            segment(s, eye, style, prev)
+            segment(s, eye, style, &mut physical_spans[i])
         });
-    let game = frame
-        .game
-        .iter()
-        .zip(spans.game.iter_mut())
-        .filter_map(move |(&s, prev)| {
-            if frame.segments.contains(&s) {
-                *prev = None;
+        let game = frame.game.get(i).and_then(|&s| {
+            // Once separated, keep this slot even during a one-frame millimeter tie.
+            // Otherwise every following handle changes artwork and the last marker blinks.
+            let prev = &mut game_spans[i];
+            if prev.is_none() && frame.segments.contains(&s) {
                 return None;
             }
             segment(s, eye, BoneStyle::Game, prev)
         });
+        [physical, game].into_iter().flatten()
+    });
     let tape_seg = frame
         .tape
-        .and_then(|t| segment(t, eye, BoneStyle::Tape, &mut spans.tape));
+        .and_then(|t| segment(t, eye, BoneStyle::Tape, tape));
     let tape_anchor = frame
         .tape
-        .map(|[start, _]| static_marker(start, 0.036, &artwork::TAPE_ANCHOR));
+        .map(|[start, _]| static_marker(start, 0.036, &artwork::TAPE_ANCHOR, Order::Tool));
     let tape_label = frame.tape.zip(frame.tape_mm).map(|([a, b], mm)| {
         let mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 45, (a[2] + b[2]) / 2];
-        marker(mid, 0.14, QuadImage::TapeLabel { mm })
+        marker(mid, 0.14, QuadImage::TapeLabel { mm }, Order::Tool)
     });
-    physical
-        .chain(game)
-        .chain(measured)
-        .chain(estimated)
+    let tool =
+        move |p, width, image: &'static WorldTexture| static_marker(p, width, image, Order::Tool);
+    tape_seg
+        .into_iter()
+        .chain(tape_anchor)
+        .chain(tape_label)
+        .chain(frame.target.map(|p| tool(p, 0.060, &artwork::TARGET)))
+        .chain(frame.probe.map(|p| tool(p, 0.015, &artwork::PROBE)))
+        .chain(frame.mark.map(|p| tool(p, 0.042, &artwork::MARK)))
         .chain(
             frame
                 .bindings
                 .iter()
-                .map(move |&p| static_marker(p, 0.036, &artwork::BINDING)),
+                .map(move |&p| static_marker(p, 0.036, &artwork::BINDING, Order::Binding)),
         )
-        .chain(tape_seg)
-        .chain(tape_anchor)
-        .chain(tape_label)
+        .chain(bones)
         .chain(
             frame
-                .target
-                .map(|p| static_marker(p, 0.060, &artwork::TARGET)),
+                .measured
+                .iter()
+                .map(move |&p| static_marker(p, 0.027, &artwork::MEASURED, Order::Tracker)),
         )
         .chain(
             frame
-                .probe
-                .map(|p| static_marker(p, 0.015, &artwork::PROBE)),
+                .estimated
+                .iter()
+                .map(move |&p| static_marker(p, 0.027, &artwork::ESTIMATED, Order::Tracker)),
         )
-        .chain(frame.mark.map(|p| static_marker(p, 0.042, &artwork::MARK)))
 }

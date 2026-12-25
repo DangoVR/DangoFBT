@@ -9,6 +9,8 @@ use super::{GetInterface, Transform, artwork, interface};
 
 #[cfg(windows)]
 mod images;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 
 #[cfg(windows)]
 const TEXTURE_DIRECTX: i32 = 0;
@@ -24,6 +26,7 @@ struct Texture {
 }
 
 const INPUT_NONE: i32 = 0;
+const OVERLAY_LIMIT_EXCEEDED: i32 = 13;
 const MOUNT_SITES: usize = dangofbt_domain::Bone::RightHand.index() + 1;
 // Each foot adds heel, sole and toe to the ankle-to-ball segment.
 const PHYSICAL: usize = MOUNT_SITES + 2 + 2 * 3;
@@ -41,7 +44,9 @@ struct OverlayTable {
     create: unsafe extern "system" fn(*const c_char, *const c_char, *mut u64) -> i32,
     _create_subview: Slot,
     destroy: unsafe extern "system" fn(u64) -> i32,
-    _before_width: [Slot; 18],
+    _before_sort_order: [Slot; 16],
+    set_sort_order: unsafe extern "system" fn(u64, u32) -> i32,
+    _get_sort_order: Slot,
     set_width: unsafe extern "system" fn(u64, f32) -> i32,
     _before_absolute: [Slot; 10],
     set_absolute: unsafe extern "system" fn(u64, i32, *const Transform) -> i32,
@@ -64,6 +69,7 @@ struct OverlayTable {
 const _: () = {
     assert!(offset_of!(OverlayTable, create) == size_of::<Slot>());
     assert!(offset_of!(OverlayTable, destroy) == 3 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_sort_order) == 20 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_width) == 22 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_absolute) == 33 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, show) == 43 * size_of::<Slot>());
@@ -110,17 +116,39 @@ impl QuadImage {
     }
 }
 
+// Equal sort orders are depth-sorted by SteamVR, which can obscure the dashed comparison.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Order {
+    Physical,
+    Game,
+    Tracker,
+    Binding,
+    Tool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct WorldQuad {
     pub(super) transform: Transform,
     pub(super) width_m: f32,
     pub(super) image: QuadImage,
+    pub(super) order: Order,
+}
+
+impl WorldQuad {
+    pub(super) fn height_m(&self) -> f32 {
+        let (width, height) = match self.image {
+            QuadImage::Static(image) => (image.width, image.height),
+            QuadImage::TapeLabel { .. } => (artwork::TAPE_LABEL_WIDTH, artwork::TAPE_LABEL_HEIGHT),
+        };
+        self.width_m * height as f32 / width as f32
+    }
 }
 
 struct Layer {
     api: *const OverlayTable,
     handle: u64,
     current: Option<WorldQuad>,
+    shown: bool,
 }
 
 impl Drop for Layer {
@@ -128,7 +156,9 @@ impl Drop for Layer {
         // SAFETY: The presentation loop drops World before the session and OpenVR library.
         unsafe {
             let api = &*self.api;
-            (api.hide)(self.handle);
+            if self.shown {
+                (api.hide)(self.handle);
+            }
             (api.clear_texture)(self.handle);
             (api.destroy)(self.handle);
         }
@@ -136,6 +166,15 @@ impl Drop for Layer {
 }
 
 impl Layer {
+    fn hide(&mut self) -> Result<(), String> {
+        if self.shown {
+            // SAFETY: The layer owns this handle until Drop.
+            check("HideOverlay", unsafe { ((*self.api).hide)(self.handle) })?;
+            self.shown = false;
+        }
+        Ok(())
+    }
+
     fn present(
         &mut self,
         quad: WorldQuad,
@@ -153,6 +192,12 @@ impl Layer {
             let api = &*self.api;
             if self.current.is_none() {
                 check("SetOverlayInputMethod", (api.set_input)(handle, INPUT_NONE))?;
+            }
+            if self.current.is_none_or(|q| q.order != quad.order) {
+                check(
+                    "SetOverlaySortOrder",
+                    (api.set_sort_order)(handle, quad.order as u32),
+                )?;
             }
             if self.current.is_none_or(|q| !q.image.same(quad.image)) {
                 match quad.image {
@@ -236,8 +281,9 @@ impl Layer {
                     (api.set_absolute)(handle, TRACKING_UNIVERSE_STANDING, &quad.transform),
                 )?;
             }
-            if self.current.is_none() {
+            if !self.shown {
                 check("ShowOverlay", (api.show)(handle))?;
+                self.shown = true;
             }
         }
         self.current = Some(quad);
@@ -248,6 +294,8 @@ impl Layer {
 pub(super) struct World {
     api: *const OverlayTable,
     layers: Vec<Layer>,
+    limit: usize,
+    pending: Vec<WorldQuad>,
     // Handles must release their textures before the cache drops.
     #[cfg(windows)]
     images: Option<images::WorldImages>,
@@ -258,6 +306,8 @@ impl World {
         Ok(Self {
             api: interface(get, c"FnTable:IVROverlay_028")?.cast(),
             layers: Vec::new(),
+            limit: MAX_LAYERS,
+            pending: Vec::new(),
             #[cfg(windows)]
             images: None,
         })
@@ -265,59 +315,122 @@ impl World {
 
     pub(super) fn clear(&mut self) {
         self.layers.clear();
+        self.limit = MAX_LAYERS;
         #[cfg(windows)]
         {
             self.images = None;
         }
     }
 
-    /// Replace all standing-space quads. A failed submission leaves no partial scene.
+    /// Quads arrive in retention order, independent of their compositor sort order.
     pub(super) fn submit(
         &mut self,
         _overlay: &Overlay,
         quads: impl IntoIterator<Item = WorldQuad>,
     ) -> Result<(), String> {
-        let mut used = 0;
-        let result = quads.into_iter().try_for_each(|quad| {
-            if used == MAX_LAYERS {
-                return Err("too many standing overlays".into());
-            }
-            if used == self.layers.len() {
-                let key = CString::new(format!("world.{}.{}", std::process::id(), used)).unwrap();
-                let mut handle = 0;
-                // SAFETY: CreateOverlay borrows both strings and writes one handle on success.
-                check("CreateOverlay", unsafe {
-                    ((*self.api).create)(key.as_ptr(), c"Standing overlay".as_ptr(), &mut handle)
-                })?;
+        self.pending.clear();
+        self.pending.extend(quads.into_iter().take(self.limit));
+        let result = self.present(
+            #[cfg(windows)]
+            _overlay,
+        );
+        if result.is_err() {
+            self.clear();
+        }
+        result
+    }
+
+    fn present(&mut self, #[cfg(windows)] overlay: &Overlay) -> Result<(), String> {
+        let visible = fit_layers(&mut self.limit, &self.pending, self.layers.len(), |index| {
+            let key = CString::new(format!("world.{}.{}", std::process::id(), index)).unwrap();
+            let mut handle = 0;
+            // SAFETY: CreateOverlay borrows both strings and writes one handle on success.
+            let error = unsafe {
+                ((*self.api).create)(key.as_ptr(), c"Standing overlay".as_ptr(), &mut handle)
+            };
+            if error == 0 {
                 self.layers.push(Layer {
                     api: self.api,
                     handle,
                     current: None,
+                    shown: false,
                 });
             }
-            #[cfg(windows)]
-            let images = match self.images.as_mut() {
-                Some(images) => images,
-                None => {
-                    let (device, context) =
-                        openvr_overlay::create_d3d11_device(_overlay.adapter_index()?)?;
-                    self.images
-                        .insert(images::WorldImages::new(device, context))
-                }
+            error
+        })?;
+        let count = visible.len();
+        let visible = &mut self.pending[..count];
+        // Reserve cached artwork before assigning new images to the remaining handles.
+        let mut matched = 0;
+        for slot in 0..self.layers.len() {
+            if matched == visible.len() {
+                break;
+            }
+            let Some(current) = self.layers[slot].current.as_ref() else {
+                continue;
             };
-            self.layers[used].present(
-                quad,
+            let Some(offset) = visible[matched..].iter().position(|quad| {
+                // All tape readings share one mutable D3D11 texture.
+                matches!(
+                    (current.image, quad.image),
+                    (QuadImage::TapeLabel { .. }, QuadImage::TapeLabel { .. })
+                ) || current.image.same(quad.image)
+            }) else {
+                continue;
+            };
+            if slot != matched {
+                self.layers.swap(matched, slot);
+            }
+            if offset != 0 {
+                visible.swap(matched, matched + offset);
+            }
+            matched += 1;
+        }
+        let (active, idle) = self.layers.split_at_mut(visible.len());
+        for layer in idle {
+            layer.hide()?;
+        }
+        if active.is_empty() {
+            return Ok(());
+        }
+        #[cfg(windows)]
+        let images = match self.images.as_mut() {
+            Some(images) => images,
+            None => {
+                let (device, context) =
+                    openvr_overlay::create_d3d11_device(overlay.adapter_index()?)?;
+                self.images
+                    .insert(images::WorldImages::new(device, context))
+            }
+        };
+        for (layer, quad) in active.iter_mut().zip(visible) {
+            layer.present(
+                *quad,
                 #[cfg(windows)]
                 images,
             )?;
-            used += 1;
-            Ok(())
-        });
-        if result.is_err() || used == 0 {
-            self.clear();
-        } else {
-            self.layers.truncate(used);
         }
-        result
+        Ok(())
     }
+}
+
+// OpenVR's limit is shared with other processes and can only be discovered by creating a layer.
+pub(super) fn fit_layers<'a>(
+    limit: &mut usize,
+    quads: &'a [WorldQuad],
+    existing: usize,
+    mut create: impl FnMut(usize) -> i32,
+) -> Result<&'a [WorldQuad], String> {
+    for index in existing..quads.len().min(*limit) {
+        let error = create(index);
+        if error == OVERLAY_LIMIT_EXCEEDED && index != 0 {
+            *limit = index;
+            eprintln!(
+                "OpenVR standing overlay limit reached (EVROverlayError 13), keeping {index} layers"
+            );
+            break;
+        }
+        check("CreateOverlay", error)?;
+    }
+    Ok(&quads[..quads.len().min(*limit)])
 }
