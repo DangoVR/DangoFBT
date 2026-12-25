@@ -37,15 +37,15 @@ on:
         required: false
         default: true
       build_macos:
-        description: Build and sign macOS arm64 archive (requires macOS signing secrets in release-sign)
+        description: Build macOS arm64 archive (uses Developer ID notarization when configured, else ad-hoc signing)
         type: boolean
         required: false
-        default: false
+        default: true
       build_android:
         description: Build and sign Android APK (requires Android keystore secrets in release-sign)
         type: boolean
         required: false
-        default: false
+        default: true
       build_server:
         description: Build headless dangofbt-server Linux archive
         type: boolean
@@ -399,7 +399,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 (unsigned .app)
     needs: [validate]
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_macos
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
     runs-on: macos-15
     steps:
       - name: Checkout exact validated commit
@@ -460,7 +460,7 @@ jobs:
   build-android:
     name: Build Android APK (unsigned)
     needs: [validate]
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_android
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_android)
     runs-on: windows-latest
     steps:
       - name: Checkout exact validated commit
@@ -495,8 +495,68 @@ jobs:
           $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
           $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Ensure Android SDK platform 37 and build-tools are installed
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdkRoot = if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) {
+            $env:ANDROID_HOME
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:ANDROID_SDK_ROOT)) {
+            $env:ANDROID_SDK_ROOT
+          } else {
+            "C:\Android\android-sdk"
+          }
+          if (-not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
+            throw "Android SDK directory not found: $sdkRoot"
+          }
+          "ANDROID_HOME=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_SDK_ROOT=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $hasPlatform37 = @(Get-ChildItem -LiteralPath (Join-Path $sdkRoot "platforms") -Directory -Filter "android-37*" -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "android.jar") -PathType Leaf }).Count -gt 0
+          if (-not $hasPlatform37) {
+            $sdkManager = @(
+              (Join-Path $sdkRoot "cmdline-tools\latest\bin\sdkmanager.bat"),
+              (Get-ChildItem -Path (Join-Path $sdkRoot "cmdline-tools") -Filter "sdkmanager.bat" -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 1 -ExpandProperty FullName)
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            if (-not $sdkManager) {
+              throw "sdkmanager.bat not found under $sdkRoot\cmdline-tools"
+            }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+              $listOut = (& $sdkManager --sdk_root="$sdkRoot" --list 2>&1) -join "`n"
+              $platformPkg = if ($listOut -match 'platforms;android-37\.0\b') {
+                "platforms;android-37.0"
+              } elseif ($listOut -match 'platforms;android-37\b') {
+                "platforms;android-37"
+              } else {
+                throw "Android SDK platform 37 not found in sdkmanager catalog"
+              }
+              Write-Host "Installing $platformPkg via $sdkManager"
+              $yesLines = (@("y") * 40) -join "`r`n"
+              $yesLines | & $sdkManager --sdk_root="$sdkRoot" --licenses 2>&1 | Out-Null
+              $yesLines | & $sdkManager --sdk_root="$sdkRoot" "$platformPkg" 2>&1 | ForEach-Object { "$_" }
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+            $hasPlatform37 = @(Get-ChildItem -LiteralPath (Join-Path $sdkRoot "platforms") -Directory -Filter "android-37*" -ErrorAction SilentlyContinue |
+              Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "android.jar") -PathType Leaf }).Count -gt 0
+            if (-not $hasPlatform37) {
+              throw "Android SDK platform 37 android.jar still missing after sdkmanager install"
+            }
+          }
+
+      - name: Rebuild Android glue JAR against runner JDK and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/build-android-glue.sh
+
       - name: Package unsigned Android APK
-        shell: pwsh
+        shell: powershell
         env:
           DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
@@ -842,9 +902,9 @@ jobs:
           retention-days: 7
 
   sign-macos:
-    name: Sign, notarize, and inspect macOS arm64
+    name: Sign, notarize (when configured), and inspect macOS arm64
     needs: [validate, build-macos]
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_macos
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
     runs-on: macos-15
     environment: release-sign
     steps:
@@ -868,14 +928,18 @@ jobs:
           name: dist-macos-unsigned
           path: staging/macos
 
-      - name: Provision ephemeral signing keychain
+      - name: Provision ephemeral signing keychain (when Developer ID is configured)
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "${MACOS_CERT_P12_BASE64:-}" || { echo "MACOS_CERT_P12_BASE64 secret is required" >&2; exit 1; }
-          test -n "${MACOS_CERT_PASSWORD:-}" || { echo "MACOS_CERT_PASSWORD secret is required" >&2; exit 1; }
+          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
+            echo "MACOS_CERT_P12_BASE64 not configured; staging ad-hoc signed macOS artifact."
+            echo "MACOS_DEVELOPER_ID_ENABLED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          test -n "${MACOS_CERT_PASSWORD:-}" || { echo "MACOS_CERT_PASSWORD secret is required when MACOS_CERT_P12_BASE64 is set" >&2; exit 1; }
           keychain="$RUNNER_TEMP/dangofbt-signing.keychain-db"
           keychain_pw="$(openssl rand -base64 32)"
           cert_path="$RUNNER_TEMP/developer-id.p12"
@@ -888,8 +952,9 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm -f "$cert_path"
           echo "MACOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "MACOS_DEVELOPER_ID_ENABLED=true" >> "$GITHUB_ENV"
 
-      - name: Sign, notarize, staple, zip, and inspect macOS app
+      - name: Sign, notarize (when configured), zip, and inspect macOS app
         env:
           DANGOFBT_MACOS_SIGN_IDENTITY: ${{ secrets.DANGOFBT_MACOS_SIGN_IDENTITY }}
           DANGOFBT_MACOS_APPLE_ID: ${{ secrets.DANGOFBT_APPLE_ID }}
@@ -904,30 +969,36 @@ jobs:
           ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
         run: |
           set -euo pipefail
-          test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
           mkdir -p staging/macos-app dist/macos
           tar -xzf staging/macos/DangoFBT-unsigned.app.tar.gz -C staging/macos-app
           app="staging/macos-app/DangoFBT.app"
 
-          codesign --force --deep --options runtime --timestamp \
-            --keychain "$MACOS_SIGN_KEYCHAIN" \
-            --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "${MACOS_DEVELOPER_ID_ENABLED:-false}" = "true" ]; then
+            test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
 
-          submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$submit_zip"
-          xcrun notarytool submit "$submit_zip" \
-            --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
-            --team-id "$DANGOFBT_MACOS_TEAM_ID" \
-            --password "$DANGOFBT_MACOS_APP_PASSWORD" \
-            --wait
-          rm -f "$submit_zip"
+            codesign --force --deep --options runtime --timestamp \
+              --keychain "$MACOS_SIGN_KEYCHAIN" \
+              --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
 
-          xcrun stapler staple "$app"
-          spctl --assess --type exec -vv "$app"
+            submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "$submit_zip"
+            xcrun notarytool submit "$submit_zip" \
+              --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
+              --team-id "$DANGOFBT_MACOS_TEAM_ID" \
+              --password "$DANGOFBT_MACOS_APP_PASSWORD" \
+              --wait
+            rm -f "$submit_zip"
+
+            xcrun stapler staple "$app"
+            spctl --assess --type exec -vv "$app"
+          else
+            echo "Developer ID signing secrets not configured; staging ad-hoc signed DangoFBT.app."
+            codesign --verify --deep --strict --verbose=2 "$app"
+          fi
 
           zip_dest="dist/macos/DangoFBT-${VERSION}-macos-aarch64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_dest"
@@ -960,7 +1031,7 @@ jobs:
   sign-android:
     name: Sign Android APK
     needs: [validate, build-android]
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id == '' && inputs.build_android
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_android)
     runs-on: ubuntu-24.04
     environment: release-sign
     steps:
