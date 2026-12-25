@@ -1,4 +1,4 @@
-import { cleanup, computed, createMotion, effect, Image, keymap, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, createMotion, effect, Image, keymap, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import logo from "../../../assets/logo.svg";
 import dangoMascotHero from "../../../assets/images/dango-mascot-hero.webp";
 import dangoFamily from "../../../assets/images/dango-family.webp";
@@ -103,6 +103,59 @@ const setOptions = [
   { value: "dongle-slime", label: "dongle", image: null, icon: "radio" },
 ] as const satisfies readonly { value: SlimeSet; label: string; image: typeof regularTracker | null; icon: IconName }[];
 
+const MASCOT_ASPECT = 282 / 640;
+const FAMILY_ASPECT = 960 / 225;
+
+export interface WelcomeIllustrationLayout {
+  readonly mode: "framed" | "stacked";
+  readonly insetX: number;
+  readonly mascotWidth: number;
+  readonly mascotHeight: number;
+  readonly familyWidth: number;
+  readonly familyHeight: number;
+  readonly heroBottomPad: number;
+}
+
+/** Computes balanced, non-overlapping dimensions for the Welcome page mascot and dango group. */
+export function computeWelcomeIllustrationLayout(
+  stageWidth: number,
+  stageHeight: number,
+): WelcomeIllustrationLayout {
+  const w = Number.isFinite(stageWidth) && stageWidth > 0 ? stageWidth : 1280;
+  const h = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 700;
+  if (w >= 800 && h >= 380) {
+    const insetX = Math.round(Math.min(64, Math.max(24, w * 0.045)));
+    const maxMascotHeightFromWidth = Math.floor((w * 0.2) / MASCOT_ASPECT);
+    const mascotHeight = Math.round(Math.max(220, Math.min(440, h * 0.62, maxMascotHeightFromWidth)));
+    const mascotWidth = Math.round(mascotHeight * MASCOT_ASPECT);
+    const familyWidth = Math.round(Math.max(220, Math.min(440, w * 0.34)));
+    const familyHeight = Math.round(familyWidth / FAMILY_ASPECT);
+    return {
+      mode: "framed",
+      insetX,
+      mascotWidth,
+      mascotHeight,
+      familyWidth,
+      familyHeight,
+      heroBottomPad: Math.max(36, familyHeight + 24),
+    };
+  }
+  const available = Math.max(240, w - 32);
+  const mascotHeight = Math.round(Math.max(144, Math.min(220, w * 0.44)));
+  const mascotWidth = Math.round(mascotHeight * MASCOT_ASPECT);
+  const familyWidth = Math.round(Math.max(150, Math.min(340, available - mascotWidth - 16)));
+  const familyHeight = Math.round(familyWidth / FAMILY_ASPECT);
+  return {
+    mode: "stacked",
+    insetX: 0,
+    mascotWidth,
+    mascotHeight,
+    familyWidth,
+    familyHeight,
+    heroBottomPad: 0,
+  };
+}
+
 function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
   return (
     <Scroll class="flex-1 min-h-0" contentClass={props.centered ? "min-h-full justify-center" : undefined}>
@@ -136,6 +189,10 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
   const busy = signal(false);
   const localeMenuOpen = signal(false);
   const failure = signal<string | null>(null);
+  const welcomeStage = signal(windowSize());
+  const welcomeLayout = computed(() =>
+    computeWelcomeIllustrationLayout(welcomeStage().width, welcomeStage().height),
+  );
   const route = computed((): OnboardingRoute | null => {
     const current = props.router.route();
     if (current === "/onboarding") return "/onboarding/home";
@@ -263,25 +320,85 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
     switch (current) {
       case "/onboarding/home":
         return (
-          <WizardContent centered>
-            <Image src={logo} class="size-24 object-contain" accessible={false} />
-            <Text role="header" class="text-(length:--type-2xl) font-semibold text-foreground">{t("onboarding-home")}</Text>
-            <View class="max-w-full items-center gap-1">
-              <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-general-interface-lang")}</Text>
-              <LocaleSelect
-                testID="onboarding-language"
-                store={props.store}
-                disabled={busy()}
-                onOpenChange={({ open }) => localeMenuOpen.set(open)}
-                onSelect={changeLocale}
+          <View
+            testID="onboarding-home-stage"
+            class="relative min-h-0 flex-1 overflow-hidden"
+            onLayout={({ bounds }) => {
+              if (bounds.size.width > 0 && bounds.size.height > 0) {
+                welcomeStage.set({ width: bounds.size.width, height: bounds.size.height });
+              }
+            }}
+          >
+            <If when={welcomeLayout().mode === "framed"}>
+              <Image
+                testID="onboarding-home-mascot"
+                src={dangoMascotHero}
+                class="pointer-events-none absolute bottom-4 object-contain"
+                style={{
+                  left: welcomeLayout().insetX,
+                  width: welcomeLayout().mascotWidth,
+                  height: welcomeLayout().mascotHeight,
+                }}
+                accessible={false}
               />
-            </View>
-            <Button testID="onboarding-start" variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
-            <View class="w-full flex-row justify-center gap-4">
-              <Image src={dangoMascotHero} class="h-48 flex-1 object-contain" accessible={false} />
-              <Image src={dangoFamily} class="h-48 flex-1 object-contain" accessible={false} />
-            </View>
-          </WizardContent>
+              <Image
+                testID="onboarding-home-family"
+                src={dangoFamily}
+                class="pointer-events-none absolute bottom-4 object-contain"
+                style={{
+                  right: welcomeLayout().insetX,
+                  width: welcomeLayout().familyWidth,
+                  height: welcomeLayout().familyHeight,
+                }}
+                accessible={false}
+              />
+            </If>
+            <Scroll class="relative z-10 min-h-0 flex-1" contentClass="min-h-full justify-center">
+              <View
+                testID="onboarding-home-hero"
+                class="w-full max-w-md self-center items-center gap-4 px-4 pt-6 sm:gap-5 sm:px-6"
+                style={{ paddingBottom: welcomeLayout().mode === "framed" ? welcomeLayout().heroBottomPad : 24 }}
+              >
+                <Image src={logo} class="size-24 object-contain" accessible={false} />
+                <Text role="header" class="text-center text-(length:--type-2xl) font-semibold text-foreground">{t("onboarding-home")}</Text>
+                <View class="max-w-full items-center gap-1">
+                  <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-general-interface-lang")}</Text>
+                  <LocaleSelect
+                    testID="onboarding-language"
+                    store={props.store}
+                    disabled={busy()}
+                    onOpenChange={({ open }) => localeMenuOpen.set(open)}
+                    onSelect={changeLocale}
+                  />
+                </View>
+                <Button testID="onboarding-start" variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
+                <If when={welcomeLayout().mode === "stacked"}>
+                  <View class="flex-row items-end justify-center gap-4 pt-4">
+                    <Image
+                      testID="onboarding-home-mascot"
+                      src={dangoMascotHero}
+                      class="shrink-0 object-contain"
+                      style={{
+                        width: welcomeLayout().mascotWidth,
+                        height: welcomeLayout().mascotHeight,
+                      }}
+                      accessible={false}
+                    />
+                    <Image
+                      testID="onboarding-home-family"
+                      src={dangoFamily}
+                      class="shrink-0 object-contain"
+                      style={{
+                        width: welcomeLayout().familyWidth,
+                        height: welcomeLayout().familyHeight,
+                      }}
+                      accessible={false}
+                    />
+                  </View>
+                </If>
+              </View>
+            </Scroll>
+          </View>
         );
       case "/onboarding/quiz/slime-set":
         return (
@@ -299,7 +416,8 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
                     <Each of={group().options} key={(option) => option.value}>
                       {(option) => (
                         <Button
-                          class="min-w-36 flex-1 flex-col"
+                          testID={`onboarding-slime-set-${option().value}`}
+                          class="min-w-40 flex-1 flex-col gap-3 px-4 py-4"
                           size="lg"
                           variant={slimeSet() === option().value ? "primary" : "secondary"}
                           accessibilityLabel={t(`onboarding-quiz-slimeset-answer-${option().label}`)}
@@ -310,10 +428,14 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
                             navigate(value === "butterfly" || value === "dongle-slime" ? "/onboarding/dongle" : "/onboarding/connect-trackers");
                           }}
                         >
-                          <If when={option().image} else={<Icon name={option().icon} size={36} />}>
-                            {(src) => <Image src={src()} class="h-20 w-full object-contain" accessible={false} />}
+                          <If when={option().image} else={(
+                            <View class="h-24 items-center justify-center">
+                              <Icon name={option().icon} size={40} />
+                            </View>
+                          )}>
+                            {(src) => <Image src={src()} class="h-32 w-full object-contain" accessible={false} />}
                           </If>
-                          <Text>{t(`onboarding-quiz-slimeset-answer-${option().label}`)}</Text>
+                          <Text class="text-center font-medium">{t(`onboarding-quiz-slimeset-answer-${option().label}`)}</Text>
                         </Button>
                       )}
                     </Each>
@@ -453,13 +575,16 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
                   { value: "forehead", image: foreheadTracker }, { value: "face", image: faceTracker },
                 ] as const} key={(choice) => choice.value}>
                   {(choice) => (
-                    <Button variant={headPlacement() === choice().value ? "primary" : "secondary"}
-                      class="min-w-36 flex-1 flex-col" size="lg"
+                    <Button
+                      testID={`onboarding-head-placement-${choice().value}`}
+                      variant={headPlacement() === choice().value ? "primary" : "secondary"}
+                      class="min-w-40 flex-1 flex-col gap-3 px-4 py-4"
+                      size="lg"
                       accessibilityLabel={t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}
                       selected={headPlacement() === choice().value}
                       onPress={() => headPlacement.set(choice().value)}>
-                      <Image src={choice().image} class="w-full h-28 object-contain" accessible={false} />
-                      <Text>{t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}</Text>
+                      <Image src={choice().image} class="h-44 w-full object-contain" accessible={false} />
+                      <Text class="text-center font-medium">{t(`onboarding-quiz-mocap_preferences-head_tracker_location-${choice().value}`)}</Text>
                     </Button>
                   )}
                 </Each>
