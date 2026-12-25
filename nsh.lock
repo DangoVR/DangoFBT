@@ -3,19 +3,19 @@
   "packages": [
     {
       "name": "dangofbt-native",
-      "version": "26.12.0-beta.3",
+      "version": "26.12.0-beta.4",
       "path": "ext/dangofbt-native",
       "module": "dangofbt-native"
     },
     {
       "name": "dangofbt-steamvr-nshm",
-      "version": "26.12.0-beta.3",
+      "version": "26.12.0-beta.4",
       "path": "ext/dangofbt-steamvr-nshm",
       "module": "dangofbt-steamvr-nshm"
     },
     {
       "name": "dangofbt-viewport-nshm",
-      "version": "26.12.0-beta.3",
+      "version": "26.12.0-beta.4",
       "path": "ext/dangofbt-viewport-nshm",
       "module": "dangofbt-viewport-nshm"
     }
