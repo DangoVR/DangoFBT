@@ -48,10 +48,21 @@ try {
             $package = Get-Content "$src/Cargo.toml" -Raw -Encoding UTF8
             [IO.File]::WriteAllText("$PWD/$dest/Cargo.toml", "$package`n[workspace]`n")
         }
-        git apply --no-index --directory="$root/nsh-engine" scripts/patches/nsh-gpu-memory.patch
-        if ($LASTEXITCODE) { throw 'Update the GpuView patch for this NSH revision' }
-        git apply --no-index --directory=$root scripts/patches/nsh-windows-font.patch
-        if ($LASTEXITCODE) { throw 'Update the file-backed font patch for this NSH revision' }
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+        foreach ($step in @(
+            @{ Dir = "$root/nsh-engine"; Patch = 'scripts/patches/nsh-gpu-memory.patch'; Msg = 'Update the GpuView patch for this NSH revision' },
+            @{ Dir = $root; Patch = 'scripts/patches/nsh-windows-font.patch'; Msg = 'Update the file-backed font patch for this NSH revision' }
+        )) {
+            $tmpPatch = "$root/.patch.tmp"
+            $patchText = [IO.File]::ReadAllText("$PWD/$($step.Patch)", $utf8NoBom).Replace("`r`n", "`n")
+            [IO.File]::WriteAllText("$PWD/$tmpPatch", $patchText, $utf8NoBom)
+            try {
+                git apply --no-index --directory=$($step.Dir) $tmpPatch
+                if ($LASTEXITCODE) { throw $step.Msg }
+            } finally {
+                if (Test-Path -LiteralPath $tmpPatch) { Remove-Item -LiteralPath $tmpPatch -Force }
+            }
+        }
         [IO.File]::WriteAllText("$PWD/$stamp", "ok`n")
     }
     [IO.File]::WriteAllText("$PWD/$config", "paths = [$($paths -join ', ')]")

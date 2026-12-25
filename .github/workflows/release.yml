@@ -247,7 +247,7 @@ jobs:
           }
 
       - name: Package unsigned Windows staging outputs
-        shell: pwsh
+        shell: powershell
         env:
           DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
