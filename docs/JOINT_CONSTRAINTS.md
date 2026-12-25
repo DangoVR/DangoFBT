@@ -87,6 +87,8 @@ When seated this way or lying on your back, yaw reset also treats a slight outwa
 
 As the tracked torso approaches horizontal, the solver fades out extra knee spacing and reduces the influence of thigh rotations on the spine. A pillow can tilt the headset without changing this decision. The standing and bent lower-leg alignment settings still apply.
 
+When you lie face down with your legs extended, floor clipping lifts the leg from the hip so the toes can clear the floor without bending the knee. **Foot Shift** still places the ankle relative to the shin. With a nonzero shift, the line from knee to ankle can look angled even when the thigh and shin trackers agree.
+
 With joint limits on, a nearly straight, horizontal leg can show a sideways kink when the thigh and shin disagree. The solver leaves the first 6° alone and shares the correction between the two segments, up to 3° each. It does not pull the legs together. The correction fades as you raise, bend or cross a leg, or roll onto your side. A measured knee or ankle position takes priority.
 
 With continuous calibration on, the solver also checks for a persistent difference between chest and hip headings while you lie still on your back or stomach. It needs a tracked chest and hip and a steady headset reference. After four quiet seconds, the chest turns toward the hip at up to 0.2° per second. The first 5° of difference are left alone. The correction covers at most half the excess, up to 5°, and tapers off for large turns. Moving or sitting up releases it. A sustained sideways bend can look like drift, so the solver never forces the two headings to match.

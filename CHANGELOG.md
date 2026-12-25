@@ -19,6 +19,15 @@ suffixes:
 - Pre-release numbers never predict the eventual stable version. Versions are assigned at publish
   time, never before.
 
+## [Unreleased]
+
+### Fixed
+
+- Comparing both skeletons in VR no longer makes the entire overlay blink when SteamVR runs out of slots. As you turn your head, DangoFBT reuses slots from bones and markers outside both eyes’ fields of view.
+- The game skeleton keeps each big toe aligned with its foot.
+- Stabilized the pelvis when the knees turn far apart in a seated pose. The game skeleton preserves the gap between facing soles as they meet. Adjusting game knee height no longer shifts a raised foot when changing body proportions.
+- Floor clipping no longer bends straight knees to lift the toes when lying face down.
+
 ## [26.12.0-beta.5] - 2026-12-25
 
 ### Added
