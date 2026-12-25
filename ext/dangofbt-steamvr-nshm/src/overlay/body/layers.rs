@@ -361,10 +361,14 @@ mod tests {
         Layers {
             physical: true,
             game: true,
-            bindings: false,
+            bindings: true,
             preview: false,
         }
         .project(&mut frame, &pose, &Default::default(), &Default::default());
+        // The default head has zero length and contributes no segment.
+        assert_eq!(frame.segments.len(), 20 + 2 + 2 * 3);
+        assert_eq!(frame.game.len(), 5 + 4 * 3 + 2 * 4);
+        assert_eq!(frame.bindings.len(), GAME_OFFSET_BONES.len());
 
         for segment in [
             [left_ankle, left_heel],
@@ -398,7 +402,9 @@ mod tests {
         }
 
         // Preview layer parity with unchanged baseline (including toes), plus foot_shift delta.
+        Layers::default().project(&mut frame, &pose, &Default::default(), &Default::default());
         project_preview(&mut frame, &pose, &baseline, &baseline);
+        assert!(frame.bindings.is_empty());
         assert_eq!(frame.game, frame.segments);
 
         let proposed = SkeletonProportions {

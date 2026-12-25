@@ -203,8 +203,8 @@ fn coincident_segments_share_one_layer_and_keep_both_colors() {
 #[test]
 fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
     let mut frame = BodyFrame {
-        segments: vec![[[0, 500, 0], [0, 200, 0]]; 23],
-        game: vec![[[0, 500, 0], [0, 250, 0]]; 23],
+        segments: vec![[[0, 500, 0], [0, 200, 0]]; 29],
+        game: vec![[[0, 500, 0], [0, 250, 0]]; 29],
         measured: vec![[0; 3]; 21],
         target: Some([0, 500, 0]),
         probe: Some([0, 490, 0]),
@@ -216,7 +216,7 @@ fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
     let scene: Vec<_> = quads(&frame, head, &mut spans)
         .take(world::MAX_LAYERS)
         .collect();
-    assert_eq!(scene.len(), 23 + 23 + 21 + 3);
+    assert_eq!(scene.len(), 29 + 29 + 21 + 3);
     assert!(std::ptr::eq(
         static_texture(scene.last().unwrap().image),
         &*artwork::MARK
@@ -228,9 +228,9 @@ fn full_preview_shares_unchanged_bones_and_keeps_the_last_marker() {
 
 #[test]
 fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
-    let frame = BodyFrame {
-        segments: vec![[[0, 500, 0], [0, 200, 0]]; 23],
-        game: vec![[[0, 500, 0], [0, 250, 0]]; 19],
+    let mut frame = BodyFrame {
+        segments: vec![[[0, 500, 0], [0, 200, 0]]; 29],
+        game: vec![[[0, 500, 0], [0, 250, 0]]; 25],
         bindings: vec![[250, 500, -750]; 8],
         estimated: vec![[0; 3]; 10],
         measured: vec![[0; 3]; 11],
@@ -242,7 +242,7 @@ fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
     let head = [[1., 0., 0., 0.], [0., 1., 0., 1.], [0., 0., 1., 0.]];
     let mut spans = BoneSpans::default();
     let scene: Vec<_> = quads(&frame, head, &mut spans).collect();
-    assert_eq!(scene.len(), 23 + 19 + 8 + 21 + 3);
+    assert_eq!(scene.len(), 29 + 25 + 8 + 21 + 3);
     assert!(scene.len() <= world::MAX_LAYERS);
     let end = scene.len() - 3;
     for q in &scene[end - frame.bindings.len()..end] {
@@ -262,6 +262,23 @@ fn crowded_scene_keeps_every_binding_and_measurement_in_room_space() {
     assert!(std::ptr::eq(
         static_texture(scene[end + 2].image),
         &*artwork::MARK
+    ));
+
+    frame.tape_mode = true;
+    frame.target = None;
+    frame.mark = None;
+    frame.tape = Some([[0, 190, 0], frame.probe.unwrap()]);
+    frame.tape_mm = Some(300);
+    let tape: Vec<_> = quads(&frame, head, &mut spans).collect();
+    assert_eq!(tape.len(), 29 + 25 + 8 + 21 + 4);
+    assert!(tape.len() <= world::MAX_LAYERS);
+    assert!(matches!(
+        tape[end + 2].image,
+        QuadImage::TapeLabel { mm: 300 }
+    ));
+    assert!(std::ptr::eq(
+        static_texture(tape[end + 3].image),
+        &*artwork::PROBE
     ));
 }
 

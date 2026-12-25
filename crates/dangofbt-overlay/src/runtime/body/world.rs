@@ -24,9 +24,13 @@ struct Texture {
 }
 
 const INPUT_NONE: i32 = 0;
-// The 23-segment preview replaces the larger game + bindings group (19 + 8).
-// Physical segments (including hip links), game + bindings, mounts, probe markers, and tape (line + anchor + label).
-pub(super) const MAX_LAYERS: usize = 23 + 19 + 8 + 21 + 3 + 3;
+const MOUNT_SITES: usize = dangofbt_domain::Bone::RightHand.index() + 1;
+// Each foot adds heel, sole and toe to the ankle-to-ball segment.
+const PHYSICAL: usize = MOUNT_SITES + 2 + 2 * 3;
+const GAME: usize = 5 + 4 * 3 + 2 * 4;
+const GAME_WITH_BINDINGS: usize = GAME + dangofbt_domain::GAME_OFFSET_BONES.len();
+// Preview replaces game and bindings. Tape replaces target and mark, keeping the probe.
+pub(super) const MAX_LAYERS: usize = PHYSICAL + GAME_WITH_BINDINGS + MOUNT_SITES + 4;
 
 // OpenVR v2.12.14, openvr_capi.h: VR_IVROverlay_FnTable (028).
 type Slot = *const c_void;
