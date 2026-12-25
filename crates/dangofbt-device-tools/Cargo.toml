@@ -12,6 +12,8 @@ workspace = true
 default = []
 serial = [
     "dep:serialport",
+    "dep:core-foundation",
+    "dep:io-kit-sys",
     "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
     "windows-sys/Win32_Devices_Properties",
     "windows-sys/Win32_System_Registry",
@@ -26,3 +28,10 @@ serialport = { version = "4", optional = true, default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { version = "0.10", optional = true }
+io-kit-sys = { version = "0.4", optional = true }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

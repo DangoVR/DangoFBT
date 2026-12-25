@@ -374,27 +374,73 @@ fn describe_port(
     }
 }
 
+const SLIMENRF_RAW_DATA_CDC_INTERFACE: &str = "SlimeNRF Raw Data CDC";
+
+fn is_data_collect_port(kind: SerialDeviceKind, interface_description: Option<&str>) -> bool {
+    kind == SerialDeviceKind::SlimeNrfReceiver
+        && interface_description
+            .map(str::trim)
+            .is_some_and(|desc| desc == SLIMENRF_RAW_DATA_CDC_INTERFACE)
+}
+
+fn resolve_usb_interfaces(ports: &mut [serialport::SerialPortInfo]) -> Vec<Option<String>> {
+    #[cfg(windows)]
+    {
+        crate::windows_serial::resolve_usb_metadata(ports)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_serial::resolve_usb_interfaces(ports)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos_serial::resolve_usb_interfaces(ports)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        vec![None; ports.len()]
+    }
+}
+
+fn collect_ports(
+    raw_ports: Vec<serialport::SerialPortInfo>,
+    interface_descriptions: &[Option<String>],
+) -> Vec<SerialPortInfo> {
+    let mut ports: Vec<SerialPortInfo> = raw_ports
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, port)| {
+            let interface_desc = interface_descriptions
+                .get(idx)
+                .and_then(|desc| desc.as_deref());
+            match port.port_type {
+                SerialPortType::UsbPort(usb) => {
+                    let kind = SerialDeviceKind::from_usb_ids(usb.vid, usb.pid);
+                    if is_data_collect_port(kind, interface_desc) {
+                        return None;
+                    }
+                    Some(describe_port(
+                        port.port_name,
+                        Some((
+                            usb.vid,
+                            usb.pid,
+                            usb.product.as_deref(),
+                            usb.serial_number.as_deref(),
+                        )),
+                    ))
+                }
+                _ => Some(describe_port(port.port_name, None)),
+            }
+        })
+        .collect();
+    ports.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    ports
+}
+
 fn scan_ports() -> serialport::Result<Vec<SerialPortInfo>> {
     let mut ports = serialport::available_ports()?;
-    // serialport already reads the USB product from sysfs on Linux and IOKit on macOS.
-    #[cfg(windows)]
-    crate::windows_serial::resolve_usb_products(&mut ports);
-    ports.sort_unstable_by(|a, b| a.port_name.cmp(&b.port_name));
-    Ok(ports
-        .into_iter()
-        .map(|port| match port.port_type {
-            SerialPortType::UsbPort(usb) => describe_port(
-                port.port_name,
-                Some((
-                    usb.vid,
-                    usb.pid,
-                    usb.product.as_deref(),
-                    usb.serial_number.as_deref(),
-                )),
-            ),
-            _ => describe_port(port.port_name, None),
-        })
-        .collect())
+    let interfaces = resolve_usb_interfaces(&mut ports);
+    Ok(collect_ports(ports, &interfaces))
 }
 
 /// Lists serial ports without opening them. Returns an empty list if discovery is unavailable.
@@ -3198,5 +3244,156 @@ mod tests {
         assert_eq!(ring.entries[1].kind, SerialLineKind::Command);
         assert_eq!(ring.entries[1].text, "> GET WIFISCAN");
         assert_eq!(ring.wifi_scan.snapshot().status, WifiScanStatus::Scanning);
+    }
+
+    fn raw_usb_port(
+        port_name: &str,
+        vid: u16,
+        pid: u16,
+        product: Option<&str>,
+        serial_number: Option<&str>,
+    ) -> serialport::SerialPortInfo {
+        serialport::SerialPortInfo {
+            port_name: port_name.into(),
+            port_type: SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid,
+                pid,
+                serial_number: serial_number.map(str::to_owned),
+                manufacturer: None,
+                product: product.map(str::to_owned),
+            }),
+        }
+    }
+
+    #[test]
+    fn filters_slimenrf_raw_data_cdc_ports_while_keeping_console_and_other_devices() {
+        let raw = vec![
+            raw_usb_port(
+                "COM30",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Receiver Styria R1"),
+                Some("STYRIA01"),
+            ),
+            raw_usb_port(
+                "COM12",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Raw Data CDC"),
+                Some("STYRIA01"),
+            ),
+            raw_usb_port(
+                "COM13",
+                0x4e76,
+                0xd201,
+                Some("Gestures Receiver"),
+                Some("GEST01"),
+            ),
+            raw_usb_port(
+                "COM14",
+                0x1209,
+                0x7692,
+                Some("SlimeNRF Tracker"),
+                Some("TRK01"),
+            ),
+            raw_usb_port(
+                "COM15",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Raw Data CDC"),
+                Some("PRODUCT_ONLY"),
+            ),
+        ];
+        let interfaces = vec![
+            Some("SlimeNRF Receiver Styria R1".into()),
+            Some(" SlimeNRF Raw Data CDC \n".into()),
+            Some("SlimeNRF Raw Data CDC".into()),
+            // Non-receiver devices must not be filtered even with matching interface text.
+            Some("SlimeNRF Raw Data CDC".into()),
+            // Product text alone without native interface description must not filter the port.
+            None,
+        ];
+
+        let filtered = collect_ports(raw, &interfaces);
+        let ids: Vec<&str> = filtered.iter().map(|port| port.id.as_str()).collect();
+        assert_eq!(ids, ["COM14", "COM15", "COM30"]);
+    }
+
+    #[test]
+    fn auto_and_recovery_work_on_composite_receiver_once_data_collect_port_is_filtered() {
+        let raw_before = vec![
+            raw_usb_port(
+                "COM12",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Raw Data CDC"),
+                Some("STYRIA01"),
+            ),
+            raw_usb_port(
+                "COM30",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Receiver Styria R1"),
+                Some("STYRIA01"),
+            ),
+        ];
+        let ports_before = collect_ports(
+            raw_before,
+            &[
+                Some("SlimeNRF Raw Data CDC".into()),
+                Some("SlimeNRF Receiver Styria R1".into()),
+            ],
+        );
+        assert_eq!(ports_before.len(), 1);
+        assert_eq!(ports_before[0].id, "COM30");
+
+        let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
+        let started = manager
+            .start_ports(None, 115200, Ok(ports_before), false, |port, _, lines| {
+                Ok(pipe_port(port, lines))
+            })
+            .unwrap();
+        assert_eq!(
+            started.opened_port.as_ref().map(|p| p.id.as_str()),
+            Some("COM30")
+        );
+
+        let lost = manager.poll_ports(Some(Vec::new()), now, true, OpenPort::open);
+        assert!(lost.reconnecting);
+
+        let raw_after = vec![
+            raw_usb_port(
+                "COM18",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Raw Data CDC"),
+                Some("STYRIA01"),
+            ),
+            raw_usb_port(
+                "COM31",
+                0x1209,
+                0x7690,
+                Some("SlimeNRF Receiver Styria R1"),
+                Some("STYRIA01"),
+            ),
+        ];
+        let ports_after = collect_ports(
+            raw_after,
+            &[
+                Some("SlimeNRF Raw Data CDC".into()),
+                Some("SlimeNRF Receiver Styria R1".into()),
+            ],
+        );
+        let reconnected = manager.poll_ports(
+            Some(ports_after),
+            now + RECONNECT_INTERVAL,
+            true,
+            |port, _, lines| Ok(pipe_port(port, lines)),
+        );
+        assert_eq!(
+            reconnected.opened_port.as_ref().map(|p| p.id.as_str()),
+            Some("COM31")
+        );
     }
 }

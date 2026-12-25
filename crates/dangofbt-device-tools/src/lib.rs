@@ -1,12 +1,18 @@
 //! Local ESP ArduinoOTA uploads, firmware staging, and USB serial provisioning consoles.
 
-#![cfg_attr(not(windows), deny(unsafe_code))]
+#![cfg_attr(not(any(windows, target_os = "macos")), deny(unsafe_code))]
 
 pub mod esp_ota;
 pub mod firmware_manager;
+#[cfg(all(feature = "serial", target_os = "linux"))]
+mod linux_serial;
+#[cfg(all(feature = "serial", target_os = "macos"))]
+mod macos_serial;
+#[cfg(all(feature = "serial", any(target_os = "macos", test)))]
+mod macos_usb_cdc;
 #[cfg(feature = "serial")]
 pub mod serial_console;
-#[cfg(all(windows, feature = "serial"))]
+#[cfg(all(feature = "serial", any(windows, test)))]
 mod windows_serial;
 
 pub use dangofbt_host_core::OtaDeviceObserver;
