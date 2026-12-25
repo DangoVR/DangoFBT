@@ -6,6 +6,8 @@ mod lying_chest;
 mod rest;
 mod seated;
 
+use std::time::Duration;
+
 use dangofbt_domain::{
     ActiveStatus, Angle, BONE_COUNT, Bone, MonoTime, Point, RawRotation, Rotation, SensorSpace,
     SkeletonProportions, Vector, WorldSpace,
@@ -20,7 +22,7 @@ use crate::TrackerCalibration;
 
 pub(crate) type Orientation = Rotation<dangofbt_domain::BoneSpace, WorldSpace>;
 
-const NOMINAL_STEP_DT_S: f64 = 0.02;
+const NOMINAL_STEP: Duration = Duration::from_millis(20);
 const LEG_BONES: [Bone; 6] = [
     Bone::LeftUpperLeg,
     Bone::LeftLowerLeg,
@@ -274,11 +276,29 @@ impl HeadingEstimator {
         proportions: SkeletonProportions,
         global_enabled: bool,
     ) -> [HeadingOutput; BONE_COUNT] {
-        let mut out = [HeadingOutput::default(); BONE_COUNT];
-        let dt_s = self
+        let elapsed = self
             .last_step_at
             .and_then(|prev| at.checked_since(prev))
-            .map_or(NOMINAL_STEP_DT_S, |d| d.as_secs_f64().clamp(0.001, 0.25));
+            .unwrap_or(NOMINAL_STEP);
+        self.step_aligned(at, elapsed, snapshots, proportions, global_enabled)
+    }
+
+    /// A delayed receiver held the target. Advance pacing without replaying the observation.
+    pub fn hold_slot(&mut self, at: MonoTime) {
+        self.last_step_at = Some(at);
+    }
+
+    /// `at` measures freshness on the engine clock. `elapsed` spans aligned pose targets.
+    pub fn step_aligned(
+        &mut self,
+        at: MonoTime,
+        elapsed: Duration,
+        snapshots: &[HeadingTrackerSnapshot],
+        proportions: SkeletonProportions,
+        global_enabled: bool,
+    ) -> [HeadingOutput; BONE_COUNT] {
+        let mut out = [HeadingOutput::default(); BONE_COUNT];
+        let dt_s = elapsed.as_secs_f64().clamp(0.001, 0.25);
         self.last_step_at = Some(at);
 
         let mut bone_slots = [None; BONE_COUNT];

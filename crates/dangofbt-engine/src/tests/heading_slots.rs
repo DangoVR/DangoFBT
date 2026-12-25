@@ -169,9 +169,66 @@ fn hid_heading_delay_never_rewinds_and_ignores_unassigned_receivers() {
         }
         world.step_heading_slot(ms(tick), &mut solver, &mut sink);
         assert_eq!(world.last_heading_slot_at, Some(ms(slot)), "tick {tick}");
+        if tick == 280 {
+            world.command(
+                ms(tick),
+                std::num::NonZeroU64::MIN,
+                &Command::Reset(dangofbt_domain::ResetKind::Full),
+                &mut solver,
+                &mut sink,
+            );
+        }
         world.step_heading_slot(ms(tick + 1), &mut solver, &mut sink);
         assert_eq!(world.heading.last_step_at(), Some(ms(tick)));
     }
+}
+
+#[test]
+fn hid_stall_and_catchup_predict_only_elapsed_pose_time() {
+    let ms = |n| MonoTime::from_elapsed(Duration::from_millis(n));
+    let run = |schedule: &[(u64, u64)]| {
+        let (mut world, mut solver, key, channel) = active_hip();
+        let mut sink = NoopSink;
+        world.step_heading_slot(ms(200), &mut solver, &mut sink);
+        let initial = world.inputs[&key].heading_sigma_deg.unwrap();
+        for &(tick, pose) in schedule {
+            world.ingress(
+                ms(tick),
+                &IngressEvent::Sample {
+                    channel,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(tick)),
+                        pose_time: PoseTime(ms(pose)),
+                        rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                        position: None,
+                        accel_mps2: Some(Vector::new(1.0, 0.0, 0.0)),
+                        mag_ut: None,
+                    },
+                },
+                &mut solver,
+                &mut sink,
+            );
+            world.step_heading_slot(ms(tick), &mut solver, &mut sink);
+            if pose <= 160 {
+                assert_eq!(world.inputs[&key].heading_sigma_deg, Some(initial));
+            }
+        }
+        let sigma = world.inputs[&key].heading_sigma_deg.unwrap();
+        assert!(sigma > initial);
+        sigma
+    };
+    // Both trajectories visit 140, 160, 180 and 260 ms. Only the first holds
+    // 140 for three extra ticks before squeezing an 80 ms step into one tick.
+    let delayed = run(&[
+        (220, 120),
+        (240, 140),
+        (260, 160),
+        (280, 180),
+        (300, 200),
+        (320, 280),
+    ]);
+    let local = run(&[(220, 180), (240, 200), (320, 280)]);
+    assert_eq!(delayed, local);
 }
 
 #[test]

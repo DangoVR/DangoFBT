@@ -36,7 +36,7 @@ impl World {
         if let Some(slot) = self.last_heading_slot_at
             && at
                 .checked_since(self.heading.last_step_at().unwrap_or(slot))
-                .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
+                .is_none_or(|dt| dt < HEADING_SLOT_INTERVAL)
         {
             return;
         }
@@ -82,7 +82,16 @@ impl World {
                 slot.as_duration().saturating_sub(ALIGN_LAG),
             ))
         };
-        let previous_target = self.last_heading_slot_at.replace(slot).map(target_at);
+        // During startup the lagged target saturates at zero even as new trackers arrive.
+        let previous_slot = self.last_heading_slot_at.replace(slot);
+        let elapsed = previous_slot
+            .and_then(|prev| slot.checked_since(prev))
+            .unwrap_or(HEADING_SLOT_INTERVAL);
+        if elapsed.is_zero() {
+            self.heading.hold_slot(at);
+            return;
+        }
+        let previous_target = previous_slot.map(target_at);
         let target = target_at(slot);
 
         self.heading_scratch.clear();
@@ -102,6 +111,10 @@ impl World {
             let Some(input) = self.inputs.get(&row.key) else {
                 continue;
             };
+            // The interpolated reset is display motion, not a sensor turn.
+            if input.yaw_smoothing.is_some() {
+                continue;
+            }
             // On wrists (`LeftHand` / `RightHand`), the physical IMU exclusively owns the
             // continuous-calibration heading slot so a coexisting controller never stomps it.
             if dangofbt_state::hand_side_for_bone(bone).is_some()
@@ -151,9 +164,9 @@ impl World {
         }
 
         let props = self.profiles.user.skeleton_proportions();
-        let outputs = self
-            .heading
-            .step(at, &self.heading_scratch, props, global_enabled);
+        let outputs =
+            self.heading
+                .step_aligned(at, elapsed, &self.heading_scratch, props, global_enabled);
 
         let mut any_telemetry_changed = false;
         let mut any_joint_axes_saved = false;

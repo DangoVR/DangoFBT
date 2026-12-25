@@ -476,6 +476,73 @@ fn bench_04_clean_screw_home_self_induced_error_p95_under_1_5_deg() {
 }
 
 #[test]
+fn smoothed_yaw_is_not_a_leg_pivot_or_a_rest_observation() {
+    let bones = [Bone::LeftUpperLeg, Bone::RightUpperLeg];
+    let (mut core, mut ring, head, imus) = setup_rig(true, true, &bones);
+    let mut sink = LastPoseSink::default();
+    let mut settings =
+        SettingsProfile::from_json(r#"{"resetsConfig":{"yawResetSmoothTime":0.4}}"#).unwrap();
+    settings.set_continuous_calibration_enabled(true);
+    core.register_settings_profile("smooth".into(), settings);
+    admit(
+        &mut ring,
+        40,
+        command(201, Command::SwitchSettingsProfile("smooth".into())),
+    );
+    for tick in 2..=180 {
+        let at = tick * 20;
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(
+                head.unwrap(),
+                at,
+                Rotation::IDENTITY,
+                Point::new(0.0, 1.65, 0.0),
+            ),
+        );
+        // Let the real turn settle before resetting the now motionless leg.
+        let yaw = if tick < 20 { 40.0 } else { 130.0 };
+        admit(
+            &mut ring,
+            at,
+            sample_rot(imus[0].1, at, pose_deg(0.0, yaw, 0.0), Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            at,
+            sample_rot(imus[1].1, at, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        if matches!(tick, 10 | 100) {
+            admit(
+                &mut ring,
+                at,
+                command(300 + tick, Command::Reset(ResetKind::Yaw)),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        if matches!(tick, 110 | 155 | 180) {
+            let overview = core.project_overview();
+            let [left, right] = bones.map(|bone| {
+                overview
+                    .trackers
+                    .iter()
+                    .find(|r| r.assigned_bone == Some(bone))
+                    .unwrap()
+            });
+            if tick == 110 {
+                assert!((left.rotation_deg.unwrap()[1] - 67.5).abs() < 1.0);
+                assert_eq!(left.continuous_calibration_sigma_deg, None);
+                assert!(right.continuous_calibration_sigma_deg.is_some());
+            } else {
+                assert!(right.continuous_calibration_locked);
+                assert_eq!(left.continuous_calibration_locked, tick == 180);
+            }
+        }
+    }
+}
+
+#[test]
 fn one_impact_is_not_replayed_by_rotation_only_reports() {
     let (mut core, mut ring, _, imus) =
         setup_rig(true, false, &[Bone::LeftFoot, Bone::RightUpperLeg]);

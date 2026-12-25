@@ -21,6 +21,7 @@ const HUBER_C: f64 = 1.5;
 
 const AXIS_BUF_CAP: usize = 120;
 const AXIS_MIN_SAMPLES: usize = 75;
+const AXIS_RETRY_SAMPLES: usize = 5;
 const AXIS_MIN_REL_SPREAD_RAD: f64 = 25.0_f64.to_radians();
 const AXIS_MAX_OFFSET_RAD: f64 = 25.0_f64.to_radians();
 const KNEE_PARENT_MAX_HORIZ_AZ_RAD: f64 = 42.0_f64.to_radians();
@@ -164,6 +165,18 @@ struct AxisSample {
     q2: [f64; 4],
     w1: [f64; 3],
     w2: [f64; 3],
+}
+
+impl AxisSample {
+    fn align_child(&mut self, relative_yaw: f64) {
+        if relative_yaw != 0.0 {
+            // Rotate after differentiation so a filter update never becomes angular velocity.
+            let (s, c) = (0.5 * relative_yaw).sin_cos();
+            let yaw = [0.0, s, 0.0, c];
+            self.q2 = mul_quat(yaw, self.q2);
+            self.w2 = rotate_vec_q(yaw, self.w2);
+        }
+    }
 }
 
 impl Default for AxisSample {
@@ -461,35 +474,6 @@ impl JointTracker {
         })
     }
 
-    fn step_phase1_only(
-        &mut self,
-        q1_base: Orientation,
-        q2_base: Orientation,
-        cal1: TrackerCalibration,
-        cal2: TrackerCalibration,
-        dt_s: f64,
-    ) {
-        if self.is_calibrated() || self.cal_failed_permanent {
-            return;
-        }
-        let Some(sample) = self.advance_kinematics(q1_base, q2_base, dt_s) else {
-            return;
-        };
-        self.record_axis_sample(
-            sample.q1,
-            sample.q2,
-            sample.w1,
-            sample.w2,
-            cal1,
-            cal2,
-            (dt_s * 2.0).min(0.20),
-        );
-        if !self.is_calibrated() && self.moving_time_s > AXIS_MAX_MOVING_WINDOW_S {
-            self.cal_failed_permanent = true;
-            self.armed_after_mounting = false;
-        }
-    }
-
     fn calibrate_from_raw_history(&mut self, cal1: TrackerCalibration, cal2: TrackerCalibration) {
         if !self.armed_after_mounting
             || self.is_calibrated()
@@ -505,14 +489,23 @@ impl JointTracker {
         } else {
             0
         };
+        let mut last_fit_cursor = None;
         for offset in 0..len {
             let sample = self.raw_ring[(start + offset) % RAW_RING_CAP];
             let q1_base = cal1.calibrated(sample.raw1, 0.0);
             let q2_base = cal2.calibrated(sample.raw2, 0.0);
-            self.step_phase1_only(q1_base, q2_base, cal1, cal2, sample.dt_s);
-            if self.is_calibrated() || self.cal_failed_permanent {
-                break;
+            if let Some(pair) = self.advance_kinematics(q1_base, q2_base, sample.dt_s)
+                && self.record_axis_sample(pair, sample.dt_s, cal1, cal2)
+            {
+                last_fit_cursor = Some(self.axis_cursor);
+                if self.is_calibrated() || self.cal_failed_permanent {
+                    break;
+                }
             }
+        }
+        // A mounting replay can end between retries, including on a run of still samples.
+        if self.axis_fit_ready() && last_fit_cursor != Some(self.axis_cursor) {
+            self.try_calibrate_axes_4d(cal1, cal2);
         }
         self.reset_filter_edge();
         self.raw_ring_len = 0;
@@ -528,15 +521,22 @@ impl JointTracker {
             input.cal2,
         );
 
+        let delta_p = input
+            .parent_slot
+            .map_or(0.0, |s| f64::from(filter.delta_rad(s)));
+        let delta_c = input
+            .child_slot
+            .map_or(0.0, |s| f64::from(filter.delta_rad(s)));
+        let d_delta = delta_c - delta_p;
+
         if !self.is_calibrated() && !self.use_nominal {
-            if !self.cal_failed_permanent && (input.global_enabled || self.armed_after_mounting) {
-                self.step_phase1_only(
-                    input.q1_base,
-                    input.q2_base,
-                    input.cal1,
-                    input.cal2,
-                    input.dt_s,
-                );
+            if !self.cal_failed_permanent
+                && (input.global_enabled || self.armed_after_mounting)
+                && let Some(mut sample) =
+                    self.advance_kinematics(input.q1_base, input.q2_base, input.dt_s)
+            {
+                sample.align_child(d_delta);
+                self.record_axis_sample(sample, input.dt_s, input.cal1, input.cal2);
             }
             return;
         }
@@ -568,23 +568,23 @@ impl JointTracker {
             self.kind.nominal_axes()
         };
 
-        let Some(sample) = self.advance_kinematics(input.q1_base, input.q2_base, input.dt_s) else {
+        let Some(mut sample) = self.advance_kinematics(input.q1_base, input.q2_base, input.dt_s)
+        else {
             return;
         };
-        let (q1_aligned, q2_aligned, w1, w2) = (sample.q1, sample.q2, sample.w1, sample.w2);
-
         // Post-Full-Reset residual sanity check for persisted axes loaded from disk.
         if self.verify_loaded {
+            sample.align_child(d_delta);
+            let AxisSample { q1, q2, w1, w2 } = sample;
             let w_rel = sub3(w1, w2);
-            let j2_w = rotate_vec_q(q2_aligned, j2_bone);
+            let j2_w = rotate_vec_q(q2, j2_bone);
             // Require non-axial flexion excitation (`|w_rel x j2_w| >= 0.35`) so pure forearm
             // pronation or tibial twist (`w_rel || j2_w`, where `e == 0` for any `j1_bone`) cannot
             // falsely validate a corrupted persisted `j1_sensor`.
             let ortho_speed = norm3(cross3(w_rel, j2_w));
             if norm3(w_rel) >= 0.35
                 && ortho_speed >= 0.35
-                && let Some((e, _)) =
-                    eval_constraint_2dof(q1_aligned, q2_aligned, w1, w2, j1_bone, j2_bone, 0.0)
+                && let Some((e, _)) = eval_constraint_2dof(q1, q2, w1, w2, j1_bone, j2_bone, 0.0)
             {
                 self.verify_sum_sq += e * e;
                 self.verify_count += 1;
@@ -605,14 +605,8 @@ impl JointTracker {
             return;
         }
 
-        // Phase 2: Track heading drift relative to the calibrated joint axes.
-        let delta_p = input
-            .parent_slot
-            .map_or(0.0, |s| f64::from(filter.delta_rad(s)));
-        let delta_c = input
-            .child_slot
-            .map_or(0.0, |s| f64::from(filter.delta_rad(s)));
-        let d_delta = delta_c - delta_p;
+        // Phase 2 evaluates the uncorrected sample at d_delta to estimate the yaw derivative.
+        let (q1_aligned, q2_aligned, w1, w2) = (sample.q1, sample.q2, sample.w1, sample.w2);
 
         // Elbows require genuine active flexion/extension excitation rather than stationary
         // wrist/forearm pronation or desk micro-tremor, preventing soft-tissue biceps strap slip
@@ -656,25 +650,23 @@ impl JointTracker {
         );
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "records a single 25 Hz axis calibration sample from pre-filtered kinematics"
-    )]
+    fn axis_fit_ready(&self) -> bool {
+        self.axis_len >= AXIS_MIN_SAMPLES && self.max_rel_spread >= AXIS_MIN_REL_SPREAD_RAD
+    }
+
+    /// Returns whether this window was fitted, including unsuccessful attempts.
     fn record_axis_sample(
         &mut self,
-        q1: [f64; 4],
-        q2: [f64; 4],
-        w1: [f64; 3],
-        w2: [f64; 3],
+        sample: AxisSample,
+        dt_s: f64,
         cal1: TrackerCalibration,
         cal2: TrackerCalibration,
-        moving_dt_s: f64,
-    ) {
-        // Store only samples with meaningful relative excitation so the 120-slot buffer is informative.
-        let rel_speed = norm3(sub3(w1, w2));
-        if rel_speed < 0.35 {
-            return;
+    ) -> bool {
+        if norm3(sub3(sample.w1, sample.w2)) < 0.35 {
+            return false;
         }
+        let was_ready = self.axis_fit_ready();
+        let AxisSample { q1, q2, .. } = sample;
         let rel_q = mul_quat([-q1[0], -q1[1], -q1[2], q1[3]], q2);
         let first_rel = *self.first_rel_q.get_or_insert(rel_q);
         self.max_rel_spread = self.max_rel_spread.max(quat_angle(first_rel, rel_q));
@@ -682,16 +674,24 @@ impl JointTracker {
         // fidgeting (`15°`), preventing 30 s of idle conversation/micro-pronation from permanently
         // disabling 2-DoF calibration before the user starts walking or bending limbs.
         if self.max_rel_spread >= 15.0_f64.to_radians() {
-            self.moving_time_s += moving_dt_s;
+            self.moving_time_s += (dt_s * 2.0).min(0.20);
         }
 
-        self.axis_buf[self.axis_cursor] = AxisSample { q1, q2, w1, w2 };
+        self.axis_buf[self.axis_cursor] = sample;
         self.axis_cursor = (self.axis_cursor + 1) % AXIS_BUF_CAP;
         self.axis_len = (self.axis_len + 1).min(AXIS_BUF_CAP);
 
-        if self.axis_len >= AXIS_MIN_SAMPLES && self.max_rel_spread >= AXIS_MIN_REL_SPREAD_RAD {
+        let expired = self.moving_time_s > AXIS_MAX_MOVING_WINDOW_S;
+        let fit = self.axis_fit_ready()
+            && (!was_ready || self.axis_cursor.is_multiple_of(AXIS_RETRY_SAMPLES) || expired);
+        if fit {
             self.try_calibrate_axes_4d(cal1, cal2);
         }
+        if expired && !self.is_calibrated() {
+            self.cal_failed_permanent = true;
+            self.armed_after_mounting = false;
+        }
+        fit
     }
 
     fn try_calibrate_axes_4d(&mut self, cal1: TrackerCalibration, cal2: TrackerCalibration) {
@@ -1680,6 +1680,30 @@ mod tests {
     }
 
     #[test]
+    fn unobservable_motion_retries_on_new_evidence_and_at_window_end() {
+        let mut joint = JointTracker::new(JointKind::LeftKnee);
+        joint.reset_mounting(false);
+        let cal = TrackerCalibration::default();
+        let coupled = axis_samples(0.0, 0.0);
+        for _ in 0..AXIS_MIN_SAMPLES {
+            assert!(!joint.record_axis_sample(coupled[0], DT_50HZ_S, cal, cal));
+        }
+        // Spread first becomes sufficient between scheduled retries.
+        assert!(joint.record_axis_sample(coupled[10], DT_50HZ_S, cal, cal));
+        let mut retries = 0;
+        for _ in 0..AXIS_BUF_CAP {
+            if joint.record_axis_sample(coupled[10], DT_50HZ_S, cal, cal) {
+                retries += 1;
+            }
+        }
+        assert_eq!(retries, AXIS_BUF_CAP / AXIS_RETRY_SAMPLES);
+        assert!(!joint.is_calibrated());
+        joint.moving_time_s = AXIS_MAX_MOVING_WINDOW_S;
+        assert!(joint.record_axis_sample(coupled[10], DT_50HZ_S, cal, cal));
+        assert!(joint.cal_failed_permanent);
+    }
+
+    #[test]
     fn independent_flexion_and_twist_save_observed_personalized_axes() {
         let mount_offset = 18.0_f64.to_radians();
         let samples = axis_samples(1.0, mount_offset);
@@ -1812,6 +1836,15 @@ mod tests {
         clean_filter.ensure_slot(0, true);
         clean_filter.ensure_slot(1, true);
 
+        let mut drifted_mgr = Joint2DofManager::default();
+        let mut drifted_filter = HeadingFilter::default();
+        let parent_drift = -9.0_f32.to_radians();
+        let child_drift = 15.0_f32.to_radians();
+        for (slot, drift) in [(0, parent_drift), (1, child_drift)] {
+            drifted_filter.ensure_slot(slot, true);
+            drifted_filter.apply_rest_absorption(slot, -f64::from(drift));
+        }
+
         for tick in 0..500 {
             let t = tick as f32 * 0.02;
             let hip_pitch = 0.55 * (TAU * 0.35 * t).sin();
@@ -1833,7 +1866,21 @@ mod tests {
                 Some(step_input(q_thigh_true, q_shin_true)),
                 &mut clean_filter,
             );
+            drifted_mgr.step_joint(
+                JointKind::LeftKnee,
+                Some(step_input(
+                    rot_y(parent_drift) * q_thigh_misaligned,
+                    rot_y(child_drift) * q_shin_true,
+                )),
+                &mut drifted_filter,
+            );
         }
+
+        let (parent, child, calibrated) = drifted_mgr.joint_axes(JointKind::LeftKnee);
+        let (expected_parent, expected_child, _) = bad_mgr.joint_axes(JointKind::LeftKnee);
+        assert!(calibrated);
+        assert!(axis_angle_deg(parent, expected_parent) < 1.0);
+        assert!(axis_angle_deg(child, expected_child) < 1.0);
 
         let bad_deg = bad_mgr
             .bone_mounting_mismatch_deg(Bone::LeftUpperLeg)

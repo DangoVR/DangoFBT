@@ -346,7 +346,14 @@ impl World {
         let saved = self.commit_resets(at, Some(kind), solver);
         solver.apply_supine_foot_reset(&self.calibration.resets);
         if matches!(kind, ResetKind::Full) {
+            let last_tick = self.heading.last_step_at();
             self.heading.on_full_reset();
+            // With extra HID lag the aligned slot alone cannot pace the next tick.
+            if let Some(tick) = last_tick
+                && Some(tick) != self.last_heading_slot_at
+            {
+                self.heading.hold_slot(tick);
+            }
             self.calibration.last_full_reset = Some(at);
             if let Some(head_rot) = head_reset_orientation
                 && solver.reset_floor_level_if_standing(Some(head_rot))
@@ -850,7 +857,6 @@ impl World {
                 .iter()
                 .filter_map(|(&key, input)| input.yaw_smoothing.is_some().then_some(key)),
         );
-        let applying = self.continuous_calibration_applying();
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
             let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
@@ -861,7 +867,7 @@ impl World {
                 continue;
             };
             input.calibration.heading_correction = smoothing.to;
-            input.recalibrate(applying);
+            self.invalidate_continuous_calibration_drift(key);
             self.publish_reset_pose(key, assigned);
             self.sync_bone(assigned, solver);
         }
@@ -910,9 +916,11 @@ impl World {
             };
             if t >= 1.0 {
                 input.yaw_smoothing = None;
+                self.invalidate_continuous_calibration_drift(key);
                 completed_any = true;
+            } else {
+                input.recalibrate(applying);
             }
-            input.recalibrate(applying);
             self.publish_reset_pose(key, assigned);
             self.sync_bone(assigned, solver);
         }
