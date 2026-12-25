@@ -47,6 +47,7 @@ Every state transition uses native NSH transitions/springs and honors system `re
 | Motion on tracker rows, cards and assignment slots | Show one of eight glow levels from the latest motion sample. Never interpolate shadows between levels. | Immediate | No glow |
 | Settings sidebar link hover / selection | Background fill only; no press scale or opacity change | Instant | Unchanged |
 | Sidebar `Checklist` ↔ `Skeleton 3D` swap | `ShaderTransition` / cross-fade + `LayoutAnimation` | `200ms` ease-in-out | Instant swap |
+| Desktop Home right sidebar resize handle & visibility toggle | `LayoutAnimation` on hide/show; handle pill color transition (`120ms` ease-out); immediate width tracking during drag | `160ms` ease-in-out on hide/show; immediate drag and double-click / `Home` reset to `320px` | Skip `LayoutAnimation`; instant hide/show and drag |
 | Tracker Group / Collapsible expand-collapse | `Collapsible` spring height + chevron rotation | Spring (`damping: 22, stiffness: 260`) | Instant height toggle |
 | Dialog / Sheet / Popover open & dismiss | `Dialog` / `Sheet` detent spring + backdrop fade | `180ms` enter / `140ms` exit | `100ms` opacity fade |
 | Reset Countdown (`Full` / `Yaw` / `Mounting`) | Native `AnimatedValue` ring progress + synced PCM marimba/chime cue | Exact server countdown `ms` | Numeric countdown + progress bar |
