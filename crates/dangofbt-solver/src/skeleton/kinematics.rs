@@ -850,10 +850,12 @@ impl Ccd<'_> {
                     .rotate_vector(Vector::new(0.0, 0.0, -1.0));
                 let upper_dir = fk_upper.scale(l1.recip());
                 let lower_dir = (e_pos - k_pos).scale(l2.recip());
-                if -lower_dir.dot(kneecap) > 0.0 {
+                let flexion = super::remap(-lower_dir.dot(kneecap), 0.0, 0.15, 0.0, 1.0);
+                if flexion > 0.0 {
                     // On deeply folded legs the kneecap normal approaches -d_dir and becomes
                     // singular; blend smoothly toward the knee-apex bisector.
-                    let fold = super::remap(-upper_dir.dot(lower_dir), 0.0, 0.6, 0.0, 1.0);
+                    let fold =
+                        flexion * super::remap(-upper_dir.dot(lower_dir), 0.0, 0.6, 0.0, 1.0);
                     let apex = (upper_dir - lower_dir).normalize_or_zero();
                     (kneecap.scale(1.0 - fold) + apex.scale(fold)).normalize_or_zero()
                 } else {

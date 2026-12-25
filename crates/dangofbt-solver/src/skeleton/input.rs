@@ -804,7 +804,104 @@ fn attenuate_supine_upper_chest_arch(inputs: &mut [InputSample; BONE_COUNT], lyi
     }
 }
 
+fn wrap_signed_pi(mut angle: f32) -> f32 {
+    while angle > std::f32::consts::PI {
+        angle -= std::f32::consts::TAU;
+    }
+    while angle < -std::f32::consts::PI {
+        angle += std::f32::consts::TAU;
+    }
+    angle
+}
+
+/// Eases an anatomically impossible horizontal Z-kink on the pelvis while lying flat supine or
+/// prone: mounting yaw error or waist-strap shift rotates `Hip` sideways in the bed plane even
+/// when both the upper torso and straight thighs agree on the body axis. Real C-curves and leg
+/// swings bend chest and thighs to opposite sides of the pelvis and are left untouched.
+fn ease_lying_pelvis_kink(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+    lying: f32,
+) {
+    if !options.enforce_constraints || lying <= 0.0 {
+        return;
+    }
+    let Some(pelvis_bone) = [Bone::Hip, Bone::LowerWaist, Bone::UpperWaist]
+        .into_iter()
+        .find(|b| inputs[b.index()].rotation_active)
+    else {
+        return;
+    };
+    if options.use_tracker_positions && inputs[pelvis_bone.index()].position.is_some() {
+        return;
+    }
+    let Some(chest_bone) = SPINE_BONES
+        .iter()
+        .rev()
+        .skip_while(|&&b| b != pelvis_bone)
+        .skip(1)
+        .copied()
+        .find(|b| inputs[b.index()].rotation_active)
+    else {
+        return;
+    };
+    let left_thigh = inputs[Bone::LeftUpperLeg.index()];
+    let right_thigh = inputs[Bone::RightUpperLeg.index()];
+    if !left_thigh.rotation_active || !right_thigh.rotation_active {
+        return;
+    }
+    let chest = inputs[chest_bone.index()].rotation;
+    let pelvis = inputs[pelvis_bone.index()].rotation;
+    let fwd_y = |rot: Orientation| -rot.rotate_vector(Vector::Z).0[1];
+    let sign = if fwd_y(chest) >= 0.0 { 1.0 } else { -1.0 };
+    let min_flat = (sign * fwd_y(chest))
+        .min(sign * fwd_y(pelvis))
+        .min(sign * fwd_y(left_thigh.rotation))
+        .min(sign * fwd_y(right_thigh.rotation));
+    let flat_weight = smoothstep(0.60, 0.85, min_flat);
+    if flat_weight <= 0.0 {
+        return;
+    }
+    let ch_up = chest.rotate_vector(Vector::Y);
+    let hip_up = pelvis.rotate_vector(Vector::Y);
+    let lt_up = left_thigh.rotation.rotate_vector(Vector::Y);
+    let rt_up = right_thigh.rotation.rotate_vector(Vector::Y);
+    let legs_up = lt_up + rt_up;
+    let legs_parallel = smoothstep(0.75, 0.92, lt_up.dot(rt_up));
+    let min_horiz = ch_up.0[0]
+        .hypot(ch_up.0[2])
+        .min(hip_up.0[0].hypot(hip_up.0[2]))
+        .min(0.5 * legs_up.0[0].hypot(legs_up.0[2]));
+    let horiz_weight = smoothstep(0.50, 0.75, min_horiz);
+    let weight = lying * flat_weight * legs_parallel * horiz_weight;
+    if weight <= 0.0 {
+        return;
+    }
+
+    let ch_az = ch_up.0[0].atan2(ch_up.0[2]);
+    let hip_az = hip_up.0[0].atan2(hip_up.0[2]);
+    let legs_az = legs_up.0[0].atan2(legs_up.0[2]);
+    let d_ch = wrap_signed_pi(ch_az - hip_az);
+    let d_legs = wrap_signed_pi(legs_az - hip_az);
+    if d_ch * d_legs <= 0.0 {
+        return;
+    }
+    let excess = d_ch.abs().min(d_legs.abs());
+    let mid = 0.5 * (d_ch.abs() + d_legs.abs());
+    let extra = (mid - excess) * smoothstep(2.0_f32.to_radians(), 6.0_f32.to_radians(), excess);
+    let delta = (excess + 0.65 * extra).min(20.0_f32.to_radians()) * weight;
+    if delta <= 1e-5 {
+        return;
+    }
+    // Rotate around the pelvis's sagittal Z axis (aligned with ±world Y while flat) so the
+    // correction removes horizontal lateral skew without injecting axial spine twist.
+    let local_z_delta = -sign * d_ch.signum() * delta;
+    inputs[pelvis_bone.index()].rotation =
+        pelvis * LocalRotation::from_axis_angle(Vector::Z, local_z_delta);
+}
+
 fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions, lying: f32) {
+    ease_lying_pelvis_kink(inputs, options, lying);
     attenuate_supine_upper_chest_arch(inputs, lying);
     let thighs = [
         inputs[Bone::LeftUpperLeg.index()],
@@ -862,7 +959,10 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
             let reliability = 0.5 * to / from;
             let curvature = options.spine_curvature;
             if active[i] || from_count == 0 {
-                reliability * curvature
+                // While lying flat, do not negatively extrapolate active torso segments away
+                // from each other, which amplifies mounting-yaw/strap-slide lateral skew.
+                let weight = if active[i] { 1.0 - lying } else { 1.0 };
+                reliability * curvature * weight
             } else {
                 let base = options.spine_upper_to_lower;
                 let adjusted = if base <= 0.5 {
@@ -1948,5 +2048,134 @@ mod tests {
             side_right * LocalRotation::from_axis_angle(Vector::X, 82.0_f32.to_radians()),
         );
         check_unchanged("declined_bench", pitch(102.0), pitch(102.0), pitch(102.0));
+    }
+
+    #[test]
+    fn lying_pelvis_kink_relief_straightens_supine_and_prone_mounting_skew_without_extrapolation() {
+        let options = SkeletonOptions {
+            enforce_constraints: true,
+            ..SkeletonOptions::default()
+        };
+        let flat_body = |room_yaw_deg: f32, pitch_deg: f32, az_offsets: [f32; 4]| {
+            let room = Orientation::from_axis_angle(Vector::Y, room_yaw_deg.to_radians());
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            let bones = [
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::RightUpperLeg,
+            ];
+            for (bone, az_deg) in bones.into_iter().zip(az_offsets) {
+                let az = dangofbt_domain::Rotation::<
+                    dangofbt_domain::WorldSpace,
+                    dangofbt_domain::WorldSpace,
+                >::from_axis_angle(Vector::Y, az_deg.to_radians());
+                inputs[bone.index()].rotation =
+                    az * room * LocalRotation::from_axis_angle(Vector::X, pitch_deg.to_radians());
+                inputs[bone.index()].rotation_active = true;
+            }
+            inputs[Bone::Head.index()] = inputs[Bone::UpperChest.index()];
+            inputs
+        };
+
+        // Supine (+88 deg) and prone (-88 deg) with +20 deg Hip mounting-yaw kink relative to
+        // chest (0 deg) and thighs (+4 deg): lateral bend drops strongly without adding twist.
+        for (room_yaw_deg, pitch_deg) in [(0.0_f32, 88.0_f32), (42.0, 86.0), (-115.0, -88.0)] {
+            let mut inputs = flat_body(room_yaw_deg, pitch_deg, [0.0, 20.0, 4.0, 4.0]);
+            let raw_chest = inputs[Bone::UpperChest.index()].rotation;
+            impute(&mut inputs, &options);
+            let ch_out = inputs[Bone::UpperChest.index()].rotation;
+            let hip_out = inputs[Bone::Hip.index()].rotation;
+            // Active UpperChest must not extrapolate away from Hip while lying flat.
+            assert!(
+                raw_chest.angle_between(ch_out).to_degrees() < 0.2,
+                "yaw={room_yaw_deg} pitch={pitch_deg}: UpperChest drifted {:.2}°",
+                raw_chest.angle_between(ch_out).to_degrees()
+            );
+            let [_, rel_twist, rel_roll] = (ch_out.inverse() * hip_out).to_euler_yxz();
+            assert!(
+                rel_roll.to_degrees().abs() < 4.0,
+                "yaw={room_yaw_deg} pitch={pitch_deg}: residual lateral skew {:.2}°",
+                rel_roll.to_degrees()
+            );
+            assert!(
+                rel_twist.to_degrees().abs() < 2.0,
+                "yaw={room_yaw_deg} pitch={pitch_deg}: injected axial twist {:.2}°",
+                rel_twist.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn lying_pelvis_kink_relief_preserves_c_curves_leg_swings_side_lying_and_continuity() {
+        let options = SkeletonOptions {
+            enforce_constraints: true,
+            ..SkeletonOptions::default()
+        };
+        let make = |pitch_deg: f32, az_offsets: [f32; 4]| {
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            for (bone, az_deg) in [
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::RightUpperLeg,
+            ]
+            .into_iter()
+            .zip(az_offsets)
+            {
+                inputs[bone.index()].rotation =
+                    Orientation::from_axis_angle(Vector::Y, az_deg.to_radians())
+                        * LocalRotation::from_axis_angle(Vector::X, pitch_deg.to_radians());
+                inputs[bone.index()].rotation_active = true;
+            }
+            inputs[Bone::Head.index()] = inputs[Bone::UpperChest.index()];
+            inputs
+        };
+
+        // Deliberate C-curve (chest 0°, hip +15°, legs +30°): opposite-side differences -> untouched.
+        for (label, az) in [
+            ("c_curve", [0.0_f32, 15.0, 30.0, 30.0]),
+            ("leg_swing", [0.0, 0.0, 25.0, 25.0]),
+        ] {
+            let mut inputs = make(88.0, az);
+            let raw_hip = inputs[Bone::Hip.index()].rotation;
+            let lying = super::super::lying_weight(&inputs);
+            ease_lying_pelvis_kink(&mut inputs, &options, lying);
+            assert_eq!(
+                inputs[Bone::Hip.index()].rotation.xyzw(),
+                raw_hip.xyzw(),
+                "{label} must remain untouched"
+            );
+        }
+
+        // Side-lying must remain untouched even with a lateral hip bend.
+        let side_roll = dangofbt_domain::Rotation::<
+            dangofbt_domain::WorldSpace,
+            dangofbt_domain::WorldSpace,
+        >::from_axis_angle(Vector::Z, std::f32::consts::FRAC_PI_2);
+        let mut side = make(88.0, [0.0, 20.0, 0.0, 0.0]);
+        for sample in &mut side {
+            if sample.rotation_active {
+                sample.rotation = side_roll * sample.rotation;
+            }
+        }
+        let raw_side_hip = side[Bone::Hip.index()].rotation;
+        let lying = super::super::lying_weight(&side);
+        ease_lying_pelvis_kink(&mut side, &options, lying);
+        assert_eq!(side[Bone::Hip.index()].rotation.xyzw(), raw_side_hip.xyzw());
+
+        // Continuity across d_legs crossing 0° (real C-curve <-> Z-kink boundary).
+        let mut prev_hip: Option<Orientation> = None;
+        for step in -20..=20 {
+            let legs_deg = 20.0 + step as f32 * 0.5;
+            let mut inputs = make(88.0, [0.0, 20.0, legs_deg, legs_deg]);
+            impute(&mut inputs, &options);
+            let cur = inputs[Bone::Hip.index()].rotation;
+            if let Some(prev) = prev_hip {
+                let jump = prev.angle_between(cur).to_degrees();
+                assert!(jump < 1.5, "legs={legs_deg}°: discontinuity {jump:.2}°");
+            }
+            prev_hip = Some(cur);
+        }
     }
 }
