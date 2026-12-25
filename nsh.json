@@ -1,8 +1,8 @@
 {
   "name": "DangoFBT",
   "id": "dev.dangovr.dangofbt",
-  "version": "26.12.0-beta.4",
-  "build": 15,
+  "version": "26.12.0-beta.5",
+  "build": 16,
   "features": [
     "websocket"
   ],
@@ -59,9 +59,9 @@
     ]
   },
   "dependencies": {
-    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.4" },
-    "dangofbt-viewport-nshm": { "path": "ext/dangofbt-viewport-nshm", "version": "=26.12.0-beta.4" },
-    "dangofbt-steamvr-nshm": { "path": "ext/dangofbt-steamvr-nshm", "version": "=26.12.0-beta.4", "targets": ["windows", "linux"] }
+    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.5" },
+    "dangofbt-viewport-nshm": { "path": "ext/dangofbt-viewport-nshm", "version": "=26.12.0-beta.5" },
+    "dangofbt-steamvr-nshm": { "path": "ext/dangofbt-steamvr-nshm", "version": "=26.12.0-beta.5", "targets": ["windows", "linux"] }
   },
   "ios": {
     "entitlements": {

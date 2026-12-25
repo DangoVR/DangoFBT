@@ -1,7 +1,7 @@
 [package]
 name = "dangofbt-domain"
 description = "Core DangoFBT domain types: 61-bone topology, coordinate spaces, tracker identities, clocks, and commands."
-version = "26.12.0-beta.4"
+version = "26.12.0-beta.5"
 edition.workspace = true
 license.workspace = true
 
