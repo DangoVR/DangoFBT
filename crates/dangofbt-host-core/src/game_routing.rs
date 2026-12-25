@@ -12,12 +12,14 @@ use dangofbt_domain::{
 
 const MAX_GAP: Duration = Duration::from_millis(100);
 const SUPPORT_SMOOTH_S: f32 = 0.060;
+const LIFT_RELEASE_S: f32 = 0.010;
 const VELOCITY_SMOOTH_S: f32 = 0.010;
 
 #[derive(Debug, Default)]
 struct LimbHistory {
     key: Option<FrameKey>,
-    smoothed_support: Option<([GameSupport; 2], PoseTime)>,
+    smoothed_support: [GameSupport; 2],
+    loaded_foot_y: [[f32; 2]; 2],
     points: [BoneState; GAME_OFFSET_BONES.len()],
     mapped: [bool; GAME_OFFSET_BONES.len()],
     samples: [Option<LimbSample>; GAME_OFFSET_BONES.len()],
@@ -446,32 +448,7 @@ impl LimbHistory {
         });
         if reset_history {
             self.samples = Default::default();
-            self.smoothed_support = None;
         }
-        let effective_support = match self.smoothed_support {
-            Some((prev, prev_at))
-                if !reset_history
-                    && key
-                        .solved_at
-                        .0
-                        .checked_since(prev_at.0)
-                        .is_some_and(|dt| !dt.is_zero() && dt <= MAX_GAP) =>
-            {
-                let dt = key
-                    .solved_at
-                    .0
-                    .checked_since(prev_at.0)
-                    .unwrap()
-                    .as_secs_f32();
-                let alpha = 1.0 - (-dt / SUPPORT_SMOOTH_S).exp();
-                std::array::from_fn(|i| GameSupport {
-                    foot: prev[i].foot + (key.support[i].foot - prev[i].foot) * alpha,
-                    knee: prev[i].knee + (key.support[i].knee - prev[i].knee) * alpha,
-                })
-            }
-            _ => key.support,
-        };
-        self.smoothed_support = Some((effective_support, key.solved_at));
         let offsets = key.game.offsets;
         let proportions = offsets.proportions();
         if offsets.enabled
@@ -482,10 +459,44 @@ impl LimbHistory {
             {
                 self.solves += 1;
             }
+            let dt = self
+                .key
+                .as_ref()
+                .filter(|_| !reset_history)
+                .and_then(|last| key.solved_at.0.checked_since(last.solved_at.0))
+                .filter(|dt| *dt <= MAX_GAP)
+                .map(|dt| dt.as_secs_f32());
+            let alpha = dt.map_or(1.0, |dt| 1.0 - (-dt / SUPPORT_SMOOTH_S).exp());
+            for (i, bone) in [Bone::LeftFoot, Bone::RightFoot].into_iter().enumerate() {
+                let state = &frame.bones[bone.index()];
+                let heights = [state.head.0[1], state.tail.0[1]];
+                let prev = &mut self.smoothed_support[i];
+                let load = key.support[i];
+                let Some(dt) = dt else {
+                    self.loaded_foot_y[i] = heights;
+                    *prev = load;
+                    continue;
+                };
+                if load.foot >= prev.foot {
+                    self.loaded_foot_y[i] = heights;
+                }
+                // The floor can be offset. Require both ankle and toe to rise, not just a pivot.
+                let [ankle, toe] = self.loaded_foot_y[i];
+                let rise = (heights[0] - ankle).min(heights[1] - toe);
+                let foot_alpha = if rise > 0.010 {
+                    let lift = ((rise - 0.010) / (0.043 - 0.010)).min(1.0);
+                    let fast = 1.0 - (-dt / LIFT_RELEASE_S).exp();
+                    alpha + (fast - alpha) * lift
+                } else {
+                    alpha
+                };
+                prev.foot += (load.foot - prev.foot) * foot_alpha;
+                prev.knee += (load.knee - prev.knee) * alpha;
+            }
             let pose = game_pose(
                 &frame.bones,
                 key.wrists.map(|w| w.map(|w| w.position)),
-                effective_support,
+                self.smoothed_support,
                 proportions,
             );
             self.points = pose.points;
@@ -1423,6 +1434,48 @@ mod tests {
             support,
         );
         assert_eq!(previous.bones, physical.bones);
+    }
+
+    #[test]
+    fn raised_feet_release_quickly_but_grounded_unloads_and_landings_stay_smooth() {
+        let foot = Bone::LeftFoot.index();
+        let mut routes = [0; BONE_COUNT];
+        routes[foot] = ROUTE_DRIVER;
+        let game = GameRouting {
+            epoch: standing(1, 0.0).profile_epoch,
+            offsets: GameOffsets {
+                enabled: true,
+                proportions_enabled: true,
+                hip_percent: 120,
+                foot_anchor: FootOutputAnchor::Classic,
+                ..Default::default()
+            },
+        };
+        for lift in [false, true] {
+            let mut history = LimbHistory::default();
+            for seq in 1..=50 {
+                let mut frame = standing(seq, 0.0);
+                let unloaded = (2..=5).contains(&seq);
+                if lift && unloaded {
+                    for state in &mut frame.bones {
+                        let rise = Vector::Y.scale(0.06);
+                        state.head = state.head + rise;
+                        state.tail = state.tail + rise;
+                    }
+                }
+                let mut meta = FallbackFrameMeta::default();
+                meta.game_support[0].foot = if unloaded { 0.0 } else { 1.0 };
+                game.apply_driver(&mut frame, &routes, &meta, &mut history);
+                let x = frame.bones[foot].tail.0[0];
+                match seq {
+                    1 | 50 => assert!((x + 0.10).abs() < 0.001, "{seq}: {x}"),
+                    5 if !lift => assert!(x > -0.112, "grounded unload: {x}"),
+                    5 => assert!((x + 0.12).abs() < 0.001, "lift: {x}"),
+                    6 if lift => assert!(x < -0.115, "landing: {x}"),
+                    _ => {}
+                }
+            }
+        }
     }
 
     #[test]

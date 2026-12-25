@@ -750,6 +750,49 @@ fn bone_from_endpoints(
 }
 
 #[test]
+fn straight_leg_microsway_preserves_the_knee_with_a_signed_shin_offset() {
+    for shift in [-0.05, 0.05] {
+        let p = GameProportions {
+            knee_shift: Metres(0.03),
+            ..length(125)
+        };
+        for tilt in [-0.0005, 0.0, 0.0005] {
+            let bones = rig([tilt; 4], [[0.0; 2]; 2], shift);
+            let pose = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+            let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+            assert!(
+                (knee.0[2] - hip.0[2]).abs() < 0.001,
+                "shift={shift} tilt={tilt}"
+            );
+            near(hip.distance(knee), 0.47);
+            near(knee.distance(ankle), 0.53_f32.hypot(shift));
+            near(ankle.distance(bones[LeftFoot.index()].head), 0.0);
+        }
+    }
+}
+
+#[test]
+fn opposing_knee_poles_do_not_flip_as_the_leg_extends() {
+    let mut previous = None::<Position>;
+    for step in -5..=5 {
+        let pitch = 0.91_f32.acos() + step as f32 * 0.001;
+        let bones = rig([0.0; 4], [[0.0, pitch]; 2], 0.0);
+        let pose = game_pose(&bones, [None; 2], [PLANTED; 2], length(125));
+        let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+        if let Some(last) = previous {
+            assert!(
+                knee.distance(last) < 0.002,
+                "pitch={pitch} {last:?} -> {knee:?}"
+            );
+        }
+        previous = Some(knee);
+        near(hip.distance(knee), 0.50);
+        near(knee.distance(ankle), 0.50);
+        near(ankle.distance(bones[LeftFoot.index()].head), 0.0);
+    }
+}
+
+#[test]
 fn standing_knees_together_with_narrow_hips_bends_forward_without_medial_collapse() {
     for shin_shift in [-0.02_f32, 0.0] {
         let mut bones = rig([0.0; 4], [[0.0; 2]; 2], shin_shift);
@@ -775,6 +818,17 @@ fn standing_knees_together_with_narrow_hips_bends_forward_without_medial_collaps
             bones[upper.index()] = bone_from_endpoints(socket, knee, thigh_rot);
             bones[lower.index()] = bone_from_endpoints(knee, ankle, Rotation::IDENTITY);
             bones[foot.index()] = segment(ankle, 0.07, 0.12, 0.0);
+        }
+
+        let baseline = game_pose(&bones, [None; 2], [FREE; 2], length(125));
+        for shift in [-0.001, 0.001] {
+            let p = GameProportions {
+                knee_shift: Metres(shift),
+                ..length(125)
+            };
+            let shifted = game_pose(&bones, [None; 2], [FREE; 2], p);
+            assert!(shifted.points[3].tail.distance(baseline.points[3].tail) < 0.002);
+            near(shifted.points[3].length.0, 0.50 - shift);
         }
 
         for leg_percent in [100, 110] {
@@ -907,6 +961,37 @@ fn anti_knee_crossing_preserves_uncrossed_legs_and_leaves_physical_crossing_inta
     near(r_knee.distance(r_ankle), 0.40);
     assert!(l_ankle.distance(planted_bones[LeftFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
     assert!(r_ankle.distance(planted_bones[RightFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+
+    for support in [[FREE; 2], [PLANTED; 2]] {
+        let mut previous = None::<Position>;
+        for step in -50..=5 {
+            let x = step as f32 * 0.0005;
+            let bones = seated_rig(x, x, 0.0);
+            let pose = game_pose(&bones, [None; 2], support, narrow);
+            let [lh, lk, la] = pose.limbs[2].unwrap().unwrap();
+            let [rh, rk, ra] = pose.limbs[3].unwrap().unwrap();
+            near(lk.0[0], -rk.0[0]);
+            if let Some(last) = previous {
+                assert!(
+                    lk.distance(last) < 0.002,
+                    "knee jump at x={x}: {last:?} -> {lk:?}"
+                );
+            }
+            previous = Some(lk);
+            if step < 0 {
+                assert!(rk.0[0] < 0.0);
+            } else {
+                near(rk.0[0], x);
+            }
+            for (hip, knee, ankle, foot) in [(lh, lk, la, LeftFoot), (rh, rk, ra, RightFoot)] {
+                near(hip.distance(knee), 0.40);
+                near(knee.distance(ankle), 0.40);
+                if support == [PLANTED; 2] {
+                    near(ankle.distance(bones[foot.index()].head), 0.0);
+                }
+            }
+        }
+    }
 
     // (3) Genuinely crossed physical legs (phys_ksep < 0) must stay crossed untouched.
     let crossed_bones = seated_rig(-0.04, -0.04, 0.0);

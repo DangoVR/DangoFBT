@@ -748,7 +748,7 @@ impl SkeletonSolver {
                     frame,
                 );
             } else {
-                self.skating.clear_locks();
+                self.release_skating_locks(at.0, dt, &targets);
             }
             // The skating motion window must observe the room-floor pose, even while airborne.
             if let Some(surface) = self.localizer.raised_knees() {
@@ -884,7 +884,7 @@ impl SkeletonSolver {
             self.options.upper_legs_twist,
         );
         self.ik_velocity.update(&mut self.published, dt);
-        self.update_foot_contacts(at.0, dt);
+        self.update_foot_contacts(dt);
         self.update_fallback_hands(root, dt);
         &self.published
     }

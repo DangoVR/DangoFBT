@@ -407,18 +407,26 @@ impl super::SkeletonSolver {
         !self.leg_tweaks_suppressed && !self.paused && self.skating.0[side].motion_origin.is_some()
     }
 
-    pub(super) fn update_foot_contacts(&mut self, at: MonoTime, dt: f32) {
+    pub(super) fn release_skating_locks(&mut self, at: MonoTime, dt: f32, targets: &Targets) {
+        for (side, [_, shin, foot]) in LEGS.into_iter().enumerate() {
+            let skate = &mut self.skating.0[side];
+            skate.clear_lock();
+            if !self.leg_tweaks_suppressed && !self.paused && dt > 0.0 {
+                let geo = &self.geometry[foot.index()];
+                let state = &self.published[foot.index()];
+                let sole = geo.collider.lowest_contact(state, geo.tail);
+                let ankle = targets[shin.index()].unwrap_or(self.published[shin.index()].tail);
+                skate.observe_motion(at, ankle, state.rotation, sole.local_contact);
+            }
+        }
+    }
+
+    pub(super) fn update_foot_contacts(&mut self, dt: f32) {
         if self.leg_tweaks_suppressed || self.paused || dt <= 0.0 {
             return;
         }
         for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
-            let geo = &self.geometry[foot.index()];
             let state = &self.published[foot.index()];
-            let sole = geo.collider.lowest_contact(state, geo.tail);
-            // Keep the 32 ms planar velocity window running even when skating correction is off
-            // or released for seated/kneeling postures so 72/90 Hz HMD packet steps cannot spike
-            // the 500 Hz velocity estimate and drop foot contact for a single frame.
-            self.skating.0[side].observe_motion(at, state.head, state.rotation, sole.local_contact);
             let (mut plant, clearance) = self.foot_height_contact(foot);
             let skate = &mut self.skating.0[side];
             if plant > 0.0 && skate.locked.is_none() {
@@ -1027,12 +1035,6 @@ impl SkatingCorrection {
         *self = Self::default();
     }
 
-    pub(super) fn clear_locks(&mut self) {
-        for contact in &mut self.0 {
-            contact.clear_lock();
-        }
-    }
-
     pub(super) fn apply(
         &mut self,
         targets: &mut Targets,
@@ -1160,6 +1162,19 @@ impl SkatingCorrection {
             let posture_release = posture_raw * posture_raw * (3.0 - 2.0 * posture_raw);
             let release_blend = folded.max(seated_hug).max(heel_lift).max(posture_release);
             let target_gain = 1.0 - release_blend;
+            let foot_index = foot.index();
+            let foot_geo = &geometry[foot_index];
+            let foot_bone = &bones[foot_index];
+            let foot_contact = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
+            // Keep both ends of the motion window before IK, even during a full release.
+            contact.observe_motion(
+                time,
+                position,
+                foot_bone.rotation,
+                contact
+                    .locked
+                    .map_or(foot_contact.local_contact, |lock| lock.local_contact),
+            );
             if targets[shin.index()].is_some() {
                 contact.clear_lock();
                 continue;
@@ -1189,10 +1204,6 @@ impl SkatingCorrection {
                 }
                 continue;
             }
-            let foot_index = foot.index();
-            let foot_geo = &geometry[foot_index];
-            let foot_bone = &bones[foot_index];
-            let foot_contact = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
             let current_world_contact =
                 position + foot_bone.rotation.rotate_vector(foot_contact.local_contact);
             let sole_height = position.0[1]
@@ -1217,14 +1228,6 @@ impl SkatingCorrection {
             } else {
                 shin_bone.angular_velocity.length()
             };
-            contact.observe_motion(
-                time,
-                position,
-                foot_bone.rotation,
-                contact
-                    .locked
-                    .map_or(foot_contact.local_contact, |lock| lock.local_contact),
-            );
             let other_lifted = !locked_before[1 - side];
             let independent_slide =
                 contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
@@ -1748,6 +1751,45 @@ mod tests {
             } else if ms >= 1180 {
                 let raw = pose[right].tail;
                 assert!(targets[right].unwrap_or(raw).distance(raw) < 0.002, "{ms}");
+            }
+        }
+    }
+
+    #[test]
+    fn posture_release_does_not_turn_ik_displacement_into_a_slide() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let [thigh, shin, foot] = LEGS[0];
+        let mut standing = stance(0.0, [0.0; 2]);
+        standing[Bone::UpperChest.index()].head = Point::new(0.0, 1.4, 0.0);
+        let mut solver = super::super::SkeletonSolver::new(standing);
+        for ms in (0..=94).step_by(2) {
+            let mut pose = standing;
+            let released = (32..64).contains(&ms);
+            if released {
+                let ankle = pose[shin.index()].tail;
+                let segment = Vector::new(0.0, 0.12, 0.42);
+                let knee = ankle + segment;
+                pose[shin.index()] = BoneState::new(knee, ankle, Rotation::IDENTITY);
+                pose[thigh.index()] = BoneState::new(knee + segment, knee, Rotation::IDENTITY);
+            }
+            let tick = frame(ms);
+            let dt = tick.dt;
+            let mut targets = [None; BONE_COUNT];
+            solver
+                .skating
+                .apply(&mut targets, &geometry, &inputs, &pose, tick);
+            solver.published = pose;
+            if released {
+                let correction = Vector::X.scale(0.01);
+                let state = &mut solver.published[foot.index()];
+                state.head = state.head + correction;
+                state.tail = state.tail + correction;
+            }
+            solver.update_foot_contacts(dt);
+            if ms >= 64 {
+                let support = solver.game_support()[0].foot;
+                assert!(support > 0.99, "{ms}: {support}");
             }
         }
     }

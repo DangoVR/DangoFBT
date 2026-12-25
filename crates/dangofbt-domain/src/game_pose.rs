@@ -261,9 +261,12 @@ impl GamePose {
         let hip_right = hip.rotation.rotate_vector(Vector::X);
         let phys_ksep = hip_right.dot(legs[1].knee - legs[0].knee);
         let game_ksep = hip_right.dot(chains[1][1] - chains[0][1]);
-        let min_sep = phys_ksep.min(0.04);
-        if t > 0.0 && phys_ksep > 0.0 && game_ksep < min_sep {
-            restore_knee_separation(&mut chains, &legs, hip_right, game_ksep, min_sep);
+        // Keep the measured gap through contact, then release as the legs cross.
+        let gap = 0.04;
+        let deficit = phys_ksep.min(gap) - game_ksep;
+        if deficit > 0.0 && phys_ksep > -gap {
+            let correction = deficit * smoothstep(-gap, 0.0, phys_ksep);
+            restore_knee_separation(&mut chains, &legs, hip_right, correction);
         }
         for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
             let upper = self.points[3 + i];
@@ -280,8 +283,7 @@ fn restore_knee_separation(
     chains: &mut [[Position; 3]; 2],
     legs: &[Leg; 2],
     hip_right: Span,
-    game_ksep: f32,
-    min_sep: f32,
+    correction: f32,
 ) {
     let eff_foot = legs.each_ref().map(Leg::effective_foot);
     let mobility = legs.each_ref().map(|leg| 1.0 - leg.support.knee);
@@ -290,28 +292,23 @@ fn restore_knee_separation(
     if total_mobility <= 1e-6 || max_mobility <= 1e-6 {
         return;
     }
-    let target_sep = game_ksep + (min_sep - game_ksep) * max_mobility;
     let apply_side = |chains: &mut [[Position; 3]; 2], side: usize, need: f32| {
         if need <= 1e-7 || mobility[side] <= 1e-6 {
-            return;
+            return need;
         }
         let outward = hip_right.scale(if side == 0 { -1.0 } else { 1.0 });
         let free_need = need * (1.0 - eff_foot[side]);
         let achieved = abduct_free_leg(&mut chains[side], outward, free_need);
         let swivel_need = (need - achieved).max(0.0);
-        swivel_planted_knee(&mut chains[side], outward, legs[side].kneecap, swivel_need);
+        let swivel =
+            swivel_planted_knee(&mut chains[side], outward, legs[side].kneecap, swivel_need);
+        swivel_need - swivel
     };
-    let deficit = target_sep - game_ksep;
-    apply_side(chains, 0, deficit * (mobility[0] / total_mobility));
-    apply_side(chains, 1, deficit * (mobility[1] / total_mobility));
-    let remaining = target_sep - hip_right.dot(chains[1][1] - chains[0][1]);
-    if remaining > 1e-5 {
-        apply_side(chains, 0, remaining);
-        let remaining = target_sep - hip_right.dot(chains[1][1] - chains[0][1]);
-        if remaining > 1e-5 {
-            apply_side(chains, 1, remaining);
-        }
-    }
+    let deficit = correction * max_mobility;
+    let [left, right] =
+        [0, 1].map(|side| apply_side(chains, side, deficit * (mobility[side] / total_mobility)));
+    apply_side(chains, 0, right);
+    apply_side(chains, 1, left);
 }
 
 fn abduct_free_leg(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
@@ -465,7 +462,8 @@ impl Leg {
         let swing = Rotation::from_two_vectors(ref_reach, target);
         let axis = target.scale(distance.recip());
         let rotated = swing.rotate_vector(self.thigh);
-        let swung_bend = axis.cross(rotated).cross(axis).normalize_or_zero();
+        let radial = axis.cross(rotated).cross(axis);
+        let swung_bend = radial.normalize_or_zero();
         // On deeply folded legs the hip-ankle chord is short and rotates wildly under small
         // pelvis shifts; keep the pole anchored to the anatomical knee-apex bisector.
         let apex_bend = axis
@@ -483,15 +481,14 @@ impl Leg {
             swung_bend
         };
         let bend = if straight_pole > 0.0 && sagittal_bend.length_sq() > 1e-8 {
-            if fold_bend.length_sq() > 1e-8 {
-                let blended = fold_bend
-                    .normalize_or_zero()
-                    .lerp(sagittal_bend, straight_pole);
-                if blended.length_sq() > 1e-8 {
-                    blended
-                } else {
-                    sagittal_bend
-                }
+            if swung_bend.length_sq() > 1e-8 {
+                // A tiny ankle correction must not replace the measured pole. Opposite
+                // poles would cancel halfway and flip the knee across the chord.
+                let adjustment = (target - self.thigh - self.shin).length();
+                let weight = straight_pole
+                    * smoothstep(0.0, 0.5 * radial.length(), adjustment)
+                    * smoothstep(-1.0, 0.0, swung_bend.dot(sagittal_bend));
+                swung_bend.lerp(sagittal_bend, weight)
             } else {
                 sagittal_bend
             }
