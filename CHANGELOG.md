@@ -19,11 +19,13 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.4] - 2026-12-25
+
 ### Added
 
 - Forward a SlimeNRF USB receiver from another computer or Android device to the tracking host
   over an authenticated QUIC link. Pair devices under **Settings → Remote receivers**
-  using local discovery or a one-time pairing link, or run a headless relay with
+  using local discovery, a manual address, or a one-time pairing link, or run a headless relay with
   `dangofbt-server --forward-hid HOST:PORT`. Saved tracker assignments follow the receiver when
   you plug it back into the host.
 - Pick any active host network interface to fill the pairing link address, and override host
@@ -35,6 +37,8 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   hold the controller trigger from point A to point B to see a golden 3D ruler segment and
   midpoint centimetre readout in the headset, inspect vertical ΔY and horizontal span, and
   apply the distance directly to hip width, shoulder width, or limb lengths.
+- Added a **Foot output anchor** selector for lower-body tracking output, along with `FOOT_SHIFT`
+  measurement and a flat-sole foot silhouette in **Check skeleton in VR**.
 - Run **Full Reset**, **Yaw Reset**, and **Mounting Calibration** directly from **Game offsets**
   without discarding unsaved drafts.
 - Surface a stationary IMU calibration anomaly warning in **Tracker details** when sustained
@@ -43,12 +47,22 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Enter tape-measured **Hip**, **Knee**, and **Eye** heights (in cm) directly inside a collapsible
   **Measured key heights** panel in **Body proportions → Manual** to scale lower-body segments in
   one step.
+- Added floating pointer input for the SteamVR overlay and stabilized the desktop mirror and
+  in-VR calibration guidance.
+- Retained per-port serial console logs, added background serial open mode, and matched SlimeNRF
+  dongles by USB serial number.
+- Added drag-to-resize split panes for the **Home** sidebar, **Settings** navigation menu, and
+  **Body proportions** 3D preview, and expanded **Quick Search**.
+- Added raw HID tap and `DFH1` desktop IPC forwarding frames on `DangoFBTRpc`/`SlimeVRRpc`.
+- Versioned the bundled SteamVR OpenVR driver manifest and reported driver versions in SteamVR
+  status.
 
 ### Changed
 
 - Unified **Body proportions** into a 4-tab workspace (**Height & legs**, **Manual**,
   **AutoBone**, and **Game offsets**) that shares an unobstructed side-by-side 3D skeleton
   preview and keeps **Check skeleton in VR** active across tab switches.
+- Synced the displayed height in **Body proportions** after manual or VR proportion updates.
 - Redesigned **Game offsets** with grouped **Game proportions** and **Binding point offsets**
   layer controls, a sticky Save/Cancel bar in the workspace, and a leave confirmation prompt
   (**Save & switch**, **Discard & switch**, or **Cancel**) whenever navigating away with
@@ -61,6 +75,15 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Relaxed **Quick Measure Legs** grip-tilt and repeat-spread tolerances (`20°` soft warning /
   `35°` hard limit; `1.5 cm` warning / `3.0 cm` limit), adding live tilt feedback, a SteamVR
   room-floor option to skip bending down, and single-sample undo.
+- Enabled continuous calibration by default and removed it from the tracker checklist; hid the
+  network profile type checklist item by default when using receiver connections.
+- Named unassigned HID trackers by short hardware ID and pairing index with localized prefixes.
+- Renamed **Remote HID receivers** to **Remote receivers** and clarified that forwarding works
+  over any network, not only LAN.
+- Automatically switched the configured update channel to match the installed build's channel
+  when switching channels (for example, installing Beta over Nightly).
+- Closed the Windows installer automatically after completion without waiting for a manual
+  **Finish** click.
 
 ### Fixed
 
@@ -72,6 +95,8 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   legs to knee bend / heel raise, preserved verified Bend/Heels angles over Step 1 stride
   estimates, aligned Guided leg angles to the stride heading, and used mean-hold return limits
   with a `600 ms` settled early-finish guard to prevent post-motion waiting stalls.
+- Preserved full-reset mounting baselines when tilting or turning the head after a full reset so
+  mounting calibration no longer falsely requires another full reset.
 - Attenuated supine upper-chest over-pitch arching when the upper chest is untracked so lying
   flat with a pitched-back waist no longer makes the chest bulge upward.
 - Reduced supine/prone chest-to-hip lateral skew by fading active-spine negative extrapolation
@@ -83,6 +108,10 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   or released, smoothing support weights and 500 Hz mapped velocities, and preventing seated
   knee-hugging poses from locking skating correction, collapsing floor-clip IK across short
   hip-ankle chords, or crossing knees under leg-length and knee-height adjustments.
+- Softened deep-flexion knee limits, `foot_shift` knee pole, and `toe_snap` pitch.
+- Hardened SlimeVR v21 body-proportions import and guarded `0.05 m` foot-length stub values.
+- Filtered SlimeNRF Raw Data CDC ports out of serial console discovery.
+- Fixed onboarding wizard illustration sizing and framing across viewports.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
