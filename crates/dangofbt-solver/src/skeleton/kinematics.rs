@@ -922,23 +922,43 @@ impl Ccd<'_> {
             Vector::ZERO
         };
         let fk_bend_perp = fk_bend - d_dir.scale(fk_bend.dot(d_dir));
+        let pole_bend_perp = if ankle && self.geometry[lower.index()].tail.0[2] < 0.0 {
+            // Positive `foot_shift` shifts `LowerLeg.tail` forward (`-Z`), biasing `fk_bend_perp`
+            // backward even on a straight or slightly flexed knee. Measure pole trust and direction
+            // from the `foot_shift`-neutral shin axis so slightly flexed legs keep their IMU plane,
+            // while leaving `fk_bend_perp` exact for the geometric `(x, forward)` triangle below.
+            let lower_tail = self.geometry[lower.index()].tail;
+            let neutral_e = k_pos
+                + orig_lower.rotate_vector(Vector::new(lower_tail.0[0], lower_tail.0[1], 0.0));
+            let neutral_chord = neutral_e - h_pos;
+            let neutral_reach = neutral_chord.length();
+            let neutral_bend = if neutral_reach > 1e-4 {
+                let chord_dir = neutral_chord.scale(1.0 / neutral_reach);
+                fk_upper - chord_dir.scale(fk_upper.dot(chord_dir))
+            } else {
+                Vector::ZERO
+            };
+            neutral_bend - d_dir.scale(neutral_bend.dot(d_dir))
+        } else {
+            fk_bend_perp
+        };
         let pole = if let Some(hint_dir) = hint_perp {
             hint_dir
         } else {
             // Hyperextension points opposite the knee pole. Blending toward it swings
             // the knee sideways when floor contact shortens an almost straight leg.
             let bend = if ankle {
-                fk_bend_perp.dot(fallback_perp)
+                pole_bend_perp.dot(fallback_perp)
             } else {
-                fk_bend_perp.length()
+                pole_bend_perp.length()
             };
             let trust = ((bend - 0.01) / 0.04).clamp(0.0, 1.0);
             if trust <= 0.0 {
                 fallback_perp
             } else if trust >= 1.0 {
-                fk_bend_perp.normalize_or_zero()
+                pole_bend_perp.normalize_or_zero()
             } else {
-                let fk_dir = fk_bend_perp.normalize_or_zero();
+                let fk_dir = pole_bend_perp.normalize_or_zero();
                 let dot = fallback_perp.dot(fk_dir).clamp(-1.0, 1.0);
                 let angle = if dot < -0.98 {
                     let sign = prev_perp.map_or(1.0, |p| {
@@ -1317,9 +1337,15 @@ fn constrain_knee(
     let flex_clamped = LocalRotation::from_axis_angle(Vector::X, clamped_angle.radians());
     let rem = flex.inverse() * local;
     let (varus, twist_y) = rem.swing_twist_y();
-    let flex_deg = (-clamped_angle.radians().to_degrees()).clamp(0.0, 90.0);
-    let max_yaw = 20.0 + (45.0 - 20.0) * (flex_deg / 90.0);
-    flex_clamped * limit_angle(varus, rad(22.0)) * limit_angle(twist_y, rad(max_yaw))
+    let raw_flex_deg = (-clamped_angle.radians().to_degrees()).max(0.0);
+    let flex_deg = raw_flex_deg.min(90.0);
+    // Above 90° flexion, smoothly widen varus (22°->36°) and tibial yaw (45°->60°)
+    // to absorb cross-legged thigh-strap skin-twist lag while keeping 0°..=90° unchanged.
+    let deep_u = super::remap(raw_flex_deg, 90.0, 140.0, 0.0, 1.0);
+    let deep_t = deep_u * deep_u * (3.0 - 2.0 * deep_u);
+    let max_varus = 22.0 + 14.0 * deep_t;
+    let max_yaw = 20.0 + (45.0 - 20.0) * (flex_deg / 90.0) + 15.0 * deep_t;
+    flex_clamped * limit_angle(varus, rad(max_varus)) * limit_angle(twist_y, rad(max_yaw))
 }
 
 fn project_elbow_for_axis(
@@ -2262,6 +2288,70 @@ mod tests {
     }
 
     #[test]
+    fn anatomical_knee_deep_flexion_ramps_varus_and_yaw_for_cross_legged_postures() {
+        let rad = f32::to_radians;
+        let eval_varus = |flex_deg: f32, varus_deg: f32| {
+            let base = Orientation::from_axis_angle(Vector::X, rad(-flex_deg));
+            let proposed = base * LocalRotation::from_axis_angle(Vector::Z, rad(varus_deg));
+            let solved = constrain(
+                Bone::LeftLowerLeg,
+                Orientation::IDENTITY,
+                proposed,
+                JointConstraintMode::Anatomical,
+            );
+            (base.inverse() * solved)
+                .angle_between(LocalRotation::IDENTITY)
+                .to_degrees()
+        };
+        let eval_yaw = |flex_deg: f32, yaw_deg: f32| {
+            let base = Orientation::from_axis_angle(Vector::X, rad(-flex_deg));
+            let proposed = base * LocalRotation::from_axis_angle(Vector::Y, rad(yaw_deg));
+            let solved = constrain(
+                Bone::LeftLowerLeg,
+                Orientation::IDENTITY,
+                proposed,
+                JointConstraintMode::Anatomical,
+            );
+            (base.inverse() * solved)
+                .angle_between(LocalRotation::IDENTITY)
+                .to_degrees()
+        };
+
+        // 0°..=90° remains strictly unchanged (22° varus, 20°..45° yaw).
+        assert!((eval_varus(0.0, 35.0) - 22.0).abs() < 0.1);
+        assert!((eval_yaw(0.0, 35.0) - 20.0).abs() < 0.1);
+        assert!((eval_varus(90.0, 35.0) - 22.0).abs() < 0.1);
+        assert!((eval_yaw(90.0, 55.0) - 45.0).abs() < 0.1);
+
+        // Smoothstep midpoint at 115° flexion: varus -> 29°, yaw -> 52.5°.
+        assert!((eval_varus(115.0, 45.0) - 29.0).abs() < 0.1);
+        assert!((eval_yaw(115.0, 70.0) - 52.5).abs() < 0.1);
+
+        // Deep cross-legged flexion (140°) preserves 35° varus and 58° tibial yaw,
+        // while still capping extreme offsets at 36° / 60° to prevent flips.
+        assert!((eval_varus(140.0, 35.0) - 35.0).abs() < 0.1);
+        assert!((eval_yaw(140.0, 58.0) - 58.0).abs() < 0.1);
+        assert!((eval_varus(140.0, 55.0) - 36.0).abs() < 0.1);
+        assert!((eval_yaw(140.0, 80.0) - 60.0).abs() < 0.1);
+
+        // Combined cross-legged pose (140° flex + 30° varus + 50° tibial twist) stays intact.
+        let cross_legged = Orientation::from_axis_angle(Vector::X, rad(-140.0))
+            * LocalRotation::from_axis_angle(Vector::Z, rad(30.0))
+            * LocalRotation::from_axis_angle(Vector::Y, rad(50.0));
+        let solved_cross = constrain(
+            Bone::LeftLowerLeg,
+            Orientation::IDENTITY,
+            cross_legged,
+            JointConstraintMode::Anatomical,
+        );
+        let delta_cross = solved_cross.angle_between(cross_legged).to_degrees();
+        assert!(
+            delta_cross < 0.5,
+            "combined cross-legged pose was clipped: delta={delta_cross} deg"
+        );
+    }
+
+    #[test]
     fn anatomical_elbow_allows_pronation_forward_and_medial_flexion_and_blocks_lateral_and_hyperextension()
      {
         let rad = f32::to_radians;
@@ -3170,6 +3260,131 @@ mod tests {
                     knee.distance(prev) < 0.010,
                     "knee popped {:.4} m across 0.2 mm horizontal step {step}",
                     knee.distance(prev)
+                );
+            }
+            prev_knee = Some(knee);
+        }
+    }
+
+    #[test]
+    fn positive_foot_shift_preserves_outward_pole_and_avoids_straight_leg_floor_pop() {
+        let pos_shift_geo = Bone::ALL.map(|b| {
+            Geometry::new(
+                SkeletonProportions {
+                    foot_shift: 0.05,
+                    ..SkeletonProportions::DEFAULT
+                },
+                b,
+            )
+        });
+        let zero_shift_geo = Bone::ALL.map(|b| {
+            Geometry::new(
+                SkeletonProportions {
+                    foot_shift: 0.0,
+                    ..SkeletonProportions::DEFAULT
+                },
+                b,
+            )
+        });
+        let thigh = Bone::LeftUpperLeg.index();
+        let shin = Bone::LeftLowerLeg.index();
+
+        // 1. Slightly flexed (~10°), outward-turned leg with `foot_shift = +0.05`:
+        // pole trust/direction must use the `foot_shift`-neutral shin axis so the outward
+        // IMU knee pole matches `foot_shift = 0.0` instead of collapsing inward.
+        let solve_outward = |geometry: &[Geometry; BONE_COUNT]| {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            let rad = f32::to_radians;
+            inputs[thigh].rotation = Orientation::from_axis_angle(Vector::Z, rad(-6.0))
+                * LocalRotation::from_axis_angle(Vector::X, rad(5.0));
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::Z, rad(6.0))
+                * LocalRotation::from_axis_angle(Vector::X, rad(-5.0));
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, geometry, &inputs, Position::ORIGIN);
+            let target = bones[shin].tail + Vector::Y.scale(0.02);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            let mut last_poles = [None; 4];
+            super::solve_targets(
+                &mut bones,
+                geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [true, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    knee_bends: &mut [None; 2],
+                    last_poles: &mut last_poles,
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            (
+                last_poles[0].expect("left knee pole recorded"),
+                bones[thigh].tail,
+                bones[shin].tail.distance(target),
+            )
+        };
+        let (pos_pole, pos_knee, pos_err) = solve_outward(&pos_shift_geo);
+        let (zero_pole, zero_knee, zero_err) = solve_outward(&zero_shift_geo);
+        assert!(pos_err < 0.0005, "pos_shift ankle err={pos_err}");
+        assert!(zero_err < 0.0005, "zero_shift ankle err={zero_err}");
+        assert!(
+            pos_pole.0[0] < -0.4 && (pos_pole.0[0] - zero_pole.0[0]).abs() < 0.05,
+            "outward knee pole collapsed with foot_shift=+0.05: pos={pos_pole:?}, ref={zero_pole:?}"
+        );
+        assert!(
+            pos_knee.0[0] < zero_knee.0[0] + 0.015,
+            "knee X drifted inward with foot_shift=+0.05: pos={pos_knee:?}, ref={zero_knee:?}"
+        );
+
+        // 2. Straight standing leg with `foot_shift = +0.05` under tiny `0.1 mm` floor lift
+        // (and smooth progression across sub-millimetre steps): geometric `forward < 0` travel
+        // limiting must keep the knee moving smoothly without snapping ~4.9 cm across the
+        // toggle-clamp dead zone.
+        let mut prev_knee: Option<Position> = None;
+        for step in 0..=10 {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &pos_shift_geo, &inputs, Position::ORIGIN);
+            let fk_knee = bones[thigh].tail;
+            let dy = step as f32 * 0.0001;
+            let target = bones[shin].tail + Vector::Y.scale(dy);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            super::solve_targets(
+                &mut bones,
+                &pos_shift_geo,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [true, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    knee_bends: &mut [None; 2],
+                    last_poles: &mut [None; 4],
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            let knee = bones[thigh].tail;
+            if step == 1 {
+                let lift_move = knee.distance(fk_knee);
+                assert!(
+                    lift_move < 0.005,
+                    "0.1 mm floor lift snapped straight foot_shift=+0.05 knee by {lift_move:.4} m"
+                );
+            }
+            if let Some(prev) = prev_knee {
+                let delta = knee.distance(prev);
+                assert!(
+                    delta < 0.005,
+                    "knee popped {delta:.4} m across 0.1 mm floor step {step}"
                 );
             }
             prev_knee = Some(knee);

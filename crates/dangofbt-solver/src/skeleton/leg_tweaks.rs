@@ -735,7 +735,7 @@ pub(super) fn foot_attitude(
             * floor_ratio
             * remap(ankle_down, 0.75, 0.94, 0.0, 1.0);
         if ratio > 0.0 {
-            let pitch = LocalRotation::from_axis_angle(Vector::X, -0.8);
+            let pitch = LocalRotation::from_axis_angle(Vector::X, -0.50);
             let target: Orientation = (rotation.euler_heading() * pitch).into_space();
             rotation = rotation.slerp(target, ratio);
         }
@@ -2885,7 +2885,7 @@ mod attitude_tests {
         bones[i].length = geometry[i].length;
         let tipped = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options)
             .expect("raised ankle tilts the foot");
-        assert!(tipped.angle_between(Orientation::from_axis_angle(Vector::X, -0.8)) < 1e-6);
+        assert!(tipped.angle_between(Orientation::from_axis_angle(Vector::X, -0.50)) < 1e-6);
 
         inputs[i].rotation_active = true;
         assert_eq!(
