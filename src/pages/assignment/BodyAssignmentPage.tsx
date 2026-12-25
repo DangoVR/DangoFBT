@@ -40,10 +40,14 @@ export interface BodyAssignmentPageProps {
   onAssigned?: () => void;
 }
 
-export function resolveTrackerLabel(tracker: TrackerSummary, lookup?: TrackerDetailsLookup): { primary: string; secondary?: string } {
+export function resolveTrackerLabel(
+  tracker: TrackerSummary,
+  lookup?: TrackerDetailsLookup,
+  t?: Translate,
+): { primary: string; secondary?: string } {
   const details = lookup?.(trackerKeyId(tracker.key));
-  const fallback = defaultTrackerName(tracker, details);
-  const custom = trackerName(tracker, details);
+  const fallback = defaultTrackerName(tracker, details, t);
+  const custom = trackerName(tracker, details, t);
   return custom !== fallback ? { primary: custom, secondary: fallback } : { primary: fallback };
 }
 
@@ -80,7 +84,7 @@ interface AssignmentRowProps {
 
 function AssignmentRow(props: AssignmentRowProps) {
   const x = createAnimatedValue(0);
-  const names = computed(() => resolveTrackerLabel(props.tracker, props.detailsLookup));
+  const names = computed(() => resolveTrackerLabel(props.tracker, props.detailsLookup, props.t));
   const glow = computed(() => trackerGlowStyle(props.velocity()));
   return (
     <View
@@ -148,7 +152,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   });
   const dragLabel = computed(() => {
     const tracker = dragTracker();
-    return tracker ? resolveTrackerLabel(tracker, props.trackerDetails) : undefined;
+    return tracker ? resolveTrackerLabel(tracker, props.trackerDetails, t) : undefined;
   });
   const error = signal<string | null>(null);
   let dragSource: { key: TrackerKeyId; epoch: ProfileEpoch; bone: Bone | null } | null = null;
@@ -310,7 +314,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       const replace = await AlertDialog.show({
         title: t("onboarding-assign_trackers-replace_title", { part: boneLabel(t, bone) }),
         description: t("onboarding-assign_trackers-replace_desc", {
-          tracker: resolveTrackerLabel(previous, props.trackerDetails).primary,
+          tracker: resolveTrackerLabel(previous, props.trackerDetails, t).primary,
         }),
         actions: [
           { id: "cancel", label: t("onboarding-assign_trackers-tap_modal-cancel"), role: "cancel" },
@@ -606,7 +610,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
             <View class="flex-row items-center justify-between gap-2 rounded-lg border border-ring/60 bg-primary/15 px-2.5 py-1.5">
               <Text class="min-w-0 flex-1 text-(length:--type-xs) text-foreground">
                 {t("onboarding-assign_trackers-mobile-choose_spot", {
-                  tracker: resolveTrackerLabel(tracker(), props.trackerDetails).primary,
+                  tracker: resolveTrackerLabel(tracker(), props.trackerDetails, t).primary,
                 })}
               </Text>
               <Button size="sm" variant="ghost" label={t("onboarding-assign_trackers-tap_modal-cancel")} onPress={clear} />
@@ -668,7 +672,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
               )}
             </If>
             <Text class="truncate text-(length:--type-sm) font-medium leading-tight text-foreground">
-              {resolveTrackerLabel(tracker, props.trackerDetails).primary}
+              {resolveTrackerLabel(tracker, props.trackerDetails, t).primary}
             </Text>
           </View>
         </View>
@@ -712,7 +716,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       const role = wrist ? wristRoleInfo(tr, t) : undefined;
       return {
         key: trackerKeyId(tr.key),
-        label: resolveTrackerLabel(tr, props.trackerDetails).primary,
+        label: resolveTrackerLabel(tr, props.trackerDetails, t).primary,
         icon: assignmentDeviceIcon(tr),
         roleLabel: role?.label,
         roleTone: role?.tone,
@@ -726,7 +730,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       tName={(bone) => {
         const list = sections().occupants.get(bone);
         if (!list || list.length === 0) return undefined;
-        return list.map((tr) => resolveTrackerLabel(tr, props.trackerDetails).primary).join(" + ");
+        return list.map((tr) => resolveTrackerLabel(tr, props.trackerDetails, t).primary).join(" + ");
       }}
       slotTrackerKey={(bone) => {
         const list = sections().occupants.get(bone);

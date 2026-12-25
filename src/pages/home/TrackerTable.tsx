@@ -347,11 +347,11 @@ function sortKeys(
         const rb = boneSortRank(b.assignedBone);
         cmp = ra !== rb
           ? ra - rb
-          : trackerName(a, details?.(ka)).localeCompare(trackerName(b, details?.(kb)));
+          : trackerName(a, details?.(ka), store.t).localeCompare(trackerName(b, details?.(kb), store.t));
         break;
       }
       case "name":
-        cmp = trackerName(a, details?.(ka)).localeCompare(trackerName(b, details?.(kb)));
+        cmp = trackerName(a, details?.(ka), store.t).localeCompare(trackerName(b, details?.(kb), store.t));
         break;
       case "type":
         cmp = (details?.(ka)?.manufacturer ?? "").localeCompare(details?.(kb)?.manufacturer ?? "");
@@ -710,7 +710,7 @@ function GroupRadioChart(props: Pick<GroupProps, "store" | "group" | "trackerDet
       }
       const details = props.trackerDetails?.(key);
       const label = details?.name
-        || (tracker.assignedBone ? trackerBoneLabel(props.store.t, tracker.assignedBone) : trackerName(tracker, details));
+        || (tracker.assignedBone ? trackerBoneLabel(props.store.t, tracker.assignedBone) : trackerName(tracker, details, props.store.t));
       const active = tracker.status.kind === "Active" && tracker.status.status === "Ok";
       const curRssi = active ? (tracker.rssiDbm ?? null) : null;
       if (curRssi !== null) link.rssiWindow.push({ t: endMs, v: curRssi });

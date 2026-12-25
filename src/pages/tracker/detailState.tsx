@@ -119,6 +119,6 @@ export function trackerDisplayName(
   return defaultTrackerName(tracker, {
     model: model ?? undefined,
     pairingId: pairingId ?? undefined,
-  });
+  }, t);
 }
 

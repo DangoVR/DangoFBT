@@ -81,7 +81,7 @@ export function TrackerIdentityCell(props: {
   locale: string;
 }) {
   const name = computed(() => props.details?.name || (props.tracker.assignedBone
-    ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details)));
+    ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details, props.t)));
   const status = computed(() => trackerPrimaryStatusInfo(props.tracker));
   const mounting = computed(() => {
     if (props.showMountingAngle === false) return null;

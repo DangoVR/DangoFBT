@@ -1,3 +1,4 @@
+import { NativeI18n } from "dangofbt-native";
 import { expect, test } from "nsh/test";
 import { persistentTrackerId, type TrackerSummary } from "../store";
 import { createTestStore } from "../test/fixtures/engineStore";
@@ -53,29 +54,37 @@ test("HID naming, address omission, battery runtime, and gap severity colors", (
   expect(hidTrackerShortId({ kind: "HidRadioV3", hardwareId: [0, 0, 0, 0, 0, 0, 0, 0] })).toBe("00000");
   expect(hidTrackerShortId({ kind: "HidRadio", wirelessAddr: [0x01, 0x02, 0x03, 0x04, 0x05, 0xab] })).toBe("405AB");
 
-  expect(defaultTrackerName(hidTracker)).toBe("HID-E4367");
-  expect(defaultTrackerName(hidTracker, { pairingId: 3 })).toBe("HID-E4367 (#3)");
-  expect(defaultTrackerName(hidTracker, { pairingId: 0 })).toBe("HID-E4367 (#0)");
-  expect(trackerName(hidTracker)).toBe("HID-E4367");
-  expect(trackerName(hidTracker, { pairingId: 3 })).toBe("HID-E4367 (#3)");
-  expect(trackerName(hidTracker, { pairingId: 0 })).toBe("HID-E4367 (#0)");
+  expect(defaultTrackerName(hidTracker)).toBe("Tracker E4367");
+  expect(defaultTrackerName(hidTracker, { pairingId: 3 })).toBe("Tracker E4367 (#3)");
+  expect(defaultTrackerName(hidTracker, { pairingId: 0 })).toBe("Tracker E4367 (#0)");
+  expect(trackerName(hidTracker)).toBe("Tracker E4367");
+  expect(trackerName(hidTracker, { pairingId: 3 })).toBe("Tracker E4367 (#3)");
+  expect(trackerName(hidTracker, { pairingId: 0 })).toBe("Tracker E4367 (#0)");
   expect(trackerName(hidTracker, { name: "Left Foot", pairingId: 3 })).toBe("Left Foot");
+
+  const zhT = (key: string) => NativeI18n.format("zh-Hans", key);
+  const jaT = (key: string) => NativeI18n.format("ja", key);
+  const enT = (key: string) => NativeI18n.format("en", key);
+  expect(trackerName(hidTracker, { pairingId: 10 }, zhT)).toBe("追踪器 E4367 (#10)");
+  expect(trackerName(hidTracker, undefined, zhT)).toBe("追踪器 E4367");
+  expect(trackerName(hidTracker, { pairingId: 3 }, jaT)).toBe("トラッカー E4367 (#3)");
+  expect(trackerName(hidTracker, { pairingId: 3 }, enT)).toBe("Tracker E4367 (#3)");
 
   const hidV2Tracker: TrackerSummary = {
     ...hidTracker,
     key: { slot: 2, generation: 1 },
     identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [0x01, 0x02, 0x03, 0x04, 0x05, 0xab] } },
   };
-  expect(trackerName(hidV2Tracker)).toBe("HID-405AB");
-  expect(trackerName(hidV2Tracker, { pairingId: 0 })).toBe("HID-405AB (#0)");
+  expect(trackerName(hidV2Tracker)).toBe("Tracker 405AB");
+  expect(trackerName(hidV2Tracker, { pairingId: 0 })).toBe("Tracker 405AB (#0)");
 
   const hidV3FullTracker: TrackerSummary = {
     ...hidTracker,
     key: { slot: 5, generation: 1 },
     identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08] } },
   };
-  expect(trackerName(hidV3FullTracker)).toBe("HID-60708");
-  expect(trackerName(hidV3FullTracker, { pairingId: 4 })).toBe("HID-60708 (#4)");
+  expect(trackerName(hidV3FullTracker)).toBe("Tracker 60708");
+  expect(trackerName(hidV3FullTracker, { pairingId: 4 })).toBe("Tracker 60708 (#4)");
 
   const udpTracker: TrackerSummary = {
     ...hidTracker,
@@ -84,6 +93,7 @@ test("HID naming, address omission, battery runtime, and gap severity colors", (
   };
   expect(defaultTrackerName(udpTracker)).toBe("Tracker #5");
   expect(trackerName(udpTracker)).toBe("Tracker #5");
+  expect(trackerName(udpTracker, undefined, zhT)).toBe("追踪器 #5");
   expect(trackerName(udpTracker, { name: "Wi-Fi Waist" })).toBe("Wi-Fi Waist");
 
   expect(formatBatteryRuntime(hidTracker.batteryRuntimeUs)).toBe("25h 26m");
@@ -117,7 +127,7 @@ test("HID naming, address omission, battery runtime, and gap severity colors", (
   const stop = trackerSource.onDetails?.({ slot: 20, generation: 1 }, (s) => { snap = s; });
   stop?.();
   const detail = snap as Record<string, unknown> | null;
-  expect(detail?.displayName).toBe("HID-E4367 (#3)");
+  expect(detail?.displayName).toBe("Tracker E4367 (#3)");
   expect(detail?.address).toBeUndefined();
   expect(detail?.macAddress).toBeUndefined();
   expect(detail?.protocolVersion).toBe(2);

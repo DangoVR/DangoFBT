@@ -85,7 +85,7 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
       if (tracker.assignedBone == null && tracker.continuousCalibrationYawDeg == null) continue;
       rows.push({
         key,
-        label: meta?.name ?? trackerName(tracker),
+        label: meta?.name ?? trackerName(tracker, undefined, props.store.t),
         bone: boneLabel(props.store, tracker.assignedBone),
         locked: tracker.continuousCalibrationLocked === true,
         yaw: tracker.continuousCalibrationYawDeg ?? meta?.yawCorrectionDeg ?? null,

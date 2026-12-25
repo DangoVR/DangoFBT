@@ -1674,7 +1674,7 @@ export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
                   developerMode() ? formatDeveloperFirmwareSummary(row().firmwareState, t, row().status) : null;
                 const displayName = () => row().assignedBone
                   ? trackerBoneLabel(t, row().assignedBone)
-                  : trackerName(row());
+                  : trackerName(row(), undefined, t);
                 const metricsLine = () => {
                   const r = row();
                   return [
@@ -1696,7 +1696,7 @@ export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
                       <View class="min-w-0 flex-1 flex-row items-center gap-2">
                         <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{displayName()}</Text>
                         <If when={row().assignedBone}>
-                          <Text class="truncate text-(length:--type-xs) text-muted-foreground">{trackerName(row())}</Text>
+                          <Text class="truncate text-(length:--type-xs) text-muted-foreground">{trackerName(row(), undefined, t)}</Text>
                         </If>
                       </View>
                       <View class="flex-row flex-wrap items-center gap-1.5">

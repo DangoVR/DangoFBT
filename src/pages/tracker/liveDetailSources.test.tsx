@@ -342,9 +342,9 @@ test("HID detail sources and trackerDisplayName format short hardware IDs with p
     dongles: [{ id: "rx-hid", connected: true, pairedCount: 2 }],
   });
 
-  expect(trackerDisplayName(hidV3, store.t)).toBe("HID-E4367");
-  expect(trackerDisplayName(hidV3, store.t, null, 3)).toBe("HID-E4367 (#3)");
-  expect(trackerDisplayName(hidV2, store.t, null, 0)).toBe("HID-405AB (#0)");
+  expect(trackerDisplayName(hidV3, store.t)).toBe("Tracker E4367");
+  expect(trackerDisplayName(hidV3, store.t, null, 3)).toBe("Tracker E4367 (#3)");
+  expect(trackerDisplayName(hidV2, store.t, null, 0)).toBe("Tracker 405AB (#0)");
   expect(trackerDisplayName(assignedHid, store.t, null, 3)).toBe("body_part-HIP");
 
   const adapter = {
@@ -363,24 +363,24 @@ test("HID detail sources and trackerDisplayName format short hardware IDs with p
   const trackerSource = createLiveTrackerDetailSource(adapter);
   const v3Snaps: { displayName?: string }[] = [];
   trackerSource.onDetails!(hidV3.key, (snap) => { v3Snaps.push(snap); })();
-  expect(v3Snaps[0]?.displayName).toBe("HID-E4367 (#3)");
+  expect(v3Snaps[0]?.displayName).toBe("Tracker E4367 (#3)");
 
   const v2Snaps: { displayName?: string }[] = [];
   trackerSource.onDetails!(hidV2.key, (snap) => { v2Snaps.push(snap); })();
-  expect(v2Snaps[0]?.displayName).toBe("HID-405AB (#0)");
+  expect(v2Snaps[0]?.displayName).toBe("Tracker 405AB (#0)");
 
   const dongleSource = createLiveDongleDetailSource(adapter);
   const dongleSnaps: { pairedTrackers?: readonly { name?: string }[] }[] = [];
   dongleSource.onDetails!("rx-hid", (snap) => { dongleSnaps.push(snap); })();
-  expect(dongleSnaps[0]?.pairedTrackers?.map((t) => t.name)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
+  expect(dongleSnaps[0]?.pairedTrackers?.map((t) => t.name)).toEqual(["Tracker E4367 (#3)", "Tracker 405AB (#0)"]);
 
   const telemetrySnaps: {
     trackers?: readonly { label: string }[];
     gapLanes?: readonly { label: string }[];
   }[] = [];
   dongleSource.onTelemetry!("rx-hid", 10, (frame) => { telemetrySnaps.push(frame); })();
-  expect(telemetrySnaps[0]?.trackers?.map((t) => t.label)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
-  expect(telemetrySnaps[0]?.gapLanes?.map((l) => l.label)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
+  expect(telemetrySnaps[0]?.trackers?.map((t) => t.label)).toEqual(["Tracker E4367 (#3)", "Tracker 405AB (#0)"]);
+  expect(telemetrySnaps[0]?.gapLanes?.map((l) => l.label)).toEqual(["Tracker E4367 (#3)", "Tracker 405AB (#0)"]);
 
   store.dispose();
 });

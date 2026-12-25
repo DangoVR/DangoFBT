@@ -192,22 +192,32 @@ export function hidTrackerShortId(
     .slice(-5);
 }
 
+const TRACKER_PREFIX_KEY = "settings-general-gesture_control-column-tracker";
+
+function trackerPrefix(t?: Translate): string {
+  if (!t) return "Tracker";
+  const translated = t(TRACKER_PREFIX_KEY).trim();
+  return translated && translated !== TRACKER_PREFIX_KEY ? translated : "Tracker";
+}
+
 export function defaultTrackerName(
   tracker: Pick<TrackerSummary, "key" | "identity">,
   details?: Pick<TrackerDetails, "model" | "pairingId">,
+  t?: Translate,
 ): string {
   const identity = tracker.identity;
   if (identity.kind === "Ephemeral") return identity.name;
   switch (identity.hardwareId.kind) {
     case "HidRadio":
     case "HidRadioV3": {
+      const prefix = trackerPrefix(t);
       const shortId = hidTrackerShortId(identity.hardwareId);
       return details?.pairingId != null && Number.isFinite(details.pairingId)
-        ? `HID-${shortId} (#${details.pairingId})`
-        : `HID-${shortId}`;
+        ? `${prefix} ${shortId} (#${details.pairingId})`
+        : `${prefix} ${shortId}`;
     }
     case "Udp":
-      return `Tracker #${tracker.key.slot + 1}`;
+      return `${trackerPrefix(t)} #${tracker.key.slot + 1}`;
     case "External":
       return details?.model?.trim() || `ext:${identity.hardwareId.scheme}:${identity.hardwareId.id}`;
     case "Driver":
@@ -215,8 +225,12 @@ export function defaultTrackerName(
   }
 }
 
-export function trackerName(tracker: TrackerSummary, details?: TrackerDetails): string {
-  return details?.name || defaultTrackerName(tracker, details);
+export function trackerName(
+  tracker: TrackerSummary,
+  details?: TrackerDetails,
+  t?: Translate,
+): string {
+  return details?.name || defaultTrackerName(tracker, details, t);
 }
 
 export function trackerBoneLabel(t: Translate, bone: Bone | null | undefined) {

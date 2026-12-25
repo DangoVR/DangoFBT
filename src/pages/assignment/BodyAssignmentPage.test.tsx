@@ -30,24 +30,24 @@ function expectAt(app: App, tracker: string, bone: string) {
 test("dragging down a column swaps both assignments and one undo restores them", async () => {
   const app = await assignment();
   await dragTo(app, "id:body-slot-LeftUpperLeg", "id:body-slot-LeftLowerLeg");
-  expectAt(app, "HID-60704", "LeftLowerLeg");
-  expectAt(app, "HID-60705", "LeftUpperLeg");
+  expectAt(app, "Tracker 60704", "LeftLowerLeg");
+  expectAt(app, "Tracker 60705", "LeftUpperLeg");
   await app.press("onboarding-assign_trackers-undo");
-  expectAt(app, "HID-60704", "LeftUpperLeg");
-  expectAt(app, "HID-60705", "LeftLowerLeg");
+  expectAt(app, "Tracker 60704", "LeftUpperLeg");
+  expectAt(app, "Tracker 60705", "LeftLowerLeg");
   expect(app.shows("onboarding-assign_trackers-undo")).toBe(false);
 });
 
 test("release outside a slot cancels, an empty slot moves, and the sidebar unassigns", async () => {
   const app = await assignment();
-  await dragTo(app, "HID-60704", "id:body-figure-stage-viewport");
-  expectAt(app, "HID-60704", "LeftUpperLeg");
+  await dragTo(app, "Tracker 60704", "id:body-figure-stage-viewport");
+  expectAt(app, "Tracker 60704", "LeftUpperLeg");
   expect(app.shows("onboarding-assign_trackers-undo")).toBe(false);
-  await dragTo(app, "HID-60704", "id:body-slot-UpperChest");
-  expectAt(app, "HID-60704", "UpperChest");
-  await dragTo(app, "HID-60704", "onboarding-assign_trackers-drag_description");
+  await dragTo(app, "Tracker 60704", "id:body-slot-UpperChest");
+  expectAt(app, "Tracker 60704", "UpperChest");
+  await dragTo(app, "Tracker 60704", "onboarding-assign_trackers-drag_description");
   expect(app.shows("id:slot-occupant-UpperChest-tracker")).toBe(false);
-  expect(center(app, "HID-60704").x).toBeLessThan(app.layout("id:body-figure-stage-viewport")!.x);
+  expect(center(app, "Tracker 60704").x).toBeLessThan(app.layout("id:body-figure-stage-viewport")!.x);
 });
 
 test("dragging a wrist row swaps only the selected device class", async () => {
@@ -56,8 +56,8 @@ test("dragging a wrist row swaps only the selected device class", async () => {
     await dragTo(app, `id:slot-occupant-LeftHand-${role}`, `id:slot-occupant-RightHand-${role}`);
     expectAt(app, "Left Controller", "RightHand");
     expectAt(app, "Right Controller", "LeftHand");
-    expectAt(app, "HID-60701", role === "controller" ? "LeftHand" : "RightHand");
-    expectAt(app, "HID-60703", role === "controller" ? "RightHand" : "LeftHand");
+    expectAt(app, "Tracker 60701", role === "controller" ? "LeftHand" : "RightHand");
+    expectAt(app, "Tracker 60703", role === "controller" ? "RightHand" : "LeftHand");
   }
 });
 
@@ -79,8 +79,8 @@ test("finger joint and toe rows can be dragged to other slots", async () => {
   const app = await assignment();
   await app.press("onboarding-assign_trackers-tab-fingers");
   await dragTo(app, "id:body-slot-RightIndexDistal", "id:body-slot-RightMiddleDistal");
-  expectAt(app, "HID-60707", "RightMiddleDistal");
+  expectAt(app, "Tracker 60707", "RightMiddleDistal");
   await app.press("onboarding-assign_trackers-tab-toes");
   await dragTo(app, "id:body-slot-RightMiddleToe", "id:body-slot-RightRingToe");
-  expectAt(app, "HID-60708", "RightRingToe");
+  expectAt(app, "Tracker 60708", "RightRingToe");
 });
