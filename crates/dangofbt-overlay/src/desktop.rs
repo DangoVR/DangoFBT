@@ -21,6 +21,8 @@ const RESTORE_RETRY_INTERVAL: Duration = Duration::from_millis(40);
 const RESTORE_GRACE: Duration = Duration::from_secs(1);
 const RETRY_INTERVAL: Duration = Duration::from_millis(80);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const RENDERER_IDLE: Duration = Duration::from_secs(5);
 const SCROLL_DEADZONE: f32 = 0.20;
 const SCROLL_NOTCHES_PER_SEC: f32 = 6.0;
 const SCROLL_EMIT_STEP: f32 = 0.25;
@@ -304,6 +306,8 @@ pub(super) struct Desktop {
     #[cfg(windows)]
     renderer: Option<Renderer>,
     #[cfg(windows)]
+    idle_since: Option<Instant>,
+    #[cfg(windows)]
     _apartment: windows::Apartment,
 }
 
@@ -336,6 +340,8 @@ impl Desktop {
             #[cfg(windows)]
             renderer: None,
             #[cfg(windows)]
+            idle_since: None,
+            #[cfg(windows)]
             _apartment: windows::Apartment::enter().map_err(|e| e.to_string())?,
         })
     }
@@ -349,6 +355,10 @@ impl Desktop {
         now: Instant,
     ) -> Instant {
         if self.mirror.is_none() {
+            #[cfg(windows)]
+            {
+                self.idle_since = None;
+            }
             if let Some(retry) = &self.retry
                 && now < retry.at
             {
@@ -427,13 +437,17 @@ impl Desktop {
         }
     }
 
-    pub(super) fn stop(&mut self) {
-        // Stop WGC/X11 capture so hidden desktop windows can return to the tray,
-        // while keeping the D3D11/Direct2D renderer warm across tab toggles.
+    pub(super) fn stop(&mut self, _now: Instant) {
         self.mirror = None;
         self.retry = None;
         self.open_started = None;
         self.last_open_error = None;
+        #[cfg(windows)]
+        if let Some(renderer) = &mut self.renderer
+            && _now.duration_since(*self.idle_since.get_or_insert(_now)) >= RENDERER_IDLE
+        {
+            renderer.release_outputs();
+        }
     }
 
     fn open(&mut self, _overlay: &Overlay, now: Instant) -> Result<Mirror, String> {
@@ -443,7 +457,7 @@ impl Desktop {
             if self
                 .renderer
                 .as_ref()
-                .is_none_or(|renderer| renderer.adapter() != adapter)
+                .is_none_or(|renderer| !renderer.can_reuse(adapter))
             {
                 self.renderer = Some(Renderer::open(adapter)?);
             }

@@ -1,12 +1,11 @@
 pub(super) use openvr_desktop_mirror::windows::Apartment;
 use openvr_desktop_mirror::windows::{Capture, Frame as CaptureFrame, Target, Title};
-use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
-use windows::core::{Error, Interface, Result as WinResult};
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3, IDXGISurface};
+use windows::core::{Interface, Result as WinResult};
 
 use super::{CursorTip, Fit, Frame, HEIGHT, WIDTH};
 
@@ -65,30 +64,63 @@ impl Drop for CaptureContext {
     }
 }
 
-/// Persistent D3D11 + Direct2D compositor kept warm across dashboard toggles.
 pub(super) struct Renderer {
     adapter: u32,
+    compositor: Option<Compositor>,
+    immediate: ID3D11DeviceContext,
+    device: ID3D11Device,
+}
+
+struct Compositor {
     rings: [(f32, ID2D1SolidColorBrush); 2],
     pressed_brush: ID2D1SolidColorBrush,
     outputs: [Output; OUTPUT_RING_SLOTS],
-    base: Output,
+    base: Option<Output>,
     dc: ID2D1DeviceContext,
     // Flush deferred D3D/D2D destruction after all bitmaps and contexts drop.
     context: CaptureContext,
-    device: ID3D11Device,
     next: usize,
 }
 
 impl Renderer {
     pub(super) fn open(adapter: u32) -> Result<Self, String> {
-        Self::create(adapter).map_err(|e| e.to_string())
+        let (device, immediate) = openvr_overlay::create_d3d11_device(adapter)?;
+        Ok(Self {
+            adapter,
+            compositor: None,
+            immediate,
+            device,
+        })
     }
 
-    fn create(adapter: u32) -> WinResult<Self> {
-        let (device, immediate) = openvr_overlay::create_d3d11_device(adapter)
-            .map_err(|error| Error::new(E_FAIL, error))?;
+    pub(super) fn can_reuse(&self, adapter: u32) -> bool {
+        // SAFETY: The renderer owns the device for the entire query.
+        self.adapter == adapter && unsafe { self.device.GetDeviceRemovedReason().is_ok() }
+    }
+
+    pub(super) fn release_outputs(&mut self) {
+        if self.compositor.take().is_some()
+            && let Ok(dxgi) = self.device.cast::<IDXGIDevice3>()
+        {
+            // SAFETY: Dropping the compositor cleared and flushed the idle device's context.
+            unsafe { dxgi.Trim() };
+        }
+    }
+
+    pub(super) fn present_base(&mut self, cursor: Option<CursorTip>) -> WinResult<ID3D11Texture2D> {
+        self.compositor
+            .as_mut()
+            .expect("cursor requires a captured frame")
+            .present_base(cursor)
+    }
+}
+
+impl Compositor {
+    fn new(device: &ID3D11Device, immediate: &ID3D11DeviceContext) -> WinResult<Self> {
         let dxgi: IDXGIDevice = device.cast()?;
-        let context = CaptureContext { immediate };
+        let context = CaptureContext {
+            immediate: immediate.clone(),
+        };
         // SAFETY: Capture and composition share the BGRA device on SteamVR's adapter.
         let dc = unsafe {
             D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
@@ -98,7 +130,6 @@ impl Renderer {
             // SAFETY: Direct2D copies the color into a solid brush on this context.
             unsafe { dc.CreateSolidColorBrush(&color, None) }
         };
-        let base = Output::new(&dc)?;
         let outputs = [
             Output::new(&dc)?,
             Output::new(&dc)?,
@@ -108,27 +139,21 @@ impl Renderer {
         let rings = [(11.0, brush(0.0, 0.0, 0.0)?), (7.5, brush(1.0, 1.0, 1.0)?)];
         let pressed_brush = brush(0.22, 0.74, 0.97)?;
         Ok(Self {
-            adapter,
             rings,
             pressed_brush,
             outputs,
-            base,
+            base: None,
             dc,
             context,
-            device,
             next: 0,
         })
     }
 
-    pub(super) fn adapter(&self) -> u32 {
-        self.adapter
-    }
-
-    pub(super) fn device(&self) -> &ID3D11Device {
-        &self.device
-    }
-
-    fn draw_capture(&mut self, frame: &CaptureFrame) -> WinResult<Fit> {
+    fn draw_capture(&mut self, frame: &CaptureFrame, with_cursor: bool) -> WinResult<Fit> {
+        if with_cursor && self.base.is_none() {
+            self.base = Some(Output::new(&self.dc)?);
+        }
+        let target = self.base.as_ref().unwrap_or(&self.outputs[self.next]);
         let client = &frame.client;
         let region = D2D_RECT_F {
             left: client.region.left as f32,
@@ -150,7 +175,7 @@ impl Renderer {
         // same device, and drawing finishes before the frame returns to WGC's pool.
         unsafe {
             let image = dc.CreateBitmapFromDxgiSurface(&source, Some(&props))?;
-            dc.SetTarget(&self.base.bitmap);
+            dc.SetTarget(&target.bitmap);
             dc.BeginDraw();
             dc.Clear(None);
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
@@ -169,18 +194,30 @@ impl Renderer {
         Ok(fit)
     }
 
-    pub(super) fn present_base(&mut self, cursor: Option<CursorTip>) -> WinResult<ID3D11Texture2D> {
-        let slot = self.next;
-        let output = &self.outputs[slot];
+    fn present_base(&mut self, cursor: Option<CursorTip>) -> WinResult<ID3D11Texture2D> {
+        let output = &self.outputs[self.next];
         let dc = &self.dc;
-        // SAFETY: `self.base` and `output` belong to this context; drawing completes
-        // and flushes before OpenVR reads the returned texture handle.
+        // A floated cursor can arrive before WGC produces another desktop frame.
+        let base = match &self.base {
+            Some(base) => base,
+            None => {
+                let previous = (self.next + OUTPUT_RING_SLOTS - 1) % OUTPUT_RING_SLOTS;
+                let base = Output::new(dc)?;
+                // SAFETY: Both bitmaps have the same dimensions, format and device.
+                unsafe {
+                    base.bitmap
+                        .CopyFromBitmap(None, &self.outputs[previous].bitmap, None)?
+                };
+                self.base.insert(base)
+            }
+        };
+        // SAFETY: Both bitmaps belong to this context and drawing ends before submission.
         unsafe {
             dc.SetTarget(&output.bitmap);
             dc.BeginDraw();
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
             dc.DrawBitmap(
-                &self.base.bitmap,
+                &base.bitmap,
                 None,
                 1.0,
                 D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
@@ -213,10 +250,16 @@ impl Renderer {
             let result = dc.EndDraw(None, None);
             dc.SetTarget(None::<&ID2D1Image>);
             result?;
-            self.context.immediate.Flush();
         }
+        Ok(self.submit_output())
+    }
+
+    fn submit_output(&mut self) -> ID3D11Texture2D {
+        // SAFETY: EndDraw has finished writing this slot before OpenVR reads it.
+        unsafe { self.context.immediate.Flush() };
+        let slot = self.next;
         self.next = (slot + 1) % self.outputs.len();
-        Ok(output.texture.clone())
+        self.outputs[slot].texture.clone()
     }
 }
 
@@ -233,7 +276,7 @@ impl Window {
 
     fn start(target: Target, renderer: &Renderer) -> WinResult<Self> {
         Ok(Self {
-            capture: Capture::start(target, renderer.device())?,
+            capture: Capture::start(target, &renderer.device)?,
         })
     }
 
@@ -257,9 +300,19 @@ impl Window {
         let Some(frame) = self.capture.next_frame()? else {
             return Ok(None);
         };
-        let fit = renderer.draw_capture(&frame)?;
+        let compositor = match &mut renderer.compositor {
+            Some(compositor) => compositor,
+            None => renderer
+                .compositor
+                .insert(Compositor::new(&renderer.device, &renderer.immediate)?),
+        };
+        let fit = compositor.draw_capture(&frame, cursor.is_some())?;
         frame.close()?;
-        let texture = renderer.present_base(cursor)?;
+        let texture = if compositor.base.is_some() {
+            compositor.present_base(cursor)?
+        } else {
+            compositor.submit_output()
+        };
         Ok(Some(Frame {
             size: fit.size,
             texture,
@@ -283,7 +336,10 @@ impl Window {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
     use std::time::{Duration, Instant};
+
+    use windows::Foundation::DeferralCompletedHandler;
 
     #[test]
     #[ignore = "set DANGOFBT_DESKTOP_PID to a visible packaged DangoFBT.exe"]
@@ -292,24 +348,34 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let _desktop = super::super::Desktop::new(pid).unwrap();
-        let mut renderer = Renderer::create(0).unwrap();
-        let released = watch_d3d_release(&renderer);
+        let mut desktop = super::super::Desktop::new(pid).unwrap();
+        let renderer = desktop.renderer.insert(Renderer::open(0).unwrap());
+        let (device_marker, device_released) = release_marker();
+        // SAFETY: The device retains its own COM reference to the marker.
+        unsafe {
+            renderer
+                .device
+                .SetPrivateDataInterface(&DeferralCompletedHandler::IID, &device_marker)
+                .unwrap();
+        }
+        drop(device_marker);
         for pass in 1..=3 {
+            let renderer = desktop.renderer.as_mut().unwrap();
+            assert!(renderer.can_reuse(0));
             let target = Target::find(pid, "NshWindow", Title::Exact("DangoFBT")).unwrap();
             let path = target.image_path().unwrap().into_string().unwrap();
             assert!(path.to_ascii_lowercase().ends_with("\\dangofbt.exe"));
-            let mut window = Window::start(target, &renderer).unwrap();
+            let mut window = Window::start(target, renderer).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut frames = 0;
             let mut submitted: Vec<ID3D11Texture2D> = Vec::new();
             while Instant::now() < deadline {
                 let start = Instant::now();
-                if let Some(frame) = window.frame(&mut renderer, None).unwrap() {
+                if let Some(frame) = window.frame(renderer, None).unwrap() {
                     let elapsed = start.elapsed();
                     let fit = Fit::new(frame.size);
                     assert!(!submitted.contains(&frame.texture));
-                    let pixels = readback(&renderer, &frame.texture);
+                    let pixels = readback(renderer, &frame.texture);
                     submitted.push(frame.texture);
                     let center = pixels.pixel(WIDTH / 2, HEIGHT / 2).unwrap();
                     assert_eq!(center.alpha(), 255);
@@ -342,29 +408,57 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(16));
             }
             assert_eq!(frames, 2, "no desktop frames on capture {pass}");
+            if pass <= 2 {
+                assert!(renderer.compositor.as_ref().unwrap().base.is_none());
+                let clean = readback(renderer, submitted.last().unwrap());
+                let tip = CursorTip::from_uv([0.5, 0.5], true);
+                let marked = renderer.present_base(Some(tip)).unwrap();
+                assert!(readback(renderer, &marked).data() != clean.data());
+                let restored = renderer.present_base(None).unwrap();
+                assert!(readback(renderer, &restored).data() == clean.data());
+            }
             submitted.clear();
             let callback = Arc::downgrade(window.capture.closed());
-            assert_eq!(
-                released.try_recv(),
-                Err(std::sync::mpsc::TryRecvError::Empty)
-            );
             drop(window);
             assert!(
                 callback.upgrade().is_none(),
                 "capture {pass} retained Closed"
             );
+            if pass == 1 {
+                let compositor = renderer.compositor.as_ref().unwrap();
+                let (marker, outputs_released) = release_marker();
+                let base = compositor.base.as_ref().unwrap();
+                for output in compositor.outputs.iter().chain([base]) {
+                    // SAFETY: Each live texture retains its own COM reference.
+                    unsafe {
+                        output
+                            .texture
+                            .SetPrivateDataInterface(&DeferralCompletedHandler::IID, &marker)
+                            .unwrap();
+                    }
+                }
+                drop(marker);
+                let closed = Instant::now();
+                desktop.stop(closed);
+                assert_eq!(outputs_released.try_recv(), Err(TryRecvError::Empty));
+                desktop.stop(closed + super::super::RENDERER_IDLE);
+                assert_eq!(
+                    outputs_released.recv_timeout(Duration::from_secs(2)),
+                    Err(RecvTimeoutError::Disconnected),
+                    "idle compositor retained output textures"
+                );
+            }
+            assert_eq!(device_released.try_recv(), Err(TryRecvError::Empty));
         }
-        drop(renderer);
+        drop(desktop);
         assert_eq!(
-            released.recv_timeout(Duration::from_secs(2)),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
-            "warm renderer retained its D3D11 device or output textures"
+            device_released.recv_timeout(Duration::from_secs(2)),
+            Err(RecvTimeoutError::Disconnected),
+            "desktop retained its D3D11 device"
         );
     }
 
-    fn watch_d3d_release(renderer: &Renderer) -> std::sync::mpsc::Receiver<()> {
-        use windows::Foundation::DeferralCompletedHandler;
-
+    fn release_marker() -> (windows::core::IUnknown, Receiver<()>) {
         // D3D retains this COM object as private data until the last owner dies.
         // Its captured sender disconnects the receiver without a polling loop.
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -372,30 +466,11 @@ mod tests {
             let _ = &sender;
             Ok(())
         });
-        let key = DeferralCompletedHandler::IID;
-        let marker = marker.cast::<windows::core::IUnknown>().unwrap();
-        // SAFETY: The device and textures are live and retain their own COM references.
-        unsafe {
-            renderer
-                .device
-                .SetPrivateDataInterface(&key, &marker)
-                .unwrap();
-            renderer
-                .base
-                .texture
-                .SetPrivateDataInterface(&key, &marker)
-                .unwrap();
-            for output in &renderer.outputs {
-                output
-                    .texture
-                    .SetPrivateDataInterface(&key, &marker)
-                    .unwrap();
-            }
-        }
-        receiver
+        (marker.cast().unwrap(), receiver)
     }
 
     fn readback(renderer: &Renderer, texture: &ID3D11Texture2D) -> tiny_skia::Pixmap {
+        let renderer = renderer.compositor.as_ref().unwrap();
         let mut pixels = tiny_skia::Pixmap::new(WIDTH, HEIGHT).unwrap();
         let props = bitmap_properties(
             D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,

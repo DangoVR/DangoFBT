@@ -416,7 +416,7 @@ fn present(
                 overlay.clear_dashboard();
                 floating_input.reset();
                 if event.is_some() {
-                    desktop.stop();
+                    desktop.stop(now);
                 }
             }
             if dashboard_visible || presentation.mirror != MirrorState::Closed {
