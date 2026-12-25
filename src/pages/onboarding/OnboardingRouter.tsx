@@ -103,8 +103,8 @@ const setOptions = [
   { value: "dongle-slime", label: "dongle", image: null, icon: "radio" },
 ] as const satisfies readonly { value: SlimeSet; label: string; image: typeof regularTracker | null; icon: IconName }[];
 
-const MASCOT_ASPECT = 282 / 640;
-const FAMILY_ASPECT = 960 / 225;
+const MASCOT_ASPECT = 883 / 614;
+const FAMILY_ASPECT = 1269 / 332;
 
 export interface WelcomeIllustrationLayout {
   readonly mode: "framed" | "stacked";
@@ -125,9 +125,9 @@ export function computeWelcomeIllustrationLayout(
   const h = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 700;
   if (w >= 800 && h >= 380) {
     const insetX = Math.round(Math.min(64, Math.max(24, w * 0.045)));
-    const maxMascotHeightFromWidth = Math.floor((w * 0.2) / MASCOT_ASPECT);
-    const mascotHeight = Math.round(Math.max(220, Math.min(440, h * 0.62, maxMascotHeightFromWidth)));
-    const mascotWidth = Math.round(mascotHeight * MASCOT_ASPECT);
+    const maxMascotWidthFromHeight = Math.floor(h * 0.42 * MASCOT_ASPECT);
+    const mascotWidth = Math.round(Math.max(180, Math.min(340, w * 0.25, maxMascotWidthFromHeight)));
+    const mascotHeight = Math.round(mascotWidth / MASCOT_ASPECT);
     const familyWidth = Math.round(Math.max(220, Math.min(440, w * 0.34)));
     const familyHeight = Math.round(familyWidth / FAMILY_ASPECT);
     return {
@@ -141,9 +141,10 @@ export function computeWelcomeIllustrationLayout(
     };
   }
   const available = Math.max(240, w - 32);
-  const mascotHeight = Math.round(Math.max(144, Math.min(220, w * 0.44)));
-  const mascotWidth = Math.round(mascotHeight * MASCOT_ASPECT);
-  const familyWidth = Math.round(Math.max(150, Math.min(340, available - mascotWidth - 16)));
+  const inner = Math.max(224, available - 16);
+  const mascotWidth = Math.round(Math.max(96, Math.min(180, inner * 0.36)));
+  const mascotHeight = Math.round(mascotWidth / MASCOT_ASPECT);
+  const familyWidth = Math.round(Math.max(128, Math.min(340, inner - mascotWidth)));
   const familyHeight = Math.round(familyWidth / FAMILY_ASPECT);
   return {
     mode: "stacked",

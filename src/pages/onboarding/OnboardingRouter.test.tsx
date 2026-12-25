@@ -11,10 +11,11 @@ function intersects(
 test("computeWelcomeIllustrationLayout switches cleanly between framed desktop and stacked compact modes", () => {
   const desktop = computeWelcomeIllustrationLayout(1280, 704);
   expect(desktop.mode).toBe("framed");
-  expect(desktop.mascotHeight).toBeGreaterThanOrEqual(400);
+  expect(desktop.mascotWidth).toBeGreaterThanOrEqual(300);
+  expect(desktop.mascotHeight).toBeGreaterThanOrEqual(200);
   expect(desktop.familyWidth).toBeGreaterThanOrEqual(400);
-  expect(Math.abs(desktop.mascotWidth / desktop.mascotHeight - 282 / 640)).toBeLessThan(0.02);
-  expect(Math.abs(desktop.familyWidth / desktop.familyHeight - 960 / 225)).toBeLessThan(0.05);
+  expect(Math.abs(desktop.mascotWidth / desktop.mascotHeight - 883 / 614)).toBeLessThan(0.02);
+  expect(Math.abs(desktop.familyWidth / desktop.familyHeight - 1269 / 332)).toBeLessThan(0.05);
 
   const shortDesktop = computeWelcomeIllustrationLayout(1280, 340);
   expect(shortDesktop.mode).toBe("stacked");
@@ -40,7 +41,8 @@ test("Welcome screen frames mascot and dango group along a shared floor without 
     const startBtn = app.layout("id:onboarding-start")!;
     const langSelect = app.layout("id:onboarding-language")!;
 
-    expect(mascot.height).toBeGreaterThanOrEqual(size.width >= 1200 ? 360 : 240);
+    expect(mascot.width).toBeGreaterThanOrEqual(size.width >= 1200 ? 300 : 190);
+    expect(mascot.height).toBeGreaterThanOrEqual(size.width >= 1200 ? 200 : 130);
     expect(family.width).toBeGreaterThanOrEqual(size.width >= 1200 ? 360 : 220);
     expect(mascot.x + mascot.width).toBeLessThan(startBtn.x);
     expect(Math.abs((mascot.y + mascot.height) - (family.y + family.height))).toBeLessThanOrEqual(2);
