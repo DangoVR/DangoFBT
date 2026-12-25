@@ -59,6 +59,43 @@ pub(crate) fn click(view: &mut PanelView, panel: &Panel, point: [f32; 2]) -> Opt
 
 #[test]
 #[ignore = "requires the NSH CLI to build the panel"]
+fn tracker_alerts_stay_below_the_guide_and_leave_the_pointer_free() {
+    let mut panel = Panel {
+        prompt: Prompt {
+            title: "Low battery".into(),
+            detail: "Left lower leg  #3 · 15%  +2".into(),
+        },
+        ..Panel::default()
+    };
+    let mut view = mounted(&panel);
+    assert_eq!(view.surface.hit(uv(800, 450)), Hit::Drag);
+    panel.surface = crate::Surface::Notification;
+    view.update(&panel).unwrap();
+    let pixels = view.surface.snapshot(TIMEOUT).unwrap();
+    let mut left = WIDTH;
+    let mut right = 0;
+    let mut top = HEIGHT;
+    let mut bottom = 0;
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[3] != 0 {
+            let x = i as u32 % WIDTH;
+            let y = i as u32 / WIDTH;
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+        }
+    }
+    assert!(left < right && right - left < WIDTH / 2);
+    assert!((left + right).abs_diff(WIDTH) <= 2);
+    assert!(top > HEIGHT / 2 && bottom < HEIGHT - 1);
+    for y in [450, (top + bottom) / 2] {
+        assert_eq!(view.surface.hit(uv(WIDTH / 2, y)), Hit::Empty);
+    }
+}
+
+#[test]
+#[ignore = "requires the NSH CLI to build the panel"]
 fn calibration_results_release_held_controls_before_the_reset_countdown() {
     let mut panel = Panel {
         prompt: Prompt {

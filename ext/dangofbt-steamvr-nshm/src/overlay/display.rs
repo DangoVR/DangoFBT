@@ -1,5 +1,5 @@
 use super::{Action, Button, Panel};
-use dangofbt_overlay::{Placement, Prompt};
+use dangofbt_overlay::{Placement, Prompt, Surface};
 use dangofbt_state::ConfigStore;
 
 #[derive(Clone, Copy, Default)]
@@ -117,6 +117,10 @@ impl Display {
         allow_settings: bool,
         t: impl Fn(&str) -> String,
     ) -> Panel {
+        if content.surface == Surface::Notification {
+            content.placement.opacity_percent = self.placement.opacity_percent;
+            return content;
+        }
         let button = |action, key| Button {
             action,
             label: t(key),
@@ -193,6 +197,33 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_use_only_guide_opacity_even_while_editing_placement() {
+        let mut display = Display::load(ConfigStore::new(std::env::current_exe().unwrap()));
+        display.placement = Placement {
+            pinned: true,
+            distance_cm: 80,
+            height_cm: -5,
+            width_percent: 95,
+            opacity_percent: 85,
+        };
+        display.handle(Action::Settings);
+        let alert = Panel {
+            surface: Surface::Notification,
+            ..Panel::default()
+        };
+        let panel = display.panel(alert, false, str::to_owned);
+        assert_eq!(panel.surface, Surface::Notification);
+        assert!(panel.controls().next().is_none());
+        assert_eq!(
+            panel.placement,
+            Placement {
+                opacity_percent: 85,
+                ..Placement::default()
+            }
+        );
+    }
 
     #[test]
     fn adjustments_are_bounded_persisted_and_reversible() {

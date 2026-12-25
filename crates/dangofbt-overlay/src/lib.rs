@@ -59,6 +59,7 @@ pub enum Surface {
     #[default]
     Floating,
     Centered,
+    Notification,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

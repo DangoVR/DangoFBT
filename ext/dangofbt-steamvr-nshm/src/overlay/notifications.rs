@@ -174,7 +174,7 @@ impl Notifications {
         Some(Panel {
             prompt: Prompt { title, detail },
             locale: locale.into(),
-            surface: Surface::Floating,
+            surface: Surface::Notification,
             ..Panel::default()
         })
     }
@@ -283,7 +283,7 @@ mod tests {
         let panel = update(&snapshot, 6, true).unwrap();
         assert_eq!(panel.prompt.title, "Low battery");
         assert!(panel.prompt.detail.contains("#1 · 20%"));
-        assert_eq!(panel.surface, Surface::Floating);
+        assert_eq!(panel.surface, Surface::Notification);
         assert!(panel.buttons.is_empty() && panel.tools.is_empty());
         assert!(update(&snapshot, 10, true).is_none());
         snapshot.trackers[0].battery_pct = Some(0.16);

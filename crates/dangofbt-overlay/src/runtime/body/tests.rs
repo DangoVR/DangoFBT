@@ -10,7 +10,7 @@ fn body_expires_without_a_new_pose_and_never_covers_a_guide_or_dashboard() {
     assert!(active(&panel, false, Duration::from_millis(249)).is_some());
     assert!(active(&panel, false, Duration::from_millis(251)).is_none());
     assert!(active(&panel, true, Duration::ZERO).is_none());
-    for surface in [Surface::Floating, Surface::Centered] {
+    for surface in [Surface::Floating, Surface::Centered, Surface::Notification] {
         panel.surface = surface;
         assert!(active(&panel, false, Duration::ZERO).is_none());
     }

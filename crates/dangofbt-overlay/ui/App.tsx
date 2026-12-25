@@ -7,6 +7,7 @@ interface Control {
 }
 
 interface Panel {
+  surface: "Idle" | "Floating" | "Centered" | "Notification";
   prompt: { title: string; detail: string };
   motion: string | { Height: string } | null;
   buttons: Control[];
@@ -62,6 +63,7 @@ function Controls(props: { items: Control[]; tools: boolean; split: boolean }) {
 }
 
 function PanelView(props: { panel: Panel }) {
+  const notification = () => props.panel.surface === "Notification";
   const split = () => props.panel.motion !== null;
   const tools = () => props.panel.tools.length > 0;
   const hint = () => !tools() && !props.panel.buttons.length && props.panel.input_hint;
@@ -71,6 +73,7 @@ function PanelView(props: { panel: Panel }) {
   const contrast = () => opacity() < 1 ? "rounded-[10px] bg-scrim" : "";
 
   function promptBox() {
+    if (notification()) return { left: 238, right: 238, top: 300, height: 112 };
     if (expanded()) {
       const top = tools() ? 87 : 34;
       const end = !tools() ? 326 : footer() ? 343 : 406;
@@ -99,24 +102,26 @@ function PanelView(props: { panel: Panel }) {
           </If>
           <Text
             adjustsFontSizeToFit
-            minimumFontScale={0.4}
-            class={`shrink min-h-0 text-center text-[24px] text-foreground ${contrast()}`}
+            minimumFontScale={notification() ? 0.7 : 0.4}
+            class={`shrink min-h-0 text-center text-foreground ${notification() ? "text-[21px]" : "text-[24px]"} ${contrast()}`}
             style={{ writingDirection: /[\u0590-\u06ff\u200f]/.test(props.panel.prompt.title + props.panel.prompt.detail) ? "rtl" : "auto" }}
           >
-            <Text class="text-[32px] font-semibold text-primary">{props.panel.prompt.title}</Text>
+            <Text class={`font-semibold text-primary ${notification() ? "text-[26px]" : "text-[32px]"}`}>{props.panel.prompt.title}</Text>
             {props.panel.prompt.detail ? `\n${props.panel.prompt.detail}` : ""}
           </Text>
         </View>
       </View>
-      <View
-        desktop={{ windowDrag: true }}
-        class="absolute right-[160px]"
-        style={{
-          left: split() ? 298 : 160,
-          top: expanded() ? 87 : 180,
-          height: expanded() ? 168 : 140,
-        }}
-      />
+      <If when={!notification()}>
+        <View
+          desktop={{ windowDrag: true }}
+          class="absolute right-[160px]"
+          style={{
+            left: split() ? 298 : 160,
+            top: expanded() ? 87 : 180,
+            height: expanded() ? 168 : 140,
+          }}
+        />
+      </If>
       <If when={tools()}>
         <Controls items={props.panel.tools} tools={true} split={split()} />
       </If>

@@ -639,6 +639,8 @@ mod tests {
             (false, Surface::Centered, true),
             (false, Surface::Floating, true),
             (true, Surface::Floating, false),
+            (false, Surface::Notification, true),
+            (true, Surface::Notification, false),
             (false, Surface::Idle, false),
         ] {
             assert_eq!(display.update(now, surface, dashboard, true), None);
