@@ -70,7 +70,6 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
                 Floor::Imu,
             )
         } else {
-            buffers.set_joint_accent(scene.joint_accent());
             buffers.skeleton(
                 renderer.geometry(),
                 scene.pose(),

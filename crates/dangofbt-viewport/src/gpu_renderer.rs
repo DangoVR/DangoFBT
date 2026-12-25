@@ -587,11 +587,6 @@ impl GpuViewportRenderer {
         &self.shared.queue
     }
 
-    /// Sets the linear RGB color used for accented body joints on subsequent skeleton draws.
-    pub fn set_joint_accent(&mut self, linear_rgb: [f32; 3]) {
-        self.scene.set_joint_accent(linear_rgb);
-    }
-
     /// Releases transient attachments and any in-flight headless readback.
     pub fn release_targets(&mut self) {
         self.clear_pending_readback();
@@ -1859,66 +1854,6 @@ mod tests {
             )
             .expect("draw all bones with mounts");
         assert_eq!(renderer.scene.line_bytes.capacity(), capacity);
-    }
-
-    #[test]
-    fn joint_accent_recolors_lacquer_joints_per_theme() {
-        let mut renderer = headless();
-        let pose = crate::guide::GuideMotion::Stand.sample(0.0);
-        let camera = OrbitCamera::new_guide(crate::camera::GuideView::Front);
-        let target = ViewportTargetSpec {
-            width: 240,
-            height: 300,
-            scale_factor: 1.0,
-        };
-        let mut render_theme = |hex: &str| {
-            let srgb = crate::parse_hex_srgb(hex).expect("valid hex");
-            renderer.set_joint_accent(crate::srgb_to_linear_rgb(srgb));
-            let mut frame = RgbaFrame::default();
-            renderer
-                .render_skeleton_rgba_into(
-                    &pose,
-                    crate::guide::HEIGHT_M,
-                    SkeletonStyle::RigidMesh,
-                    &camera,
-                    target,
-                    &mut frame,
-                )
-                .unwrap();
-            frame.pixels
-        };
-        let cyan = render_theme("#36D9D9");
-        let sakura = render_theme("#FF8FB1");
-        let matcha = render_theme("#95C76A");
-        assert_ne!(cyan, sakura);
-        assert_ne!(cyan, matcha);
-        let count_where = |pixels: &[u8], pred: fn([u8; 4]) -> bool| {
-            pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .copied()
-                .filter(|&p| pred(p))
-                .count()
-        };
-        assert!(
-            count_where(&cyan, |[r, g, b, a]| {
-                a == 255 && g > r.saturating_add(40) && b > r.saturating_add(40)
-            }) > 100,
-            "cyan theme should render teal joints"
-        );
-        assert!(
-            count_where(&sakura, |[r, g, b, a]| {
-                a == 255 && r > g.saturating_add(35) && b > g.saturating_add(10)
-            }) > 100,
-            "sakura theme should render pink joints"
-        );
-        assert!(
-            count_where(&matcha, |[r, g, b, a]| {
-                a == 255 && g > r.saturating_add(15) && g > b.saturating_add(25)
-            }) > 100,
-            "matcha theme should render green joints"
-        );
     }
 
     #[test]

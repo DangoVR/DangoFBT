@@ -61,7 +61,6 @@ pub(crate) struct MeshPrimitive {
     pub(crate) base_rgba: [f32; 4],
     pub(crate) texture: Option<usize>,
     pub(crate) double_sided: bool,
-    pub(crate) accented: bool,
 }
 
 #[derive(Debug)]
@@ -214,7 +213,6 @@ impl Model<'_> {
             base_rgba: pbr.base_color_factor(),
             texture: texture.map(|info| self.first_texture + info.texture().index()),
             double_sided: material.double_sided(),
-            accented: material.name() == Some("Lacquer"),
         })
     }
 
@@ -381,7 +379,6 @@ fn unit_cone() -> MeshPrimitive {
         base_rgba: [1.0; 4],
         texture: None,
         double_sided: false,
-        accented: false,
     }
 }
 
@@ -412,7 +409,6 @@ fn unit_box() -> MeshPrimitive {
         base_rgba: [1.0; 4],
         texture: None,
         double_sided: false,
-        accented: false,
     }
 }
 
@@ -452,15 +448,11 @@ mod tests {
         let parts = build_skeleton_instances(&t_pose(), 1.7);
         assert_eq!(parts.len(), assets.body.len());
         let mut saw_ao_variation = false;
-        let mut accented_count = 0usize;
         for part in parts {
             let meshes = &assets.body[part.mesh_node_name];
             assert!(!meshes.is_empty(), "{}", part.mesh_node_name);
             for mesh in meshes {
                 bounds(mesh);
-                if mesh.accented {
-                    accented_count += 1;
-                }
                 if mesh
                     .vertices
                     .iter()
@@ -471,7 +463,6 @@ mod tests {
             }
         }
         assert!(saw_ao_variation, "expected baked vertex AO in body.glb");
-        assert!(accented_count >= 10, "expected accented Lacquer joints");
         assert_eq!(bounds(&assets.fallback), [[-0.5; 3], [0.5; 3]]);
     }
 

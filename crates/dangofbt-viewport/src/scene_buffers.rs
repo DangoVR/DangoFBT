@@ -38,7 +38,6 @@ pub struct Primitive {
     /// Zero selects white. Other values are one-based texture indices.
     pub material: usize,
     double_sided: bool,
-    accented: bool,
 }
 
 #[derive(Debug)]
@@ -84,7 +83,6 @@ impl Geometry {
                     base_rgba: mesh.base_rgba,
                     material: mesh.texture.map_or(0, |index| index + 1),
                     double_sided: mesh.double_sided,
-                    accented: mesh.accented,
                 });
             }
             start..primitives.len()
@@ -150,30 +148,15 @@ pub fn imu_floor_bytes() -> Vec<u8> {
     line_bytes
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SceneBuffers {
     pub draws: Vec<Draw>,
     pub mesh_bytes: Vec<u8>,
     pub line_bytes: Vec<u8>,
     /// Draw index where the depth range narrows to keep mounts visible through the body.
     pub first_mount: Option<usize>,
-    joint_accent: [f32; 3],
     parts: Vec<RigidPartInstance>,
     lines: Vec<LineSegmentVertex>,
-}
-
-impl Default for SceneBuffers {
-    fn default() -> Self {
-        Self {
-            draws: Vec::new(),
-            mesh_bytes: Vec::new(),
-            line_bytes: Vec::new(),
-            first_mount: None,
-            joint_accent: crate::srgb_to_linear_rgb(crate::DEFAULT_JOINT_ACCENT_SRGB),
-            parts: Vec::new(),
-            lines: Vec::new(),
-        }
-    }
 }
 
 impl SceneBuffers {
@@ -186,13 +169,7 @@ impl SceneBuffers {
             line_bytes: Vec::with_capacity(LINE_BUFFER_BYTES),
             draws: Vec::with_capacity(geometry.mesh_slots),
             first_mount: None,
-            joint_accent: crate::srgb_to_linear_rgb(crate::DEFAULT_JOINT_ACCENT_SRGB),
         }
-    }
-
-    /// Sets the linear RGB color applied to accented joint primitives in `skeleton()`.
-    pub fn set_joint_accent(&mut self, linear_rgb: [f32; 3]) {
-        self.joint_accent = linear_rgb;
     }
 
     fn clear(&mut self) {
@@ -229,7 +206,6 @@ impl SceneBuffers {
                             normals: &part.normal_matrix(),
                             tint: part.base_rgba,
                             emissive: part.emissive_rgba,
-                            accent: Some(self.joint_accent),
                             winding: if part.mirrored {
                                 Winding::Cw
                             } else {
@@ -284,7 +260,6 @@ impl SceneBuffers {
                 normals: &normals,
                 tint: [1.0; 4],
                 emissive: [0.0; 4],
-                accent: None,
                 winding: Winding::Ccw,
             },
         );
@@ -323,7 +298,6 @@ impl SceneBuffers {
                         normals: &cone_normals,
                         tint: arrow.color,
                         emissive: [arrow.color[0], arrow.color[1], arrow.color[2], 0.55],
-                        accent: None,
                         winding: Winding::Ccw,
                     },
                 );
@@ -361,7 +335,6 @@ struct MeshPlacement<'a> {
     normals: &'a [Vec3; 3],
     tint: [f32; 4],
     emissive: [f32; 4],
-    accent: Option<[f32; 3]>,
     winding: Winding,
 }
 
@@ -375,13 +348,9 @@ fn append_meshes(
     let mut last_instance = None;
     for index in primitives {
         let primitive = &geometry.primitives[index];
-        let base_rgba = match placement.accent {
-            Some([r, g, b]) if primitive.accented => [r, g, b, primitive.base_rgba[3]],
-            _ => primitive.base_rgba,
-        };
-        // Primitives sharing one transform and resolved material color reuse an instance slot.
+        // The body's two painted sides usually share one transform and color factor.
         let instance = match last_instance {
-            Some((color, instance)) if color == base_rgba => instance,
+            Some((color, instance)) if color == primitive.base_rgba => instance,
             _ => {
                 let instance = (bytes.len() / MESH_INSTANCE_BYTES) as u32;
                 for &column in placement.model {
@@ -392,18 +361,18 @@ fn append_meshes(
                 }
                 append_floats(
                     bytes,
-                    std::array::from_fn::<_, 4, _>(|i| base_rgba[i] * placement.tint[i]),
+                    std::array::from_fn::<_, 4, _>(|i| primitive.base_rgba[i] * placement.tint[i]),
                 );
                 append_floats(
                     bytes,
                     [
-                        base_rgba[0] * placement.emissive[0],
-                        base_rgba[1] * placement.emissive[1],
-                        base_rgba[2] * placement.emissive[2],
+                        primitive.base_rgba[0] * placement.emissive[0],
+                        primitive.base_rgba[1] * placement.emissive[1],
+                        primitive.base_rgba[2] * placement.emissive[2],
                         placement.emissive[3],
                     ],
                 );
-                last_instance = Some((base_rgba, instance));
+                last_instance = Some((primitive.base_rgba, instance));
                 instance
             }
         };
