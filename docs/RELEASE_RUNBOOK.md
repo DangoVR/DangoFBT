@@ -57,7 +57,7 @@ Configure protected secrets only in their target GitHub Environments:
 |---|---|---|
 | `release-sign` | `DANGOFBT_UPDATER_SECRET_KEY` | Ed25519 manifest signing seed (`nsh keygen`'s `.secret`) |
 | `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Optional Authenticode or SignPath signing command executed inside `sign-windows`; when unset, `sign-windows` stages unsigned Windows artifacts |
-| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Developer ID certificate imported into an ephemeral keychain and explicit Apple notarization credentials inside `sign-macos` |
+| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Optional Developer ID certificate imported into an ephemeral keychain and explicit Apple notarization credentials inside `sign-macos`; when `MACOS_CERT_P12_BASE64` is unset, `sign-macos` stages the ad-hoc signed `.app` archive |
 | `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS or PKCS12) used inside `sign-android` |
 | `release-promote` | `DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID`, `DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY` | Object-storage credentials limited to `<prefix>/releases/` and `<prefix>/<channel>/` |
 
@@ -107,11 +107,11 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 - When `DANGOFBT_WIN_SIGN_TOOL` is unset, `sign-windows` skips Authenticode signing and stages the unsigned Windows ZIP and installer from `build-windows`. Both signed and unsigned runs finish with `dangofbt-release inspect-archive`. For local Windows packaging, `scripts/package-windows.ps1` also supports unchanged-driver reuse via `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR`.
 - `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry. Never rename an installer to `.zip`.
 
-### macOS Developer ID and notarization
+### macOS Developer ID, notarization, and ad-hoc fallback
 
 - `build-macos` produces an ad-hoc `.app` without secrets.
-- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha`. It imports `MACOS_CERT_P12_BASE64` into an ephemeral keychain (`security create-keychain`, `import`, and `set-key-partition-list`, deleted in `if: always()`) and signs `DangoFBT.app` with `--options runtime --timestamp`.
-- Next, `sign-macos` submits the archive to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples it with `xcrun stapler staple`, verifies Gatekeeper (`spctl --assess --type exec -vv`), archives the stapled `.app` with `ditto`, and runs `dangofbt-release inspect-archive`.
+- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha`. When `MACOS_CERT_P12_BASE64` is configured, it imports the certificate into an ephemeral keychain (`security create-keychain`, `import`, and `set-key-partition-list`, deleted in `if: always()`), signs `DangoFBT.app` with `--options runtime --timestamp`, submits to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples it with `xcrun stapler staple`, and verifies Gatekeeper (`spctl --assess --type exec -vv`).
+- When `MACOS_CERT_P12_BASE64` is unset, `sign-macos` skips Developer ID signing and notarization, verifies the ad-hoc signature (`codesign --verify --deep --strict`), archives `DangoFBT.app` with `ditto`, and runs `dangofbt-release inspect-archive`. Users launching an ad-hoc build on macOS must allow it through Gatekeeper on first run.
 
 ### Linux Flatpak
 
