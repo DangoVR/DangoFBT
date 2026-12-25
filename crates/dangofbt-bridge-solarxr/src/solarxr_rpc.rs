@@ -543,7 +543,7 @@ impl OwnedBoneRouting {
         let availability = engine.output_availability();
         let vrc_active = vrc_enabled && availability.vrchat_osc_output_active();
         let vmc_active = vmc_enabled && availability.vmc_output_active();
-        let tracked = engine.calibration_status().routing_bones;
+        let tracked = engine.routing_bones();
         let route_masks = settings.effective_routes(tracked, driver_active, vrc_active, vmc_active);
         Self {
             automatic: settings.automatic_routing(),
@@ -809,7 +809,7 @@ pub struct DriverPeer {
     native_hand_missing: u8,
     last_battery_overview_rev: Option<dangofbt_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
-    last_routing_key: Option<(u64, dangofbt_domain::Revision, u64, bool, bool)>,
+    last_routing_key: Option<(u64, u64, bool, bool)>,
     last_driver_settings: Option<DriverSettingsData>,
     fallback_revision: u64,
     last_fallback_eligibility: Option<FallbackEligibilityUpdateData>,
@@ -1620,11 +1620,11 @@ impl DriverPeer {
         }
         let tracker_output = settings.tracker_output;
         let (overview_rev, overview, urgent) = engine.driver_overview();
-        let tracked = engine.calibration_status().routing_bones;
+        let tracked = engine.routing_bones();
         let availability = engine.output_availability();
         let vrc_active = settings.vrc_enabled && availability.vrchat_osc_output_active();
         let vmc_active = settings.vmc_enabled && availability.vmc_output_active();
-        let routing_key = (generation, overview_rev, tracked, vrc_active, vmc_active);
+        let routing_key = (generation, tracked, vrc_active, vmc_active);
         let native_key = (generation, urgent, tracked, vrc_active, vmc_active);
         let check_routing = self.bone_mask.is_some() && self.last_routing_key != Some(routing_key);
         let check_native = native_hands && self.native_hand_key != Some(native_key);

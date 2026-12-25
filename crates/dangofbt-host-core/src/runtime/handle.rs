@@ -311,6 +311,16 @@ impl CoreHandle {
             .clone()
     }
 
+    /// Physical and fallback bones eligible for automatic output routing.
+    #[must_use]
+    pub fn routing_bones(&self) -> u64 {
+        self.0
+            .calibration_status
+            .lock()
+            .expect("calibration status lock poisoned")
+            .routing_bones
+    }
+
     /// Lets background listeners detect an external step reset without cloning AutoBone results.
     #[must_use]
     pub fn step_attempt_id(&self) -> u64 {
