@@ -48,3 +48,25 @@ pub use crate::hand_skeleton::{BoneTransform, HandSkeleton};
 pub use crate::math::{FullDriverPose, UniverseTranslation};
 pub use crate::runtime::DriverRuntime;
 pub use crate::skeletal_output::HandFrame;
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use dangofbt_host::steamvr_driver::{manifest_driver_name, manifest_driver_version};
+
+    use crate::DRIVER_ID;
+
+    #[test]
+    fn bundled_driver_manifest_matches_crate_identity_and_version() {
+        let resources_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        assert_eq!(
+            manifest_driver_name(&resources_dir).as_deref(),
+            Some(DRIVER_ID)
+        );
+        assert_eq!(
+            manifest_driver_version(&resources_dir).as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+    }
+}

@@ -2,5 +2,6 @@
   "alwaysActivate": true,
   "name": "dangofbt",
   "directory": "",
-  "resourceOnly": false
+  "resourceOnly": false,
+  "version": "26.12.0-beta.3"
 }

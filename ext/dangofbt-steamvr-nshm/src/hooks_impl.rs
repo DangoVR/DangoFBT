@@ -13,14 +13,14 @@ use dangofbt_native_core::hooks::{
 use dangofbt_native_core::runtime_singleton::env_flag_present;
 use dangofbt_native_core::ui_prefs::OverlayPreferences;
 use dangofbt_steamvr::steamvr_driver::{
-    DriverUpdate, clear_driver_install_request, inspect_steamvr_driver_paths,
-    register_bundled_driver_clean, set_steamvr_driver_provider_in, unregister_all_bundled_drivers,
-    update_bundled_driver,
+    DriverUpdate, SteamVrDriverPathsReport, clear_driver_install_request,
+    inspect_steamvr_driver_paths, manifest_driver_version, register_bundled_driver_clean,
+    set_steamvr_driver_provider_in, unregister_all_bundled_drivers, update_bundled_driver,
 };
 use dangofbt_steamvr::steamvr_status::{
     BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, STEAMVR_WEB_ADDR, SteamVrDriverProvider,
-    UPSTREAM_DRIVER_ID, disable_steamvr_driver_at, enable_steamvr_driver, fetch_steamvr_drivers,
-    is_steamvr_process_running, select_steamvr_driver_at,
+    SteamVrDriverVersions, UPSTREAM_DRIVER_ID, disable_steamvr_driver_at, enable_steamvr_driver,
+    fetch_steamvr_drivers_with_versions, is_steamvr_process_running, select_steamvr_driver_at,
 };
 use serde_json::{Value as JsonValue, json};
 
@@ -317,6 +317,38 @@ fn apply_manual_driver_action(action: ManualDriverAction) -> Result<String, Stri
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MaintenanceDriverVersions {
+    bundled: Option<String>,
+    registered: Option<String>,
+    official: Option<String>,
+}
+
+fn resolve_driver_versions(
+    paths: &SteamVrDriverPathsReport,
+    live_versions: Option<&SteamVrDriverVersions>,
+) -> MaintenanceDriverVersions {
+    let bundled = paths
+        .bundled_dir
+        .as_deref()
+        .and_then(manifest_driver_version);
+    let registered = paths
+        .bundled_registered_paths
+        .iter()
+        .find_map(|p| manifest_driver_version(p))
+        .or_else(|| live_versions.and_then(|v| v.bundled.clone()));
+    let official = paths
+        .official_detected_paths
+        .iter()
+        .find_map(|p| manifest_driver_version(p))
+        .or_else(|| live_versions.and_then(|v| v.upstream.clone()));
+    MaintenanceDriverVersions {
+        bundled,
+        registered,
+        official,
+    }
+}
+
 fn steamvr_maintenance_json(engine: Option<&EngineHandle>) -> JsonValue {
     #[cfg(target_os = "linux")]
     let (paths, flatpak) = crate::flatpak_driver::Installation::detect()
@@ -326,10 +358,13 @@ fn steamvr_maintenance_json(engine: Option<&EngineHandle>) -> JsonValue {
     let (paths, flatpak) = (inspect_steamvr_driver_paths(), JsonValue::Null);
     // Flatpak cannot enumerate vrserver in another PID namespace.
     let process_visible = is_steamvr_process_running();
-    let live_report = if process_visible || !flatpak.is_null() {
-        fetch_steamvr_drivers().ok()
+    let (live_report, live_versions) = if process_visible || !flatpak.is_null() {
+        match fetch_steamvr_drivers_with_versions() {
+            Ok((report, versions)) => (Some(report), Some(versions)),
+            Err(_) => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
     let (bundled_disk_en, bundled_disk_blocked) = paths
         .steamvr_settings_file
@@ -366,17 +401,21 @@ fn steamvr_maintenance_json(engine: Option<&EngineHandle>) -> JsonValue {
         |r| r.conflict_both_enabled,
     );
     let driver_connected = engine.is_some_and(|e| e.calibration_status().driver_connected);
+    let versions = resolve_driver_versions(&paths, live_versions.as_ref());
 
     json!({
         "running": process_visible || live_report.is_some(),
         "flatpak": flatpak,
         "openvrFound": paths.openvr_paths_file.is_some(),
         "bundledDirFound": paths.bundled_dir.is_some(),
+        "bundledVersion": versions.bundled,
         "bundledRegistered": bundled_registered,
+        "registeredVersion": versions.registered,
         "bundledPaths": paths.bundled_registered_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "bundledEnabled": bundled_enabled,
         "bundledBlocked": bundled_blocked,
         "officialDetected": official_detected,
+        "officialVersion": versions.official,
         "officialPaths": paths.official_detected_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "officialEnabled": official_enabled,
         "officialBlocked": official_blocked,
@@ -553,5 +592,81 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "unknown SteamVR driver action: bogus");
+    }
+
+    #[test]
+    fn resolve_driver_versions_prefers_disk_manifests_and_falls_back_to_live_versions() {
+        let temp = TempDir::new("driver-versions");
+        let bundled_dir = temp.path().join("bundled");
+        let registered_unversioned = temp.path().join("registered-old");
+        let registered_versioned = temp.path().join("registered-new");
+        let official_dir = temp.path().join("official");
+        for dir in [
+            &bundled_dir,
+            &registered_unversioned,
+            &registered_versioned,
+            &official_dir,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            bundled_dir.join("driver.vrdrivermanifest"),
+            r#"{"name":"dangofbt","version":"26.12.0-beta.3"}"#,
+        )
+        .unwrap();
+        fs::write(
+            registered_unversioned.join("driver.vrdrivermanifest"),
+            r#"{"name":"dangofbt"}"#,
+        )
+        .unwrap();
+        fs::write(
+            registered_versioned.join("driver.vrdrivermanifest"),
+            r#"{"name":"dangofbt","version":"26.12.0-beta.2"}"#,
+        )
+        .unwrap();
+        fs::write(
+            official_dir.join("driver.vrdrivermanifest"),
+            r#"{"name":"slimevr","version":"0.4.2"}"#,
+        )
+        .unwrap();
+
+        let live = SteamVrDriverVersions {
+            bundled: Some("26.12.0-beta.1".to_owned()),
+            upstream: Some("0.4.0".to_owned()),
+        };
+
+        let paths = SteamVrDriverPathsReport {
+            bundled_dir: Some(bundled_dir),
+            bundled_registered_paths: vec![registered_unversioned.clone(), registered_versioned],
+            official_detected_paths: vec![official_dir],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_driver_versions(&paths, Some(&live)),
+            MaintenanceDriverVersions {
+                bundled: Some("26.12.0-beta.3".to_owned()),
+                registered: Some("26.12.0-beta.2".to_owned()),
+                official: Some("0.4.2".to_owned()),
+            }
+        );
+
+        let fallback_paths = SteamVrDriverPathsReport {
+            bundled_dir: None,
+            bundled_registered_paths: vec![registered_unversioned],
+            official_detected_paths: vec![temp.path().join("missing-official")],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_driver_versions(&fallback_paths, Some(&live)),
+            MaintenanceDriverVersions {
+                bundled: None,
+                registered: Some("26.12.0-beta.1".to_owned()),
+                official: Some("0.4.0".to_owned()),
+            }
+        );
+        assert_eq!(
+            resolve_driver_versions(&fallback_paths, None),
+            MaintenanceDriverVersions::default()
+        );
     }
 }

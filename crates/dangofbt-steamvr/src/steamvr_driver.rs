@@ -122,6 +122,22 @@ pub fn manifest_driver_name(driver_dir: &Path) -> Option<String> {
     extract_json_string_field(&text, "name")
 }
 
+/// Reads the trimmed, non-empty `"version"` field from `<driver_dir>/driver.vrdrivermanifest`.
+#[must_use]
+pub fn manifest_driver_version(driver_dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(driver_dir.join("driver.vrdrivermanifest")).ok()?;
+    let JsonVal::Object(fields) = parse_json_document(&text)? else {
+        return None;
+    };
+    fields.into_iter().find_map(|(key, value)| match value {
+        JsonVal::Str(version) if key == "version" => {
+            let trimmed = version.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        _ => None,
+    })
+}
+
 fn registered_driver_id(driver_dir: &Path) -> Option<&'static str> {
     let manifest = manifest_driver_name(driver_dir);
     if manifest
@@ -1220,5 +1236,52 @@ mod tests {
             1
         );
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn manifest_driver_version_reads_trimmed_version_and_rejects_missing_or_blank() {
+        let tmp =
+            std::env::temp_dir().join(format!("dangofbt-manifest-version-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let missing_dir = tmp.join("missing");
+        assert_eq!(manifest_driver_version(&missing_dir), None);
+
+        let manifest = tmp.join("driver.vrdrivermanifest");
+
+        fs::write(
+            &manifest,
+            r#"{"name": "dangofbt", "version": " 26.12.0-beta.3 "}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            manifest_driver_version(&tmp).as_deref(),
+            Some("26.12.0-beta.3")
+        );
+
+        fs::write(&manifest, r#"{"name": "dangofbt"}"#).unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        fs::write(&manifest, r#"{"name": "dangofbt", "version": ""}"#).unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        fs::write(&manifest, r#"{"name": "dangofbt", "version": " \t\n "}"#).unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        fs::write(&manifest, r#"{"name": "dangofbt", "version": 42}"#).unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        fs::write(
+            &manifest,
+            r#"{"name": "dangofbt", "nested": {"version": "9.9.9"}}"#,
+        )
+        .unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        fs::write(&manifest, r#"{"name": "dangofbt", "version": "1.0.0""#).unwrap();
+        assert_eq!(manifest_driver_version(&tmp), None);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -88,6 +88,13 @@ impl Default for SteamVrDriversReport {
     }
 }
 
+/// Manifest version strings extracted from SteamVR's `/drivers/list.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteamVrDriverVersions {
+    pub bundled: Option<String>,
+    pub upstream: Option<String>,
+}
+
 /// Tracks SteamVR running state across polls and emits a single exit transition after a grace period.
 #[derive(Debug, Clone)]
 pub struct SteamVrExitTracker {
@@ -197,8 +204,23 @@ pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport
     Ok(fetch_driver_list(addr)?.report)
 }
 
+/// Fetches SteamVR's registered driver list and manifest versions from its local web helper.
+pub fn fetch_steamvr_drivers_with_versions()
+-> Result<(SteamVrDriversReport, SteamVrDriverVersions), String> {
+    fetch_steamvr_drivers_with_versions_at(STEAMVR_WEB_ADDR)
+}
+
+/// Fetches SteamVR's registered driver list and manifest versions from `addr` (exposed for deterministic tests).
+pub fn fetch_steamvr_drivers_with_versions_at(
+    addr: SocketAddr,
+) -> Result<(SteamVrDriversReport, SteamVrDriverVersions), String> {
+    let list = fetch_driver_list(addr)?;
+    Ok((list.report, list.versions))
+}
+
 struct DriverList {
     report: SteamVrDriversReport,
+    versions: SteamVrDriverVersions,
     legacy_installed: bool,
 }
 
@@ -427,7 +449,7 @@ fn parse_driver_list_json(body: &str) -> Result<DriverList, String> {
                 .find(|(k, _)| k == "manifest")
                 .and_then(|(_, v)| {
                     if let MiniVal::Object(m) = v {
-                        Some(m)
+                        Some(m.as_slice())
                     } else {
                         None
                     }
@@ -436,8 +458,17 @@ fn parse_driver_list_json(body: &str) -> Result<DriverList, String> {
                 .iter()
                 .find(|(k, _)| k == "name")
                 .and_then(|(_, v)| v.as_str())?;
-            (name == target).then_some(obj)
+            (name == target).then_some((obj.as_slice(), manifest))
         })
+    };
+    let manifest_version = |manifest: &[(String, MiniVal)]| {
+        manifest
+            .iter()
+            .find(|(k, _)| k == "version")
+            .and_then(|(_, v)| v.as_str())
+            .map(str::trim)
+            .filter(|version| !version.is_empty())
+            .map(str::to_owned)
     };
 
     let bundled = find_driver(BUNDLED_DRIVER_ID);
@@ -451,18 +482,26 @@ fn parse_driver_list_json(body: &str) -> Result<DriverList, String> {
             .unwrap_or(default)
     };
     let bundled_installed = bundled.is_some();
-    let bundled_blocked = bundled.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
-    let bundled_enabled = bundled.is_some_and(|obj| bool_field(obj, "enabled", true));
+    let bundled_blocked =
+        bundled.is_some_and(|(obj, _)| bool_field(obj, "blocked_by_safe_mode", false));
+    let bundled_enabled = bundled.is_some_and(|(obj, _)| bool_field(obj, "enabled", true));
 
     let legacy_installed = legacy_bundled.is_some();
     let legacy_blocked =
-        legacy_bundled.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
-    let legacy_enabled = legacy_bundled.is_some_and(|obj| bool_field(obj, "enabled", true));
+        legacy_bundled.is_some_and(|(obj, _)| bool_field(obj, "blocked_by_safe_mode", false));
+    let legacy_enabled = legacy_bundled.is_some_and(|(obj, _)| bool_field(obj, "enabled", true));
 
     let upstream_installed = upstream.is_some();
     let upstream_blocked =
-        upstream.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
-    let upstream_enabled = upstream.is_some_and(|obj| bool_field(obj, "enabled", true));
+        upstream.is_some_and(|(obj, _)| bool_field(obj, "blocked_by_safe_mode", false));
+    let upstream_enabled = upstream.is_some_and(|(obj, _)| bool_field(obj, "enabled", true));
+
+    let versions = SteamVrDriverVersions {
+        bundled: bundled
+            .or(legacy_bundled)
+            .and_then(|(_, manifest)| manifest_version(manifest)),
+        upstream: upstream.and_then(|(_, manifest)| manifest_version(manifest)),
+    };
 
     let bundled_ready = bundled_installed && bundled_enabled && !bundled_blocked;
     let legacy_ready = legacy_installed && legacy_enabled && !legacy_blocked;
@@ -500,6 +539,7 @@ fn parse_driver_list_json(body: &str) -> Result<DriverList, String> {
     };
     Ok(DriverList {
         report,
+        versions,
         legacy_installed,
     })
 }
@@ -949,5 +989,46 @@ mod tests {
         assert!(!tracker.observe(true, t0 + Duration::from_secs(20)));
         assert!(!tracker.observe(false, t0 + Duration::from_secs(21)));
         assert!(tracker.observe(false, t0 + Duration::from_secs(24)));
+    }
+
+    #[test]
+    fn parses_driver_versions_with_and_without_manifest_version() {
+        let with_versions = r#"{"jsonid":"vr_driver_list","drivers":[{"enabled":true,"manifest":{"name":"dangofbt","version":" 26.12.0-beta.3 "}},{"enabled":false,"manifest":{"name":"slimevr","version":"0.4.1"}}]}"#;
+        let (report, versions) =
+            with_web_helper(with_versions, &[], fetch_steamvr_drivers_with_versions_at).unwrap();
+        assert!(report.bundled_installed && report.upstream_installed);
+        assert_eq!(
+            versions,
+            SteamVrDriverVersions {
+                bundled: Some("26.12.0-beta.3".to_owned()),
+                upstream: Some("0.4.1".to_owned()),
+            }
+        );
+
+        let without_versions = r#"{"jsonid":"vr_driver_list","drivers":[{"enabled":true,"manifest":{"name":"dangofbt"}},{"enabled":true,"manifest":{"name":"slimevr","version":"   "}}]}"#;
+        let (_, versions) = with_web_helper(
+            without_versions,
+            &[],
+            fetch_steamvr_drivers_with_versions_at,
+        )
+        .unwrap();
+        assert_eq!(versions, SteamVrDriverVersions::default());
+
+        let legacy_only = r#"{"jsonid":"vr_driver_list","drivers":[{"enabled":true,"manifest":{"name":"slimevr_rust","version":"0.9.0"}}]}"#;
+        assert_eq!(
+            parse_driver_list_json(legacy_only).unwrap().versions,
+            SteamVrDriverVersions {
+                bundled: Some("0.9.0".to_owned()),
+                upstream: None,
+            }
+        );
+
+        let bundled_without_version_and_legacy = r#"{"jsonid":"vr_driver_list","drivers":[{"enabled":true,"manifest":{"name":"dangofbt"}},{"enabled":true,"manifest":{"name":"slimevr_rust","version":"0.9.0"}}]}"#;
+        assert_eq!(
+            parse_driver_list_json(bundled_without_version_and_legacy)
+                .unwrap()
+                .versions,
+            SteamVrDriverVersions::default()
+        );
     }
 }
