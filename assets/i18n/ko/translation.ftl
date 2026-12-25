@@ -2783,7 +2783,11 @@ settings-interface-behavior-start_with_steamvr-description = { -app-name }을(�
 settings-interface-behavior-close_with_steamvr = SteamVR과 함께 종료
 settings-interface-behavior-close_with_steamvr-description = 세션 중 SteamVR이 종료되면 { -app-name }을(를) 자동으로 종료합니다.
 settings-interface-behavior-steamvr_overlay = SteamVR 오버레이 앱
-settings-interface-behavior-steamvr_overlay-description = SteamVR 대시보드에 데스크톱의 { -app-name } 창을 표시합니다. 트래커 알림은 계속 VR에서 표시됩니다.
+settings-interface-behavior-steamvr_overlay-description = SteamVR 대시보드에 데스크톱의 { -app-name } 창을 표시합니다.
+settings-interface-behavior-steamvr_tracker_alerts = 트래커 연결 끊김 알림
+settings-interface-behavior-steamvr_tracker_alerts-description = 트래커 연결이 끊기거나 다시 연결되면 VR에서 알림을 표시합니다.
+settings-interface-behavior-steamvr_hid_tracker_alerts = HID 트래커 포함
+settings-interface-behavior-steamvr_low_battery_alerts = 트래커 배터리 부족 알림
 settings-interface-behavior-steamvr_calibration_guide = VR 보정 가이드
 settings-interface-behavior-steamvr_calibration_guide-description = 헤드셋에 보정 절차를 표시합니다. 오버레이 앱을 꺼도 데스크톱에서 보정을 시작할 수 있습니다.
 

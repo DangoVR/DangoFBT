@@ -2846,7 +2846,11 @@ settings-interface-behavior-start_with_steamvr-description = רשום את { -ap
 settings-interface-behavior-close_with_steamvr = סגירה עם SteamVR
 settings-interface-behavior-close_with_steamvr-description = צא אוטומטית מ-{ -app-name } לאחר ש-SteamVR נסגר במהלך הפעלה.
 settings-interface-behavior-steamvr_overlay = יישום שכבת התצוגה של SteamVR
-settings-interface-behavior-steamvr_overlay-description = לוח הבקרה של SteamVR מציג את חלון { -app-name } משולחן העבודה. התראות על הגששים ממשיכות להופיע במציאות מדומה.
+settings-interface-behavior-steamvr_overlay-description = לוח הבקרה של SteamVR מציג את חלון { -app-name } משולחן העבודה.
+settings-interface-behavior-steamvr_tracker_alerts = התראות על ניתוק גששים
+settings-interface-behavior-steamvr_tracker_alerts-description = הצגת התראה במציאות מדומה כשגשש מתנתק או מתחבר מחדש.
+settings-interface-behavior-steamvr_hid_tracker_alerts = לכלול גם גששי HID
+settings-interface-behavior-steamvr_low_battery_alerts = התראות על סוללה חלשה בגששים
 settings-interface-behavior-steamvr_calibration_guide = מדריך כיול במציאות מדומה
 settings-interface-behavior-steamvr_calibration_guide-description = הצגת הוראות הכיול במשקפיים. אפשר להתחיל את הכיול משולחן העבודה גם כשיישום שכבת התצוגה כבוי.
 

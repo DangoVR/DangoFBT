@@ -17,11 +17,14 @@ pub const AUTO_CHECK_UPDATES: &str = "autoCheckUpdates";
 pub const LAST_UPDATE_CHECK_AT: &str = "lastUpdateCheckAt";
 
 /// UI preference keys that are always normalized and populated with defaults on load.
-pub const DEFAULT_PREFERENCE_KEYS: [&str; 10] = [
+pub const DEFAULT_PREFERENCE_KEYS: [&str; 13] = [
     "themeId",
     "locale",
     "fastMode",
     "steamVrOverlay",
+    "steamVrTrackerAlerts",
+    "steamVrHidTrackerAlerts",
+    "steamVrLowBatteryAlerts",
     "steamVrCalibrationGuide",
     SETUP_WIZARD_HANDLED,
     UPDATE_CHANNEL,
@@ -68,10 +71,12 @@ pub fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
                 None => JsonValue::String(default_locale()),
             }
         }
-        "fastMode" | "steamVrCalibrationGuide" | AUTO_CHECK_UPDATES => {
-            JsonValue::Bool(value.as_bool().unwrap_or(true))
-        }
-        "steamVrOverlay" | SETUP_WIZARD_HANDLED => {
+        "fastMode"
+        | "steamVrCalibrationGuide"
+        | "steamVrTrackerAlerts"
+        | "steamVrLowBatteryAlerts"
+        | AUTO_CHECK_UPDATES => JsonValue::Bool(value.as_bool().unwrap_or(true)),
+        "steamVrOverlay" | "steamVrHidTrackerAlerts" | SETUP_WIZARD_HANDLED => {
             JsonValue::Bool(value.as_bool().unwrap_or(false))
         }
         UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL => match value.as_str().map(str::trim) {
@@ -186,6 +191,9 @@ pub fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverlayPreferences {
     pub dashboard: bool,
+    pub tracker_alerts: bool,
+    pub hid_tracker_alerts: bool,
+    pub low_battery_alerts: bool,
     pub guide: bool,
     pub locale: String,
 }
@@ -200,14 +208,22 @@ impl OverlayPreferences {
     /// Extracts overlay preferences from a map previously normalized by [`load_preferences`].
     ///
     /// # Panics
-    /// Panics if `values` is missing the normalized `steamVrOverlay`, `steamVrCalibrationGuide`,
-    /// or `locale` keys.
+    /// Panics if the overlay toggles or locale are missing or have not been normalized.
     #[must_use]
     pub fn from_preferences(values: &Map<String, JsonValue>) -> Self {
         Self {
             dashboard: values["steamVrOverlay"]
                 .as_bool()
                 .expect("normalized overlay"),
+            tracker_alerts: values["steamVrTrackerAlerts"]
+                .as_bool()
+                .expect("normalized tracker alerts"),
+            hid_tracker_alerts: values["steamVrHidTrackerAlerts"]
+                .as_bool()
+                .expect("normalized HID tracker alerts"),
+            low_battery_alerts: values["steamVrLowBatteryAlerts"]
+                .as_bool()
+                .expect("normalized low battery alerts"),
             guide: values["steamVrCalibrationGuide"]
                 .as_bool()
                 .expect("normalized guide"),

@@ -2874,7 +2874,11 @@ settings-interface-behavior-start_with_steamvr-description = Zarejestruj { -app-
 settings-interface-behavior-close_with_steamvr = Zamykaj ze SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatycznie zamykaj { -app-name } po zamknięciu SteamVR w trakcie sesji.
 settings-interface-behavior-steamvr_overlay = Aplikacja nakładki SteamVR
-settings-interface-behavior-steamvr_overlay-description = Panel SteamVR pokazuje okno aplikacji { -app-name } z pulpitu. Powiadomienia o trackerach nadal pojawiają się w VR.
+settings-interface-behavior-steamvr_overlay-description = Panel SteamVR pokazuje okno aplikacji { -app-name } z pulpitu.
+settings-interface-behavior-steamvr_tracker_alerts = Powiadomienia o rozłączeniu trackera
+settings-interface-behavior-steamvr_tracker_alerts-description = Pokaż powiadomienie w VR, gdy tracker straci połączenie lub połączy się ponownie.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Uwzględnij trackery HID
+settings-interface-behavior-steamvr_low_battery_alerts = Powiadomienia o niskim poziomie baterii trackerów
 settings-interface-behavior-steamvr_calibration_guide = Przewodnik kalibracji w VR
 settings-interface-behavior-steamvr_calibration_guide-description = Wyświetlaj instrukcje kalibracji w goglach. Kalibrację można rozpocząć z pulpitu także po wyłączeniu aplikacji nakładki.
 

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot, EngineHandle};
+use dangofbt_native_core::ui_prefs::OverlayPreferences;
 use dangofbt_overlay::Surface;
 use dangofbt_solver::ResetLifecycle;
 use dangofbt_state::ConfigStore;
@@ -31,16 +32,17 @@ impl App {
         }
     }
 
-    pub(super) fn set_features(&mut self, dashboard: bool, guide: bool) {
-        if self.dashboard != dashboard {
-            self.dashboard = dashboard;
-            self.notifications = Notifications::default();
+    pub(super) fn set_features(&mut self, prefs: &OverlayPreferences) {
+        self.notifications.set_preferences(prefs);
+        if self.dashboard != prefs.dashboard {
+            self.dashboard = prefs.dashboard;
+            self.notifications.clear();
             if let Some(session) = &mut self.session {
                 session.cancel_countdown();
             }
         }
-        self.guide = guide;
-        if !guide {
+        self.guide = prefs.guide;
+        if !self.guide {
             self.dismiss();
         }
     }
@@ -66,7 +68,7 @@ impl App {
     }
 
     pub(super) fn helper_lost(&mut self) {
-        self.notifications = Notifications::default();
+        self.notifications.clear();
         self.display.close();
         if let Some(session) = &mut self.session {
             session.cancel_countdown();

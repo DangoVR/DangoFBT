@@ -451,10 +451,42 @@ test("SteamVR overlay and calibration guide can each run on their own", async ()
   expect(app.accessibility(guide)?.checked).toBe("false");
 });
 
+test("SteamVR offline alerts retain the HID opt-in and leave low battery alerts independent", async () => {
+  const app = await open("./fixtures/steamvrLifecycleFixture.tsx", { platform: "windows", width: 1100, height: 1800 });
+  const overlay = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_overlay")}`;
+  const alerts = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_tracker_alerts")}`;
+  const hid = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_hid_tracker_alerts")}`;
+  const battery = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_low_battery_alerts")}`;
+  await app.waitFor(hid);
+  expect(app.accessibility(alerts)?.checked).toBe("true");
+  expect(app.accessibility(hid)?.checked).toBe("false");
+  await app.press(hid);
+  await app.waitUntil(() => app.accessibility(hid)?.checked === "true");
+  await app.press(alerts);
+  await app.waitUntil(() => !app.shows(hid));
+  expect(app.accessibility(battery)?.checked).toBe("true");
+  await app.press(battery);
+  await app.waitUntil(() => app.accessibility(battery)?.checked === "false");
+  expect(app.accessibility(alerts)?.checked).toBe("false");
+  await app.press(overlay);
+  await app.waitUntil(() => !app.shows(alerts));
+  expect(app.shows(battery)).toBe(false);
+  await app.press(overlay);
+  await app.waitFor(alerts);
+  expect(app.accessibility(alerts)?.checked).toBe("false");
+  expect(app.shows(hid)).toBe(false);
+  await app.press(alerts);
+  await app.waitUntil(() => app.accessibility(hid)?.checked === "true");
+  expect(app.accessibility(battery)?.checked).toBe("false");
+});
+
 test("macOS omits SteamVR overlay controls", async () => {
   const app = await open("./fixtures/steamvrLifecycleFixture.tsx", { platform: "macos", width: 1100, height: 1800 });
   await app.waitFor(`label:${NativeI18n.format("en", "settings-interface-behavior-close_with_steamvr")}`);
   expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_overlay")}`)).toBe(false);
+  expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_tracker_alerts")}`)).toBe(false);
+  expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_hid_tracker_alerts")}`)).toBe(false);
+  expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_low_battery_alerts")}`)).toBe(false);
   expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_calibration_guide")}`)).toBe(false);
 });
 

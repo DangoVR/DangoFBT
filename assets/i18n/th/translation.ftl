@@ -2776,7 +2776,11 @@ settings-interface-behavior-start_with_steamvr-description = ลงทะเบ�
 settings-interface-behavior-close_with_steamvr = ปิดพร้อม SteamVR
 settings-interface-behavior-close_with_steamvr-description = ออกจาก { -app-name } โดยอัตโนมัติหลังจาก SteamVR ปิดลงระหว่างการใช้งาน
 settings-interface-behavior-steamvr_overlay = แอปโอเวอร์เลย์ SteamVR
-settings-interface-behavior-steamvr_overlay-description = แดชบอร์ด SteamVR จะแสดงหน้าต่าง { -app-name } จากเดสก์ท็อป คุณจะยังได้รับการแจ้งเตือนเกี่ยวกับแทร็กเกอร์ใน VR
+settings-interface-behavior-steamvr_overlay-description = แดชบอร์ด SteamVR จะแสดงหน้าต่าง { -app-name } จากเดสก์ท็อป
+settings-interface-behavior-steamvr_tracker_alerts = แจ้งเตือนเมื่อแทร็กเกอร์ออฟไลน์
+settings-interface-behavior-steamvr_tracker_alerts-description = แสดงการแจ้งเตือนใน VR เมื่อแทร็กเกอร์ขาดการเชื่อมต่อหรือเชื่อมต่ออีกครั้ง
+settings-interface-behavior-steamvr_hid_tracker_alerts = รวมแทร็กเกอร์ HID ด้วย
+settings-interface-behavior-steamvr_low_battery_alerts = แจ้งเตือนเมื่อแบตเตอรี่แทร็กเกอร์ใกล้หมด
 settings-interface-behavior-steamvr_calibration_guide = คู่มือปรับเทียบใน VR
 settings-interface-behavior-steamvr_calibration_guide-description = แสดงขั้นตอนการปรับเทียบในแว่น VR คุณเริ่มปรับเทียบจากเดสก์ท็อปได้แม้จะปิดแอปโอเวอร์เลย์อยู่
 

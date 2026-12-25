@@ -2862,7 +2862,11 @@ settings-interface-behavior-start_with_steamvr-description = Registreeri { -app-
 settings-interface-behavior-close_with_steamvr = Sulge koos SteamVR-iga
 settings-interface-behavior-close_with_steamvr-description = Sulge { -app-name } automaatselt pärast seda, kui SteamVR seansi ajal suletakse.
 settings-interface-behavior-steamvr_overlay = SteamVR-i ülekatte rakendus
-settings-interface-behavior-steamvr_overlay-description = SteamVR-i juhtpaneelil kuvatakse töölaual olev { -app-name } aken. Jälgijate hoiatused ilmuvad endiselt VR-is.
+settings-interface-behavior-steamvr_overlay-description = SteamVR-i juhtpaneelil kuvatakse töölaual olev { -app-name } aken.
+settings-interface-behavior-steamvr_tracker_alerts = Jälgija ühenduse katkemise hoiatused
+settings-interface-behavior-steamvr_tracker_alerts-description = Kuva VR-is hoiatus, kui jälgija ühendus katkeb või taastub.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Kaasa ka HID-jälgijad
+settings-interface-behavior-steamvr_low_battery_alerts = Jälgijate tühjeneva aku hoiatused
 settings-interface-behavior-steamvr_calibration_guide = Kalibreerimisjuhend VR-is
 settings-interface-behavior-steamvr_calibration_guide-description = Näita kalibreerimisjuhiseid VR-prillides. Kalibreerimist saad alustada töölaualt ka siis, kui ülekatte rakendus on välja lülitatud.
 

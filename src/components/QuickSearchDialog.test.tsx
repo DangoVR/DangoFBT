@@ -26,6 +26,9 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     ["Custom fallback fonts", "/settings/appearance"],
     ["Date format", "/settings/appearance"],
     ["Gamepad navigation", "/settings/behavior"],
+    ["Tracker offline alerts", "/settings/behavior"],
+    ["Include HID trackers", "/settings/behavior"],
+    [NativeI18n.format("en", "settings-interface-behavior-steamvr_low_battery_alerts"), "/settings/behavior"],
     ["Custom feedback sounds", "/settings/behavior"],
     ["Show right panel", "/settings/home"],
     ["Tracker Assignment", "/onboarding/trackers-assign"],
@@ -45,6 +48,13 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
   const desktop = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"));
   const android = getSettingsSearchDestinations(getPlatformCapabilities("android", "phone"));
   const ios = getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad"));
+  const mac = getSettingsSearchDestinations(getPlatformCapabilities("macos", "desktop"));
+
+  for (const destinations of [mac, android, ios]) {
+    expect(destinations.some((d) => d.titleKey === "settings-interface-behavior-steamvr_tracker_alerts")).toBe(false);
+    expect(destinations.some((d) => d.titleKey === "settings-interface-behavior-steamvr_hid_tracker_alerts")).toBe(false);
+    expect(destinations.some((d) => d.titleKey === "settings-interface-behavior-steamvr_low_battery_alerts")).toBe(false);
+  }
 
   expect(desktop.some((d) => d.route === "/settings/remote-receivers")).toBe(true);
   expect(android.some((d) => d.route === "/settings/remote-receivers")).toBe(true);

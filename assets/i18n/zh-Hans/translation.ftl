@@ -2776,7 +2776,11 @@ settings-interface-behavior-start_with_steamvr-description = 将 { -app-name } �
 settings-interface-behavior-close_with_steamvr = 随 SteamVR 关闭
 settings-interface-behavior-close_with_steamvr-description = 在本次会话中检测到 SteamVR 关闭后自动退出 { -app-name }。
 settings-interface-behavior-steamvr_overlay = SteamVR 叠加层应用
-settings-interface-behavior-steamvr_overlay-description = SteamVR 仪表板会显示 { -app-name } 的桌面窗口。追踪器提醒仍会在 VR 中显示。
+settings-interface-behavior-steamvr_overlay-description = SteamVR 仪表板会显示 { -app-name } 的桌面窗口。
+settings-interface-behavior-steamvr_tracker_alerts = 追踪器离线提醒
+settings-interface-behavior-steamvr_tracker_alerts-description = 追踪器离线或重新连接时，在头显中显示提醒。
+settings-interface-behavior-steamvr_hid_tracker_alerts = 包括 HID 追踪器
+settings-interface-behavior-steamvr_low_battery_alerts = 追踪器低电量提醒
 settings-interface-behavior-steamvr_calibration_guide = VR 校准引导
 settings-interface-behavior-steamvr_calibration_guide-description = 在头显中显示校准步骤。即使关闭叠加层应用，也可以从桌面启动校准并在头显中查看引导。
 

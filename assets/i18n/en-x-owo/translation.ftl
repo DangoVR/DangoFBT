@@ -2849,7 +2849,11 @@ settings-interface-behavior-start_with_steamvr-description = Wegistew { -app-nam
 settings-interface-behavior-close_with_steamvr = Cwose with SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automaticawwy quit { -app-name } aftew SteamVR cwoses duwing a session~
 settings-interface-behavior-steamvr_overlay = SteamVR ovewway app
-settings-interface-behavior-steamvr_overlay-description = The SteamVR dashboawd shows the { -app-name } desktop window. Twackew awewts stiww appeaw in VR~
+settings-interface-behavior-steamvr_overlay-description = The SteamVR dashboawd shows the { -app-name } desktop window.
+settings-interface-behavior-steamvr_tracker_alerts = Twackew offwine awewts
+settings-interface-behavior-steamvr_tracker_alerts-description = Show an awewt in VR when a twackew disconnects ow weconnects~
+settings-interface-behavior-steamvr_hid_tracker_alerts = Incwude HID twackews
+settings-interface-behavior-steamvr_low_battery_alerts = Wow battewy awewts fow twackews
 settings-interface-behavior-steamvr_calibration_guide = In-VR cawibwation guide
 settings-interface-behavior-steamvr_calibration_guide-description = Show cawibwation instwuctions in youw headset. You can stawt cawibwation on the desktop even with the ovewway app off~
 

@@ -2909,7 +2909,11 @@ settings-interface-behavior-start_with_steamvr-description = Зарегистр�
 settings-interface-behavior-close_with_steamvr = Закрывать со SteamVR
 settings-interface-behavior-close_with_steamvr-description = Автоматически закрывать { -app-name } после завершения работы SteamVR в ходе сеанса.
 settings-interface-behavior-steamvr_overlay = Приложение оверлея SteamVR
-settings-interface-behavior-steamvr_overlay-description = Панель SteamVR показывает окно { -app-name } с рабочего стола. Уведомления о трекерах по-прежнему появляются в VR.
+settings-interface-behavior-steamvr_overlay-description = Панель SteamVR показывает окно { -app-name } с рабочего стола.
+settings-interface-behavior-steamvr_tracker_alerts = Уведомления об отключении трекеров
+settings-interface-behavior-steamvr_tracker_alerts-description = Показывать уведомление в VR, когда трекер отключается или снова подключается.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Включить трекеры HID
+settings-interface-behavior-steamvr_low_battery_alerts = Уведомления о низком заряде трекеров
 settings-interface-behavior-steamvr_calibration_guide = Руководство по калибровке в VR
 settings-interface-behavior-steamvr_calibration_guide-description = Показывать инструкции по калибровке в шлеме. Калибровку можно запустить с рабочего стола даже при отключённом оверлее.
 

@@ -2793,7 +2793,11 @@ settings-interface-behavior-start_with_steamvr-description = Đăng ký { -app-n
 settings-interface-behavior-close_with_steamvr = Đóng cùng SteamVR
 settings-interface-behavior-close_with_steamvr-description = Tự động thoát { -app-name } sau khi SteamVR đóng trong phiên làm việc.
 settings-interface-behavior-steamvr_overlay = Ứng dụng lớp phủ SteamVR
-settings-interface-behavior-steamvr_overlay-description = Bảng điều khiển SteamVR hiển thị cửa sổ { -app-name } từ màn hình máy tính. Cảnh báo về tracker vẫn xuất hiện trong VR.
+settings-interface-behavior-steamvr_overlay-description = Bảng điều khiển SteamVR hiển thị cửa sổ { -app-name } từ màn hình máy tính.
+settings-interface-behavior-steamvr_tracker_alerts = Cảnh báo tracker mất kết nối
+settings-interface-behavior-steamvr_tracker_alerts-description = Hiển thị cảnh báo trong VR khi tracker mất kết nối hoặc kết nối lại.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Bao gồm cả tracker HID
+settings-interface-behavior-steamvr_low_battery_alerts = Cảnh báo pin yếu cho tracker
 settings-interface-behavior-steamvr_calibration_guide = Hướng dẫn hiệu chỉnh trong VR
 settings-interface-behavior-steamvr_calibration_guide-description = Hiển thị hướng dẫn hiệu chỉnh trong kính VR. Bạn có thể bắt đầu hiệu chỉnh từ màn hình máy tính ngay cả khi đã tắt ứng dụng lớp phủ.
 

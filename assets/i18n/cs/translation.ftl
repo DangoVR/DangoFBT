@@ -2905,7 +2905,11 @@ settings-interface-behavior-start_with_steamvr-description = Zaregistruje { -app
 settings-interface-behavior-close_with_steamvr = Zavřít se SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automaticky ukončit aplikaci { -app-name } poté, co se během relace zavře SteamVR.
 settings-interface-behavior-steamvr_overlay = Překryvná aplikace SteamVR
-settings-interface-behavior-steamvr_overlay-description = Panel SteamVR zobrazuje okno aplikace { -app-name } z plochy. Upozornění na stav trackerů se dál zobrazují ve VR.
+settings-interface-behavior-steamvr_overlay-description = Panel SteamVR zobrazuje okno aplikace { -app-name } z plochy.
+settings-interface-behavior-steamvr_tracker_alerts = Upozornění na odpojení trackeru
+settings-interface-behavior-steamvr_tracker_alerts-description = Zobrazit upozornění ve VR, když se tracker odpojí nebo znovu připojí.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Zahrnout i HID trackery
+settings-interface-behavior-steamvr_low_battery_alerts = Upozornění na slabou baterii trackerů
 settings-interface-behavior-steamvr_calibration_guide = Průvodce kalibrací ve VR
 settings-interface-behavior-steamvr_calibration_guide-description = Zobrazí pokyny ke kalibraci v headsetu. Kalibraci můžete spustit z počítače i při vypnuté překryvné aplikaci.
 

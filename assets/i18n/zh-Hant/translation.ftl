@@ -2785,7 +2785,11 @@ settings-interface-behavior-start_with_steamvr-description = 將 { -app-name } �
 settings-interface-behavior-close_with_steamvr = 隨 SteamVR 關閉
 settings-interface-behavior-close_with_steamvr-description = 在工作階段期間 SteamVR 關閉後，自動結束 { -app-name }。
 settings-interface-behavior-steamvr_overlay = SteamVR 覆蓋層應用程式
-settings-interface-behavior-steamvr_overlay-description = SteamVR 儀表板會顯示 { -app-name } 的桌面視窗。追蹤器提醒仍會在 VR 中顯示。
+settings-interface-behavior-steamvr_overlay-description = SteamVR 儀表板會顯示 { -app-name } 的桌面視窗。
+settings-interface-behavior-steamvr_tracker_alerts = 追蹤器離線提醒
+settings-interface-behavior-steamvr_tracker_alerts-description = 追蹤器離線或重新連線時，在頭戴式顯示器中顯示提醒。
+settings-interface-behavior-steamvr_hid_tracker_alerts = 包括 HID 追蹤器
+settings-interface-behavior-steamvr_low_battery_alerts = 追蹤器低電量提醒
 settings-interface-behavior-steamvr_calibration_guide = VR 校正引導
 settings-interface-behavior-steamvr_calibration_guide-description = 在頭戴式裝置中顯示校正步驟。即使關閉覆蓋層應用程式，也可以從桌面啟動校正並在頭戴式裝置中查看引導。
 

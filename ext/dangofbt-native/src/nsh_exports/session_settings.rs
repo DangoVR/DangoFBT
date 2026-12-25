@@ -307,7 +307,14 @@ impl DangoFbtEngineSession {
         }
         if matches!(
             changed_key,
-            None | Some("locale" | "steamVrOverlay" | "steamVrCalibrationGuide")
+            None | Some(
+                "locale"
+                    | "steamVrOverlay"
+                    | "steamVrTrackerAlerts"
+                    | "steamVrHidTrackerAlerts"
+                    | "steamVrLowBatteryAlerts"
+                    | "steamVrCalibrationGuide"
+            )
         ) {
             update_overlay_preferences(OverlayPreferences::from_preferences(&self.preferences));
         }

@@ -4,7 +4,19 @@ use dangofbt_domain::{
     RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
 };
 use dangofbt_host::{HostOptions, RunningServer};
+use dangofbt_native_core::ui_prefs::OverlayPreferences;
 use dangofbt_solver::{StepIssue, StepMountingAlgorithm, StepProgress};
+
+fn features(dashboard: bool, guide: bool) -> OverlayPreferences {
+    OverlayPreferences {
+        dashboard,
+        guide,
+        tracker_alerts: true,
+        hid_tracker_alerts: false,
+        low_battery_alerts: true,
+        locale: "en".into(),
+    }
+}
 
 fn completed() -> (Session, CalibrationStatusSnapshot) {
     let mut progress = StepProgress {
@@ -417,7 +429,7 @@ fn dashboard_and_guide_can_run_independently() {
     running.step_mounting_lifecycle = ResetLifecycle::Running;
     running.step_mounting_status = StepMountingStatus::Recording;
 
-    app.set_features(false, false);
+    app.set_features(&features(false, false));
     assert_eq!(
         app.panel(&engine, &running, "en", now).1.surface,
         Surface::Idle
@@ -425,7 +437,7 @@ fn dashboard_and_guide_can_run_independently() {
     assert!(app.standby());
     assert!(!app.needs_helper(&engine));
 
-    app.set_features(false, true);
+    app.set_features(&features(false, true));
     assert!(!app.needs_helper(&engine));
     assert!(app.standby());
     let (attempt, panel) = app.panel(&engine, &running, "en", now);
@@ -444,7 +456,7 @@ fn dashboard_and_guide_can_run_independently() {
     };
     assert!(app.accepts(&update, retry));
 
-    app.set_features(true, false);
+    app.set_features(&features(true, false));
     assert!(!app.accepts(&update, retry));
     let mut previous = Some(running.clone());
     let (idle_attempt, idle) = app
@@ -460,13 +472,13 @@ fn dashboard_and_guide_can_run_independently() {
     assert_eq!(idle_attempt, 0);
     assert_eq!(idle.surface, Surface::Idle);
     assert!(idle.controls().next().is_none());
-    app.set_features(true, true);
+    app.set_features(&features(true, true));
     assert!(
         app.panel(&engine, &running, "en", now)
             .1
             .offers(Action::Retry)
     );
-    app.set_features(false, true);
+    app.set_features(&features(false, true));
     assert_eq!(
         app.panel(&engine, &running, "en", now).1.surface,
         Surface::Floating
@@ -609,14 +621,14 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let attempt = engine.calibration_status().step_attempt_id;
-    app.set_features(false, false);
+    app.set_features(&features(false, false));
     assert!(!app.needs_helper(&engine));
-    app.set_features(false, true);
+    app.set_features(&features(false, true));
     assert!(app.needs_helper(&engine));
     select(&mut app, Action::Settings);
     select(&mut app, Action::Back);
     select(&mut app, Action::Pause);
-    app.set_features(true, true);
+    app.set_features(&features(true, true));
     assert!(engine.calibration_status().measurement_paused);
     assert!(!engine.overview_snapshot().tracking_paused);
     feed();

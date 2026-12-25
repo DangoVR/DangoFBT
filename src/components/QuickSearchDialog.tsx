@@ -182,6 +182,9 @@ function buildSettingsMessages(
           "settings-interface-behavior-close_with_steamvr",
           ...(steamVrOutputs ? [
             "settings-interface-behavior-steamvr_overlay",
+            "settings-interface-behavior-steamvr_tracker_alerts",
+            "settings-interface-behavior-steamvr_hid_tracker_alerts",
+            "settings-interface-behavior-steamvr_low_battery_alerts",
             "settings-interface-behavior-steamvr_calibration_guide",
           ] : []),
           "settings-general-interface-discord_presence",

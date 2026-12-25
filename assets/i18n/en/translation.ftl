@@ -2918,7 +2918,11 @@ settings-interface-behavior-start_with_steamvr-description = Register { -app-nam
 settings-interface-behavior-close_with_steamvr = Close with SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatically quit { -app-name } after SteamVR closes during a session.
 settings-interface-behavior-steamvr_overlay = SteamVR overlay app
-settings-interface-behavior-steamvr_overlay-description = The SteamVR dashboard shows the { -app-name } desktop window. Tracker alerts still appear in VR.
+settings-interface-behavior-steamvr_overlay-description = The SteamVR dashboard shows the { -app-name } desktop window.
+settings-interface-behavior-steamvr_tracker_alerts = Tracker offline alerts
+settings-interface-behavior-steamvr_tracker_alerts-description = Show an alert in VR when a tracker disconnects or reconnects.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Include HID trackers
+settings-interface-behavior-steamvr_low_battery_alerts = Low battery alerts for trackers
 settings-interface-behavior-steamvr_calibration_guide = In-VR calibration guide
 settings-interface-behavior-steamvr_calibration_guide-description = Show calibration instructions in your headset. You can start calibration on the desktop even with the overlay app off.
 

@@ -2768,7 +2768,11 @@ settings-interface-behavior-start_with_steamvr-description = { -app-name } を S
 settings-interface-behavior-close_with_steamvr = SteamVR の終了時に閉じる
 settings-interface-behavior-close_with_steamvr-description = セッション中に SteamVR が終了すると、{ -app-name } を自動的に終了します。
 settings-interface-behavior-steamvr_overlay = SteamVR オーバーレイアプリ
-settings-interface-behavior-steamvr_overlay-description = SteamVR ダッシュボードにデスクトップ上の { -app-name } のウィンドウを表示します。トラッカーの通知は引き続き VR 内に表示されます。
+settings-interface-behavior-steamvr_overlay-description = SteamVR ダッシュボードにデスクトップ上の { -app-name } のウィンドウを表示します。
+settings-interface-behavior-steamvr_tracker_alerts = トラッカーの切断通知
+settings-interface-behavior-steamvr_tracker_alerts-description = トラッカーの接続が切れたときや再接続したときに、VR 内に通知を表示します。
+settings-interface-behavior-steamvr_hid_tracker_alerts = HID トラッカーも含める
+settings-interface-behavior-steamvr_low_battery_alerts = トラッカーのバッテリー残量低下通知
 settings-interface-behavior-steamvr_calibration_guide = VR 内のキャリブレーションガイド
 settings-interface-behavior-steamvr_calibration_guide-description = ヘッドセットにキャリブレーション手順を表示します。オーバーレイアプリがオフでも、デスクトップからキャリブレーションを開始できます。
 

@@ -2873,7 +2873,11 @@ settings-interface-behavior-start_with_steamvr-description = Registrira { -app-n
 settings-interface-behavior-close_with_steamvr = Zatvori uz SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatski zatvara { -app-name } nakon što se SteamVR zatvori tijekom sesije.
 settings-interface-behavior-steamvr_overlay = Aplikacija preklopa za SteamVR
-settings-interface-behavior-steamvr_overlay-description = Nadzorna ploča SteamVR-a prikazuje prozor aplikacije { -app-name } s radne površine. Upozorenja o trackerima i dalje se prikazuju u VR-u.
+settings-interface-behavior-steamvr_overlay-description = Nadzorna ploča SteamVR-a prikazuje prozor aplikacije { -app-name } s radne površine.
+settings-interface-behavior-steamvr_tracker_alerts = Upozorenja o prekidu veze s trackerom
+settings-interface-behavior-steamvr_tracker_alerts-description = Prikaži upozorenje u VR-u kad tracker izgubi vezu ili se ponovno poveže.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Uključi i HID trackere
+settings-interface-behavior-steamvr_low_battery_alerts = Upozorenja o slaboj bateriji trackera
 settings-interface-behavior-steamvr_calibration_guide = Vodič za kalibraciju u VR-u
 settings-interface-behavior-steamvr_calibration_guide-description = Prikaži upute za kalibraciju u VR naočalama. Kalibraciju možeš pokrenuti s radne površine i kada je aplikacija preklopa isključena.
 

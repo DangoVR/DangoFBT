@@ -2897,7 +2897,11 @@ settings-interface-behavior-start_with_steamvr-description = Užregistruoti { -a
 settings-interface-behavior-close_with_steamvr = Uždaryti su „SteamVR“
 settings-interface-behavior-close_with_steamvr-description = Automatiškai uždaryti { -app-name }, kai seanso metu uždaroma „SteamVR“.
 settings-interface-behavior-steamvr_overlay = „SteamVR“ perdangos programa
-settings-interface-behavior-steamvr_overlay-description = „SteamVR“ valdymo skydelyje rodomas „{ -app-name }“ langas iš darbalaukio. Pranešimai apie sekiklius ir toliau rodomi VR aplinkoje.
+settings-interface-behavior-steamvr_overlay-description = „SteamVR“ valdymo skydelyje rodomas „{ -app-name }“ langas iš darbalaukio.
+settings-interface-behavior-steamvr_tracker_alerts = Pranešimai apie sekiklių atsijungimą
+settings-interface-behavior-steamvr_tracker_alerts-description = Rodyti pranešimą VR aplinkoje, kai sekiklis atsijungia arba vėl prisijungia.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Įtraukti HID sekiklius
+settings-interface-behavior-steamvr_low_battery_alerts = Įspėjimai apie senkančias sekiklių baterijas
 settings-interface-behavior-steamvr_calibration_guide = Kalibravimo vadovas VR aplinkoje
 settings-interface-behavior-steamvr_calibration_guide-description = Rodyti kalibravimo instrukcijas VR akiniuose. Kalibravimą galite pradėti darbalaukyje net ir išjungę perdangos programą.
 

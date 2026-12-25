@@ -307,7 +307,7 @@ fn supervise(
     let config = dangofbt_state::ConfigStore::new(engine.config_dir());
     let mut preferences = OverlayPreferences::load(&config);
     let mut app = App::new(config);
-    app.set_features(preferences.dashboard, preferences.guide);
+    app.set_features(&preferences);
     let mut child: Option<OverlayProcess> = None;
     let mut message = Message::default();
     let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
@@ -329,7 +329,7 @@ fn supervise(
             #[cfg(windows)]
             startup.settings_changed(&preferences, &next);
             restart |= next.dashboard != preferences.dashboard;
-            app.set_features(next.dashboard, next.guide);
+            app.set_features(&next);
             preferences = next;
             changed = true;
         }
@@ -897,6 +897,9 @@ mod tests {
         let preferences = |dashboard, guide| OverlayPreferences {
             dashboard,
             guide,
+            tracker_alerts: true,
+            hid_tracker_alerts: false,
+            low_battery_alerts: true,
             locale: "en".into(),
         };
         let now = Instant::now();

@@ -911,6 +911,29 @@ export function BehaviorSettings(
               label={t("settings-interface-behavior-steamvr_overlay")}
               description={t("settings-interface-behavior-steamvr_overlay-description")}
             />
+            <If when={form.value("steamVrOverlay")}>
+              <SettingSwitch
+                form={form}
+                name="steamVrTrackerAlerts"
+                defaultValue={true}
+                label={t("settings-interface-behavior-steamvr_tracker_alerts")}
+                description={t("settings-interface-behavior-steamvr_tracker_alerts-description")}
+              />
+              <If when={form.value("steamVrTrackerAlerts")}>
+                <SettingSwitch
+                  form={form}
+                  name="steamVrHidTrackerAlerts"
+                  defaultValue={false}
+                  label={t("settings-interface-behavior-steamvr_hid_tracker_alerts")}
+                />
+              </If>
+              <SettingSwitch
+                form={form}
+                name="steamVrLowBatteryAlerts"
+                defaultValue={true}
+                label={t("settings-interface-behavior-steamvr_low_battery_alerts")}
+              />
+            </If>
             <SettingSwitch
               form={form}
               name="steamVrCalibrationGuide"

@@ -2938,7 +2938,11 @@ settings-interface-behavior-start_with_steamvr-description = تسجيل { -app-n
 settings-interface-behavior-close_with_steamvr = الإغلاق مع SteamVR
 settings-interface-behavior-close_with_steamvr-description = إنهاء { -app-name } تلقائيًا بعد إغلاق SteamVR أثناء الجلسة.
 settings-interface-behavior-steamvr_overlay = تطبيق تراكب SteamVR
-settings-interface-behavior-steamvr_overlay-description = تعرض لوحة تحكم SteamVR نافذة { -app-name } على سطح المكتب. وتظل تنبيهات أجهزة التعقب ظاهرة في الواقع الافتراضي.
+settings-interface-behavior-steamvr_overlay-description = تعرض لوحة تحكم SteamVR نافذة { -app-name } على سطح المكتب.
+settings-interface-behavior-steamvr_tracker_alerts = تنبيهات انقطاع اتصال أجهزة التعقب
+settings-interface-behavior-steamvr_tracker_alerts-description = عرض تنبيه في الواقع الافتراضي عند انقطاع اتصال جهاز تعقب أو إعادة اتصاله.
+settings-interface-behavior-steamvr_hid_tracker_alerts = تضمين أجهزة التعقب من نوع HID
+settings-interface-behavior-steamvr_low_battery_alerts = تنبيهات انخفاض شحن بطاريات أجهزة التعقب
 settings-interface-behavior-steamvr_calibration_guide = دليل المعايرة في الواقع الافتراضي
 settings-interface-behavior-steamvr_calibration_guide-description = اعرض إرشادات المعايرة في النظارة. يمكنك بدء المعايرة من سطح المكتب حتى عند تعطيل تطبيق التراكب.
 

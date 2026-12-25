@@ -69,6 +69,9 @@ export interface SettingValues {
   startWithSteamVr: boolean;
   closeWithSteamVr: boolean;
   steamVrOverlay: boolean;
+  steamVrTrackerAlerts: boolean;
+  steamVrHidTrackerAlerts: boolean;
+  steamVrLowBatteryAlerts: boolean;
   steamVrCalibrationGuide: boolean;
   fastMode: boolean;
   resetSounds: boolean;

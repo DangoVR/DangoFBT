@@ -2847,7 +2847,11 @@ settings-interface-behavior-start_with_steamvr-description = Rekisteröi { -app-
 settings-interface-behavior-close_with_steamvr = Sulje SteamVR:n kanssa
 settings-interface-behavior-close_with_steamvr-description = Lopeta { -app-name } automaattisesti, kun SteamVR sulkeutuu istunnon aikana.
 settings-interface-behavior-steamvr_overlay = SteamVR-peittokuvasovellus
-settings-interface-behavior-steamvr_overlay-description = SteamVR:n hallintapaneeli näyttää { -app-name }-sovelluksen työpöytäikkunan. Jäljittimien varoitukset näkyvät edelleen VR:ssä.
+settings-interface-behavior-steamvr_overlay-description = SteamVR:n hallintapaneeli näyttää { -app-name }-sovelluksen työpöytäikkunan.
+settings-interface-behavior-steamvr_tracker_alerts = Ilmoitukset jäljittimien yhteyskatkoista
+settings-interface-behavior-steamvr_tracker_alerts-description = Näytä ilmoitus VR:ssä, kun jäljittimen yhteys katkeaa tai palautuu.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Sisällytä HID-jäljittimet
+settings-interface-behavior-steamvr_low_battery_alerts = Jäljittimien vähäisen akkuvirran varoitukset
 settings-interface-behavior-steamvr_calibration_guide = Kalibrointiopas VR:ssä
 settings-interface-behavior-steamvr_calibration_guide-description = Näytä kalibrointiohjeet VR-laseissa. Voit aloittaa kalibroinnin työpöydältä, vaikka peittokuvasovellus olisi pois käytöstä.
 

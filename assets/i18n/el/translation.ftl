@@ -2862,7 +2862,11 @@ settings-interface-behavior-start_with_steamvr-description = Καταχωρίσ�
 settings-interface-behavior-close_with_steamvr = Κλείσιμο με το SteamVR
 settings-interface-behavior-close_with_steamvr-description = Αυτόματη έξοδος από το { -app-name } μετά το κλείσιμο του SteamVR κατά τη διάρκεια μιας συνεδρίας.
 settings-interface-behavior-steamvr_overlay = Εφαρμογή επικάλυψης SteamVR
-settings-interface-behavior-steamvr_overlay-description = Ο πίνακας ελέγχου του SteamVR δείχνει το παράθυρο του { -app-name } από την επιφάνεια εργασίας. Οι ειδοποιήσεις για τους ανιχνευτές συνεχίζουν να εμφανίζονται σε VR.
+settings-interface-behavior-steamvr_overlay-description = Ο πίνακας ελέγχου του SteamVR δείχνει το παράθυρο του { -app-name } από την επιφάνεια εργασίας.
+settings-interface-behavior-steamvr_tracker_alerts = Ειδοποιήσεις αποσύνδεσης ανιχνευτών
+settings-interface-behavior-steamvr_tracker_alerts-description = Εμφάνιση ειδοποίησης σε VR όταν ένας ανιχνευτής αποσυνδέεται ή επανασυνδέεται.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Συμπερίληψη ανιχνευτών HID
+settings-interface-behavior-steamvr_low_battery_alerts = Ειδοποιήσεις χαμηλής μπαταρίας ανιχνευτών
 settings-interface-behavior-steamvr_calibration_guide = Οδηγός βαθμονόμησης σε VR
 settings-interface-behavior-steamvr_calibration_guide-description = Εμφανίζει οδηγίες βαθμονόμησης στο σετ VR. Μπορείτε να ξεκινήσετε τη βαθμονόμηση από την επιφάνεια εργασίας ακόμη και με την εφαρμογή επικάλυψης απενεργοποιημένη.
 

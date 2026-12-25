@@ -2836,7 +2836,11 @@ settings-interface-behavior-start_with_steamvr-description = Registra o { -app-n
 settings-interface-behavior-close_with_steamvr = Fechar com o SteamVR
 settings-interface-behavior-close_with_steamvr-description = Fecha o { -app-name } automaticamente após o encerramento do SteamVR durante uma sessão.
 settings-interface-behavior-steamvr_overlay = Aplicativo de sobreposição do SteamVR
-settings-interface-behavior-steamvr_overlay-description = O painel do SteamVR mostra a janela do { -app-name } na área de trabalho. Os alertas dos rastreadores continuam aparecendo em RV.
+settings-interface-behavior-steamvr_overlay-description = O painel do SteamVR mostra a janela do { -app-name } na área de trabalho.
+settings-interface-behavior-steamvr_tracker_alerts = Alertas de desconexão de rastreadores
+settings-interface-behavior-steamvr_tracker_alerts-description = Mostrar um alerta em RV quando um rastreador se desconectar ou se reconectar.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Incluir rastreadores HID
+settings-interface-behavior-steamvr_low_battery_alerts = Alertas de bateria fraca dos rastreadores
 settings-interface-behavior-steamvr_calibration_guide = Guia de calibração em RV
 settings-interface-behavior-steamvr_calibration_guide-description = Mostra as instruções de calibração no headset. Você pode iniciar a calibração pela área de trabalho mesmo com o aplicativo de sobreposição desativado.
 

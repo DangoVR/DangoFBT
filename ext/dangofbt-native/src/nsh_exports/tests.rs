@@ -1585,6 +1585,9 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         ("uiScalePercent", json!(115)),
         ("setupWizardHandled", json!(true)),
         ("steamVrOverlay", json!(false)),
+        ("steamVrTrackerAlerts", json!(false)),
+        ("steamVrHidTrackerAlerts", json!(true)),
+        ("steamVrLowBatteryAlerts", json!(false)),
         ("steamVrCalibrationGuide", json!(false)),
     ] {
         session.set_preference(key.to_owned(), value).unwrap();
@@ -1593,6 +1596,8 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         "steamVrOverlay": false, "steamVrCalibrationGuide": false,
+        "steamVrTrackerAlerts": false, "steamVrHidTrackerAlerts": true,
+        "steamVrLowBatteryAlerts": false,
         "updateChannel": default_update_channel(),
         "installedUpdateChannel": default_update_channel(),
         "autoCheckUpdates": true,
@@ -1624,15 +1629,47 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
 }
 
 #[test]
-fn overlay_preferences_are_independent_and_gui_reset_restores_both() {
+fn overlay_preferences_are_independent_and_gui_reset_restores_defaults() {
     let directory = TestConfigDir::new();
+    fs::write(
+        directory.0.join("ui_preferences.json"),
+        r#"{"steamVrOverlay":true,"steamVrCalibrationGuide":false}"#,
+    )
+    .unwrap();
     let mut session = directory.session();
     let set = |session: &mut DangoFbtEngineSession, key: &str, value| {
         session.set_preference(key.into(), json!(value)).unwrap();
     };
-    let defaults = session.get_preferences();
-    assert_eq!(defaults["steamVrOverlay"], false);
-    assert_eq!(defaults["steamVrCalibrationGuide"], true);
+    let original = dangofbt_native_core::ui_prefs::OverlayPreferences::load(&session.config);
+    assert!(original.dashboard);
+    assert!(!original.guide);
+    assert!(original.tracker_alerts);
+    assert!(!original.hid_tracker_alerts);
+    assert!(original.low_battery_alerts);
+
+    set(&mut session, "steamVrHidTrackerAlerts", true);
+    set(&mut session, "steamVrTrackerAlerts", false);
+    let saved = dangofbt_native_core::ui_prefs::OverlayPreferences::load(&session.config);
+    assert!(saved.dashboard);
+    assert!(!saved.guide);
+    assert!(!saved.tracker_alerts);
+    assert!(saved.hid_tracker_alerts);
+    assert!(saved.low_battery_alerts);
+
+    set(&mut session, "steamVrLowBatteryAlerts", false);
+    let saved = dangofbt_native_core::ui_prefs::OverlayPreferences::load(&session.config);
+    assert!(!saved.low_battery_alerts);
+    assert!(!saved.tracker_alerts);
+    assert!(saved.hid_tracker_alerts);
+
+    session.reset_settings("gui".into()).unwrap();
+    let saved = directory.session().get_preferences();
+    assert_eq!(saved["steamVrOverlay"], false);
+    assert_eq!(saved["steamVrCalibrationGuide"], true);
+    assert_eq!(saved["steamVrTrackerAlerts"], true);
+    assert_eq!(saved["steamVrHidTrackerAlerts"], false);
+    assert_eq!(saved["steamVrLowBatteryAlerts"], true);
+
     set(&mut session, "steamVrOverlay", true);
     let saved = directory.session().get_preferences();
     assert_eq!(saved["steamVrOverlay"], true);
@@ -1641,10 +1678,6 @@ fn overlay_preferences_are_independent_and_gui_reset_restores_both() {
     let saved = directory.session().get_preferences();
     assert_eq!(saved["steamVrOverlay"], true);
     assert_eq!(saved["steamVrCalibrationGuide"], false);
-    session.reset_settings("gui".into()).unwrap();
-    let saved = directory.session().get_preferences();
-    assert_eq!(saved["steamVrOverlay"], false);
-    assert_eq!(saved["steamVrCalibrationGuide"], true);
 }
 
 #[test]
@@ -1720,7 +1753,9 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     let directory = TestConfigDir::new();
     fs::write(
         directory.0.join("ui_preferences.json"),
-        r#"{"themeId":null,"locale":"unknown","fastMode":1,"setupWizardHandled":"true","homeLayout":"table"}"#,
+        r#"{"themeId":null,"locale":"unknown","fastMode":1,"setupWizardHandled":"true",
+            "homeLayout":"table","steamVrTrackerAlerts":"false","steamVrHidTrackerAlerts":1,
+            "steamVrLowBatteryAlerts":"false"}"#,
     )
     .unwrap();
     let mut session = directory.session();
@@ -1731,6 +1766,8 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
             "steamVrOverlay": false, "steamVrCalibrationGuide": true,
+            "steamVrTrackerAlerts": true, "steamVrHidTrackerAlerts": false,
+            "steamVrLowBatteryAlerts": true,
             "updateChannel": default_update_channel(),
             "installedUpdateChannel": default_update_channel(),
             "autoCheckUpdates": true,

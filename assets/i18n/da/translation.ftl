@@ -2847,7 +2847,11 @@ settings-interface-behavior-start_with_steamvr-description = Registrer { -app-na
 settings-interface-behavior-close_with_steamvr = Luk med SteamVR
 settings-interface-behavior-close_with_steamvr-description = Afslut automatisk { -app-name }, når SteamVR lukker under en session.
 settings-interface-behavior-steamvr_overlay = SteamVR-overlayapp
-settings-interface-behavior-steamvr_overlay-description = SteamVR-panelet viser { -app-name }-vinduet fra skrivebordet. Du får stadig besked om trackerne i VR.
+settings-interface-behavior-steamvr_overlay-description = SteamVR-panelet viser { -app-name }-vinduet fra skrivebordet.
+settings-interface-behavior-steamvr_tracker_alerts = Besked om afbrudt forbindelse til trackere
+settings-interface-behavior-steamvr_tracker_alerts-description = Vis en besked i VR, når en tracker mister forbindelsen eller bliver tilsluttet igen.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Medtag HID-trackere
+settings-interface-behavior-steamvr_low_battery_alerts = Advarsler om lavt batteriniveau på trackere
 settings-interface-behavior-steamvr_calibration_guide = Kalibreringsguide i VR
 settings-interface-behavior-steamvr_calibration_guide-description = Vis kalibreringstrin i headsettet. Du kan starte kalibreringen på computeren, selv når overlayappen er slået fra.
 

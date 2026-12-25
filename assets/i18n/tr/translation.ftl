@@ -2846,7 +2846,11 @@ settings-interface-behavior-start_with_steamvr-description = SteamVR başladığ
 settings-interface-behavior-close_with_steamvr = SteamVR ile kapat
 settings-interface-behavior-close_with_steamvr-description = Bir oturum sırasında SteamVR kapandıktan sonra { -app-name } uygulamasını otomatik olarak kapatır.
 settings-interface-behavior-steamvr_overlay = SteamVR katman uygulaması
-settings-interface-behavior-steamvr_overlay-description = SteamVR paneli, { -app-name } uygulamasının masaüstü penceresini gösterir. Takipçi uyarıları VR’da görünmeye devam eder.
+settings-interface-behavior-steamvr_overlay-description = SteamVR paneli, { -app-name } uygulamasının masaüstü penceresini gösterir.
+settings-interface-behavior-steamvr_tracker_alerts = Takipçi bağlantısı kesildiğinde uyar
+settings-interface-behavior-steamvr_tracker_alerts-description = Takipçinin bağlantısı kesildiğinde veya takipçi yeniden bağlandığında VR’da uyarı göster.
+settings-interface-behavior-steamvr_hid_tracker_alerts = HID takipçilerini de dahil et
+settings-interface-behavior-steamvr_low_battery_alerts = Takipçiler için düşük pil uyarıları
 settings-interface-behavior-steamvr_calibration_guide = VR kalibrasyon kılavuzu
 settings-interface-behavior-steamvr_calibration_guide-description = Kalibrasyon adımlarını VR gözlüğünde göster. Katman uygulaması kapalıyken bile kalibrasyonu masaüstünden başlatabilirsiniz.
 

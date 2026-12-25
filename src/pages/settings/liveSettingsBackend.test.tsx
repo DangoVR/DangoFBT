@@ -209,12 +209,24 @@ test("liveSettingsBackend hydrates startWithSteamVr, guards errors on sync, pers
   expect(backend.values?.()?.closeWithSteamVr).toBe(true);
 
   expect(backend.values?.()?.steamVrOverlay).toBe(false);
+  expect(backend.values?.()?.steamVrTrackerAlerts).toBe(true);
+  expect(backend.values?.()?.steamVrHidTrackerAlerts).toBe(false);
+  expect(backend.values?.()?.steamVrLowBatteryAlerts).toBe(true);
   expect(backend.values?.()?.steamVrCalibrationGuide).toBe(true);
   await backend.set!("steamVrOverlay", true, 3);
+  await backend.set!("steamVrHidTrackerAlerts", true, 3);
+  await backend.set!("steamVrTrackerAlerts", false, 3);
+  await backend.set!("steamVrLowBatteryAlerts", false, 3);
   await backend.set!("steamVrCalibrationGuide", false, 3);
   expect(storedPrefs.steamVrOverlay).toBe(true);
+  expect(storedPrefs.steamVrTrackerAlerts).toBe(false);
+  expect(storedPrefs.steamVrHidTrackerAlerts).toBe(true);
+  expect(storedPrefs.steamVrLowBatteryAlerts).toBe(false);
   expect(storedPrefs.steamVrCalibrationGuide).toBe(false);
   expect(backend.values?.()?.steamVrOverlay).toBe(true);
+  expect(backend.values?.()?.steamVrTrackerAlerts).toBe(false);
+  expect(backend.values?.()?.steamVrHidTrackerAlerts).toBe(true);
+  expect(backend.values?.()?.steamVrLowBatteryAlerts).toBe(false);
   expect(backend.values?.()?.steamVrCalibrationGuide).toBe(false);
 
   // Resetting GUI preferences also disables SteamVR autolaunch.
@@ -224,6 +236,9 @@ test("liveSettingsBackend hydrates startWithSteamVr, guards errors on sync, pers
   expect(backend.values?.()?.startWithSteamVr).toBe(false);
   expect(backend.values?.()?.closeWithSteamVr).toBe(false);
   expect(backend.values?.()?.steamVrOverlay).toBe(false);
+  expect(backend.values?.()?.steamVrTrackerAlerts).toBe(true);
+  expect(backend.values?.()?.steamVrHidTrackerAlerts).toBe(false);
+  expect(backend.values?.()?.steamVrLowBatteryAlerts).toBe(true);
   expect(backend.values?.()?.steamVrCalibrationGuide).toBe(true);
 });
 

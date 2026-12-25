@@ -2852,7 +2852,11 @@ settings-interface-behavior-start_with_steamvr-description = Enregistrer { -app-
 settings-interface-behavior-close_with_steamvr = Fermer avec SteamVR
 settings-interface-behavior-close_with_steamvr-description = Quitter automatiquement { -app-name } après la fermeture de SteamVR au cours d'une session.
 settings-interface-behavior-steamvr_overlay = Application de superposition SteamVR
-settings-interface-behavior-steamvr_overlay-description = Le tableau de bord SteamVR affiche la fenêtre de { -app-name } telle qu’elle apparaît sur le bureau. Les alertes des capteurs restent visibles en VR.
+settings-interface-behavior-steamvr_overlay-description = Le tableau de bord SteamVR affiche la fenêtre de { -app-name } telle qu’elle apparaît sur le bureau.
+settings-interface-behavior-steamvr_tracker_alerts = Alertes de déconnexion des capteurs
+settings-interface-behavior-steamvr_tracker_alerts-description = Afficher une alerte en VR lorsqu’un capteur se déconnecte ou se reconnecte.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Inclure les capteurs HID
+settings-interface-behavior-steamvr_low_battery_alerts = Alertes de batterie faible des capteurs
 settings-interface-behavior-steamvr_calibration_guide = Guide de calibration en VR
 settings-interface-behavior-steamvr_calibration_guide-description = Affiche les instructions de calibration dans le casque. Vous pouvez lancer la calibration depuis le bureau même si la superposition est désactivée.
 

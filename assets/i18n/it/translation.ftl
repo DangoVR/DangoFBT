@@ -2846,7 +2846,11 @@ settings-interface-behavior-start_with_steamvr-description = Registra { -app-nam
 settings-interface-behavior-close_with_steamvr = Chiudi con SteamVR
 settings-interface-behavior-close_with_steamvr-description = Chiudi automaticamente { -app-name } dopo la chiusura di SteamVR durante una sessione.
 settings-interface-behavior-steamvr_overlay = App in sovrimpressione di SteamVR
-settings-interface-behavior-steamvr_overlay-description = La dashboard di SteamVR mostra la finestra di { -app-name } sul desktop. Gli avvisi dei tracker continuano ad apparire in VR.
+settings-interface-behavior-steamvr_overlay-description = La dashboard di SteamVR mostra la finestra di { -app-name } sul desktop.
+settings-interface-behavior-steamvr_tracker_alerts = Avvisi di disconnessione dei tracker
+settings-interface-behavior-steamvr_tracker_alerts-description = Mostra un avviso in VR quando un tracker si disconnette o si riconnette.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Includi i tracker HID
+settings-interface-behavior-steamvr_low_battery_alerts = Avvisi di batteria scarica dei tracker
 settings-interface-behavior-steamvr_calibration_guide = Guida alla calibrazione in VR
 settings-interface-behavior-steamvr_calibration_guide-description = Mostra le istruzioni di calibrazione nel visore. Puoi avviare la calibrazione dal desktop anche se l’app in sovrimpressione è disattivata.
 

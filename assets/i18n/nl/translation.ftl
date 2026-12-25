@@ -2841,7 +2841,11 @@ settings-interface-behavior-start_with_steamvr-description = Registreer { -app-n
 settings-interface-behavior-close_with_steamvr = Sluiten met SteamVR
 settings-interface-behavior-close_with_steamvr-description = Sluit { -app-name } automatisch af nadat SteamVR tijdens een sessie wordt afgesloten.
 settings-interface-behavior-steamvr_overlay = SteamVR-overlay-app
-settings-interface-behavior-steamvr_overlay-description = Het SteamVR-dashboard toont het bureaubladvenster van { -app-name }. Meldingen over trackers verschijnen nog steeds in VR.
+settings-interface-behavior-steamvr_overlay-description = Het SteamVR-dashboard toont het bureaubladvenster van { -app-name }.
+settings-interface-behavior-steamvr_tracker_alerts = Meldingen bij verbindingsverlies van trackers
+settings-interface-behavior-steamvr_tracker_alerts-description = Toon een melding in VR wanneer een tracker de verbinding verliest of opnieuw verbinding maakt.
+settings-interface-behavior-steamvr_hid_tracker_alerts = Ook HID-trackers opnemen
+settings-interface-behavior-steamvr_low_battery_alerts = Meldingen bij een lage batterijstand van trackers
 settings-interface-behavior-steamvr_calibration_guide = Kalibratiegids in VR
 settings-interface-behavior-steamvr_calibration_guide-description = Toon kalibratie-instructies in je headset. Je kunt de kalibratie vanaf het bureaublad starten, ook als de overlay-app is uitgeschakeld.
 
