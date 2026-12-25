@@ -1,4 +1,4 @@
-# DangoFBT Release Runbook
+# DangoFBT release runbook
 
 Operational guide for generating signing keys, configuring GitHub release environments, signing platform artifacts, hosting static update feeds, rolling back a faulty release, and rotating the Ed25519 manifest key.
 
@@ -10,12 +10,12 @@ Generate the dedicated DangoFBT update manifest keypair offline, outside any git
 nsh keygen dangofbt-updates
 ```
 
-This creates:
+This creates two files:
 
-- `dangofbt-updates.pub` — 32-byte base64 Ed25519 public key configured in `nsh.json` (`updater.publicKey`), embedded into packaged apps (`nsh/assets/nsh-updater.json`), and stored as repository variable `DANGOFBT_UPDATER_PUBLIC_KEY`.
-- `dangofbt-updates.secret` — 32-byte base64 Ed25519 signing seed. Keep it outside any git repository (`0600`), store an encrypted recovery copy offline (password manager / encrypted USB), and if CI signing is enabled, upload it only to the protected `release-sign` GitHub Environment as `DANGOFBT_UPDATER_SECRET_KEY`.
+- `dangofbt-updates.pub`: 32-byte base64 Ed25519 public key configured in `nsh.json` (`updater.publicKey`), embedded into packaged apps (`nsh/assets/nsh-updater.json`), and stored as repository variable `DANGOFBT_UPDATER_PUBLIC_KEY`.
+- `dangofbt-updates.secret`: 32-byte base64 Ed25519 signing seed. Keep it outside any git repository (`0600`), store an encrypted recovery copy offline (password manager or encrypted USB), and upload it only to the protected `release-sign` GitHub Environment as `DANGOFBT_UPDATER_SECRET_KEY` when CI signing is enabled.
 
-If NSH `.nshpkg` / TSX OTA bundles (`updater.packages.roots`) are enabled later, keep that two-tier offline root + certified release keypair (`nsh keygen` + `nsh certify --apps dev.dangovr.dangofbt`) strictly separate from the full-app manifest keypair.
+If NSH `.nshpkg` or TSX OTA bundles (`updater.packages.roots`) are enabled later, keep that two-tier offline root and certified release keypair (`nsh keygen` and `nsh certify --apps dev.dangovr.dangofbt`) separate from the full-app manifest keypair.
 
 Key hygiene rules:
 
@@ -23,106 +23,114 @@ Key hygiene rules:
 - Do not share this key with other products, third-party plugins, or TSX extension authors.
 - Use a separate test keypair, app ID, data directory, and test origin for local and staging verification.
 
-## 2. GitHub Environments, Variables, and Secrets
+## 2. GitHub environments, variables, and secrets
 
-The release workflow ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) enforces a strict trust boundary between untrusted compilation, protected signing, and production promotion:
+The release workflow ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) separates untrusted compilation, protected signing, and production promotion:
 
-| Job | GitHub Environment | Trust boundary & access |
+| Job | GitHub Environment | Trust boundary and access |
 |---|---|---|
-| `validate`, `build-windows`, `build-linux`, `build-macos`, `build-android`, `build-server` | *(none)* | Checks out reviewed `inputs.ref` / tag; receives public key variable only — **zero signing secrets** |
-| `sign-windows`, `sign-macos`, `sign-android`, `stage-release` | `release-sign` | Protected environment (**require reviewer approval**); checks out only the immutable trusted commit (`github.sha`, never `github.ref` or `inputs.ref`), builds `dangofbt-release` locally from that commit, downloads per-job artifacts into isolated directories with explicit allowlists, and holds all signing secrets |
-| `promote-channel` | `release-promote` | Protected environment (**require release-owner approval**), globally serialized (`release-promote-production`); checks out only `github.sha`, validates `promote_run_id` provenance via GitHub API, derives version/build solely from the verified signed manifest + verified archives, supports idempotent retries, and verifies anonymous HTTPS downloads before switching channel feeds |
+| `validate`, `build-windows`, `build-linux`, `build-macos`, `build-android`, `build-server` | *(none)* | Checks out reviewed `inputs.ref` or tag. Receives the public key variable only and zero signing secrets. |
+| `sign-windows`, `sign-macos`, `stage-release` | `release-sign` | Protected environment (**require reviewer approval**). Checks out only the immutable trusted commit (`github.sha`, never `github.ref` or `inputs.ref`), builds `dangofbt-release` locally from that commit, and holds signing secrets. `stage-release` downloads per-job artifacts into isolated directories and assembles the candidate with an explicit allowlist. |
+| `sign-android` | `release-sign` | Protected environment (**require reviewer approval**). Does not check out the repository or build `dangofbt-release`. Downloads `dist-android-unsigned`, runs `zipalign` and `apksigner` with the Android keystore secrets, and uploads `dist-android`. |
+| `promote-channel` | `release-promote` | Protected environment (**require release-owner approval**), globally serialized (`release-promote-production`). Checks out only `github.sha`, validates `promote_run_id` provenance via the GitHub API, derives version and build solely from the verified signed manifest and verified archives, supports idempotent retries, and verifies anonymous HTTPS downloads before switching channel feeds. |
 
-Configure repository variables (**Settings → Secrets and variables → Actions → Variables**):
+Configure repository variables under **Settings → Secrets and variables → Actions → Variables**:
 
-| Variable | Example / default | Purpose |
+| Variable | Example or default | Purpose |
 |---|---|---|
 | `DANGOFBT_UPDATER_PUBLIC_KEY` | `<base64 32-byte key>` | Embedded in `nsh-updater.json` and verified against the signing key |
 | `DANGOFBT_UPDATER_URL` | `https://updates.dangovr.dev/dangofbt/stable/latest.json` | Default stable manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_BETA_URL` | `https://updates.dangovr.dev/dangofbt/beta/latest.json` | Beta channel manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL override supported by `scripts/package.sh` and `scripts/package-windows.ps1` (not yet wired into `.github/workflows/release.yml`) |
 | `DANGOFBT_UPDATES_ORIGIN` | `https://updates.dangovr.dev/dangofbt` | Base origin for immutable asset URLs and live verification |
-| `DANGOFBT_UPDATES_S3_BUCKET` | `dangovr-updates` | Target object storage bucket (R2 / S3) for `promote-channel` |
+| `DANGOFBT_UPDATES_S3_BUCKET` | `dangovr-updates` | Target object storage bucket (R2 or S3) for `promote-channel` |
 | `DANGOFBT_UPDATES_S3_PREFIX` | `dangofbt` | Key prefix within the bucket |
 | `DANGOFBT_UPDATES_S3_REGION` | `auto` | Region passed to AWS CLI |
 | `DANGOFBT_UPDATES_S3_ENDPOINT_URL` | `https://<account>.r2.cloudflarestorage.com` | Custom S3-compatible endpoint (leave empty for AWS S3) |
 | `DANGOFBT_WIN_SIGN_TIMESTAMP_URL` | `http://timestamp.digicert.com` | Optional RFC 3161 timestamp server for Windows signing |
-| `DANGOFBT_WIN_SIGN_PUBLISHER` | `DangoVR` | Optional expected leaf Authenticode signer CN / O verified after signing |
-| `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR` | *(optional)* | Directory containing the previous signed `driver_dangofbt.dll` for unchanged-driver reuse |
+| `DANGOFBT_WIN_SIGN_PUBLISHER` | `DangoVR` | Optional expected leaf Authenticode signer CN or O verified after signing |
+| `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR` | *(optional)* | Directory containing the previous signed `driver_dangofbt.dll` for unchanged-driver reuse. Supported locally by `scripts/package-windows.ps1`. In `.github/workflows/release.yml`, `sign-windows` does not wire reuse; when `DANGOFBT_WIN_SIGN_TOOL` is configured, it signs a fresh `driver_dangofbt.dll`, and otherwise it stages unsigned Windows artifacts. |
 
-Configure protected secrets strictly in their target GitHub Environments:
+Configure protected secrets only in their target GitHub Environments:
 
 | Environment | Secret | Purpose |
 |---|---|---|
 | `release-sign` | `DANGOFBT_UPDATER_SECRET_KEY` | Ed25519 manifest signing seed (`nsh keygen`'s `.secret`) |
-| `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Optional Authenticode / SignPath signing command executed inside `sign-windows` |
-| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Developer ID certificate imported into an ephemeral keychain + explicit Apple notarization credentials inside `sign-macos` |
-| `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS/PKCS12) used inside `sign-android` |
+| `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Optional Authenticode or SignPath signing command executed inside `sign-windows`; when unset, `sign-windows` stages unsigned Windows artifacts |
+| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Developer ID certificate imported into an ephemeral keychain and explicit Apple notarization credentials inside `sign-macos` |
+| `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS or PKCS12) used inside `sign-android` |
 | `release-promote` | `DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID`, `DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY` | Object-storage credentials limited to `<prefix>/releases/` and `<prefix>/<channel>/` |
 
-Require release-owner reviewer approval on **both** `release-sign` and `release-promote`, and restrict both environments to protected branches (`main`) and `v*` tags. All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA, and NSH `v0.11.0` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
+Require release-owner reviewer approval on **both** `release-sign` and `release-promote`, and restrict both environments to protected branches (`main`) and `v*` tags. All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA. NSH `v0.11.0` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
 
 ## 3. Preparing, staging, and promoting a release
 
 1. Assign the CalVer version at release time following [CHANGELOG.md](../CHANGELOG.md):
-   - Stable: `YY.M.PATCH` (two-digit UTC year, unpadded UTC month `1`–`12`, monthly counter from `0`; e.g. `27.1.0`).
-   - Beta: `YY.M.PATCH-beta.N` (`N >= 1`, continues increasing across month boundaries such as `26.12.0-beta.2` → `27.1.0-beta.3`, resets only after a stable release).
-   - Nightly: `YY.M.PATCH-nightly.N` (`N >= 1`, continues increasing across snapshots such as `26.12.0-nightly.1` → `26.12.0-nightly.2`, or date counters like `20261221`). Under SemVer precedence, `YY.M.PATCH-beta.N < YY.M.PATCH-nightly.N < YY.M.PATCH`: `stable` rejects prereleases, `beta` accepts `beta` and `stable` (rejects `nightly`), and `nightly` accepts `nightly`, `beta`, and `stable`.
+   - Stable: `YY.M.PATCH` (two-digit UTC year, unpadded UTC month `1` to `12`, monthly counter from `0`, such as `27.1.0`).
+   - Beta: `YY.M.PATCH-beta.N` (`N >= 1`, continues increasing across month boundaries such as `26.12.0-beta.2` to `27.1.0-beta.3`, resets only after a stable release).
+   - Nightly: `YY.M.PATCH-nightly.N` (`N >= 1`, continues increasing across snapshots such as `26.12.0-nightly.1` to `26.12.0-nightly.2`, or date counters like `20261221`). Under SemVer precedence, `YY.M.PATCH-beta.N < YY.M.PATCH-nightly.N < YY.M.PATCH`. `stable` rejects prereleases, `beta` accepts `beta` and `stable` (rejecting `nightly`), and `nightly` accepts `nightly`, `beta`, and `stable`.
 2. Increment integer `build` in `nsh.json` (`1..=65535` for Windows `FILEVERSION`).
-3. Keep exact version agreement across `nsh.json` (`version` and every `ext/*` dependency — `dependencies.<name>.version` = `"=<version>"` for `dangofbt-native`, `dangofbt-viewport-nshm`, and `dangofbt-steamvr-nshm`), `nsh.lock`, root `Cargo.toml` (`[workspace.package].version`), root `Cargo.lock`, and each `ext/*/Cargo.toml` + `ext/*/Cargo.lock` (including declared sibling entries inside `ext/dangofbt-native/Cargo.lock`).
-4. Do not bump independent crate versions (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) for an app release; they must never use `version.workspace = true`.
-5. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md` (for nightly snapshots without a dedicated section, `--allow-unreleased` falls back to `## [Unreleased]` / `## [未发布]`).
+3. Keep exact version agreement across `nsh.json` (`version` and every `ext/*` dependency, with `dependencies.<name>.version` set to `"=<version>"` for `dangofbt-native`, `dangofbt-viewport-nshm`, and `dangofbt-steamvr-nshm`), `nsh.lock`, root `Cargo.toml` (`[workspace.package].version`), root `Cargo.lock`, and each `ext/*/Cargo.toml` and `ext/*/Cargo.lock` (including declared sibling entries inside `ext/dangofbt-native/Cargo.lock`).
+4. Keep independent crates (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) on explicit string versions (never `version.workspace = true`), and bump them only when those crates or the driver change.
+5. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md`. For nightly snapshots without a dedicated section, `--allow-unreleased` falls back to `## [Unreleased]` and `## [未发布]`.
 6. Verify locally before tagging:
 
 ```sh
+# Set PREVIOUS_VERSION and PREVIOUS_BUILD to the latest live release on the target channel.
+PREVIOUS_VERSION="26.12.0-beta.3"
+PREVIOUS_BUILD="11"
+
 cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-inputs \
   --repo-root . \
   --channel beta \
-  --previous-version 26.12.0-beta.2 \
-  --previous-build 2 \
+  --previous-version "$PREVIOUS_VERSION" \
+  --previous-build "$PREVIOUS_BUILD" \
   --require-notes
 ```
 
-7. Stage the signed candidate via either:
-   - Pushing tag `v<version>` (builds, signs after `release-sign` approval, stages `staged-release-candidate` and a GitHub Draft Release; never auto-promotes), or
-   - Running `workflow_dispatch` with `promote=true` (pauses at `release-promote` approval after staging).
-8. Test the staged Windows Setup, Windows portable ZIP, and Linux tar.gz upgrade paths on isolated test installations.
+7. Stage the signed candidate in one of two ways:
+   - Push tag `v<version>`. This builds, signs after `release-sign` approval, stages `staged-release-candidate`, and creates a GitHub Draft Release without auto-promoting.
+   - Run `workflow_dispatch` with `promote=true`. This pauses at `release-promote` approval after staging.
+8. Test the staged Windows Setup, Windows portable ZIP, and Linux `tar.gz` upgrade paths on isolated test installations, and run the [SteamVR release acceptance](#steamvr-release-acceptance) checks on each shipped SteamVR target.
 9. Promote the exact verified candidate **without rebuilding**:
-   - If you dispatched with `promote=true`, approve the waiting `release-promote` gate on that same run; OR
-   - If you staged from a `v*` tag push or `promote=false` run, dispatch `workflow_dispatch` with `channel=<beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. All build and sign jobs are skipped; `promote-channel` downloads `staged-release-candidate` directly from `<staged_run_id>`, verifies live channel monotonicity and anonymous HTTPS downloads of every asset and localized note, switches `<channel>/`, and automatically advances `beta/` with the exact same signed pair if promoting a newer `stable`.
+   - If you dispatched with `promote=true`, approve the waiting `release-promote` gate on that same run.
+   - If you staged from a `v*` tag push or a `promote=false` run, dispatch `workflow_dispatch` with `channel=<beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. All build and sign jobs are skipped. `promote-channel` downloads `staged-release-candidate` from `<staged_run_id>`, verifies live channel monotonicity and anonymous HTTPS downloads of every asset and localized note, switches `<channel>/`, and advances `beta/` with the same signed pair when promoting a newer `stable`.
 
 ## 4. Platform code signing
 
 ### Windows Authenticode and SignPath
 
-- Windows and Linux releases work immediately without commercial OS code-signing certificates: the Ed25519 manifest signature authenticates in-app updates end-to-end, while initial Windows installations show the SmartScreen unknown-publisher warning until Authenticode is active. Disclose the unknown-publisher notice on the download page until Authenticode is active.
+- Windows and Linux releases work without commercial OS code-signing certificates. The Ed25519 manifest signature authenticates in-app updates end-to-end, while initial Windows installations show the SmartScreen unknown-publisher warning until Authenticode is active. Disclose this warning on the download page until Authenticode is enabled.
 - After opening the source repository, evaluate [SignPath Foundation](https://signpath.org/terms) eligibility (bundled components, CI provenance, and approver roles).
-- `build-windows` runs without signing secrets and uploads only unsigned staged data (never an `.iss` script). `sign-windows` runs inside `environment: release-sign` at trusted `github.sha`, inspects the staging tree first, signs `DangoFBT.exe`, `dangofbt_native.dll`, `dangofbt-updater-helper.exe`, and `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), rebuilds the portable ZIP, generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, verifies all signed binaries with `signtool verify /pa /v` plus leaf signer CN/O matching `DANGOFBT_WIN_SIGN_PUBLISHER`, and runs `dangofbt-release inspect-archive`.
-- `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry; never rename an installer to `.zip`.
+- `build-windows` runs without signing secrets and uploads only unsigned staged data (never an `.iss` script).
+- `sign-windows` runs inside `environment: release-sign` at trusted `github.sha`. When `DANGOFBT_WIN_SIGN_TOOL` is configured, it inspects the staging tree first, signs a fresh `DangoFBT.exe`, `dangofbt_native.dll`, `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), and `dangofbt-updater-helper.exe`, and rebuilds the portable ZIP. It then generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, and verifies every signed binary and the installer with `signtool verify /pa /v` (plus leaf signer CN or O when `DANGOFBT_WIN_SIGN_PUBLISHER` is set).
+- When `DANGOFBT_WIN_SIGN_TOOL` is unset, `sign-windows` skips Authenticode signing and stages the unsigned Windows ZIP and installer from `build-windows`. Both signed and unsigned runs finish with `dangofbt-release inspect-archive`. For local Windows packaging, `scripts/package-windows.ps1` also supports unchanged-driver reuse via `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR`.
+- `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry. Never rename an installer to `.zip`.
 
-### macOS Developer ID and Notarization
+### macOS Developer ID and notarization
 
 - `build-macos` produces an ad-hoc `.app` without secrets.
-- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha`, imports `MACOS_CERT_P12_BASE64` into an ephemeral keychain (`security create-keychain` / `import` / `set-key-partition-list`, deleted in `if: always()`), signs `DangoFBT.app` with `--options runtime --timestamp`, submits directly to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples (`xcrun stapler staple`), verifies Gatekeeper (`spctl --assess --type exec -vv`), archives the stapled `.app` with `ditto`, and runs `dangofbt-release inspect-archive`.
+- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha`. It imports `MACOS_CERT_P12_BASE64` into an ephemeral keychain (`security create-keychain`, `import`, and `set-key-partition-list`, deleted in `if: always()`) and signs `DangoFBT.app` with `--options runtime --timestamp`.
+- Next, `sign-macos` submits the archive to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples it with `xcrun stapler staple`, verifies Gatekeeper (`spctl --assess --type exec -vv`), archives the stapled `.app` with `ditto`, and runs `dangofbt-release inspect-archive`.
 
 ### Linux Flatpak
 
 - Linux standalone archives (`DangoFBT-<version>-linux-x86_64.tar.gz`) carry `nsh/assets/standalone-inventory.json`.
-- Managed Linux formats (`flatpak`, `deb`, `rpm`, `appimage`) must never contain `standalone-inventory.json`; `build-linux` verifies this with `dangofbt-release inspect-archive --managed`.
+- Managed Linux formats (`flatpak`, `deb`, `rpm`, `appimage`) must never contain `standalone-inventory.json`. `build-linux` verifies this with `dangofbt-release inspect-archive --managed`.
 - Keep repository GPG keys outside untrusted build jobs when publishing to a signed Flatpak remote.
 
-### Android Keystore
+### Android keystore
 
-- Use one persistent release keystore and strictly increasing `versionCode` (`nsh.json` `build`); Android rejects in-place upgrades signed by a different certificate.
+- Use one persistent release keystore and strictly increasing `versionCode` (`nsh.json` `build`). Android rejects in-place upgrades signed by a different certificate.
 - If any Java file under `android/java/src/` changed, rebuild `android/libs/dangofbt-android-glue.jar` with `scripts/build-android-glue.sh` before packaging.
-- `build-android` builds an unsigned APK without keystore secrets; `sign-android` runs inside `environment: release-sign`, aligns with `zipalign`, signs with `apksigner sign --ks-pass env:NSH_KEYSTORE_PASSWORD`, and verifies with `apksigner verify`.
+- `build-android` builds an unsigned APK without keystore secrets. `sign-android` runs inside `environment: release-sign`, aligns with `zipalign`, signs with `apksigner sign --ks-pass env:NSH_KEYSTORE_PASSWORD`, and verifies with `apksigner verify`.
 
-### iPadOS Distribution Provisioning
+### iPadOS distribution provisioning
 
 - Follow [docs/IPADOS.md](IPADOS.md) for local and manual signing.
 - Distribution builds require two Apple Developer profiles on the same team:
   1. App profile for `dev.dangovr.dangofbt` with `com.apple.developer.driverkit.communicates-with-drivers`.
-  2. Installed DriverKit profile for `dev.dangovr.dangofbt.SlimeNRF` granting `ios/SlimeNRF/SlimeNRF.entitlements` (explicit SlimeNRF VID `0x1209` / PIDs `0x7690`, `0x7692`, never the development `*` wildcard in `SlimeNRF-Development.entitlements`).
+  2. Installed DriverKit profile for `dev.dangovr.dangofbt.SlimeNRF` granting `ios/SlimeNRF/SlimeNRF.entitlements` (explicit SlimeNRF VID `0x1209` and PIDs `0x7690`, `0x7692`, never the development `*` wildcard in `SlimeNRF-Development.entitlements`).
 - Pass `IPADOS_SIGN_IDENTITY`, `IPADOS_APP_PROFILE`, `IPADOS_DRIVER_PROFILE`, and `IPADOS_BUILD_NUMBER` to `scripts/package-ipados.sh device`.
 
 ## 5. Static HTTPS layout on `updates.dangovr.dev`
@@ -154,12 +162,32 @@ https://updates.dangovr.dev/dangofbt/
 
 Publishing invariants:
 
-- **Explicit allowlist and idempotent immutable uploads:** `promote-channel` validates `promote_run_id` provenance via GitHub API, derives `version` and `build` solely from the verified signed `latest.json` and SHA-256-verified archives, regenerates `metadata.json` from those verified values, and uploads only an explicit allowlist of verified files to `/releases/v<version>/` with `Cache-Control: public, max-age=31536000, immutable`. If `/releases/v<version>/` already has objects (for example on a retry after a partial upload or failed channel switch), promotion rejects any unexpected foreign key or SHA-256 mismatch, skips already-identical objects, and uploads any missing allowlisted files. Older versions are never deleted so in-flight client downloads succeed after a newer release ships.
-- **Strict live build-number progression:** Whenever a live `/<channel>/latest.json` exists, `promote-channel` requires its matching `/releases/v<live_ver>/metadata.json` (failing loudly if missing or inconsistent) and enforces strictly increasing version and build via `dangofbt-release check-promotion`.
-- **Full anonymous verification before channel switch:** `promote-channel` downloads every allowlisted file anonymously from its serving HTTPS URL (manifest, signature, localized notes, desktop archives, optional `.apk`, `.flatpak`, and `dangofbt-server-*.tar.gz`, `SHA256SUMS.txt`, and `metadata.json`), verifies exact SHA-256 equality on every file, and validates the feed via `dangofbt-release verify-feed --assets-dir` before touching `/<channel>/`.
-- **Identical signed bytes everywhere:** Copy the exact `latest.json` and `latest.json.sig` bytes from `/releases/v<version>/` to `/<channel>/`. Both asset URLs and `localizedNotes` URLs point to `/releases/v<version>/...`, preventing cross-generation mismatches during promotion.
-- **Revalidated channel pointers:** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
-- **Channel cascade progression:** Unreleased channels remain absent (HTTP 404) until published. `dangofbt-release check-promotion` compares against live `stable`, `beta`, and `nightly` feeds (`advance_beta` / `advance_nightly`) so promoting `stable` advances strictly older live `beta` and `nightly` feeds and promoting `beta` advances a strictly older live `nightly` feed with the exact same signed `latest.json` + `.sig` pair without rebuilding or re-signing. (Note: `.github/workflows/release.yml` currently wires `beta` and `stable` with `advance_beta`; `nightly` promotion is currently driven via `dangofbt-release` directly.)
+- **Explicit allowlist and idempotent immutable uploads.** `promote-channel` validates `promote_run_id` provenance via the GitHub API, derives `version` and `build` solely from the verified signed `latest.json` and SHA-256-verified archives, and regenerates `metadata.json` from those values. It uploads only an explicit allowlist of verified files to `/releases/v<version>/` with `Cache-Control: public, max-age=31536000, immutable`. On retries after a partial upload or failed channel switch, promotion rejects any foreign key or SHA-256 mismatch, skips identical objects, and uploads missing allowlisted files. Older versions are never deleted so in-flight client downloads succeed after a newer release ships.
+- **Strict live build-number progression.** Whenever a live `/<channel>/latest.json` exists, `promote-channel` requires its matching `/releases/v<live_ver>/metadata.json` and fails if it is missing or inconsistent. It enforces strictly increasing version and build via `dangofbt-release check-promotion`.
+- **Full anonymous verification before channel switch.** Before touching `/<channel>/`, `promote-channel` downloads every allowlisted file anonymously from its HTTPS URL (manifest, signature, localized notes, desktop archives, optional `.apk`, `.flatpak`, `dangofbt-server-*.tar.gz`, `SHA256SUMS.txt`, and `metadata.json`). It verifies exact SHA-256 equality on every file and validates the feed via `dangofbt-release verify-feed --assets-dir`.
+- **Identical signed bytes everywhere.** Copy the exact `latest.json` and `latest.json.sig` bytes from `/releases/v<version>/` to `/<channel>/`. Both asset URLs and `localizedNotes` URLs point to `/releases/v<version>/...`, preventing cross-generation mismatches during promotion.
+- **Revalidated channel pointers.** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
+- **Channel cascade progression.** Unreleased channels remain absent (HTTP 404) until published. `dangofbt-release check-promotion` compares against live `stable`, `beta`, and `nightly` feeds (`advance_beta` and `advance_nightly`). Promoting `stable` advances strictly older live `beta` and `nightly` feeds, and promoting `beta` advances a strictly older live `nightly` feed with the exact same signed `latest.json` and `.sig` pair without rebuilding or re-signing. In `.github/workflows/release.yml`, CI currently wires `beta` and `stable` with `advance_beta`, while `nightly` promotion runs directly through `dangofbt-release`.
+
+### Signed announcement feeds
+
+Sign and verify in-app announcement feeds (`announcements/latest.json` and `announcements/latest.json.sig`) with the same Ed25519 keypair:
+
+```sh
+cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- sign-announcements \
+  --input announcements-draft.json \
+  --expected-id dev.dangovr.dangofbt \
+  --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+  --secret-key-env DANGOFBT_UPDATER_SECRET_KEY \
+  --out dist/announcements
+
+cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- verify-announcements \
+  --feed-dir dist/announcements \
+  --expected-id dev.dangovr.dangofbt \
+  --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY"
+```
+
+`sign-announcements` also accepts `--secret-key-file <path>` instead of `--secret-key-env <ENV>`. It validates and canonicalizes the draft JSON, signs `latest.json` into `latest.json.sig`, and runs `verify-announcements` against the written output.
 
 ## 6. Bad-release rollback
 
@@ -187,11 +215,11 @@ aws s3 cp "s3://${BUCKET}/dangofbt/releases/v${GOOD_VERSION}/latest.json.sig" \
 ### Planned rotation
 
 1. Generate the successor keypair offline (`nsh keygen dangofbt-updates-v2`).
-2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel paths (for example `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`; note `.github/workflows/release.yml` currently publishes `stable` and `beta`, while packaging scripts and `dangofbt-release` also support `nightly`).
-3. Run `workflow_dispatch` with `embedded_public_key=<new_public_key>` while keeping `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY` on the **old** key. The build jobs embed the successor public key inside the archives, while `stage-release` passes `--embedded-public-key` to `dangofbt-release build-manifest` so archive inspection checks the successor key while signing `latest.json` with the old secret key.
+2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel paths (for example, `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`). `.github/workflows/release.yml` currently publishes `stable` and `beta`, while packaging scripts and `dangofbt-release` also support `nightly`.
+3. Run `workflow_dispatch` with `embedded_public_key=<new_public_key>` while keeping `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY` on the **old** key. The build jobs embed the successor public key inside the archives. `stage-release` passes `--embedded-public-key` to `dangofbt-release build-manifest` so archive inspection checks the successor key while signing `latest.json` with the old secret key.
 4. Promote the bridge release onto the **old** channel paths.
-5. Update `DANGOFBT_UPDATER_PUBLIC_KEY`, `DANGOFBT_UPDATER_SECRET_KEY`, and `DANGOFBT_UPDATES_ORIGIN` / channel URLs to the new key and path for all subsequent releases.
-6. Keep the old channel paths serving the signed bridge release so older installations that skipped intermediate versions upgrade cleanly onto the new key.
+5. Update `DANGOFBT_UPDATER_PUBLIC_KEY`, `DANGOFBT_UPDATER_SECRET_KEY`, `DANGOFBT_UPDATES_ORIGIN`, and channel URLs to the new key and path for all subsequent releases.
+6. Keep the old channel paths serving the signed bridge release so older installations that skipped intermediate versions upgrade onto the new key.
 
 ### Emergency rotation (lost or compromised key)
 
@@ -199,5 +227,16 @@ A compromised key cannot authenticate its own replacement.
 
 1. Immediately remove or halt the compromised channel feeds (`/nightly/latest.json*`, `/beta/latest.json*`, and `/stable/latest.json*`) and revoke access to the leaked secret.
 2. Generate a fresh Ed25519 keypair offline and update `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY`.
-3. Build a new higher-version release embedding the new public key and publish it through an independent trusted channel (GitHub Releases / signed Windows Setup / Flatpak / official download page) with clear user upgrade instructions.
+3. Build a new higher-version release embedding the new public key and publish it through an independent trusted channel (GitHub Releases, signed Windows Setup, Flatpak, or the official download page) with clear user upgrade instructions.
 4. Keep the compromised channel offline permanently.
+
+## SteamVR release acceptance
+
+Validate all six checks on each shipped SteamVR target (Windows and Linux) before marking that target supported or promoting a release:
+
+1. **Clean SteamVR installation.** Start from a clean SteamVR installation and install the staged DangoFBT package.
+2. **Virtual tracker poses.** Confirm that SteamVR receives valid virtual tracker poses from DangoFBT.
+3. **Controller bindings.** Bind and trigger all five SteamVR controller actions (yaw reset, full reset, mounting calibration, feet-only mounting calibration, and pause or resume tracking).
+4. **Process restarts.** Restart both SteamVR and DangoFBT and verify that tracker poses and controller bindings reconnect cleanly.
+5. **In-place upgrade.** Upgrade to the new package without losing SteamVR tracker role assignments or controller binding assignments.
+6. **Clean uninstall.** Uninstall DangoFBT without removing a separately installed upstream SlimeVR driver.

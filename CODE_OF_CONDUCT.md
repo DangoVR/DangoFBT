@@ -1,8 +1,8 @@
 # Code of Conduct / 行为准则
 
-This policy applies to DangoFBT's Issues, pull requests, code reviews, and other project spaces managed by maintainers.
-
 ## English
+
+This policy applies to DangoFBT's Issues, pull requests, code reviews, and other project spaces managed by maintainers.
 
 This project should be a place where people can collaborate, disagree, and contribute without making the experience unnecessarily unpleasant for others. Both English and Chinese participation are welcome.
 
@@ -19,7 +19,7 @@ Direct criticism and technical disagreement are welcome. Personal attacks, insul
 
 ### Enforcement and reporting
 
-These guidelines are not exhaustive. Maintainers may use their judgment and take proportionate action — such as requesting edits, removing content, locking discussions, or restricting participation — when behavior is disruptive, hostile, or harmful to the project or its community, explaining the decision where practical while protecting reporters' privacy.
+These guidelines are not exhaustive. Maintainers may use their judgment and take proportionate action, such as requesting edits, removing content, locking discussions, or restricting participation, when behavior is disruptive, hostile, or harmful to the project or its community. Where practical, maintainers explain the decision while protecting reporters' privacy.
 
 To report a problem privately, use GitHub's private reporting tools. If you need a private channel with maintainers and none is listed, ask for one without publishing sensitive details publicly.
 

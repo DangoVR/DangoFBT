@@ -2,20 +2,22 @@
 
 English | [简体中文](CHANGELOG.zh.md)
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Calendar Versioning](https://calver.org/#scheme)
-with [SemVer](https://semver.org/) prerelease suffixes:
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project uses
+[Calendar Versioning](https://calver.org/#scheme) with [SemVer](https://semver.org/) prerelease
+suffixes:
 
-- Stable releases are `YY.MM.BUILD`: `YY` is the last two digits of the UTC year, `MM` is the
-  unpadded UTC month (`1`–`12`) in which the release is published, and `BUILD` counts the stable
-  releases of that month, starting at `0` (for example, `26.12.0`, `26.12.1`, `27.1.0`).
-- Pre-releases are `YY.MM.BUILD-beta.N`: the core is the version the pre-release would carry if
-  promoted to stable at that moment. `N` counts pre-releases since the last stable release; it
-  carries across month boundaries and resets only when a stable release ships.
-- Pre-release numbering never predicts the version of the eventual stable release, and versions are
-  assigned when a build is published, never before.
+- Stable releases use `YY.M.PATCH`. `YY` is the two-digit UTC year, `M` is the unpadded UTC month
+  from `1` to `12`, and `PATCH` is the monthly stable counter starting at `0` (`26.12.0`, `26.12.1`,
+  `27.1.0`).
+- Beta builds use `YY.M.PATCH-beta.N`. The core matches the stable version the build would take if
+  promoted then. `N` starts at `1`, continues across month boundaries, and resets when a stable
+  release ships.
+- Nightly builds use `YY.M.PATCH-nightly.N`. The core follows the same rule, and `N` is a separate
+  increasing numeric counter that may be date-based (for example, `20261221`).
+- Pre-release numbers never predict the eventual stable version. Versions are assigned at publish
+  time, never before.
 
 ## [Unreleased]
 
@@ -23,241 +25,210 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ### Added
 
-- Forward a SlimeNRF USB receiver from another computer or Android device to the tracking host
-  over an authenticated QUIC link. Pair devices under **Settings → Remote receivers**
-  using local discovery, a manual address, or a one-time pairing link, or run a headless relay with
-  `dangofbt-server --forward-hid HOST:PORT`. Saved tracker assignments follow the receiver when
-  you plug it back into the host.
-- Pick any active host network interface to fill the pairing link address, and override host
-  motion redundancy (**Auto**, **Off**, **Force Copy-1**, or **Force Copy-2**) for noisy Wi-Fi
-  or testing.
-- Check and allow unrestricted background battery usage in Android **Remote receivers**
-  so USB forwarding stays active in the background and when the screen turns off.
-- Measure arbitrary 3D distances in **Check skeleton in VR** with the new **Free tape** mode:
-  hold the controller trigger from point A to point B to see a golden 3D ruler segment and
-  midpoint centimetre readout in the headset, inspect vertical ΔY and horizontal span, and
-  apply the distance directly to hip width, shoulder width, or limb lengths.
-- Added a **Foot output anchor** selector for lower-body tracking output, along with `FOOT_SHIFT`
-  measurement and a flat-sole foot silhouette in **Check skeleton in VR**.
+- Forward a SlimeNRF USB receiver from another computer or Android device to the tracking host over
+  an authenticated QUIC link. Pair in **Settings → Remote receivers** by local discovery, manual
+  address, or one-time link, or run `dangofbt-server --forward-hid HOST:PORT`. Saved tracker
+  assignments follow the receiver when you plug it back into the host.
+- Pick any active host network interface for the pairing address, and set host **Motion
+  redundancy** (**Auto**, **Off**, **Force Copy-1**, or **Force Copy-2**) for noisy Wi-Fi or
+  testing. Android now checks **Background battery usage** and prompts to **Allow unrestricted**
+  for screen-off USB forwarding.
+- Measure any 3D distance in **Check skeleton in VR** with **Free tape (hold trigger)**. Hold the
+  trigger between two points to view the 3D ruler and total centimeter distance in the headset,
+  while the desktop panel also shows vertical and horizontal distances. Apply the result directly
+  to hip width, shoulder width, or limb lengths.
+- Choose where SteamVR and VRChat place foot trackers with **Foot output position** (**Instep near
+  ankle (Recommended)**, **Ankle joint**, or **Classic forefoot (SlimeVR)**). **Check skeleton in
+  VR** also adds **Foot Shift** measurement and a flat-sole foot silhouette.
 - Run **Full Reset**, **Yaw Reset**, and **Mounting Calibration** directly from **Game offsets**
-  without discarding unsaved drafts.
-- Surface a stationary IMU calibration anomaly warning in **Tracker details** when sustained
-  linear acceleration remains while the tracker is still, helping diagnose accelerometer or
-  gyroscope miscalibration before it causes spin-induced waist or limb twist.
-- Enter tape-measured **Hip**, **Knee**, and **Eye** heights (in cm) directly inside a collapsible
-  **Measured key heights** panel in **Body proportions → Manual** to scale lower-body segments in
-  one step.
-- Added floating pointer input for the SteamVR overlay and stabilized the desktop mirror and
-  in-VR calibration guidance.
-- Retained per-port serial console logs, added background serial open mode, and matched SlimeNRF
-  dongles by USB serial number.
-- Added drag-to-resize split panes for the **Home** sidebar, **Settings** navigation menu, and
-  **Body proportions** 3D preview, and expanded **Quick Search**.
-- Added raw HID tap and `DFH1` desktop IPC forwarding frames on `DangoFBTRpc`/`SlimeVRRpc`.
-- Versioned the bundled SteamVR OpenVR driver manifest and reported driver versions in SteamVR
-  status.
+  without discarding unsaved edits.
+- Enter tape-measured **Hip height**, **Knee height**, and **Eye height** (in cm) inside the
+  collapsible **Enter measured heights (Hip / Knee)** panel in **Body Proportions → Manual** to
+  compute thigh, shin, and torso lengths in one step.
+- Display an **IMU calibration anomaly** warning in **Tracker details** when linear acceleration
+  persists while a tracker is still. The warning catches accelerometer or gyroscope miscalibration
+  before it causes waist or limb twist during spins.
+- Drag to resize the **Home** sidebar, **Settings** menu, and **Body Proportions** 3D preview pane,
+  and find more settings and pages in **Search settings and pages**.
+- Retain per-port USB serial console logs across disconnects and page switches, keep a port open in
+  the background with a top-bar indicator, and match SlimeNRF dongles by USB serial number with a
+  direct serial console shortcut.
+- Control floated SteamVR dashboard tabs with controller rays, clicks, drags, and scroll after
+  closing the dashboard, with a steadier desktop mirror and in-VR guide, and view the bundled
+  OpenVR driver version in SteamVR status.
+- Forward raw SlimeNRF HID reports over local IPC (`DangoFBTRpc` and `SlimeVRRpc`) for external
+  companion tools.
 
 ### Changed
 
-- Unified **Body proportions** into a 4-tab workspace (**Height & legs**, **Manual**,
-  **AutoBone**, and **Game offsets**) that shares an unobstructed side-by-side 3D skeleton
-  preview and keeps **Check skeleton in VR** active across tab switches.
-- Synced the displayed height in **Body proportions** after manual or VR proportion updates.
-- Redesigned **Game offsets** with grouped **Game proportions** and **Binding point offsets**
-  layer controls, a sticky Save/Cancel bar in the workspace, and a leave confirmation prompt
-  (**Save & switch**, **Discard & switch**, or **Cancel**) whenever navigating away with
-  unsaved changes.
-- Widened **Game proportions → Total leg length** from `90–110%` to `75–125%`, allowed `5 mm` of
-  planted-contact conflict tolerance so proportion shifts apply reliably in natural standing
-  without lifting planted feet off the floor, and added an inline status banner with VRChat
-  calibration-order guidance. *(Profiles saved with `legPercent` outside `90–110%` are not
-  backward-compatible with older beta releases.)*
-- Relaxed **Quick Measure Legs** grip-tilt and repeat-spread tolerances (`20°` soft warning /
-  `35°` hard limit; `1.5 cm` warning / `3.0 cm` limit), adding live tilt feedback, a SteamVR
-  room-floor option to skip bending down, and single-sample undo.
-- Enabled continuous calibration by default and removed it from the tracker checklist; hid the
-  network profile type checklist item by default when using receiver connections.
-- Named unassigned HID trackers by short hardware ID and pairing index with localized prefixes.
-- Renamed **Remote HID receivers** to **Remote receivers** and clarified that forwarding works
-  over any network, not only LAN.
-- Automatically switched the configured update channel to match the installed build's channel
-  when switching channels (for example, installing Beta over Nightly).
-- Closed the Windows installer automatically after completion without waiting for a manual
-  **Finish** click.
+- Unified **Body Proportions** into a four-tab workspace (**Height & legs**, **Manual**,
+  **AutoBone**, and **Game offsets**) with a shared side-by-side 3D preview. **Check skeleton in
+  VR** stays active across tab switches, and displayed height updates after manual or VR edits.
+- Redesigned **Game offsets** with grouped **Game proportions** and **Binding point offsets** layer
+  switches, a sticky save and cancel bar, and a leave confirmation (**Save & switch**, **Discard &
+  switch**, or **Cancel**) for unsaved changes.
+- Widened **Game proportions → Total leg length** to cover 75% to 125% instead of 90% to 110%,
+  added a 5 mm planted-contact tolerance so standing adjustments keep feet on the floor, and added
+  an inline status banner with VRChat calibration-order guidance. *(Profiles saved with Total leg
+  length outside 90% to 110% are not backward-compatible with earlier beta releases.)*
+- Relaxed **Quick Measure Legs** grip-tilt tolerances (warning at 20°, limit at 35°) and sample
+  spread limits (warning at 1.5 cm, limit at 3.0 cm), and added live tilt feedback, **Use SteamVR
+  room floor (skip floor touch)**, and single-sample undo.
+- Enabled continuous calibration by default and removed it from the tracking checklist. Hid the
+  network profile checklist item by default when using USB receivers.
+- Named unassigned HID trackers by localized prefix, short hardware ID, and pairing index (for
+  example, `Tracker XXXXX (#N)`). Renamed **Remote HID receivers** to **Remote receivers** because
+  forwarding works over any network, not only a local network, and renamed **Settings → About** to
+  **Settings → About & Updates** on desktop.
+- Synced the configured release channel automatically on startup when you install a build from a
+  different channel (for example, Beta over Nightly).
+- Closed the Windows installer automatically once installation finishes.
 
 ### Fixed
 
-- Fixed Windows 10 builds (such as 2004 / Build 19041) failing to remove stale
-  `%TEMP%\DangoFBTRpc` / `SlimeVRRpc` sockets (`os error 10048`) after restarting the app by
-  probing `IO_REPARSE_TAG_AF_UNIX` via `FindFirstFileW` and falling back to
-  `%TEMP%\dangofbt\DangoFBTRpc` if stale removal fails.
-- Improved **Guided step mounting** leg accuracy and completion speed: deferred oblique stride
-  legs to knee bend / heel raise, preserved verified Bend/Heels angles over Step 1 stride
-  estimates, aligned Guided leg angles to the stride heading, and used mean-hold return limits
-  with a `600 ms` settled early-finish guard to prevent post-motion waiting stalls.
-- Preserved full-reset mounting baselines when tilting or turning the head after a full reset so
-  mounting calibration no longer falsely requires another full reset.
-- Attenuated supine upper-chest over-pitch arching when the upper chest is untracked so lying
-  flat with a pitched-back waist no longer makes the chest bulge upward.
-- Reduced supine/prone chest-to-hip lateral skew by fading active-spine negative extrapolation
-  while lying flat and easing anatomically impossible horizontal pelvis Z-kinks between aligned
-  upper-torso and straight-thigh sensors without affecting real C-curves, leg swings, or
-  side-lying poses.
-- Stabilized **Game proportions** leg tracking under longer leg scales and kneeling/W-sit
-  postures by keeping the 32 ms foot-contact window active even when skating correction is off
-  or released, smoothing support weights and 500 Hz mapped velocities, and preventing seated
-  knee-hugging poses from locking skating correction, collapsing floor-clip IK across short
-  hip-ankle chords, or crossing knees under leg-length and knee-height adjustments.
-- Softened deep-flexion knee limits, `foot_shift` knee pole, and `toe_snap` pitch.
-- Hardened SlimeVR v21 body-proportions import and guarded `0.05 m` foot-length stub values.
-- Filtered SlimeNRF Raw Data CDC ports out of serial console discovery.
-- Fixed onboarding wizard illustration sizing and framing across viewports.
+- Fixed a restart failure on Windows 10 builds (such as 2004, Build 19041) where stale local IPC
+  sockets blocked relaunch, with automatic cleanup and a fallback socket path.
+- Improved leg accuracy and finish speed in **Guided** step mounting. Oblique strides now defer to
+  knee bend and heel raise, verified bend and heel angles take priority over stride estimates, and
+  guided leg angles align to stride heading. Qualifying movements can finish early after a 600 ms
+  settled hold, reducing unnecessary waiting after a motion completes.
+- Preserved the full-reset mounting baseline when you tilt or turn your head after a full reset, so
+  mounting calibration no longer asks for another full reset.
+- Reduced upward chest arching when lying on your back without an upper-chest tracker, and reduced
+  lateral chest-to-hip skew when lying flat on your back or stomach without affecting side-lying
+  poses, torso curves, or leg swings.
+- Stabilized **Game proportions** leg tracking with lengthened legs during kneeling and W-sit
+  postures, and prevented seated knee-hugging poses from locking skating correction, collapsing
+  floor clearance, or crossing the knees under leg-length and knee-height changes.
+- Softened deep-flexion knee limits, foot-shift knee alignment, and toe-pitch behavior.
+- Hardened SlimeVR v21 body-proportions import and guarded against placeholder 0.05 m foot lengths.
+- Filtered SlimeNRF Raw Data CDC ports out of serial console discovery, and fixed **Setup Wizard**
+  illustration sizing and framing across window sizes.
 
 ## [26.12.0-beta.3] - 2026-12-23
 
 ### Added
 
-- Choose Stable, Beta, or Nightly in **Settings → About**. The desktop app checks for updates
-  on startup, shows release notes, and downloads updates in the background. Open the bell in
-  the top bar to read announcements.
-- Drag a signed `.nshpkg` file into **Settings → Plugins** to install it. You can enable,
-  disable, update, or remove plugins there.
-- Adjust game tracker offsets in 3D for SteamVR and VRChat OSC without changing your measured
-  body proportions. Compare avatar fits in VR or side by side during replay.
+- Choose **Stable**, **Beta**, or **Nightly** in **Settings → About**. The desktop app checks for
+  updates at startup, verifies signed manifests, shows release notes, and downloads updates in the
+  background with one-click restart and install. Windows Setup and Linux standalone updates can
+  update the app while SteamVR is running and apply driver changes after SteamVR closes. macOS
+  standalone updates apply directly because macOS has no SteamVR driver.
+- Open the bell button in the top bar to read signed announcements in **Announcements**, with
+  unread count badges and offline caching.
+- Drop a signed `.nshpkg` into **Settings → Plugins** to install it, and enable, disable, update,
+  or remove installed plugins there. Plugins can add sidebar pages, tracker or receiver detail
+  cards, and settings panels inside **Settings → Plugins**.
+- Adjust **Game proportions** and **Binding point offsets** in 3D for SteamVR and VRChat OSC
+  without changing measured body proportions. The 7 **Game proportions** can be saved per VRChat
+  avatar, while the 8 **Binding point offsets** and switches apply across all avatars in the
+  profile. Drag sliders for a live preview, and compare avatar fits in VR or side by side during
+  motion replay.
+- Keep **Check skeleton in VR** active beside **Body Proportions** while editing proportions live,
+  and mark repeated controller contacts to check spread and preview proposed bone lengths before
+  applying.
+- Connect SlimeNRF USB receivers to M-series iPads over USB with the bundled USBDriverKit extension
+  and automatic OSCQuery discovery.
+- Connect Linux clients over the `@SlimeVRRpc` abstract namespace socket alongside `DangoFBTRpc`
+  and `SlimeVRRpc`.
 
 ### Changed
 
-- Windows Setup reuses unchanged SteamVR drivers. If SteamVR is running, the installed app can
-  update now and apply driver changes when SteamVR closes. Windows portable users still need
-  to close SteamVR before updating.
-- Measure hip and knee height with one controller and fine-tune proportions while checking
-  your skeleton in VR. Guided calibration skips redundant movements when measurements agree.
-- BVH exports now start with a T-pose and use 125 Hz motion data.
-- Updated the desktop app and SteamVR overlay to Native Shell (NSH) 0.11.0.
+- Simplified **Body Proportions** around standing and VR height tools, eye-height-preserving **Hip
+  height** and **Knee height** sliders, a 3-point controller quick-measure wizard (floor, lateral
+  knee, and lateral hip), and a four-step troubleshooting guide. **AutoBone** now uses five-segment
+  torso lean coverage and can finish early at 16 seconds after half-squats and straight-leg leans.
+- Simplified Windows Setup to two SteamVR choices and three optional tasks (firewall rules, ESP USB
+  drivers for Wi-Fi trackers, and a desktop shortcut). Upgrades close and restart DangoFBT
+  automatically and reuse unchanged SteamVR driver files. Windows portable installs still require
+  closing SteamVR before updating.
+- Displayed each tracker's mounting state (calibrated, manual, or uncalibrated) in **Tracker
+  details**, with contextual hints, a quick mounting lock toggle, and clearer manual-mounting
+  actions.
+- Downsampled BVH exports to 125 Hz and added an initial rest T-pose frame matching the recording's
+  active body proportions.
+- Aligned SlimeNRF Butterfly v3 USB HID framing and protocol negotiation across desktop and Android
+  USB OTG.
+- Upgraded the desktop app and SteamVR overlay to Native Shell (NSH) 0.11.0, and capped the bundled
+  OpenVR driver log at 12 MB on startup.
 
 ### Fixed
 
-- On Windows, DangoFBT now waits for SteamVR to be ready before connecting background clients.
-  The driver reconnects after an in-app update without a SteamVR restart.
-- Reduced foot sliding during weight shifts and knee jumps when kneeling or straightening up.
-  Resetting yaw while seated or lying down is less likely to make the knees cross.
-- Corrected USB communication with SlimeNRF Butterfly v3 receivers on desktop and Android.
+- Waited for SteamVR readiness before starting background clients on Windows, and fixed local IPC
+  handoff across in-app updates so the SteamVR driver reconnects without restarting SteamVR.
+- Reduced foot sliding during weight shifts, single-leg stance, and turns in place, improved knee
+  support when kneeling on a bed or straightening up, smoothed recovery after playspace floor
+  shifts, and reduced pose update stalls.
+- Fixed seated and supine yaw resets for extended, reclined, or pre-drifted legs so knees no longer
+  cross when extending, and eased sideways knee bend and torso drift when lying down.
+- Fixed pose-based shoulder mounting yaw across arm poses, prevented reverse elbow bends near full
+  extension, and kept game elbows smooth when wrists reach past the avatar's arm length.
+- Cross-checked guided leg movements against stride cues, skipped redundant movements when earlier
+  measurements agree, and handled natural leg wobble, coupled heel twist, and quiet legacy HID
+  baselines without getting stuck.
+- Kept the **Tracker details** model in the raw sensor frame across full resets while the skeleton
+  preview still follows the reset, and allowed **Full Reset** to recenter resting HID trackers.
+- Fixed repeated standing-height edits so they scale custom bone ratios proportionally, saved
+  calibrated floor handoff from VR eye-height measurements, and rejected negative proportions on
+  load.
+- Capped Windows desktop mirror capture to 30 Hz, kept the 3D calibration guide mounted across
+  steps, stabilized VR skeleton comparison bones, followed SteamVR playspace moves during VR
+  checks, and reduced SteamVR driver update stalls.
+- Fixed narrow modal dialog widths, widened **Search settings and pages**, and replaced the
+  connected-trackers exit checkbox with a dedicated disable-warning toggle so dismissing it does
+  not change the close-to-tray preference.
 
-## Feature and change history through beta.3
+## [26.12.0-beta.2] - 2026-12-19
+
+### Changed
+
+- Displayed the mounted tracker case and physical directional arrows in **Tracker details** so
+  sensor orientation is visible at a glance.
+- Sorted step mounting results by body part.
+- Scoped hand IK priority per arm so VR controllers no longer pull arms that already have tracked
+  elbows.
+
+### Fixed
+
+- Kept the floating SteamVR desktop mirror window visible outside the dashboard and kept Windows
+  capture running across dashboard switches.
+- Recovered stalled SteamVR overlay panels and calibration cues, fixed overlay shutdown order, and
+  stopped the overlay from relaunching SteamVR after SteamVR quits.
+- Rejected reversed knee bends (rising up instead of bending down) during **Guided** step mounting.
+- Limited mixed hand-tracking support to controller-and-glove pairs so standard VR controllers
+  reconnect cleanly.
+- Preserved lying posture while torso trackers sleep, preserved leg turns during drift correction,
+  and reset quiet foot trackers cleanly.
+- Preserved measured floor heights and folded-leg posture during floor correction, and synced
+  displayed height in manual editing and **AutoBone** to current bone lengths.
+
+## [26.12.0-beta.1] - 2026-12-18
+
+First public beta release. Earlier internal test builds before `26.12.0-beta.1` are consolidated
+into this baseline.
 
 ### Added
 
-- Single-process Rust and Native Shell (NSH) full-body tracking application for Windows, Linux
-  (archive and Flatpak), macOS, and Android, alongside the standalone headless `dangofbt-server`
-- Wi-Fi tracker support over UDP (`6969` data, `35903` discovery), ESP Wi-Fi provisioning
-  (`SET BWIFI`), and over-the-air `.bin` firmware updates (`8266`)
-- SlimeNRF USB HID receiver and direct tracker support (`v2` and `v3`), including USB OTG on Android
-- Built-in UTF-8 / ANSI USB serial console for ESP and nRF devices, with Win32 DTR/RTS preservation
-  on non-ESP ports
+- Single-process Rust and Native Shell (NSH) full-body tracking app for Windows, Linux (standalone
+  archive and Flatpak), macOS, and Android, alongside headless `dangofbt-server` and demand-driven
+  3D skeleton, IMU, and calibration viewports.
+- Wi-Fi tracker support over UDP (`6969` data and `35903` discovery), ESP Wi-Fi provisioning
+  (`SET BWIFI`), over-the-air `.bin` firmware updates (`8266`), SlimeNRF USB HID receiver and
+  direct tracker support (`v2` and `v3`, including Android USB OTG), and a UTF-8 ANSI USB serial
+  console.
 - 500 Hz 61-bone skeleton solver with analytical two-bone limb IK, anatomical and classic joint
   constraints, skating correction, floor clipping, headset-free motion capture, and 50 Hz
-  continuous calibration
-- Step mounting (**Guided**, **Quick Step**, and **Classic**), pose mounting, height measurement,
-  local **AutoBone** body-proportion fitting, manual proportion editing, and finger/toe calibration
-- Bundled SteamVR `dangofbt` OpenVR tracker driver, controller shortcuts, Start/Close with SteamVR
-  lifecycle options, and Windows/Linux SteamVR dashboard and in-headset calibration overlay
-- VRChat OSC (`9000`/`9001`) with OSCQuery/mDNS discovery and avatar info, VMC (`39539`/`39540`)
-  with a multi-VRM avatar library, SolarXR WebSocket (`:21115` with `:21110` compatibility), and
-  local IPC (`DangoFBTRpc` with `SlimeVRRpc` and Linux `@SlimeVRRpc` abstract namespace socket
-  compatibility)
-- Demand-driven 3D skeleton, IMU, and calibration guide viewports with bounded software fallback
-- Motion recordings (`.dangofbt_rec`) with offline replay, timeline markers, and clip export, plus
-  BVH animation export
+  continuous calibration.
+- **Guided**, **Quick Step**, and **Classic** step mounting, pose mounting, height measurement,
+  local **AutoBone** body-proportion fitting, manual proportion editing, and finger and toe
+  calibration.
+- Bundled SteamVR `dangofbt` OpenVR tracker driver, controller shortcuts, Start and Close with
+  SteamVR options, and a Windows and Linux SteamVR dashboard and in-headset calibration overlay.
+- VRChat OSC (`9000` and `9001`) with OSCQuery and mDNS discovery, VMC (`39539` and `39540`) with a
+  multi-VRM avatar library, SolarXR WebSocket (`:21115` with `:21110` compatibility), and local IPC
+  (`DangoFBTRpc` with `SlimeVRRpc` compatibility).
+- Motion recordings (`.dangofbt_rec`) with offline replay, timeline markers, clip export, and BVH
+  animation export.
 - Read-only configuration import from SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`),
-  multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
-  layout support
-- In-app desktop updater with default-on automatic startup checks (15-minute cooldown on Stable/Beta,
-  every launch on Nightly), interactive update modal (Markdown release notes, background download
-  progress, one-click restart and install), **Settings → About** channel selector (Stable/Beta/Nightly),
-  and top-bar update pill: verifies Ed25519 manifests and SHA-256 digests, hands off Windows Setup
-  upgrades silently (`/APPUPDATE=1`) through an out-of-directory helper, updates clean portable ZIP/tar
-  archives via `nsh/updater`, and falls back to manual download instructions for mixed, read-only, or
-  package-managed installations
-- Signed in-app **Announcement Center** in the top bar (bell button with unread count badge, responsive
-  Master-Detail dialog, safe `https://`-only Markdown rendering, Ed25519 feed verification, verified
-  disk cache, and atomic read-state persistence) alongside `dangofbt-release sign-announcements` and
-  `verify-announcements` commands
-- Plugin Host API 1.1 (`sdk/dango-plugin-api.d.ts`, `examples/plugin-template`, `docs/PLUGINS.md`)
-  with sidebar pages, tracker/dongle detail cards, and settings tabs, plus **Settings → Plugins**
-  extension store management for installing, enabling/disabling, updating, and removing signed
-  `.nshpkg` packages (including file drag-and-drop, root-key verification, and Windows/Linux
-  single-instance launch guards)
-- Release verification and signing tooling (`tools/dangofbt-release`), split-trust GitHub Actions
-  release workflow (`.github/workflows/release.yml`), release runbook (`docs/RELEASE_RUNBOOK.md`),
-  headless `dangofbt-server` archive packaging, and cross-platform release signing hooks (Windows
-  Authenticode and `SignedUninstaller`, macOS Developer ID/notarization `.dmg`/`.zip`, Android
-  release keystore APK/AAB, and iPadOS build-number and DriverKit entitlement checks)
-
-### Changed
-
-- **Settings → About** displays the integer build number alongside version, commit SHA, and build
-  time; updater preferences are stored at machine scope outside wearer profiles, Windows Setup and
-  Linux/macOS standalone updates defer OpenVR driver updates until SteamVR closes (and auto-apply
-  when SteamVR exits), while Windows Portable blocks replacement while SteamVR is running and all
-  routes block during active recordings, calibration, or firmware flashing
-- Windows Setup now offers two SteamVR choices and three optional tasks: firewall exceptions,
-  ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
-- Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses
-  the SteamVR driver if its files are unchanged.
-- **Check skeleton in VR** now keeps the SteamVR comparison overlay active while you edit manual
-  body proportions in real time: on wide windows it docks beside the proportions list (sharing the
-  right pane with **3D preview** tabs), and on narrow windows closing or hiding the floating panel
-  leaves a non-blocking active bar with live readings and an explicit **Stop VR check** control.
-- Simplified **Body Proportions** into a three-tier workflow: the default page now pairs standing
-  height and VR height measurement with eye-height-conserving **Hip height** and **Knee height**
-  sliders, an in-page same-grip 3-point controller quick-measure wizard (floor, lateral knee,
-  lateral hip), collapsible eye-height details, a four-step troubleshooting guide, and a standalone
-  shortcut to **Game Offsets**; **Manual Proportions** defaults to grouped editing, and **AutoBone**
-  adds 5-segment torso-lean coverage (unlocking early finish at 16 s after half-squats and
-  straight-leg forward leans) with floor-relative hip/knee summary rows and collapsible 9-bone
-  details.
-- **Tracker Details** now displays each tracker's mounting status (calibrated, manual, or
-  uncalibrated) with contextual hints, a quick lock/unlock mounting toggle, and clearer
-  manual-mounting action labels.
-- BVH exports now downsample motion recordings to 125 Hz and prepend an initial rest T-pose frame
-  matching the recording's active body proportions.
-- Aligned SlimeNRF Butterfly v3 USB HID wire format, bounded protocol negotiation, and unified
-  64-byte USB output framing across desktop and Android USB OTG.
-- The bundled SteamVR OpenVR driver now truncates its log file on startup when it exceeds 12 MB.
-
-### Fixed
-
-- A full reset no longer turns the model in Tracker Details. The skeleton preview still follows
-  the reset.
-- Guided step calibration no longer accepts straightening up as the start of a knee bend.
-- Guided step calibration now handles natural leg wobble, coupled subtalar heel twist, minor
-  straightening before a knee bend, stride-to-travel agreement gaps, and quiet low-rate legacy HID
-  baselines without getting stuck or rejecting clean leg and foot cues.
-- Foot skating correction now holds steady under tracker jitter, single-leg stance, turns in place,
-  and 5/6-tracker setups, blends smoothly across heel lift, deep torso bends, and kneeling
-  transitions via a monotonic release gain, recovers from large upward playspace floor shifts,
-  preserves angular-velocity filter prediction across 50 Hz heading calibration updates, and keeps
-  bent or hyperextended leg IK exact without knee pops.
-- Fixed body-height scaling and VR height measurement semantics: repeated standing-height edits with
-  estimated eye height now proportionally scale the skeleton while preserving custom bone ratios,
-  VR height measurement scales the skeleton to the measured eye height and records the calibrated
-  floor for session handoff, and malformed negative proportions are rejected cleanly on load.
-- Seated and supine yaw resets now align chair-angled, reclined, bent-knee, and pre-drifted legs
-  without folding hip roll into inward yaw and crossing knees when extending legs.
-- Windows `AF_UNIX` desktop IPC sockets and updater handoff child processes no longer inherit
-  socket handles across in-app upgrades, so the SteamVR OpenVR driver reconnects automatically
-  after updating while SteamVR is running, and driver IPC writes now time out and reconnect
-  cleanly if a peer stalls.
-- Fixed shared `Dialog` width detection so dialogs specifying `max-w-*` keep their responsive width
-  instead of shrinking to minimum content width, and widened **Search settings and pages** with an
-  adaptive-height results list.
-- Fixed pose-based shoulder mounting yaw estimation so shoulder orientation stays laterally aligned
-  across arm poses.
-- Replaced the "remember my choice" checkbox on the connected-trackers exit warning with a dedicated
-  "Don't warn me again when trackers are connected" toggle so dismissing the warning does not
-  overwrite the close-to-tray preference.
-- Throttled OpenVR driver tracker property retry bursts and moved `VRProperties` writes outside the
-  devices mutex to reduce SteamVR lock contention.
-- Improved SteamVR overlay stability: capped Windows desktop mirror capture to 30 Hz, kept the 3D
-  calibration guide viewport mounted across steps, added span hysteresis to VR skeleton comparison
-  bone rendering, and captured overlay stderr to a size-capped log file.
+  multi-profile management, 10 color themes (5 dark and 5 light), and 30 interface languages with
+  bundled Noto Sans SC font and right-to-left layout support.
