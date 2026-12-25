@@ -328,3 +328,37 @@ test("free tape mode displays live 3D span, vertical/horizontal axes, and applie
   await app.waitFor(`text:${message("applied")}`);
   await app.press("id:body-check-stop");
 });
+
+test("FOOT_SHIFT rows render localized label and signed negative centimetre values cleanly", async () => {
+  const app = await open(fixture, { ...desktop, height: 1280 });
+  await app.press("id:body-check-start");
+  await app.host.send("frame", {
+    state: "ready",
+    sample: 21,
+    marked: ["LeftLowerLeg", "LeftFoot", "RightLowerLeg", "RightFoot"],
+    counts: { LeftLowerLeg: 3, LeftFoot: 3, RightLowerLeg: 3, RightFoot: 3 },
+    lengths: [
+      {
+        bone: "FOOT_SHIFT",
+        before: -0.0001,
+        after: -0.02,
+        left: -0.024,
+        right: -0.016,
+        count: 3,
+        spread: 0.004,
+        confidence: "stable",
+      },
+    ],
+  });
+  await app.clock!.runFor(210);
+  expect(app.texts()).toContain(NativeI18n.format("en", "skeleton_bone-FOOT_SHIFT"));
+  expect(app.texts()).toContain("0.0 cm → -2.0 cm");
+  expect(app.texts().some((line) => line.includes("-0.0 cm"))).toBe(false);
+  expect(app.texts()).toContain(`Left -2.4 cm · Right -1.6 cm · ${message("difference", { delta: "0.8 cm" })}`);
+  expect(app.enabled("id:body-check-apply")).toBe(false);
+  await app.press("id:body-check-confirm");
+  expect(app.enabled("id:body-check-apply")).toBe(true);
+  await app.press("id:body-check-apply");
+  await app.waitFor(`text:${message("applied")}`);
+  await app.press("id:body-check-stop");
+});

@@ -87,7 +87,8 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   const draft = {
     enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
     currentAvatarId: "avtr_a", legPercent: 102, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
-    proportionsEnabled: true, pointsEnabled: false, points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
+    proportionsEnabled: true, pointsEnabled: false, footAnchor: "instep" as const,
+    points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
   };
   backend.previewGameOffsets!(draft, 3);
   expect(() => backend.previewGameOffsets!(null, 999)).toThrow("The active profile changed.");
@@ -867,4 +868,71 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
   expect(latest!.lines).toEqual([]);
   stop();
   store.dispose();
+});
+
+test("liveSettingsBackend parses footAnchor with instep default and forwards updates on preview and save", async () => {
+  const store = mockStore();
+  const baseOffsets = {
+    enabled: false,
+    armPercent: 100,
+    elbowShiftCm: 0,
+    legPercent: 100,
+    kneeShiftCm: 0,
+    chestShiftCm: 0,
+    shoulderPercent: 100,
+    hipPercent: 100,
+    proportionsEnabled: true,
+    pointsEnabled: true,
+    points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
+  };
+  let engineState: Record<string, unknown> = {
+    values: {},
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [],
+    gameOffsets: { ...baseOffsets },
+  };
+  const previews: unknown[] = [];
+  const saves: unknown[] = [];
+
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: () => ({}),
+    getEngineSettings: () => engineState,
+    setEngineSetting: () => engineState,
+    createProfile: () => engineState,
+    deleteProfile: () => engineState,
+    setChecklistMuted: () => engineState,
+    readRawConfig: () => "{}",
+    previewGameOffsets: (offsets) => { previews.push(offsets); },
+    setGameOffsets: (offsets) => {
+      saves.push(offsets);
+      engineState = {
+        ...engineState,
+        gameOffsets: { ...baseOffsets, enabled: offsets.enabled, footAnchor: offsets.footAnchor },
+      };
+      return engineState;
+    },
+  });
+
+  // Omitted footAnchor from native JSON defaults cleanly to "instep".
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
+
+  // Preview forwards normalized footAnchor.
+  backend.previewGameOffsets!({ ...baseOffsets, enabled: true, footAnchor: "ankle" }, 3);
+  expect(previews).toHaveLength(1);
+  expect((previews[0] as { footAnchor?: string }).footAnchor).toBe("ankle");
+
+  // Saving updates persisted footAnchor even when enabled is false.
+  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "classic" }, 3);
+  expect((saves[0] as { footAnchor?: string }).footAnchor).toBe("classic");
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("classic");
+
+  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "ankle" }, 3);
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
+
+  // Unexpected value from native JSON falls back to "instep".
+  engineState = { ...engineState, gameOffsets: { ...baseOffsets, footAnchor: "unexpected" } };
+  await backend.createProfile!("settings", "p2");
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
 });

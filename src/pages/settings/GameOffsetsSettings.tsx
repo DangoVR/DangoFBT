@@ -1,13 +1,13 @@
-import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { QuickCalibrationBar, type QuickMountingMethod, type QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, Bone } from "../../store";
 import { activeSettingHighlight } from "../../store/router";
-import { AlertDialog, Badge, Button, Card, IconButton, Input, Slider, Switch } from "../../ui";
+import { AlertDialog, Badge, Button, Card, IconButton, Input, Select, Slider, Switch } from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
-import type { GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
+import type { FootOutputAnchor, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
 
 export interface GameOffsetsSettingsProps extends SettingsFormProps {
   router?: AppRouter;
@@ -42,7 +42,7 @@ const neutral: GameProportions = {
 };
 const proportionKeys = Object.keys(neutral) as (keyof GameProportions)[];
 const differ = (a: GameProportions, b: GameProportions) => proportionKeys.some((key) => a[key] !== b[key]);
-type Draft = Partial<Omit<GameOffsets, "enabled">>;
+type Draft = Partial<Omit<GameOffsets, "enabled" | "footAnchor">>;
 const views = ["live", "front", "side", "lift", "bend", "reach"] as const;
 const axes = ["up", "forward"] as const;
 type Axis = typeof axes[number];
@@ -52,6 +52,7 @@ const displaced = (point: Points[number]) => point.up !== 0 || point.forward !==
 const routed = (cell: RoutingCell | undefined) => cell === "on" || cell === "required";
 
 function outputChanged(saved: GameOffsets, next: GameOffsets) {
+  if (saved.footAnchor !== next.footAnchor) return true;
   const before = saved.enabled && saved.proportionsEnabled;
   const after = next.enabled && next.proportionsEnabled;
   if (differ(before ? saved : neutral, after ? next : neutral)) return true;
@@ -240,6 +241,7 @@ function Editor(props: GameOffsetsSettingsProps & {
     const next = offsets();
     const base = props.saved;
     return next.proportionsEnabled !== base.proportionsEnabled || next.pointsEnabled !== base.pointsEnabled
+      || next.footAnchor !== base.footAnchor
       || next.points.some((p, i) => !equal(p, base.points[i]!));
   });
   const proportionsChanged = computed(() => differ(offsets(), saved()));
@@ -421,8 +423,8 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   function saveAvatar() {
     if (!avatar || blocked() || editingGeneral()) return;
-    const { points, pointsEnabled, proportionsEnabled } = props.saved;
-    void save({ ...offsets(), avatarId: avatar, points, pointsEnabled, proportionsEnabled }, true, sharedChanged());
+    const { points, pointsEnabled, proportionsEnabled, footAnchor } = props.saved;
+    void save({ ...offsets(), avatarId: avatar, points, pointsEnabled, proportionsEnabled, footAnchor }, true, sharedChanged());
   }
 
   function loadProfiles() {
@@ -451,6 +453,8 @@ function Editor(props: GameOffsetsSettingsProps & {
         previewing = false;
         discard();
         if (remaining) patch(remaining);
+      } else if (before.enabled && props.saved.enabled) {
+        updatePreview();
       }
       if (next.removeAvatar && next.avatarId === avatar) general.set(false);
       notice.set(outputChanged(before, props.saved) ? "recalibrate" : apply && !next.enabled ? "saved" : null);
@@ -522,6 +526,13 @@ function Editor(props: GameOffsetsSettingsProps & {
     );
   };
 
+  const footAnchorDescriptionRef = signal<ViewRef | null>(null);
+  const footAnchorItems = computed<{ value: FootOutputAnchor; title: string }[]>(() => [
+    { value: "instep", title: t("game-offsets-foot-anchor-instep") },
+    { value: "ankle", title: t("game-offsets-foot-anchor-ankle") },
+    { value: "classic", title: t("game-offsets-foot-anchor-classic") },
+  ]);
+
   const renderTopCard = () => (
     <Card class="gap-0 p-0">
       <SettingsField inlineControl label={t("game-offsets-enabled")} description={t("game-offsets-description")}>
@@ -530,6 +541,26 @@ function Editor(props: GameOffsetsSettingsProps & {
           onChange={({ checked }) => void save({ ...props.saved, enabled: checked, currentAvatarId: avatar }, false)} />
       </SettingsField>
       {renderStatusStrip()}
+      <SettingsField
+        label={t("game-offsets-foot-anchor")}
+        description={t("game-offsets-foot-anchor-desc")}
+        descriptionRef={(el) => footAnchorDescriptionRef.set(el ?? null)}
+      >
+        <Select
+          testID="game-offsets-foot-anchor"
+          class="w-full max-w-full sm:w-64"
+          accessibilityLabel={t("game-offsets-foot-anchor")}
+          accessibilityDescribedBy={footAnchorDescriptionRef()}
+          value={props.saved.footAnchor}
+          items={footAnchorItems()}
+          disabled={action.pending()}
+          onChange={({ value }) => {
+            if ((value === "instep" || value === "ankle" || value === "classic") && value !== props.saved.footAnchor) {
+              void save({ ...props.saved, footAnchor: value, currentAvatarId: avatar }, false);
+            }
+          }}
+        />
+      </SettingsField>
       <If when={!props.embeddedInWorkspace}>
         <QuickCalibrationBar
           store={props.store}
@@ -806,6 +837,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           legPercent: offsets().legPercent, chestShiftCm: offsets().chestShiftCm,
           shoulderPercent: offsets().shoulderPercent, hipPercent: offsets().hipPercent,
           proportionsEnabled: offsets().proportionsEnabled, pointsEnabled: offsets().pointsEnabled,
+          footAnchor: offsets().footAnchor,
         }}
         onGamePick={pick}
         onArmStatus={limbStatus.set}

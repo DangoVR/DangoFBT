@@ -18,6 +18,7 @@ const points = "id:game-offsets-points-enabled";
 const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0, legPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
+  footAnchor: "instep",
 };
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
@@ -635,4 +636,47 @@ test("unified layout places grouped controls left of preview in Settings and pin
   await compactWs.press("id:game-offsets-toggle-preview-pane");
   expect(compactWs.shows("id:game-offsets-preview")).toBe(false);
   expect(compactWs.shows("id:quick-calibration-bar")).toBe(true);
+});
+
+test("foot output position selector saves immediately even when game offsets are off and triggers recalibration notice", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  const instepLabel = NativeI18n.format("en", "game-offsets-foot-anchor-instep");
+  const ankleLabel = NativeI18n.format("en", "game-offsets-foot-anchor-ankle");
+  const classicLabel = NativeI18n.format("en", "game-offsets-foot-anchor-classic");
+
+  expect(app.shows("id:game-offsets-foot-anchor")).toBe(true);
+  expect(app.enabled("id:game-offsets-foot-anchor")).toBe(true);
+  expect(app.layout("id:game-offsets-foot-anchor")!.clipped).toBe(false);
+  expect(app.texts()).toContain(instepLabel);
+
+  // Switch to ankle while Game Offsets is OFF.
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${ankleLabel}]`);
+  expect(writes(app.texts())).toHaveLength(1);
+  expect(writes(app.texts())[0]).toMatchObject({ epoch: 7, enabled: false, footAnchor: "ankle" });
+  expect(app.texts()).toContain(ankleLabel);
+  expect(app.shows(message("recalibrate"))).toBe(true);
+
+  // Switch to classic while still OFF and verify persistence.
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${classicLabel}]`);
+  expect(writes(app.texts())).toHaveLength(2);
+  expect(writes(app.texts())[1]).toMatchObject({ epoch: 7, enabled: false, footAnchor: "classic" });
+  expect(app.texts()).toContain(classicLabel);
+  expect(app.shows(message("recalibrate"))).toBe(true);
+
+  // Wearer-level footAnchor stays preserved across avatar-only saves and profile deletion.
+  await app.host.send("avatar", "avtr_foot");
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-leg-more");
+  expect(preview(app.texts())).toMatchObject({ footAnchor: "classic", legPercent: 101 });
+  await app.press("id:game-offsets-avatar-save");
+  expect(writes(app.texts())[3]).toMatchObject({ avatarId: "avtr_foot", footAnchor: "classic", legPercent: 101 });
+  await app.press("id:game-offsets-profiles");
+  await app.press("id:game-offsets-delete-avtr_foot");
+  await app.press("id:game-offsets-confirm-avtr_foot");
+  expect(writes(app.texts())[4]).toMatchObject({
+    avatarId: "avtr_foot", removeAvatar: true, footAnchor: "classic",
+  });
 });

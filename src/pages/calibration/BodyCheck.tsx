@@ -16,7 +16,16 @@ export type TapeBone =
   | "TORSO";
 
 interface Length {
-  bone: "UPPER_ARM" | "LOWER_ARM" | "UPPER_LEG" | "LOWER_LEG" | "SHOULDERS_WIDTH" | "HIPS_WIDTH" | "FOOT_LENGTH" | "TORSO";
+  bone:
+    | "UPPER_ARM"
+    | "LOWER_ARM"
+    | "UPPER_LEG"
+    | "LOWER_LEG"
+    | "FOOT_SHIFT"
+    | "SHOULDERS_WIDTH"
+    | "HIPS_WIDTH"
+    | "FOOT_LENGTH"
+    | "TORSO";
   before: number;
   after: number | null;
   count: number;
@@ -239,7 +248,8 @@ export function createBodyCheckController(options: {
   });
 
   function cm(meters: number) {
-    return `${(meters * 100).toFixed(1)} ${t("unit-cm")}`;
+    const fixed = (meters * 100).toFixed(1);
+    return `${fixed === "-0.0" ? "0.0" : fixed} ${t("unit-cm")}`;
   }
 
   function comparison({ before, after }: Length) {

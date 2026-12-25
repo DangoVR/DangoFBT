@@ -30,7 +30,7 @@ mount(() => {
   host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
     ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
-    proportionsEnabled: true, pointsEnabled: true, points: initial,
+    proportionsEnabled: true, pointsEnabled: true, footAnchor: "instep", points: initial,
   });
   const writes = signal<string[]>([]);
   const preview = signal<GameOffsetEdit | null>(null);
@@ -63,7 +63,7 @@ mount(() => {
     avatars.set({});
     saved.set({
       ...neutral, enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
-      proportionsEnabled: false, pointsEnabled: true, points: initial.map(() => ({ up: 4, forward: 0 })),
+      proportionsEnabled: false, pointsEnabled: true, footAnchor: "instep", points: initial.map(() => ({ up: 4, forward: 0 })),
     });
   }));
   host.on("tracker", () => store.applyDelta({
@@ -107,12 +107,12 @@ mount(() => {
     },
     async setGameOffsets(offsets, epoch) {
       if (reject) throw new Error("internal error");
-      const { avatarId, removeAvatar, currentAvatarId, enabled, proportionsEnabled, pointsEnabled, points, ...body } = offsets;
+      const { avatarId, removeAvatar, currentAvatarId, enabled, proportionsEnabled, pointsEnabled, footAnchor, points, ...body } = offsets;
       if (currentAvatarId !== avatar()) throw new Error("Avatar changed");
       writes.set([...writes(), JSON.stringify({ epoch, ...offsets })]);
       preview.set(null);
       if (!avatarId) {
-        saved.set({ ...body, enabled, proportionsEnabled, pointsEnabled, points });
+        saved.set({ ...body, enabled, proportionsEnabled, pointsEnabled, footAnchor, points });
         return;
       }
       const map = { ...avatars() };
@@ -120,7 +120,7 @@ mount(() => {
       else map[avatarId] = body;
       batch(() => {
         avatars.set(map);
-        saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, points });
+        saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, footAnchor, points });
       });
     },
     routing,

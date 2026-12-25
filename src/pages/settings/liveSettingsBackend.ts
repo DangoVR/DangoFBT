@@ -13,6 +13,7 @@ import {
   type DriverFallbackStatus,
   type ExtensionPackageInfo,
   type ExtensionStoreEntry,
+  type FootOutputAnchor,
   type GameOffsets,
   type GameOffsetEdit,
   type GameProportions,
@@ -216,6 +217,15 @@ function clampRadioChartWindowSec(value: number): number {
 
 function clampHomeSidebarWidth(value: number): number {
   return Math.max(HOME_SIDEBAR_MIN_WIDTH, Math.min(HOME_SIDEBAR_MAX_WIDTH, Math.round(value)));
+}
+
+function parseFootOutputAnchor(raw: unknown): FootOutputAnchor {
+  return raw === "instep" || raw === "ankle" || raw === "classic" ? raw : "instep";
+}
+
+function normalizeGameOffsets(raw: GameOffsets | undefined): GameOffsets | null {
+  if (!raw) return null;
+  return { ...raw, footAnchor: parseFootOutputAnchor((raw as { footAnchor?: unknown }).footAnchor) };
 }
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;
@@ -677,6 +687,8 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     fastMode: adapter.store.fastMode(),
   }));
 
+  const gameOffsets = computed<GameOffsets | null>(() => normalizeGameOffsets(engine().gameOffsets));
+
   const shortcuts = computed<readonly Shortcut[]>(() => {
     // Re-evaluate labels when locale changes.
     adapter.store.locale();
@@ -933,7 +945,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
-    gameOffsets: () => engine().gameOffsets ?? null,
+    gameOffsets,
     gameAvatars: () => engine().gameAvatars,
     listGameAvatars: adapter.listGameAvatars && ((epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
@@ -948,14 +960,20 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     gameOffsetsActive: adapter.gameOffsetsActive,
     previewGameOffsets: adapter.previewGameOffsets && ((offsets, epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
-      adapter.previewGameOffsets!(offsets, epoch);
+      adapter.previewGameOffsets!(
+        offsets ? { ...offsets, footAnchor: parseFootOutputAnchor(offsets.footAnchor) } : null,
+        epoch,
+      );
     }),
     setGameOffsets: adapter.setGameOffsets && (async (offsets, epoch) => {
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");
       }
       const avatarId = engine().vrcOscStatus?.avatarId;
-      const result = await adapter.setGameOffsets!(offsets, epoch);
+      const result = await adapter.setGameOffsets!(
+        { ...offsets, footAnchor: parseFootOutputAnchor(offsets.footAnchor) },
+        epoch,
+      );
       if (epoch !== adapter.store.profileEpoch()) return;
       if (engine().vrcOscStatus?.avatarId !== avatarId) refreshEngine(epoch);
       else applySnapshot(result, epoch);

@@ -141,6 +141,7 @@ export interface SettingValues {
 export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];
 export type ProfileKind = "settings" | "user";
 export type RoutingOutput = "driver" | "vrchat" | "vmc";
+export type FootOutputAnchor = "instep" | "ankle" | "classic";
 export interface GameProportions {
   armPercent: number;
   elbowShiftCm: number;
@@ -154,6 +155,7 @@ export interface GameOffsets extends GameProportions {
   enabled: boolean;
   proportionsEnabled: boolean;
   pointsEnabled: boolean;
+  footAnchor: FootOutputAnchor;
   points: readonly { up: number; forward: number }[];
 }
 export interface GameOffsetEdit extends GameOffsets {
