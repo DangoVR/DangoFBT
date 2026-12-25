@@ -1,6 +1,6 @@
 //! Native SlimeNRF receiver discovery and per-dongle HID connections.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::io;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use dangofbt_host_core::{
     Control, HidTapBridge, HostResult, IngressContext, IngressPort, IngressTransport,
 };
 use dangofbt_protocol::hid::HID_REPORT_SIZE;
+use dangofbt_protocol::hid_console::{HID_CONSOLE_USAGE, HID_CONSOLE_USAGE_PAGE};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 
 #[cfg(feature = "legacy-ext")]
@@ -26,6 +27,7 @@ use crate::hid_receiver::{
 const SLIMENRF_VID: u16 = 0x1209;
 const SLIMENRF_RECEIVER_PID: u16 = 0x7690;
 const SLIMENRF_DIRECT_TRACKER_PID: u16 = 0x7692;
+const SLIMENRF_MAIN_USAGE_PAGE: u16 = 0x0001;
 const GESTURES_D2XX_VID: u16 = 0x4E76;
 const GESTURES_D2XX_PID_BASE: u16 = 0xD200;
 const GESTURES_D2XX_PID_MASK: u16 = 0xFF00;
@@ -49,6 +51,23 @@ pub struct HidReceiverInfo {
     pub vid: u16,
     /// USB product ID.
     pub pid: u16,
+    /// Opaque OS device path returned by HIDAPI.
+    pub path: CString,
+}
+
+/// Metadata for one SlimeNRF receiver HID console interface (`usage_page == 0xFF01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HidConsoleInfo {
+    /// USB serial number, if available.
+    pub serial: Option<String>,
+    /// USB product string, if available.
+    pub product: Option<String>,
+    /// USB vendor ID.
+    pub vid: u16,
+    /// USB product ID.
+    pub pid: u16,
+    /// USB interface number reported by HIDAPI (`-1` when unavailable).
+    pub interface_number: i32,
     /// Opaque OS device path returned by HIDAPI.
     pub path: CString,
 }
@@ -150,23 +169,36 @@ pub fn enumerate_slimenrf_receivers() -> Vec<HidReceiverInfo> {
     let Ok(api) = HidApi::new() else {
         return Vec::new();
     };
-    let mut receivers: Vec<HidReceiverInfo> = Vec::new();
-    for info in receiver_devices(&api, false) {
-        if receivers
-            .iter()
-            .any(|entry| entry.path.as_c_str() == info.path())
-        {
-            continue;
-        }
-        receivers.push(HidReceiverInfo {
+    receiver_devices(&api, false)
+        .into_iter()
+        .map(|info| HidReceiverInfo {
             serial: info.serial_number().map(str::to_owned),
             product: info.product_string().map(str::to_owned),
             vid: info.vendor_id(),
             pid: info.product_id(),
             path: info.path().to_owned(),
-        });
-    }
-    receivers
+        })
+        .collect()
+}
+
+/// Lists connected SlimeNRF receiver HID console interfaces (`0xFF01 / 0x01`).
+/// Returns an empty list if HIDAPI initialization fails.
+#[must_use]
+pub fn enumerate_slimenrf_hid_consoles() -> Vec<HidConsoleInfo> {
+    let Ok(api) = HidApi::new() else {
+        return Vec::new();
+    };
+    console_devices(&api)
+        .into_iter()
+        .map(|info| HidConsoleInfo {
+            serial: info.serial_number().map(str::to_owned),
+            product: info.product_string().map(str::to_owned),
+            vid: info.vendor_id(),
+            pid: info.product_id(),
+            interface_number: info.interface_number(),
+            path: info.path().to_owned(),
+        })
+        .collect()
 }
 
 /// Returns whether a USB HID VID/PID pair is a supported SlimeVR receiver or direct tracker.
@@ -179,14 +211,238 @@ pub const fn is_supported_hid_device(vid: u16, pid: u16, trackers_over_hid: bool
     is_receiver || is_direct_tracker
 }
 
+fn is_slimenrf_receiver_pid(vid: u16, pid: u16) -> bool {
+    vid == SLIMENRF_VID && pid == SLIMENRF_RECEIVER_PID
+}
+
 fn is_direct_tracker_pid(vid: u16, pid: u16) -> bool {
     vid == SLIMENRF_VID && pid == SLIMENRF_DIRECT_TRACKER_PID
 }
 
-fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> impl Iterator<Item = &DeviceInfo> {
-    api.device_list().filter(move |info| {
-        is_supported_hid_device(info.vendor_id(), info.product_id(), trackers_over_hid)
-    })
+#[derive(Clone, Copy)]
+struct HidCandidate<'a> {
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
+    interface_number: i32,
+    serial: Option<&'a str>,
+    path: &'a [u8],
+}
+
+impl<'a> From<&'a DeviceInfo> for HidCandidate<'a> {
+    fn from(info: &'a DeviceInfo) -> Self {
+        Self {
+            vid: info.vendor_id(),
+            pid: info.product_id(),
+            usage_page: info.usage_page(),
+            usage: info.usage(),
+            interface_number: info.interface_number(),
+            serial: info.serial_number(),
+            path: info.path().to_bytes(),
+        }
+    }
+}
+
+fn normalized_serial(serial: Option<&str>) -> Option<&str> {
+    serial.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn interface_sort_key(interface_number: i32, path: &[u8]) -> (bool, i32, &[u8]) {
+    // Prefer valid non-negative USB interface numbers over HIDAPI's unknown sentinel (-1).
+    (interface_number < 0, interface_number, path)
+}
+
+fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: bool) -> Vec<usize> {
+    let mut tainted_paths: HashSet<&[u8]> = HashSet::new();
+    let mut main_paths: HashMap<&[u8], usize> = HashMap::new();
+    let mut path_has_serial: HashSet<&[u8]> = HashSet::new();
+    let mut serial_has_nonzero_page: HashSet<&str> = HashSet::new();
+    let mut zero_page_by_serial: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut unserialized_zero_page: Vec<usize> = Vec::new();
+
+    for (idx, item) in candidates.iter().enumerate() {
+        if !is_slimenrf_receiver_pid(item.vid, item.pid) {
+            continue;
+        }
+        let serial = normalized_serial(item.serial);
+        if serial.is_some() {
+            path_has_serial.insert(item.path);
+        }
+        if item.usage_page != 0
+            && let Some(serial) = serial
+        {
+            serial_has_nonzero_page.insert(serial);
+        }
+        if item.usage_page == SLIMENRF_MAIN_USAGE_PAGE {
+            main_paths
+                .entry(item.path)
+                .and_modify(|existing| {
+                    if normalized_serial(candidates[*existing].serial).is_none() && serial.is_some()
+                    {
+                        *existing = idx;
+                    }
+                })
+                .or_insert(idx);
+        } else if item.usage_page != 0 {
+            // A duplicate row with usage_page == 0 cannot promote a vendor interface path.
+            tainted_paths.insert(item.path);
+        } else if let Some(serial) = serial {
+            zero_page_by_serial.entry(serial).or_default().push(idx);
+        } else {
+            unserialized_zero_page.push(idx);
+        }
+    }
+
+    let has_unserialized_main = main_paths
+        .keys()
+        .any(|&path| !tainted_paths.contains(path) && !path_has_serial.contains(path));
+
+    let mut fallback_indices: HashSet<usize> = HashSet::new();
+    for (serial, group) in zero_page_by_serial {
+        if group.iter().any(|&idx| {
+            let path = candidates[idx].path;
+            tainted_paths.contains(path) || main_paths.contains_key(path)
+        }) {
+            serial_has_nonzero_page.insert(serial);
+        }
+        if serial_has_nonzero_page.contains(serial) {
+            continue;
+        }
+        if let Some(&best_idx) = group.iter().min_by(|&&a, &&b| {
+            interface_sort_key(candidates[a].interface_number, candidates[a].path).cmp(
+                &interface_sort_key(candidates[b].interface_number, candidates[b].path),
+            )
+        }) {
+            fallback_indices.insert(best_idx);
+        }
+    }
+
+    if !has_unserialized_main {
+        unserialized_zero_page.retain(|&idx| {
+            let item = candidates[idx];
+            item.interface_number >= 0
+                && !tainted_paths.contains(item.path)
+                && !main_paths.contains_key(item.path)
+                && !path_has_serial.contains(item.path)
+        });
+        if let Some(min_iface) = unserialized_zero_page
+            .iter()
+            .map(|&idx| candidates[idx].interface_number)
+            .min()
+        {
+            fallback_indices.extend(
+                unserialized_zero_page
+                    .into_iter()
+                    .filter(|&idx| candidates[idx].interface_number == min_iface),
+            );
+        }
+    }
+
+    let mut selected = Vec::new();
+    let mut seen_paths: HashSet<&[u8]> = HashSet::new();
+    for (idx, item) in candidates.iter().enumerate() {
+        if !is_supported_hid_device(item.vid, item.pid, trackers_over_hid) {
+            continue;
+        }
+        if is_slimenrf_receiver_pid(item.vid, item.pid) {
+            if tainted_paths.contains(item.path) {
+                continue;
+            }
+            let is_main = main_paths.get(item.path).copied() == Some(idx);
+            let is_fallback =
+                !main_paths.contains_key(item.path) && fallback_indices.contains(&idx);
+            if !is_main && !is_fallback {
+                continue;
+            }
+        }
+        if seen_paths.insert(item.path) {
+            selected.push(idx);
+        }
+    }
+    selected
+}
+
+fn select_console_indices(candidates: &[HidCandidate<'_>]) -> Vec<usize> {
+    let mut tainted_paths: HashSet<&[u8]> = HashSet::new();
+    let mut best_by_path: HashMap<&[u8], usize> = HashMap::new();
+    let mut paths_by_serial: HashMap<&str, HashSet<&[u8]>> = HashMap::new();
+
+    for (idx, item) in candidates.iter().enumerate() {
+        if !is_slimenrf_receiver_pid(item.vid, item.pid)
+            || item.usage_page != HID_CONSOLE_USAGE_PAGE
+        {
+            continue;
+        }
+        let serial = normalized_serial(item.serial);
+        if let Some(serial) = serial {
+            paths_by_serial.entry(serial).or_default().insert(item.path);
+        }
+        if item.usage != 0 && item.usage != HID_CONSOLE_USAGE {
+            tainted_paths.insert(item.path);
+            continue;
+        }
+        best_by_path
+            .entry(item.path)
+            .and_modify(|existing| {
+                let prev = candidates[*existing];
+                let item_is_exact = item.usage == HID_CONSOLE_USAGE;
+                let prev_is_exact = prev.usage == HID_CONSOLE_USAGE;
+                if (!prev_is_exact && item_is_exact)
+                    || (prev_is_exact == item_is_exact
+                        && normalized_serial(prev.serial).is_none()
+                        && serial.is_some())
+                {
+                    *existing = idx;
+                }
+            })
+            .or_insert(idx);
+    }
+
+    let mut selected: Vec<usize> = best_by_path
+        .into_iter()
+        .filter_map(|(path, idx)| {
+            if tainted_paths.contains(path) {
+                return None;
+            }
+            let item = candidates[idx];
+            if item.usage == HID_CONSOLE_USAGE {
+                return Some(idx);
+            }
+            if item.usage == 0 {
+                return match normalized_serial(item.serial) {
+                    Some(serial) => paths_by_serial
+                        .get(serial)
+                        .is_some_and(|paths| paths.len() == 1)
+                        .then_some(idx),
+                    None => Some(idx),
+                };
+            }
+            None
+        })
+        .collect();
+    selected.sort_unstable();
+    selected
+}
+
+fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> Vec<&DeviceInfo> {
+    let devices: Vec<&DeviceInfo> = api.device_list().collect();
+    let candidates: Vec<HidCandidate<'_>> =
+        devices.iter().copied().map(HidCandidate::from).collect();
+    select_receiver_indices(&candidates, trackers_over_hid)
+        .into_iter()
+        .map(|idx| devices[idx])
+        .collect()
+}
+
+fn console_devices(api: &HidApi) -> Vec<&DeviceInfo> {
+    let devices: Vec<&DeviceInfo> = api.device_list().collect();
+    let candidates: Vec<HidCandidate<'_>> =
+        devices.iter().copied().map(HidCandidate::from).collect();
+    select_console_indices(&candidates)
+        .into_iter()
+        .map(|idx| devices[idx])
+        .collect()
 }
 
 struct HidApiTransport {
@@ -580,5 +836,269 @@ mod tests {
         assert!(!is_supported_hid_device(0x4E76, 0xD300, false));
         assert!(!is_supported_hid_device(0x1209, 0x7692, false));
         assert!(is_supported_hid_device(0x1209, 0x7692, true));
+    }
+
+    fn candidate<'a>(
+        vid: u16,
+        pid: u16,
+        usage_page: u16,
+        usage: u16,
+        interface_number: i32,
+        serial: Option<&'a str>,
+        path: &'a [u8],
+    ) -> HidCandidate<'a> {
+        HidCandidate {
+            vid,
+            pid,
+            usage_page,
+            usage,
+            interface_number,
+            serial,
+            path,
+        }
+    }
+
+    #[test]
+    fn selects_only_main_interface_for_multi_interface_receiver() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 3, Some("SER1"), b"/hid/data"),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x01,
+                4,
+                Some("SER1"),
+                b"/hid/console",
+            ),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 2, Some("SER1"), b"/hid/main"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(select_console_indices(&items), vec![1]);
+    }
+
+    #[test]
+    fn selects_each_receiver_and_console_across_multiple_dongles() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("A"), b"/hid/a0"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("A"), b"/hid/a1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("B"), b"/hid/b1"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("B"), b"/hid/b0"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 2, Some("B"), b"/hid/b2"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0, 3]);
+        assert_eq!(select_console_indices(&items), vec![1, 2]);
+    }
+
+    #[test]
+    fn falls_back_to_lowest_interface_when_all_sibling_usage_pages_are_zero() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 4, Some("S0"), b"/hid/if4"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, Some("S0"), b"/hid/if2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 3, Some("S0"), b"/hid/if3"),
+            candidate(
+                0x1209,
+                0x7690,
+                0x0000,
+                0x00,
+                -1,
+                Some("S0"),
+                b"/hid/unknown",
+            ),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![1]);
+        assert!(select_console_indices(&items).is_empty());
+    }
+
+    #[test]
+    fn does_not_use_zero_page_fallback_when_sibling_reports_vendor_page() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+        ];
+
+        assert!(select_receiver_indices(&items, false).is_empty());
+        assert_eq!(select_console_indices(&items), vec![0]);
+    }
+
+    #[test]
+    fn retains_all_unserialized_zero_page_receivers_at_lowest_non_negative_interface() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/a1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/a0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, None, b"/hid/b2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some(""), b"/hid/b0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/unknown"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![1, 3]);
+        assert!(select_console_indices(&items).is_empty());
+
+        let negative_only = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg1"),
+        ];
+        assert!(select_receiver_indices(&negative_only, false).is_empty());
+    }
+
+    #[test]
+    fn unserialized_vendor_page_does_not_suppress_other_unserialized_zero_page_receiver() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 0, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, None, b"/hid/other-if2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 3, None, b"/hid/other-if3"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(select_console_indices(&items), vec![0]);
+    }
+
+    #[test]
+    fn keeps_gestures_d2xx_and_direct_tracker_selection_working() {
+        let items = [
+            candidate(0x4E76, 0xD205, 0xFF00, 0x01, 0, Some("G1"), b"/hid/d2xx"),
+            candidate(0x1209, 0x7692, 0x0001, 0x00, 0, Some("T1"), b"/hid/trk"),
+            candidate(0x1209, 0x7692, 0xFF01, 0x01, 1, Some("T1"), b"/hid/trk-c"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("R1"), b"/hid/rcv-c"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("R1"), b"/hid/rcv-m"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0, 4]);
+        assert_eq!(select_receiver_indices(&items, true), vec![0, 1, 2, 4]);
+        assert_eq!(select_console_indices(&items), vec![3]);
+    }
+
+    #[test]
+    fn console_enumeration_supports_unique_zero_usage_fallback_only() {
+        let unique = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("U1"), b"/hid/u1-c"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("U1"), b"/hid/u1-m"),
+        ];
+        assert_eq!(select_console_indices(&unique), vec![0]);
+
+        let ambiguous = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("A1"), b"/hid/a1-c1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 2, Some("A1"), b"/hid/a1-c2"),
+        ];
+        assert!(select_console_indices(&ambiguous).is_empty());
+
+        let exact_beats_zero = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("E1"), b"/hid/e1-c1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 2, Some("E1"), b"/hid/e1-c2"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 3, Some("E1"), b"/hid/e1-c3"),
+        ];
+        assert_eq!(select_console_indices(&exact_beats_zero), vec![1]);
+    }
+
+    #[test]
+    fn unserialized_main_interface_suppresses_unserialized_zero_page_fallback() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/if0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/if1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, Some("  "), b"/hid/if2"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0]);
+    }
+
+    #[test]
+    fn tainted_duplicate_path_serial_suppresses_zero_page_sibling_regardless_of_order() {
+        let vendor_first = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+        ];
+        assert!(select_receiver_indices(&vendor_first, false).is_empty());
+
+        let zero_first = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/console"),
+        ];
+        assert!(select_receiver_indices(&zero_first, false).is_empty());
+    }
+
+    #[test]
+    fn console_enumeration_retains_unserialized_zero_usage_paths_independently() {
+        let two_zero_usage = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, None, b"/hid/u0"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some(""), b"/hid/u1"),
+        ];
+        assert_eq!(select_console_indices(&two_zero_usage), vec![0, 1]);
+
+        let exact_and_zero_usage = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/exact"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, None, b"/hid/zero"),
+        ];
+        assert_eq!(select_console_indices(&exact_and_zero_usage), vec![0, 1]);
+    }
+
+    #[test]
+    fn console_enumeration_rejects_tainted_duplicate_path_in_both_orders() {
+        let zero_then_non_console = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("T1"), b"/hid/tainted"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 1, Some("T1"), b"/hid/tainted"),
+        ];
+        assert!(select_console_indices(&zero_then_non_console).is_empty());
+
+        let non_console_then_zero = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 1, Some("T1"), b"/hid/tainted"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("T1"), b"/hid/tainted"),
+        ];
+        assert!(select_console_indices(&non_console_then_zero).is_empty());
+
+        let exact_then_non_console = [
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x01,
+                1,
+                Some("T2"),
+                b"/hid/tainted2",
+            ),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x02,
+                1,
+                Some("T2"),
+                b"/hid/tainted2",
+            ),
+        ];
+        assert!(select_console_indices(&exact_then_non_console).is_empty());
+    }
+
+    #[test]
+    fn duplicate_path_serial_propagates_to_unserialized_zero_page_and_main_check() {
+        let vendor_sibling = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("S1"), b"/hid/c"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/o"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/o"),
+        ];
+        assert!(select_receiver_indices(&vendor_sibling, false).is_empty());
+
+        let secondary_if = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/if0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/if1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/if1"),
+        ];
+        assert_eq!(select_receiver_indices(&secondary_if, false), vec![0]);
+
+        let serialized_main_duplicate = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/a"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/a"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/b"),
+        ];
+        assert_eq!(
+            select_receiver_indices(&serialized_main_duplicate, false),
+            vec![0, 2]
+        );
     }
 }

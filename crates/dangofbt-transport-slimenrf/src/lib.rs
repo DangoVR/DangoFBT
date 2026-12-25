@@ -14,7 +14,8 @@ pub use ownership::{DongleArbitrator, DongleLease, HidRouting};
 
 #[cfg(all(feature = "hid", any(feature = "legacy", feature = "v3")))]
 pub use hid_hardware::{
-    HidReceiverInfo, SlimeNrfHidTransport, enumerate_slimenrf_receivers, is_supported_hid_device,
+    HidConsoleInfo, HidReceiverInfo, SlimeNrfHidTransport, enumerate_slimenrf_hid_consoles,
+    enumerate_slimenrf_receivers, is_supported_hid_device,
 };
 #[cfg(feature = "legacy-ext")]
 pub use hid_receiver::FirmwareRoutes;

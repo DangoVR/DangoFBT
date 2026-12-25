@@ -8,6 +8,8 @@ pub mod bvh;
 pub mod fallback;
 #[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
 pub mod hid;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub mod hid_console;
 #[cfg(feature = "hid-forward")]
 pub mod hid_forward;
 #[cfg(feature = "ipc")]

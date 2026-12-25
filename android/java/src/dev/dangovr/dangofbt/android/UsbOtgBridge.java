@@ -36,6 +36,7 @@ public final class UsbOtgBridge {
     private static final int GESTURES_D2XX_VID = 0x4E76;
     private static final int GESTURES_D2XX_PID_BASE = 0xD200;
     private static final int GESTURES_D2XX_PID_MASK = 0xFF00;
+    private static final String CONSOLE_INTERFACE_NAME = "SlimeNRF Console";
 
     private static final long PRESENCE_CHECK_INTERVAL_MS = 100L;
 
@@ -299,11 +300,52 @@ public final class UsbOtgBridge {
     }
 
     private static UsbInterface selectHidInterface(UsbDevice device) {
+        UsbInterface best = null;
+        int bestTier = Integer.MAX_VALUE;
+        int bestId = Integer.MAX_VALUE;
+
         for (int i = 0; i < device.getInterfaceCount(); i++) {
             UsbInterface iface = device.getInterface(i);
-            if (iface.getInterfaceClass() == UsbConstants.USB_CLASS_HID) {
-                return iface;
+            if (iface.getInterfaceClass() != UsbConstants.USB_CLASS_HID) {
+                continue;
             }
+            boolean hasIn = false;
+            boolean hasOut = false;
+            for (int e = 0; e < iface.getEndpointCount(); e++) {
+                UsbEndpoint ep = iface.getEndpoint(e);
+                int type = ep.getType();
+                if (type != UsbConstants.USB_ENDPOINT_XFER_INT
+                    && type != UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    continue;
+                }
+                if (ep.getDirection() == UsbConstants.USB_DIR_IN) {
+                    hasIn = true;
+                } else if (ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                    hasOut = true;
+                }
+            }
+            boolean isConsole = CONSOLE_INTERFACE_NAME.equals(iface.getName());
+            int tier;
+            if (!isConsole && hasIn && hasOut) {
+                tier = 0;
+            } else if (!isConsole && hasIn) {
+                tier = 1;
+            } else if (!isConsole) {
+                tier = 2;
+            } else if (hasIn && hasOut) {
+                tier = 3;
+            } else {
+                tier = 4;
+            }
+            int id = iface.getId();
+            if (best == null || tier < bestTier || (tier == bestTier && id < bestId)) {
+                best = iface;
+                bestTier = tier;
+                bestId = id;
+            }
+        }
+        if (best != null) {
+            return best;
         }
         return device.getInterfaceCount() > 0 ? device.getInterface(0) : null;
     }
