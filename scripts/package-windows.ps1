@@ -621,22 +621,31 @@ if ($requireUpdaterHelper) {
     }
 }
 
-$isccExe = $null
+$isccCandidates = [System.Collections.Generic.List[string]]::new()
 $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-if ($isccCmd) {
-    $isccExe = $isccCmd.Source
-} else {
-    foreach ($candidate in @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:USERPROFILE "AppData\Local\Programs\Inno Setup 6\ISCC.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
-        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
-    )) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-            $isccExe = $candidate
-            break
-        }
+if ($isccCmd -and $isccCmd.Source) {
+    $isccCandidates.Add($isccCmd.Source)
+}
+foreach ($candidate in @(
+    (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:USERPROFILE "AppData\Local\Programs\Inno Setup 6\ISCC.exe")
+)) {
+    if ($candidate) {
+        $isccCandidates.Add($candidate)
     }
+}
+$isccExe = $isccCandidates |
+    Where-Object {
+        (Test-Path -LiteralPath $_ -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_) "Default.isl") -PathType Leaf)
+    } |
+    Select-Object -First 1
+if (-not $isccExe) {
+    $isccExe = $isccCandidates |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
 }
 if ($RequireInno -and -not $isccExe) {
     throw "ISCC.exe not found (-RequireInno requires Inno Setup 6 to be installed)."

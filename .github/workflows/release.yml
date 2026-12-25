@@ -602,11 +602,17 @@ jobs:
           $exeDest = Join-Path $dist "DangoFBT-$($env:VERSION)-windows-x86_64-setup.exe"
 
           if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
-            $iscc = @(
+            $isccCandidates = @(
               (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
               "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
               "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+            $iscc = $isccCandidates |
+              Where-Object { Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_) "Default.isl") -PathType Leaf } |
+              Select-Object -First 1
+            if (-not $iscc) {
+              $iscc = $isccCandidates | Select-Object -First 1
+            }
             if (-not $iscc) {
               choco install innosetup --no-progress --yes
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
