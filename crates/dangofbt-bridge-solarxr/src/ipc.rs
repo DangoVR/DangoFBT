@@ -11,6 +11,7 @@ use dangofbt_host_core::{
     Control, CoreHandle, EgressBridge, EgressContext, HostResult, IngressPort, transient,
 };
 
+use crate::ipc_hid::HidTapLink;
 use crate::solarxr_rpc::{DriverPeer, DriverRegistry, PendingReset, Session};
 
 #[cfg(windows)]
@@ -27,6 +28,8 @@ const MAX_READS_PER_EXCHANGE: usize = 16;
 /// Drain timeout after a peer write fails before closing a half-open IPC stream.
 #[doc(hidden)]
 pub const WRITE_FAILED_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+/// Maximum time a half-closed client stays open waiting for deferred `SEND` outcomes.
+const HALF_CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Pre-bound desktop IPC listener implementing [`EgressBridge`].
 #[derive(Debug)]
@@ -316,10 +319,13 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                     WRITE_FAILED_DRAIN_TIMEOUT
                         .saturating_sub(now.saturating_duration_since(failed_at))
                 });
+                let half_close_wait = client.half_close_since.map(|since| {
+                    HALF_CLOSE_SEND_TIMEOUT.saturating_sub(now.saturating_duration_since(since))
+                });
                 let announce_wait = client
                     .initial_announce_at
                     .map(|at| at.saturating_duration_since(now));
-                [feed_wait, drain_wait, announce_wait]
+                [feed_wait, drain_wait, half_close_wait, announce_wait]
                     .into_iter()
                     .flatten()
                     .min()
@@ -332,6 +338,9 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             .min();
         interests.extend(clients.iter().map(DesktopIpcClient::poll_interest));
         let has_pending_write = interests.iter().any(|interest| interest.write);
+        let has_more_hid_reports = clients
+            .iter()
+            .any(DesktopIpcClient::has_pending_hid_reports);
         let base_timeout = if has_driver || has_pending_write {
             IPC_POLL
         } else if has_routing_sub {
@@ -339,9 +348,13 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
         } else {
             IPC_IDLE_POLL
         };
-        let timeout = next_session_wait.map_or(base_timeout, |wait| {
-            wait.min(base_timeout).max(Duration::from_millis(1))
-        });
+        let timeout = if has_more_hid_reports {
+            Duration::ZERO
+        } else {
+            next_session_wait.map_or(base_timeout, |wait| {
+                wait.min(base_timeout).max(Duration::from_millis(1))
+            })
+        };
         let (incoming, wake) = match clients.as_slice() {
             [client] => wait(&[&client.stream], &mut interests, Some(timeout))?,
             _ => {
@@ -369,7 +382,9 @@ pub struct DesktopIpcClient<S> {
     written: usize,
     read_eof: bool,
     write_failed_at: Option<Instant>,
+    half_close_since: Option<Instant>,
     initial_announce_at: Option<Instant>,
+    hid: HidTapLink,
 }
 
 impl<S> DesktopIpcClient<S> {
@@ -386,7 +401,9 @@ impl<S> DesktopIpcClient<S> {
             written: 0,
             read_eof: false,
             write_failed_at: None,
+            half_close_since: None,
             initial_announce_at: None,
+            hid: HidTapLink::new(),
         }
     }
 
@@ -441,10 +458,18 @@ impl<S> DesktopIpcClient<S> {
         !self.read_eof && self.write_failed_at.is_none() && self.pending_output() == 0
     }
 
+    /// Returns `true` when buffered HID reports or closing frames await the next flush turn.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_hid_reports(&self) -> bool {
+        self.can_poll_outgoing() && self.hid.has_pending_reports()
+    }
+
     fn mark_write_failed(&mut self, now: Instant) {
         self.write_failed_at.get_or_insert(now);
         self.output.clear();
         self.written = 0;
+        self.hid.forget();
     }
 
     /// Computes read/write poll interest for the next readiness wait.
@@ -488,10 +513,14 @@ impl<S: Read + Write> DesktopIpcClient<S> {
 
         let now = Instant::now();
         let can_write = ready.write || self.pending_output() == 0;
+        self.hid.refresh(engine);
         if self.written > 0 && self.written.saturating_mul(2) >= self.output.len() {
             self.output.drain(..self.written);
             self.written = 0;
         }
+        // Snapshot prior unsent backlog before reading requests so synchronous
+        // replies in this turn do not suppress waiting HID reports.
+        let had_backlog = self.written < self.output.len();
 
         // Read and dispatch incoming frames before writing outbound data so a short-lived client
         // that writes a request and closes immediately is never dropped on a write error before
@@ -513,6 +542,14 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                         if self
                             .decoder
                             .push(&scratch[..count], |payload| {
+                                // HID forwarding shares the stream; its frames
+                                // never reach the driver session.
+                                if dangofbt_protocol::ipc_hid::is_frame(payload) {
+                                    if write_open {
+                                        self.hid.handle(payload, &mut self.output);
+                                    }
+                                    return;
+                                }
                                 let driver_reply =
                                     self.driver.handle_incoming(payload, engine, |name| {
                                         other_drivers.iter().any(|other| other == name)
@@ -556,6 +593,37 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
         }
 
+        match self.write_failed_at {
+            // Answers could no longer reach this client.
+            Some(_) => self.hid.forget(),
+            // A half-closed client still reads closing subscription frames and
+            // pending `SENT` answers before the stream closes, bounded so a
+            // dead peer cannot keep a deferred write slot alive indefinitely.
+            None if self.read_eof => {
+                self.hid.close_subscriptions(&mut self.output);
+                if self.hid.has_pending_sends() && self.pending_output() < MAX_QUEUED_OUTPUT {
+                    self.hid.flush_sends(&mut self.output);
+                }
+                if self.hid.has_pending_sends() {
+                    let since = *self.half_close_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= HALF_CLOSE_SEND_TIMEOUT {
+                        self.hid.forget();
+                    }
+                } else {
+                    self.half_close_since = None;
+                }
+            }
+            None if self.hid.has_work() && self.pending_output() < MAX_QUEUED_OUTPUT => {
+                self.hid.flush_sends(&mut self.output);
+                // Pause additional input reports while the client still has
+                // unsent backlog so SolarXR pose pushes and resets keep moving.
+                if !had_backlog && self.pending_output() < MAX_QUEUED_OUTPUT {
+                    self.hid.flush_reports(&mut self.output);
+                }
+            }
+            None => {}
+        }
+
         let announce_ready = self.initial_announce_at.is_none_or(|at| now >= at);
         if announce_ready {
             self.initial_announce_at = None;
@@ -584,7 +652,10 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
         }
 
-        if self.read_eof && (self.write_failed_at.is_some() || self.written == self.output.len()) {
+        if self.read_eof
+            && (self.write_failed_at.is_some()
+                || (!self.hid.has_pending_sends() && self.written == self.output.len()))
+        {
             return ExchangeAction::CloseGraceful;
         }
         if let Some(failed_at) = self.write_failed_at

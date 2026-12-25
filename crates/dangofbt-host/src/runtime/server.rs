@@ -44,6 +44,11 @@ use dangofbt_engine::{BridgeTopologyLog, PosePool, SessionHandoff, TrackingCore}
 use dangofbt_host_core::BvhRecordingStatus;
 #[cfg(feature = "transport-slimenrf-legacy-ext")]
 use dangofbt_host_core::HidFirmwareBridge;
+#[cfg(any(
+    feature = "transport-slimenrf-legacy",
+    feature = "transport-slimenrf-v3"
+))]
+use dangofbt_host_core::HidTapBridge;
 #[cfg(feature = "bridge-solarxr-ws")]
 use dangofbt_host_core::bind_tcp;
 use dangofbt_host_core::{
@@ -601,6 +606,11 @@ impl ServerBuilder {
         )));
         #[cfg(feature = "transport-slimenrf-legacy-ext")]
         let hid_firmware = Arc::new(FirmwareRoutes::default());
+        #[cfg(any(
+            feature = "transport-slimenrf-legacy",
+            feature = "transport-slimenrf-v3"
+        ))]
+        let hid_tap = dangofbt_transport_slimenrf::hid_receiver::HidTap::default();
 
         log_startup_banner(&logs, &options.config_dir, &snapshot, &endpoints);
 
@@ -647,6 +657,11 @@ impl ServerBuilder {
         #[cfg(feature = "transport-slimenrf-legacy-ext")]
         let _ = core_handle
             .set_hid_firmware_hook(Arc::clone(&hid_firmware) as Arc<dyn HidFirmwareBridge>);
+        #[cfg(any(
+            feature = "transport-slimenrf-legacy",
+            feature = "transport-slimenrf-v3"
+        ))]
+        let _ = core_handle.set_hid_tap_hook(Arc::new(hid_tap.clone()) as Arc<dyn HidTapBridge>);
 
         let services = Arc::new(HostServices {
             #[cfg(feature = "transport-hid-forward")]
@@ -661,6 +676,11 @@ impl ServerBuilder {
             firmware: FirmwareManager::default(),
             #[cfg(feature = "transport-slimenrf-legacy-ext")]
             hid_firmware,
+            #[cfg(any(
+                feature = "transport-slimenrf-legacy",
+                feature = "transport-slimenrf-v3"
+            ))]
+            hid_tap,
             #[cfg(feature = "bvh")]
             bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
             #[cfg(feature = "steamvr")]
@@ -880,11 +900,11 @@ impl RunningServer {
             )
         ))]
         if enable_hid {
+            let transport =
+                SlimeNrfHidTransport::new().with_hid_tap(self.handle.services.hid_tap.clone());
             #[cfg(feature = "transport-slimenrf-legacy-ext")]
-            let transport = SlimeNrfHidTransport::new()
-                .with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
-            #[cfg(not(feature = "transport-slimenrf-legacy-ext"))]
-            let transport = SlimeNrfHidTransport::new();
+            let transport =
+                transport.with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
             #[cfg(feature = "transport-hid-forward")]
             let transport = transport.with_routing(self.handle.hid_forwarding());
             self.spawn_ingress(Box::new(transport))?;
@@ -902,6 +922,7 @@ impl RunningServer {
         self.spawn_ingress(Box::new(crate::hid_forward::HidForwardTransport {
             service: self.handle.hid_forwarding(),
             firmware: Arc::clone(&self.handle.services.hid_firmware),
+            tap: self.handle.services.hid_tap.clone(),
         }))?;
 
         if run_host_checklist {
@@ -965,6 +986,16 @@ impl RunningServer {
     #[must_use]
     pub fn mint_ingress(&self, origin: TransportOrigin) -> IngressPort {
         self.handle.core.mint_ingress(origin)
+    }
+
+    /// Raw HID forwarding registry for the HID receivers this host has open.
+    #[cfg(any(
+        feature = "transport-slimenrf-legacy",
+        feature = "transport-slimenrf-v3"
+    ))]
+    #[must_use]
+    pub fn hid_tap(&self) -> dangofbt_transport_slimenrf::hid_receiver::HidTap {
+        self.handle.services.hid_tap.clone()
     }
 
     /// Returns the listener address, including the selected port when configured with zero.
@@ -1143,6 +1174,10 @@ impl dangofbt_transport_slimenrf::HidServerSource for RunningServer {
         #[cfg(not(feature = "transport-slimenrf-legacy"))]
         let origin = TransportOrigin::HidV3;
         self.mint_ingress(origin)
+    }
+
+    fn hid_tap(&self) -> dangofbt_transport_slimenrf::hid_receiver::HidTap {
+        self.handle.services.hid_tap.clone()
     }
 
     #[cfg(feature = "transport-slimenrf-legacy-ext")]

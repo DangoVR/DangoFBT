@@ -14,9 +14,9 @@ use dangofbt_engine::{
 };
 use dangofbt_state::BridgeTopology;
 
-use super::control::CoreShared;
+use super::control::{Control, CoreShared};
 use super::handle::CoreHandle;
-use super::hooks::HidFirmwareBridge;
+use super::hooks::{HidFirmwareBridge, HidTapBridge};
 
 pub(super) const TELEMETRY_CAPACITY: usize = 256;
 pub(super) const IMU_TELEMETRY_CAPACITY: usize = 2048;
@@ -188,6 +188,21 @@ impl IngressPort {
     #[must_use]
     pub fn hid_firmware_hook(&self) -> Option<Arc<dyn HidFirmwareBridge>> {
         self.inner.hid_firmware_hook.get().cloned()
+    }
+
+    /// Returns the registered raw HID tap hook, if a HID transport registered one.
+    #[must_use]
+    pub fn hid_tap_hook(&self) -> Option<Arc<dyn HidTapBridge>> {
+        self.inner.hid_tap_hook.get().cloned()
+    }
+
+    /// Returns the control plane when a desktop IPC loop can be woken for raw HID reports.
+    #[must_use]
+    pub fn hid_tap_wake(&self) -> Option<Arc<Control>> {
+        self.inner
+            .control
+            .desktop_ipc_enabled()
+            .then(|| Arc::clone(&self.inner.control))
     }
 
     /// Clones this ingress port tagged with a different [`TransportOrigin`].

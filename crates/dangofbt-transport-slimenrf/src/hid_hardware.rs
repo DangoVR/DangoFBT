@@ -11,13 +11,17 @@ use std::time::Duration;
 use dangofbt_domain::TransportOrigin;
 #[cfg(feature = "legacy-ext")]
 use dangofbt_host_core::HidFirmwareBridge;
-use dangofbt_host_core::{Control, HostResult, IngressContext, IngressPort, IngressTransport};
+use dangofbt_host_core::{
+    Control, HidTapBridge, HostResult, IngressContext, IngressPort, IngressTransport,
+};
 use dangofbt_protocol::hid::HID_REPORT_SIZE;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 
 #[cfg(feature = "legacy-ext")]
 use crate::hid_receiver::FirmwareRoutes;
-use crate::hid_receiver::{HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop};
+use crate::hid_receiver::{
+    HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop, HidTap,
+};
 
 const SLIMENRF_VID: u16 = 0x1209;
 const SLIMENRF_RECEIVER_PID: u16 = 0x7690;
@@ -52,6 +56,7 @@ pub struct HidReceiverInfo {
 /// Pluggable [`IngressTransport`] that discovers and runs SlimeNRF HID receivers.
 #[derive(Debug, Default, Clone)]
 pub struct SlimeNrfHidTransport {
+    tap: Option<HidTap>,
     routing: Option<Arc<dyn crate::HidRouting>>,
     #[cfg(feature = "legacy-ext")]
     firmware_routes: Option<Arc<FirmwareRoutes>>,
@@ -62,10 +67,18 @@ impl SlimeNrfHidTransport {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            tap: None,
             #[cfg(feature = "legacy-ext")]
             firmware_routes: None,
             routing: None,
         }
+    }
+
+    /// Attaches a shared raw HID forwarding registry for the opened receivers.
+    #[must_use]
+    pub fn with_hid_tap(mut self, tap: HidTap) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     /// Install runtime routing without linking a network transport into HIDAPI.
@@ -100,6 +113,10 @@ impl IngressTransport for SlimeNrfHidTransport {
 
         let ingress = ctx.mint_ingress(origin);
         let control = Arc::clone(ctx.control());
+        let tap = self.tap.unwrap_or_default();
+        let _ = ctx
+            .core()
+            .set_hid_tap_hook(Arc::new(tap.clone()) as Arc<dyn HidTapBridge>);
         let routing = self.routing;
         #[cfg(feature = "legacy-ext")]
         let firmware_routes = self.firmware_routes;
@@ -116,6 +133,7 @@ impl IngressTransport for SlimeNrfHidTransport {
                     routing,
                     ingress,
                     control,
+                    tap,
                     #[cfg(feature = "legacy-ext")]
                     firmware_routes,
                 );
@@ -263,6 +281,7 @@ pub(crate) fn run_hid_watcher(
     routing: Option<Arc<dyn crate::HidRouting>>,
     ingress: IngressPort,
     control: Arc<Control>,
+    tap: HidTap,
     #[cfg(feature = "legacy-ext")] firmware_routes: Option<Arc<FirmwareRoutes>>,
 ) {
     let mut api = None;
@@ -319,6 +338,7 @@ pub(crate) fn run_hid_watcher(
                     info,
                     &ingress,
                     &control,
+                    &tap,
                     &stop,
                     #[cfg(feature = "legacy-ext")]
                     firmware_routes.as_ref(),
@@ -366,12 +386,17 @@ pub(crate) fn run_hid_watcher(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "receiver setup bundles device, ingress, routing, tap, and stop state"
+)]
 fn spawn_receiver(
     routing: Option<Arc<dyn crate::HidRouting>>,
     api: &HidApi,
     info: &DeviceInfo,
     ingress: &IngressPort,
     control: &Arc<Control>,
+    tap: &HidTap,
     stop: &Arc<AtomicBool>,
     #[cfg(feature = "legacy-ext")] firmware_routes: Option<&Arc<FirmwareRoutes>>,
 ) -> io::Result<ReceiverWorker> {
@@ -386,7 +411,7 @@ fn spawn_receiver(
         manufacturer: info.manufacturer_string().map(Box::from),
         input: [0; HIDAPI_REPORT_SIZE],
     };
-    let mut receiver = HidReceiverLoop::from_ingress(ingress.clone());
+    let mut receiver = HidReceiverLoop::from_ingress(ingress.clone()).with_hid_tap(tap.clone());
     #[cfg(feature = "legacy-ext")]
     if let Some(routes) = firmware_routes {
         receiver = receiver.with_firmware_routes(Arc::clone(routes));

@@ -1499,4 +1499,657 @@ mod desktop_ipc_tests {
         server.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[cfg(feature = "transport-slimenrf-legacy")]
+    #[test]
+    fn hid_forwarding_shares_the_desktop_ipc_stream() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use dangofbt_protocol::hid::HID_REPORT_SIZE;
+        use dangofbt_protocol::ipc_hid::{self, code, op, status};
+        use dangofbt_transport_slimenrf::{HidDeviceTransport, HidReceiverLoop};
+
+        const SERIAL: &str = "ipc-receiver";
+        // A legacy v2 motion packet (type 7) the decoder accepts.
+        const MOTION: [u8; 16] = [
+            7, 4, 1, 1, 0x23, 0, 3, 0x0c, 0xe0, 0x80, 0, 0x80, 0xff, 0x40, 0, 0x32,
+        ];
+
+        struct Scripted {
+            stop: Arc<AtomicBool>,
+            ticks: Arc<AtomicU64>,
+            emitted: Arc<AtomicU64>,
+            reads: Arc<AtomicUsize>,
+            writes: Arc<Mutex<Vec<Vec<u8>>>>,
+        }
+
+        impl HidDeviceTransport for Scripted {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                buf.fill(0);
+                match self.reads.fetch_add(1, Ordering::SeqCst) {
+                    0 => {
+                        // A Basic 205 declaring protocol 2 confirms Legacy v2 immediately.
+                        buf[..17].copy_from_slice(&[
+                            0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 2,
+                        ]);
+                        Ok(17)
+                    }
+                    _ => loop {
+                        let target = self.ticks.load(Ordering::SeqCst);
+                        let emitted = self.emitted.load(Ordering::SeqCst);
+                        if emitted < target {
+                            self.emitted.store(emitted + 1, Ordering::SeqCst);
+                            buf[..16].copy_from_slice(&MOTION);
+                            return Ok(16);
+                        }
+                        if self.stop.load(Ordering::SeqCst) {
+                            return Ok(0);
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    },
+                }
+            }
+
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.writes.lock().unwrap().push(buf.to_vec());
+                Ok(buf.len())
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some((0x1209, 0x7690))
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some(SERIAL)
+            }
+        }
+
+        fn hid_frames(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+            let mut frames = Vec::new();
+            let mut rest = bytes;
+            while let Some((payload, tail)) = ipc::split(rest).unwrap() {
+                if ipc_hid::is_frame(payload) {
+                    frames.push((
+                        payload[ipc_hid::MAGIC.len()],
+                        payload[ipc_hid::MAGIC.len() + 1..].to_vec(),
+                    ));
+                }
+                rest = tail;
+            }
+            frames
+        }
+
+        fn hid_frame(op: u8, body: &[u8]) -> Vec<u8> {
+            let mut payload = ipc_hid::MAGIC.to_vec();
+            payload.push(op);
+            payload.extend_from_slice(body);
+            let mut frame = Vec::new();
+            ipc::encode(&payload, &mut frame).unwrap();
+            frame
+        }
+
+        let (dir, server) = test_server("hid_forwarding");
+        let engine = server.handle();
+        let core = engine.core();
+        let runtime = HidReceiverLoop::new(&server);
+        let stop = Arc::new(AtomicBool::new(false));
+        let ticks = Arc::new(AtomicU64::new(0));
+        let emitted = Arc::new(AtomicU64::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let device = Scripted {
+            stop: Arc::clone(&stop),
+            ticks: Arc::clone(&ticks),
+            emitted: Arc::clone(&emitted),
+            reads: Arc::clone(&reads),
+            writes: Arc::clone(&writes),
+        };
+        let worker_stop = Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            runtime
+                .run(device, || worker_stop.load(Ordering::SeqCst))
+                .unwrap()
+        });
+
+        // Wait for the receiver to settle on legacy v2 and register its tap.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let listed = server.hid_tap().devices();
+            if listed.len() == 1
+                && listed[0].serial.as_ref() == SERIAL
+                && listed[0].dongle.as_deref() == Some(SERIAL)
+                && listed[0].protocol == 2
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "receiver never registered its tap"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let subscribe = |tag: u32| {
+            let mut body = tag.to_le_bytes().to_vec();
+            body.push(SERIAL.len() as u8);
+            body.extend_from_slice(SERIAL.as_bytes());
+            // Every legacy v2 motion report whose first byte is 7.
+            body.extend_from_slice(&[1, 0, 255, 7]);
+            body
+        };
+        let mut send = 9u32.to_le_bytes().to_vec();
+        send.push(SERIAL.len() as u8);
+        send.extend_from_slice(SERIAL.as_bytes());
+        send.extend_from_slice(&[0xf0, 0x42]);
+
+        let mut first = Vec::new();
+        for frame in [
+            hid_frame(op::LIST, &[]),
+            hid_frame(op::SUBSCRIBE, &subscribe(7)),
+            hid_frame(op::SUBSCRIBE, &subscribe(8)),
+            hid_frame(0x7f, &[]),
+            hid_frame(op::SEND, &send),
+        ] {
+            first.extend(frame);
+        }
+        let mut second = hid_frame(op::UNSUBSCRIBE, &2u32.to_le_bytes());
+        second.extend(hid_frame(op::UNSUBSCRIBE, &9u32.to_le_bytes()));
+
+        let mut client = DesktopIpcClient::new(
+            ScriptedStream {
+                reads: {
+                    let mut reads = VecDeque::from([
+                        Ok(first),
+                        Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                        Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                        Ok(second),
+                    ]);
+                    for _ in 0..1000 {
+                        reads.push_back(Err(io::Error::from(io::ErrorKind::WouldBlock)));
+                    }
+                    reads
+                },
+                writes: VecDeque::new(),
+                written_bytes: Vec::new(),
+            },
+            DriverPeer::with_registry(
+                server.mint_ingress(TransportOrigin::Driver),
+                Arc::new(DriverRegistry::default()),
+            ),
+        );
+        let mut scratch = [0; 8192];
+        let mut delivered = 0usize;
+        let mut exchange = |client: &mut DesktopIpcClient<ScriptedStream>| {
+            let action = client.exchange(&mut scratch, core, &[], client.poll_interest());
+            let frames = hid_frames(&client.stream().written_bytes[delivered..]);
+            delivered = client.stream().written_bytes.len();
+            (action, frames)
+        };
+
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert_eq!(frames.len(), 4, "a list, two subscribes and one refusal");
+        assert_eq!(frames[0].0, op::DEVICES);
+        let mut devices = vec![1, SERIAL.len() as u8];
+        devices.extend_from_slice(SERIAL.as_bytes());
+        // A legacy receiver's dongle ID is its USB serial number.
+        devices.push(SERIAL.len() as u8);
+        devices.extend_from_slice(SERIAL.as_bytes());
+        devices.extend_from_slice(&[0x09, 0x12, 0x90, 0x76, 2]);
+        assert_eq!(frames[0].1, devices);
+        assert_eq!(frames[1], (op::SUBSCRIBED, vec![7, 0, 0, 0, 1, 0, 0, 0]));
+        assert_eq!(frames[2], (op::SUBSCRIBED, vec![8, 0, 0, 0, 2, 0, 0, 0]));
+        assert_eq!(
+            frames[3],
+            (op::REJECTED, vec![0, 0, 0, 0, 0x7f, code::MALFORMED])
+        );
+        assert!(
+            !writes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_slice() == [0xf0, 0x42]),
+            "only the receiver thread writes it, once it next reads"
+        );
+
+        // The receiver thread consumes the queued output report and emits one motion report.
+        ticks.fetch_add(1, Ordering::SeqCst);
+        let mut collected: Vec<(u8, Vec<u8>)> = Vec::new();
+        let mut reports = vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 16];
+        reports.extend_from_slice(&MOTION);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let complete = |collected: &[(u8, Vec<u8>)]| {
+            collected.iter().any(|(op, body)| {
+                *op == op::SENT && body.as_slice() == [9, 0, 0, 0, status::WRITTEN, 2, 0, 0, 0]
+            }) && collected
+                .iter()
+                .any(|(op, body)| *op == op::REPORTS && *body == reports)
+                && collected
+                    .iter()
+                    .any(|(op, body)| *op == op::UNSUBSCRIBED && *body == vec![2, 0, 0, 0])
+                && collected.iter().any(|(op, body)| {
+                    *op == op::REJECTED
+                        && *body == vec![0, 0, 0, 0, op::UNSUBSCRIBE, code::UNKNOWN_SUBSCRIPTION]
+                })
+        };
+        while !complete(&collected) {
+            assert!(
+                Instant::now() < deadline,
+                "missing expected HID forwarding frames: {collected:?}"
+            );
+            let (action, mut frames) = exchange(&mut client);
+            assert_eq!(action, ExchangeAction::Keep);
+            collected.append(&mut frames);
+            if !complete(&collected) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        assert!(
+            writes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_slice() == [0xf0, 0x42]),
+            "the queued report was written by the receiver thread"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+        let closed_reports = vec![1, 0, 0, 0, ipc_hid::REPORTS_CLOSED, 0, 0, 0, 0, 0];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (action, frames) = exchange(&mut client);
+            assert_eq!(action, ExchangeAction::Keep);
+            if frames
+                .iter()
+                .any(|(op, body)| *op == op::REPORTS && *body == closed_reports)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the end of the receiver never ended its subscriptions: {frames:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "transport-slimenrf-legacy")]
+    #[test]
+    fn hid_same_tick_request_flushes_reports_and_drop_cancels_queued_send() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use dangofbt_protocol::hid::HID_REPORT_SIZE;
+        use dangofbt_protocol::ipc_hid::{self, op};
+        use dangofbt_transport_slimenrf::{HidDeviceTransport, HidReceiverLoop};
+
+        const SERIAL: &str = "ipc-same-tick";
+        const MOTION: [u8; 16] = [
+            7, 4, 1, 1, 0x23, 0, 3, 0x0c, 0xe0, 0x80, 0, 0x80, 0xff, 0x40, 0, 0x32,
+        ];
+
+        struct Gated {
+            stop: Arc<AtomicBool>,
+            ticks: Arc<AtomicU64>,
+            emitted: Arc<AtomicU64>,
+            reads: Arc<AtomicUsize>,
+            writes: Arc<Mutex<Vec<Vec<u8>>>>,
+        }
+
+        impl HidDeviceTransport for Gated {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                buf.fill(0);
+                match self.reads.fetch_add(1, Ordering::SeqCst) {
+                    0 => {
+                        buf[..17].copy_from_slice(&[
+                            0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 2,
+                        ]);
+                        Ok(17)
+                    }
+                    _ => loop {
+                        let target = self.ticks.load(Ordering::SeqCst);
+                        let emitted = self.emitted.load(Ordering::SeqCst);
+                        if emitted < target {
+                            self.emitted.store(emitted + 1, Ordering::SeqCst);
+                            buf[..16].copy_from_slice(&MOTION);
+                            return Ok(16);
+                        }
+                        if self.stop.load(Ordering::SeqCst) {
+                            return Ok(0);
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    },
+                }
+            }
+
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.writes.lock().unwrap().push(buf.to_vec());
+                Ok(buf.len())
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some((0x1209, 0x7690))
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some(SERIAL)
+            }
+        }
+
+        fn hid_frames(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+            let mut frames = Vec::new();
+            let mut rest = bytes;
+            while let Some((payload, tail)) = ipc::split(rest).unwrap() {
+                if ipc_hid::is_frame(payload) {
+                    frames.push((
+                        payload[ipc_hid::MAGIC.len()],
+                        payload[ipc_hid::MAGIC.len() + 1..].to_vec(),
+                    ));
+                }
+                rest = tail;
+            }
+            frames
+        }
+
+        fn hid_frame(op: u8, body: &[u8]) -> Vec<u8> {
+            let mut payload = ipc_hid::MAGIC.to_vec();
+            payload.push(op);
+            payload.extend_from_slice(body);
+            let mut frame = Vec::new();
+            ipc::encode(&payload, &mut frame).unwrap();
+            frame
+        }
+
+        let (dir, server) = test_server("hid_same_tick");
+        let engine = server.handle();
+        let core = engine.core();
+        let runtime = HidReceiverLoop::new(&server);
+        let stop = Arc::new(AtomicBool::new(false));
+        let ticks = Arc::new(AtomicU64::new(0));
+        let emitted = Arc::new(AtomicU64::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let device = Gated {
+            stop: Arc::clone(&stop),
+            ticks: Arc::clone(&ticks),
+            emitted: Arc::clone(&emitted),
+            reads: Arc::clone(&reads),
+            writes: Arc::clone(&writes),
+        };
+        let worker_stop = Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            runtime
+                .run(device, || worker_stop.load(Ordering::SeqCst))
+                .unwrap()
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.hid_tap().devices().len() != 1 || engine.hid_tap().devices()[0].protocol != 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut subscribe = 1u32.to_le_bytes().to_vec();
+        subscribe.push(SERIAL.len() as u8);
+        subscribe.extend_from_slice(SERIAL.as_bytes());
+        subscribe.extend_from_slice(&[1, 0, 255, 7]);
+
+        let mut send = 2u32.to_le_bytes().to_vec();
+        send.push(SERIAL.len() as u8);
+        send.extend_from_slice(SERIAL.as_bytes());
+        send.extend_from_slice(&[0xaa, 0xbb]);
+
+        let mut client = DesktopIpcClient::new(
+            ScriptedStream {
+                reads: VecDeque::from([
+                    Ok(hid_frame(op::SUBSCRIBE, &subscribe)),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Ok(hid_frame(op::LIST, &[])),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Ok(hid_frame(op::SEND, &send)),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                ]),
+                writes: VecDeque::new(),
+                written_bytes: Vec::new(),
+            },
+            DriverPeer::with_registry(
+                server.mint_ingress(TransportOrigin::Driver),
+                Arc::new(DriverRegistry::default()),
+            ),
+        );
+        let mut scratch = [0; 8192];
+        let mut delivered = 0usize;
+        let mut exchange = |client: &mut DesktopIpcClient<ScriptedStream>| {
+            let action = client.exchange(&mut scratch, core, &[], client.poll_interest());
+            let frames = hid_frames(&client.stream().written_bytes[delivered..]);
+            delivered = client.stream().written_bytes.len();
+            (action, frames)
+        };
+
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].0, op::SUBSCRIBED);
+
+        // Emit one matching report while the client had no prior backlog, then
+        // deliver a LIST request on the exact same exchange turn.
+        ticks.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while emitted.load(Ordering::SeqCst) < 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert!(
+            frames.iter().any(|(op, _)| *op == op::DEVICES),
+            "LIST answer missing: {frames:?}"
+        );
+        assert!(
+            frames.iter().any(|(op, _)| *op == op::REPORTS),
+            "same-tick request must not suppress waiting REPORTS: {frames:?}"
+        );
+
+        // Queue a SEND while the receiver is blocked in read_report, then drop
+        // the IPC client before the receiver polls writes: the cancelled report
+        // must never be written to hardware.
+        let (action, _) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        drop(client);
+        ticks.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while emitted.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stop.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+        assert!(
+            !writes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_slice() == [0xaa, 0xbb]),
+            "dropped IPC client's queued SEND must be cancelled before touching hardware"
+        );
+
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "transport-slimenrf-legacy")]
+    #[test]
+    fn hid_ended_subscription_signals_pending_flush_after_backlog_clears() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        use dangofbt_protocol::hid::HID_REPORT_SIZE;
+        use dangofbt_protocol::ipc_hid::{self, op};
+        use dangofbt_transport_slimenrf::{HidDeviceTransport, HidReceiverLoop};
+
+        const SERIAL: &str = "ipc-ended-backlog";
+
+        struct IdleReceiver {
+            stop: Arc<AtomicBool>,
+            handshaked: bool,
+        }
+
+        impl HidDeviceTransport for IdleReceiver {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                buf.fill(0);
+                if !self.handshaked {
+                    self.handshaked = true;
+                    buf[..17]
+                        .copy_from_slice(&[0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 2]);
+                    return Ok(17);
+                }
+                while !self.stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(0)
+            }
+
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some((0x1209, 0x7690))
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some(SERIAL)
+            }
+        }
+
+        fn hid_frames(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+            let mut frames = Vec::new();
+            let mut rest = bytes;
+            while let Some((payload, tail)) = ipc::split(rest).unwrap() {
+                if ipc_hid::is_frame(payload) {
+                    frames.push((
+                        payload[ipc_hid::MAGIC.len()],
+                        payload[ipc_hid::MAGIC.len() + 1..].to_vec(),
+                    ));
+                }
+                rest = tail;
+            }
+            frames
+        }
+
+        fn hid_frame(op: u8, body: &[u8]) -> Vec<u8> {
+            let mut payload = ipc_hid::MAGIC.to_vec();
+            payload.push(op);
+            payload.extend_from_slice(body);
+            let mut frame = Vec::new();
+            ipc::encode(&payload, &mut frame).unwrap();
+            frame
+        }
+
+        let (dir, server) = test_server("hid_ended_backlog");
+        let engine = server.handle();
+        let core = engine.core();
+        let runtime = HidReceiverLoop::new(&server);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            runtime
+                .run(
+                    IdleReceiver {
+                        stop: Arc::clone(&worker_stop),
+                        handshaked: false,
+                    },
+                    || worker_stop.load(Ordering::SeqCst),
+                )
+                .unwrap()
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.hid_tap().devices().len() != 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let mut subscribe = 1u32.to_le_bytes().to_vec();
+        subscribe.push(SERIAL.len() as u8);
+        subscribe.extend_from_slice(SERIAL.as_bytes());
+        subscribe.extend_from_slice(&[1, 0, 255, 7]);
+
+        let mut client = DesktopIpcClient::new(
+            ScriptedStream {
+                reads: VecDeque::from([
+                    Ok(hid_frame(op::SUBSCRIBE, &subscribe)),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                ]),
+                writes: VecDeque::new(),
+                written_bytes: Vec::new(),
+            },
+            DriverPeer::with_registry(
+                server.mint_ingress(TransportOrigin::Driver),
+                Arc::new(DriverRegistry::default()),
+            ),
+        );
+        let mut scratch = [0; 8192];
+        let mut delivered = 0usize;
+        let mut exchange = |client: &mut DesktopIpcClient<ScriptedStream>| {
+            let action = client.exchange(&mut scratch, core, &[], client.poll_interest());
+            let frames = hid_frames(&client.stream().written_bytes[delivered..]);
+            delivered = client.stream().written_bytes.len();
+            (action, frames)
+        };
+
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert_eq!(frames[0].0, op::SUBSCRIBED);
+
+        // Seed unsent backlog, then close the receiver with an empty ring.
+        let mut backlog = Vec::new();
+        ipc::encode(&[], &mut backlog).unwrap();
+        client.set_output(backlog);
+        stop.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+
+        // First exchange drains prior backlog and defers flush_reports, but
+        // must immediately signal has_pending_hid_reports() so the loop emits
+        // REPORTS_CLOSED on the next turn without waiting for idle poll.
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert!(frames.is_empty());
+        assert!(client.has_pending_hid_reports());
+
+        let (action, frames) = exchange(&mut client);
+        assert_eq!(action, ExchangeAction::Keep);
+        assert_eq!(
+            frames,
+            vec![(
+                op::REPORTS,
+                vec![1, 0, 0, 0, ipc_hid::REPORTS_CLOSED, 0, 0, 0, 0, 0]
+            )]
+        );
+        assert!(!client.has_pending_hid_reports());
+
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

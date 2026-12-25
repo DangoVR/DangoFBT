@@ -802,6 +802,168 @@ fn v3_preemption_uses_canonical_id_and_retains_persistent_assignment() {
     handoff(3)
 }
 
+#[test]
+fn remote_hid_receiver_exposes_tap_subscribe_and_short_send_across_handoff() {
+    use dangofbt_host::hid_receiver::{ByteMatch, ReportFilter, TapWriteStatus};
+    use dangofbt_transport_slimenrf::HidReceiverLoop;
+    use std::sync::Mutex;
+
+    struct RecordingWritable {
+        inner: Writable,
+        writes: Arc<Mutex<Vec<Vec<u8>>>>,
+        expect_full_report: bool,
+    }
+
+    impl HidDeviceTransport for RecordingWritable {
+        fn usb_ids(&self) -> Option<(u16, u16)> {
+            self.inner.usb_ids()
+        }
+        fn serial_number(&self) -> Option<&str> {
+            self.inner.serial_number()
+        }
+        fn read_report(&mut self, buf: &mut [u8; 64], timeout: Duration) -> io::Result<usize> {
+            self.inner.read_report(buf, timeout)
+        }
+        fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.expect_full_report {
+                assert_eq!(buf.len(), 64);
+            }
+            self.writes.lock().unwrap().push(buf.to_vec());
+            Ok(buf.len())
+        }
+    }
+
+    const SERIAL: &str = "remote-tap-v2";
+    let host = Machine::new(false);
+    let relay = Machine::new(false);
+    let uri = host.listen();
+    relay.service.connect("", Some(&uri), "relay").unwrap();
+    wait(&relay.service, |s| s.connected);
+
+    let server = host.server.as_ref().unwrap();
+    let engine = server.handle();
+    let tap = engine.hid_tap();
+
+    let remote_writes = Arc::new(Mutex::new(Vec::new()));
+    let relay_service = relay.service.clone();
+    let remote_writes_worker = Arc::clone(&remote_writes);
+    let remote = thread::spawn(move || {
+        let mut device = RecordingWritable {
+            inner: Writable::new(2, Some(SERIAL)),
+            writes: remote_writes_worker,
+            expect_full_report: true,
+        };
+        let _ = relay_service.forward(&mut device, &mut || !relay_service.forwarding());
+    });
+
+    wait(&host.service, |s| {
+        s.devices.len() == 1
+            && tap
+                .devices()
+                .iter()
+                .any(|d| d.serial.as_ref() == SERIAL && d.protocol == 2)
+    });
+
+    // Subscribe to remote input reports and send a short 2-byte output payload
+    // over QUIC; the relay must receive a 64-byte zero-padded USB report.
+    let mut sub = tap
+        .subscribe(
+            SERIAL,
+            ReportFilter {
+                tests: vec![ByteMatch::at(0, 1)],
+                max_per_second: None,
+            },
+        )
+        .unwrap();
+    let mut buf = [0u8; 64];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let got_report = loop {
+        if let Some(report) = sub.pop(&mut buf) {
+            break report;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for remote tap input report"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(got_report.bytes(&buf)[0], 1);
+    assert_eq!(got_report.bytes(&buf)[1], 4);
+
+    let status = tap
+        .send(SERIAL, &[0xf0, 0x42])
+        .unwrap()
+        .wait(Duration::from_secs(5));
+    assert_eq!(status, Some(TapWriteStatus::Written(2)));
+    assert!(
+        remote_writes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|w| w.len() == 64 && w[..2] == [0xf0, 0x42] && w[2..].iter().all(|&b| b == 0)),
+        "remote relay must receive a 64-byte zero-padded report"
+    );
+
+    // Local preemption closes the remote tap subscription and re-registers local.
+    let local_writes = Arc::new(Mutex::new(Vec::new()));
+    let local_writes_worker = Arc::clone(&local_writes);
+    let local = HidReceiverLoop::new(server).with_ownership(host.service.local_lease());
+    let stop_local = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop_local);
+    let local_worker = thread::spawn(move || {
+        local
+            .run(
+                RecordingWritable {
+                    inner: Writable::new(2, Some(SERIAL)),
+                    writes: local_writes_worker,
+                    expect_full_report: false,
+                },
+                || stop_flag.load(Ordering::Acquire),
+            )
+            .unwrap();
+    });
+    remote.join().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sub.is_ended() {
+        while sub.pop(&mut buf).is_some() {}
+        assert!(
+            Instant::now() < deadline,
+            "remote tap subscription did not end"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    wait(&host.service, |s| {
+        s.devices.is_empty()
+            && tap
+                .devices()
+                .iter()
+                .any(|d| d.serial.as_ref() == SERIAL && d.protocol == 2)
+    });
+    let local_status = tap
+        .send(SERIAL, &[0xf0, 0x99])
+        .unwrap()
+        .wait(Duration::from_secs(5));
+    assert_eq!(local_status, Some(TapWriteStatus::Written(2)));
+    assert!(
+        local_writes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_slice() == [0xf0, 0x99])
+    );
+
+    // Hand back to remote and verify tap re-registers on remote and clears on disable.
+    stop_local.store(true, Ordering::Release);
+    local_worker.join().unwrap();
+    let reopened = remote_open(&relay, Writable::new(2, Some(SERIAL)));
+    wait(&host.service, |s| {
+        s.devices.len() == 1 && tap.devices().iter().any(|d| d.serial.as_ref() == SERIAL)
+    });
+    relay.service.disable().unwrap();
+    reopened.join().unwrap();
+    wait(&host.service, |s| !s.connected && tap.devices().is_empty());
+}
+
 #[cfg(feature = "hid")]
 #[test]
 fn headless_relay_skips_udp_oscquery_and_preserves_session_handoff() {

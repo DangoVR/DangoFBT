@@ -3507,3 +3507,295 @@ fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_ad
     server2.shutdown().unwrap();
     drop(blocker);
 }
+
+#[cfg(all(any(unix, windows), feature = "transport-slimenrf-legacy"))]
+#[test]
+fn desktop_ipc_forwards_hid_reports_as_they_arrive() {
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
+
+    use dangofbt_host::hid_receiver::{HidDeviceTransport, HidReceiverLoop};
+    use dangofbt_protocol::hid::HID_REPORT_SIZE;
+    use dangofbt_protocol::ipc::{self, DESKTOP_IPC_MAX_FRAME_BYTES};
+    use dangofbt_protocol::ipc_hid::{self, MAGIC, code, op, status};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    const SERIAL: &str = "ipc-e2e-receiver";
+    // A legacy v2 motion packet (type 7) the decoder accepts and turns into tracker samples.
+    const MOTION: [u8; 16] = [
+        7, 4, 1, 1, 0x23, 0, 3, 0x0c, 0xe0, 0x80, 0, 0x80, 0xff, 0x40, 0, 0x32,
+    ];
+    // An idle desktop IPC loop polls every 50 ms; a wake delivers far sooner.
+    const WOKE_DELIVERY: Duration = Duration::from_millis(15);
+
+    type RecordedWrite = (Instant, Vec<u8>);
+
+    /// A receiver that emits one motion packet per tick (or a silent non-matching
+    /// report when `unmatched_ticks` advances), and times out like a real read.
+    struct Ticking {
+        /// Matching motion reports the test asked for.
+        ticks: Arc<AtomicU64>,
+        /// Matching reports emitted so far.
+        emitted: u64,
+        /// Non-matching reports asked for (breaks out of `read_report` without
+        /// matching the client's subscription filter, isolating `SEND` wakeup).
+        unmatched_ticks: Arc<AtomicU64>,
+        unmatched_emitted: u64,
+        handshaked: bool,
+        stop: Arc<AtomicBool>,
+        writes: Arc<Mutex<Vec<RecordedWrite>>>,
+        /// When each report was read, for the delivery delay.
+        arrivals: Arc<Mutex<Vec<Instant>>>,
+    }
+
+    impl HidDeviceTransport for Ticking {
+        fn read_report(
+            &mut self,
+            buf: &mut [u8; HID_REPORT_SIZE],
+            _: Duration,
+        ) -> io::Result<usize> {
+            buf.fill(0);
+            if !self.handshaked {
+                self.handshaked = true;
+                buf[..8].copy_from_slice(&[255, 3, 1, 2, 3, 4, 5, 6]);
+                buf[16..18].copy_from_slice(&[3, 3]);
+                return Ok(32);
+            }
+            let give_up = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < give_up {
+                if self.stop.load(Ordering::SeqCst) {
+                    return Ok(0);
+                }
+                if self.emitted < self.ticks.load(Ordering::SeqCst) {
+                    self.emitted += 1;
+                    self.arrivals.lock().unwrap().push(Instant::now());
+                    buf[..16].copy_from_slice(&MOTION);
+                    return Ok(16);
+                }
+                if self.unmatched_emitted < self.unmatched_ticks.load(Ordering::SeqCst) {
+                    self.unmatched_emitted += 1;
+                    buf[0] = 0x55;
+                    return Ok(16);
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(0)
+        }
+
+        fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes
+                .lock()
+                .unwrap()
+                .push((Instant::now(), buf.to_vec()));
+            Ok(buf.len())
+        }
+
+        fn usb_ids(&self) -> Option<(u16, u16)> {
+            Some((0x1209, 0x7690))
+        }
+
+        fn serial_number(&self) -> Option<&str> {
+            Some(SERIAL)
+        }
+    }
+
+    fn read_bundle(reader: &mut impl Read) -> Vec<u8> {
+        let mut len = [0; 4];
+        reader.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!((4..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0; len - 4];
+        reader.read_exact(&mut payload).unwrap();
+        payload
+    }
+
+    /// The next HID forwarding frame, as (op, body); driver traffic is skipped.
+    fn read_hid(reader: &mut impl Read) -> (u8, Vec<u8>) {
+        loop {
+            let payload = read_bundle(reader);
+            if ipc_hid::is_frame(&payload) {
+                return (payload[MAGIC.len()], payload[MAGIC.len() + 1..].to_vec());
+            }
+        }
+    }
+
+    fn request(writer: &mut impl Write, op: u8, body: &[u8]) {
+        let mut payload = MAGIC.to_vec();
+        payload.push(op);
+        payload.extend_from_slice(body);
+        let mut frame = Vec::new();
+        ipc::encode(&payload, &mut frame).unwrap();
+        writer.write_all(&frame).unwrap();
+    }
+
+    fn u32_at(body: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(body[at..at + 4].try_into().unwrap())
+    }
+
+    /// A request naming the receiver.
+    fn to_device(tag: u8) -> Vec<u8> {
+        let mut body = vec![tag, 0, 0, 0, SERIAL.len() as u8];
+        body.extend_from_slice(SERIAL.as_bytes());
+        body
+    }
+
+    if run_in_isolated_ipc_dir("desktop_ipc_forwards_hid_reports_as_they_arrive") {
+        return;
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let path = server.ipc_path().unwrap().to_owned();
+    #[cfg(unix)]
+    let connect = || {
+        let client = UnixStream::connect(&path).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    };
+    #[cfg(windows)]
+    let connect = || {
+        let client = dangofbt_host::connect_desktop_ipc(&path).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
+        client
+    };
+
+    let ticks = Arc::new(AtomicU64::new(0));
+    let unmatched_ticks = Arc::new(AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let arrivals = Arc::new(Mutex::new(Vec::new()));
+    let runtime = HidReceiverLoop::new(&server);
+    let device = Ticking {
+        ticks: Arc::clone(&ticks),
+        emitted: 0,
+        unmatched_ticks: Arc::clone(&unmatched_ticks),
+        unmatched_emitted: 0,
+        handshaked: false,
+        stop: Arc::clone(&stop),
+        writes: Arc::clone(&writes),
+        arrivals: Arc::clone(&arrivals),
+    };
+    let worker_stop = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        runtime
+            .run(device, || worker_stop.load(Ordering::SeqCst))
+            .unwrap()
+    });
+
+    let mut client = connect();
+    // Every client is offered the driver handshake; a forwarding client skips it.
+    let announce = read_bundle(&mut client);
+    assert!(
+        !ipc_hid::is_frame(&announce),
+        "driver traffic must never look like HID forwarding: {announce:02x?}"
+    );
+
+    let listed = eventually("the receiver to be listed", || {
+        request(&mut client, op::LIST, &[]);
+        let (op, body) = read_hid(&mut client);
+        assert_eq!(op, op::DEVICES);
+        (body[0] == 1).then_some(body)
+    });
+    assert_eq!(&listed[2..2 + SERIAL.len()], SERIAL.as_bytes());
+
+    let mut subscribe = to_device(1);
+    // Every report whose first byte is 7 (legacy v2 motion packet type 7).
+    subscribe.extend_from_slice(&[1, 0, 255, 7]);
+    request(&mut client, op::SUBSCRIBE, &subscribe);
+    let (op, body) = read_hid(&mut client);
+    assert_eq!(op, op::SUBSCRIBED);
+    assert_eq!(u32_at(&body, 0), 1);
+    let id = u32_at(&body, 4);
+
+    // The loop sleeps between its idle polls: each report must wake it.
+    let mut latencies = Vec::new();
+    for _ in 0..40 {
+        thread::sleep(Duration::from_millis(70));
+        let before = arrivals.lock().unwrap().len();
+        ticks.fetch_add(1, Ordering::SeqCst);
+        let arrival = eventually("the receiver thread to read the report", || {
+            arrivals.lock().unwrap().get(before).copied()
+        });
+        let (op, body) = read_hid(&mut client);
+        latencies.push(arrival.elapsed());
+        assert_eq!(op, op::REPORTS);
+        assert_eq!(u32_at(&body, 0), id);
+        assert_eq!(
+            &body[4..10],
+            &[0, 0, 0, 0, 0, 1],
+            "open, nothing lost, one report"
+        );
+        assert_eq!(body[10], 16);
+        assert_eq!(&body[11..], &MOTION);
+    }
+    latencies.sort();
+    let median = latencies[latencies.len() / 2];
+    println!("HID report delivery over the socket, median: {median:?}");
+    assert!(
+        median < WOKE_DELIVERY,
+        "the desktop IPC loop was not woken for HID reports: median {median:?}"
+    );
+    let engine = server.handle();
+    eventually(
+        "the host decoder to update a tracker while forwarding",
+        || (!engine.overview_snapshot().trackers.is_empty()).then_some(()),
+    );
+
+    // Completing a SEND must also wake the idle desktop IPC loop instead of
+    // waiting for the 50 ms idle poll.
+    let mut send_latencies = Vec::new();
+    for tag in 2u8..12 {
+        thread::sleep(Duration::from_millis(70));
+        let mut send = to_device(tag);
+        send.extend_from_slice(&[0xf0, tag]);
+        request(&mut client, op::SEND, &send);
+        // Break out of read_report with a non-matching report so only the SEND
+        // completion can wake the desktop IPC loop.
+        thread::sleep(Duration::from_millis(5));
+        unmatched_ticks.fetch_add(1, Ordering::SeqCst);
+        let (op, body) = read_hid(&mut client);
+        let done_at = Instant::now();
+        assert_eq!(op, op::SENT);
+        assert_eq!(&body, &[tag, 0, 0, 0, status::WRITTEN, 2, 0, 0, 0]);
+        let wrote_at = writes
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(_, w)| w.as_slice() == [0xf0, tag])
+            .expect("the queued report was written by the receiver thread")
+            .0;
+        send_latencies.push(done_at.saturating_duration_since(wrote_at));
+    }
+    send_latencies.sort();
+    let send_median = send_latencies[send_latencies.len() / 2];
+    println!("HID SENT delivery over the socket, median: {send_median:?}");
+    assert!(
+        send_median < WOKE_DELIVERY,
+        "the desktop IPC loop was not woken for SENT outcomes: median {send_median:?}"
+    );
+
+    // The receiver's end reaches the client, and ends its subscription.
+    stop.store(true, Ordering::SeqCst);
+    worker.join().unwrap();
+    let (op, body) = read_hid(&mut client);
+    assert_eq!(op, op::REPORTS);
+    assert_eq!(u32_at(&body, 0), id);
+    assert_eq!(&body[4..], &[ipc_hid::REPORTS_CLOSED, 0, 0, 0, 0, 0]);
+    request(&mut client, op::UNSUBSCRIBE, &id.to_le_bytes());
+    let (op, body) = read_hid(&mut client);
+    assert_eq!(
+        (op, body.as_slice()),
+        (
+            op::REJECTED,
+            &[0, 0, 0, 0, op::UNSUBSCRIBE, code::UNKNOWN_SUBSCRIPTION][..]
+        )
+    );
+    server.shutdown().unwrap();
+}

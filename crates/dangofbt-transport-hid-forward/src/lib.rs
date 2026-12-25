@@ -16,7 +16,7 @@ mod streams;
 
 use dangofbt_domain::TransportOrigin;
 use dangofbt_host_core::{HostResult, IngressContext, IngressTransport};
-use dangofbt_transport_slimenrf::FirmwareRoutes;
+use dangofbt_transport_slimenrf::{FirmwareRoutes, HidTap};
 use std::io;
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
@@ -26,6 +26,7 @@ use std::thread::{self, JoinHandle};
 pub struct HidForwardTransport {
     pub service: Arc<Forwarding>,
     pub firmware: Arc<FirmwareRoutes>,
+    pub tap: HidTap,
 }
 
 impl IngressTransport for HidForwardTransport {
@@ -44,6 +45,7 @@ impl IngressTransport for HidForwardTransport {
             ctx,
             service: Arc::downgrade(&self.service),
             firmware: self.firmware,
+            tap: self.tap,
             worker: None,
             running: false,
         });
@@ -62,6 +64,7 @@ struct Runtime {
     ctx: IngressContext,
     service: Weak<Forwarding>,
     firmware: Arc<FirmwareRoutes>,
+    tap: HidTap,
     worker: Option<Worker>,
     running: bool,
 }
@@ -95,6 +98,7 @@ impl settings::State {
             .ok_or_else(|| io::Error::other("HID service unavailable"))?;
         let ctx = runtime.ctx.clone();
         let firmware = runtime.firmware.clone();
+        let tap = runtime.tap.clone();
         let worker = thread::Builder::new()
             .name("dangofbt-hid-forward".into())
             .spawn(move || {
@@ -103,6 +107,7 @@ impl settings::State {
                         service: service.clone(),
                         ingress: ctx.mint_ingress(TransportOrigin::HidLegacy),
                         firmware: firmware.clone(),
+                        tap: tap.clone(),
                         control: ctx.control().clone(),
                     };
                     let result = discovery::with_discovery(shared, ctx.core());

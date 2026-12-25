@@ -21,5 +21,5 @@ pub use hid_receiver::FirmwareRoutes;
 #[cfg(any(feature = "legacy", feature = "v3"))]
 pub use hid_receiver::{
     HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop, HidServerSource,
-    REOPEN_EMPTY_READ_THRESHOLD, ReportTiming,
+    HidTap, REOPEN_EMPTY_READ_THRESHOLD, ReportTiming,
 };
