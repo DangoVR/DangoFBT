@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
     ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneSpace, BoneState,
-    GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres, Point, Rotation,
-    SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace, game_pose,
+    FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres, Point,
+    Rotation, SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace, game_pose,
 };
 use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use dangofbt_state::TrackerSummary;
@@ -93,6 +93,18 @@ enum ArmStatus {
     },
 }
 
+fn deserialize_foot_anchor<'de, D>(deserializer: D) -> Result<FootOutputAnchor, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref() {
+        None => Ok(FootOutputAnchor::Instep),
+        Some(value) => FootOutputAnchor::parse(value)
+            .ok_or_else(|| serde::de::Error::custom("invalid foot anchor")),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GamePoint {
@@ -110,14 +122,25 @@ struct GamePoint {
     hip_percent: u8,
     proportions_enabled: bool,
     points_enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_foot_anchor")]
+    foot_anchor: FootOutputAnchor,
 }
 
 impl GamePoint {
-    fn position(&self, index: usize, state: &BoneState) -> [f32; 3] {
-        if self.points_enabled {
-            self.points[index].position(state).0
+    fn anchor_position(&self, bone: Bone, state: &BoneState) -> Point<WorldSpace> {
+        if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            self.foot_anchor.position(state)
         } else {
-            state.tail.0
+            state.tail
+        }
+    }
+
+    fn position(&self, index: usize, state: &BoneState) -> [f32; 3] {
+        let base = self.anchor_position(GAME_OFFSET_BONES[index], state);
+        if self.points_enabled {
+            (base + self.points[index].displacement(state)).0
+        } else {
+            base.0
         }
     }
 
@@ -164,7 +187,10 @@ impl GamePoint {
             GameView::Side | GameView::Lift => [side, 0.0, 0.0],
         };
         let (center, span) = if self.detail {
-            (pose.bones[bone.index()].tail.0, 0.42 / aspect.min(1.0))
+            (
+                self.anchor_position(bone, &pose.bones[bone.index()]).0,
+                0.42 / aspect.min(1.0),
+            )
         } else {
             let mut center = pose.bones[Bone::Hip.index()].tail.0;
             if self.view == GameView::Lift {
@@ -641,7 +667,7 @@ impl Scene {
                     let state = &pose.bones[bone.index()];
                     let game_state = self.draft.as_ref().map_or(state, |draft| &draft.points[i]);
                     let marker = GameMarker {
-                        original: state.tail.0,
+                        original: point.anchor_position(bone, state).0,
                         draft: point.position(i, game_state),
                         selected: Some(i) == selected,
                     };
@@ -1230,13 +1256,18 @@ pub(crate) mod tests {
         };
         for bone in GAME_OFFSET_BONES {
             let state = &scene.pose().bones[bone.index()];
+            let base = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+                FootOutputAnchor::Instep.position(state)
+            } else {
+                state.tail
+            };
             let up = match bone {
                 Bone::LeftUpperLeg => 0.09,
                 Bone::RightUpperLeg => -0.08,
                 _ => 0.0,
             };
-            let draft = state.tail + state.rotation.rotate_vector(Vector::Y.scale(up));
-            let center = project(state.tail.0);
+            let draft = base + state.rotation.rotate_vector(Vector::Y.scale(up));
+            let center = project(base.0);
             let radius = if bone == Bone::Hip { 8 } else { 5 };
             assert!(
                 (radius..=radius + 1).any(|dx| {
@@ -1566,7 +1597,7 @@ pub(crate) mod tests {
             }
             for index in [raised, planted] {
                 let knee = marker(index + 2).draft;
-                let sole = marker(index).draft;
+                let sole = scene.draft.as_ref().unwrap().points[index].tail.0;
                 let segment = |a, b| {
                     scene
                         .game_overlay()
@@ -1823,6 +1854,57 @@ pub(crate) mod tests {
             assert_eq!(pixel(126, 102), [255, 209, 71], "connector");
             assert_eq!(pixel(126, 78), [255, 209, 71], "draft above toe");
             assert_ne!(pixel(126, 126), [255, 209, 71], "open center");
+        }
+    }
+
+    #[test]
+    fn game_foot_anchor_moves_original_and_draft_for_instep_ankle_and_classic() {
+        let target = preview_target_spec(320.0, 320.0, 1.0).unwrap();
+        let now = Instant::now();
+        for (label, expected_anchor) in [
+            (None, FootOutputAnchor::Instep),
+            (Some("instep"), FootOutputAnchor::Instep),
+            (Some("ankle"), FootOutputAnchor::Ankle),
+            (Some("classic"), FootOutputAnchor::Classic),
+        ] {
+            let mut scene = Scene::default();
+            let mut config = game_config("LeftFoot", "side", false);
+            if let Some(label) = label {
+                config["gamePoint"]["footAnchor"] = json!(label);
+            }
+            config["gamePoint"]["points"][1] = json!({"up": 4, "forward": -2});
+            scene.configure(&config.to_string());
+            scene.refresh(now, target);
+            let foot = &scene.pose().bones[Bone::LeftFoot.index()];
+            let base = expected_anchor.position(foot);
+            let expected_draft = base
+                + BindingOffset {
+                    up: Metres(0.04),
+                    forward: Metres(-0.02),
+                }
+                .displacement(foot);
+            let marker = scene
+                .indexed_game_markers()
+                .find(|(slot, _)| *slot == 1)
+                .unwrap()
+                .1;
+            assert_eq!(marker.original, base.0, "{label:?}");
+            let [x, y, z] = marker.draft;
+            assert!(
+                Point::new(x, y, z).distance(expected_draft) < 1e-5,
+                "{label:?}: {:?} != {expected_draft:?}",
+                marker.draft
+            );
+            config["gamePoint"]["pointsEnabled"] = json!(false);
+            scene.configure(&config.to_string());
+            scene.refresh(now, target);
+            let disabled = scene
+                .indexed_game_markers()
+                .find(|(slot, _)| *slot == 1)
+                .unwrap()
+                .1;
+            assert_eq!(disabled.original, base.0);
+            assert_eq!(disabled.draft, base.0);
         }
     }
 

@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use dangofbt_domain::{
     BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
-    ProfileEpoch, Revision,
+    FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
+    Metres, ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -707,6 +707,7 @@ impl DangoFbtEngineSession {
         game_offsets["enabled"] = offsets.enabled.into();
         game_offsets["proportionsEnabled"] = offsets.proportions_enabled.into();
         game_offsets["pointsEnabled"] = offsets.points_enabled.into();
+        game_offsets["footAnchor"] = offsets.foot_anchor.as_str().into();
         let limit = GameOffsets::LIMIT_CM;
         let point_cm = |m: Metres| (m.0 * 100.0).clamp(-limit, limit);
         game_offsets["points"] = offsets
@@ -851,10 +852,18 @@ impl DangoFbtEngineSession {
             remove_avatar: bool,
             proportions_enabled: bool,
             points_enabled: bool,
+            #[serde(default)]
+            foot_anchor: Option<String>,
             #[serde(deserialize_with = "super::wire::game_points_cm")]
             points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
         let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
+        let foot_anchor = match edit.foot_anchor.as_deref() {
+            None => FootOutputAnchor::Instep,
+            Some(raw) => {
+                FootOutputAnchor::parse(raw).ok_or_else(|| "invalid foot anchor".to_owned())?
+            }
+        };
         if edit.remove_avatar && edit.avatar_id.is_none() {
             return Err("missing avatar ID".into());
         }
@@ -881,7 +890,7 @@ impl DangoFbtEngineSession {
             knee_shift: Metres(edit.knee_shift_cm / 100.0),
             proportions_enabled: edit.proportions_enabled,
             points_enabled: edit.points_enabled,
-            foot_anchor: dangofbt_domain::FootOutputAnchor::default(),
+            foot_anchor,
             points: edit.points,
         };
         Ok((offsets, edit.avatar_id, edit.remove_avatar))

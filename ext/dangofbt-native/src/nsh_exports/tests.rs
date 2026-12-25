@@ -980,7 +980,35 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(driver_only["gameOffsetLimits"]["legMax"], 125);
     let mut edit = driver_only["gameOffsets"].clone();
     assert_eq!(edit["armPercent"], 100);
+    assert_eq!(edit["footAnchor"], "instep");
+    // footAnchor persists and round-trips even while enabled is false.
+    for (label, expected) in [
+        ("ankle", dangofbt_domain::FootOutputAnchor::Ankle),
+        ("classic", dangofbt_domain::FootOutputAnchor::Classic),
+        ("instep", dangofbt_domain::FootOutputAnchor::Instep),
+    ] {
+        let mut disabled_edit = edit.clone();
+        disabled_edit["enabled"] = json!(false);
+        disabled_edit["footAnchor"] = json!(label);
+        let updated = session.set_game_offsets(disabled_edit.clone(), 0).unwrap();
+        assert_eq!(updated["gameOffsets"]["footAnchor"], label);
+        assert_eq!(updated["gameOffsets"]["enabled"], false);
+        assert_eq!(
+            server
+                .handle()
+                .persistent_snapshot()
+                .user()
+                .game_offsets
+                .foot_anchor,
+            expected
+        );
+    }
+    let mut bad_anchor = edit.clone();
+    bad_anchor["footAnchor"] = json!("ball");
+    assert!(session.preview_game_offsets(bad_anchor.clone(), 0).is_err());
+    assert!(session.set_game_offsets(bad_anchor, 0).is_err());
     edit["enabled"] = json!(true);
+    edit["footAnchor"] = json!("ankle");
     edit["armPercent"] = json!(105);
     edit["legPercent"] = json!(108);
     edit["chestShiftCm"] = json!(10.0);

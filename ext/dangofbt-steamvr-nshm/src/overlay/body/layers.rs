@@ -1,5 +1,5 @@
 use dangofbt_domain::{
-    Bone, BoneSpace, FallbackFrameMeta, GameOffsets, Point, PoseFrame, Rotation,
+    Bone, BoneSpace, FallbackFrameMeta, GAME_OFFSET_BONES, GameOffsets, Point, PoseFrame, Rotation,
     SkeletonProportions, Vector, WorldSpace, game_pose,
 };
 use dangofbt_overlay::BodyFrame;
@@ -114,11 +114,20 @@ impl Layers {
             },
         );
         if self.bindings {
-            for (state, point) in game.points.iter().zip(&offsets.points) {
-                let target = if offsets.enabled && offsets.points_enabled {
-                    point.position(state)
+            for ((bone, state), point) in GAME_OFFSET_BONES
+                .into_iter()
+                .zip(&game.points)
+                .zip(&offsets.points)
+            {
+                let base = if matches!(bone, LeftFoot | RightFoot) {
+                    offsets.foot_anchor.position(state)
                 } else {
                     state.tail
+                };
+                let target = if offsets.enabled && offsets.points_enabled {
+                    base + point.displacement(state)
+                } else {
+                    base
                 };
                 frame.bindings.push(mm(target.0));
             }
@@ -405,6 +414,75 @@ mod tests {
             [shifted(left_ball), shifted(left_toe)],
         ] {
             assert!(frame.game.contains(&segment), "preview missing {segment:?}");
+        }
+    }
+
+    #[test]
+    fn bindings_layer_places_feet_at_selected_anchor_even_when_offsets_disabled() {
+        use dangofbt_domain::{BindingOffset, FootOutputAnchor, Metres};
+
+        let mut pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let foot_rot = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let left_foot = BoneState::new(
+            Point::new(-0.1, 0.08, 0.0),
+            Point::new(-0.1, 0.0, -0.12),
+            Rotation::IDENTITY,
+        );
+        let right_foot = BoneState::new(
+            Point::new(0.1, 0.08, 0.0),
+            Point::new(0.1, 0.0, -0.12),
+            foot_rot,
+        );
+        pose.bones[Bone::LeftFoot.index()] = left_foot;
+        pose.bones[Bone::RightFoot.index()] = right_foot;
+        pose.bones[Bone::Hip.index()] = BoneState::new(
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.9, 0.0),
+            Rotation::IDENTITY,
+        );
+
+        let layers = Layers {
+            physical: false,
+            game: false,
+            bindings: true,
+            preview: false,
+        };
+        let meta = FallbackFrameMeta::default();
+        let mut frame = BodyFrame::default();
+
+        for anchor in [
+            FootOutputAnchor::Instep,
+            FootOutputAnchor::Ankle,
+            FootOutputAnchor::Classic,
+        ] {
+            let mut offsets = GameOffsets {
+                enabled: false,
+                foot_anchor: anchor,
+                ..GameOffsets::default()
+            };
+            offsets.points[1] = BindingOffset {
+                up: Metres(0.05),
+                forward: Metres(-0.02),
+            };
+            layers.project(&mut frame, &pose, &meta, &offsets);
+            assert_eq!(frame.bindings.len(), GAME_OFFSET_BONES.len());
+            assert_eq!(frame.bindings[0], mm(pose.bones[Bone::Hip.index()].tail.0));
+            assert_eq!(frame.bindings[1], mm(anchor.position(&left_foot).0));
+            assert_eq!(frame.bindings[2], mm(anchor.position(&right_foot).0));
+
+            offsets.enabled = true;
+            layers.project(&mut frame, &pose, &meta, &offsets);
+            let expected_left =
+                anchor.position(&left_foot) + offsets.points[1].displacement(&left_foot);
+            assert_eq!(frame.bindings[1], mm(expected_left.0));
+            assert_eq!(frame.bindings[2], mm(anchor.position(&right_foot).0));
         }
     }
 }

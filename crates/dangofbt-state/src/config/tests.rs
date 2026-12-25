@@ -100,15 +100,50 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         "kneeShift",
         "proportionsEnabled",
         "pointsEnabled",
+        "footAnchor",
     ] {
         assert!(!json.contains(key));
     }
+    assert_eq!(
+        user.game_offsets.foot_anchor,
+        dangofbt_domain::FootOutputAnchor::Instep
+    );
     let point = user.game_offsets.points[7];
     assert_eq!((point.up.0, point.forward.0), (-0.15, 0.15));
     user.game_offsets.elbow_shift.0 = 0.1;
     user.game_offsets.knee_shift.0 = -0.1;
     user.game_offsets.proportions_enabled = false;
     user.game_offsets.points_enabled = false;
+    for anchor in [
+        dangofbt_domain::FootOutputAnchor::Instep,
+        dangofbt_domain::FootOutputAnchor::Ankle,
+        dangofbt_domain::FootOutputAnchor::Classic,
+    ] {
+        user.game_offsets.foot_anchor = anchor;
+        let encoded = user.to_json().unwrap();
+        assert_eq!(
+            encoded.contains("\"footAnchor\""),
+            anchor != dangofbt_domain::FootOutputAnchor::Instep
+        );
+        assert_eq!(UserProfile::from_json(&encoded).unwrap(), user);
+    }
+    // Non-default footAnchor alone persists even when gameOffsets is disabled and otherwise default.
+    for anchor in [
+        dangofbt_domain::FootOutputAnchor::Ankle,
+        dangofbt_domain::FootOutputAnchor::Classic,
+    ] {
+        let mut only_anchor = UserProfile::default();
+        only_anchor.game_offsets.foot_anchor = anchor;
+        let encoded = only_anchor.to_json().unwrap();
+        assert!(encoded.contains(&format!("\"footAnchor\":\"{}\"", anchor.as_str())));
+        assert_eq!(UserProfile::from_json(&encoded).unwrap(), only_anchor);
+    }
+    assert!(
+        !UserProfile::default()
+            .to_json()
+            .unwrap()
+            .contains("gameOffsets")
+    );
     for percent in [80, 100, 120] {
         user.game_offsets.arm_percent = percent;
         assert_eq!(
@@ -120,6 +155,10 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
     assert!(user.to_json().is_err());
     for invalid in [
         r#"{"enabled":1}"#,
+        r#"{"footAnchor":"ball"}"#,
+        r#"{"footAnchor":""}"#,
+        r#"{"footAnchor":1}"#,
+        r#"{"footAnchor":null}"#,
         r#"{"armPercent":79}"#,
         r#"{"armPercent":121}"#,
         r#"{"armPercent":99.5}"#,
@@ -251,6 +290,8 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
 
 #[test]
 fn game_offsets_keep_the_v2_recording_profile_layout() {
+    use dangofbt_domain::FootOutputAnchor;
+
     let mut user = UserProfile {
         eye_height_source: dangofbt_domain::EyeHeightSource::Unknown,
         ..UserProfile::default()
@@ -262,20 +303,48 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         &user.proportions,
         &user.glove,
     );
-    let bytes = bincode::encode_to_vec(legacy, config).unwrap();
-    assert_eq!(bincode::encode_to_vec(&user, config).unwrap(), bytes);
-    let (restored, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, config).unwrap();
-    assert_eq!(used, bytes.len());
+    // Legacy recordings without gameOffsets.footAnchor must decode as Classic for exact replay.
+    let legacy_bytes = bincode::encode_to_vec(legacy, config).unwrap();
+    let (restored, used) =
+        bincode::decode_from_slice::<UserProfile, _>(&legacy_bytes, config).unwrap();
+    assert_eq!(used, legacy_bytes.len());
+    assert_eq!(restored.game_offsets.foot_anchor, FootOutputAnchor::Classic);
+
+    // Classic with all other fields default matches the bare legacy v2 wire layout byte-for-byte.
+    user.game_offsets.foot_anchor = FootOutputAnchor::Classic;
+    assert_eq!(bincode::encode_to_vec(&user, config).unwrap(), legacy_bytes);
     assert_eq!(restored, user);
 
+    // Default Instep and Ankle emit gameOffsets.footAnchor even with no other game offset edits.
+    type Legacy = (i32, f32, BTreeMap<String, f32>, BTreeMap<Bone, GloveConfig>);
+    for (anchor, expected_tag) in [
+        (FootOutputAnchor::Instep, 1.0_f32),
+        (FootOutputAnchor::Ankle, 2.0_f32),
+    ] {
+        user.game_offsets.foot_anchor = anchor;
+        let bytes = bincode::encode_to_vec(&user, config).unwrap();
+        let ((_, _, measurements, _), used) =
+            bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(
+            measurements.get("gameOffsets.footAnchor"),
+            Some(&expected_tag)
+        );
+        assert!(!measurements.contains_key("gameOffsets.enabled"));
+        let (decoded, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, config).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(decoded, user);
+    }
+
+    user.game_offsets.foot_anchor = FootOutputAnchor::Instep;
     user.game_offsets.enabled = true;
     user.game_offsets.points[0].up.0 = 0.15;
     user.game_offsets.points[0].forward.0 = -0.15;
     let bytes = bincode::encode_to_vec(&user, config).unwrap();
-    type Legacy = (i32, f32, BTreeMap<String, f32>, BTreeMap<Bone, GloveConfig>);
-    let ((_, _, measurements, _), used) =
+    let ((_, _, mut measurements, _), used) =
         bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
+    assert_eq!(measurements.get("gameOffsets.footAnchor"), Some(&1.0));
     assert!(!measurements.contains_key("gameOffsets.armPercent"));
     assert!(!measurements.contains_key("gameOffsets.elbowShift"));
     assert!(!measurements.contains_key("gameOffsets.kneeShift"));
@@ -288,6 +357,22 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     assert_eq!(restored, user);
     assert_eq!(restored.game_offsets.arm_percent, 100);
 
+    // Stripping gameOffsets.footAnchor from an enabled recording decodes as Classic.
+    measurements.remove("gameOffsets.footAnchor");
+    let stripped = bincode::encode_to_vec(
+        (user.version(), user.user_height, &measurements, &user.glove),
+        config,
+    )
+    .unwrap();
+    let (legacy_enabled, _) =
+        bincode::decode_from_slice::<UserProfile, _>(&stripped, config).unwrap();
+    assert_eq!(
+        legacy_enabled.game_offsets.foot_anchor,
+        FootOutputAnchor::Classic
+    );
+    assert!(legacy_enabled.game_offsets.enabled);
+
+    user.game_offsets.foot_anchor = FootOutputAnchor::Ankle;
     user.game_offsets.arm_percent = 115;
     user.game_offsets.leg_percent = 110;
     user.game_offsets.chest_shift.0 = -0.1;
@@ -307,6 +392,7 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
 
     let (mut legacy, used) = bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
+    assert_eq!(legacy.2["gameOffsets.footAnchor"], 2.0);
     assert_eq!(legacy.2["gameOffsets.armPercent"], 115.0);
     assert_eq!(legacy.2["gameOffsets.elbowShift"], -0.03);
     assert_eq!(legacy.2["gameOffsets.kneeShift"], 0.02);
@@ -318,6 +404,10 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     assert!(bincode::decode_from_slice::<UserProfile, _>(&incomplete, config).is_err());
     legacy.2.insert("mountPositions.HIP.x".into(), missing);
     for (key, invalid) in [
+        ("gameOffsets.footAnchor", -1.0),
+        ("gameOffsets.footAnchor", 0.5),
+        ("gameOffsets.footAnchor", 3.0),
+        ("gameOffsets.footAnchor", f32::NAN),
         ("gameOffsets.armPercent", 79.0),
         ("gameOffsets.armPercent", 121.0),
         ("gameOffsets.armPercent", 99.5),

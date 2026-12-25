@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use dangofbt_domain::{
     BONE_COUNT, BindingOffset, Bone, BoneState, CommandError, FallbackFrameMeta,
-    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, GameProportions, GameSupport,
-    GameWrist, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT, Revision, Rotation,
-    RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
+    FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
+    GameSupport, GameWrist, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT,
+    Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
 };
 
 const MAX_GAP: Duration = Duration::from_millis(100);
@@ -176,7 +176,14 @@ impl GameRoutingState {
     #[must_use]
     pub fn effective(&self) -> GameRouting {
         if !self.saved.offsets.enabled {
-            return GameRouting::default();
+            return GameRouting {
+                epoch: self.saved.epoch,
+                offsets: GameOffsets {
+                    enabled: false,
+                    foot_anchor: self.saved.offsets.foot_anchor,
+                    ..GameOffsets::default()
+                },
+            };
         }
         GameRouting {
             epoch: self.saved.epoch,
@@ -283,15 +290,25 @@ impl LimbHistory {
         if output == RoutingOutput::Vmc {
             return;
         }
-        let offsets = key.game.offsets_for(frame.profile_epoch);
-        if !offsets.enabled || !(offsets.points_enabled || offsets.proportions_enabled) {
+        if key.game.epoch != frame.profile_epoch {
             self.key = None;
             return;
         }
+        let offsets = key.game.offsets;
+        let retarget = offsets.enabled && (offsets.points_enabled || offsets.proportions_enabled);
+        let anchor = offsets.foot_anchor != FootOutputAnchor::Classic;
+        if !retarget && !anchor {
+            self.key = None;
+            return;
+        }
+        let active = |bone: Bone| retarget || matches!(bone, Bone::LeftFoot | Bone::RightFoot);
         let routed = |bone: Bone| routes[bone.index()] & output.bit() != 0;
-        if !GAME_OFFSET_BONES.into_iter().any(routed) {
+        if !GAME_OFFSET_BONES
+            .into_iter()
+            .any(|bone| active(bone) && routed(bone))
+        {
             for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
-                if routes[bone.index()] & (ROUTE_DRIVER | ROUTE_VRCHAT) == 0 {
+                if !active(bone) || routes[bone.index()] & (ROUTE_DRIVER | ROUTE_VRCHAT) == 0 {
                     self.samples[slot] = None;
                 }
             }
@@ -306,10 +323,10 @@ impl LimbHistory {
         }
         for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
             let mask = routes[bone.index()] & (ROUTE_DRIVER | ROUTE_VRCHAT);
-            if mask == 0 {
+            if mask == 0 || !active(bone) {
                 self.samples[slot] = None;
             }
-            if !routed(bone) {
+            if !active(bone) || !routed(bone) {
                 continue;
             }
             frame.bones[bone.index()] = match &self.samples[slot] {
@@ -333,7 +350,7 @@ impl LimbHistory {
             Bone::RightUpperArm => Some(1),
             _ => None,
         };
-        let offset = if key.game.offsets.points_enabled {
+        let binding_offset = if key.game.offsets.enabled && key.game.offsets.points_enabled {
             key.game.offsets.points[slot]
         } else {
             BindingOffset::default()
@@ -352,7 +369,7 @@ impl LimbHistory {
                     *correction = Some(ElbowCorrection {
                         started: key.solved_at,
                         displacement: (last.state.tail - state.tail)
-                            - offset.displacement(&last.state),
+                            - binding_offset.displacement(&last.state),
                         swing: last.state.rotation * state.rotation.inverse(),
                         output_swing: last.state.output_orientation
                             * state.output_orientation.inverse(),
@@ -369,9 +386,25 @@ impl LimbHistory {
                 *correction = None;
             }
         }
-        if offset != BindingOffset::default() {
-            let r = offset.displacement(state);
-            state.tail = state.tail + r;
+        let is_foot = matches!(bone, Bone::LeftFoot | Bone::RightFoot);
+        let anchor_delta = if is_foot {
+            key.game.offsets.foot_anchor.displacement_from_tail(state)
+        } else {
+            Vector::ZERO
+        };
+        let binding_delta = binding_offset.displacement(state);
+        let r = anchor_delta + binding_delta;
+        if r != Vector::ZERO {
+            let base = if is_foot {
+                key.game.offsets.foot_anchor.position(state)
+            } else {
+                state.tail
+            };
+            state.tail = if binding_delta != Vector::ZERO {
+                base + binding_delta
+            } else {
+                base
+            };
             if !mapped {
                 state.linear_velocity = state.linear_velocity + state.angular_velocity.cross(r);
             }
@@ -441,7 +474,10 @@ impl LimbHistory {
         self.smoothed_support = Some((effective_support, key.solved_at));
         let offsets = key.game.offsets;
         let proportions = offsets.proportions();
-        if offsets.proportions_enabled && proportions != GameProportions::default() {
+        if offsets.enabled
+            && offsets.proportions_enabled
+            && proportions != GameProportions::default()
+        {
             #[cfg(test)]
             {
                 self.solves += 1;
@@ -837,6 +873,7 @@ mod tests {
                 enabled: true,
                 hip_percent: 80,
                 chest_shift: Metres(0.05),
+                foot_anchor: FootOutputAnchor::Classic,
                 ..Default::default()
             },
         };
@@ -885,6 +922,7 @@ mod tests {
                 chest_shift: Metres(0.02),
                 hip_percent: 120,
                 knee_shift: Metres(0.03),
+                foot_anchor: FootOutputAnchor::Classic,
                 ..Default::default()
             },
         };
@@ -1495,5 +1533,147 @@ mod tests {
             max_vel < 1.0,
             "500 Hz velocity smoothing should damp single-frame spike, got {max_vel} m/s"
         );
+    }
+
+    #[test]
+    fn foot_anchor_applies_when_disabled_switches_modes_composes_binding_and_adjusts_velocity() {
+        let mut physical = standing(1, 0.0);
+        let rot = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::Y, 0.4);
+        let left_head = Point::new(-0.1, 0.12, 0.0);
+        let left_tail = left_head + rot.rotate_vector(Vector::new(0.0, -0.07, -0.12));
+        let mut left_foot = BoneState::new(left_head, left_tail, rot);
+        left_foot.linear_velocity = Vector::new(0.2, 0.0, -0.1);
+        left_foot.angular_velocity = Vector::new(3.0, 0.0, 0.0);
+        physical.bones[Bone::LeftFoot.index()] = left_foot;
+
+        let right_head = Point::new(0.1, 0.12, 0.0);
+        let right_tail = right_head + Vector::new(0.0, -0.07, -0.12);
+        physical.bones[Bone::RightFoot.index()] =
+            BoneState::new(right_head, right_tail, Rotation::IDENTITY);
+
+        let mut routes = [0; BONE_COUNT];
+        for bone in [
+            Bone::Hip,
+            Bone::LeftUpperLeg,
+            Bone::LeftFoot,
+            Bone::RightFoot,
+        ] {
+            routes[bone.index()] = ROUTE_DRIVER | ROUTE_VRCHAT | RoutingOutput::Vmc.bit();
+        }
+        let meta = FallbackFrameMeta::default();
+        let avatars = BTreeMap::new();
+
+        // Disabled offsets still apply the selected foot anchor for Driver & VRChat (never VMC),
+        // leaving non-foot bones untouched and compensating rigid-body linear velocity.
+        let mut state = GameRoutingState::default();
+        for anchor in [
+            FootOutputAnchor::Instep,
+            FootOutputAnchor::Ankle,
+            FootOutputAnchor::Classic,
+        ] {
+            let saved = GameOffsets {
+                enabled: false,
+                arm_percent: 115,
+                foot_anchor: anchor,
+                ..Default::default()
+            };
+            state.sync((physical.profile_epoch, saved), (&avatars, false));
+            let effective = state.effective();
+            assert_eq!(
+                effective.offsets_for(physical.profile_epoch),
+                GameOffsets {
+                    enabled: false,
+                    foot_anchor: anchor,
+                    ..GameOffsets::default()
+                }
+            );
+
+            let mut driver = physical;
+            let mut osc = physical;
+            let mut vmc = physical;
+            let key = effective.frame_key(&physical, &meta);
+            state.map_frame(&mut driver, &routes, RoutingOutput::Driver, key);
+            let key = effective.frame_key(&physical, &meta);
+            state.map_frame(&mut osc, &routes, RoutingOutput::VrChat, key);
+            let key = effective.frame_key(&physical, &meta);
+            state.map_frame(&mut vmc, &routes, RoutingOutput::Vmc, key);
+
+            assert_eq!(vmc.bones, physical.bones);
+            assert_eq!(driver.bones, osc.bones);
+            assert_eq!(
+                driver.bones[Bone::Hip.index()],
+                physical.bones[Bone::Hip.index()]
+            );
+            assert_eq!(
+                driver.bones[Bone::LeftUpperLeg.index()],
+                physical.bones[Bone::LeftUpperLeg.index()]
+            );
+            for bone in [Bone::LeftFoot, Bone::RightFoot] {
+                let orig = &physical.bones[bone.index()];
+                let out = &driver.bones[bone.index()];
+                let expected_pos = anchor.position(orig);
+                assert!(
+                    out.tail.distance(expected_pos) < 1e-6,
+                    "{anchor:?} {bone:?}: {:?} != {expected_pos:?}",
+                    out.tail
+                );
+                let delta = anchor.displacement_from_tail(orig);
+                let expected_vel = orig.linear_velocity + orig.angular_velocity.cross(delta);
+                assert!(
+                    (out.linear_velocity - expected_vel).length() < 1e-5,
+                    "{anchor:?} {bone:?}: {:?} != {expected_vel:?}",
+                    out.linear_velocity
+                );
+            }
+        }
+
+        // Enabled offsets compose BindingOffset on top of foot_anchor and adjust tangential velocity.
+        for anchor in [
+            FootOutputAnchor::Instep,
+            FootOutputAnchor::Ankle,
+            FootOutputAnchor::Classic,
+        ] {
+            let mut offsets = GameOffsets {
+                enabled: true,
+                foot_anchor: anchor,
+                ..Default::default()
+            };
+            offsets.points[1] = BindingOffset {
+                up: Metres(0.04),
+                forward: Metres(-0.025),
+            };
+            state.sync((physical.profile_epoch, offsets), (&avatars, false));
+            let mut driver = physical;
+            let key = state.effective().frame_key(&physical, &meta);
+            state.map_frame(&mut driver, &routes, RoutingOutput::Driver, key);
+            let out = &driver.bones[Bone::LeftFoot.index()];
+            let expected_pos =
+                anchor.position(&left_foot) + offsets.points[1].displacement(&left_foot);
+            let r = anchor.displacement_from_tail(&left_foot)
+                + offsets.points[1].displacement(&left_foot);
+            let expected_vel = left_foot.linear_velocity + left_foot.angular_velocity.cross(r);
+            assert!(out.tail.distance(expected_pos) < 1e-6);
+            assert!((out.linear_velocity - expected_vel).length() < 1e-5);
+
+            // Disabling points layer drops BindingOffset while preserving foot_anchor.
+            offsets.points_enabled = false;
+            state.sync((physical.profile_epoch, offsets), (&avatars, false));
+            let mut no_points = physical;
+            let key = state.effective().frame_key(&physical, &meta);
+            state.map_frame(&mut no_points, &routes, RoutingOutput::Driver, key);
+            assert!(
+                no_points.bones[Bone::LeftFoot.index()]
+                    .tail
+                    .distance(anchor.position(&left_foot))
+                    < 1e-6
+            );
+        }
+
+        // Mismatched profile epoch leaves routed feet untouched.
+        let mut stale = physical;
+        stale.profile_epoch = ProfileEpoch(physical.profile_epoch.0 + 1);
+        let key = state.effective().frame_key(&stale, &meta);
+        state.map_frame(&mut stale, &routes, RoutingOutput::Driver, key);
+        assert_eq!(stale.bones, physical.bones);
     }
 }

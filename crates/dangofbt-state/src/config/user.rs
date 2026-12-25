@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use super::glove::{self, GloveConfig};
 use dangofbt_domain::{
-    BindingOffset, Bone, EyeHeightSource, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
-    SkeletonProportions, valid_game_avatar_id,
+    BindingOffset, Bone, EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
+    GameProportions, Metres, SkeletonProportions, valid_game_avatar_id,
 };
 
 use super::error::ConfigError;
@@ -522,6 +522,9 @@ impl UserProfile {
             if !offsets.points_enabled {
                 game.insert("pointsEnabled".to_owned(), false.into());
             }
+            if offsets.foot_anchor != FootOutputAnchor::default() {
+                game.insert("footAnchor".to_owned(), offsets.foot_anchor.as_str().into());
+            }
             fields.insert("gameOffsets".to_owned(), Value::Object(game));
         }
         if !self.game_avatars.is_empty() {
@@ -677,6 +680,12 @@ fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
         if let Some(value) = fields.remove(key) {
             *target = value.as_bool().ok_or_else(|| ConfigError::schema(key))?;
         }
+    }
+    if let Some(value) = fields.remove("footAnchor") {
+        offsets.foot_anchor = value
+            .as_str()
+            .and_then(FootOutputAnchor::parse)
+            .ok_or_else(|| ConfigError::schema("footAnchor"))?;
     }
     let mut points = take_object(&mut fields, "points")?;
     offsets = offsets.with_proportions(parse_game_proportions(fields, false)?);

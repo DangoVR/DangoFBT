@@ -1075,7 +1075,9 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
 #[cfg(any(unix, windows))]
 #[test]
 fn game_offsets_follow_driver_and_vrchat_routes() {
-    use dangofbt_domain::{BindingOffset, GameOffsets, Metres, ProfileEpoch, RoutingOutput};
+    use dangofbt_domain::{
+        BindingOffset, FootOutputAnchor, GameOffsets, Metres, ProfileEpoch, RoutingOutput,
+    };
     use dangofbt_protocol::ipc;
     use dangofbt_state::SettingsProfile;
 
@@ -1134,7 +1136,9 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     let pose = eventually("physical pose", || engine.with_latest_pose(|p| p.copied()));
     let epoch = pose.profile_epoch;
     let knee = pose.bones[Bone::LeftUpperLeg.index()].tail.0;
-    let foot = pose.bones[Bone::LeftFoot.index()].tail.0;
+    let foot = FootOutputAnchor::Instep
+        .position(&pose.bones[Bone::LeftFoot.index()])
+        .0;
     let [x, y, z] = knee;
     let moved = [x, y + 0.04, z - 0.025];
     let unity = |[x, y, z]: [f32; 3]| [x, y, -z].map(OscArg::Float);
@@ -1553,6 +1557,8 @@ fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
                     assert_eq!(point.output, point.original);
                 }
                 point.output
+            } else if bone == Bone::LeftFoot {
+                dangofbt_domain::FootOutputAnchor::Instep.position(state)
             } else {
                 state.tail
             };

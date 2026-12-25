@@ -8,8 +8,8 @@ use bincode::{
     error::{DecodeError, EncodeError},
 };
 use dangofbt_domain::{
-    EyeHeightSource, GAME_OFFSET_BONES, GameOffsets, GameProportions, RecordingAliases,
-    valid_game_avatar_id,
+    EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
+    RecordingAliases, valid_game_avatar_id,
 };
 
 use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
@@ -49,6 +49,7 @@ const GAME_ELBOW_SHIFT: &str = "gameOffsets.elbowShift";
 const GAME_KNEE_SHIFT: &str = "gameOffsets.kneeShift";
 const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
 const GAME_POINTS_ENABLED: &str = "gameOffsets.pointsEnabled";
+const GAME_FOOT_ANCHOR: &str = "gameOffsets.footAnchor";
 const MOUNT_PREFIX: &str = "mountPositions.";
 const STANDING_HEIGHT: &str = "height.standing";
 const EYE_SOURCE: &str = "height.eyeSource";
@@ -59,7 +60,16 @@ impl Encode for UserProfile {
         self.user_height.encode(encoder)?;
         let game = &self.game_offsets;
         let defaults = GameOffsets::default();
-        let write_game = *game != defaults;
+        let write_game = *game
+            != GameOffsets {
+                foot_anchor: game.foot_anchor,
+                ..defaults
+            };
+        let foot_anchor = match game.foot_anchor {
+            FootOutputAnchor::Classic => None,
+            FootOutputAnchor::Instep => Some((GAME_FOOT_ANCHOR, 1.0_f32)),
+            FootOutputAnchor::Ankle => Some((GAME_FOOT_ANCHOR, 2.0_f32)),
+        };
         let optional = [
             (game.arm_percent != defaults.arm_percent)
                 .then_some((GAME_ARM_PERCENT, f32::from(game.arm_percent))),
@@ -86,6 +96,7 @@ impl Encode for UserProfile {
         ];
         let metadata = usize::from(write_game) * (1 + 2 * GAME_OFFSET_BONES.len())
             + optional.iter().flatten().count()
+            + usize::from(foot_anchor.is_some())
             + heights.iter().flatten().count()
             + 3 * self.mount_positions.len()
             + 7 * self.game_avatars.len();
@@ -103,6 +114,9 @@ impl Encode for UserProfile {
             for (axis, value) in ["x", "y", "z"].into_iter().zip(point) {
                 (format!("{MOUNT_PREFIX}{}.{axis}", bone_name(bone)), value).encode(encoder)?;
             }
+        }
+        if let Some(entry) = foot_anchor {
+            entry.encode(encoder)?;
         }
         if write_game {
             if !game.is_valid() {
@@ -170,7 +184,10 @@ impl<Context> Decode<Context> for UserProfile {
             }
             mount_positions.insert(bone, point);
         }
-        let mut game_offsets = GameOffsets::default();
+        let mut game_offsets = GameOffsets {
+            foot_anchor: FootOutputAnchor::Classic,
+            ..GameOffsets::default()
+        };
         let invalid = || DecodeError::Other("invalid recorded game offsets");
         let percent = |value: f32| {
             if value.fract() != 0.0 {
@@ -178,6 +195,14 @@ impl<Context> Decode<Context> for UserProfile {
             }
             Ok(value as u8)
         };
+        if let Some(value) = proportions.remove(GAME_FOOT_ANCHOR) {
+            game_offsets.foot_anchor = match value {
+                0.0 => FootOutputAnchor::Classic,
+                1.0 => FootOutputAnchor::Instep,
+                2.0 => FootOutputAnchor::Ankle,
+                _ => return Err(invalid()),
+            };
+        }
         if let Some(value) = proportions.remove(GAME_ARM_PERCENT) {
             game_offsets.arm_percent = percent(value)?;
         }
