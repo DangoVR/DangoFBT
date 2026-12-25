@@ -196,6 +196,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "binds 0.0.0.0:5353 and [::]:5353 multicast sockets, triggering Windows Firewall prompts"
+    )]
     fn multicast_browser_opens_and_stops() {
         let mut browser = Discovery::open("_dangofbt-hid._udp.local.", None, true).unwrap();
         browser.snapshot().unwrap();
