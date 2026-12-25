@@ -1,17 +1,24 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::num::NonZeroU64;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use dangofbt_engine::{AsyncOutcome, ProfileEditOp, ProfileIoFailure, WorldInput};
-use dangofbt_host_core::{Control, HostResult};
+use dangofbt_engine::{AsyncOutcome, ProfileEditOp, ProfileIoFailure, SessionHandoff, WorldInput};
+use dangofbt_host_core::{Control, HostResult, ServerLogBuffer};
 use dangofbt_state::{ConfigError, ConfigStore, PersistentSnapshot, SettingsProfile, UserProfile};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
 
+pub(super) const SESSION_HANDOFF_FILE: &str = "session_handoff.json";
+static NEXT_HANDOFF_TEMP: AtomicU64 = AtomicU64::new(1);
+
 pub(super) enum SaveJob {
+    Handoff(Option<SessionHandoff>),
     StepRecording(Box<dangofbt_engine::StepRecording>),
     Snapshot(PersistentSnapshot),
     EditProfile {
@@ -386,6 +393,53 @@ fn execute_import_config(
     let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
 }
 
+pub(super) fn save_handoff(
+    config_dir: &Path,
+    handoff: Option<SessionHandoff>,
+    logs: &ServerLogBuffer,
+) {
+    let path = config_dir.join(SESSION_HANDOFF_FILE);
+    let Some(handoff) = handoff else {
+        if let Err(err) = fs::remove_file(&path)
+            && err.kind() != io::ErrorKind::NotFound
+        {
+            logs.warn(
+                "host",
+                format!("Failed to remove {}: {err}", path.display()),
+            );
+        }
+        return;
+    };
+    if let Err(err) = fs::create_dir_all(config_dir) {
+        logs.warn(
+            "host",
+            format!(
+                "Failed to create config dir {} for session handoff: {err}",
+                config_dir.display()
+            ),
+        );
+        return;
+    }
+    let bytes = handoff.to_json();
+    let serial = NEXT_HANDOFF_TEMP.fetch_add(1, Ordering::Relaxed);
+    let temp = config_dir.join(format!(
+        "{SESSION_HANDOFF_FILE}.tmp-{}-{serial}",
+        std::process::id()
+    ));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes.as_bytes())?;
+            file.sync_all()
+        });
+    if let Err(err) = written.and_then(|()| fs::rename(&temp, &path)) {
+        logs.warn("host", format!("Failed to write {}: {err}", path.display()));
+        let _ = fs::remove_file(&temp);
+    }
+}
+
 pub(super) fn run_saver(
     store: ConfigStore,
     jobs: SaveReceiver,
@@ -397,6 +451,7 @@ pub(super) fn run_saver(
     let mut carried = None;
     while let Some(job) = carried.take().or_else(|| jobs.recv()) {
         match job {
+            SaveJob::Handoff(handoff) => save_handoff(store.directory(), handoff, control.logs()),
             SaveJob::StepRecording(recording) => {
                 crate::step_recording::save(store.directory(), &recording, control.logs());
             }

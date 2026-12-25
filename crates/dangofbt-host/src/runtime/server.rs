@@ -78,10 +78,8 @@ use dangofbt_transport_udp::UdpTransport;
 use super::bridge_supervisor::BridgeSupervisor;
 use super::checklist::run_host_checklist_observer;
 use super::handle::{EngineHandle, HostServices};
-use super::saver::{SaveReceiver, save_queue};
-use super::solver_worker::{
-    SESSION_HANDOFF_FILE, SolverSink, run_autobone_worker, run_solver, unix_now_ms,
-};
+use super::saver::{SESSION_HANDOFF_FILE, SaveReceiver, save_queue};
+use super::solver_worker::{SolverSink, run_autobone_worker, run_solver, unix_now_ms};
 #[cfg(feature = "bvh")]
 use crate::bridges;
 

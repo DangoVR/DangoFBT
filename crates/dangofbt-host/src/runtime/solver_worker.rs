@@ -1,10 +1,7 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 #[cfg(feature = "transport-udp")]
 use std::sync::mpsc::Sender;
@@ -20,8 +17,8 @@ use dangofbt_domain::{
     TrackerStatus,
 };
 use dangofbt_engine::{
-    AsyncOutcome, EngineEffect, EngineSink, OverviewCadence, PosePool, SealedAdvance,
-    SessionHandoff, TrackingCore, WorldInput,
+    AsyncOutcome, EngineEffect, EngineSink, OverviewCadence, PosePool, SealedAdvance, TrackingCore,
+    WorldInput,
 };
 use dangofbt_host_core::recording::capture::{Capture, Observation};
 use dangofbt_host_core::{
@@ -33,13 +30,11 @@ use dangofbt_solver::{
 };
 use dangofbt_state::{OverviewSnapshot, PersistentSnapshot, ResetFeedbackKind, TrackerSummary};
 
-use super::saver::{SaveJob, SaveSender};
+use super::saver::{SaveJob, SaveSender, save_handoff};
 #[cfg(feature = "bvh")]
 use crate::bridges;
 
-pub(super) const SESSION_HANDOFF_FILE: &str = "session_handoff.json";
 const TRACKER_RADIO_INTERVAL: Duration = Duration::from_millis(500);
-static NEXT_HANDOFF_TEMP: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(windows)]
 #[link(name = "winmm")]
@@ -76,50 +71,6 @@ pub(super) fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-fn write_session_handoff(config_dir: &Path, handoff: &SessionHandoff, logs: &ServerLogBuffer) {
-    if let Err(err) = fs::create_dir_all(config_dir) {
-        logs.warn(
-            "host",
-            format!(
-                "Failed to create config dir {} for session handoff: {err}",
-                config_dir.display()
-            ),
-        );
-        return;
-    }
-    let path = config_dir.join(SESSION_HANDOFF_FILE);
-    let bytes = handoff.to_json();
-    let serial = NEXT_HANDOFF_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temp = config_dir.join(format!(
-        "{SESSION_HANDOFF_FILE}.tmp-{}-{serial}",
-        std::process::id()
-    ));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .and_then(|mut file| {
-            file.write_all(bytes.as_bytes())?;
-            file.sync_all()
-        });
-    if let Err(err) = written.and_then(|()| fs::rename(&temp, &path)) {
-        logs.warn("host", format!("Failed to write {}: {err}", path.display()));
-        let _ = fs::remove_file(&temp);
-    }
-}
-
-fn remove_session_handoff(config_dir: &Path, logs: &ServerLogBuffer) {
-    let path = config_dir.join(SESSION_HANDOFF_FILE);
-    if let Err(err) = fs::remove_file(&path)
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        logs.warn(
-            "host",
-            format!("Failed to remove {}: {err}", path.display()),
-        );
-    }
 }
 
 pub(super) struct SolverSink {
@@ -895,18 +846,19 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         sync_solver_snapshots(&core, &handle, &mut last_cal_rev, &mut last_health_rev);
         let keep_output = core.keep_output_on_exit_enabled();
         let handoff_rev = core.session_handoff_revision();
-        if !keep_output {
-            if last_keep_output {
-                remove_session_handoff(handle.config_dir(), &logs);
-            }
-            last_keep_output = false;
-        } else if handoff_rev != last_handoff_rev || !last_keep_output {
-            match core.export_session_handoff(unix_now_ms()) {
-                Some(handoff) => write_session_handoff(handle.config_dir(), &handoff, &logs),
-                None => remove_session_handoff(handle.config_dir(), &logs),
+        if !stopping
+            && (keep_output != last_keep_output || (keep_output && handoff_rev != last_handoff_rev))
+        {
+            let handoff = core.export_session_handoff(unix_now_ms());
+            if !sink
+                .saves
+                .as_ref()
+                .is_some_and(|saves| saves.send(SaveJob::Handoff(handoff)).is_ok())
+            {
+                logs.warn("host", "Session handoff could not be queued");
             }
             last_handoff_rev = handoff_rev;
-            last_keep_output = true;
+            last_keep_output = keep_output;
         }
         wake_at = core.next_deadline();
         let urgent = core.urgent_overview_revision();
@@ -972,16 +924,12 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         if stopping {
             drop(sink.saves.take());
             if !saver_running {
-                if core.keep_output_on_exit_enabled() {
-                    match core.export_session_handoff(unix_now_ms()) {
-                        Some(handoff) => {
-                            write_session_handoff(handle.config_dir(), &handoff, &logs);
-                        }
-                        None => remove_session_handoff(handle.config_dir(), &logs),
-                    }
-                } else {
-                    remove_session_handoff(handle.config_dir(), &logs);
-                }
+                // The save queue has drained, so no older handoff can replace the final one.
+                save_handoff(
+                    handle.config_dir(),
+                    core.export_session_handoff(unix_now_ms()),
+                    &logs,
+                );
                 return Ok(());
             }
         }

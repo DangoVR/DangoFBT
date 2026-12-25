@@ -3086,6 +3086,11 @@ fn keep_output_on_exit_handoff_consumed_once_and_restores_staggered_hid_trackers
                 .wait_blocking(),
             Ok(CommandReceipt::Applied { .. })
         ));
+        eventually("live handoff contains both calibrated trackers", || {
+            let raw = std::fs::read_to_string(&handoff_path).ok()?;
+            let saved = dangofbt_engine::SessionHandoff::from_json(&raw).ok()?;
+            (saved.trackers.len() == 2).then_some(())
+        });
         let q_ski = [0.271_440_45, 0.368_336_05, -0.112_434_33, 0.889_238_8];
         for ch in [ch_hip, ch_chest] {
             let t = hid.now();
