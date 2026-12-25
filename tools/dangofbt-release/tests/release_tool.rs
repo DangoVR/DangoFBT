@@ -2803,7 +2803,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         );
     }
 
-    // 7d. Nightly rejects equal AND strictly lower build against live nightly, beta, or stable.
+    // 7d. Nightly rejects equal AND strictly lower build against live nightly,
+    // different-core live beta, or live stable.
     for (sb, bb, nb) in [
         (20, 12, 19),
         (21, 12, 19),
@@ -2832,6 +2833,53 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             "nightly must reject candidate_build (20) <= live build ({sb}, {bb}, {nb})"
         );
     }
+
+    // 7e. Paired same-core nightly + beta builds from the same commit may share
+    // the exact same integer build number (allowing beta -> nightly or nightly -> beta
+    // promotion in either order), while still rejecting strictly lower builds.
+    let live_beta_same_core = tmp.path().join("live-beta-same-core.json");
+    write_file(
+        &live_beta_same_core,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-beta.4","platforms":{}}"#,
+    );
+    let rep_paired_ok = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: nightly_cand_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        require_platforms: vec![],
+        candidate_build: Some(20),
+        live_stable_manifest: Some(live_stable_prev.clone()),
+        live_stable_build: Some(10),
+        live_beta_manifest: Some(live_beta_same_core.clone()),
+        live_beta_build: Some(20),
+        live_nightly_manifest: Some(live_nightly_old.clone()),
+        live_nightly_build: Some(19),
+    })
+    .expect("paired same-core nightly with equal build to live beta passes");
+    assert!(!rep_paired_ok.advance_beta);
+    assert!(!rep_paired_ok.advance_nightly);
+
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: nightly_cand_dir.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: Some(live_stable_prev),
+            live_stable_build: Some(10),
+            live_beta_manifest: Some(live_beta_same_core),
+            live_beta_build: Some(21),
+            live_nightly_manifest: Some(live_nightly_old),
+            live_nightly_build: Some(19),
+        })
+        .is_err(),
+        "paired same-core nightly must still reject candidate_build < live_beta_build"
+    );
 }
 
 #[test]

@@ -720,12 +720,28 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                         "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
                     )));
                 }
-                if let Some(prev_beta_build) = opts.live_beta_build
-                    && cand_build <= prev_beta_build
-                {
-                    return Err(Error::Manifest(format!(
-                        "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
-                    )));
+                if let Some(prev_beta_build) = opts.live_beta_build {
+                    let same_core_paired_prerelease = candidate_ver.is_nightly()
+                        && live_beta_ver.as_ref().is_some_and(|beta_ver| {
+                            beta_ver.is_beta()
+                                && (beta_ver.yy, beta_ver.month, beta_ver.patch)
+                                    == (candidate_ver.yy, candidate_ver.month, candidate_ver.patch)
+                        });
+                    let regressed = if same_core_paired_prerelease {
+                        cand_build < prev_beta_build
+                    } else {
+                        cand_build <= prev_beta_build
+                    };
+                    if regressed {
+                        let cmp = if same_core_paired_prerelease {
+                            "less than"
+                        } else {
+                            "not strictly greater than"
+                        };
+                        return Err(Error::Manifest(format!(
+                            "candidate build {cand_build} is {cmp} live beta build {prev_beta_build}"
+                        )));
+                    }
                 }
                 if let Some(prev_stable_build) = opts.live_stable_build
                     && cand_build <= prev_stable_build
