@@ -89,6 +89,10 @@ export interface HomePageProps {
   onSelectMountingMethod?: (method: MountingMethodChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
   /** Renders the Home Settings modal body when clicking the top-right layout icon. */
   homeSettingsSlot?: () => JSX.Element;
+  /** Whether the desktop right sidebar is visible (defaults to true). */
+  sidebarVisible?: MaybeAccessor<boolean | undefined>;
+  /** Toggles visibility of the desktop right sidebar. */
+  onToggleSidebar?: () => void;
   /** Custom dongle names keyed by dongle ID. */
   dongleNames?: MaybeAccessor<Readonly<Record<string, string | null | undefined>> | undefined>;
   /** Reactive inventory of Wi-Fi devices waiting for an explicit decision. */
@@ -742,6 +746,20 @@ export function HomePage(props: HomePageProps) {
                 props.onLayoutChange?.(next);
               }}
             />
+            <If when={!compactShell() && props.onToggleSidebar}>
+              <IconButton
+                testID="home-sidebar-toggle"
+                size="sm"
+                icon={readProp(props.sidebarVisible) !== false ? "panel-right-close" : "panel-right-open"}
+                selected={readProp(props.sidebarVisible) !== false}
+                accessibilityLabel={props.store.t(readProp(props.sidebarVisible) !== false ? "sidebar-hide" : "sidebar-show")}
+                tooltip={<Tooltip label={props.store.t(readProp(props.sidebarVisible) !== false ? "sidebar-hide" : "sidebar-show")} />}
+                onPress={() => {
+                  if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+                  props.onToggleSidebar?.();
+                }}
+              />
+            </If>
           </View>
         </View>
       </View>

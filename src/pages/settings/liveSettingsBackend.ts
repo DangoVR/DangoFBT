@@ -168,6 +168,8 @@ const defaults = {
   connectedTrackersWarning: true,
   bvhDirectory: "",
   homeLayout: "table" as SettingValues["homeLayout"],
+  homeSidebarVisible: true,
+  homeSidebarWidth: 320,
   skeletonMesh: true,
   skeletonPreviewVisible: true,
   trackerDisplay: "all" as SettingValues["trackerDisplay"],
@@ -204,10 +206,16 @@ const defaults = {
 const RADIO_WINDOW_MIN_SEC = 5;
 const RADIO_WINDOW_MAX_SEC = 300;
 const RADIO_WINDOW_STEP_SEC = 5;
+const HOME_SIDEBAR_MIN_WIDTH = 280;
+const HOME_SIDEBAR_MAX_WIDTH = 720;
 
 function clampRadioChartWindowSec(value: number): number {
   const snapped = Math.round(value / RADIO_WINDOW_STEP_SEC) * RADIO_WINDOW_STEP_SEC;
   return Math.max(RADIO_WINDOW_MIN_SEC, Math.min(RADIO_WINDOW_MAX_SEC, snapped));
+}
+
+function clampHomeSidebarWidth(value: number): number {
+  return Math.max(HOME_SIDEBAR_MIN_WIDTH, Math.min(HOME_SIDEBAR_MAX_WIDTH, Math.round(value)));
 }
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;
@@ -294,6 +302,10 @@ function readPreferences(json: unknown): UiPreferences {
     } else if (key === "radioChartWindowSec") {
       if (typeof value === "number" && Number.isFinite(value)) {
         merged.radioChartWindowSec = clampRadioChartWindowSec(value);
+      }
+    } else if (key === "homeSidebarWidth") {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        merged.homeSidebarWidth = clampHomeSidebarWidth(value);
       }
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
@@ -878,9 +890,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         }
         const persisted = key === "radioChartWindowSec" && typeof value === "number" && Number.isFinite(value)
           ? clampRadioChartWindowSec(value)
-          : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
-            ? Math.max(0, Math.trunc(value))
-            : value;
+          : key === "homeSidebarWidth" && typeof value === "number" && Number.isFinite(value)
+            ? clampHomeSidebarWidth(value)
+            : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
+              ? Math.max(0, Math.trunc(value))
+              : value;
         preferences.set(readPreferences(adapter.setPreference(key, persisted)));
         return;
       }

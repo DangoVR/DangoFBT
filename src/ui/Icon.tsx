@@ -167,6 +167,8 @@ const paths = {
   "minus": "M5 12h14",
   "moon": "M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z",
   "more": "M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
+  "panel-right-close": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm10 0v18m-7-12 3 3-3 3",
+  "panel-right-open": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm10 0v18m-4-12-3 3 3 3",
   "pause": "M9 5H6v14h3Zm9 0h-3v14h3Z",
   "pencil": "M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
   "play": "m8 5 12 7-12 7Z",
@@ -277,12 +279,21 @@ export function signalLevelTone(rssiDbm: number | null | undefined, hasPing?: bo
   return "destructive";
 }
 
+const RTL_FLIPPED_ICONS: ReadonlySet<IconName> = new Set([
+  "arrow-left",
+  "arrow-right",
+  "chevron-left",
+  "chevron-right",
+  "panel-right-close",
+  "panel-right-open",
+]);
+
 /** Renders a token-tinted SVG. Omit the label for a decorative glyph. */
 export function Icon(props: { name: IconName; size?: number; tone?: IconTone; accessibilityLabel?: string; class?: string }) {
   return (
     <Image
       src={sources.get(props.name)!}
-      class={`shrink-0 ${props.name === "arrow-left" || props.name === "arrow-right" || props.name === "chevron-left" || props.name === "chevron-right" ? "rtl:-scale-x-100" : ""} ${props.class ?? ""}`}
+      class={`shrink-0 ${RTL_FLIPPED_ICONS.has(props.name) ? "rtl:-scale-x-100" : ""} ${props.class ?? ""}`}
       style={{ width: props.size ?? 16, height: props.size ?? 16, tintColor: token(props.tone ?? "foreground") }}
       accessible={props.accessibilityLabel !== undefined}
       accessibilityLabel={props.accessibilityLabel}

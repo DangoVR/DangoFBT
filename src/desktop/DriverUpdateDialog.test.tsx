@@ -26,7 +26,7 @@ test("missing SteamVR configuration shows failure title, manual path hint, and I
   const hint = t("settings-maintenance-driver-update_ignore_hint");
 
   expect(title).toBe("SteamVR OpenVR driver registration failed");
-  expect(hint).toContain("Settings → Maintenance → Register & Enable");
+  expect(hint).toContain("Settings → Add-on Maintenance → Register & Enable");
   expect(app.shows(`text:${title}`)).toBe(true);
   expect(app.shows(`text:${description}`)).toBe(true);
   expect(app.shows(`text:${hint}`)).toBe(true);
@@ -113,7 +113,7 @@ test("zh-Hans resolves manual registration instructions with localized labels", 
 
   await app.waitFor("id:driver-update-dialog");
   const hint = t("settings-maintenance-driver-update_ignore_hint");
-  expect(hint).toContain("设置 → 维护");
+  expect(hint).toContain("设置 → 附加组件维护");
   expect(hint).toContain("注册并启用");
   expect(app.shows(`text:${t("settings-maintenance-driver-update_failed_title")}`)).toBe(true);
   expect(app.shows(`text:${hint}`)).toBe(true);

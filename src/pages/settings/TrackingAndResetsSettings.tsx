@@ -1,5 +1,4 @@
 import { computed, Text, View } from "nsh";
-import { RemoteReceivers } from "./RemoteReceivers";
 import { AppSettings } from "nsh/mobile";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { Button, Card, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
@@ -210,9 +209,6 @@ export function TrackersSettings(props: SettingsFormProps) {
             />
           </SettingsField>
         </SettingsGroup>
-      </If>
-      <If when={props.store.hidForward}>
-        {(controller) => <RemoteReceivers controller={controller()} t={t} android={capabilities.isAndroid} />}
       </If>
       <SettingsGroup title={t("settings-general-tracker_mechanics-magnetometer_group")}>
         <SettingSwitch

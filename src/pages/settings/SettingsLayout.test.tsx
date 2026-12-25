@@ -1,4 +1,7 @@
+import { NativeI18n } from "dangofbt-native";
 import { expect, open, test, type AccessibilityNode } from "nsh/test";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { getOrderedSettingsSections } from "./SettingsLayout";
 import {
   createWheelOverscrollState,
   dampedPullOffset,
@@ -268,4 +271,40 @@ test("settings wheel overscroll isolates gestures after a switch until an idle g
   }
   expect(burstState.raw).toBe(3 * WHEEL_BURST_CAP_PX);
   expect(burstState.raw).toBeLessThan(WHEEL_TRIGGER_PX);
+});
+
+test("Settings navigation includes Remote HID receivers on desktop/Android, hides it on iOS, and renames About on desktop", () => {
+  const desktopSections = getOrderedSettingsSections(getPlatformCapabilities("windows", "desktop"));
+  const androidSections = getOrderedSettingsSections(getPlatformCapabilities("android", "phone"));
+  const iosSections = getOrderedSettingsSections(getPlatformCapabilities("ios", "pad"));
+
+  const trackersIdx = desktopSections.findIndex((item) => item.route === "/settings/trackers");
+  expect(trackersIdx).toBeGreaterThanOrEqual(0);
+  expect(desktopSections[trackersIdx + 1]?.route).toBe("/settings/remote-receivers");
+  expect(androidSections.some((item) => item.route === "/settings/remote-receivers")).toBe(true);
+  expect(iosSections.some((item) => item.route === "/settings/remote-receivers")).toBe(false);
+
+  expect(desktopSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
+  expect(androidSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about");
+  expect(iosSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about");
+});
+
+test("Settings sidebar opens Remote HID receivers as a standalone section and omits Continuous Calibration from ChecklistSettings", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1200,
+    height: 900,
+    platform: "linux",
+  });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--settings-remote-receivers");
+  await app.press("id:settings-nav--settings-remote-receivers");
+  await app.waitFor("id:remote-receivers-settings-page");
+  expect(app.accessibility("id:settings-nav--settings-remote-receivers")?.selected).toBe(true);
+
+  await app.press("id:settings-nav--settings-checklist");
+  const fullResetStep = NativeI18n.format("en", "tracking_checklist-FULL_RESET");
+  await app.waitFor(`id:settings-overscroll-container >> text:${fullResetStep}`);
+  const ccStep = NativeI18n.format("en", "tracking_checklist-CONTINUOUS_CALIBRATION_CONFIGURED");
+  expect(app.shows(`id:settings-overscroll-container >> text:${ccStep}`)).toBe(false);
 });

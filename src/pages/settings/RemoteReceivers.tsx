@@ -1,7 +1,8 @@
 import { cleanup, Clipboard, computed, linkedSignal, signal, Text, View } from "nsh";
 import { AppSettings } from "nsh/mobile";
 import { RemoteHidLink } from "../../components/RemoteHidLink";
-import type { Translate } from "../../store";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import type { EngineStore, Translate } from "../../store";
 import type {
   HidForwardAction,
   HidForwardController,
@@ -21,6 +22,28 @@ export function RemoteReceivers(props: Props) {
     <If when={props.controller.status()}>
       {(status) => <ReceiverForm controller={props.controller} t={props.t} android={props.android} state={status()} />}
     </If>
+  );
+}
+
+export function RemoteReceiversSettings(props: { store: EngineStore }) {
+  const t = props.store.t;
+  const capabilities = getPlatformCapabilities();
+  return (
+    <View testID="remote-receivers-settings-page" class="gap-5 pb-6">
+      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">
+        {t("hid-forward-description")}
+      </Text>
+      <If
+        when={props.store.hidForward}
+        else={(
+          <Text class="text-(length:--type-sm) text-muted-foreground">
+            {t("settings-host-feature_unavailable", { feature: t("hid-forward-title") })}
+          </Text>
+        )}
+      >
+        {(controller) => <RemoteReceivers controller={controller()} t={t} android={capabilities.isAndroid} />}
+      </If>
+    </View>
   );
 }
 

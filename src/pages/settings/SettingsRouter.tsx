@@ -12,6 +12,7 @@ import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSet
 import { GameOffsetsSettings } from "./GameOffsetsSettings";
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { PluginsSettings } from "./PluginsSettings";
+import { RemoteReceiversSettings } from "./RemoteReceivers";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { getOrderedSettingsSections, SettingsLayout } from "./SettingsLayout";
 import {
@@ -58,6 +59,7 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
   switch (section) {
     case "tracking": return <TrackingSettings store={props.store} settings={props.settings} />;
     case "trackers": return <TrackersSettings store={props.store} settings={props.settings} />;
+    case "remote-receivers": return <RemoteReceiversSettings store={props.store} />;
     case "resets": return <ResetsSettings store={props.store} settings={props.settings} />;
     case "profiles": return <ProfilesSettings store={props.store} settings={props.settings} />;
     case "appearance": return <AppearanceSettings store={props.store} settings={props.settings} />;

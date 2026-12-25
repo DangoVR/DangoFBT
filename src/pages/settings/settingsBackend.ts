@@ -78,6 +78,8 @@ export interface SettingValues {
   bvhDirectory: string;
   errorReportingConsent: boolean;
   homeLayout: "cards" | "table";
+  homeSidebarVisible: boolean;
+  homeSidebarWidth: number;
   skeletonMesh: boolean;
   skeletonPreviewVisible: boolean;
   trackerDisplay: "assigned" | "all";
@@ -564,10 +566,13 @@ export interface MaintenanceStatus {
     readonly bundledDirFound: boolean;
     readonly bundledRegistered: boolean;
     readonly bundledPaths: readonly string[];
+    readonly bundledVersion?: string | null;
+    readonly registeredVersion?: string | null;
     readonly bundledEnabled: boolean | null;
     readonly bundledBlocked: boolean;
     readonly officialDetected: boolean;
     readonly officialPaths: readonly string[];
+    readonly officialVersion?: string | null;
     readonly officialEnabled: boolean | null;
     readonly officialBlocked: boolean;
     readonly driverConnected: boolean;

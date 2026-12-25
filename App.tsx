@@ -29,7 +29,7 @@ import {
 } from "./src/store";
 import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
-import { MainLayout } from "./src/pages/shell";
+import { MainLayout, SIDEBAR_DEFAULT_WIDTH } from "./src/pages/shell";
 import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -1797,6 +1797,13 @@ export function App(props: AppProps) {
             homeSettingsSlot={settings
               ? () => <HomeSettings store={store} settings={settings} />
               : undefined}
+            sidebarVisible={() => settings?.values?.()?.homeSidebarVisible !== false}
+            onToggleSidebar={settings?.set
+              ? () => {
+                  const visible = settings.values?.()?.homeSidebarVisible !== false;
+                  void settings.set!("homeSidebarVisible", !visible, store.profileEpoch());
+                }
+              : undefined}
             dongleNames={dongleNames}
             pendingWifiDevices={pendingWifi}
             onWifiDeviceDecision={handleWifiDecision}
@@ -1915,6 +1922,11 @@ export function App(props: AppProps) {
         )}
         userHeightMeters={proportions?.standingHeightMetres() ?? null}
         hasStandingHeight={proportions?.hasStandingHeight()}
+        sidebarVisible={settings?.values?.()?.homeSidebarVisible !== false}
+        sidebarWidth={settings?.values?.()?.homeSidebarWidth ?? SIDEBAR_DEFAULT_WIDTH}
+        onSidebarWidthChange={settings?.set
+          ? (width) => { void settings.set!("homeSidebarWidth", width, store.profileEpoch()); }
+          : undefined}
         skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
         skeletonPreviewVisible={settings?.values?.()?.skeletonPreviewVisible !== false}
         onResetCamera={() => sidebarCameraReset.set(sidebarCameraReset() + 1)}

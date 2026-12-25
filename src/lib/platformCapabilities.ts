@@ -78,6 +78,8 @@ export function isSettingsRouteSupported(
       return caps.desktopSerialAndFlash;
     case "/settings/plugins":
       return caps.desktopLifecycle;
+    case "/settings/remote-receivers":
+      return caps.os !== "ios";
     default:
       return true;
   }

@@ -1,0 +1,140 @@
+import { expect, open, test } from "nsh/test";
+import { createTestStore } from "../../test/fixtures/engineStore";
+import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
+import {
+  clampSidebarWidth,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+} from "./Sidebar";
+
+test("clampSidebarWidth enforces min, max, and narrow-window main pane reserve", () => {
+  expect(clampSidebarWidth(SIDEBAR_DEFAULT_WIDTH, 1280)).toBe(320);
+  expect(clampSidebarWidth(400.6, 1280)).toBe(401);
+  expect(clampSidebarWidth(120, 1280)).toBe(SIDEBAR_MIN_WIDTH);
+  expect(clampSidebarWidth(960, 1400)).toBe(SIDEBAR_MAX_WIDTH);
+  // 840px window reserves 480px for desktop nav + Home main pane -> max 360px sidebar.
+  expect(clampSidebarWidth(600, 840)).toBe(360);
+  // Below 760px total width, floor stays at SIDEBAR_MIN_WIDTH.
+  expect(clampSidebarWidth(500, 700)).toBe(SIDEBAR_MIN_WIDTH);
+  // Missing or non-finite window width falls back to SIDEBAR_MAX_WIDTH; non-finite request uses default.
+  expect(clampSidebarWidth(500, 0)).toBe(500);
+  expect(clampSidebarWidth(900, Number.NaN)).toBe(SIDEBAR_MAX_WIDTH);
+  expect(clampSidebarWidth(Number.NaN, 1280)).toBe(SIDEBAR_DEFAULT_WIDTH);
+});
+
+test("desktop Home sidebar resizes by drag, keyboard, and double-click reset, and hides/shows cleanly", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    reducedMotion: true,
+  });
+  await app.waitFor("id:sidebar");
+  await app.waitFor("id:sidebar-resize-handle");
+  await app.waitFor("id:home-sidebar-toggle");
+
+  const initialSidebar = app.layout("id:sidebar")!;
+  const initialHandle = app.layout("id:sidebar-resize-handle")!;
+  const initialHome = app.layout("id:home-page")!;
+  expect(initialSidebar.width).toBe(SIDEBAR_DEFAULT_WIDTH);
+  expect(initialHandle.width).toBe(8);
+  expect(initialHandle.x).toBeGreaterThan(initialHome.x + initialHome.width - 1);
+  expect(initialSidebar.x).toBe(initialHandle.x + initialHandle.width);
+
+  // Dragging left widens the right sidebar in LTR.
+  await app.drag("id:sidebar-resize-handle", { x: -80, y: 0 });
+  const widenedWidth = app.layout("id:sidebar")!.width;
+  expect(widenedWidth).toBeGreaterThan(SIDEBAR_DEFAULT_WIDTH + 60);
+
+  // Dragging right narrows it back.
+  await app.drag("id:sidebar-resize-handle", { x: 40, y: 0 });
+  const narrowedWidth = app.layout("id:sidebar")!.width;
+  expect(narrowedWidth).toBeLessThan(widenedWidth - 20);
+
+  // Focus handle and adjust with ArrowLeft (+16px), ArrowRight (-16px), and Home (reset to 320px).
+  await app.press("id:sidebar-resize-handle");
+  await app.keyboard.press("left");
+  expect(app.layout("id:sidebar")!.width).toBe(narrowedWidth + 16);
+  await app.keyboard.press("right");
+  expect(app.layout("id:sidebar")!.width).toBe(narrowedWidth);
+  await app.keyboard.press("home");
+  expect(app.layout("id:sidebar")!.width).toBe(SIDEBAR_DEFAULT_WIDTH);
+
+  // Double-click resets after keyboard widening.
+  await app.keyboard.press("left");
+  expect(app.layout("id:sidebar")!.width).toBe(SIDEBAR_DEFAULT_WIDTH + 16);
+  await app.press("id:sidebar-resize-handle");
+  await app.press("id:sidebar-resize-handle");
+  expect(app.layout("id:sidebar")!.width).toBe(SIDEBAR_DEFAULT_WIDTH);
+
+  // Hide sidebar: both sidebar and handle unmount, and Home expands to fill the space.
+  await app.press("id:home-sidebar-toggle");
+  await app.waitUntil(() => !app.shows("id:sidebar"));
+  expect(app.shows("id:sidebar-resize-handle")).toBe(false);
+  expect(app.layout("id:home-page")!.width).toBeGreaterThan(initialHome.width + 280);
+
+  // Show sidebar again: sidebar and handle remount cleanly.
+  await app.press("id:home-sidebar-toggle");
+  await app.waitFor("id:sidebar");
+  expect(app.shows("id:sidebar-resize-handle")).toBe(true);
+  expect(app.layout("id:sidebar")!.width).toBe(SIDEBAR_DEFAULT_WIDTH);
+});
+
+test("RTL desktop Home sidebar sits on the left and widens when dragged right", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    reducedMotion: true,
+    host: { params: { uiLocale: "ar" } },
+  });
+  await app.waitFor("id:sidebar");
+  await app.waitFor("id:sidebar-resize-handle");
+  await app.waitUntil(() => app.layout("id:sidebar")!.x < app.layout("id:home-page")!.x);
+
+  const initialWidth = app.layout("id:sidebar")!.width;
+  await app.drag("id:sidebar-resize-handle", { x: 60, y: 0 });
+  const widenedWidth = app.layout("id:sidebar")!.width;
+  expect(widenedWidth).toBeGreaterThan(initialWidth + 40);
+
+  await app.press("id:sidebar-resize-handle");
+  await app.keyboard.press("right");
+  expect(app.layout("id:sidebar")!.width).toBe(widenedWidth + 16);
+  await app.keyboard.press("left");
+  expect(app.layout("id:sidebar")!.width).toBe(widenedWidth);
+});
+
+test("liveSettingsBackend persists homeSidebarVisible and clamps homeSidebarWidth", async () => {
+  const { store } = createTestStore();
+  let storedPrefs: Record<string, unknown> = { homeSidebarWidth: 120 };
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => storedPrefs,
+    setPreference: (key, value) => {
+      storedPrefs = { ...storedPrefs, [key]: value };
+      return storedPrefs;
+    },
+    getEngineSettings: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
+    createProfile: () => ({}),
+    deleteProfile: () => ({}),
+    setChecklistMuted: () => ({}),
+    readRawConfig: () => "{}",
+  });
+
+  expect(backend.values?.()?.homeSidebarVisible).toBe(true);
+  expect(backend.values?.()?.homeSidebarWidth).toBe(SIDEBAR_MIN_WIDTH);
+
+  await backend.set!("homeSidebarVisible", false, 1);
+  await backend.set!("homeSidebarWidth", 460, 1);
+  expect(backend.values?.()?.homeSidebarVisible).toBe(false);
+  expect(backend.values?.()?.homeSidebarWidth).toBe(460);
+  expect(storedPrefs.homeSidebarVisible).toBe(false);
+  expect(storedPrefs.homeSidebarWidth).toBe(460);
+
+  await backend.set!("homeSidebarWidth", 950, 1);
+  expect(backend.values?.()?.homeSidebarWidth).toBe(SIDEBAR_MAX_WIDTH);
+  expect(storedPrefs.homeSidebarWidth).toBe(SIDEBAR_MAX_WIDTH);
+  store.dispose();
+});

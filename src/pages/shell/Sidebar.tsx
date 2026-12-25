@@ -1,9 +1,135 @@
-import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, LayoutAnimation, PanResponder, reduceMotion, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../checklist";
-import type { AppRouter, EngineStore } from "../../store";
+import type { AppRouter, EngineStore, Translate } from "../../store";
 import { Button, Dialog, Icon, IconButton, Input, Tooltip } from "../../ui";
 
 const sidebarTransitionMs = 160;
+
+export const SIDEBAR_DEFAULT_WIDTH = 320;
+export const SIDEBAR_MIN_WIDTH = 280;
+export const SIDEBAR_MAX_WIDTH = 720;
+export const SIDEBAR_MAIN_RESERVE_PX = 480;
+
+/** Clamps a requested sidebar width to `[280, 720]` while reserving space for navigation and Home content. */
+export function clampSidebarWidth(requestedWidth: number, windowWidth: number): number {
+  const maxAllowed = Number.isFinite(windowWidth) && windowWidth > 0
+    ? Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(windowWidth - SIDEBAR_MAIN_RESERVE_PX)))
+    : SIDEBAR_MAX_WIDTH;
+  const target = Number.isFinite(requestedWidth) ? Math.round(requestedWidth) : SIDEBAR_DEFAULT_WIDTH;
+  return Math.min(maxAllowed, Math.max(SIDEBAR_MIN_WIDTH, target));
+}
+
+export interface SidebarResizeHandleProps {
+  t: Translate;
+  getStartWidth: () => number;
+  clampWidth: (requestedWidth: number) => number;
+  /** Maps horizontal pointer/key delta (+right / -left) to sidebar width delta; defaults to LTR (`-dx`). */
+  widthDelta?: (dx: number) => number;
+  onDrag: (width: number) => void;
+  onCommit: (width: number) => void;
+  onCancel: () => void;
+  onReset: () => void;
+}
+
+export function SidebarResizeHandle(props: SidebarResizeHandleProps) {
+  const hovered = signal(false);
+  const dragging = signal(false);
+  let handleRef: ViewRef | undefined;
+  let startWidth = SIDEBAR_DEFAULT_WIDTH;
+  let lastWidth = SIDEBAR_DEFAULT_WIDTH;
+  let moved = false;
+  let lastTapMs = 0;
+
+  const delta = (dx: number) => (props.widthDelta ? props.widthDelta(dx) : -dx);
+
+  cleanup(() => {
+    if (dragging()) props.onCancel();
+  });
+
+  const panResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onShouldBlockNativeResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
+      startWidth = props.getStartWidth();
+      lastWidth = startWidth;
+      moved = false;
+      dragging.set(true);
+    },
+    onPanResponderMove: (_e, g) => {
+      if (!moved && Math.abs(g.dx) < 2) return;
+      moved = true;
+      lastWidth = props.clampWidth(Math.round(startWidth + delta(g.dx)));
+      props.onDrag(lastWidth);
+    },
+    onPanResponderRelease: () => {
+      dragging.set(false);
+      if (moved) {
+        props.onCommit(lastWidth);
+      } else {
+        props.onCancel();
+      }
+    },
+    onPanResponderTerminate: () => {
+      dragging.set(false);
+      if (moved) {
+        props.onCommit(lastWidth);
+      } else {
+        props.onCancel();
+      }
+    },
+  });
+
+  return (
+    <View
+      ref={(node) => { handleRef = node; }}
+      testID="sidebar-resize-handle"
+      focusable
+      role="adjustable"
+      accessibilityLabel={props.t("sidebar-resize")}
+      tooltip={<Tooltip label={props.t("sidebar-resize")} />}
+      class="w-2 shrink-0 self-stretch items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+      hitSlop={{ left: 3, right: 3 }}
+      style={{ cursor: "col-resize" }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onPress={(e) => {
+        handleRef?.focus();
+        if (moved) return;
+        const now = Date.now();
+        if (e.clickCount >= 2 || now - lastTapMs < 350) {
+          lastTapMs = 0;
+          props.onReset();
+        } else {
+          lastTapMs = now;
+        }
+      }}
+      captureKeys={["left", "right", "home", "backspace", "delete", "enter"]}
+      onKeyDown={(e) => {
+        const step = e.modifiers.shift ? 32 : 16;
+        if (e.key === "ArrowLeft") {
+          props.onCommit(props.clampWidth(props.getStartWidth() + delta(-step)));
+        } else if (e.key === "ArrowRight") {
+          props.onCommit(props.clampWidth(props.getStartWidth() + delta(step)));
+        } else if (e.key === "Home" || e.key === "Backspace" || e.key === "Delete" || e.key === "Enter") {
+          props.onReset();
+        }
+      }}
+      {...panResponder.panHandlers}
+    >
+      <View
+        class={`w-1 h-10 rounded-full transition duration-120 ease-out ${
+          dragging()
+            ? "bg-primary"
+            : hovered()
+              ? "bg-muted-foreground/70"
+              : "bg-border/60"
+        }`}
+      />
+    </View>
+  );
+}
 
 type Action = "pause" | "bvh" | "recenter";
 type Slot = JSX.Element | (() => JSX.Element);
@@ -11,6 +137,8 @@ type Slot = JSX.Element | (() => JSX.Element);
 export interface SidebarProps {
   store: EngineStore;
   router: AppRouter;
+  /** Rendered width in logical pixels (defaults to `SIDEBAR_DEFAULT_WIDTH`). */
+  width?: number;
   /** Native 3D skeleton preview canvas. */
   skeletonSlot?: Slot;
   /** Optional custom checklist widget; receives reactive collapsed getter when provided as a function. */
@@ -131,7 +259,11 @@ export function Sidebar(props: SidebarProps) {
     ));
 
   return (
-    <View testID="sidebar" class="w-80 min-h-0 shrink-0 gap-2 overflow-hidden">
+    <View
+      testID="sidebar"
+      class="min-h-0 shrink-0 gap-2 overflow-hidden"
+      style={{ width: props.width ?? SIDEBAR_DEFAULT_WIDTH }}
+    >
       <View class={checklistCollapsed()
         ? "shrink-0 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
         : "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"}

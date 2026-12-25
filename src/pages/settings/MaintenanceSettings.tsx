@@ -11,6 +11,38 @@ const BP_TONES: Record<BindingsProviderLifecycleState, StatusPillTone> = {
   failed: "destructive",
 };
 
+export interface BundledDriverVersionDisplay {
+  readonly text: string;
+  readonly mismatch: boolean;
+}
+
+export function formatBundledDriverVersion(
+  t: SettingsFormProps["store"]["t"],
+  steamvr: Pick<MaintenanceStatus["steamvr"], "bundledRegistered" | "bundledVersion" | "registeredVersion"> | null | undefined,
+): BundledDriverVersionDisplay | null {
+  if (!steamvr) return null;
+  const bundled = steamvr.bundledVersion?.trim() || null;
+  const registered = steamvr.registeredVersion?.trim() || null;
+  if (registered && bundled && registered !== bundled) {
+    return {
+      text: t("settings-maintenance-driver-version_mismatch", { registered, bundled }),
+      mismatch: true,
+    };
+  }
+  if (registered) {
+    return { text: `v${registered}`, mismatch: false };
+  }
+  if (bundled) {
+    return {
+      text: steamvr.bundledRegistered
+        ? t("settings-maintenance-driver-version_bundled", { version: bundled })
+        : `v${bundled}`,
+      mismatch: false,
+    };
+  }
+  return null;
+}
+
 function driverStateLabel(
   t: SettingsFormProps["store"]["t"],
   installed: boolean,
@@ -117,10 +149,12 @@ export function MaintenanceSettings(props: SettingsFormProps) {
     const s = snap()?.steamvr;
     return driverStateLabel(t, Boolean(s?.bundledRegistered), s?.bundledEnabled ?? null, Boolean(s?.bundledBlocked), !!s?.flatpak);
   };
+  const rustVersion = () => formatBundledDriverVersion(t, snap()?.steamvr);
   const officialState = () => {
     const s = snap()?.steamvr;
     return driverStateLabel(t, Boolean(s?.officialDetected), s?.officialEnabled ?? null, Boolean(s?.officialBlocked), !!s?.flatpak);
   };
+  const officialVersion = () => snap()?.steamvr.officialVersion?.trim() || null;
   const bpState = (): BindingsProviderLifecycleState => snap()?.bindingsProvider.state ?? "disabled";
   const bpLabel = () => t(`settings-maintenance-bindings-state-${bpState()}`);
   const retry = () => snap()?.bindingsProvider.retry;
@@ -158,11 +192,35 @@ export function MaintenanceSettings(props: SettingsFormProps) {
           </View>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-driver-rust")}</Text>
-            <SettingsStatusPill label={rustState().label} tone={rustState().tone} />
+            <View class="flex-row flex-wrap items-center gap-2">
+              <If when={rustVersion()}>
+                {(version) => (
+                  <Text
+                    testID="maintenance-driver-rust-version"
+                    class={`font-mono text-(length:--type-xs) tabular-nums ${version().mismatch ? "text-warning-text" : "text-muted-foreground"}`}
+                  >
+                    {version().text}
+                  </Text>
+                )}
+              </If>
+              <SettingsStatusPill label={rustState().label} tone={rustState().tone} />
+            </View>
           </View>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-driver-official")}</Text>
-            <SettingsStatusPill label={officialState().label} tone={officialState().tone} />
+            <View class="flex-row flex-wrap items-center gap-2">
+              <If when={officialVersion()}>
+                {(version) => (
+                  <Text
+                    testID="maintenance-driver-official-version"
+                    class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground"
+                  >
+                    {`v${version()}`}
+                  </Text>
+                )}
+              </If>
+              <SettingsStatusPill label={officialState().label} tone={officialState().tone} />
+            </View>
           </View>
           <If when={snap()?.steamvr.flatpak?.possibleConflict && !snap()?.steamvr.running}>
             <Text class="text-(length:--type-xs) text-warning">

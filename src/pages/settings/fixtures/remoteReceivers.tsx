@@ -5,7 +5,7 @@ import { createEngineStore, type DangoFbtNativeBridge } from "../../../store";
 import { initial, device, peer } from "./remoteStatus";
 import type { HidForwardStatus } from "../../../store/hidForward";
 import { applyDangoFbtTheme } from "../../../themes/presets";
-import { TrackersSettings } from "../TrackingAndResetsSettings";
+import { RemoteReceiversSettings } from "../RemoteReceivers";
 
 mount(() => {
   const locale = String(host.params.locale ?? "en");
@@ -111,7 +111,7 @@ mount(() => {
       <View class="min-h-0 flex-1 bg-background">
         <Scroll class="flex-1" testID="hid-scroll">
           <View class="gap-5 p-4">
-            <TrackersSettings store={store} />
+            <RemoteReceiversSettings store={store} />
           </View>
         </Scroll>
         <Text testID="hid-action" class="text-muted-foreground">{lastAction()}</Text>

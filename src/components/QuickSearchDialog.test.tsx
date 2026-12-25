@@ -1,0 +1,95 @@
+import { NativeI18n } from "dangofbt-native";
+import { expect, test } from "nsh/test";
+import { getPlatformCapabilities } from "../lib/platformCapabilities";
+import {
+  buildSearchDestinationsIndex,
+  filterIndexedDestinations,
+  getSettingsSearchDestinations,
+  SETTINGS_SEARCH_DESTINATIONS,
+} from "./QuickSearchDialog";
+
+test("QuickSearch indexes new settings, sections, and top-level pages", () => {
+  const desktopCaps = getPlatformCapabilities("windows", "desktop");
+  const destinations = getSettingsSearchDestinations(desktopCaps);
+  const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format("en", key));
+
+  const cases: readonly (readonly [string, string])[] = [
+    ["Remote HID receivers", "/settings/remote-receivers"],
+    ["Motion redundancy", "/settings/remote-receivers"],
+    ["App updates", "/settings/about"],
+    ["Release channel", "/settings/about"],
+    ["About", "/settings/about"],
+    ["Controller tracking fallback", "/settings/driver"],
+    ["Smooth handover", "/settings/driver"],
+    ["Step mounting algorithm", "/settings/resets"],
+    ["Right lower leg (standing)", "/settings/tracking"],
+    ["Custom fallback fonts", "/settings/appearance"],
+    ["Date format", "/settings/appearance"],
+    ["Gamepad navigation", "/settings/behavior"],
+    ["Custom feedback sounds", "/settings/behavior"],
+    ["Show right panel", "/settings/home"],
+    ["Tracker Assignment", "/onboarding/trackers-assign"],
+    ["Firmware update", "/firmware-update"],
+    ["Recordings", "/recordings"],
+    ["VR mode", "/vr-mode"],
+    ["Measure your body", "/onboarding/body-proportions/auto"],
+  ];
+
+  for (const [query, expectedRoute] of cases) {
+    const hits = filterIndexedDestinations(indexed, query);
+    expect(hits.some((entry) => entry.route === expectedRoute)).toBe(true);
+  }
+});
+
+test("getSettingsSearchDestinations filters platform-specific routes and keywords", () => {
+  const desktop = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"));
+  const android = getSettingsSearchDestinations(getPlatformCapabilities("android", "phone"));
+  const ios = getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad"));
+
+  expect(desktop.some((d) => d.route === "/settings/remote-receivers")).toBe(true);
+  expect(android.some((d) => d.route === "/settings/remote-receivers")).toBe(true);
+  expect(ios.some((d) => d.route === "/settings/remote-receivers")).toBe(false);
+
+  expect(desktop.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about_updates");
+  expect(android.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about");
+  expect(ios.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about");
+
+  expect(desktop.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(true);
+  expect(android.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(false);
+  expect(desktop.some((d) => d.id === "/settings/remote-receivers#hid-forward-battery")).toBe(false);
+  expect(android.some((d) => d.id === "/settings/remote-receivers#hid-forward-battery")).toBe(true);
+  expect(desktop.some((d) => d.id === "/settings/behavior#settings-interface-behavior-close_behavior")).toBe(true);
+  expect(android.some((d) => d.id === "/settings/behavior#settings-interface-behavior-close_behavior")).toBe(false);
+  expect(ios.some((d) => d.id === "/settings/trackers#settings-ipad-hid-title")).toBe(true);
+  expect(android.some((d) => d.id === "/settings/behavior#android-notification-permission-title")).toBe(true);
+});
+
+test("every FTL key referenced by QuickSearch destinations resolves cleanly in en catalog", () => {
+  const allDestinations = [
+    ...SETTINGS_SEARCH_DESTINATIONS,
+    ...getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop")),
+    ...getSettingsSearchDestinations(getPlatformCapabilities("android", "phone")),
+    ...getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad")),
+  ];
+  const keys = new Set<string>();
+  for (const destination of allDestinations) {
+    keys.add(destination.titleKey);
+    keys.add(destination.descriptionKey);
+    if (destination.highlightKey) keys.add(destination.highlightKey);
+    for (const kw of destination.keywordKeys ?? []) keys.add(kw);
+  }
+
+  const missing: string[] = [];
+  const unresolvedVars: string[] = [];
+  for (const key of keys) {
+    const formatted = NativeI18n.format("en", key);
+    if (formatted === key || formatted.trim().length === 0) {
+      missing.push(key);
+    } else if (/\{\s*\$/.test(formatted)) {
+      unresolvedVars.push(`${key} => ${formatted}`);
+    }
+  }
+
+  expect(unresolvedVars).toEqual([]);
+  expect(missing).toEqual([]);
+});

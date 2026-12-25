@@ -1,5 +1,5 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
-import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
+import { QuickSearchDialog, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
 import { getPlatformCapabilities, isSettingsRouteSupported, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
 import { Button, Icon, IconButton, Select, SidebarLink, type IconName } from "../../ui";
@@ -26,6 +26,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
       { route: "/settings/resets", titleKey: "settings-sidebar-resets", icon: "reset" },
       { route: "/settings/continuous-calibration", titleKey: "settings-sidebar-continuous_calibration", icon: "lock" },
       { route: "/settings/trackers", titleKey: "settings-sidebar-trackers", icon: "wrench" },
+      { route: "/settings/remote-receivers", titleKey: "hid-forward-title", icon: "radio" },
       { route: "/settings/keybinds", titleKey: "settings-sidebar-keybinds", icon: "keyboard" },
       { route: "/settings/profiles", titleKey: "settings-sidebar-profiles", icon: "user" },
     ],
@@ -67,12 +68,18 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
   },
 ];
 
-const ABOUT_ITEM = { route: "/settings/about" as SettingsRoute, titleKey: "settings-sidebar-about", icon: "info" as IconName };
-
 export interface SettingsNavItem {
   readonly route: SettingsRoute;
   readonly titleKey: string;
   readonly icon: IconName;
+}
+
+function aboutItemFor(capabilities: PlatformCapabilities): SettingsNavItem {
+  return {
+    route: "/settings/about",
+    titleKey: capabilities.desktopSelfUpdate ? "settings-sidebar-about_updates" : "settings-sidebar-about",
+    icon: "info",
+  };
 }
 
 /** Returns the ordered settings sections supported on the active platform. */
@@ -83,19 +90,19 @@ export function getOrderedSettingsSections(
     ...SIDEBAR_GROUPS.flatMap((group) =>
       group.items.filter((item) => isSettingsRouteSupported(item.route, capabilities)),
     ),
-    ABOUT_ITEM,
+    aboutItemFor(capabilities),
   ];
 }
 
-const ROUTE_META = new Map([
-  ...SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
-  [ABOUT_ITEM.route, ABOUT_ITEM] as const,
-]);
+const ROUTE_META = new Map<SettingsRoute, SettingsNavItem>(
+  SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
+);
 
 /** Keep the content mounted while the 800px desktopShell breakpoint switches between dropdown and sidebar. */
 export function SettingsLayout(props: SettingsLayoutProps) {
   const wide = () => !props.router.breakpoints().compactShell;
   const capabilities = getPlatformCapabilities();
+  const aboutItem = aboutItemFor(capabilities);
   const visibleGroups = SIDEBAR_GROUPS
     .map((group) => ({
       ...group,
@@ -108,9 +115,11 @@ export function SettingsLayout(props: SettingsLayoutProps) {
       title: props.t(item.titleKey),
     }))),
     { value: "/onboarding/home" as SettingsDestinationRoute, title: props.t("navbar-onboarding") },
-    { value: ABOUT_ITEM.route as SettingsDestinationRoute, title: props.t(ABOUT_ITEM.titleKey) },
+    { value: aboutItem.route as SettingsDestinationRoute, title: props.t(aboutItem.titleKey) },
   ]);
-  const currentMeta = computed(() => ROUTE_META.get(props.route));
+  const currentMeta = computed(() =>
+    props.route === aboutItem.route ? aboutItem : ROUTE_META.get(props.route),
+  );
   const orderedSections = getOrderedSettingsSections(capabilities);
   const currentIndex = computed(() => orderedSections.findIndex((item) => item.route === props.route));
   const prevSection = computed(() => {
@@ -219,9 +228,9 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             <View class="border-t border-border pt-2">
               <SidebarLink
                 testID="settings-nav--settings-about"
-                label={props.t(ABOUT_ITEM.titleKey)}
-                selected={props.route === ABOUT_ITEM.route}
-                onPress={() => navigate(ABOUT_ITEM.route)}
+                label={props.t(aboutItem.titleKey)}
+                selected={props.route === aboutItem.route}
+                onPress={() => navigate(aboutItem.route)}
               />
             </View>
           </Scroll>

@@ -1258,6 +1258,15 @@ export function HomeSettings(props: SettingsFormProps) {
         />
       </SettingsGroup>
       <SettingsGroup title={t("settings-home-display_group")}>
+        <If when={!getPlatformCapabilities().isMobile}>
+          <SettingSwitch
+            form={form}
+            name="homeSidebarVisible"
+            defaultValue={true}
+            label={t("settings-home-sidebar")}
+            description={t("settings-home-sidebar-desc")}
+          />
+        </If>
         <SettingsField
           label={t("settings-interface-behavior-skeleton_mesh")}
           description={t("settings-interface-behavior-skeleton_mesh-description")}
@@ -1322,7 +1331,9 @@ export function HomeSettings(props: SettingsFormProps) {
   );
 }
 
-const checklistItems = Object.entries(CHECKLIST_STEPS).filter(([, id]) => id !== CHECKLIST_STEPS.UNKNOWN);
+const checklistItems = Object.entries(CHECKLIST_STEPS).filter(
+  ([, id]) => id !== CHECKLIST_STEPS.UNKNOWN && id !== CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED,
+);
 
 export function ChecklistSettings(props: SettingsFormProps) {
   const action = createAction();
@@ -1347,7 +1358,6 @@ export function ChecklistSettings(props: SettingsFormProps) {
         <Each of={visibleChecklistItems} key={(entry) => entry[1]}>
           {(entry) => {
             const label = () => t(`tracking_checklist-${entry()[0]}`);
-            const defaultMuted = () => entry()[1] === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED;
             const isMuted = () => muted().has(entry()[1]);
             const isDisabled = () => !props.settings?.setChecklistMuted || !props.settings.mutedChecklist || action.pending();
             return (
@@ -1356,12 +1366,12 @@ export function ChecklistSettings(props: SettingsFormProps) {
                 label={label()}
                 resetControl={(
                   <SettingResetButton
-                    modified={isMuted() !== defaultMuted()}
+                    modified={isMuted()}
                     disabled={isDisabled()}
                     label={t("settings-reset_default")}
                     onReset={() => {
                       const command = props.settings?.setChecklistMuted;
-                      if (command) void action.run(() => command(entry()[1], defaultMuted()));
+                      if (command) void action.run(() => command(entry()[1], false));
                     }}
                   />
                 )}

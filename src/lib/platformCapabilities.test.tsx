@@ -26,6 +26,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(isDestinationRouteSupported("/onboarding/quiz/runtime", android)).toBe(false);
 
   expect(isSettingsRouteSupported("/settings/tracking", android)).toBe(true);
+  expect(isSettingsRouteSupported("/settings/remote-receivers", android)).toBe(true);
   expect(isSettingsRouteSupported("/settings/osc/vrchat", android)).toBe(true);
   expect(isSettingsRouteSupported("/settings/osc/vmc", android)).toBe(true);
   expect(isSettingsRouteSupported("/settings/routing", android)).toBe(true);
@@ -44,6 +45,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(windows.desktopFileDialogs).toBe(true);
   expect(windows.desktopSerialAndFlash).toBe(true);
   expect(isSettingsRouteSupported("/settings/driver", windows)).toBe(true);
+  expect(isSettingsRouteSupported("/settings/remote-receivers", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/keybinds", windows)).toBe(true);
   expect(defaultHomeLayout(windows)).toBe("table");
   expect(isSettingsRouteSupported("/settings/serial", windows)).toBe(true);
@@ -58,6 +60,8 @@ test("iPad uses mobile features at any width without Android service or desktop 
   expect(isSettingsRouteSupported("/settings/driver", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/keybinds", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/serial", ipad)).toBe(false);
+  expect(isSettingsRouteSupported("/settings/remote-receivers", ipad)).toBe(false);
+  expect(isDestinationRouteSupported("/settings/remote-receivers", ipad)).toBe(false);
   expect(isDestinationRouteSupported("/firmware-update", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/osc/vrchat", ipad)).toBe(true);
   expect(isDestinationRouteSupported("/vr-mode", ipad)).toBe(true);
