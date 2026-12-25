@@ -907,7 +907,7 @@ export function BehaviorSettings(
             <SettingSwitch
               form={form}
               name="steamVrOverlay"
-              defaultValue={true}
+              defaultValue={false}
               label={t("settings-interface-behavior-steamvr_overlay")}
               description={t("settings-interface-behavior-steamvr_overlay-description")}
             />

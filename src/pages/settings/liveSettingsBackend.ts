@@ -167,7 +167,7 @@ const defaults = {
   startOnBoot: false,
   startWithSteamVr: false,
   closeWithSteamVr: false,
-  steamVrOverlay: true,
+  steamVrOverlay: false,
   steamVrCalibrationGuide: true,
   discordPresence: false,
   resetSounds: true,

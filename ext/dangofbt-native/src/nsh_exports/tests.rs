@@ -1630,19 +1630,20 @@ fn overlay_preferences_are_independent_and_gui_reset_restores_both() {
     let set = |session: &mut DangoFbtEngineSession, key: &str, value| {
         session.set_preference(key.into(), json!(value)).unwrap();
     };
-    set(&mut session, "steamVrOverlay", false);
-    let saved = directory.session().get_preferences();
-    assert_eq!(saved["steamVrOverlay"], false);
-    assert_eq!(saved["steamVrCalibrationGuide"], true);
-    set(&mut session, "steamVrCalibrationGuide", false);
+    let defaults = session.get_preferences();
+    assert_eq!(defaults["steamVrOverlay"], false);
+    assert_eq!(defaults["steamVrCalibrationGuide"], true);
     set(&mut session, "steamVrOverlay", true);
     let saved = directory.session().get_preferences();
     assert_eq!(saved["steamVrOverlay"], true);
-    assert_eq!(saved["steamVrCalibrationGuide"], false);
-    set(&mut session, "steamVrOverlay", false);
-    session.reset_settings("gui".into()).unwrap();
+    assert_eq!(saved["steamVrCalibrationGuide"], true);
+    set(&mut session, "steamVrCalibrationGuide", false);
     let saved = directory.session().get_preferences();
     assert_eq!(saved["steamVrOverlay"], true);
+    assert_eq!(saved["steamVrCalibrationGuide"], false);
+    session.reset_settings("gui".into()).unwrap();
+    let saved = directory.session().get_preferences();
+    assert_eq!(saved["steamVrOverlay"], false);
     assert_eq!(saved["steamVrCalibrationGuide"], true);
 }
 
@@ -1729,7 +1730,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
         json!({
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
-            "steamVrOverlay": true, "steamVrCalibrationGuide": true,
+            "steamVrOverlay": false, "steamVrCalibrationGuide": true,
             "updateChannel": default_update_channel(),
             "installedUpdateChannel": default_update_channel(),
             "autoCheckUpdates": true,

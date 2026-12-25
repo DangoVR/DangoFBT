@@ -68,10 +68,12 @@ pub fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
                 None => JsonValue::String(default_locale()),
             }
         }
-        "fastMode" | "steamVrOverlay" | "steamVrCalibrationGuide" | AUTO_CHECK_UPDATES => {
+        "fastMode" | "steamVrCalibrationGuide" | AUTO_CHECK_UPDATES => {
             JsonValue::Bool(value.as_bool().unwrap_or(true))
         }
-        SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
+        "steamVrOverlay" | SETUP_WIZARD_HANDLED => {
+            JsonValue::Bool(value.as_bool().unwrap_or(false))
+        }
         UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL => match value.as_str().map(str::trim) {
             Some(channel @ ("stable" | "beta" | "nightly")) => {
                 JsonValue::String(channel.to_owned())
