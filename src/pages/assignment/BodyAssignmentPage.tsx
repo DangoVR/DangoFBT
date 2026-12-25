@@ -5,10 +5,10 @@ import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../.
 import {
   assignmentDeviceIcon,
   conflictsOnBone,
+  defaultTrackerName,
   handSlotClass,
   isWristBone,
   trackerName,
-  type TrackerDetails,
   type TrackerDetailsLookup,
 } from "../../lib/trackerDisplay";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../../lib/trackerVelocity";
@@ -38,19 +38,6 @@ export interface BodyAssignmentPageProps {
   pollTapSetup?: () => TapSetupEvent | null;
   onConnect?: () => void;
   onAssigned?: () => void;
-}
-
-function defaultTrackerName(tracker: TrackerSummary, details?: TrackerDetails): string {
-  const identity = tracker.identity;
-  if (identity.kind === "Ephemeral") return identity.name;
-  switch (identity.hardwareId.kind) {
-    case "Driver": return details?.model?.trim() || identity.hardwareId.hardwareId;
-    case "External": return details?.model?.trim() || `ext:${identity.hardwareId.scheme}:${identity.hardwareId.id}`;
-    case "Udp":
-    case "HidRadio":
-    case "HidRadioV3":
-      return `Tracker #${tracker.key.slot + 1}`;
-  }
 }
 
 export function resolveTrackerLabel(tracker: TrackerSummary, lookup?: TrackerDetailsLookup): { primary: string; secondary?: string } {

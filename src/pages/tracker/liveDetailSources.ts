@@ -212,7 +212,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
         ?? (isVrcHead ? { x: 0, y: 0, z: 0.1 } : { x: 0, y: 0, z: 0 }))
       : undefined;
     return {
-      displayName: trackerDisplayName(row, adapter.store.t, saved?.model),
+      displayName: trackerDisplayName(row, adapter.store.t, saved?.model, saved?.pairingId),
       customName: saved?.customName,
       board: saved?.customBoard?.trim() || saved?.board?.trim() || undefined,
       imu: saved?.imu?.trim() || undefined,
@@ -470,10 +470,11 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
       rssiDbm, packetLoss, packetsLost, packetsReceived,
       pairedTrackers: rows.map((row) => {
         const persistent = persistentTrackerId(row);
+        const meta = persistent ? metadata.trackers[persistent] : undefined;
         return {
           id: persistent ?? trackerKeyId(row.key), key: row.key,
-          name: (persistent && metadata.trackers[persistent]?.customName)
-            || trackerDisplayName(row, adapter.store.t, persistent ? metadata.trackers[persistent]?.model : undefined),
+          name: meta?.customName
+            || trackerDisplayName(row, adapter.store.t, meta?.model, meta?.pairingId),
           rssiDbm: row.rssiDbm ?? undefined, packetLoss: row.packetLossPct ?? undefined,
         };
       }),
@@ -533,7 +534,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
           entry.lastSeen = endMs;
           const persistent = persistentTrackerId(row);
           const meta = persistent ? metadata.trackers[persistent] : undefined;
-          const label = meta?.customName || trackerDisplayName(row, adapter.store.t, meta?.model);
+          const label = meta?.customName || trackerDisplayName(row, adapter.store.t, meta?.model, meta?.pairingId);
           const active = live(row);
           const curRssi = active ? (row.rssiDbm ?? null) : null;
           if (curRssi !== null) {

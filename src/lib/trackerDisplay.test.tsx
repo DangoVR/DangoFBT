@@ -3,7 +3,18 @@ import { persistentTrackerId, type TrackerSummary } from "../store";
 import { createTestStore } from "../test/fixtures/engineStore";
 import { createLiveTrackerDetailSource } from "../pages/tracker/liveDetailSources";
 import { gapDurationColor } from "../themes/presets";
-import { conflictsOnBone, formatBatteryRuntime, formatPacketLossSummary, formatTrackerVector, handSlotClass, isTrackerCharging, trackerBatteryPercent, trackerName } from "./trackerDisplay";
+import {
+  conflictsOnBone,
+  defaultTrackerName,
+  formatBatteryRuntime,
+  formatPacketLossSummary,
+  formatTrackerVector,
+  handSlotClass,
+  hidTrackerShortId,
+  isTrackerCharging,
+  trackerBatteryPercent,
+  trackerName,
+} from "./trackerDisplay";
 import { trackerGlowStyle } from "./trackerVelocity";
 
 test("battery normalization, charging threshold, and packet count formatting", () => {
@@ -37,7 +48,44 @@ test("HID naming, address omission, battery runtime, and gap severity colors", (
   };
   pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [hidTracker], removedTrackers: [] });
 
-  expect(trackerName(hidTracker)).toBe("Tracker #21");
+  expect(hidTrackerShortId({ kind: "HidRadioV3", hardwareId: [0x3b, 0x61, 0x60, 0x3e, 0x43, 0x67, 0, 0] })).toBe("E4367");
+  expect(hidTrackerShortId({ kind: "HidRadioV3", hardwareId: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08] })).toBe("60708");
+  expect(hidTrackerShortId({ kind: "HidRadioV3", hardwareId: [0, 0, 0, 0, 0, 0, 0, 0] })).toBe("00000");
+  expect(hidTrackerShortId({ kind: "HidRadio", wirelessAddr: [0x01, 0x02, 0x03, 0x04, 0x05, 0xab] })).toBe("405AB");
+
+  expect(defaultTrackerName(hidTracker)).toBe("HID-E4367");
+  expect(defaultTrackerName(hidTracker, { pairingId: 3 })).toBe("HID-E4367 (#3)");
+  expect(defaultTrackerName(hidTracker, { pairingId: 0 })).toBe("HID-E4367 (#0)");
+  expect(trackerName(hidTracker)).toBe("HID-E4367");
+  expect(trackerName(hidTracker, { pairingId: 3 })).toBe("HID-E4367 (#3)");
+  expect(trackerName(hidTracker, { pairingId: 0 })).toBe("HID-E4367 (#0)");
+  expect(trackerName(hidTracker, { name: "Left Foot", pairingId: 3 })).toBe("Left Foot");
+
+  const hidV2Tracker: TrackerSummary = {
+    ...hidTracker,
+    key: { slot: 2, generation: 1 },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [0x01, 0x02, 0x03, 0x04, 0x05, 0xab] } },
+  };
+  expect(trackerName(hidV2Tracker)).toBe("HID-405AB");
+  expect(trackerName(hidV2Tracker, { pairingId: 0 })).toBe("HID-405AB (#0)");
+
+  const hidV3FullTracker: TrackerSummary = {
+    ...hidTracker,
+    key: { slot: 5, generation: 1 },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08] } },
+  };
+  expect(trackerName(hidV3FullTracker)).toBe("HID-60708");
+  expect(trackerName(hidV3FullTracker, { pairingId: 4 })).toBe("HID-60708 (#4)");
+
+  const udpTracker: TrackerSummary = {
+    ...hidTracker,
+    key: { slot: 4, generation: 1 },
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "AA:BB:CC:DD:EE:01", sensorIndex: 0 } },
+  };
+  expect(defaultTrackerName(udpTracker)).toBe("Tracker #5");
+  expect(trackerName(udpTracker)).toBe("Tracker #5");
+  expect(trackerName(udpTracker, { name: "Wi-Fi Waist" })).toBe("Wi-Fi Waist");
+
   expect(formatBatteryRuntime(hidTracker.batteryRuntimeUs)).toBe("25h 26m");
   expect(formatBatteryRuntime(42 * 60 * 1_000_000)).toBe("42m");
   expect(formatBatteryRuntime(0)).toBeNull();
@@ -69,6 +117,7 @@ test("HID naming, address omission, battery runtime, and gap severity colors", (
   const stop = trackerSource.onDetails?.({ slot: 20, generation: 1 }, (s) => { snap = s; });
   stop?.();
   const detail = snap as Record<string, unknown> | null;
+  expect(detail?.displayName).toBe("HID-E4367 (#3)");
   expect(detail?.address).toBeUndefined();
   expect(detail?.macAddress).toBeUndefined();
   expect(detail?.protocolVersion).toBe(2);

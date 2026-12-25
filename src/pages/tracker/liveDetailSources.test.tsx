@@ -308,3 +308,79 @@ test("External hardware IDs format without HID byte fallthrough and stay mountab
 
   store.dispose();
 });
+
+test("HID detail sources and trackerDisplayName format short hardware IDs with pairing indices", () => {
+  const { store, pushOverview } = createTestStore();
+  const hidV3: TrackerSummary = {
+    key: { slot: 10, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [0x3b, 0x61, 0x60, 0x3e, 0x43, 0x67, 0, 0] } },
+    dongleId: "rx-hid",
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rssiDbm: -32,
+  };
+  const hidV2: TrackerSummary = {
+    key: { slot: 11, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [0x01, 0x02, 0x03, 0x04, 0x05, 0xab] } },
+    dongleId: "rx-hid",
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rssiDbm: -40,
+  };
+  const assignedHid: TrackerSummary = {
+    ...hidV3,
+    key: { slot: 12, generation: 1 },
+    assignedBone: "Hip",
+  };
+  pushOverview({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [hidV3, hidV2],
+    removedTrackers: [],
+    dongles: [{ id: "rx-hid", connected: true, pairedCount: 2 }],
+  });
+
+  expect(trackerDisplayName(hidV3, store.t)).toBe("HID-E4367");
+  expect(trackerDisplayName(hidV3, store.t, null, 3)).toBe("HID-E4367 (#3)");
+  expect(trackerDisplayName(hidV2, store.t, null, 0)).toBe("HID-405AB (#0)");
+  expect(trackerDisplayName(assignedHid, store.t, null, 3)).toBe("body_part-HIP");
+
+  const adapter = {
+    store,
+    getDeviceMetadata: () => ({
+      trackers: {
+        "hid:3B61603E43670000": { pairingId: 3 },
+        "hid:0102030405AB": { pairingId: 0 },
+      },
+      dongles: {},
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+  };
+
+  const trackerSource = createLiveTrackerDetailSource(adapter);
+  const v3Snaps: { displayName?: string }[] = [];
+  trackerSource.onDetails!(hidV3.key, (snap) => { v3Snaps.push(snap); })();
+  expect(v3Snaps[0]?.displayName).toBe("HID-E4367 (#3)");
+
+  const v2Snaps: { displayName?: string }[] = [];
+  trackerSource.onDetails!(hidV2.key, (snap) => { v2Snaps.push(snap); })();
+  expect(v2Snaps[0]?.displayName).toBe("HID-405AB (#0)");
+
+  const dongleSource = createLiveDongleDetailSource(adapter);
+  const dongleSnaps: { pairedTrackers?: readonly { name?: string }[] }[] = [];
+  dongleSource.onDetails!("rx-hid", (snap) => { dongleSnaps.push(snap); })();
+  expect(dongleSnaps[0]?.pairedTrackers?.map((t) => t.name)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
+
+  const telemetrySnaps: {
+    trackers?: readonly { label: string }[];
+    gapLanes?: readonly { label: string }[];
+  }[] = [];
+  dongleSource.onTelemetry!("rx-hid", 10, (frame) => { telemetrySnaps.push(frame); })();
+  expect(telemetrySnaps[0]?.trackers?.map((t) => t.label)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
+  expect(telemetrySnaps[0]?.gapLanes?.map((l) => l.label)).toEqual(["HID-E4367 (#3)", "HID-405AB (#0)"]);
+
+  store.dispose();
+});

@@ -33,7 +33,7 @@ const initialTrackers: TrackerSummary[] = [
   {
     key: { slot: 1, generation: 1 },
     rowRevision: 1,
-    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] } },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 1] } },
     status: { kind: "Active", status: "Ok" },
     assignedBone: "LeftHand",
     tps: 100,
@@ -49,7 +49,7 @@ const initialTrackers: TrackerSummary[] = [
   {
     key: { slot: 3, generation: 1 },
     rowRevision: 1,
-    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [9, 2, 3, 4, 5, 6, 7, 8] } },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 3] } },
     status: { kind: "Active", status: "Ok" },
     assignedBone: "RightHand",
     tps: 100,
@@ -60,7 +60,7 @@ function physical(slot: number, assignedBone: Bone): TrackerSummary {
   return {
     ...initialTrackers[1]!,
     key: { slot, generation: 1 },
-    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [slot, 2, 3, 4, 5, 6, 7, 8] } },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, slot] } },
     assignedBone,
   };
 }

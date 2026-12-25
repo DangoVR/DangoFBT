@@ -1,4 +1,5 @@
 import { cleanup, effect, linkedSignal, signal, Text, untracked, View, type JSX } from "nsh";
+import { defaultTrackerName } from "../../lib/trackerDisplay";
 import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
 
 /** Time span of the live diagnostic history retained while the page is mounted. */
@@ -106,19 +107,18 @@ export function boneLabel(t: Translate, bone: Bone | null | undefined): string {
   return t(bone ? `body_part-${bone.replace(/[a-z][A-Z]/g, (pair) => `${pair[0]}_${pair[1]}`).toUpperCase()}` : "body_part-NONE");
 }
 
-/** User-facing default display name matching upstream's `Tracker #N` numbering. */
-export function trackerDisplayName(tracker: TrackerSummary, t: Translate, model?: string | null): string {
+/** User-facing default display name: assigned bone when mapped, otherwise hardware-derived default. */
+export function trackerDisplayName(
+  tracker: TrackerSummary,
+  t: Translate,
+  model?: string | null,
+  pairingId?: number | null,
+): string {
   if (tracker.identity.kind === "Ephemeral") return tracker.identity.name;
   if (tracker.assignedBone) return boneLabel(t, tracker.assignedBone);
-  switch (tracker.identity.hardwareId.kind) {
-    case "Driver":
-      return model?.trim() || tracker.identity.hardwareId.hardwareId;
-    case "External":
-      return model?.trim() || `ext:${tracker.identity.hardwareId.scheme}:${tracker.identity.hardwareId.id}`;
-    case "Udp":
-    case "HidRadio":
-    case "HidRadioV3":
-      return `Tracker #${tracker.key.slot + 1}`;
-  }
+  return defaultTrackerName(tracker, {
+    model: model ?? undefined,
+    pairingId: pairingId ?? undefined,
+  });
 }
 

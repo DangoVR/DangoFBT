@@ -945,7 +945,7 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   expect(app.shows("onboarding-assign_trackers-role-controller")).toBe(true);
   expect(app.shows("onboarding-assign_trackers-role-fallback")).toBe(true);
   expect(app.shows("Left Controller")).toBe(true);
-  expect(app.shows("Tracker #2")).toBe(true);
+  expect(app.shows("HID-60701")).toBe(true);
 
   // Toggling `showAll` in wide mode (11 cards in right column including dual-occupant RightHand)
   // keeps every slot card strictly non-overlapping vertically.

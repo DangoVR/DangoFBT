@@ -1,6 +1,7 @@
 import type {
   Bone,
   EngineStore,
+  HardwareTrackerId,
   TrackerFirmwareState,
   TrackerKeyId,
   TrackerStatus,
@@ -172,20 +173,50 @@ export function conflictsOnBone(
   return !isWristBone(bone) || handSlotClass(candidate) === handSlotClass(occupant);
 }
 
-export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
-  if (details?.name) return details.name;
+export function hidTrackerShortId(
+  hardwareId: Extract<HardwareTrackerId, { kind: "HidRadio" | "HidRadioV3" }>,
+): string {
+  const bytes = hardwareId.kind === "HidRadio"
+    ? hardwareId.wirelessAddr
+    : (
+      hardwareId.hardwareId[6] === 0
+      && hardwareId.hardwareId[7] === 0
+      && hardwareId.hardwareId.slice(0, 6).some((byte) => byte !== 0)
+        ? hardwareId.hardwareId.slice(0, 6)
+        : hardwareId.hardwareId
+    );
+  return bytes
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()
+    .slice(-5);
+}
+
+export function defaultTrackerName(
+  tracker: Pick<TrackerSummary, "key" | "identity">,
+  details?: Pick<TrackerDetails, "model" | "pairingId">,
+): string {
   const identity = tracker.identity;
   if (identity.kind === "Ephemeral") return identity.name;
   switch (identity.hardwareId.kind) {
-    case "Udp":
     case "HidRadio":
-    case "HidRadioV3":
+    case "HidRadioV3": {
+      const shortId = hidTrackerShortId(identity.hardwareId);
+      return details?.pairingId != null && Number.isFinite(details.pairingId)
+        ? `HID-${shortId} (#${details.pairingId})`
+        : `HID-${shortId}`;
+    }
+    case "Udp":
       return `Tracker #${tracker.key.slot + 1}`;
     case "External":
       return details?.model?.trim() || `ext:${identity.hardwareId.scheme}:${identity.hardwareId.id}`;
     case "Driver":
       return details?.model?.trim() || identity.hardwareId.hardwareId;
   }
+}
+
+export function trackerName(tracker: TrackerSummary, details?: TrackerDetails): string {
+  return details?.name || defaultTrackerName(tracker, details);
 }
 
 export function trackerBoneLabel(t: Translate, bone: Bone | null | undefined) {
