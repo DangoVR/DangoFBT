@@ -1,10 +1,10 @@
-# Remote HID receivers
+# Remote receivers
 
 Use a SlimeNRF receiver on a different computer or Android device from the one running tracking. The **host** solves the pose and owns tracker settings. The **relay** owns the USB connection. Forwarding starts off. Each device remembers the role you start until you select **Stop**.
 
 ## Pair two devices
 
-1. On the host, open **Settings → Trackers → Remote HID receivers**. Select **Receive**, give the host a recognizable name and press **Start**. Allow incoming UDP on the displayed port, normally `21120`, from the relay.
+1. On the host, open **Settings → Remote receivers**. Select **Receive**, give the host a recognizable name and press **Start**. Allow incoming UDP on the displayed port, normally `21120`, from the relay.
 2. Plug the receiver into the relay. On Android, allow USB access and local network access when prompted. In the same settings panel select **Forward**. Use **Find hosts** on a shared LAN, or enter the host's address and port, such as `192.168.1.20:21120` or `[2001:db8::1]:21120`.
 3. Compare all eight hexadecimal characters on the two screens. Choose **Codes match** on **both** devices within 60 seconds. Reject an unexpected request or a mismatch. A successful connection shows a remote badge on the host's receiver and its trackers appear on Home.
 4. Press **Stop** on the relay to return USB ownership to the local app. Press **Stop** on the host to close the listener. Use **Forget** under **Trusted devices** to revoke a peer and close its current connection.
@@ -40,7 +40,7 @@ For a source build, use `cargo build --release -p dangofbt-host --features hid,t
 - The host negotiates SlimeNRF v2 or v3 and sends USB output through the relay. Supported hardware includes `1209:7690` receivers, `4E76:D2xx` and opt-in `1209:7692` direct trackers. Enable direct HID trackers on both ends. An input-only device can still stream data. A successful USB write only confirms delivery to USB. Firmware operations still need the device's own reply.
 - A direct USB connection takes priority over the same remote receiver. Saved names, roles and settings follow the hardware identity. A connection change can clear unsaved mounting or heading calibration, as with a local unplug. Avoid changing connections during a firmware update.
 - **RTT** measures the round trip. **OWD** estimates one-way motion delay after clock synchronization. Asymmetric routes can bias it. **Network loss** estimates missing primary motion batches before repair. **Radio loss** averages the ESB loss reported by active or occluded trackers on this receiver. **Copy-1** includes the previous motion batch and **Copy-2** includes the batch two positions back. Each adds at most one copy to the next outgoing packet. **Motion redundancy** defaults to **Auto** and can be forced to **Off**, **Force Copy-1** or **Force Copy-2** on the host for noisy Wi-Fi or testing.
-- On Android, the tracking service uses the connected-device foreground service type. Allow **Unrestricted** background battery usage in **Remote HID receivers** so Doze and OEM power savers do not suspend sockets while the screen is off. **Keep screen on while forwarding** can further reduce Wi-Fi latency while the app is visible. Screen-off Wi-Fi latency and USB OTG power still depend on the device and OS power policy.
+- On Android, the tracking service uses the connected-device foreground service type. Allow **Unrestricted** background battery usage in **Remote receivers** so Doze and OEM power savers do not suspend sockets while the screen is off. **Keep screen on while forwarding** can further reduce Wi-Fi latency while the app is visible. Screen-off Wi-Fi latency and USB OTG power still depend on the device and OS power policy.
 
 ## Protocol and storage
 
@@ -48,7 +48,7 @@ The relay initiates QUIC with ALPN `dangofbt-hid/1` and mutual TLS 1.3. The app 
 
 Control uses stream 0. Each opened receiver gets its own bidirectional stream, a monotonically increasing generation, and a state epoch. Attach, state changes, unknown reports, control traffic, USB output and acknowledgements stay reliable and ordered. The host can issue a write only after authorization. If the connection drops before the USB acknowledgement, its outcome is unknown and it is never replayed automatically.
 
-Replaceable motion travels in QUIC datagrams of up to six reports per batch. A batch cannot cross a registration change. The host deduplicates 32 sequence numbers, holds future epochs up to 50 ms and allows v3 gaps up to twice the observed jitter, capped at 15 ms. In-order motion bypasses this wait. The relay drops old motion under pressure. Each UDP payload is limited to 1200 bytes. See [the timing invariants](ARCHITECTURE.md#remote-hid-receivers).
+Replaceable motion travels in QUIC datagrams of up to six reports per batch. A batch cannot cross a registration change. The host deduplicates 32 sequence numbers, holds future epochs up to 50 ms and allows v3 gaps up to twice the observed jitter, capped at 15 ms. In-order motion bypasses this wait. The relay drops old motion under pressure. Each UDP payload is limited to 1200 bytes. See [the timing invariants](ARCHITECTURE.md#remote-receivers).
 
 ## Verification
 

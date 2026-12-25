@@ -191,6 +191,7 @@ impl World {
         &mut self,
         at: MonoTime,
         attempt: u64,
+        solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         self.check_step_attempt(at, attempt)?;
@@ -226,6 +227,9 @@ impl World {
             }
         }
         let count = targets.iter().flatten().count();
+        if count > 0 && self.step_mounting_available(at) {
+            self.settle_yaw_smoothing(solver);
+        }
         self.prepare_resets_for(at, Some(&ResetKind::MountingStep), Some(&targets));
         if count == 0
             || self
@@ -298,10 +302,21 @@ impl World {
             self.calibration.resets.apply(at, kind, &mut []);
             return Ok(self.clear_mounting(solver));
         }
-        self.prepare_resets_for(at, Some(kind), None);
-        if matches!(kind, ResetKind::MountingStep) && !self.step_has_trackers(at) {
-            return Err(CommandError::Precondition("no active trackers"));
+        if matches!(kind, ResetKind::MountingStep) {
+            if !self.step_has_trackers(at) {
+                return Err(CommandError::Precondition("no active trackers"));
+            }
+            if !self.step_has_positional_head(at) {
+                return Err(CommandError::Precondition(
+                    "positional head tracker required",
+                ));
+            }
+            if !self.step_mounting_available(at) {
+                return Err(CommandError::Precondition("full reset required"));
+            }
+            self.settle_yaw_smoothing(solver);
         }
+        self.prepare_resets_for(at, Some(kind), None);
         let head_reset_orientation = self
             .calibration
             .reset_scratch
@@ -481,21 +496,28 @@ impl World {
             }
             if matches!(kind, ResetKind::Full | ResetKind::MountingStep) {
                 use super::super::step_mounting;
-                if row.status != super::super::OK
-                    || (input.position.is_some() && !step_mounting::fresh_position(input, at))
-                {
+                if input.position.is_some() && !step_mounting::fresh_position(input, at) {
                     continue;
                 }
                 if matches!(kind, ResetKind::Full) {
-                    if step_mounting::fresh_rotation(input, at) {
-                        raw = step_mounting::neutral_raw(input, at).unwrap_or(raw);
-                    } else if !step_mounting::held_hid_rotation(input, bone, at) {
+                    let stationary_hid =
+                        step_mounting::full_reset_stationary_hid_rotation(row, input, bone);
+                    if row.status != super::super::OK && !stationary_hid {
                         continue;
-                    } else if !step_mounting::held_step_baseline(row, input, stamp) {
-                        // A moving tracker can recenter without seeding Step Mounting.
-                        step_id = None;
                     }
-                } else if !self.step_rotation_available(row, input, at, request) {
+                    if row.status == super::super::OK && step_mounting::fresh_rotation(input, at) {
+                        raw = step_mounting::neutral_raw(input, at).unwrap_or(raw);
+                    } else if !stationary_hid {
+                        if !step_mounting::held_hid_rotation(input, bone, at) {
+                            continue;
+                        }
+                        if !step_mounting::held_step_baseline(row, input, stamp) {
+                            step_id = None;
+                        }
+                    }
+                } else if row.status != super::super::OK
+                    || !self.step_rotation_available(row, input, at, request)
+                {
                     continue;
                 }
             }
@@ -812,6 +834,39 @@ impl World {
             }
         }
         saved
+    }
+
+    fn settle_yaw_smoothing(&mut self, solver: &mut SkeletonSolver) {
+        if !self
+            .inputs
+            .values()
+            .any(|input| input.yaw_smoothing.is_some())
+        {
+            return;
+        }
+        self.calibration.reset_keys.clear();
+        self.calibration.reset_keys.extend(
+            self.inputs
+                .iter()
+                .filter_map(|(&key, input)| input.yaw_smoothing.is_some().then_some(key)),
+        );
+        let applying = self.continuous_calibration_applying();
+        for index in 0..self.calibration.reset_keys.len() {
+            let key = self.calibration.reset_keys[index];
+            let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+            let Some(input) = self.inputs.get_mut(&key) else {
+                continue;
+            };
+            let Some(smoothing) = input.yaw_smoothing.take() else {
+                continue;
+            };
+            input.calibration.heading_correction = smoothing.to;
+            input.recalibrate(applying);
+            self.publish_reset_pose(key, assigned);
+            self.sync_bone(assigned, solver);
+        }
+        solver.reset_filters();
+        self.changed();
     }
 
     pub(super) fn step_yaw_smoothing(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {

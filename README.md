@@ -45,7 +45,7 @@ Current versions of upstream SlimeVR ESP and nRF firmware are supported on a bes
 3. Check your height, calibrate [tracker mounting](#step-mounting) and adjust your body proportions. The preview should move on the same side as your body.
 4. On Windows or Linux, follow the [SteamVR setup guide](docs/STEAMVR.md) to enable the bundled `dangofbt` driver. Use only one tracker driver at a time. To send tracker poses over [VRChat OSC](docs/STEAMVR.md#using-vrchat-osc-with-steamvr), check the output settings before opening VRChat. VMC applications can use ports 39539 and 39540.
 
-To use a receiver plugged into another computer or Android device, open **Settings → Trackers → Remote HID receivers**. Start **Receive** on the tracking host, then choose **Forward** on the USB device and compare the codes on both screens. See [HID forwarding](docs/HID_FORWARDING.md) for pairing links, network setup and the headless relay.
+To use a receiver plugged into another computer or Android device, open **Settings → Remote receivers**. Start **Receive** on the tracking host, then choose **Forward** on the USB device and compare the codes on both screens. See [HID forwarding](docs/HID_FORWARDING.md) for pairing links, network setup and the headless relay.
 
 The serial console can help diagnose connection problems. For ESP firmware updates over Wi-Fi, select a `.bin` image for your board and allow UDP 8266.
 

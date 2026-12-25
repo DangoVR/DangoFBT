@@ -1590,7 +1590,7 @@ fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys
     let reloaded = store.load().unwrap();
     let reloaded_user = reloaded.user();
     assert!((reloaded_user.user_height - expected_eye).abs() < 1e-6);
-    assert_eq!(reloaded_user.standing_height, Some(1.75));
+    assert_eq!(reloaded_user.standing_height, None);
     assert_eq!(
         reloaded_user.eye_height_source,
         dangofbt_domain::EyeHeightSource::Estimated

@@ -1,5 +1,11 @@
 import { expect, open, test } from "nsh/test";
 import { createTestStore } from "../../test/fixtures/engineStore";
+import {
+  PROPORTIONS_PREVIEW_MAX_WIDTH,
+  PROPORTIONS_PREVIEW_MIN_WIDTH,
+  SETTINGS_SIDEBAR_MAX_WIDTH,
+  SETTINGS_SIDEBAR_MIN_WIDTH,
+} from "../../ui";
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
 import {
   clampSidebarWidth,
@@ -105,9 +111,13 @@ test("RTL desktop Home sidebar sits on the left and widens when dragged right", 
   expect(app.layout("id:sidebar")!.width).toBe(widenedWidth);
 });
 
-test("liveSettingsBackend persists homeSidebarVisible and clamps homeSidebarWidth", async () => {
+test("liveSettingsBackend persists homeSidebarVisible and clamps pane widths", async () => {
   const { store } = createTestStore();
-  let storedPrefs: Record<string, unknown> = { homeSidebarWidth: 120 };
+  let storedPrefs: Record<string, unknown> = {
+    homeSidebarWidth: 120,
+    settingsSidebarWidth: 80,
+    proportionsPreviewWidth: 100,
+  };
   const backend = createNativeSettingsBackend({
     store,
     getPreferences: () => storedPrefs,
@@ -125,16 +135,30 @@ test("liveSettingsBackend persists homeSidebarVisible and clamps homeSidebarWidt
 
   expect(backend.values?.()?.homeSidebarVisible).toBe(true);
   expect(backend.values?.()?.homeSidebarWidth).toBe(SIDEBAR_MIN_WIDTH);
+  expect(backend.values?.()?.settingsSidebarWidth).toBe(SETTINGS_SIDEBAR_MIN_WIDTH);
+  expect(backend.values?.()?.proportionsPreviewWidth).toBe(PROPORTIONS_PREVIEW_MIN_WIDTH);
 
   await backend.set!("homeSidebarVisible", false, 1);
   await backend.set!("homeSidebarWidth", 460, 1);
+  await backend.set!("settingsSidebarWidth", 300, 1);
+  await backend.set!("proportionsPreviewWidth", 510, 1);
   expect(backend.values?.()?.homeSidebarVisible).toBe(false);
   expect(backend.values?.()?.homeSidebarWidth).toBe(460);
+  expect(backend.values?.()?.settingsSidebarWidth).toBe(300);
+  expect(backend.values?.()?.proportionsPreviewWidth).toBe(510);
   expect(storedPrefs.homeSidebarVisible).toBe(false);
   expect(storedPrefs.homeSidebarWidth).toBe(460);
+  expect(storedPrefs.settingsSidebarWidth).toBe(300);
+  expect(storedPrefs.proportionsPreviewWidth).toBe(510);
 
   await backend.set!("homeSidebarWidth", 950, 1);
+  await backend.set!("settingsSidebarWidth", 950, 1);
+  await backend.set!("proportionsPreviewWidth", 950, 1);
   expect(backend.values?.()?.homeSidebarWidth).toBe(SIDEBAR_MAX_WIDTH);
+  expect(backend.values?.()?.settingsSidebarWidth).toBe(SETTINGS_SIDEBAR_MAX_WIDTH);
+  expect(backend.values?.()?.proportionsPreviewWidth).toBe(PROPORTIONS_PREVIEW_MAX_WIDTH);
   expect(storedPrefs.homeSidebarWidth).toBe(SIDEBAR_MAX_WIDTH);
+  expect(storedPrefs.settingsSidebarWidth).toBe(SETTINGS_SIDEBAR_MAX_WIDTH);
+  expect(storedPrefs.proportionsPreviewWidth).toBe(PROPORTIONS_PREVIEW_MAX_WIDTH);
   store.dispose();
 });

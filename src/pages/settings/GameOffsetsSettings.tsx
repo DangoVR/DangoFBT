@@ -5,7 +5,23 @@ import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, Bone } from "../../store";
 import { activeSettingHighlight } from "../../store/router";
-import { AlertDialog, Badge, Button, Card, IconButton, Input, Select, Slider, Switch } from "../../ui";
+import {
+  AlertDialog,
+  Badge,
+  Button,
+  Card,
+  createResizablePaneWidth,
+  IconButton,
+  Input,
+  PaneResizeHandle,
+  PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+  PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+  PROPORTIONS_PREVIEW_MAX_WIDTH,
+  PROPORTIONS_PREVIEW_MIN_WIDTH,
+  Select,
+  Slider,
+  Switch,
+} from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
 import type { FootOutputAnchor, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
 
@@ -16,6 +32,8 @@ export interface GameOffsetsSettingsProps extends SettingsFormProps {
   onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
   /** True when mounted inside the unified Body Proportions workspace (full-height split pane). */
   embeddedInWorkspace?: boolean;
+  previewWidth?: number;
+  onPreviewWidthChange?: (width: number) => void;
   /** Optional layout transition hook (e.g. collapsing compact preview). */
   onBeforeLayoutChange?: () => void;
   /** Optional header tabs above the right preview viewport (e.g. VR BodyCheck vs 3D Preview). */
@@ -123,6 +141,8 @@ export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
           resetDelaysMs={props.resetDelaysMs}
           onSelectMountingMethod={props.onSelectMountingMethod}
           embeddedInWorkspace={props.embeddedInWorkspace}
+          previewWidth={props.previewWidth}
+          onPreviewWidthChange={props.onPreviewWidthChange}
           onBeforeLayoutChange={props.onBeforeLayoutChange}
           showAsideTabs={props.showAsideTabs}
           renderAsideTabs={props.renderAsideTabs}
@@ -261,6 +281,23 @@ function Editor(props: GameOffsetsSettingsProps & {
   const wide = signal(false);
   const previewCollapsedCompact = signal(false);
   const dockedWorkspace = computed(() => windowSize().width >= 1024);
+  let previewOnLeft = false;
+  const previewPane = createResizablePaneWidth({
+    controlledWidth: () => props.previewWidth ?? props.settings?.values?.()?.proportionsPreviewWidth,
+    bounds: {
+      defaultWidth: PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+      minWidth: PROPORTIONS_PREVIEW_MIN_WIDTH,
+      maxWidth: PROPORTIONS_PREVIEW_MAX_WIDTH,
+      reservePx: PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+    },
+    onCommit: (width) => {
+      if (props.onPreviewWidthChange) {
+        props.onPreviewWidthChange(width);
+      } else if (props.settings?.set) {
+        void props.settings.set("proportionsPreviewWidth", width, props.store.profileEpoch());
+      }
+    },
+  });
   const route = computed(() => destination(props, bone()));
 
   const previewFailed = signal(false);
@@ -947,8 +984,15 @@ function Editor(props: GameOffsetsSettingsProps & {
       <View
         testID="game-offsets-workspace-split"
         class={`min-h-0 flex-1 ${dockedWorkspace() ? "flex-row" : "flex-col"}`}
+        onLayout={({ bounds }) => previewPane.setContainerWidth(bounds.size.width)}
       >
-        <View testID="game-offsets-controls-pane" class="min-h-0 min-w-0 flex-1 flex-col">
+        <View
+          testID="game-offsets-controls-pane"
+          class="min-h-0 min-w-0 flex-1 flex-col"
+          onLayout={({ bounds }) => {
+            previewOnLeft = bounds.origin.x > 0;
+          }}
+        >
           <Scroll class="min-h-0 flex-1" contentClass="gap-3 p-3 sm:p-4">
             {renderTopCard()}
             {renderControlsCard()}
@@ -962,11 +1006,26 @@ function Editor(props: GameOffsetsSettingsProps & {
             {renderActionContent()}
           </View>
         </View>
+        <If when={dockedWorkspace()}>
+          <PaneResizeHandle
+            testID="proportions-preview-resize-handle"
+            label={t("proportions-preview-resize")}
+            class="border-s border-border bg-background"
+            getStartWidth={previewPane.width}
+            clampWidth={previewPane.clamp}
+            widthDelta={(dx) => (previewOnLeft ? dx : -dx)}
+            onDrag={previewPane.onDrag}
+            onCommit={previewPane.onCommit}
+            onCancel={previewPane.onCancel}
+            onReset={previewPane.onReset}
+          />
+        </If>
         <View
           testID="game-offsets-preview-pane"
+          style={dockedWorkspace() ? { width: previewPane.width() } : undefined}
           class={`${
             dockedWorkspace()
-              ? "h-auto w-96 xl:w-[440px] border-s border-t-0"
+              ? "h-auto border-t-0"
               : previewCollapsedCompact()
                 ? "h-auto w-full border-t"
                 : "h-72 sm:h-80 w-full border-t"

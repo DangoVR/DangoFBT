@@ -93,7 +93,7 @@ On Windows and Linux, the `panel` feature of `dangofbt-overlay` uses [vr-overlay
 
 The [iPadOS transport](IPADOS.md#driverkit-user-client) feeds the same `HidReceiverLoop` through a DriverKit user client on hardware or an opt-in receiver in the simulator. The process-wide server owns the worker and joins it before closing ingress. The embedded [USBDriverKit extension](../ios/SlimeNRF/SlimeNRF.cpp) keeps one interrupt read pending across bounded client polls and owns the USB buffers and HID control requests. The [iPadOS Bonjour adapter](../crates/dangofbt-bridge-osc/src/oscquery_http/bonjour.rs) runs on the OSCQuery worker. It delegates service registration, browsing and resolution to system DNS-SD and feeds the shared OSC port lookup and target selection code.
 
-#### Remote HID receivers
+#### Remote receivers
 
 The optional `transport-hid-forward` feature connects an authenticated QUIC peer to the same `HidReceiverLoop` as USB. The host registers a dormant service at startup. Enabling a role or browsing starts the worker. Off with browsing stopped drains it. Each USB handle has one owner. A local open claims the USB serial and the negotiated v3 hardware ID, stopping and joining a displaced remote worker before publishing its own routes. Both paths release the same session and firmware resources on disconnect.
 

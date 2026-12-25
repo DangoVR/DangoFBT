@@ -1,7 +1,22 @@
 import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { ProfileEpoch, Translate } from "../../store";
-import { AlertDialog, Button, Collapsible, IconButton, Input, Select, Tabs, Tooltip } from "../../ui";
+import {
+  AlertDialog,
+  Button,
+  Collapsible,
+  createResizablePaneWidth,
+  IconButton,
+  Input,
+  PaneResizeHandle,
+  PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+  PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+  PROPORTIONS_PREVIEW_MAX_WIDTH,
+  PROPORTIONS_PREVIEW_MIN_WIDTH,
+  Select,
+  Tabs,
+  Tooltip,
+} from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckHeaderAction, BodyCheckPanel, createBodyCheckController, type BodyCheckController } from "./BodyCheck";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
@@ -123,6 +138,7 @@ export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   onResetCamera?: () => void;
   onToggleSkeletonMesh?: () => void;
   onChangeProportions?: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => void | Promise<void>;
+  onSaveHeight?: (event: { kind: "standing" | "eye" | "clear" | "match_eye"; metres: number; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   /** Select, validate and apply a versioned body-proportions JSON file to the active profile. */
   onImport?: (options: ProportionsFileOptions) => ProportionsImportResult | null | void | Promise<ProportionsImportResult | null | void>;
@@ -132,6 +148,8 @@ export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   fullResetDelayMs?: number | (() => number | undefined);
   /** Desktop audio cue player for reset countdowns. */
   audio?: ResetCountdownAudio;
+  previewWidth?: number;
+  onPreviewWidthChange?: (width: number) => void;
 }
 
 const groups = [
@@ -312,6 +330,7 @@ function MeasuredHeightsPanel(props: {
   byBone: ReadonlyMap<ProportionBone, ProportionMeasurement>;
   disabled: boolean;
   onSave: (update: ProportionsUpdate) => Promise<boolean>;
+  onSyncEyeHeight?: (eyeHeightMetres: number, epoch: ProfileEpoch | null) => Promise<boolean>;
 }) {
   const open = signal(false);
   const hipDraft = signal<{ epoch: ProfileEpoch | null; value: string } | null>(null);
@@ -352,18 +371,19 @@ function MeasuredHeightsPanel(props: {
   const hasDraft = () =>
     activeDraft(hipDraft()) !== null || activeDraft(kneeDraft()) !== null || activeDraft(eyeDraft()) !== null;
 
-  const evaluated = computed(() =>
-    computeMeasuredHeightsPlan(props.byBone, {
-      hipCm: hipValue(),
-      kneeCm: kneeValue(),
-      eyeCm: eyeValue(),
-    }),
-  );
+  const evaluated = computed(() => {
+    const h = currentHeights();
+    return computeMeasuredHeightsPlan(props.byBone, {
+      hipCm: activeDraft(hipDraft()) ?? (h ? String(h.hip * 100) : ""),
+      kneeCm: activeDraft(kneeDraft()) ?? (h ? String(h.knee * 100) : ""),
+      eyeCm: activeDraft(eyeDraft()) ?? (h ? String(h.eye * 100) : ""),
+    });
+  });
 
   const changed = computed(() => {
     const cur = currentHeights();
     const res = evaluated();
-    if (!cur || !res.ok) return false;
+    if (!cur || !res.ok || !hasDraft()) return false;
     return Math.abs(res.plan.hipHeightMetres - cur.hip) > 1e-4
       || Math.abs(res.plan.kneeHeightMetres - cur.knee) > 1e-4
       || Math.abs(res.plan.eyeHeightMetres - cur.eye) > 1e-4;
@@ -382,9 +402,12 @@ function MeasuredHeightsPanel(props: {
 
   async function apply() {
     if (props.disabled) return;
+    const cur = currentHeights();
     const res = evaluated();
-    if (!res.ok || !changed()) return;
+    if (!cur || !res.ok || !changed()) return;
     const targetEpoch = props.epoch();
+    const eyeEdited = activeDraft(eyeDraft()) !== null
+      && Math.abs(res.plan.eyeHeightMetres - cur.eye) > 1e-4;
     const ok = await props.onSave({
       kind: "measuredHeights",
       lowerLegMetres: res.plan.lowerLegMetres,
@@ -392,6 +415,10 @@ function MeasuredHeightsPanel(props: {
       torsoMetres: res.plan.inferredTorsoMetres,
     });
     if (ok && props.epoch() === targetEpoch) {
+      if (eyeEdited && props.onSyncEyeHeight) {
+        const eyeSynced = await props.onSyncEyeHeight(res.plan.eyeHeightMetres, targetEpoch);
+        if (!eyeSynced || props.epoch() !== targetEpoch) return;
+      }
       clearDrafts();
       appliedEpoch.set(targetEpoch);
     }
@@ -547,6 +574,17 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     t,
   });
   const dockedBodyCheck = computed(() => windowSize().width >= 1024);
+  let previewOnLeft = false;
+  const previewPane = createResizablePaneWidth({
+    controlledWidth: () => props.previewWidth,
+    bounds: {
+      defaultWidth: PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+      minWidth: PROPORTIONS_PREVIEW_MIN_WIDTH,
+      maxWidth: PROPORTIONS_PREVIEW_MAX_WIDTH,
+      reservePx: PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+    },
+    onCommit: (width) => props.onPreviewWidthChange?.(width),
+  });
   const showQuickLayersInBar = computed(() => dockedBodyCheck());
   const showDockedBodyCheck = computed(() =>
     bodyCheck.available() && dockedBodyCheck() && bodyCheck.state() !== "off" && bodyCheck.panelOpen(),
@@ -587,6 +625,17 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     if (!apply) return false;
     const currentEpoch = epoch();
     const ok = await action.run(() => apply({ update, epoch: currentEpoch }), t("calibration-proportions-save_error"));
+    if (ok) bodyCheck.refresh();
+    return ok;
+  }
+
+  async function syncMeasuredEyeHeight(eyeHeightMetres: number, targetEpoch: ProfileEpoch | null) {
+    const saveHeight = props.onSaveHeight;
+    if (!saveHeight) return true;
+    const ok = await action.run(
+      () => saveHeight({ kind: "eye", metres: eyeHeightMetres, epoch: targetEpoch }),
+      t("calibration-proportions-save_error"),
+    );
     if (ok) bodyCheck.refresh();
     return ok;
   }
@@ -692,8 +741,16 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           onBeforeLayoutChange={animatePane}
         />
       </If>
-      <View class="min-h-0 flex-1 flex-col lg:flex-row">
-        <View class="min-h-0 min-w-0 flex-1 flex-col">
+      <View
+        class="min-h-0 flex-1 flex-col lg:flex-row"
+        onLayout={({ bounds }) => previewPane.setContainerWidth(bounds.size.width)}
+      >
+        <View
+          class="min-h-0 min-w-0 flex-1 flex-col"
+          onLayout={({ bounds }) => {
+            previewOnLeft = bounds.origin.x > 0;
+          }}
+        >
           <View class="shrink-0 gap-2 border-b border-border px-4 py-2.5">
           <If when={!isStandalone()}>
             <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -828,7 +885,14 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <If when={(props.proportions?.length ?? 0) > 0} else={
             <Text class="text-muted-foreground">{t("calibration-proportions-empty")}</Text>
           }>
-            <MeasuredHeightsPanel t={t} epoch={epoch} byBone={byBone()} disabled={editingDisabled()} onSave={change} />
+            <MeasuredHeightsPanel
+              t={t}
+              epoch={epoch}
+              byBone={byBone()}
+              disabled={editingDisabled()}
+              onSave={change}
+              onSyncEyeHeight={props.onSaveHeight ? syncMeasuredEyeHeight : undefined}
+            />
             <If when={grouped()}>
               <Each of={groups} key={(group) => group.id}>
                 {(group) => <GroupRows group={group()} byBone={byBone()} t={t} precise={precise()} disabled={editingDisabled()} onSave={change} />}
@@ -841,14 +905,40 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
         </Scroll>
       </View>
 
+      <If when={dockedBodyCheck() && (Boolean(props.skeletonSlot) || showDockedBodyCheck())}>
+        <PaneResizeHandle
+          testID="proportions-preview-resize-handle"
+          label={t("proportions-preview-resize")}
+          class="border-s border-border bg-background"
+          getStartWidth={previewPane.width}
+          clampWidth={previewPane.clamp}
+          widthDelta={(dx) => (previewOnLeft ? dx : -dx)}
+          onDrag={previewPane.onDrag}
+          onCommit={previewPane.onCommit}
+          onCancel={previewPane.onCancel}
+          onReset={previewPane.onReset}
+        />
+      </If>
       <If when={props.skeletonSlot} else={(
         <If when={showDockedBodyCheck()}>
-          <View testID="body-check-docked-pane" class="min-h-0 w-96 shrink-0 flex-col border-s border-border bg-background">
+          <View
+            testID="body-check-docked-pane"
+            style={{ width: previewPane.width() }}
+            class="min-h-0 shrink-0 flex-col bg-background"
+          >
             <BodyCheckPanel controller={bodyCheck} showHeader showHide onBeforeLayoutChange={animatePane} />
           </View>
         </If>
       )}>
-        <View class={`${!dockedBodyCheck() && showActiveBodyCheckBar() ? "h-36 sm:h-40" : "h-52 sm:h-72"} w-full shrink-0 flex-col border-t border-border bg-background lg:h-auto lg:w-96 lg:border-s lg:border-t-0`}>
+        <View
+          testID="manual-preview-pane"
+          style={dockedBodyCheck() ? { width: previewPane.width() } : undefined}
+          class={`${
+            dockedBodyCheck()
+              ? "h-auto border-t-0"
+              : `${showActiveBodyCheckBar() ? "h-36 sm:h-40" : "h-52 sm:h-72"} w-full border-t`
+          } shrink-0 flex-col border-border bg-background`}
+        >
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"

@@ -59,7 +59,7 @@ import { createNativeSettingsBackend, HomeSettings, SettingsRouter, type AppBuil
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applyDangoFbtTheme } from "./src/themes/presets";
 import { activeSansStyle } from "./src/ui/styles";
-import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
+import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon, PROPORTIONS_PREVIEW_DEFAULT_WIDTH } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
 import { FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "./src/lib/resetCountdown";
 import {
@@ -1321,6 +1321,10 @@ export function App(props: AppProps) {
             audio={audio}
             bodyCheckController={sharedBodyCheck}
             skeletonSlot={() => renderSkeleton("default")}
+            previewWidth={settings?.values?.()?.proportionsPreviewWidth ?? PROPORTIONS_PREVIEW_DEFAULT_WIDTH}
+            onPreviewWidthChange={settings?.set
+              ? (width) => { void settings.set!("proportionsPreviewWidth", width, store.profileEpoch()); }
+              : undefined}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -1340,7 +1344,12 @@ export function App(props: AppProps) {
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => manualCameraReset.set(manualCameraReset() + 1)}
             onToggleSkeletonMesh={toggleSkeletonMesh}
+            previewWidth={settings?.values?.()?.proportionsPreviewWidth ?? PROPORTIONS_PREVIEW_DEFAULT_WIDTH}
+            onPreviewWidthChange={settings?.set
+              ? (width) => { void settings.set!("proportionsPreviewWidth", width, store.profileEpoch()); }
+              : undefined}
             onChangeProportions={proportions?.onChangeProportions}
+            onSaveHeight={proportions?.onSaveHeight}
             onResetDefaults={proportions?.onResetDefaults}
             onImport={proportions?.onImport}
             onExport={proportions?.onExport}
@@ -1360,6 +1369,10 @@ export function App(props: AppProps) {
             resetDelaysMs={resetDelaysMs}
             onSelectMountingMethod={selectMountingMethod}
             bodyCheckController={sharedBodyCheck}
+            previewWidth={settings?.values?.()?.proportionsPreviewWidth ?? PROPORTIONS_PREVIEW_DEFAULT_WIDTH}
+            onPreviewWidthChange={settings?.set
+              ? (width) => { void settings.set!("proportionsPreviewWidth", width, store.profileEpoch()); }
+              : undefined}
           />
         );
       case "/onboarding/body-proportions/scaled":
@@ -1394,6 +1407,10 @@ export function App(props: AppProps) {
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
             bodyCheckController={sharedBodyCheck}
+            previewWidth={settings?.values?.()?.proportionsPreviewWidth ?? PROPORTIONS_PREVIEW_DEFAULT_WIDTH}
+            onPreviewWidthChange={settings?.set
+              ? (width) => { void settings.set!("proportionsPreviewWidth", width, store.profileEpoch()); }
+              : undefined}
             onBack={handoff.back}
             onNext={handoff.next}
           />
@@ -1920,7 +1937,9 @@ export function App(props: AppProps) {
             </View>
           </If>
         )}
-        userHeightMeters={proportions?.standingHeightMetres() ?? null}
+        userHeightMeters={(proportions?.hasStandingHeight()
+          ? proportions.standingHeightMetres()
+          : proportions?.skeletonStandingHeightMetres() ?? proportions?.standingHeightMetres()) ?? null}
         hasStandingHeight={proportions?.hasStandingHeight()}
         sidebarVisible={settings?.values?.()?.homeSidebarVisible !== false}
         sidebarWidth={settings?.values?.()?.homeSidebarWidth ?? SIDEBAR_DEFAULT_WIDTH}

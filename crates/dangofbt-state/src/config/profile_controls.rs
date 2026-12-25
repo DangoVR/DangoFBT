@@ -240,6 +240,7 @@ impl UserProfile {
         if height_changed {
             self.user_height = new_eye_height.expect("checked height_changed");
             self.eye_height_source = dangofbt_domain::EyeHeightSource::Estimated;
+            self.standing_height = None;
             for (key, val) in preserved {
                 self.proportions.insert(key.to_owned(), val);
             }

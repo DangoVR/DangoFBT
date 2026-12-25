@@ -89,8 +89,15 @@ impl UserProfile {
     }
 
     pub fn standing_height_or_estimate(&self) -> f32 {
-        self.standing_height
-            .unwrap_or(self.user_height / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
+        self.standing_height.unwrap_or_else(|| {
+            let skeleton_eye = self.skeleton_proportions().eye_height().0;
+            let eye = if skeleton_eye.is_finite() && skeleton_eye > 1e-4 {
+                skeleton_eye
+            } else {
+                self.user_height
+            };
+            eye / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO
+        })
     }
 
     pub fn is_default_proportions(&self) -> bool {
@@ -398,6 +405,7 @@ impl UserProfile {
             return Err(ConfigError::schema("invalid eye height"));
         }
         self.user_height = height;
+        self.standing_height = None;
         self.eye_height_source = EyeHeightSource::Manual;
         self.proportions.extend(proportions_at(height));
         Ok(())

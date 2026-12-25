@@ -236,6 +236,7 @@ test("measured heights panel computes and applies hip, knee, and eye heights ato
   expect(app.enabled("id:measured-heights-apply")).toBe(true);
   await app.press("id:measured-heights-apply");
   await app.waitFor("id:measured-heights-applied");
+  expect(app.shows("text:Eye height: 1.65")).toBe(true);
   expect(app.shows("id:proportion-torso >> text:65 cm")).toBe(true);
   expect(app.shows("id:proportion-legs >> text:86 cm")).toBe(true);
 
@@ -248,4 +249,19 @@ test("measured heights panel computes and applies hip, knee, and eye heights ato
   await app.type("id:measured-heights-knee", "95");
   expect(app.shows("id:measured-heights-error")).toBe(true);
   expect(app.enabled("id:measured-heights-apply")).toBe(false);
+});
+
+test("measured heights panel keeps eye height source intact when only hip or knee is edited", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press(`label:${message("calibration-measured_heights-title")}`);
+  await app.waitFor("id:measured-heights-panel");
+  expect(app.enabled("id:measured-heights-apply")).toBe(false);
+  expect(app.shows("text:Eye height: 1.60")).toBe(true);
+
+  await app.clear("id:measured-heights-hip");
+  await app.type("id:measured-heights-hip", "90");
+  expect(app.enabled("id:measured-heights-apply")).toBe(true);
+  await app.press("id:measured-heights-apply");
+  await app.waitFor("id:measured-heights-applied");
+  expect(app.shows("text:Eye height: 1.60")).toBe(true);
 });

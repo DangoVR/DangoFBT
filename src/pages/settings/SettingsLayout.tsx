@@ -2,12 +2,27 @@ import { computed, Scroll, Text, View, type JSX } from "nsh";
 import { QuickSearchDialog, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
 import { getPlatformCapabilities, isSettingsRouteSupported, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
-import { Button, Icon, IconButton, Select, SidebarLink, type IconName } from "../../ui";
+import {
+  Button,
+  createResizablePaneWidth,
+  Icon,
+  IconButton,
+  PaneResizeHandle,
+  Select,
+  SETTINGS_SIDEBAR_CONTENT_RESERVE_PX,
+  SETTINGS_SIDEBAR_DEFAULT_WIDTH,
+  SETTINGS_SIDEBAR_MAX_WIDTH,
+  SETTINGS_SIDEBAR_MIN_WIDTH,
+  SidebarLink,
+  type IconName,
+} from "../../ui";
 
 export interface SettingsLayoutProps {
   router: AppRouter;
   route: SettingsRoute;
   t: Translate;
+  sidebarWidth?: number;
+  onSidebarWidthChange?: (width: number) => void;
   children?: JSX.Element;
 }
 
@@ -132,9 +147,24 @@ export function SettingsLayout(props: SettingsLayoutProps) {
   });
   const navigate = (route: SettingsDestinationRoute, options?: { highlight?: string }) =>
     props.router.navigate(route, options);
+  let sidebarOnRight = false;
+  const sidebarPane = createResizablePaneWidth({
+    controlledWidth: () => props.sidebarWidth,
+    bounds: {
+      defaultWidth: SETTINGS_SIDEBAR_DEFAULT_WIDTH,
+      minWidth: SETTINGS_SIDEBAR_MIN_WIDTH,
+      maxWidth: SETTINGS_SIDEBAR_MAX_WIDTH,
+      reservePx: SETTINGS_SIDEBAR_CONTENT_RESERVE_PX,
+    },
+    onCommit: (width) => props.onSidebarWidthChange?.(width),
+  });
 
   return (
-    <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
+    <View
+      testID="settings-layout"
+      class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}
+      onLayout={({ bounds }) => sidebarPane.setContainerWidth(bounds.size.width)}
+    >
       <If when={wide()} else={(
         <View class="shrink-0 flex-row items-center gap-1.5 border-b border-border px-2.5 py-1.5">
           <IconButton
@@ -173,7 +203,14 @@ export function SettingsLayout(props: SettingsLayoutProps) {
           />
         </View>
       )}>
-        <View class="w-56 min-h-0 shrink-0 border-e border-border bg-background">
+        <View
+          testID="settings-sidebar"
+          style={{ width: sidebarPane.width() }}
+          class="min-h-0 shrink-0 bg-background"
+          onLayout={({ bounds }) => {
+            sidebarOnRight = bounds.origin.x > 0;
+          }}
+        >
           <View class="shrink-0 p-3 pb-2">
             <QuickSearchDialog
               t={props.t}
@@ -235,6 +272,18 @@ export function SettingsLayout(props: SettingsLayoutProps) {
             </View>
           </Scroll>
         </View>
+        <PaneResizeHandle
+          testID="settings-sidebar-resize-handle"
+          label={props.t("settings-sidebar-resize")}
+          class="border-e border-border bg-background"
+          getStartWidth={sidebarPane.width}
+          clampWidth={sidebarPane.clamp}
+          widthDelta={(dx) => (sidebarOnRight ? -dx : dx)}
+          onDrag={sidebarPane.onDrag}
+          onCommit={sidebarPane.onCommit}
+          onCancel={sidebarPane.onCancel}
+          onReset={sidebarPane.onReset}
+        />
       </If>
       <View class={wide() ? "min-h-0 min-w-0 flex-1 gap-3 p-4" : "min-h-0 min-w-0 flex-1 gap-2 px-2.5 pt-2 pb-1"}>
         <If when={wide()}>

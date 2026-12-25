@@ -371,7 +371,7 @@ impl World {
                 retry,
             } => self.cmd_repeat_step_motion(at, *attempt_id, *motion, *retry),
             Command::RetryUnappliedStep { attempt_id } => {
-                self.cmd_retry_unapplied_step(at, *attempt_id, sink)
+                self.cmd_retry_unapplied_step(at, *attempt_id, solver, sink)
             }
             Command::SetStepSwap {
                 attempt_id,
@@ -482,6 +482,7 @@ impl World {
                         )
                         .expect("validated calibration height");
                     }
+                    user.standing_height = None;
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
                     }

@@ -12,8 +12,9 @@ use super::ownership::{
     UPDATER_CONFIG_REL, classify_installation, probe_directory, scan_entries_strict,
 };
 use dangofbt_native_core::ui_prefs::{
-    AUTO_CHECK_UPDATES, LAST_UPDATE_CHECK_AT, UPDATE_CHANNEL, default_update_channel_for_version,
-    load_preferences, normalized_preference,
+    AUTO_CHECK_UPDATES, INSTALLED_UPDATE_CHANNEL, LAST_UPDATE_CHECK_AT, UPDATE_CHANNEL,
+    default_update_channel_for_version, load_preferences, load_preferences_for_version,
+    normalized_preference,
 };
 
 use crate::nsh_exports::DangoFbtEngineSession;
@@ -334,8 +335,85 @@ fn update_preferences_normalize_channel_autocheck_and_timestamp() {
             "DANGOFBT_APP_VERSION"
         )))
     );
+    assert_eq!(
+        prefs[INSTALLED_UPDATE_CHANNEL],
+        json!(default_update_channel_for_version(env!(
+            "DANGOFBT_APP_VERSION"
+        )))
+    );
     assert_eq!(prefs[AUTO_CHECK_UPDATES], json!(true));
     assert_eq!(prefs[LAST_UPDATE_CHECK_AT], json!(0));
+}
+
+#[test]
+fn load_preferences_syncs_update_channel_when_installed_build_channel_changes() {
+    let dir = TempDir::new();
+    let config = ConfigStore::new(dir.path());
+
+    let legacy_nightly = serde_json::to_vec(&json!({
+        "updateChannel": "nightly",
+        "lastUpdateCheckAt": 1_735_000_000_000u64,
+    }))
+    .unwrap();
+    config.save_ui_preferences(&legacy_nightly).unwrap();
+    let (synced, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
+    assert!(should_persist);
+    assert_eq!(synced[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(synced[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(synced[LAST_UPDATE_CHECK_AT], json!(0));
+
+    let manual_override = serde_json::to_vec(&json!({
+        "updateChannel": "nightly",
+        "installedUpdateChannel": "beta",
+        "lastUpdateCheckAt": 1_735_000_000_111u64,
+    }))
+    .unwrap();
+    config.save_ui_preferences(&manual_override).unwrap();
+    let (preserved, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.4");
+    assert!(!should_persist);
+    assert_eq!(preserved[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(preserved[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(preserved[LAST_UPDATE_CHECK_AT], json!(1_735_000_000_111u64));
+
+    let tracked_nightly = serde_json::to_vec(&json!({
+        "updateChannel": "nightly",
+        "installedUpdateChannel": "nightly",
+        "lastUpdateCheckAt": 1_735_000_000_222u64,
+    }))
+    .unwrap();
+    config.save_ui_preferences(&tracked_nightly).unwrap();
+    let (switched, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
+    assert!(should_persist);
+    assert_eq!(switched[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(switched[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(switched[LAST_UPDATE_CHECK_AT], json!(0));
+
+    let (switched_stable, should_persist_stable) = load_preferences_for_version(&config, "26.12.0");
+    assert!(should_persist_stable);
+    assert_eq!(switched_stable[UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(switched_stable[INSTALLED_UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(switched_stable[LAST_UPDATE_CHECK_AT], json!(0));
+
+    let legacy_beta = serde_json::to_vec(&json!({
+        "updateChannel": "beta",
+        "lastUpdateCheckAt": 1_735_000_000_333u64,
+    }))
+    .unwrap();
+    config.save_ui_preferences(&legacy_beta).unwrap();
+    let (stamped, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
+    assert!(should_persist);
+    assert_eq!(stamped[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(stamped[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(stamped[LAST_UPDATE_CHECK_AT], json!(1_735_000_000_333u64));
+
+    let corrupted_dir = TempDir::new();
+    let corrupted_config = ConfigStore::new(corrupted_dir.path());
+    fs::write(corrupted_dir.path().join("ui_preferences.json"), "{broken").unwrap();
+    let (fallback, should_persist) =
+        load_preferences_for_version(&corrupted_config, "26.12.0-beta.3");
+    assert!(!should_persist);
+    assert_eq!(fallback[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(fallback[INSTALLED_UPDATE_CHANNEL], json!("beta"));
 }
 
 #[test]

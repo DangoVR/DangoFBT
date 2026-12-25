@@ -80,6 +80,8 @@ export interface SettingValues {
   homeLayout: "cards" | "table";
   homeSidebarVisible: boolean;
   homeSidebarWidth: number;
+  settingsSidebarWidth: number;
+  proportionsPreviewWidth: number;
   skeletonMesh: boolean;
   skeletonPreviewVisible: boolean;
   trackerDisplay: "assigned" | "all";

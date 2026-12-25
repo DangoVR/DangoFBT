@@ -209,6 +209,165 @@ fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
 }
 
 #[test]
+fn network_profile_checklist_hides_when_using_receiver_and_shows_with_udp() {
+    use crate::{AsyncOutcome, HostChecklistFacts};
+    use dangofbt_state::ChecklistStep;
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 8);
+    let facts = HostChecklistFacts {
+        public_networks: Some(Box::new([Some("Public Wi-Fi".into())])),
+        ..Default::default()
+    };
+    admit(
+        &mut ring,
+        1,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts.clone())),
+    );
+    core.advance(ring.seal(ms(1)), &mut out);
+    let (_, initial) = core.project_overview_and_checklist();
+    assert_ne!(
+        initial.enabled_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_ne!(
+        initial.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+
+    let hid = channel(1, 0);
+    let dongle = DongleId("dongle-1".into());
+    admit(&mut ring, 2, open(hid, TransportOrigin::HidV3));
+    admit(
+        &mut ring,
+        2,
+        WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: hid.session,
+            dongle,
+            meta: Default::default(),
+        }),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    let (_, with_dongle) = core.project_overview_and_checklist();
+    assert_eq!(
+        with_dongle.enabled_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_eq!(
+        with_dongle.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+
+    let udp = channel(2, 0);
+    admit(&mut ring, 3, open(udp, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        3,
+        registered(
+            udp,
+            HardwareTrackerId::Udp {
+                device_mac_or_host: "AA:BB:CC:DD:EE:01".into(),
+                sensor_index: 0,
+            },
+            None,
+        ),
+    );
+    core.advance(ring.seal(ms(3)), &mut out);
+    let (_, with_udp) = core.project_overview_and_checklist();
+    assert_ne!(
+        with_udp.enabled_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_ne!(
+        with_udp.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+
+    let mut devices = dangofbt_state::DevicesConfig::default();
+    devices
+        .trackers
+        .insert("hid:123456ABCDEF".to_owned(), Default::default());
+    let saved_snapshot = dangofbt_state::PersistentSnapshot::from_profiles(
+        dangofbt_domain::Revision(0),
+        Default::default(),
+        SettingsProfile::default(),
+        dangofbt_state::UserProfile::default(),
+        devices,
+    );
+    let mut saved_core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &saved_snapshot,
+    );
+    let mut saved_ring = AdmissionRing::new(16, 4);
+    admit(
+        &mut saved_ring,
+        1,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts.clone())),
+    );
+    saved_core.advance(saved_ring.seal(ms(1)), &mut out);
+    let (_, saved_report) = saved_core.project_overview_and_checklist();
+    assert_eq!(
+        saved_report.enabled_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_eq!(
+        saved_report.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+
+    let mut hybrid_devices = dangofbt_state::DevicesConfig::default();
+    hybrid_devices
+        .trackers
+        .insert("hid:123456ABCDEF".to_owned(), Default::default());
+    hybrid_devices
+        .trackers
+        .insert("udp:AA:BB:CC:DD:EE:01:0".to_owned(), Default::default());
+    let hybrid_snapshot = dangofbt_state::PersistentSnapshot::from_profiles(
+        dangofbt_domain::Revision(0),
+        Default::default(),
+        SettingsProfile::default(),
+        dangofbt_state::UserProfile::default(),
+        hybrid_devices,
+    );
+    let mut hybrid_core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &hybrid_snapshot,
+    );
+    let mut hybrid_ring = AdmissionRing::new(16, 4);
+    let hybrid_hid = channel(20, 0);
+    admit(
+        &mut hybrid_ring,
+        1,
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(facts)),
+    );
+    admit(
+        &mut hybrid_ring,
+        2,
+        open(hybrid_hid, TransportOrigin::HidV3),
+    );
+    admit(
+        &mut hybrid_ring,
+        2,
+        WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: hybrid_hid.session,
+            dongle: DongleId("hybrid-rx".into()),
+            meta: Default::default(),
+        }),
+    );
+    hybrid_core.advance(hybrid_ring.seal(ms(2)), &mut out);
+    let (_, hybrid_report) = hybrid_core.project_overview_and_checklist();
+    assert_ne!(
+        hybrid_report.enabled_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+    assert_ne!(
+        hybrid_report.pending_bits & ChecklistStep::NetworkProfilePublic.bit(),
+        0
+    );
+}
+
+#[test]
 fn concurrent_tracker_warning_requires_live_desktop_driver_and_both_outputs() {
     use crate::{AsyncOutcome, CHECKLIST_STEAMVR_OSC_TRACKERS_BIT as BIT, HostChecklistFacts};
 

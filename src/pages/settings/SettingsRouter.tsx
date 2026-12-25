@@ -6,7 +6,7 @@ import type { AppUpdateController } from "../../desktop/updates";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
-import { Icon } from "../../ui";
+import { Icon, SETTINGS_SIDEBAR_DEFAULT_WIDTH } from "../../ui";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
 import { GameOffsetsSettings } from "./GameOffsetsSettings";
@@ -409,7 +409,15 @@ export function SettingsRouter(props: SettingsRouterProps) {
   const route = (): SettingsRoute => `/settings/${section()}`;
   let pendingWheelIdleAfterSwitch = false;
   return (
-    <SettingsLayout router={props.router} route={route()} t={props.store.t}>
+    <SettingsLayout
+      router={props.router}
+      route={route()}
+      t={props.store.t}
+      sidebarWidth={props.settings?.values?.()?.settingsSidebarWidth ?? SETTINGS_SIDEBAR_DEFAULT_WIDTH}
+      onSidebarWidthChange={props.settings?.set
+        ? (width) => { void props.settings!.set!("settingsSidebarWidth", width, props.store.profileEpoch()); }
+        : undefined}
+    >
       <Each of={[section()]} key={(item) => item}>
         {(selected) => {
           const awaitingIdle = pendingWheelIdleAfterSwitch;

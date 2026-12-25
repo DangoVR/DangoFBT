@@ -641,12 +641,16 @@ impl World {
     ) -> Result<Change, CommandError> {
         self.check_epoch(epoch)?;
         let before_height = self.profiles.user.user_height;
+        let before_standing = self.profiles.user.standing_height;
+        let before_source = self.profiles.user.eye_height_source;
         let before_proportions = self.profiles.user.proportions.clone();
         self.profiles
             .user
             .set_user_height(eye_height_metres)
             .map_err(|_| CommandError::Precondition("invalid eye height"))?;
         let changed = before_height != self.profiles.user.user_height
+            || before_standing != self.profiles.user.standing_height
+            || before_source != self.profiles.user.eye_height_source
             || before_proportions != self.profiles.user.proportions;
         if changed {
             self.calibration.height.cancel();
@@ -666,6 +670,7 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         self.check_epoch(epoch)?;
+        let before_eye = self.profiles.user.skeleton_proportions().eye_height().0;
         let changed = self
             .profiles
             .user
@@ -675,6 +680,11 @@ impl World {
             )
             .map_err(|_| CommandError::Precondition("unknown proportion or invalid length"))?;
         if changed {
+            let after_eye = self.profiles.user.skeleton_proportions().eye_height().0;
+            if (!reset_to_defaults || !updates.is_empty()) && (after_eye - before_eye).abs() > 1e-5
+            {
+                self.profiles.user.standing_height = None;
+            }
             let affects_upper = reset_to_defaults
                 || updates.iter().any(|(key, _)| {
                     !matches!(

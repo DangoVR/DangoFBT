@@ -59,6 +59,10 @@ const live = createLiveProportionsAdapter({
   store,
   getUserProportions: snapshot,
   setUserHeight: snapshot,
+  saveHeight(kind, metres) {
+    if (kind === "eye") eyeHeight.set(metres);
+    return snapshot();
+  },
   setBoneProportions(updates, reset) {
     measurements.set(reset ? initialMeasurements : measurements().map((row) => ({ ...row, metres: updates[row.bone] ?? row.metres })));
     return snapshot();
@@ -111,11 +115,13 @@ mount(() => (
         heightMetres={live.skeletonStandingHeightMetres()}
         skeletonSlot={() => <View />}
         onChangeProportions={live.onChangeProportions}
+        onSaveHeight={live.onSaveHeight}
         onResetDefaults={live.onResetDefaults}
         onImport={live.onImport}
         onExport={live.onExport}
       />
       <View class="gap-1 border-t border-border p-2">
+        <Text testID="proportions-fixture-eye" class="text-muted-foreground">{`Eye height: ${eyeHeight().toFixed(2)}`}</Text>
         <Text testID="proportions-fixture-writes" class="text-muted-foreground">{`Saved files: ${writes().length}`}</Text>
         <Text testID="proportions-fixture-format" class="text-muted-foreground">{`Last format: ${writes()[writes().length - 1]?.format ?? "none"}`}</Text>
         <If when={pickerOpen()}><Text testID="proportions-fixture-picker" class="text-muted-foreground">File picker open</Text></If>

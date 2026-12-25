@@ -1100,8 +1100,7 @@ fn saving_measurements_and_rescaling_bones_preserve_custom_ratios() {
     assert_eq!(reply(&stale, 71), Err(CommandError::StaleEpoch));
     assert_eq!(rig.core.skeleton_proportions(), after_macro);
 
-    // Diverge skeleton eye height via L3 bone edit, then ScaleToEyeHeight aligns it while keeping source.
-    rig.edit(
+    let diverged = rig.edit(
         8,
         Command::SetBoneProportions {
             updates: vec![("NECK".into(), 0.16)].into_boxed_slice(),
@@ -1109,13 +1108,39 @@ fn saving_measurements_and_rescaling_bones_preserve_custom_ratios() {
             epoch,
         },
     );
-    assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() > 0.04);
+    let diverged_user = saved(&diverged).user();
+    assert_eq!(diverged_user.standing_height, None);
+    let diverged_eye = rig.core.skeleton_proportions().eye_height().0;
+    assert!((diverged_eye - 1.638).abs() > 0.04);
+    assert!(
+        (diverged_user.standing_height_or_estimate()
+            - diverged_eye / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
+            .abs()
+            < 1e-5
+    );
     let aligned = rig.edit(9, Command::ScaleToEyeHeight { epoch });
     assert_eq!(
         saved(&aligned).user().eye_height_source,
         EyeHeightSource::Estimated
     );
     assert!((rig.core.skeleton_proportions().eye_height().0 - 1.638).abs() < 1e-5);
+
+    rig.edit(
+        10,
+        Command::SetStandingHeight {
+            metres: Some(1.75),
+            epoch,
+        },
+    );
+    let arm_only = rig.edit(
+        11,
+        Command::SetBoneProportions {
+            updates: vec![("UPPER_ARM".into(), 0.34)].into_boxed_slice(),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+    assert_eq!(saved(&arm_only).user().standing_height, Some(1.75));
 }
 
 #[test]
@@ -1632,7 +1657,13 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
     let out = rig.advance(4336, [positioned(head, 4336, 1.61, Rotation::IDENTITY)]);
     let user = saved(&out).user();
     assert!((user.user_height - 1.61).abs() < 1e-5);
-    assert_eq!(user.standing_height, Some(1.75));
+    assert_eq!(user.standing_height, None);
+    assert!(
+        (user.standing_height_or_estimate()
+            - 1.61 / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
+            .abs()
+            < 1e-5
+    );
     assert_eq!(
         user.eye_height_source,
         dangofbt_domain::EyeHeightSource::Measured
@@ -1642,6 +1673,19 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
     assert!(
         (measured_props.upper_leg / measured_props.eye_height().0 - before_upper_ratio).abs()
             < 1e-4
+    );
+    let ref_standing = rig.edit(
+        4350,
+        Command::SetStandingHeight {
+            metres: Some(1.75),
+            epoch,
+        },
+    );
+    assert_eq!(saved(&ref_standing).user().standing_height, Some(1.75));
+    assert!((saved(&ref_standing).user().user_height - 1.61).abs() < 1e-5);
+    assert_eq!(
+        saved(&ref_standing).user().eye_height_source,
+        dangofbt_domain::EyeHeightSource::Measured
     );
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);

@@ -14,7 +14,7 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
   const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format("en", key));
 
   const cases: readonly (readonly [string, string])[] = [
-    ["Remote HID receivers", "/settings/remote-receivers"],
+    ["Remote receivers", "/settings/remote-receivers"],
     ["Motion redundancy", "/settings/remote-receivers"],
     ["App updates", "/settings/about"],
     ["Release channel", "/settings/about"],

@@ -4,7 +4,23 @@ import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
 import risePose from "../../../assets/images/user-height/stand-still.webp";
 import forwardPose from "../../../assets/images/user-height/look-forward-ok.webp";
-import { AlertDialog, Button, Collapsible, Icon, IconButton, Progress, Slider, Tabs, Tooltip } from "../../ui";
+import {
+  AlertDialog,
+  Button,
+  Collapsible,
+  createResizablePaneWidth,
+  Icon,
+  IconButton,
+  PaneResizeHandle,
+  Progress,
+  PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+  PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+  PROPORTIONS_PREVIEW_MAX_WIDTH,
+  PROPORTIONS_PREVIEW_MIN_WIDTH,
+  Slider,
+  Tabs,
+  Tooltip,
+} from "../../ui";
 import type { ProfileEpoch, Translate } from "../../store";
 import type { ProportionsUpdate } from "./BodyProportionsManualPage";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
@@ -91,6 +107,8 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   audio?: ResetCountdownAudio;
   /** Shared VR BodyCheck controller persisted across Body Proportions workspace tabs. */
   bodyCheckController?: BodyCheckController;
+  previewWidth?: number;
+  onPreviewWidthChange?: (width: number) => void;
 }
 
 type Unit = "metric" | "imperial";
@@ -153,6 +171,17 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const t: Translate = (key, args) => props.store.t(key, args);
   const status = computed(() => props.heightCalibration?.status ?? "None");
   const dockedLayout = computed(() => windowSize().width >= 1024);
+  let previewOnLeft = false;
+  const previewPane = createResizablePaneWidth({
+    controlledWidth: () => props.previewWidth,
+    bounds: {
+      defaultWidth: PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+      minWidth: PROPORTIONS_PREVIEW_MIN_WIDTH,
+      maxWidth: PROPORTIONS_PREVIEW_MAX_WIDTH,
+      reservePx: PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
+    },
+    onCommit: (width) => props.onPreviewWidthChange?.(width),
+  });
   const bodyCheck = props.bodyCheckController;
   const showDockedBodyCheck = computed(() =>
     Boolean(bodyCheck?.available() && dockedLayout() && bodyCheck.state() !== "off" && bodyCheck.panelOpen()),
@@ -185,11 +214,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
   const eye = () => props.eyeHeightMetres ?? props.heightCalibration?.eyeHeightMetres ?? defaultStandingHeight * eyeHeightRatio;
   const skeletonEye = () => props.skeletonEyeHeightMetres ?? eye();
-  const standing = () => props.heightMetres ?? eye() / eyeHeightRatio;
+  const skeletonStanding = () => skeletonEye() / eyeHeightRatio;
+  const standing = () => (props.hasStandingHeight ? (props.heightMetres ?? skeletonStanding()) : skeletonStanding());
   const eyeSource = (): EyeHeightSource => props.eyeHeightSource ?? "unknown";
-  const standingSource = (): EyeHeightSource => (props.hasStandingHeight ? "manual" : "estimated");
+  const skeletonEyeDiverged = () => Math.abs(skeletonEye() - eye()) > 0.005;
+  const standingSourceKey = () => {
+    if (props.hasStandingHeight) return sourceKeys.manual;
+    if (skeletonEyeDiverged()) return "calibration-height-from_skeleton";
+    if (eyeSource() === "measured") return sourceKeys.measured;
+    return sourceKeys.estimated;
+  };
   const eyeLocked = () => eyeSource() !== "estimated";
   const eyeMismatch = () => Math.abs(skeletonEye() - eye()) > eyeMismatchThresholdMetres;
+  const canAdoptSkeletonEye = () => skeletonEye() >= minEyeHeight && skeletonEye() <= maxEyeHeight;
 
   const fullResetCountdown = createResetCountdown<"Full">();
   const armsCountdown = createResetCountdown<"Arms">();
@@ -245,6 +282,13 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     if (!save || locked()) return;
     const epoch = props.store.profileEpoch();
     void action.run(() => save({ kind: "match_eye", metres: eye(), epoch }), t("calibration-height-apply_error"));
+  }
+
+  function adoptSkeletonEyeHeight() {
+    const save = props.onSaveHeight;
+    if (!save || locked() || !canAdoptSkeletonEye()) return;
+    const epoch = props.store.profileEpoch();
+    void action.run(() => save({ kind: "eye", metres: skeletonEye(), epoch }), t("calibration-height-apply_error"));
   }
 
   function useStandingEstimate() {
@@ -423,9 +467,17 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           onBeforeLayoutChange={animatePane}
         />
       </If>
-      <View class="min-h-0 flex-1 flex-col lg:flex-row">
+      <View
+        class="min-h-0 flex-1 flex-col lg:flex-row"
+        onLayout={({ bounds }) => previewPane.setContainerWidth(bounds.size.width)}
+      >
         {/* Left Pane: Unobstructed Scrollable Form + Pinned Footer */}
-        <View class="min-h-0 min-w-0 flex-1 flex-col">
+        <View
+          class="min-h-0 min-w-0 flex-1 flex-col"
+          onLayout={({ bounds }) => {
+            previewOnLeft = bounds.origin.x > 0;
+          }}
+        >
           <If when={showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
           {(ctrl) => (
             <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
@@ -450,7 +502,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
             <View class="gap-2 rounded-xl border border-border bg-card p-3 sm:p-4">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-height-standing")}</Text>
-                <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(sourceKeys[standingSource()])}</Text>
+                <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(standingSourceKey())}</Text>
               </View>
               <View class="flex-row items-stretch gap-2">
                 <If when={!compact()}>{adjustStanding("minus", "big")}{adjustStanding("minus", "small")}</If>
@@ -474,31 +526,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                   {adjustStanding("minus", "big")}{adjustStanding("minus", "small")}{adjustStanding("plus", "small")}{adjustStanding("plus", "big")}
                 </View>
               </If>
-              <If when={eyeLocked()}>
+              <If when={eyeLocked() && props.hasStandingHeight}>
                 <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/50 px-3 py-2">
                   <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t("calibration-height-eye_locked")}</Text>
-                  <View class="flex-row flex-wrap items-center gap-1.5">
-                    <If when={!props.hasStandingHeight && props.onSaveHeight}>
-                      <Button
-                        testID="height-save"
-                        size="sm"
-                        variant="secondary"
-                        label={t("calibration-height-save")}
-                        disabled={locked()}
-                        onPress={() => stepHeight("standing", 0)}
-                      />
-                    </If>
-                    <If when={props.hasStandingHeight && props.onApplyHeight}>
-                      <Button
-                        testID="height-scale"
-                        size="sm"
-                        variant="secondary"
-                        label={t("calibration-height-use_standing_estimate")}
-                        disabled={locked()}
-                        onPress={useStandingEstimate}
-                      />
-                    </If>
-                  </View>
+                  <If when={props.onApplyHeight}>
+                    <Button
+                      testID="height-scale"
+                      size="sm"
+                      variant="secondary"
+                      label={t("calibration-height-use_standing_estimate")}
+                      disabled={locked()}
+                      onPress={useStandingEstimate}
+                    />
+                  </If>
                 </View>
               </If>
             </View>
@@ -611,14 +651,26 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                   })}
                 </Text>
                 <If when={props.onSaveHeight}>
-                  <Button
-                    testID="height-match-eye"
-                    size="sm"
-                    variant="secondary"
-                    label={t("calibration-height-match_eye")}
-                    disabled={locked()}
-                    onPress={matchSkeletonToEyeHeight}
-                  />
+                  <View class="flex-row flex-wrap items-center gap-1.5">
+                    <If when={canAdoptSkeletonEye()}>
+                      <Button
+                        testID="height-adopt-skeleton-eye"
+                        size="sm"
+                        variant="secondary"
+                        label={t("calibration-height-adopt_skeleton_eye")}
+                        disabled={locked()}
+                        onPress={adoptSkeletonEyeHeight}
+                      />
+                    </If>
+                    <Button
+                      testID="height-match-eye"
+                      size="sm"
+                      variant="secondary"
+                      label={t("calibration-height-match_eye")}
+                      disabled={locked()}
+                      onPress={matchSkeletonToEyeHeight}
+                    />
+                  </View>
                 </If>
               </View>
             </If>
@@ -807,10 +859,28 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
       </View>
 
       {/* Right Pane (Desktop) / Bottom Pane (Compact): Dedicated Unobstructed 3D Preview or Docked VR BodyCheck */}
+      <If when={dockedLayout() && (Boolean(props.skeletonSlot) || showDockedBodyCheck())}>
+        <PaneResizeHandle
+          testID="proportions-preview-resize-handle"
+          label={t("proportions-preview-resize")}
+          class="border-s border-border bg-background"
+          getStartWidth={previewPane.width}
+          clampWidth={previewPane.clamp}
+          widthDelta={(dx) => (previewOnLeft ? dx : -dx)}
+          onDrag={previewPane.onDrag}
+          onCommit={previewPane.onCommit}
+          onCancel={previewPane.onCancel}
+          onReset={previewPane.onReset}
+        />
+      </If>
       <If when={props.skeletonSlot} else={(
         <If when={showDockedBodyCheck() ? bodyCheck ?? null : null}>
           {(ctrl) => (
-            <View testID="body-check-docked-pane" class="min-h-0 w-96 shrink-0 flex-col border-s border-border bg-background">
+            <View
+              testID="body-check-docked-pane"
+              style={{ width: previewPane.width() }}
+              class="min-h-0 shrink-0 flex-col bg-background"
+            >
               <BodyCheckPanel controller={ctrl()} showHeader showHide onBeforeLayoutChange={animatePane} />
             </View>
           )}
@@ -818,9 +888,10 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
       )}>
         <View
           testID="scaled-preview-pane"
+          style={dockedLayout() ? { width: previewPane.width() } : undefined}
           class={`${
             dockedLayout()
-              ? "h-auto w-96 xl:w-[440px] border-s border-t-0"
+              ? "h-auto border-t-0"
               : previewCollapsedCompact()
                 ? "h-auto w-full border-t"
                 : showActiveBodyCheckBar()

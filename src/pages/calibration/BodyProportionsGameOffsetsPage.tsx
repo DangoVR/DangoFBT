@@ -15,6 +15,8 @@ export interface BodyProportionsGameOffsetsPageProps {
   resetDelaysMs?: () => Partial<ResetDelaysMs>;
   onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
   bodyCheckController?: BodyCheckController;
+  previewWidth?: number;
+  onPreviewWidthChange?: (width: number) => void;
 }
 
 /** Hosts Game Offsets directly inside the Body Proportions workspace with shared VR BodyCheck continuity. */
@@ -65,6 +67,8 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
         resetDelaysMs={props.resetDelaysMs}
         onSelectMountingMethod={props.onSelectMountingMethod}
         embeddedInWorkspace
+        previewWidth={props.previewWidth}
+        onPreviewWidthChange={props.onPreviewWidthChange}
         onBeforeLayoutChange={animatePane}
         showAsideTabs={() => showBodyCheckTabs()}
         renderAsideTabs={() => (

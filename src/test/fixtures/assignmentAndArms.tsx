@@ -3,7 +3,7 @@ import { setLocale } from "nsh/i18n";
 import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
-import { BodyProportionsScaledPage, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
+import { BodyProportionsScaledPage, type EyeHeightSource, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
 import type { QuickMeasureEvaluation, QuickMeasureSampleResponse } from "../../pages/calibration/QuickLegMeasurePanel";
 import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
@@ -15,6 +15,8 @@ const armAvailable = signal(true);
 const showScaledSkeleton = signal(false);
 const height = signal(1.72);
 const eye = signal(1.61);
+const skeletonEye = signal(1.61);
+const eyeSource = signal<EyeHeightSource>("manual");
 const hasStanding = signal(true);
 const hipHeight = signal(0.89);
 const kneeHeight = signal(0.49);
@@ -138,6 +140,13 @@ host.on<boolean>("armAvailable", (next) => {
 host.on<boolean>("showScaledSkeleton", (next) => {
   showScaledSkeleton.set(next);
 });
+host.on<{ height?: number; eye?: number; skeletonEye?: number; eyeSource?: EyeHeightSource; hasStanding?: boolean }>("heightState", (next) => {
+  if (next.height !== undefined) height.set(next.height);
+  if (next.eye !== undefined) eye.set(next.eye);
+  if (next.skeletonEye !== undefined) skeletonEye.set(next.skeletonEye);
+  if (next.eyeSource !== undefined) eyeSource.set(next.eyeSource);
+  if (next.hasStanding !== undefined) hasStanding.set(next.hasStanding);
+});
 
 host.on<TapSetupEvent | null>("tapSetup", (event) => {
   latestTapSetup = event;
@@ -196,8 +205,8 @@ function AssignmentAndArmsFixture() {
           heightMetres={height()}
           hasStandingHeight={hasStanding()}
           eyeHeightMetres={eye()}
-          skeletonEyeHeightMetres={eye()}
-          eyeHeightSource="manual"
+          skeletonEyeHeightMetres={skeletonEye()}
+          eyeHeightSource={eyeSource()}
           macroProportions={{
             hipHeightMetres: hipHeight(),
             hipMinMetres: 0.56,
@@ -251,10 +260,15 @@ function AssignmentAndArmsFixture() {
             </View>
           ) : undefined}
           onSaveHeight={({ kind, metres }) => {
-            if (kind === "eye") eye.set(metres);
-            else if (kind !== "match_eye") {
+            if (kind === "eye") {
+              eye.set(metres);
+              eyeSource.set("manual");
+              if (!hasStanding()) height.set(metres / 0.936);
+            } else if (kind === "match_eye") {
+              skeletonEye.set(eye());
+            } else {
               hasStanding.set(kind === "standing");
-              height.set(kind === "standing" ? metres : eye() / 0.936);
+              height.set(kind === "standing" ? metres : skeletonEye() / 0.936);
             }
           }}
           heightCalibration={calibration()}

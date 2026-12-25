@@ -5,6 +5,12 @@ import { defaultHomeLayout } from "../../lib/platformCapabilities";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
 import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
 import {
+  clampProportionsPreviewWidth,
+  clampSettingsSidebarWidth,
+  PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+  SETTINGS_SIDEBAR_DEFAULT_WIDTH,
+} from "../../ui";
+import {
   LOG_LEVELS,
   type ConnectionEventItem,
   type ConnectionEventReason,
@@ -171,6 +177,8 @@ const defaults = {
   homeLayout: "table" as SettingValues["homeLayout"],
   homeSidebarVisible: true,
   homeSidebarWidth: 320,
+  settingsSidebarWidth: SETTINGS_SIDEBAR_DEFAULT_WIDTH,
+  proportionsPreviewWidth: PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
   skeletonMesh: true,
   skeletonPreviewVisible: true,
   trackerDisplay: "all" as SettingValues["trackerDisplay"],
@@ -316,6 +324,14 @@ function readPreferences(json: unknown): UiPreferences {
     } else if (key === "homeSidebarWidth") {
       if (typeof value === "number" && Number.isFinite(value)) {
         merged.homeSidebarWidth = clampHomeSidebarWidth(value);
+      }
+    } else if (key === "settingsSidebarWidth") {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        merged.settingsSidebarWidth = clampSettingsSidebarWidth(value);
+      }
+    } else if (key === "proportionsPreviewWidth") {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        merged.proportionsPreviewWidth = clampProportionsPreviewWidth(value);
       }
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
@@ -904,9 +920,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           ? clampRadioChartWindowSec(value)
           : key === "homeSidebarWidth" && typeof value === "number" && Number.isFinite(value)
             ? clampHomeSidebarWidth(value)
-            : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
-              ? Math.max(0, Math.trunc(value))
-              : value;
+            : key === "settingsSidebarWidth" && typeof value === "number" && Number.isFinite(value)
+              ? clampSettingsSidebarWidth(value)
+              : key === "proportionsPreviewWidth" && typeof value === "number" && Number.isFinite(value)
+                ? clampProportionsPreviewWidth(value)
+                : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
+                  ? Math.max(0, Math.trunc(value))
+                  : value;
         preferences.set(readPreferences(adapter.setPreference(key, persisted)));
         return;
       }

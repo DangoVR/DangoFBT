@@ -22,14 +22,14 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 ### Added
 
 - Forward a SlimeNRF USB receiver from another computer or Android device to the tracking host
-  over an authenticated QUIC link. Pair devices under **Settings → Trackers → Remote HID receivers**
+  over an authenticated QUIC link. Pair devices under **Settings → Remote receivers**
   using local discovery or a one-time pairing link, or run a headless relay with
   `dangofbt-server --forward-hid HOST:PORT`. Saved tracker assignments follow the receiver when
   you plug it back into the host.
 - Pick any active host network interface to fill the pairing link address, and override host
   motion redundancy (**Auto**, **Off**, **Force Copy-1**, or **Force Copy-2**) for noisy Wi-Fi
   or testing.
-- Check and allow unrestricted background battery usage in Android **Remote HID receivers**
+- Check and allow unrestricted background battery usage in Android **Remote receivers**
   so USB forwarding stays active in the background and when the screen turns off.
 - Measure arbitrary 3D distances in **Check skeleton in VR** with the new **Free tape** mode:
   hold the controller trigger from point A to point B to see a golden 3D ruler segment and

@@ -1,6 +1,10 @@
 import { NativeI18n } from "dangofbt-native";
 import { expect, open, test, type AccessibilityNode } from "nsh/test";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import {
+  PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
+  SETTINGS_SIDEBAR_DEFAULT_WIDTH,
+} from "../../ui";
 import { getOrderedSettingsSections } from "./SettingsLayout";
 import {
   createWheelOverscrollState,
@@ -273,7 +277,7 @@ test("settings wheel overscroll isolates gestures after a switch until an idle g
   expect(burstState.raw).toBeLessThan(WHEEL_TRIGGER_PX);
 });
 
-test("Settings navigation includes Remote HID receivers on desktop/Android, hides it on iOS, and renames About on desktop", () => {
+test("Settings navigation includes Remote receivers on desktop/Android, hides it on iOS, and renames About on desktop", () => {
   const desktopSections = getOrderedSettingsSections(getPlatformCapabilities("windows", "desktop"));
   const androidSections = getOrderedSettingsSections(getPlatformCapabilities("android", "phone"));
   const iosSections = getOrderedSettingsSections(getPlatformCapabilities("ios", "pad"));
@@ -289,7 +293,7 @@ test("Settings navigation includes Remote HID receivers on desktop/Android, hide
   expect(iosSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about");
 });
 
-test("Settings sidebar opens Remote HID receivers as a standalone section and omits Continuous Calibration from ChecklistSettings", async () => {
+test("Settings sidebar opens Remote receivers as a standalone section and omits Continuous Calibration from ChecklistSettings", async () => {
   const app = await open("../../test/fixtures/configuredApp.tsx", {
     width: 1200,
     height: 900,
@@ -307,4 +311,89 @@ test("Settings sidebar opens Remote HID receivers as a standalone section and om
   await app.waitFor(`id:settings-overscroll-container >> text:${fullResetStep}`);
   const ccStep = NativeI18n.format("en", "tracking_checklist-CONTINUOUS_CALIBRATION_CONFIGURED");
   expect(app.shows(`id:settings-overscroll-container >> text:${ccStep}`)).toBe(false);
+});
+
+test("Settings left sidebar and Body Proportions 3D preview resize by drag, keyboard, and reset, persisting across tabs", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1280,
+    height: 860,
+    platform: "linux",
+    reducedMotion: true,
+  });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-sidebar");
+  await app.waitFor("id:settings-sidebar-resize-handle");
+
+  expect(app.layout("id:settings-sidebar")!.width).toBe(SETTINGS_SIDEBAR_DEFAULT_WIDTH);
+  expect(app.layout("id:settings-sidebar-resize-handle")!.width).toBe(8);
+
+  await app.press("id:settings-sidebar-resize-handle");
+  await app.drag("id:settings-sidebar-resize-handle", { x: 80, y: 0 });
+  const widenedSettings = app.layout("id:settings-sidebar")!.width;
+  expect(widenedSettings).toBeGreaterThan(SETTINGS_SIDEBAR_DEFAULT_WIDTH + 60);
+  await app.press("id:settings-sidebar-resize-handle");
+  expect(app.layout("id:settings-sidebar")!.width).toBe(widenedSettings);
+
+  await app.drag("id:settings-sidebar-resize-handle", { x: -30, y: 0 });
+  const narrowedSettings = app.layout("id:settings-sidebar")!.width;
+  expect(narrowedSettings).toBeLessThan(widenedSettings - 15);
+
+  await app.press("id:settings-sidebar-resize-handle");
+  await app.keyboard.press("right");
+  expect(app.layout("id:settings-sidebar")!.width).toBe(narrowedSettings + 16);
+  await app.keyboard.press("left");
+  expect(app.layout("id:settings-sidebar")!.width).toBe(narrowedSettings);
+  await app.keyboard.press("home");
+  expect(app.layout("id:settings-sidebar")!.width).toBe(SETTINGS_SIDEBAR_DEFAULT_WIDTH);
+
+  await app.press("id:nav-/onboarding/body-proportions/scaled");
+  await app.waitFor("id:scaled-preview-pane");
+  await app.waitFor("id:proportions-preview-resize-handle");
+  expect(app.layout("id:scaled-preview-pane")!.width).toBe(PROPORTIONS_PREVIEW_DEFAULT_WIDTH);
+
+  await app.drag("id:proportions-preview-resize-handle", { x: -90, y: 0 });
+  const widenedPreview = app.layout("id:scaled-preview-pane")!.width;
+  expect(widenedPreview).toBeGreaterThan(PROPORTIONS_PREVIEW_DEFAULT_WIDTH + 70);
+
+  await app.press("id:proportions-tab-manual");
+  await app.waitFor("id:manual-preview-pane");
+  expect(app.layout("id:manual-preview-pane")!.width).toBe(widenedPreview);
+
+  await app.press("id:proportions-tab-auto");
+  await app.waitFor("id:auto-preview-pane");
+  expect(app.layout("id:auto-preview-pane")!.width).toBe(widenedPreview);
+
+  await app.press("id:proportions-tab-game-offsets");
+  await app.waitFor("id:game-offsets-preview-pane");
+  expect(app.layout("id:game-offsets-preview-pane")!.width).toBe(widenedPreview);
+
+  await app.press("id:proportions-preview-resize-handle");
+  await app.press("id:proportions-preview-resize-handle");
+  expect(app.layout("id:game-offsets-preview-pane")!.width).toBe(PROPORTIONS_PREVIEW_DEFAULT_WIDTH);
+});
+
+test("RTL Settings sidebar and Body Proportions 3D preview invert drag directions cleanly", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1280,
+    height: 860,
+    platform: "linux",
+    reducedMotion: true,
+    host: { params: { uiLocale: "ar" } },
+  });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-sidebar");
+  await app.waitFor("id:settings-sidebar-resize-handle");
+
+  const startSettings = app.layout("id:settings-sidebar")!.width;
+  await app.drag("id:settings-sidebar-resize-handle", { x: -60, y: 0 });
+  expect(app.layout("id:settings-sidebar")!.width).toBeGreaterThan(startSettings + 40);
+
+  await app.press("id:nav-/onboarding/body-proportions/scaled");
+  await app.waitFor("id:scaled-preview-pane");
+  await app.waitFor("id:proportions-preview-resize-handle");
+  const startPreview = app.layout("id:scaled-preview-pane")!.width;
+  await app.drag("id:proportions-preview-resize-handle", { x: 60, y: 0 });
+  expect(app.layout("id:scaled-preview-pane")!.width).toBeGreaterThan(startPreview + 40);
 });

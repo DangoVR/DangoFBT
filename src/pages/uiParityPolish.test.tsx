@@ -782,7 +782,7 @@ test("Home Settings modal displays title and body controls, and Serial Console u
   await app.waitFor("id:settings-nav--settings-serial");
   await app.press("id:settings-nav--settings-serial");
   await app.waitFor("id:serial-console-page");
-  expect(app.spanStyle("id:serial-console-page >> text:115200").fontFamily).toBe("monospace");
+  expect(app.spanStyle("id:serial-console-toolbar >> text:115200").fontFamily).toBe("monospace");
 });
 
 test("MainLayout and App propagate active font-sans CJK font stack and align desktop shell margins", async () => {
@@ -1148,4 +1148,32 @@ test("scaled proportions keeps 3D preview unobstructed beside controls, and quic
   await app.waitFor("id:quick-measure-applied");
   await app.waitFor("text:91.0 cm");
   await app.waitFor("text:49.0 cm");
+});
+
+test("scaled height card reflects VR measurements and manual skeleton edits and can adopt skeleton eye height", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", { width: 1380, height: 960, platform: "linux" });
+  await app.press("id:tab-scaled-props");
+
+  await app.host.send("heightState", {
+    height: 1.66 / 0.936,
+    eye: 1.66,
+    skeletonEye: 1.66,
+    eyeSource: "measured",
+    hasStanding: false,
+  });
+  await app.waitFor("text:1.77 m");
+  expect(app.shows("text:calibration-height-measured_source")).toBe(true);
+  expect(app.shows("calibration-height-eye_locked")).toBe(false);
+
+  await app.host.send("heightState", {
+    skeletonEye: 1.72,
+    hasStanding: false,
+  });
+  await app.waitFor("text:1.84 m");
+  expect(app.shows("text:calibration-height-from_skeleton")).toBe(true);
+  await app.waitFor("id:height-eye-mismatch");
+  await app.press("id:height-adopt-skeleton-eye");
+  await app.waitFor("id:height-eye-mismatch", { state: "gone" });
+  await app.waitFor("text:1.84 m");
+  expect(app.shows("text:calibration-height-estimated")).toBe(true);
 });

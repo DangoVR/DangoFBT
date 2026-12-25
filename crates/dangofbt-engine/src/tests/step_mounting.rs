@@ -1965,3 +1965,351 @@ fn low_rate_quiet_hid_tracker_without_rest_report_seeds_step_baseline_on_full_re
         "quiet low-rate legacy HID tracker should seed Step Mounting baseline on Full Reset"
     );
 }
+
+#[test]
+fn full_reset_seeds_step_baseline_for_sleeping_resting_and_post_yaw_wearables() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let chest = channel(2, 0);
+    let tilted = Basis::from_euler_yxz(0.5, -0.4, 0.3);
+    rig.advance(3, [command(100, Command::CancelStepMounting)]);
+
+    rig.advance(
+        100,
+        [
+            rig.head(100, 0.0),
+            input(chest, 100, 100, Some(tilted), None, None),
+        ],
+    );
+    rig.advance(
+        2500,
+        [
+            rig.head(2500, 0.0),
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: chest,
+                status: TrackerStatus::Active(ActiveStatus::Sleeping),
+                completed_rest_calibration: None,
+            }),
+        ],
+    );
+    rig.advance(
+        2600,
+        [
+            rig.head(2600, 0.0),
+            command(101, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    let woken_pose = Basis::from_euler_yxz(0.52, -0.4, 0.3);
+    rig.advance(
+        2900,
+        [
+            rig.head(2900, 0.0),
+            input(chest, 2900, 2900, Some(woken_pose), None, None),
+        ],
+    );
+    assert!(
+        !rig.core.calibration_status().step_mounting_needs_full,
+        "waking a WoM-sleeping tracker after Full Reset must not require another Full Reset"
+    );
+    let out = rig.advance(
+        2910,
+        [
+            rig.head(2910, 0.0),
+            input(chest, 2910, 2910, Some(woken_pose), None, None),
+            command(102, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(
+        out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply {
+                ticket_id,
+                result: Ok(_)
+            } if ticket_id.get() == 102
+        )),
+        "MountingStep should start cleanly after a sleeping tracker wakes"
+    );
+    rig.advance(2920, [command(103, Command::CancelStepMounting)]);
+
+    rig.advance(
+        3100,
+        [
+            rig.head(3100, 0.0),
+            input(chest, 3100, 3100, Some(tilted), None, None),
+            rest(3100, TrackerRestState::Rest),
+        ],
+    );
+    for t in [4000, 5000] {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                WorldInput::Ingress(IngressEvent::Telemetry {
+                    channel: chest,
+                    captured_at: CaptureTime(ms(t)),
+                    battery_pct: Some(85.0),
+                    volts: Some(4.0),
+                    temp_c: Some(30.0),
+                    rssi_dbm: Some(-55),
+                }),
+            ],
+        );
+    }
+    rig.advance(
+        5200,
+        [
+            rig.head(5200, 0.0),
+            command(104, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        5500,
+        [
+            rig.head(5500, 0.0),
+            input(chest, 5500, 5500, Some(woken_pose), None, None),
+        ],
+    );
+    assert!(
+        !rig.core.calibration_status().step_mounting_needs_full,
+        "resting HID tracker kept alive by telemetry past 1.5s must keep its Full Reset baseline"
+    );
+
+    rig.advance(
+        6000,
+        [
+            rig.head(6000, 0.0),
+            rest(6000, TrackerRestState::NotRest),
+            input(
+                chest,
+                6000,
+                6000,
+                Some(tilted),
+                Some(Vector::new(0.05, 0.02, 0.01)),
+                None,
+            ),
+        ],
+    );
+    rig.advance(
+        6200,
+        [
+            rig.head(6200, 0.0),
+            input(
+                chest,
+                6200,
+                6200,
+                Some(tilted),
+                Some(Vector::new(0.03, 0.01, 0.02)),
+                None,
+            ),
+        ],
+    );
+    rig.advance(
+        6350,
+        [
+            rig.head(6350, 0.0),
+            input(
+                chest,
+                6350,
+                6350,
+                None,
+                Some(Vector::new(0.02, 0.02, 0.01)),
+                None,
+            ),
+        ],
+    );
+    rig.advance(
+        6500,
+        [
+            rig.head(6500, 0.0),
+            command(105, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        6700,
+        [
+            rig.head(6700, 0.0),
+            input(chest, 6700, 6700, Some(woken_pose), None, None),
+        ],
+    );
+    assert!(
+        !rig.core.calibration_status().step_mounting_needs_full,
+        "quiet multi-sample tracker with NotRest and quiet accel must seed Full Reset baseline"
+    );
+
+    rig.advance(
+        6800,
+        [
+            rig.head(6800, 0.35),
+            input(chest, 6800, 6800, Some(woken_pose), None, None),
+            command(106, Command::Reset(ResetKind::Yaw)),
+        ],
+    );
+    assert!(
+        !rig.core.calibration_status().step_mounting_needs_full,
+        "Yaw Reset after Full Reset should preserve the Step Mounting baseline"
+    );
+
+    let moving_pose = Basis::from_euler_yxz(0.5, 0.25, 0.3);
+    let settled_pose = Basis::from_euler_yxz(0.5, 0.0, 0.3);
+    rig.advance(
+        7000,
+        [
+            rig.head(7000, 0.0),
+            rest(7000, TrackerRestState::NotRest),
+            input(chest, 7000, 7000, Some(moving_pose), None, None),
+        ],
+    );
+    rig.advance(
+        7300,
+        [
+            rig.head(7300, 0.0),
+            input(chest, 7300, 7300, Some(settled_pose), None, None),
+        ],
+    );
+    rig.advance(
+        7550,
+        [
+            rig.head(7550, 0.0),
+            input(chest, 7550, 7550, Some(settled_pose), None, None),
+        ],
+    );
+    rig.advance(
+        7850,
+        [
+            rig.head(7850, 0.0),
+            command(107, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        8000,
+        [
+            rig.head(8000, 0.0),
+            input(chest, 8000, 8000, Some(settled_pose), None, None),
+        ],
+    );
+    assert!(
+        !rig.core.calibration_status().step_mounting_needs_full,
+        "trailing quiet hold after settling into Full Reset stance must seed Step Mounting baseline"
+    );
+
+    rig.advance(
+        8100,
+        [
+            rig.head(8100, 0.0),
+            firmware(
+                8100,
+                TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
+            ),
+            input(chest, 8100, 8100, Some(settled_pose), None, None),
+        ],
+    );
+    assert!(
+        rig.core.calibration_status().step_mounting_needs_full,
+        "mid-session reboot must invalidate Step Mounting baseline"
+    );
+
+    rig.advance(
+        8200,
+        [
+            rig.head(8200, 0.0),
+            input(chest, 8200, 8200, Some(settled_pose), None, None),
+            command(108, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    assert!(!rig.core.calibration_status().step_mounting_needs_full);
+    rig.advance(
+        8250,
+        [WorldInput::Ingress(IngressEvent::SessionClosed {
+            session: chest.session,
+        })],
+    );
+    rig.advance(
+        8300,
+        [
+            rig.head(8300, 0.0),
+            open(chest, TransportOrigin::HidV3),
+            registered(chest, chest_id(), None),
+            input(chest, 8300, 8300, Some(settled_pose), None, None),
+        ],
+    );
+    assert!(
+        rig.core.calibration_status().step_mounting_needs_full,
+        "detached and reconnected tracker must invalidate Step Mounting baseline"
+    );
+
+    rig.advance(
+        8400,
+        [
+            rig.head(8400, 0.0),
+            input(chest, 8400, 8400, Some(settled_pose), None, None),
+            command(
+                109,
+                Command::SetEngineSetting {
+                    key: "yawResetSmoothTime".into(),
+                    json: "0.5".into(),
+                },
+            ),
+            command(110, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    let drifted_pose = Basis::from_euler_yxz(0.5, 0.4, 0.3);
+    rig.advance(
+        8450,
+        [
+            rig.head(8450, 0.0),
+            input(chest, 8450, 8450, Some(drifted_pose), None, None),
+            command(111, Command::Reset(ResetKind::Yaw)),
+        ],
+    );
+    let start_out = rig.advance(
+        8500,
+        [
+            rig.head(8500, 0.0),
+            input(chest, 8500, 8500, Some(drifted_pose), None, None),
+            command(112, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(start_out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 112
+    )));
+    let spare = channel(9, 0);
+    let spare_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [99; 8],
+    };
+    rig.advance(
+        8510,
+        [
+            rig.head(8510, 0.0),
+            input(chest, 8510, 8510, Some(drifted_pose), None, None),
+            open(spare, TransportOrigin::HidV3),
+            registered(spare, spare_id, None),
+        ],
+    );
+    rig.advance(
+        8515,
+        [
+            rig.head(8515, 0.0),
+            input(chest, 8515, 8515, Some(drifted_pose), None, None),
+            WorldInput::Ingress(IngressEvent::SessionClosed {
+                session: spare.session,
+            }),
+        ],
+    );
+    for t in [8520, 8560, 8600] {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                input(chest, t, t, Some(drifted_pose), None, None),
+            ],
+        );
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Running,
+        "settling active yaw_smoothing and detaching an unrelated tracker must keep Step Mounting running"
+    );
+}

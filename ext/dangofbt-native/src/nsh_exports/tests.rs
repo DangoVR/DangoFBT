@@ -1321,13 +1321,19 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
             .unwrap();
         let height = next["skeletonStandingHeightMetres"].as_f64().unwrap();
         assert!((height - baseline - eye_delta / 0.936).abs() < 1e-5);
-        assert_eq!(next["standingHeightMetres"], props["standingHeightMetres"]);
+        assert_eq!(next["hasStandingHeight"], json!(false));
+        assert!((next["standingHeightMetres"].as_f64().unwrap() - height).abs() < 1e-5);
         assert_eq!(next["eyeHeightMetres"], props["eyeHeightMetres"]);
     }
     let standing = session
         .save_height("standing".into(), 1.75, cur_epoch)
         .unwrap();
     assert!((standing["skeletonEyeHeightMetres"].as_f64().unwrap() - 1.75 * 0.936).abs() < 1e-4);
+    let non_vertical = session
+        .set_bone_proportions(json!({ "UPPER_ARM": 0.34 }), false, cur_epoch)
+        .unwrap();
+    assert_eq!(non_vertical["hasStandingHeight"], json!(true));
+    assert_eq!(non_vertical["standingHeightMetres"], json!(1.75));
     let manual = session.save_height("eye".into(), 1.61, cur_epoch).unwrap();
     assert_eq!(manual["eyeHeightSource"], "manual");
     assert!((manual["skeletonEyeHeightMetres"].as_f64().unwrap() - 1.61).abs() < 1e-4);
@@ -1587,7 +1593,9 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
         "steamVrOverlay": false, "steamVrCalibrationGuide": false,
-        "updateChannel": default_update_channel(), "autoCheckUpdates": true,
+        "updateChannel": default_update_channel(),
+        "installedUpdateChannel": default_update_channel(),
+        "autoCheckUpdates": true,
         "lastUpdateCheckAt": 0,
     });
     assert_eq!(session.get_preferences(), expected);
@@ -1663,6 +1671,50 @@ fn close_behavior_and_connected_trackers_warning_persist_across_sessions() {
 }
 
 #[test]
+fn session_startup_persists_channel_sync_and_preserves_manual_override_across_restarts() {
+    let directory = TestConfigDir::new();
+    let current = default_update_channel();
+    let other = if current == "nightly" {
+        "beta"
+    } else {
+        "nightly"
+    };
+
+    fs::write(
+        directory.0.join("ui_preferences.json"),
+        serde_json::to_vec(&json!({
+            "updateChannel": other,
+            "lastUpdateCheckAt": 1_735_000_000_555u64,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut first = directory.session();
+    assert_eq!(first.get_preferences()["updateChannel"], json!(current));
+    assert_eq!(
+        first.get_preferences()["installedUpdateChannel"],
+        json!(current)
+    );
+    assert_eq!(first.get_preferences()["lastUpdateCheckAt"], json!(0));
+    let on_disk: JsonValue =
+        serde_json::from_str(&fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap())
+            .unwrap();
+    assert_eq!(on_disk["updateChannel"], json!(current));
+    assert_eq!(on_disk["installedUpdateChannel"], json!(current));
+    assert_eq!(on_disk["lastUpdateCheckAt"], json!(0));
+
+    first
+        .set_preference("updateChannel".into(), json!(other))
+        .unwrap();
+    let second = directory.session();
+    assert_eq!(second.get_preferences()["updateChannel"], json!(other));
+    assert_eq!(
+        second.get_preferences()["installedUpdateChannel"],
+        json!(current)
+    );
+}
+
+#[test]
 fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure() {
     let directory = TestConfigDir::new();
     fs::write(
@@ -1678,7 +1730,9 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
             "steamVrOverlay": true, "steamVrCalibrationGuide": true,
-            "updateChannel": default_update_channel(), "autoCheckUpdates": true,
+            "updateChannel": default_update_channel(),
+            "installedUpdateChannel": default_update_channel(),
+            "autoCheckUpdates": true,
             "lastUpdateCheckAt": 0,
         })
     );

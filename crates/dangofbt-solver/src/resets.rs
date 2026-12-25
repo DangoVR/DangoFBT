@@ -227,10 +227,15 @@ impl ResetsManager {
         self.restored_full = true;
     }
 
-    /// Invalidates a wearable's neutral reference after an assignment or mounting edit.
-    pub fn invalidate_step_baseline(&mut self, tracker_id: u64) {
+    /// Removes a wearable's Full Reset baseline without cancelling an active reset session.
+    pub fn clear_step_baseline(&mut self, tracker_id: u64) {
         self.full_baselines
             .retain(|tracker| tracker.tracker_id != Some(tracker_id));
+    }
+
+    /// Invalidates a wearable's neutral reference after an assignment or mounting edit.
+    pub fn invalidate_step_baseline(&mut self, tracker_id: u64) {
+        self.clear_step_baseline(tracker_id);
         self.cancel();
     }
 
@@ -242,9 +247,7 @@ impl ResetsManager {
         calibration: TrackerCalibration,
     ) -> bool {
         self.full_baselines.iter().any(|baseline| {
-            baseline.tracker_id == Some(tracker_id)
-                && baseline.bone == Some(bone)
-                && baseline.calibration == calibration
+            step_baseline_matches(baseline, Some(tracker_id), Some(bone), calibration)
         })
     }
 
@@ -299,9 +302,12 @@ impl ResetsManager {
                 .any(|tracker| {
                     tracker.tracker_id.is_some()
                         && !self.full_baselines.iter().any(|baseline| {
-                            baseline.tracker_id == tracker.tracker_id
-                                && baseline.bone == tracker.bone
-                                && baseline.calibration == tracker.calibration
+                            step_baseline_matches(
+                                baseline,
+                                tracker.tracker_id,
+                                tracker.bone,
+                                tracker.calibration,
+                            )
                         })
                 })
             {
@@ -504,7 +510,12 @@ impl ResetsManager {
                             .iter()
                             .filter(|t| {
                                 t.position.is_none()
-                                    && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                                    && matches!(
+                                        t.status,
+                                        TrackerStatus::Active(
+                                            ActiveStatus::Ok | ActiveStatus::Sleeping
+                                        )
+                                    )
                             })
                             .copied(),
                     );
@@ -596,7 +607,10 @@ impl ResetsManager {
             for (index, tracker) in trackers.iter_mut().enumerate() {
                 if Some(index) != reference
                     && (!matches!(kind, ResetKind::Full)
-                        || tracker.status == TrackerStatus::Active(ActiveStatus::Ok))
+                        || matches!(
+                            tracker.status,
+                            TrackerStatus::Active(ActiveStatus::Ok | ActiveStatus::Sleeping)
+                        ))
                     && included(tracker.bone, kind, self.options.mounting_feet)
                 {
                     if let Some((side, segment)) = tracker.bone.and_then(leg_slot)
@@ -1506,6 +1520,19 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw
 
 fn yaw(radians: f32) -> Basis {
     Basis::from_euler_yxz(0.0, radians, 0.0)
+}
+
+fn step_baseline_matches(
+    baseline: &ResetTracker,
+    tracker_id: Option<u64>,
+    bone: Option<Bone>,
+    calibration: TrackerCalibration,
+) -> bool {
+    baseline.tracker_id == tracker_id
+        && baseline.bone == bone
+        && baseline.calibration.attitude_alignment == calibration.attitude_alignment
+        && baseline.calibration.heading_alignment == calibration.heading_alignment
+        && baseline.calibration.reliable_reference == calibration.reliable_reference
 }
 
 #[cfg(test)]

@@ -6,5 +6,6 @@ export * from "./Icon";
 export * from "./MarkdownText";
 export * from "./Navigation";
 export * from "./Overlays";
+export * from "./PaneResizeHandle";
 export * from "./RichLocalizedText";
 export type { ControlSize } from "./styles";

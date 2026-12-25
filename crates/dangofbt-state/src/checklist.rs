@@ -1,4 +1,4 @@
-use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus};
+use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus, TransportOrigin};
 
 use crate::{SettingsProfile, TrackerRegistry};
 
@@ -101,6 +101,10 @@ pub struct ChecklistContext<'a> {
     pub vrchat_settings_valid: Option<bool>,
     /// `None` on platforms that cannot query their network profile.
     pub public_networks: Option<&'a [Option<&'a str>]>,
+    /// True when a USB/HID receiver is connected or saved in config.
+    pub has_hid_receiver: bool,
+    /// True when saved Wi-Fi/UDP trackers exist in config even if currently offline.
+    pub has_saved_udp: bool,
 }
 
 /// An evaluated step, independent of completion of earlier steps.
@@ -200,6 +204,8 @@ impl TrackingChecklist {
         let method = settings.mounting_method();
         let reset_feet = settings.reset_mounting_feet();
         let mut has_tracker = false;
+        let mut has_hid_tracker = false;
+        let mut has_udp_tracker = false;
         let mut first_hmd = None;
         let mut assigned_hmd = false;
         let mut hand_controllers = [false; 2];
@@ -212,6 +218,11 @@ impl TrackingChecklist {
 
         for (tracker, facts, calibration) in trackers.checklist_rows() {
             has_tracker = true;
+            match facts.origin {
+                TransportOrigin::HidLegacy | TransportOrigin::HidV3 => has_hid_tracker = true,
+                TransportOrigin::Udp => has_udp_tracker = true,
+                _ => {}
+            }
             let assigned = tracker.assigned_bone;
             let policy = facts.origin.policy();
             let radio = policy.checklist_radio();
@@ -277,6 +288,9 @@ impl TrackingChecklist {
         }
 
         let public_networks = context.public_networks.unwrap_or_default();
+        let uses_receiver_without_udp = (context.has_hid_receiver || has_hid_tracker)
+            && !has_udp_tracker
+            && !context.has_saved_udp;
         let feet_enabled = method == crate::MountingMethod::Pose && !reset_feet && has_foot_imu;
         if !assigned_hmd && let Some(hmd) = first_hmd {
             steps[UnassignedHmd.index()].affected_trackers.push(hmd);
@@ -297,7 +311,7 @@ impl TrackingChecklist {
         for (step, enabled, valid) in [
             (
                 NetworkProfilePublic,
-                context.public_networks.is_some(),
+                context.public_networks.is_some() && !uses_receiver_without_udp,
                 public_networks.is_empty(),
             ),
             (
@@ -599,5 +613,77 @@ mod tests {
                 .status(NetworkProfilePublic)
                 .visible()
         );
+    }
+
+    #[test]
+    fn network_profile_warning_hides_for_receiver_only_connections() {
+        use ChecklistStep::*;
+        let settings = SettingsProfile::default();
+        let checklist = TrackingChecklist::default();
+        let adapters = [Some("Public Wi-Fi")];
+
+        let empty = TrackerRegistry::default();
+        let report = checklist.evaluate(
+            &empty,
+            &settings,
+            ChecklistContext {
+                public_networks: Some(&adapters),
+                has_hid_receiver: true,
+                ..ChecklistContext::default()
+            },
+        );
+        assert!(!report.status(NetworkProfilePublic).enabled);
+        assert!(!report.status(NetworkProfilePublic).visible());
+        assert_eq!(report.pending_bits() & NetworkProfilePublic.bit(), 0);
+
+        let mut trackers = TrackerRegistry::default();
+        tracker(
+            &mut trackers,
+            "hid:123456ABCDEF",
+            Some(Bone::UpperChest),
+            TrackerStatus::Active(ActiveStatus::Ok),
+        );
+        let hid_only = checklist.evaluate(
+            &trackers,
+            &settings,
+            ChecklistContext {
+                public_networks: Some(&adapters),
+                ..ChecklistContext::default()
+            },
+        );
+        assert!(!hid_only.status(NetworkProfilePublic).enabled);
+        assert!(!hid_only.status(NetworkProfilePublic).visible());
+
+        let saved_udp_offline = checklist.evaluate(
+            &trackers,
+            &settings,
+            ChecklistContext {
+                public_networks: Some(&adapters),
+                has_hid_receiver: true,
+                has_saved_udp: true,
+                ..ChecklistContext::default()
+            },
+        );
+        assert!(saved_udp_offline.status(NetworkProfilePublic).enabled);
+        assert!(saved_udp_offline.status(NetworkProfilePublic).visible());
+
+        tracker(
+            &mut trackers,
+            "udp:AA:BB:CC:DD:EE:01:0",
+            Some(Bone::LeftFoot),
+            TrackerStatus::Active(ActiveStatus::Ok),
+        );
+        let hybrid = checklist.evaluate(
+            &trackers,
+            &settings,
+            ChecklistContext {
+                public_networks: Some(&adapters),
+                has_hid_receiver: true,
+                ..ChecklistContext::default()
+            },
+        );
+        assert!(hybrid.status(NetworkProfilePublic).enabled);
+        assert!(hybrid.status(NetworkProfilePublic).visible());
+        assert_ne!(hybrid.pending_bits() & NetworkProfilePublic.bit(), 0);
     }
 }

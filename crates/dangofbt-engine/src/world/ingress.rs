@@ -836,7 +836,10 @@ impl World {
         let rollback_mounting =
             rejected_startup_handoff && !self.profiles.settings.save_mounting_reset();
         self.handoff_mark_reboot_invalidated(key);
-        self.glove.invalidate(key);
+        self.step_source_gap(key, StepGap::Source);
+        self.calibration
+            .resets
+            .clear_step_baseline(super::tracker_key_id(key));
         solver.clear_supine_foot_reset();
         if let Some(input) = self.inputs.get_mut(&key) {
             input.clear_accel_anomaly();
@@ -928,6 +931,9 @@ impl World {
 
     pub(super) fn detach(&mut self, key: TrackerKey, remove: bool, solver: &mut SkeletonSolver) {
         self.step_source_gap(key, StepGap::Source);
+        self.calibration
+            .resets
+            .clear_step_baseline(super::tracker_key_id(key));
         self.calibration.tap_detector.remove_tracker(key);
         if let Some(input) = self.inputs.remove(&key)
             && let Some(session) = self.sessions.get_mut(&input.channel.session)

@@ -22,7 +22,7 @@ use dangofbt_native_core::runtime_singleton::{
     StartupFailure, config_dir, try_shared_engine_handle, update_overlay_preferences,
 };
 use dangofbt_native_core::ui_prefs::{
-    DEFAULT_PREFERENCE_KEYS, OverlayPreferences, UPDATE_CHANNEL, load_preferences,
+    DEFAULT_PREFERENCE_KEYS, OverlayPreferences, UPDATE_CHANNEL, load_preferences_and_sync,
     normalized_preference,
 };
 use dangofbt_protocol::solarxr::{
@@ -72,7 +72,10 @@ impl DangoFbtEngineSession {
         startup_error: Option<StartupFailure>,
         config: ConfigStore,
     ) -> Self {
-        let preferences = load_preferences(&config);
+        let (preferences, should_persist_prefs) = load_preferences_and_sync(&config);
+        if should_persist_prefs && let Ok(json) = serde_json::to_vec_pretty(&preferences) {
+            let _ = config.save_ui_preferences(&json);
+        }
         let vrm_library = load_vrm_library(&config);
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();

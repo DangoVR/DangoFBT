@@ -1550,6 +1550,21 @@ impl World {
             .public_networks
             .as_ref()
             .map(|list| list.iter().map(|entry| entry.as_deref()).collect());
+        let has_connected_dongle = self.dongles.iter().any(|row| row.connected);
+        let has_saved_receiver = !self.profiles.devices.dongles.is_empty()
+            || self
+                .profiles
+                .devices
+                .trackers
+                .keys()
+                .any(|id| id.starts_with("hid:"));
+        let has_saved_udp = !self.profiles.devices.allowed_udp_devices.is_empty()
+            || self
+                .profiles
+                .devices
+                .trackers
+                .keys()
+                .any(|id| id.starts_with("udp:"));
         let context = ChecklistContext {
             steamvr_driver_connected: driver_connected,
             can_do_mounting_reset: self.calibration.mounting_available,
@@ -1562,6 +1577,8 @@ impl World {
             osc_tracking_disabled_in_vrchat: self.host_checklist.osc_tracking_disabled_in_vrchat,
             vrchat_settings_valid: self.host_checklist.vrchat_settings_valid,
             public_networks: public_refs.as_deref(),
+            has_hid_receiver: has_connected_dongle || has_saved_receiver,
+            has_saved_udp,
         };
         let report = self
             .checklist

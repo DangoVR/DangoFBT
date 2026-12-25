@@ -2,8 +2,9 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    BONE_COUNT, Bone, BoneSpace, FusionRestState, MonoTime, Point, PoseTime, RawRotation,
-    RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackingSpace, Vector, WorldSpace,
+    ActiveStatus, BONE_COUNT, Bone, BoneSpace, FusionRestState, MonoTime, Point, PoseTime,
+    RawRotation, RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackerStatus,
+    TrackingSpace, Vector, WorldSpace,
 };
 use dangofbt_solver::{
     AccelerationSample, ResetLifecycle, StepMotion, StepMountingAlgorithm, StepMountingStatus,
@@ -122,6 +123,21 @@ pub(super) fn held_hid_rotation(input: &TrackerInput, bone: Bone, at: MonoTime) 
         && rotation_within(input, at, MAX_STATIONARY_HOLD)
 }
 
+pub(super) fn full_reset_stationary_hid_rotation(
+    row: &dangofbt_state::TrackerSummary,
+    input: &TrackerInput,
+    bone: Bone,
+) -> bool {
+    bone != Bone::Head
+        && input.position.is_none()
+        && input.origin.policy().supports_wom_sleep()
+        && input
+            .raw
+            .is_some_and(|(_, raw)| raw.attitude().xyzw().iter().all(|v| v.is_finite()))
+        && (row.status == TrackerStatus::Active(ActiveStatus::Sleeping)
+            || (row.status == OK && hid_resting(row, input)))
+}
+
 fn hid_resting(row: &dangofbt_state::TrackerSummary, input: &TrackerInput) -> bool {
     let fw = &row.firmware_state;
     match fw.fusion_rest {
@@ -136,12 +152,12 @@ pub(super) fn held_step_baseline(
     input: &TrackerInput,
     stamp: PoseTime,
 ) -> bool {
-    let fw = &row.firmware_state;
-    if fw.tracker_rest.is_some() || fw.fusion_rest.is_some() {
-        return hid_resting(row, input);
+    if hid_resting(row, input) {
+        return true;
     }
     if let Some((t, accel)) = input.accel_history.latest()
-        && (t > stamp || (fresh(stamp.0, t.0) && accel.length() > 0.35))
+        && accel.length() > 0.35
+        && (t > stamp || fresh(stamp.0, t.0))
     {
         return false;
     }
@@ -151,32 +167,33 @@ pub(super) fn held_step_baseline(
 fn quiet_held_raw(input: &TrackerInput, at: MonoTime) -> bool {
     let mut anchor: Option<Rotation<SensorSpace, TrackingSpace>> = None;
     let mut count = 0usize;
-    let mut first = None;
-    let mut last = None;
-    for &(stamp, raw) in &input.raw_rot_history.samples {
-        if !at
-            .checked_since(stamp.0)
-            .is_some_and(|age| age <= MAX_STATIONARY_HOLD)
-        {
+    let mut earliest = None;
+    let mut latest = None;
+    for &(stamp, raw) in input.raw_rot_history.samples.iter().rev() {
+        let Some(age) = at.checked_since(stamp.0) else {
             continue;
+        };
+        if age > MAX_STATIONARY_HOLD {
+            break;
         }
         let rotation = raw.attitude();
         if !rotation.xyzw().iter().all(|v| v.is_finite()) {
             return false;
         }
-        if let Some(prev) = anchor
-            && prev.angle_between(rotation) > 4.0_f32.to_radians()
-        {
-            return false;
+        if let Some(target) = anchor {
+            if target.angle_between(rotation) > 4.0_f32.to_radians() {
+                break;
+            }
+        } else {
+            anchor = Some(rotation);
+            latest = Some(stamp.0);
         }
-        anchor.get_or_insert(rotation);
         count += 1;
-        first.get_or_insert(stamp.0);
-        last = Some(stamp.0);
+        earliest = Some(stamp.0);
     }
     count >= 2
-        && first
-            .zip(last)
+        && earliest
+            .zip(latest)
             .and_then(|(a, b)| b.checked_since(a))
             .is_some_and(|span| span >= Duration::from_millis(100))
 }
@@ -336,11 +353,15 @@ impl World {
                 || input.position.is_some()
                 || row.status != OK
                 || !self.step_rotation_available(row, input, at, Some(&ResetKind::MountingStep))
-                || self.calibration.resets.has_step_baseline(
-                    tracker_key_id(row.key),
-                    bone,
-                    input.calibration,
-                )
+                || (!self
+                    .trackers
+                    .calibration(row.key)
+                    .is_some_and(|cal| cal.needs_full_reset)
+                    && self.calibration.resets.has_step_baseline(
+                        tracker_key_id(row.key),
+                        bone,
+                        input.calibration,
+                    ))
         })
     }
 

@@ -1,7 +1,7 @@
-import { cleanup, computed, LayoutAnimation, PanResponder, reduceMotion, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../checklist";
 import type { AppRouter, EngineStore, Translate } from "../../store";
-import { Button, Dialog, Icon, IconButton, Input, Tooltip } from "../../ui";
+import { Button, clampPaneWidth, Dialog, Icon, IconButton, Input, PaneResizeHandle, Tooltip } from "../../ui";
 
 const sidebarTransitionMs = 160;
 
@@ -12,11 +12,12 @@ export const SIDEBAR_MAIN_RESERVE_PX = 480;
 
 /** Clamps a requested sidebar width to `[280, 720]` while reserving space for navigation and Home content. */
 export function clampSidebarWidth(requestedWidth: number, windowWidth: number): number {
-  const maxAllowed = Number.isFinite(windowWidth) && windowWidth > 0
-    ? Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(windowWidth - SIDEBAR_MAIN_RESERVE_PX)))
-    : SIDEBAR_MAX_WIDTH;
-  const target = Number.isFinite(requestedWidth) ? Math.round(requestedWidth) : SIDEBAR_DEFAULT_WIDTH;
-  return Math.min(maxAllowed, Math.max(SIDEBAR_MIN_WIDTH, target));
+  return clampPaneWidth(requestedWidth, windowWidth, {
+    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    minWidth: SIDEBAR_MIN_WIDTH,
+    maxWidth: SIDEBAR_MAX_WIDTH,
+    reservePx: SIDEBAR_MAIN_RESERVE_PX,
+  });
 }
 
 export interface SidebarResizeHandleProps {
@@ -32,102 +33,18 @@ export interface SidebarResizeHandleProps {
 }
 
 export function SidebarResizeHandle(props: SidebarResizeHandleProps) {
-  const hovered = signal(false);
-  const dragging = signal(false);
-  let handleRef: ViewRef | undefined;
-  let startWidth = SIDEBAR_DEFAULT_WIDTH;
-  let lastWidth = SIDEBAR_DEFAULT_WIDTH;
-  let moved = false;
-  let lastTapMs = 0;
-
-  const delta = (dx: number) => (props.widthDelta ? props.widthDelta(dx) : -dx);
-
-  cleanup(() => {
-    if (dragging()) props.onCancel();
-  });
-
-  const panResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onShouldBlockNativeResponder: () => true,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
-      startWidth = props.getStartWidth();
-      lastWidth = startWidth;
-      moved = false;
-      dragging.set(true);
-    },
-    onPanResponderMove: (_e, g) => {
-      if (!moved && Math.abs(g.dx) < 2) return;
-      moved = true;
-      lastWidth = props.clampWidth(Math.round(startWidth + delta(g.dx)));
-      props.onDrag(lastWidth);
-    },
-    onPanResponderRelease: () => {
-      dragging.set(false);
-      if (moved) {
-        props.onCommit(lastWidth);
-      } else {
-        props.onCancel();
-      }
-    },
-    onPanResponderTerminate: () => {
-      dragging.set(false);
-      if (moved) {
-        props.onCommit(lastWidth);
-      } else {
-        props.onCancel();
-      }
-    },
-  });
-
   return (
-    <View
-      ref={(node) => { handleRef = node; }}
+    <PaneResizeHandle
       testID="sidebar-resize-handle"
-      focusable
-      role="adjustable"
-      accessibilityLabel={props.t("sidebar-resize")}
-      tooltip={<Tooltip label={props.t("sidebar-resize")} />}
-      class="w-2 shrink-0 self-stretch items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-      hitSlop={{ left: 3, right: 3 }}
-      style={{ cursor: "col-resize" }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      onPress={(e) => {
-        handleRef?.focus();
-        if (moved) return;
-        const now = Date.now();
-        if (e.clickCount >= 2 || now - lastTapMs < 350) {
-          lastTapMs = 0;
-          props.onReset();
-        } else {
-          lastTapMs = now;
-        }
-      }}
-      captureKeys={["left", "right", "home", "backspace", "delete", "enter"]}
-      onKeyDown={(e) => {
-        const step = e.modifiers.shift ? 32 : 16;
-        if (e.key === "ArrowLeft") {
-          props.onCommit(props.clampWidth(props.getStartWidth() + delta(-step)));
-        } else if (e.key === "ArrowRight") {
-          props.onCommit(props.clampWidth(props.getStartWidth() + delta(step)));
-        } else if (e.key === "Home" || e.key === "Backspace" || e.key === "Delete" || e.key === "Enter") {
-          props.onReset();
-        }
-      }}
-      {...panResponder.panHandlers}
-    >
-      <View
-        class={`w-1 h-10 rounded-full transition duration-120 ease-out ${
-          dragging()
-            ? "bg-primary"
-            : hovered()
-              ? "bg-muted-foreground/70"
-              : "bg-border/60"
-        }`}
-      />
-    </View>
+      label={props.t("sidebar-resize")}
+      getStartWidth={props.getStartWidth}
+      clampWidth={props.clampWidth}
+      widthDelta={(dx) => (props.widthDelta ? props.widthDelta(dx) : -dx)}
+      onDrag={props.onDrag}
+      onCommit={props.onCommit}
+      onCancel={props.onCancel}
+      onReset={props.onReset}
+    />
   );
 }
 
