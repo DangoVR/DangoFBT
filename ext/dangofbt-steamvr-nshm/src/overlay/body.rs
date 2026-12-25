@@ -59,17 +59,23 @@ struct Reading {
     mount: Option<(TrackerKey, [f32; 3])>,
     parent_offset: f32,
     child_offset: f32,
+    parent_forward_offset: f32,
+    child_forward_offset: f32,
 }
 
 impl Reading {
     fn write(self, value: &mut Value) {
-        let cm = |m: f32| (m * 1000.0).round() / 10.0;
+        let cm = |m: f32| {
+            let v = (m * 1000.0).round() / 10.0;
+            if v == 0.0 { 0.0 } else { v }
+        };
         let diff = self.probe - self.target;
         value["probeCm"] = cm(self.probe.0[1]).into();
         value["targetCm"] = cm(self.target.0[1]).into();
         value["deltaCm"] = cm(diff.0[1]).into();
         value["distanceCm"] = cm(diff.length()).into();
         value["horizontalCm"] = cm(diff.0[0].hypot(diff.0[2])).into();
+        value["parentForwardCm"] = cm(self.parent_forward_offset).into();
         if let Some((_, local)) = self.mount {
             value["localCm"] = json!(local.map(cm));
         }
@@ -359,16 +365,19 @@ impl Session {
         });
         self.state = "ready";
         let error = probe - target;
-        let parent_offset = self.bone.parent().map_or(0.0, |parent| {
-            let rotation = pose.bones[parent.index()].rotation;
-            match self.bone {
-                Bone::LeftUpperArm
-                | Bone::RightUpperArm
-                | Bone::LeftUpperLeg
-                | Bone::RightUpperLeg => error.dot(rotation.rotate_vector(Vector::X)),
-                _ => -error.dot(rotation.rotate_vector(Vector::Y)),
-            }
-        });
+        let (parent_offset, parent_forward_offset) =
+            self.bone.parent().map_or((0.0, 0.0), |parent| {
+                let rotation = pose.bones[parent.index()].rotation;
+                let parent_offset = match self.bone {
+                    Bone::LeftUpperArm
+                    | Bone::RightUpperArm
+                    | Bone::LeftUpperLeg
+                    | Bone::RightUpperLeg => error.dot(rotation.rotate_vector(Vector::X)),
+                    _ => -error.dot(rotation.rotate_vector(Vector::Y)),
+                };
+                let parent_forward_offset = -error.dot(rotation.rotate_vector(Vector::Z));
+                (parent_offset, parent_forward_offset)
+            });
         // The trigger reports the displayed frame, which may trail the current solve.
         self.recent
             .retain(|(_, at, _)| now.duration_since(*at) < FRESH);
@@ -381,6 +390,8 @@ impl Session {
                 mount,
                 parent_offset,
                 child_offset: -error.dot(bone.rotation.rotate_vector(Vector::Y)),
+                parent_forward_offset,
+                child_forward_offset: -error.dot(bone.rotation.rotate_vector(Vector::Z)),
             },
         ));
     }
@@ -721,6 +732,8 @@ mod tests {
         assert_eq!(rows[0]["bone"], "UPPER_LEG");
         assert!(rows[0]["after"].is_null());
         assert_eq!(rows[1]["bone"], "LOWER_LEG");
+        assert_eq!(rows[2]["bone"], "FOOT_SHIFT");
+        assert_eq!(rows[2]["after"], 0.0);
         assert!(session.measurements.command(epoch, 8).is_none());
         let Some(Command::SetBoneProportions {
             epoch: ProfileEpoch(2),
@@ -730,7 +743,13 @@ mod tests {
         else {
             panic!("missing lower leg update");
         };
-        assert_eq!(&*updates, &[(Box::<str>::from("LOWER_LEG"), 0.4)]);
+        assert_eq!(
+            &*updates,
+            &[
+                (Box::<str>::from("LOWER_LEG"), 0.4),
+                (Box::<str>::from("FOOT_SHIFT"), 0.0),
+            ]
+        );
         session.layers = serde_json::from_value(json!({
             "physical": false, "game": false, "bindings": true, "preview": true
         }))
@@ -1043,5 +1062,95 @@ mod tests {
             panic!("expected HIPS_WIDTH update command");
         };
         assert_eq!(&*updates, &[(Box::<str>::from("HIPS_WIDTH"), 0.303)]);
+    }
+
+    #[test]
+    fn knee_and_ankle_marks_measure_foot_shift_and_cancel_shared_fore_aft_drift() {
+        let epoch = ProfileEpoch(4);
+        let select = |bone| {
+            Session::new(
+                json!({"hand": "right", "mode": "joint", "bone": bone, "tipCm": [0, 0, 0]}),
+                epoch,
+            )
+            .unwrap()
+        };
+        let mut pose = PoseFrame {
+            sequence: 1,
+            solved_at: PoseTime(MonoTime::ZERO),
+            profile_epoch: epoch,
+            topology_revision: Revision(1),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        // Shin yawed 90 deg around +Y so local -Z (forward) points along world -X.
+        let shin_rot = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let knee = Point::new(0.0, 0.50, 0.0);
+        let ankle = knee
+            + shin_rot.rotate_vector(SkeletonProportions::DEFAULT.tail_offset(Bone::LeftLowerLeg));
+        pose.bones[Bone::LeftLowerLeg.index()] = BoneState::new(knee, ankle, shin_rot);
+        pose.bones[Bone::LeftFoot.index()] = BoneState::new(
+            ankle,
+            ankle
+                + shin_rot.rotate_vector(SkeletonProportions::DEFAULT.tail_offset(Bone::LeftFoot)),
+            shin_rot,
+        );
+        let mut meta = FallbackFrameMeta {
+            room_head: true,
+            room_controllers: [
+                None,
+                Some(RoomController {
+                    position: Point::ORIGIN,
+                    rotation: Rotation::IDENTITY,
+                }),
+            ],
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let mut frame = BodyFrame::default();
+
+        // Test positive, negative, and zero FOOT_SHIFT with a shared +4 cm fore-aft drift
+        // along local -Z (world -X) applied to both knee and ankle probes.
+        for (expected_shift, extra_ankle_forward) in
+            [(0.015_f32, 0.035_f32), (-0.055, -0.035), (0.0, 0.02)]
+        {
+            let mut body = BodyCheck {
+                session: Some(select("LeftLowerLeg")),
+                ..Default::default()
+            };
+            let shared_drift = Vector::new(-0.04, 0.0, 0.0);
+            meta.room_controllers[1].as_mut().unwrap().position = knee + shared_drift;
+            frame.sample += 1;
+            body.session
+                .as_mut()
+                .unwrap()
+                .sample(&mut frame, &pose, &meta, &[], 1.7, now);
+            body.capture(frame.sample, now);
+
+            let s = body.session.as_mut().unwrap();
+            s.select(select("LeftFoot"));
+            meta.room_controllers[1].as_mut().unwrap().position =
+                ankle + shared_drift + Vector::new(-extra_ankle_forward, 0.0, 0.0);
+            frame.sample += 1;
+            s.sample(&mut frame, &pose, &meta, &[], 1.7, now);
+            let status_before = s.status();
+            assert!(
+                (status_before["parentForwardCm"].as_f64().unwrap()
+                    - ((0.04 + extra_ankle_forward) * 100.0) as f64)
+                    .abs()
+                    < 0.15
+            );
+            body.capture(frame.sample, now);
+
+            let s = body.session.as_ref().unwrap();
+            let Some(Command::SetBoneProportions { updates, .. }) =
+                s.measurements.command(epoch, frame.sample)
+            else {
+                panic!("expected FOOT_SHIFT update for {expected_shift}");
+            };
+            assert_eq!(
+                &*updates,
+                &[(Box::<str>::from("FOOT_SHIFT"), expected_shift)]
+            );
+        }
     }
 }

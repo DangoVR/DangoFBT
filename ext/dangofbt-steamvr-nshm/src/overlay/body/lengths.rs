@@ -115,17 +115,34 @@ impl Measurements {
         Some(estimate)
     }
 
+    fn measure_signed(&self, start: Bone, end: Bone, before: f32) -> Option<Estimate> {
+        let from = Estimate::endpoint(self.marks.get(&start)?, |r| r.child_forward_offset);
+        let to = Estimate::endpoint(self.marks.get(&end)?, |r| r.parent_forward_offset);
+        let value = before + (to.value - from.value);
+        let mut estimate = from.combine(to, value);
+        estimate.valid &= (-0.20..=0.20).contains(&value);
+        Some(estimate)
+    }
+
     fn suggest(
         &self,
         bone: &'static str,
         before: f32,
         start: Bone,
         end: Bone,
+        signed: bool,
     ) -> Option<Suggestion> {
+        let measure = |s, e| {
+            if signed {
+                self.measure_signed(s, e, before)
+            } else {
+                self.measure(s, e, before)
+            }
+        };
         let limb = start.mirror().is_some_and(|other| other != end);
-        let first = self.measure(start, end, before);
+        let first = measure(start, end);
         let second = if limb {
-            self.measure(start.mirror()?, end.mirror()?, before)
+            measure(start.mirror()?, end.mirror()?)
         } else {
             None
         };
@@ -148,8 +165,9 @@ impl Measurements {
             spread,
             valid,
         } = estimate;
-        let mm = (value * 1000.0).round();
-        let after = if !valid || spread > MAX_SPREAD + 1e-6 || mm <= 0.0 {
+        let raw_mm = (value * 1000.0).round();
+        let mm = if raw_mm == 0.0 { 0.0 } else { raw_mm };
+        let after = if !valid || spread > MAX_SPREAD + 1e-6 || (!signed && mm <= 0.0) {
             None
         } else if (before * 1000.0).round() == mm {
             Some(before)
@@ -181,24 +199,55 @@ impl Measurements {
         self.rows.clear();
         self.updates.clear();
         let mut p = self.baseline;
-        for (bone, field, start, end) in [
-            ("UPPER_LEG", &mut p.upper_leg, LeftUpperLeg, LeftLowerLeg),
-            ("LOWER_LEG", &mut p.lower_leg, LeftLowerLeg, LeftFoot),
-            ("UPPER_ARM", &mut p.upper_arm, LeftUpperArm, LeftLowerArm),
-            ("LOWER_ARM", &mut p.lower_arm, LeftLowerArm, LeftHand),
+        for (bone, field, start, end, signed) in [
+            (
+                "UPPER_LEG",
+                &mut p.upper_leg,
+                LeftUpperLeg,
+                LeftLowerLeg,
+                false,
+            ),
+            ("LOWER_LEG", &mut p.lower_leg, LeftLowerLeg, LeftFoot, false),
+            (
+                "FOOT_SHIFT",
+                &mut p.foot_shift,
+                LeftLowerLeg,
+                LeftFoot,
+                true,
+            ),
+            (
+                "UPPER_ARM",
+                &mut p.upper_arm,
+                LeftUpperArm,
+                LeftLowerArm,
+                false,
+            ),
+            ("LOWER_ARM", &mut p.lower_arm, LeftLowerArm, LeftHand, false),
             (
                 "SHOULDERS_WIDTH",
                 &mut p.shoulders_width,
                 LeftUpperArm,
                 RightUpperArm,
+                false,
             ),
-            ("HIPS_WIDTH", &mut p.hips_width, LeftUpperLeg, RightUpperLeg),
+            (
+                "HIPS_WIDTH",
+                &mut p.hips_width,
+                LeftUpperLeg,
+                RightUpperLeg,
+                false,
+            ),
         ] {
-            let Some(mut row) = self.suggest(bone, *field, start, end) else {
+            let Some(mut row) = self.suggest(bone, *field, start, end, signed) else {
                 continue;
             };
             if let Some(after) = row.after.filter(|v| *v != row.before) {
-                if after <= 2.5 {
+                let in_range = if signed {
+                    (-0.5..=0.5).contains(&after)
+                } else {
+                    after <= 2.5
+                };
+                if in_range {
                     *field = after;
                     self.updates.push((bone, after));
                 } else {
@@ -209,7 +258,7 @@ impl Measurements {
             self.rows.push(row);
         }
         let torso = p.upper_chest + p.lower_chest + p.upper_waist + p.lower_waist + p.hip;
-        if let Some(mut row) = self.suggest("TORSO", torso, UpperChest, Hip) {
+        if let Some(mut row) = self.suggest("TORSO", torso, UpperChest, Hip, false) {
             if let Some(after) = row.after.filter(|v| *v != torso) {
                 let scale = after / torso;
                 let parts = [
@@ -280,6 +329,20 @@ mod tests {
             probe: Point::new(0.0, -offset, 0.0),
             parent_offset: offset,
             child_offset: offset,
+            parent_forward_offset: 0.0,
+            child_forward_offset: 0.0,
+            mount: None,
+        }
+    }
+
+    fn forward_contact(forward: f32) -> Reading {
+        Reading {
+            target: Point::new(0.0, 0.0, 0.0),
+            probe: Point::new(0.0, 0.0, -forward),
+            parent_offset: 0.0,
+            child_offset: 0.0,
+            parent_forward_offset: forward,
+            child_forward_offset: forward,
             mount: None,
         }
     }
@@ -333,5 +396,91 @@ mod tests {
             panic!("missing lower arm update");
         };
         assert_eq!(&*updates, &[(Box::<str>::from("LOWER_ARM"), 0.29)]);
+    }
+
+    #[test]
+    fn foot_shift_supports_positive_negative_and_zero_suggestions_and_cancels_knee_drift() {
+        // Default baseline foot_shift is -0.02.
+        // Positive result: shared +0.03 knee drift plus +0.055 ankle forward -> -0.02 + 0.055 = +0.035.
+        let mut m = Measurements::default();
+        m.capture(LeftLowerLeg, 1, forward_contact(0.03));
+        m.capture(LeftFoot, 2, forward_contact(0.085));
+        let row = m.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.before, -0.02);
+        assert_eq!(row.after, Some(0.035));
+        assert_eq!(row.confidence, "single");
+        assert_eq!(m.preview().unwrap().foot_shift, 0.035);
+        let Some(Command::SetBoneProportions { updates, .. }) = m.command(ProfileEpoch(1), 2)
+        else {
+            panic!("missing positive FOOT_SHIFT update");
+        };
+        assert_eq!(&*updates, &[(Box::<str>::from("FOOT_SHIFT"), 0.035)]);
+
+        // Negative result starting from 0.0 baseline (ensuring no divide-by-zero or mm <= 0 rejection).
+        let mut m = Measurements::new(SkeletonProportions {
+            foot_shift: 0.0,
+            ..SkeletonProportions::DEFAULT
+        });
+        m.capture(RightLowerLeg, 1, forward_contact(0.02));
+        m.capture(RightFoot, 2, forward_contact(-0.025));
+        let row = m.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.before, 0.0);
+        assert_eq!(row.after, Some(-0.045));
+        assert_eq!(row.left, None);
+        assert!((row.right.unwrap() - (-0.045)).abs() < 1e-6);
+        let Some(Command::SetBoneProportions { updates, .. }) = m.command(ProfileEpoch(1), 2)
+        else {
+            panic!("missing negative FOOT_SHIFT update");
+        };
+        assert_eq!(&*updates, &[(Box::<str>::from("FOOT_SHIFT"), -0.045)]);
+
+        // Exact zero result from non-zero baseline (-0.02 -> 0.0).
+        let mut m = Measurements::default();
+        m.capture(LeftLowerLeg, 1, forward_contact(-0.01));
+        m.capture(LeftFoot, 2, forward_contact(0.01));
+        let row = m.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.after, Some(0.0));
+        assert_eq!(row.after.unwrap().to_bits(), 0.0_f32.to_bits());
+        let Some(Command::SetBoneProportions { updates, .. }) = m.command(ProfileEpoch(1), 2)
+        else {
+            panic!("missing zero FOOT_SHIFT update");
+        };
+        assert_eq!(&*updates, &[(Box::<str>::from("FOOT_SHIFT"), 0.0)]);
+    }
+
+    #[test]
+    fn foot_shift_enforces_anatomical_bounds_and_bilateral_agreement() {
+        // Out of (-0.20..=0.20) anatomical range is rejected as unstable.
+        let mut m = Measurements::new(SkeletonProportions {
+            foot_shift: -0.15,
+            ..SkeletonProportions::DEFAULT
+        });
+        m.capture(LeftLowerLeg, 1, forward_contact(0.02));
+        m.capture(LeftFoot, 2, forward_contact(-0.04)); // value = -0.21
+        let row = m.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.after, None);
+        assert_eq!(row.confidence, "unstable");
+        assert!(m.command(ProfileEpoch(1), 2).is_none());
+
+        // Bilateral agreement averages both sides; asymmetry > MAX_ASYMMETRY blocks update.
+        let mut m = Measurements::default();
+        m.capture(LeftLowerLeg, 1, forward_contact(0.0));
+        m.capture(LeftFoot, 2, forward_contact(-0.02)); // left = -0.04
+        m.capture(RightLowerLeg, 3, forward_contact(0.0));
+        m.capture(RightFoot, 4, forward_contact(-0.04)); // right = -0.06, diff = 0.02 <= 0.04
+        let row = m.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.after, Some(-0.05));
+        assert!((row.left.unwrap() - (-0.04)).abs() < 1e-6);
+        assert!((row.right.unwrap() - (-0.06)).abs() < 1e-6);
+
+        let mut asym = Measurements::default();
+        asym.capture(LeftLowerLeg, 1, forward_contact(0.0));
+        asym.capture(LeftFoot, 2, forward_contact(0.03)); // left = +0.01
+        asym.capture(RightLowerLeg, 3, forward_contact(0.0));
+        asym.capture(RightFoot, 4, forward_contact(-0.03)); // right = -0.05, diff = 0.06 > 0.04
+        let row = asym.rows.iter().find(|r| r.bone == "FOOT_SHIFT").unwrap();
+        assert_eq!(row.after, None);
+        assert_eq!(row.confidence, "unstable");
+        assert!(asym.command(ProfileEpoch(1), 4).is_none());
     }
 }

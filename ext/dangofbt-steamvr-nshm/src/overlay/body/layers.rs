@@ -1,10 +1,45 @@
 use dangofbt_domain::{
-    Bone, FallbackFrameMeta, GameOffsets, PoseFrame, SkeletonProportions, Vector, game_pose,
+    Bone, BoneSpace, FallbackFrameMeta, GameOffsets, Point, PoseFrame, Rotation,
+    SkeletonProportions, Vector, WorldSpace, game_pose,
 };
 use dangofbt_overlay::BodyFrame;
 use serde::Deserialize;
 
 use super::mm;
+
+fn big_toe(bone: Bone) -> Option<Bone> {
+    match bone {
+        Bone::LeftFoot => Some(Bone::LeftBigToe),
+        Bone::RightFoot => Some(Bone::RightBigToe),
+        _ => None,
+    }
+}
+
+fn push_foot_segments(
+    dst: &mut Vec<[[i32; 3]; 2]>,
+    head: Point<WorldSpace>,
+    tail: Point<WorldSpace>,
+    rotation: Rotation<BoneSpace, WorldSpace>,
+    big_toe_tail: Option<Point<WorldSpace>>,
+) {
+    if head == tail {
+        return;
+    }
+    let local = rotation.inverse().rotate_vector(tail - head);
+    let drop = (-local.0[1]).max(0.0);
+    let len = (-local.0[2]).max(0.0);
+    if drop > 0.005 && len > 0.01 {
+        let heel = head + rotation.rotate_vector(Vector::new(0.0, -drop, 0.30 * len));
+        dst.push([mm(head.0), mm(heel.0)]);
+        dst.push([mm(heel.0), mm(tail.0)]);
+    }
+    dst.push([mm(head.0), mm(tail.0)]);
+    if let Some(toe) = big_toe_tail
+        && toe != tail
+    {
+        dst.push([mm(tail.0), mm(toe.0)]);
+    }
+}
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub(super) struct Layers {
@@ -46,7 +81,16 @@ impl Layers {
         if self.physical {
             for bone in Bone::ALL.into_iter().take_while(|&b| b <= RightHand) {
                 let b = &bones[bone.index()];
-                if b.head != b.tail {
+                if let Some(toe_bone) = big_toe(bone) {
+                    let toe = &bones[toe_bone.index()];
+                    push_foot_segments(
+                        &mut frame.segments,
+                        b.head,
+                        b.tail,
+                        b.rotation,
+                        (toe.head != toe.tail).then_some(toe.tail),
+                    );
+                } else if b.head != b.tail {
                     frame.segments.push([mm(b.head.0), mm(b.tail.0)]);
                 }
                 if matches!(bone, LeftUpperLeg | RightUpperLeg) {
@@ -118,7 +162,11 @@ impl Layers {
             let anchor = if i < 2 {
                 chest
             } else {
-                frame.game.push([mm(end.0), mm(game.points[i - 1].tail.0)]);
+                let foot = &game.points[i - 1];
+                let toe = &bones[if i == 2 { LeftBigToe } else { RightBigToe }.index()];
+                let big_toe_tail =
+                    (toe.head != toe.tail).then(|| foot.tail + (toe.tail - toe.head));
+                push_foot_segments(&mut frame.game, end, foot.tail, foot.rotation, big_toe_tail);
                 game.points[0].tail
             };
             links[i] = [mm(anchor.0), mm(root.0)];
@@ -150,7 +198,19 @@ pub(super) fn project_preview(
         let delta = proposed.tail_offset(bone) - baseline.tail_offset(bone);
         shifts[bone.index()] = shift + b.rotation.rotate_vector(delta);
         let tail = b.tail + shifts[bone.index()];
-        if head != tail {
+        if let Some(toe_bone) = big_toe(bone) {
+            let toe = &pose.bones[toe_bone.index()];
+            let big_toe_tail = (toe.head != toe.tail).then(|| {
+                let head_delta =
+                    (proposed.head_offset(toe_bone) - baseline.head_offset(toe_bone)).into_space();
+                let tail_delta = proposed.tail_offset(toe_bone) - baseline.tail_offset(toe_bone);
+                toe.tail
+                    + shifts[bone.index()]
+                    + b.rotation.rotate_vector(head_delta)
+                    + toe.rotation.rotate_vector(tail_delta)
+            });
+            push_foot_segments(&mut frame.game, head, tail, b.rotation, big_toe_tail);
+        } else if head != tail {
             frame.game.push([mm(head.0), mm(tail.0)]);
         }
         if hip_link {
@@ -222,6 +282,8 @@ mod tests {
             [[0, 1260, 0], [0, 1260, 130]],
             [[0, 1260, 0], [0, 1260, -130]],
             [[0, 820, 130], [20, 360, 130]],
+            [[20, 360, 130], [20, 290, 165]],
+            [[20, 290, 165], [20, 290, 15]],
             [[20, 360, 130], [20, 290, 15]],
             [[0, 1850, 200], [320, 1850, 200]],
             [[320, 1570, 200], [320, 1497, 200]],
@@ -230,5 +292,119 @@ mod tests {
             assert!(frame.game.contains(&segment), "{segment:?}");
         }
         assert!(frame.segments.contains(&[[0, 1304, 0], [0, 1304, 115]]));
+    }
+
+    #[test]
+    fn standing_foot_renders_level_sole_and_toe_across_all_layers() {
+        use Bone::*;
+        let baseline = SkeletonProportions::DEFAULT;
+        let mut pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let yaw = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let root = Point::new(0.0, 1.5, 0.0);
+        for &bone in &Bone::ALL {
+            let head = bone.parent().map_or(root, |p| {
+                let parent = &pose.bones[p.index()];
+                let offset = baseline.head_offset(bone).into_space();
+                parent.tail + parent.rotation.rotate_vector(offset)
+            });
+            let rotation = match bone {
+                RightFoot | RightBigToe => yaw,
+                _ => Rotation::IDENTITY,
+            };
+            let tail = head + rotation.rotate_vector(baseline.tail_offset(bone));
+            pose.bones[bone.index()] = BoneState::new(head, tail, rotation);
+        }
+        // Shift the entire pose vertically so the standing left foot rests exactly on floor y = 0.
+        let floor_shift = Vector::new(0.0, -pose.bones[LeftFoot.index()].tail.0[1], 0.0);
+        for bone in &mut pose.bones {
+            bone.head = bone.head + floor_shift;
+            bone.tail = bone.tail + floor_shift;
+        }
+        let left_ankle = mm(pose.bones[LeftFoot.index()].head.0);
+        let left_ball = mm(pose.bones[LeftFoot.index()].tail.0);
+        let left_toe = mm(pose.bones[LeftBigToe.index()].tail.0);
+        let left_heel = [
+            left_ankle[0],
+            0,
+            left_ankle[2] + (0.30 * baseline.foot_length * 1000.0).round() as i32,
+        ];
+        assert_eq!(left_ball[1], 0);
+        assert_eq!(left_toe[1], 0);
+
+        let right_ankle = mm(pose.bones[RightFoot.index()].head.0);
+        let right_ball = mm(pose.bones[RightFoot.index()].tail.0);
+        let right_heel = [
+            right_ankle[0] + (0.30 * baseline.foot_length * 1000.0).round() as i32,
+            0,
+            right_ankle[2],
+        ];
+        assert_eq!(right_ball[1], 0);
+
+        // Physical + game layers.
+        let mut frame = BodyFrame::default();
+        Layers {
+            physical: true,
+            game: true,
+            bindings: false,
+            preview: false,
+        }
+        .project(&mut frame, &pose, &Default::default(), &Default::default());
+
+        for segment in [
+            [left_ankle, left_heel],
+            [left_heel, left_ball],
+            [left_ankle, left_ball],
+            [left_ball, left_toe],
+            [right_ankle, right_heel],
+            [right_heel, right_ball],
+            [right_ankle, right_ball],
+        ] {
+            assert!(
+                frame.segments.contains(&segment),
+                "physical missing {segment:?}"
+            );
+        }
+
+        let left_game_toe = mm((pose.bones[LeftFoot.index()].tail
+            + (pose.bones[LeftBigToe.index()].tail - pose.bones[LeftBigToe.index()].head))
+            .0);
+        assert_eq!(left_game_toe[1], 0);
+        for segment in [
+            [left_ankle, left_heel],
+            [left_heel, left_ball],
+            [left_ankle, left_ball],
+            [left_ball, left_game_toe],
+            [right_ankle, right_heel],
+            [right_heel, right_ball],
+            [right_ankle, right_ball],
+        ] {
+            assert!(frame.game.contains(&segment), "game missing {segment:?}");
+        }
+
+        // Preview layer parity with unchanged baseline (including toes), plus foot_shift delta.
+        project_preview(&mut frame, &pose, &baseline, &baseline);
+        assert_eq!(frame.game, frame.segments);
+
+        let proposed = SkeletonProportions {
+            foot_shift: baseline.foot_shift + 0.03,
+            ..baseline
+        };
+        project_preview(&mut frame, &pose, &baseline, &proposed);
+        let shifted = |p: [i32; 3]| [p[0], p[1], p[2] - 30];
+        for segment in [
+            [shifted(left_ankle), shifted(left_heel)],
+            [shifted(left_heel), shifted(left_ball)],
+            [shifted(left_ankle), shifted(left_ball)],
+            [shifted(left_ball), shifted(left_toe)],
+        ] {
+            assert!(frame.game.contains(&segment), "preview missing {segment:?}");
+        }
     }
 }
