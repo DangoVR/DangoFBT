@@ -1483,6 +1483,62 @@ mod tests {
         }
     }
 
+    fn leg_proportions(hips_width: f32, foot_shift: f32) -> SkeletonProportions {
+        SkeletonProportions {
+            hips_width,
+            upper_leg: 0.374_668_36,
+            lower_leg: 0.367_491,
+            foot_distance: 0.065,
+            foot_length: 0.144,
+            foot_shift,
+            ..SkeletonProportions::for_eye_height(Metres(1.44))
+        }
+    }
+
+    #[test]
+    fn seated_butterfly_preserves_tracked_ankles_across_opposing_thigh_rotations() {
+        let proportions = leg_proportions(0.186_915_49, -0.039);
+        let at = pose_time(0);
+        let pitch = |degrees: f32| LocalRotation::from_axis_angle(Vector::X, degrees.to_radians());
+        let seated = Orientation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        for thigh_angle in [59.0_f32, 64.0] {
+            let (out, forward) = thigh_angle.to_radians().sin_cos();
+            let (inward, reach) = 65_f32.to_radians().sin_cos();
+            let half_gap = 0.5 * proportions.hips_width + proportions.upper_leg * out
+                - proportions.lower_leg * inward
+                + proportions.foot_shift * reach;
+            let depth = proportions.upper_leg * forward
+                + proportions.lower_leg * reach
+                + proportions.foot_shift * inward;
+            for turnout in [89.99_f32, 90.01] {
+                let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+                s.set_proportions(proportions);
+                s.set_position(Bone::Head, Point::new(0.0, 0.90, 0.0));
+                for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+                    s.set_rotation(bone, at, Orientation::IDENTITY);
+                }
+                for (side, [thigh, shin, foot]) in [1.0, -1.0].into_iter().zip(LEGS) {
+                    let leg = seated
+                        * LocalRotation::from_axis_angle(Vector::Y, side * turnout.to_radians());
+                    s.set_rotation(thigh, at, leg * pitch(thigh_angle));
+                    s.set_rotation(shin, at, leg * pitch(-65.0));
+                    s.set_rotation(foot, at, leg * pitch(-90.0));
+                }
+                let pose = s.step(at, Duration::from_millis(4));
+                let pelvis = pose[Bone::Hip.index()].tail;
+                for (side, [_, _, foot]) in [-1.0, 1.0].into_iter().zip(LEGS) {
+                    let ankle = pelvis + Vector::new(side * half_gap, 0.0, -depth);
+                    let error = pose[foot.index()].head.distance(ankle);
+                    assert!(error < 0.001, "{foot:?} at {turnout}°: {error} m");
+                }
+                let [left, right] = LEGS.map(|[_, _, foot]| pose[foot.index()].tail);
+                let gap = left.distance(right);
+                let expected = 2.0 * (half_gap - proportions.foot_distance);
+                assert!((gap - expected).abs() < 0.001, "{turnout}°: {gap} m");
+            }
+        }
+    }
+
     #[test]
     fn supine_reset_survives_butterfly_leg_raises_and_preserves_subsequent_turnout() {
         let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
@@ -1535,6 +1591,46 @@ mod tests {
                     assert!(error < 0.1, "{foot:?} at {ms}: {error} degrees");
                     assert!(state.head.distance(rest[side]) < 0.005);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn lying_knee_preserves_tracked_flexion_on_the_floor_and_above_it() {
+        let pitch = |degrees: f32| Orientation::from_axis_angle(Vector::X, degrees.to_radians());
+        let at = pose_time(0);
+        for (height, torso, bend) in [
+            (0.12, -90.0, 0.0),
+            (0.80, -90.0, 0.0),
+            (0.80, -90.0, 15.0),
+            (0.80, 90.0, 0.0),
+            (0.80, 90.0, 15.0),
+        ] {
+            let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+            s.set_proportions(leg_proportions(0.182, 0.031));
+            s.set_floor_level(Metres(0.0));
+            s.set_position(Bone::Head, Point::new(0.0, height, 0.0));
+            for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+                s.set_rotation(bone, at, pitch(torso));
+            }
+            for [thigh, shin, foot] in LEGS {
+                s.set_rotation(thigh, at, pitch(torso));
+                s.set_rotation(shin, at, pitch(torso - bend));
+                s.set_rotation(foot, at, pitch(torso - bend));
+            }
+            let feet = LEGS.map(|[_, _, foot]| s.geometry[foot.index()]);
+            let pose = s.step(at, Duration::from_millis(4));
+            for ([thigh, shin, foot], geo) in LEGS.into_iter().zip(feet) {
+                let contact = geo.collider.lowest_contact(&pose[foot.index()], geo.tail);
+                assert!(contact.min_y >= -0.001, "{foot:?}: {} m", contact.min_y);
+                let local = pose[thigh.index()].rotation.inverse() * pose[shin.index()].rotation;
+                let axis = local.rotate_vector(Vector::Y);
+                let expected = LocalRotation::from_axis_angle(Vector::X, -bend.to_radians())
+                    .rotate_vector(Vector::Y);
+                assert!(
+                    (axis - expected).length() < 0.5_f32.to_radians(),
+                    "{shin:?} at {height} m, {torso}° torso, {bend}° bend: {axis:?}"
+                );
             }
         }
     }

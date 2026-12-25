@@ -691,6 +691,14 @@ impl Ccd<'_> {
         };
         let mut proposed = swing * lower.rotation;
         if weight > 0.0 && folded == 0.0 && self.constrained {
+            // Prone, lifting the toes at the knee invents flexion. Let the hip take the lift.
+            let chest = self.inputs[Bone::UpperChest.index()].rotation;
+            let face_down = chest.rotate_vector(Vector::Z).0[1]
+                .min(upper.rotation.rotate_vector(Vector::Z).0[1]);
+            if face_down > 0.65 && delta.project_xz() == Vector::ZERO {
+                let prone = super::fade(face_down, 0.95, 0.65);
+                proposed = proposed.nlerp(lower.rotation, prone * weight);
+            }
             // Stop on the vertical lift arc. Clamping flexion alone on a turned-out
             // knee would send the remaining swing sideways. At the limit, x/w = tan(limit/2).
             let limit = match self.constraint_mode {
@@ -723,8 +731,7 @@ impl Ccd<'_> {
             if weight == 0.0 {
                 return false;
             }
-            // The floor constrains height, not reach. At the knee stop, raise the
-            // leg as a unit instead of folding it back towards a fixed ankle XZ.
+            // Only height is constrained. Pivot the remaining lift around the hip.
             let femur = upper.tail - upper.head;
             let Some(lift) = lift_to_height(femur + lifted, femur.0[1] + y) else {
                 return false;

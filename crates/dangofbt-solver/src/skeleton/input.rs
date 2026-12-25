@@ -754,7 +754,20 @@ fn average_thighs([left, right]: [Orientation; 2], parent: Orientation) -> Orien
             + rest.angle_between(super::LocalRotation::IDENTITY) * 10.0
     };
     let (l, r) = (weight(left), weight(right));
-    left.nlerp(right, l / (l + r))
+    let mean = left.nlerp(right, l / (l + r));
+    // At 180° separation the shortest-arc mean flips by a half turn. Defer to the torso.
+    let agreement = left
+        .xyzw()
+        .into_iter()
+        .zip(right.xyzw())
+        .map(|(a, b)| a * b)
+        .sum::<f32>()
+        .abs();
+    if agreement >= 0.5 {
+        mean
+    } else {
+        parent.nlerp(mean, smoothstep(0.0, 0.5, agreement))
+    }
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {

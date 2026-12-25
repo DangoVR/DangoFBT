@@ -158,6 +158,113 @@ fn torso_edits_keep_the_raised_ankle_target_when_knee_height_is_set() {
     near((ankle - root).distance(Vector::new(0.0, -0.42, -0.40)), 0.0);
 }
 
+fn butterfly(gap: f32) -> [BoneState; BONE_COUNT] {
+    let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    let inward = 0.37 - gap * 0.5;
+    let forward = (0.37 * 0.37 + 0.15 * 0.15 - inward * inward).sqrt();
+    for (side, [upper, lower]) in LEGS.into_iter().enumerate() {
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let socket = bones[upper.index()].head;
+        let knee = socket + Vector::new(sign * 0.34, 0.0, -0.21);
+        let ankle = knee + Vector::new(-sign * inward, 0.0, -forward);
+        for (bone, head, tail) in [(upper, socket, knee), (lower, knee, ankle)] {
+            let rot = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), tail - head);
+            bones[bone.index()] = BoneState::new(head, tail, rot);
+        }
+        let roll = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::Z, -sign * FRAC_PI_2);
+        let ball = ankle + roll.rotate_vector(Vector::new(0.0, -0.07, -0.14));
+        bones[[LeftFoot, RightFoot][side].index()] = bone_from_endpoints(ankle, ball, roll);
+    }
+    bones
+}
+
+#[test]
+fn free_opposing_soles_keep_the_measured_gap_without_snapping_together() {
+    for gap in [0.0, 0.01] {
+        let bones = butterfly(gap);
+        for (leg_percent, hip_percent) in [(106, 93), (94, 107)] {
+            let p = GameProportions {
+                hip_percent,
+                ..length(leg_percent)
+            };
+            let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+            let left = pose.points[1];
+            let right = pose.points[2];
+            near((right.tail - left.tail).dot(Vector::X), gap);
+            near(right.tail.distance(left.tail), gap);
+            near((right.head - left.head).dot(Vector::X), gap + 0.14);
+            for side in 0..2 {
+                let [root, _, ankle] = pose.limbs[2 + side].unwrap().unwrap();
+                near(ankle.distance(pose.points[1 + side].head), 0.0);
+                near(root.0[0].abs(), 0.10 * f32::from(hip_percent) / 100.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn separated_soles_and_parallel_feet_follow_leg_and_hip_scaling() {
+    let p = GameProportions {
+        hip_percent: 93,
+        ..length(106)
+    };
+    let wide = game_pose(&butterfly(0.18), [None; 2], [FREE; 2], p);
+    let gap = (wide.points[2].tail - wide.points[1].tail).dot(Vector::X);
+    near(gap, 0.20 * 0.93 + (0.32 - 0.20) * 1.06 - 0.14);
+
+    let mut parallel = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    for (side, [upper, lower]) in LEGS.into_iter().enumerate() {
+        let delta = Vector::X.scale(if side == 0 { 0.095 } else { -0.095 });
+        for bone in [upper, lower, [LeftFoot, RightFoot][side]] {
+            let state = &mut parallel[bone.index()];
+            state.head = state.head + delta;
+            state.tail = state.tail + delta;
+        }
+    }
+    let pose = game_pose(
+        &parallel,
+        [None; 2],
+        [FREE; 2],
+        GameProportions {
+            hip_percent: 107,
+            ..p
+        },
+    );
+    near(
+        pose.points[1].tail.distance(pose.points[2].tail),
+        0.01 * 1.07,
+    );
+}
+
+#[test]
+fn knee_height_keeps_free_ankles_fixed_with_knees_out_and_soles_together() {
+    let bones = butterfly(0.0);
+    let p = GameProportions {
+        hip_percent: 93,
+        chest_shift: Metres(0.039),
+        ..length(106)
+    };
+    let base = game_pose(&bones, [None; 2], [FREE; 2], p);
+    for shift in [-0.015, 0.015] {
+        let shifted = game_pose(
+            &bones,
+            [None; 2],
+            [FREE; 2],
+            GameProportions {
+                knee_shift: Metres(shift),
+                ..p
+            },
+        );
+        for side in 0..2 {
+            let foot = shifted.points[1 + side];
+            near(foot.head.distance(base.points[1 + side].head), 0.0);
+            near(foot.tail.distance(base.points[1 + side].tail), 0.0);
+            let knee = shifted.points[3 + side].tail;
+            assert!(knee.distance(base.points[3 + side].tail) > 0.001);
+        }
+    }
+}
+
 #[test]
 fn a_knee_shift_cannot_invert_a_short_segment() {
     let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);

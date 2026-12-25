@@ -126,7 +126,6 @@ fn fold_weight(thigh: Span, shin: Span) -> f32 {
 
 struct Leg {
     socket: Span,
-    reach: Span,
     pre_shift_reach: Span,
     kneecap: Span,
     thigh: Span,
@@ -140,6 +139,21 @@ struct Placement {
     joints: [Position; 3],
     correction: Span,
     fraction: f32,
+}
+
+// Preserve the measured gap between opposing soles without pinning either foot in space.
+fn sole_pair_adjustment(legs: &[Leg; 2], left: &BoneState, right: &BoneState) -> Span {
+    let gap_sq = (right.tail - left.tail).length_sq();
+    let release = 0.06_f32;
+    if gap_sq >= release * release {
+        return Span::ZERO;
+    }
+    let up = |foot: &BoneState| foot.rotation.rotate_vector(Vector::Y);
+    let facing = smoothstep(-0.5, -0.9, up(left).dot(up(right)));
+    let weight = facing * smoothstep(release, 0.015, gap_sq.sqrt());
+    let [l, r] = legs.each_ref().map(|leg| leg.socket + leg.pre_shift_reach);
+    let measured = legs[1].ankle - legs[0].ankle;
+    ((r - l) - measured).scale(0.5 * weight)
 }
 
 impl GamePose {
@@ -167,22 +181,14 @@ impl GamePose {
             gain += (a + b) * scale * 0.5;
             let thigh = thigh - thigh_up.scale(a * scale);
             let shin = shin - shin_up.scale(b * scale);
-            let pre_shift_reach = thigh + shin;
-            let fold = fold_weight(thigh, shin);
-            let effective_shift = shift * (1.0 - fold);
-            let shifted_thigh = thigh + thigh_up.scale(effective_shift);
-            let shifted_shin = shin - shin_up.scale(effective_shift);
+            let effective_shift = shift * (1.0 - fold_weight(thigh, shin));
             let socket = upper.head - hip.tail;
             Leg {
                 socket: socket + lateral_change(hip, socket, p.hip_percent),
-                // Knee height redistributes length without moving the free ankle target on
-                // extended/moderately bent legs, while fading to FK on tightly folded legs so
-                // the near-zero hip-ankle chord cannot swing or cross the knees.
-                reach: pre_shift_reach.lerp(shifted_thigh + shifted_shin, fold),
-                pre_shift_reach,
+                pre_shift_reach: thigh + shin,
                 kneecap: upper.rotation.rotate_vector(Vector::new(0.0, 0.0, -1.0)),
-                thigh: shifted_thigh,
-                shin: shifted_shin,
+                thigh: thigh + thigh_up.scale(effective_shift),
+                shin: shin - shin_up.scale(effective_shift),
                 knee: upper.tail,
                 ankle: lower.tail,
                 support: support[i],
@@ -211,6 +217,7 @@ impl GamePose {
             .map(|s| s.knee + (1.0 - s.knee) * s.foot)
             .sum::<f32>()
             .max(1.0);
+        let pair = sole_pair_adjustment(&legs, &self.points[1], &self.points[2]);
         let mut spine = [torso[0].head; 6];
         let mut pass = 0;
         let placements = loop {
@@ -218,7 +225,10 @@ impl GamePose {
                 spine[i + 1] = spine[i] + *span;
             }
             spine[5] = spine[4] + (hip.tail - hip.head);
-            let placed = legs.each_ref().map(|leg| leg.place(spine[5]));
+            let placed = [
+                legs[0].place(spine[5], pair),
+                legs[1].place(spine[5], pair.scale(-1.0)),
+            ];
             let change = placed[0].correction + placed[1].correction;
             if pass == 3 || change.length_sq() < 1e-10 {
                 break placed;
@@ -398,13 +408,13 @@ impl Leg {
         self.support.foot * (1.0 - seated_hug)
     }
 
-    fn place(&self, pelvis: Position) -> Placement {
+    fn place(&self, pelvis: Position, pair: Span) -> Placement {
         let root = pelvis + self.socket;
         let knee = self.support.knee;
         let foot = self.effective_foot();
         let mut thigh = self.thigh;
         let mut shin = self.shin;
-        let target = self.reach.lerp(self.ankle - root, foot);
+        let target = (self.pre_shift_reach + pair).lerp(self.ankle - root, foot);
         if knee < 1.0 && (target - thigh - shin).length_sq() > 1e-12 {
             [thigh, shin] = self.bend(target);
         }
