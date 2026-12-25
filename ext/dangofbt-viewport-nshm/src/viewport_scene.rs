@@ -947,27 +947,40 @@ impl FrameScratch {
 }
 
 // Asset-local bounds in millimetres. The projected preview uses bevelled silhouettes
-// in the same rigid transforms as the body model.
+// in the same rigid transforms as the painted body model.
 fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
     use Bone::*;
     match bone {
-        Head => [[-92, 1, -105], [92, 235, 106]],
-        Neck => [[-59, -29, -54], [59, 129, 66]],
-        UpperChest => [[-235, -15, -117], [235, 287, 129]],
-        UpperWaist => [[-139, -36, -99], [139, 211, 97]],
-        Hip => [[-166, -76, -100], [166, 125, 100]],
-        LeftUpperArm => [[-65, -387, -74], [76, 78, 74]],
-        RightUpperArm => [[-76, -387, -74], [65, 78, 74]],
-        LeftLowerArm => [[-49, -288, -58], [52, -5, 53]],
-        RightLowerArm => [[-52, -288, -58], [49, -5, 53]],
-        LeftHand => [[-34, -172, -39], [28, 28, 55]],
-        RightHand => [[-28, -172, -39], [34, 28, 55]],
-        LeftUpperLeg => [[-79, -578, -102], [98, 78, 96]],
-        RightUpperLeg => [[-98, -578, -102], [79, 78, 96]],
-        LeftLowerLeg => [[-62, -486, -87], [69, 10, 69]],
-        RightLowerLeg => [[-69, -486, -87], [62, 10, 69]],
-        LeftFoot | RightFoot => [[-51, -85, -61], [51, 38, 182]],
-        _ => [[-40, -40, -40], [40, 40, 40]],
+        Head => [[-80, -96, -135], [80, 139, 92]],
+        Neck => [[-42, -98, -50], [42, 55, 47]],
+        UpperChest => [[-163, -157, -150], [163, 70, 122]],
+        LowerChest => [[-157, -147, -158], [157, 54, 98]],
+        UpperWaist => [[-134, -103, -149], [134, 92, 79]],
+        LowerWaist => [[-120, -104, -124], [120, 136, 74]],
+        Hip => [[-183, -40, -152], [183, 157, 105]],
+        LeftShoulder | RightShoulder => [[-90, -178, -97], [33, -64, 66]],
+        LeftUpperArm | RightUpperArm => [[-60, -256, -53], [61, 52, 53]],
+        LeftLowerArm | RightLowerArm => [[-44, -256, -55], [37, 15, 50]],
+        LeftHand | RightHand => [[-24, -71, -40], [29, 22, 40]],
+        LeftUpperLeg | RightUpperLeg => [[-95, -413, -115], [95, 77, 108]],
+        LeftLowerLeg | RightLowerLeg => [[-70, -404, -68], [71, 52, 73]],
+        LeftFoot | RightFoot => [[-53, -145, -19], [50, 46, 100]],
+        LeftBigToe | RightBigToe => [[-13, -39, -22], [12, 11, 9]],
+        LeftIndexToe | RightIndexToe => [[-11, -27, -20], [11, 15, 9]],
+        LeftMiddleToe | RightMiddleToe => [[-11, -24, -16], [10, 11, 10]],
+        LeftRingToe | RightRingToe => [[-10, -21, -11], [10, 8, 9]],
+        LeftLittleToe | RightLittleToe => [[-9, -13, -11], [9, 8, 8]],
+        LeftThumbMetacarpal | RightThumbMetacarpal => [[-14, -29, -15], [16, 22, 16]],
+        LeftThumbProximal | RightThumbProximal => [[-10, -16, -11], [11, 6, 10]],
+        LeftThumbDistal | RightThumbDistal => [[-9, -18, -10], [10, 13, 10]],
+        LeftIndexProximal | RightIndexProximal | LeftRingProximal | RightRingProximal => {
+            [[-9, -32, -9], [10, 5, 9]]
+        }
+        LeftMiddleProximal | RightMiddleProximal => [[-9, -36, -10], [10, 8, 8]],
+        LeftLittleProximal | RightLittleProximal => [[-9, -27, -9], [10, 4, 9]],
+        LeftMiddleIntermediate | RightMiddleIntermediate => [[-9, -21, -9], [9, 5, 9]],
+        LeftLittleIntermediate | RightLittleIntermediate => [[-9, -15, -9], [9, 6, 9]],
+        _ => [[-9, -18, -9], [9, 6, 9]],
     }
 }
 

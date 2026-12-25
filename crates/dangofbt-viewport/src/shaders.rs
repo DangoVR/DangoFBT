@@ -4,12 +4,11 @@
 //! view-projection matrix, physical target width and height, and device scale factor.
 //! Colors are linear; use an sRGB render target when presenting the result as sRGB.
 
-/// Textured rigid surface with vertex color, sky/ground, key/fill lighting, and emissive.
+/// Textured rigid surface with sky/ground, key/fill lighting, and texture emissive.
 ///
-/// Supply position, normal, UV and linear vertex RGB per vertex; model and
-/// inverse-transpose normal columns, base RGBA, and emissive RGB/intensity per
-/// instance. Group 1 owns the material texture and sampler. Flip front-face
-/// winding for mirrored instances.
+/// Supply position, normal and UV per vertex; model and inverse-transpose normal
+/// columns, base RGBA, and emissive RGB/intensity per instance. Group 1 owns the
+/// material texture and sampler. Flip front-face winding for mirrored instances.
 pub const RIGID_MESH_WGSL: &str = r"
 struct Camera {
     view_projection: mat4x4<f32>,
@@ -26,16 +25,15 @@ struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) color: vec3<f32>,
-    @location(4) model_x: vec4<f32>,
-    @location(5) model_y: vec4<f32>,
-    @location(6) model_z: vec4<f32>,
-    @location(7) model_t: vec4<f32>,
-    @location(8) normal_x: vec3<f32>,
-    @location(9) normal_y: vec3<f32>,
-    @location(10) normal_z: vec3<f32>,
-    @location(11) base: vec4<f32>,
-    @location(12) emissive: vec4<f32>,
+    @location(3) model_x: vec4<f32>,
+    @location(4) model_y: vec4<f32>,
+    @location(5) model_z: vec4<f32>,
+    @location(6) model_t: vec4<f32>,
+    @location(7) normal_x: vec3<f32>,
+    @location(8) normal_y: vec3<f32>,
+    @location(9) normal_z: vec3<f32>,
+    @location(10) base: vec4<f32>,
+    @location(11) emissive: vec4<f32>,
 };
 
 struct VertexOut {
@@ -44,7 +42,6 @@ struct VertexOut {
     @location(1) uv: vec2<f32>,
     @location(2) @interpolate(flat) base: vec4<f32>,
     @location(3) @interpolate(flat) emissive: vec3<f32>,
-    @location(4) color: vec3<f32>,
 };
 
 @vertex
@@ -57,7 +54,6 @@ fn vs_main(input: VertexIn) -> VertexOut {
     out.uv = input.uv;
     out.base = input.base;
     out.emissive = input.emissive.rgb * input.emissive.a;
-    out.color = input.color;
     return out;
 }
 
@@ -78,8 +74,7 @@ fn shade_rigid(input: VertexOut) -> vec4<f32> {
     let fill_color = vec3<f32>(0.13013648, 0.05951124, 0.32314321);
     let lambert = (hemisphere + vec3<f32>(1.6 * key) + fill_color * (0.5 * fill)) * 0.31830989;
     let texture_color = textureSample(base_texture, base_sampler, input.uv);
-    let surface = texture_color.rgb * input.color;
-    return vec4<f32>(surface * (lambert * input.base.rgb + input.emissive),
+    return vec4<f32>(texture_color.rgb * (lambert * input.base.rgb + input.emissive),
                      texture_color.a * input.base.a);
 }
 

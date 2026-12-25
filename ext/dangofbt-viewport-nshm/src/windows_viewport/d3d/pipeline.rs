@@ -92,7 +92,6 @@ impl Pipeline {
                     v3,
                     v3,
                     DXGI_FORMAT_R32G32_FLOAT,
-                    v3,
                     v4,
                     v4,
                     v4,
@@ -103,7 +102,7 @@ impl Pipeline {
                     v4,
                     v4,
                 ],
-                4,
+                3,
             ),
         )?;
         let line = Program::new(

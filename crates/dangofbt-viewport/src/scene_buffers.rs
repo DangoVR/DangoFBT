@@ -18,7 +18,7 @@ use crate::skeleton_scene::{
 };
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
-pub const MESH_VERTEX_BYTES: usize = 44;
+pub const MESH_VERTEX_BYTES: usize = 32;
 pub const MESH_INSTANCE_BYTES: usize = 132;
 pub const LINE_INSTANCE_BYTES: usize = 60;
 pub const LINE_BUFFER_BYTES: usize =
@@ -73,7 +73,6 @@ impl Geometry {
                     append_floats(&mut vertex_bytes, vertex.position);
                     append_floats(&mut vertex_bytes, vertex.normal);
                     append_floats(&mut vertex_bytes, vertex.uv);
-                    append_floats(&mut vertex_bytes, vertex.color);
                 }
                 for &index in &mesh.indices {
                     index_bytes.extend((base_vertex + index).to_le_bytes());
@@ -363,15 +362,7 @@ fn append_meshes(
                     bytes,
                     std::array::from_fn::<_, 4, _>(|i| primitive.base_rgba[i] * placement.tint[i]),
                 );
-                append_floats(
-                    bytes,
-                    [
-                        primitive.base_rgba[0] * placement.emissive[0],
-                        primitive.base_rgba[1] * placement.emissive[1],
-                        primitive.base_rgba[2] * placement.emissive[2],
-                        placement.emissive[3],
-                    ],
-                );
+                append_floats(bytes, placement.emissive);
                 last_instance = Some((primitive.base_rgba, instance));
                 instance
             }
