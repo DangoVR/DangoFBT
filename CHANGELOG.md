@@ -19,7 +19,7 @@ suffixes:
 - Pre-release numbers never predict the eventual stable version. Versions are assigned at publish
   time, never before.
 
-## [Unreleased]
+## [26.12.0-beta.5] - 2026-12-25
 
 ### Added
 
@@ -32,6 +32,7 @@ suffixes:
   The in-VR calibration guide stays on by default. Tracker alerts are smaller and appear below the center of the view.
 - Windows releases idle dashboard textures, loads the bundled Chinese font directly from disk,
   and spends less CPU and GPU time animating the tracker list.
+- Updated the welcome mascot and dango family illustrations with refreshed vector artwork and onboarding framing.
 
 ### Fixed
 
