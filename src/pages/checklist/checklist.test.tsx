@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
-import { CHECKLIST_STEPS, createRouter, type ChecklistDetails } from "../../store";
+import { CHECKLIST_STEPS, createRouter, type ChecklistDetails, type ChecklistStepId } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
 import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist";
 
@@ -222,6 +222,51 @@ test("readChecklist stays in checking while host checklist probe is pending even
   expect(readChecklist({ store, router }).completion).toBe("complete");
   expect(ctrl.collapsed()).toBe(true);
   expect(autoChanges).toEqual([true]);
+
+  store.dispose();
+});
+
+test("readChecklist omits CONTINUOUS_CALIBRATION_CONFIGURED even if bit 1 << 9 is set or muted", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+  const ccBit = 1 << 9;
+  pushOverview({
+    initial: true,
+    revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: ccBit,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  const details: ChecklistDetails = {
+    enabledBits: ccBit,
+    pendingBits: ccBit,
+    publicAdapters: [],
+    affectedTrackers: {},
+    steamVr: {
+      driverConnected: true,
+      driverInstalled: true,
+      driverBlockedBySafeMode: false,
+      driverEnabled: true,
+    },
+    standableInstalled: false,
+  };
+
+  for (const persistentMuted of [
+    new Set<ChecklistStepId>(),
+    new Set<ChecklistStepId>([CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED]),
+  ]) {
+    const report = readChecklist({
+      store,
+      router,
+      details: () => details,
+      persistentMutedSteps: () => persistentMuted,
+    });
+    expect(report.active.some((r) => r.step.id === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED)).toBe(false);
+    expect(report.muted.some((r) => r.step.id === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED)).toBe(false);
+    expect(report.remaining).toBe(0);
+    expect(report.next).toBeUndefined();
+    expect(report.completion).toBe("complete");
+  }
 
   store.dispose();
 });

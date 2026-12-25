@@ -165,8 +165,16 @@ fn continuous_calibration_overview_reports_zero_deg_across_driver_and_disabled_s
     };
     let hmd = channel(2, 0);
 
-    // Continuous Calibration defaults to disabled; both IMU trackers and reliable-reference Driver HMD
-    // report `0.0°`, unlocked, and `None` uncertainty until enabled.
+    // Explicitly disable Continuous Calibration to verify both IMU trackers and reliable-reference
+    // Driver HMD report `0.0°`, unlocked, and `None` uncertainty while disabled.
+    let mut disabled_settings = SettingsProfile::default();
+    disabled_settings.set_continuous_calibration_enabled(false);
+    core.register_settings_profile("cc-off".into(), disabled_settings);
+    admit(
+        &mut ring,
+        0,
+        command(99, Command::SwitchSettingsProfile("cc-off".into())),
+    );
     admit(&mut ring, 0, open(imu, TransportOrigin::HidV3));
     admit(
         &mut ring,
@@ -1198,7 +1206,15 @@ fn continuous_calibration_bypass_clears_on_disable_and_respects_reset_and_discon
         hardware_id: [0x52; 8],
     };
 
-    // Bypass while disabled is a no-op.
+    // Disable Continuous Calibration first; bypass while disabled must be a no-op.
+    let mut disabled_settings = SettingsProfile::default();
+    disabled_settings.set_continuous_calibration_enabled(false);
+    core.register_settings_profile("cc-off".into(), disabled_settings);
+    admit(
+        &mut ring,
+        0,
+        command(100, Command::SwitchSettingsProfile("cc-off".into())),
+    );
     admit(
         &mut ring,
         0,

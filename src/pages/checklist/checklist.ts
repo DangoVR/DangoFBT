@@ -147,12 +147,6 @@ const orderedSteps = [
     visibility: "when-invalid",
     fix: { kind: "route", label: "onboarding-assign_trackers-title", route: "/onboarding/trackers-assign" },
   }],
-  ["CONTINUOUS_CALIBRATION_CONFIGURED", {
-    bit: 1 << 9,
-    visibility: "when-invalid",
-    optional: true,
-    fix: { kind: "route", label: "tracking_checklist-CONTINUOUS_CALIBRATION_CONFIGURED-open", route: "/settings/continuous-calibration" },
-  }],
   ["VRCHAT_OSC_TRACKING_DISABLED", {
     bit: 1 << 10,
     visibility: "when-invalid",

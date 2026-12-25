@@ -58,16 +58,19 @@ fn setup_rig(continuous_calibration: bool, with_hmd: bool, imu_bones: &[Bone]) -
     let mut ring = AdmissionRing::new(128, 8);
     let mut sink = LastPoseSink::default();
 
-    if continuous_calibration {
-        let mut settings = SettingsProfile::default();
-        settings.set_continuous_calibration_enabled(true);
-        core.register_settings_profile("heading-on".into(), settings);
-        admit(
-            &mut ring,
-            0,
-            command(1, Command::SwitchSettingsProfile("heading-on".into())),
-        );
-    }
+    let mut settings = SettingsProfile::default();
+    settings.set_continuous_calibration_enabled(continuous_calibration);
+    let profile_name = if continuous_calibration {
+        "heading-on"
+    } else {
+        "heading-off"
+    };
+    core.register_settings_profile(profile_name.into(), settings);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile(profile_name.into())),
+    );
 
     let hmd_ch = with_hmd.then(|| channel(1, 0));
     if let Some(hmd) = hmd_ch {

@@ -43,7 +43,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     let initial = store.load().unwrap();
 
     let mut custom_settings = initial.settings().clone();
-    custom_settings.set_continuous_calibration_enabled(true);
+    custom_settings.set_continuous_calibration_enabled(false);
     custom_settings.set_vmc_vrm_json(Some("{\"vrm\":1}".to_owned()));
     custom_settings.set_vrc_warning_muted("shoulderTrackingOk", true);
 
@@ -121,7 +121,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     store
         .switch_settings_profile(&mut current, "renamed-settings")
         .unwrap();
-    assert!(current.settings().continuous_calibration_enabled());
+    assert!(!current.settings().continuous_calibration_enabled());
     assert!(current.settings().vrchat_osc_enabled());
     assert_eq!(current.settings().vmc_vrm_json(), Some("{\"vrm\":1}"));
     assert!(current.settings().vrc_warning_muted("shoulderTrackingOk"));
@@ -304,7 +304,7 @@ fn load_profiles_recovers_inactive_backups_orphaned_backups_and_skips_corrupt() 
     let dir = TempDir::new("load-profiles");
     let store = ConfigStore::new(&dir.0);
     let mut settings_a = SettingsProfile::default();
-    settings_a.set_continuous_calibration_enabled(true);
+    settings_a.set_continuous_calibration_enabled(false);
     store
         .save_settings_profile("damaged-primary", &settings_a)
         .unwrap();
@@ -327,7 +327,7 @@ fn load_profiles_recovers_inactive_backups_orphaned_backups_and_skips_corrupt() 
         loaded_settings.keys().collect::<Vec<_>>(),
         ["damaged-primary"]
     );
-    assert!(loaded_settings["damaged-primary"].continuous_calibration_enabled());
+    assert!(!loaded_settings["damaged-primary"].continuous_calibration_enabled());
     assert!(dir.0.join("settings/damaged-primary.json").exists());
 
     let loaded_users = store.load_user_profiles().unwrap();

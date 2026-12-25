@@ -258,7 +258,7 @@ fn reset_settings_restores_default_profiles_and_values() {
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(16, 4);
     let mut custom = SettingsProfile::default();
-    custom.set_continuous_calibration_enabled(true);
+    custom.set_continuous_calibration_enabled(false);
     custom
         .set_ui_value_json("stepMountingAlgorithm", r#""quick""#)
         .unwrap();
@@ -295,7 +295,7 @@ fn reset_settings_restores_default_profiles_and_values() {
         })
         .unwrap();
     assert!(!latest_save.settings().global_mag_enabled());
-    assert!(!latest_save.settings().continuous_calibration_enabled());
+    assert!(latest_save.settings().continuous_calibration_enabled());
     assert_eq!(latest_save.settings().step_mounting_algorithm(), "ENHANCED");
 }
 

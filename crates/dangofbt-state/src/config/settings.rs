@@ -43,7 +43,7 @@ pub fn validate_driver_fallback_range(deadzone_m: f32, range_m: f32) -> Result<(
 const SETTINGS_DEFAULTS: &str = r#"{
     "version": 2,
     "mutedVRCWarnings": [],
-    "mutedChecklistSteps": ["CONTINUOUS_CALIBRATION_CONFIGURED"],
+    "mutedChecklistSteps": [],
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
@@ -70,7 +70,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     },
     "vrcOscConfig": {"enabled":false,"avatarInfo":true,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
-    "continuousCalibrationConfig": {"enabled":false}
+    "continuousCalibrationConfig": {"enabled":true}
 }"#;
 
 static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {

@@ -312,11 +312,7 @@ impl TrackingChecklist {
             (MountingCalibration, has_mounting_imu, !mounting_pending),
             (FeetMountingCalibration, feet_enabled, !feet_pending),
             (UnassignedHmd, first_hmd.is_some(), assigned_hmd),
-            (
-                ContinuousCalibrationConfigured,
-                true,
-                settings.continuous_calibration_enabled(),
-            ),
+            (ContinuousCalibrationConfigured, false, true),
             (
                 VrChatOscTrackingDisabled,
                 settings.vrchat_osc_enabled(),
@@ -370,14 +366,21 @@ mod tests {
         let empty = checklist.evaluate(&trackers, &settings, ChecklistContext::default());
         assert_eq!(empty.pending_bits(), MountingMethod.bit());
         assert!(empty.status(ContinuousCalibrationConfigured).optional);
-        assert!(empty.status(ContinuousCalibrationConfigured).muted);
+        assert!(!empty.status(ContinuousCalibrationConfigured).muted);
+        assert!(!empty.status(ContinuousCalibrationConfigured).enabled);
+        assert!(empty.status(ContinuousCalibrationConfigured).valid);
+        assert!(!empty.status(ContinuousCalibrationConfigured).visible());
         assert!(empty.status(MountingMethod).enabled);
+        settings.set_continuous_calibration_enabled(false);
         TrackingChecklist::unmute_persistently(&mut settings, ContinuousCalibrationConfigured);
-        assert_eq!(
-            checklist
-                .evaluate(&trackers, &settings, ChecklistContext::default())
-                .pending_bits(),
-            MountingMethod.bit() | ContinuousCalibrationConfigured.bit()
+        let disabled_cc = checklist.evaluate(&trackers, &settings, ChecklistContext::default());
+        assert_eq!(disabled_cc.pending_bits(), MountingMethod.bit());
+        assert!(!disabled_cc.status(ContinuousCalibrationConfigured).enabled);
+        assert!(disabled_cc.status(ContinuousCalibrationConfigured).valid);
+        assert!(
+            !disabled_cc
+                .status(ContinuousCalibrationConfigured)
+                .visible()
         );
         settings.set_mounting_method(crate::MountingMethod::Pose);
         settings.set_vrchat_osc_enabled(true);
@@ -438,7 +441,13 @@ mod tests {
                 "VRCHAT_SETTINGS",
             ]
         );
-        assert_eq!(report.pending_bits(), 0xfff ^ MountingMethod.bit());
+        assert_eq!(
+            report.pending_bits(),
+            0xfff ^ MountingMethod.bit() ^ ContinuousCalibrationConfigured.bit()
+        );
+        assert!(!report.status(ContinuousCalibrationConfigured).enabled);
+        assert!(report.status(ContinuousCalibrationConfigured).valid);
+        assert!(!report.status(ContinuousCalibrationConfigured).visible());
         assert_eq!(
             report.public_adapters.as_ref(),
             &[Box::<str>::from("Wi-Fi"), "[no name]".into()]
@@ -560,26 +569,28 @@ mod tests {
         let trackers = TrackerRegistry::default();
         let mut settings = SettingsProfile::default();
         let mut checklist = TrackingChecklist::default();
-        assert!(settings.checklist_step_muted(ContinuousCalibrationConfigured.name()));
-        TrackingChecklist::unmute_persistently(&mut settings, ContinuousCalibrationConfigured);
-        checklist.mute_for_session(ContinuousCalibrationConfigured);
+        assert!(!settings.checklist_step_muted(ContinuousCalibrationConfigured.name()));
+        settings.set_continuous_calibration_enabled(false);
+        checklist.mute_for_session(VrChatSettings);
         checklist.mute_for_session(MountingMethod);
         TrackingChecklist::mute_persistently(&mut settings, NetworkProfilePublic);
         TrackingChecklist::mute_persistently(&mut settings, FullReset);
-        assert!(!settings.checklist_step_muted(ContinuousCalibrationConfigured.name()));
+        assert!(!settings.checklist_step_muted(VrChatSettings.name()));
         let adapters = [Some("public")];
         let context = ChecklistContext {
+            vrchat_settings_valid: Some(false),
             public_networks: Some(&adapters),
             ..ChecklistContext::default()
         };
         let report = checklist.evaluate(&trackers, &settings, context);
         assert_eq!(report.pending_bits(), MountingMethod.bit());
         assert!(!report.status(FullReset).muted);
+        assert!(!report.status(ContinuousCalibrationConfigured).enabled);
         checklist.clear_session_mutes();
         let report = checklist.evaluate(&trackers, &settings, context);
         assert_eq!(
             report.pending_bits(),
-            MountingMethod.bit() | ContinuousCalibrationConfigured.bit()
+            MountingMethod.bit() | VrChatSettings.bit()
         );
         TrackingChecklist::unmute_persistently(&mut settings, NetworkProfilePublic);
         assert!(

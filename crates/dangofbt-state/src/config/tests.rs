@@ -944,7 +944,7 @@ fn profile_catalogue_is_sorted_and_protects_active_documents() {
     store.switch_user_profile(&mut current, "alpha").unwrap();
     assert!(store.delete_user_profile("alpha").is_err());
     let mut changed = SettingsProfile::default();
-    changed.set_continuous_calibration_enabled(true);
+    changed.set_continuous_calibration_enabled(false);
     store.save_settings_profile("alpha", &changed).unwrap();
     assert!(dir.join("settings/alpha.json.bak").exists());
     store.delete_settings_profile("alpha").unwrap();
@@ -1649,6 +1649,20 @@ fn settings_migrates_legacy_stay_aligned_keys_and_aliases_ui_field() {
     assert!(!serialized.contains("\"stayAlignedConfig\""));
     assert!(!serialized.contains("\"STAY_ALIGNED_CONFIGURED\""));
 
+    let migrated_disabled = SettingsProfile::from_json(
+        r#"{
+            "version": 2,
+            "stayAlignedConfig": {"enabled": false}
+        }"#,
+    )
+    .unwrap();
+    assert!(!migrated_disabled.continuous_calibration_enabled());
+    assert!(
+        !migrated_disabled
+            .to_json()
+            .contains("\"stayAlignedConfig\"")
+    );
+
     // Canonical key takes precedence when both keys are present.
     let canonical_wins = SettingsProfile::from_json(
         r#"{
@@ -1661,18 +1675,21 @@ fn settings_migrates_legacy_stay_aligned_keys_and_aliases_ui_field() {
     assert!(!canonical_wins.continuous_calibration_enabled());
     assert!(!canonical_wins.to_json().contains("\"stayAlignedConfig\""));
 
+    // Defaults enable continuous calibration and leave mutedChecklistSteps empty.
     // Legacy UI field key aliases to continuousCalibrationEnabled.
     let mut profile = SettingsProfile::default();
-    assert!(
-        profile
-            .set_ui_value_json("stayAlignedEnabled", "true")
-            .unwrap()
-    );
     assert!(profile.continuous_calibration_enabled());
+    assert!(profile.muted_checklist_steps().is_empty());
     assert!(
         profile
-            .set_ui_value_json("continuousCalibrationEnabled", "false")
+            .set_ui_value_json("stayAlignedEnabled", "false")
             .unwrap()
     );
     assert!(!profile.continuous_calibration_enabled());
+    assert!(
+        profile
+            .set_ui_value_json("continuousCalibrationEnabled", "true")
+            .unwrap()
+    );
+    assert!(profile.continuous_calibration_enabled());
 }

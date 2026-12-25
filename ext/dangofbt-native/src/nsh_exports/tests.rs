@@ -744,11 +744,11 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     }
     assert_eq!(
         session.set_checklist_muted(7, true).unwrap()["mutedChecklist"],
-        json!([7, 10])
+        json!([7])
     );
     assert_eq!(
         session.set_checklist_muted(7, false).unwrap()["mutedChecklist"],
-        json!([10])
+        json!([])
     );
     session.set_checklist_muted(15, true).unwrap();
     assert!(session.set_checklist_muted(0, true).is_err());
@@ -894,7 +894,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     assert!(restored.allow_wifi_discovery(None, 5).is_err());
     assert_eq!(
         restored.get_engine_settings()["mutedChecklist"],
-        json!([10, 15])
+        json!([15])
     );
     assert_eq!(
         restored.get_engine_settings()["values"]["smoothingStrength"],

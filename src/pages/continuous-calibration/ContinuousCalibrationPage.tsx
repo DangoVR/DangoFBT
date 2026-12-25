@@ -220,11 +220,11 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
                 size="sm"
                 icon="rotate-ccw"
                 hitSlop={6}
-                disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
-                class={`size-7 pointer-coarse:size-7 shrink-0 ${state()?.enabled ? "opacity-90" : "opacity-25"}`}
+                disabled={!settingsEditable() || saving() || state()?.enabled !== false}
+                class={`size-7 pointer-coarse:size-7 shrink-0 ${state()?.enabled === false ? "opacity-90" : "opacity-25"}`}
                 accessibilityLabel={props.store.t("settings-reset_default")}
                 tooltip={<Tooltip label={props.store.t("settings-reset_default")} />}
-                onPress={() => update({ kind: "enabled", enabled: false })}
+                onPress={() => update({ kind: "enabled", enabled: true })}
               />
             </View>
             <Switch
