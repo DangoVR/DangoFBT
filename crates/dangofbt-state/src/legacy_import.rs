@@ -253,6 +253,17 @@ pub fn parse_official_json_file(
         },
     };
 
+    let is_v21_proportions_snippet = obj
+        .get("proportions")
+        .and_then(Value::as_object)
+        .is_some_and(crate::proportions::has_v21_bones)
+        && !obj.contains_key("userHeight")
+        && !obj.contains_key("stayAlignedPoses")
+        && !obj.contains_key("glove")
+        && !obj.contains_key("gameOffsets")
+        && !obj.contains_key("gameAvatars")
+        && !obj.contains_key("mountPositions");
+
     if lower_name == "global.json"
         || obj.contains_key("selectedSettingsProfile")
         || obj.contains_key("selectedUserProfile")
@@ -264,25 +275,27 @@ pub fn parse_official_json_file(
         || obj.contains_key("dongles")
     {
         bundle.devices = Some(DevicesConfig::from_json(raw)?);
-    } else if obj.contains_key("userHeight")
-        || obj.contains_key("proportions")
-        || (obj.contains_key("standingHeight")
-            && !obj.contains_key("bones")
-            && !obj.contains_key("skeletonParts")
-            && !obj.contains_key("measurements"))
-        || obj.contains_key("stayAlignedPoses")
-        || (matches!(profile_dir, Some("user" | "user-profiles"))
-            && obj.keys().all(|key| key == "version"))
+    } else if !is_v21_proportions_snippet
+        && (obj.contains_key("userHeight")
+            || obj.contains_key("proportions")
+            || (obj.contains_key("standingHeight")
+                && !obj.contains_key("bones")
+                && !obj.contains_key("skeletonParts")
+                && !obj.contains_key("measurements"))
+            || obj.contains_key("stayAlignedPoses")
+            || (matches!(profile_dir, Some("user" | "user-profiles"))
+                && obj.keys().all(|key| key == "version")))
     {
         bundle
             .user_profiles
             .insert(stem, UserProfile::from_json(raw)?);
-    } else if obj.contains_key("measurements")
+    } else if is_v21_proportions_snippet
+        || obj.contains_key("measurements")
         || obj.contains_key("skeletonParts")
         || obj.contains_key("bones")
         || obj
             .keys()
-            .any(|bone| crate::proportions::is_current_bone(bone))
+            .any(|bone| crate::proportions::is_proportion_bone(bone))
     {
         bundle
             .user_profiles
@@ -833,12 +846,21 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
 
     let mut updates: BTreeMap<&'static str, f32> = BTreeMap::new();
     fn put(updates: &mut BTreeMap<&'static str, f32>, bone: &'static str, metres: f32) {
+        if !metres.is_finite() {
+            return;
+        }
+        if bone == "SHOULDERS_DISTANCE" {
+            if (-0.5..=2.5).contains(&metres) {
+                updates.insert(bone, if metres <= 0.0 { 0.0 } else { metres });
+            }
+            return;
+        }
         let range = if bone == "FOOT_SHIFT" {
             -0.5..=0.5
         } else {
             0.01..=2.5
         };
-        if metres.is_finite() && range.contains(&metres) {
+        if range.contains(&metres) {
             updates.insert(bone, metres);
         }
     }
@@ -936,6 +958,11 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
         let mut owned: BTreeMap<String, f32> =
             pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
         config::migrate_legacy_foot_distance(&mut owned, user.user_height);
+        let foot_distance = owned
+            .get("FOOT_DISTANCE")
+            .copied()
+            .unwrap_or_else(|| user.skeleton_proportions().foot_distance);
+        crate::proportions::upgrade_legacy_foot_length(&mut owned, foot_distance, user.user_height);
         let migrated: Vec<(&str, f32)> = owned.iter().map(|(k, &v)| (k.as_str(), v)).collect();
         user.set_proportions(&migrated, false)?;
     }
@@ -1504,5 +1531,58 @@ knownDevices:
         assert!((user.user_height - 1.65).abs() < 1e-4);
         assert!((user.proportions["HIP"] - 0.05).abs() < 1e-4);
         assert!((user.proportions["UPPER_ARM"] - 0.28).abs() < 1e-4);
+    }
+
+    #[test]
+    fn vrconfig_clamps_negative_shoulders_distance_and_upgrades_foot_length_stub() {
+        let yaml = r#"---
+modelVersion: 15
+skeleton:
+  hmdHeight: 1.74
+  floorHeight: 0.04
+  offsets:
+    lowerLegLength: 0.49
+    footLength: 0.05
+    shouldersDistance: -0.04
+"#;
+        let bundle = parse_classic_vrconfig_yaml(yaml).expect("migrate v21 vrconfig");
+        let p = bundle.user_profiles["default"].skeleton_proportions();
+        let expected_foot =
+            dangofbt_domain::SkeletonProportions::for_eye_height(dangofbt_domain::Metres(1.70))
+                .foot_length;
+        assert!((p.shoulders_distance - 0.0).abs() < 1e-6);
+        assert!((p.foot_distance - 0.044 * 1.70).abs() < 1e-4);
+        assert!((p.foot_length - expected_foot).abs() < 1e-6);
+
+        let custom_yaml = yaml.replace("footLength: 0.05", "footLength: 0.12");
+        let custom_bundle = parse_classic_vrconfig_yaml(&custom_yaml).expect("custom footLength");
+        assert!(
+            (custom_bundle.user_profiles["default"]
+                .skeleton_proportions()
+                .foot_length
+                - 0.12)
+                .abs()
+                < 1e-6
+        );
+
+        let v21_props_snippet =
+            r#"{"proportions":{"CHEST":0.13,"WAIST":0.22,"SHOULDERS_DISTANCE":-0.05}}"#;
+        let snippet_bundle =
+            parse_official_json_file("v21-snippet.json", v21_props_snippet).expect("v21 snippet");
+        let snippet_user = &snippet_bundle.user_profiles["v21-snippet"];
+        assert!((snippet_user.proportions["LOWER_CHEST"] - 0.13).abs() < 1e-6);
+        assert!((snippet_user.proportions["UPPER_WAIST"] - 0.11).abs() < 1e-6);
+        assert!((snippet_user.proportions["LOWER_WAIST"] - 0.11).abs() < 1e-6);
+        assert!((snippet_user.proportions["SHOULDERS_DISTANCE"] - 0.0).abs() < 1e-6);
+
+        let flat_v21 = r#"{"TORSO":0.596}"#;
+        let flat_bundle = parse_official_json_file("flat-v21.json", flat_v21).expect("flat v21");
+        let flat_user = &flat_bundle.user_profiles["flat-v21"];
+        assert!(
+            (flat_user.proportions["UPPER_CHEST"]
+                - dangofbt_domain::SkeletonProportions::DEFAULT.upper_chest)
+                .abs()
+                < 1e-6
+        );
     }
 }

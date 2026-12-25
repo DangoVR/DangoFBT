@@ -1,5 +1,6 @@
 //! Body-proportion interchange for classic SlimeVR, the rewrite, and native ankle geometry.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use dangofbt_domain::{EyeHeightSource, Metres, SkeletonProportions};
@@ -52,7 +53,16 @@ const V21_BONES: [&str; 22] = [
     "ELBOW_OFFSET",
     "UPPER_CHEST",
 ];
-const V21_ONLY_BONES: [&str; 9] = [
+const V21_OFFSET_BONES: [&str; 7] = [
+    "HEAD",
+    "CHEST_OFFSET",
+    "HIP_OFFSET",
+    "SKELETON_OFFSET",
+    "ELBOW_OFFSET",
+    "HAND_Y",
+    "HAND_Z",
+];
+const V21_ONLY_BONES: [&str; 10] = [
     "HEAD",
     "CHEST",
     "CHEST_OFFSET",
@@ -62,6 +72,7 @@ const V21_ONLY_BONES: [&str; 9] = [
     "HAND_Y",
     "HAND_Z",
     "ELBOW_OFFSET",
+    "TORSO",
 ];
 const HEIGHT_BONES: [&str; 8] = [
     "NECK",
@@ -127,7 +138,7 @@ pub(crate) fn parse_body_proportions_object(
                 .and_then(|row| row.get("bone"))
                 .is_some_and(|bone| {
                     bone.as_str()
-                        .is_some_and(|name| V21_ONLY_BONES.contains(&name))
+                        .is_some_and(|name| is_v21_only_bone(&normalize_bone_name(name)))
                         || bone.as_i32().is_some_and(|id| id > 16)
                 })
         });
@@ -137,7 +148,7 @@ pub(crate) fn parse_body_proportions_object(
             ));
         }
         // Ambiguous v1 numeric subsets retain the supported rewrite-ID interpretation.
-        let names: &[&str] = if v21 { &V21_BONES } else { &CURRENT_BONES };
+        let numeric_names: &[&str] = if v21 { &V21_BONES } else { &CURRENT_BONES };
         for part in parts {
             let row = part
                 .as_object()
@@ -145,31 +156,42 @@ pub(crate) fn parse_body_proportions_object(
             let bone = row
                 .get("bone")
                 .ok_or_else(|| ConfigError::schema("missing skeleton bone"))?;
-            if bone.as_str() == Some("NONE") || bone.as_i32() == Some(0) {
+            if bone
+                .as_str()
+                .is_some_and(|name| normalize_bone_name(name) == "NONE")
+                || bone.as_i32() == Some(0)
+            {
                 continue;
             }
-            let name = bone.as_str().or_else(|| {
-                usize::try_from(bone.as_i32()?)
-                    .ok()
-                    .and_then(|id| names.get(id).copied())
-            });
-            let name = name
-                .filter(|name| names.contains(name) || *name == "FOOT_DISTANCE")
-                .ok_or_else(|| ConfigError::schema("unknown skeleton bone"))?;
+            let name = if let Some(raw_name) = bone.as_str() {
+                let normalized = normalize_bone_name(raw_name);
+                if !is_known_bone(&normalized, v21) {
+                    return Err(ConfigError::schema("unknown skeleton bone"));
+                }
+                normalized
+            } else {
+                let id = bone
+                    .as_i32()
+                    .and_then(|id| usize::try_from(id).ok())
+                    .and_then(|id| numeric_names.get(id).copied())
+                    .ok_or_else(|| ConfigError::schema("unknown skeleton bone"))?;
+                Cow::Borrowed(id)
+            };
             let value = row
                 .get("value")
                 .ok_or_else(|| ConfigError::schema("missing bone proportion"))?;
-            insert_bone(&mut bones, name, value, v21)?;
+            insert_bone(&mut bones, &name, value, v21)?;
         }
     } else if let Some(values) = root.get("bones") {
         let values = values
             .as_object()
             .ok_or_else(|| ConfigError::schema("bones must be an object"))?;
-        for (name, value) in values {
-            if is_current_bone(name) {
-                insert_bone(&mut bones, name, value, false)?;
-            }
-        }
+        v21 = parse_bone_map(values, version, &mut bones)?;
+    } else if let Some(values) = root.get("proportions") {
+        let values = values
+            .as_object()
+            .ok_or_else(|| ConfigError::schema("proportions must be an object"))?;
+        v21 = parse_bone_map(values, version, &mut bones)?;
     } else if let Some(measurements) = root.get("measurements") {
         let measurements = measurements
             .as_array()
@@ -185,14 +207,10 @@ pub(crate) fn parse_body_proportions_object(
             let value = row
                 .get("metres")
                 .ok_or_else(|| ConfigError::schema("missing bone proportion"))?;
-            insert_bone(&mut bones, name, value, false)?;
+            insert_bone(&mut bones, &normalize_bone_name(name), value, false)?;
         }
     } else {
-        for (name, value) in root {
-            if is_current_bone(name) {
-                insert_bone(&mut bones, name, value, false)?;
-            }
-        }
+        v21 = parse_bone_map(root, version, &mut bones)?;
     }
     if v21 {
         convert_v21_bones(&mut bones);
@@ -205,11 +223,15 @@ pub(crate) fn parse_body_proportions_object(
     if split_ankle {
         let height = legacy_eye_height(&bones).unwrap_or(eye_height);
         config::migrate_legacy_foot_distance(&mut bones, height);
+        if v21 && let Some(&foot_distance) = bones.get("FOOT_DISTANCE") {
+            upgrade_legacy_foot_length(&mut bones, foot_distance, height);
+        }
     }
     let source = config::parse_eye_source(root)?;
     Ok(BodyProportionsImport {
         eye: root
-            .contains_key("eyeHeightMetres")
+            .get("eyeHeightMetres")
+            .is_some_and(|value| *value != Value::Null)
             .then_some((eye_height, source)),
         standing: config::parse_standing_height(root)?,
         bones,
@@ -218,29 +240,33 @@ pub(crate) fn parse_body_proportions_object(
 }
 
 fn export_version(root: &Object) -> Result<i32, ConfigError> {
-    root.get("version").map_or(Ok(1), |value| {
-        value
-            .as_i32()
-            .filter(|version| (1..=2).contains(version))
-            .ok_or_else(|| ConfigError::schema("unsupported body proportions version"))
-    })
+    match root.get("version") {
+        None | Some(Value::Null) => Ok(1),
+        Some(value) => {
+            let parsed = value.as_i32().or_else(|| {
+                let n = value.as_f32()?;
+                (n.is_finite() && n.fract() == 0.0 && (0.0..=2.0).contains(&n)).then_some(n as i32)
+            });
+            match parsed {
+                Some(0) => Ok(1),
+                Some(version @ 1..=2) => Ok(version),
+                _ => Err(ConfigError::schema("unsupported body proportions version")),
+            }
+        }
+    }
 }
 
 fn file_eye_height(root: &Object, fallback: f32) -> Result<f32, ConfigError> {
-    root.get("eyeHeightMetres").map_or_else(
-        || {
-            Ok(if fallback.is_finite() && fallback >= MIN_USER_HEIGHT {
-                fallback
-            } else {
-                LEGACY_USER_HEIGHT
-            })
-        },
-        |value| {
-            number(value)
-                .filter(|height| *height >= MIN_USER_HEIGHT)
-                .ok_or_else(|| ConfigError::schema("invalid eye height"))
-        },
-    )
+    match root.get("eyeHeightMetres") {
+        None | Some(Value::Null) => Ok(if fallback.is_finite() && fallback >= MIN_USER_HEIGHT {
+            fallback
+        } else {
+            LEGACY_USER_HEIGHT
+        }),
+        Some(value) => number(value)
+            .filter(|height| *height >= MIN_USER_HEIGHT)
+            .ok_or_else(|| ConfigError::schema("invalid eye height")),
+    }
 }
 
 fn number(value: &Value) -> Option<f32> {
@@ -250,8 +276,57 @@ fn number(value: &Value) -> Option<f32> {
         .filter(|value| value.is_finite())
 }
 
+fn normalize_bone_name(name: &str) -> Cow<'_, str> {
+    let trimmed = name.trim();
+    if trimmed.bytes().all(|byte| !byte.is_ascii_lowercase()) {
+        Cow::Borrowed(trimmed)
+    } else {
+        Cow::Owned(trimmed.to_ascii_uppercase())
+    }
+}
+
 pub(crate) fn is_current_bone(name: &str) -> bool {
     CURRENT_BONES.contains(&name) || name == "FOOT_DISTANCE"
+}
+
+fn is_v21_only_bone(name: &str) -> bool {
+    V21_ONLY_BONES.contains(&name)
+}
+
+fn is_known_bone(name: &str, v21: bool) -> bool {
+    is_current_bone(name) || (v21 && is_v21_only_bone(name))
+}
+
+pub(crate) fn is_proportion_bone(name: &str) -> bool {
+    let normalized = normalize_bone_name(name);
+    normalized != "NONE" && (is_current_bone(&normalized) || is_v21_only_bone(&normalized))
+}
+
+pub(crate) fn has_v21_bones(values: &Object) -> bool {
+    values
+        .keys()
+        .any(|name| is_v21_only_bone(&normalize_bone_name(name)))
+}
+
+fn parse_bone_map(
+    values: &Object,
+    version: i32,
+    bones: &mut BTreeMap<String, f32>,
+) -> Result<bool, ConfigError> {
+    let v21 = has_v21_bones(values);
+    if v21 && version >= 2 {
+        return Err(ConfigError::schema(
+            "legacy measurements in a current proportions file",
+        ));
+    }
+    for (raw_name, value) in values {
+        let name = normalize_bone_name(raw_name);
+        if name == "NONE" || !is_known_bone(&name, v21) {
+            continue;
+        }
+        insert_bone(bones, &name, value, v21)?;
+    }
+    Ok(v21)
 }
 
 fn insert_bone(
@@ -260,47 +335,117 @@ fn insert_bone(
     value: &Value,
     v21: bool,
 ) -> Result<(), ConfigError> {
-    let names: &[&str] = if v21 { &V21_BONES } else { &CURRENT_BONES };
-    if !names.contains(&name) && name != "FOOT_DISTANCE" {
+    if !is_known_bone(name, v21) {
         return Err(ConfigError::schema("unknown skeleton bone"));
     }
+    if v21 && V21_OFFSET_BONES.contains(&name) && *value == Value::Null {
+        return Ok(());
+    }
     let value = number(value).ok_or_else(|| ConfigError::schema("invalid bone proportion"))?;
-    validate_value(name, value, v21)?;
+    let value = validate_value(name, value, v21)?;
     if name != "NONE" {
         bones.insert(name.to_owned(), value);
     }
     Ok(())
 }
 
-fn validate_value(name: &str, value: f32, v21: bool) -> Result<(), ConfigError> {
-    let range = if name == "FOOT_SHIFT" {
-        -0.5..=0.5
-    } else if v21 && V21_ONLY_BONES.contains(&name) && name != "CHEST" && name != "WAIST" {
-        -2.5..=2.5
-    } else {
-        0.0..=2.5
-    };
-    if !range.contains(&value) {
-        return Err(ConfigError::schema("bone proportion out of range"));
+fn validate_value(name: &str, value: f32, v21: bool) -> Result<f32, ConfigError> {
+    if name == "FOOT_SHIFT" {
+        return (-0.5..=0.5)
+            .contains(&value)
+            .then_some(value)
+            .ok_or_else(|| ConfigError::schema("bone proportion out of range"));
     }
-    Ok(())
+    if v21 && V21_OFFSET_BONES.contains(&name) {
+        return (-2.5..=2.5)
+            .contains(&value)
+            .then_some(value)
+            .ok_or_else(|| ConfigError::schema("bone proportion out of range"));
+    }
+    if v21 && name == "SHOULDERS_DISTANCE" {
+        return (-0.5..=2.5)
+            .contains(&value)
+            .then_some(value)
+            .ok_or_else(|| ConfigError::schema("bone proportion out of range"));
+    }
+    if v21 && (-1e-4..0.0).contains(&value) {
+        return Ok(0.0);
+    }
+    if (0.0..=2.5).contains(&value) {
+        Ok(if value == 0.0 { 0.0 } else { value })
+    } else {
+        Err(ConfigError::schema("bone proportion out of range"))
+    }
 }
 
 fn convert_v21_bones(bones: &mut BTreeMap<String, f32>) {
+    if let Some(shoulders_distance) = bones.get_mut("SHOULDERS_DISTANCE")
+        && *shoulders_distance <= 0.0
+    {
+        *shoulders_distance = 0.0;
+    }
     // v21 SkeletonConfigManager.computeNodeOffset: CHEST is below UPPER_CHEST, not a total.
     if let Some(chest) = bones.remove("CHEST") {
-        bones.insert("LOWER_CHEST".to_owned(), chest);
+        bones.entry("LOWER_CHEST".to_owned()).or_insert(chest);
     }
-    if let Some(waist) = bones.remove("WAIST") {
+    if let Some(waist) = bones.remove("WAIST")
+        && !bones.contains_key("UPPER_WAIST")
+        && !bones.contains_key("LOWER_WAIST")
+    {
         bones.insert("UPPER_WAIST".to_owned(), waist * 0.5);
         bones.insert("LOWER_WAIST".to_owned(), waist * 0.5);
     }
+    if let Some(torso) = bones.remove("TORSO") {
+        let has_chest_or_waist = ["UPPER_CHEST", "LOWER_CHEST", "UPPER_WAIST", "LOWER_WAIST"]
+            .iter()
+            .any(|name| bones.contains_key(*name));
+        if !has_chest_or_waist {
+            let d = SkeletonProportions::DEFAULT;
+            if let Some(&hip) = bones.get("HIP") {
+                let remaining = (f64::from(torso) - f64::from(hip)).max(0.0);
+                let cw_total = f64::from(d.upper_chest)
+                    + f64::from(d.lower_chest)
+                    + f64::from(d.upper_waist)
+                    + f64::from(d.lower_waist);
+                for (name, weight) in [
+                    ("UPPER_CHEST", d.upper_chest),
+                    ("LOWER_CHEST", d.lower_chest),
+                    ("UPPER_WAIST", d.upper_waist),
+                    ("LOWER_WAIST", d.lower_waist),
+                ] {
+                    bones.insert(
+                        name.to_owned(),
+                        (remaining * f64::from(weight) / cw_total) as f32,
+                    );
+                }
+            } else {
+                let total = f64::from(d.upper_chest)
+                    + f64::from(d.lower_chest)
+                    + f64::from(d.upper_waist)
+                    + f64::from(d.lower_waist)
+                    + f64::from(d.hip);
+                for (name, weight) in [
+                    ("UPPER_CHEST", d.upper_chest),
+                    ("LOWER_CHEST", d.lower_chest),
+                    ("UPPER_WAIST", d.upper_waist),
+                    ("LOWER_WAIST", d.lower_waist),
+                    ("HIP", d.hip),
+                ] {
+                    bones.insert(
+                        name.to_owned(),
+                        (f64::from(torso) * f64::from(weight) / total) as f32,
+                    );
+                }
+            }
+        }
+    }
     let hand_y = bones.remove("HAND_Y");
     let hand_z = bones.remove("HAND_Z");
-    if hand_z == Some(0.0)
+    if !bones.contains_key("HAND")
+        && hand_z == Some(0.0)
         && let Some(hand) = hand_y.filter(|value| *value >= 0.0)
     {
-        bones.insert("HAND".to_owned(), hand);
+        bones.insert("HAND".to_owned(), if hand == 0.0 { 0.0 } else { hand });
     }
     for name in [
         "HEAD",
@@ -310,6 +455,21 @@ fn convert_v21_bones(bones: &mut BTreeMap<String, f32>) {
         "ELBOW_OFFSET",
     ] {
         bones.remove(name);
+    }
+}
+
+/// Replaces SlimeVR Classic's legacy `0.05 m` `FOOT_LENGTH` stub with stature-scaled defaults
+/// once `LOWER_LEG` has been split into tibia + ankle height (`FOOT_DISTANCE`).
+pub(crate) fn upgrade_legacy_foot_length(
+    bones: &mut BTreeMap<String, f32>,
+    foot_distance: f32,
+    height: f32,
+) {
+    if let Some(foot_length) = bones.get_mut("FOOT_LENGTH")
+        && *foot_length <= 0.055
+        && *foot_length < foot_distance
+    {
+        *foot_length = SkeletonProportions::for_eye_height(Metres(height)).foot_length;
     }
 }
 
@@ -440,6 +600,10 @@ mod tests {
         close(b["LOWER_LEG"], 0.37186);
         close(b["FOOT_DISTANCE"], 0.06314);
         close(b["LOWER_LEG"] + b["FOOT_DISTANCE"], 0.435);
+        close(
+            b["FOOT_LENGTH"],
+            SkeletonProportions::for_eye_height(Metres(1.435)).foot_length,
+        );
         assert!(!b.contains_key("HAND"));
         assert!(!b.contains_key("HEAD"));
         let mut user = UserProfile::default();
@@ -629,6 +793,7 @@ mod tests {
             r#"{"version":3,"bones":{"NECK":0.1}}"#,
             r#"{"version":"1","bones":{"NECK":0.1}}"#,
             r#"{"bones":[]}"#,
+            r#"{"proportions":[]}"#,
             r#"{"skeletonParts":{}}"#,
             r#"{"skeletonParts":[null]}"#,
             r#"{"skeletonParts":[{"bone":"HEAD","value":"NaN"},{"bone":"NECK","value":0.1}]}"#,
@@ -645,5 +810,309 @@ mod tests {
         ] {
             assert!(parse_body_proportions(raw, 0.0).is_err(), "accepted {raw}");
         }
+    }
+
+    #[test]
+    fn proportions_v21_clamps_negative_shoulders_distance_and_tiny_float_noise() {
+        let imported = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"NECK","value":-1.49e-8},
+                {"bone":"CHEST","value":-5e-5},
+                {"bone":"HIP","value":-1e-4},
+                {"bone":"FOOT_SHIFT","value":-0.05},
+                {"bone":"SHOULDERS_DISTANCE","value":-0.04}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(imported.legacy);
+        close(imported.bones["NECK"], 0.0);
+        close(imported.bones["LOWER_CHEST"], 0.0);
+        close(imported.bones["HIP"], 0.0);
+        close(imported.bones["FOOT_SHIFT"], -0.05);
+        close(imported.bones["SHOULDERS_DISTANCE"], 0.0);
+        assert!(imported.bones["SHOULDERS_DISTANCE"].is_sign_positive());
+        assert!(imported.bones["NECK"].is_sign_positive());
+
+        let at_limit = parse_body_proportions(
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"SHOULDERS_DISTANCE","value":-0.5}]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(at_limit.bones["SHOULDERS_DISTANCE"], 0.0);
+
+        for rejected in [
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"SHOULDERS_DISTANCE","value":-0.51}]}"#,
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"NECK","value":-0.001}]}"#,
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"WAIST","value":-0.1}]}"#,
+            r#"{"bones":{"SHOULDERS_DISTANCE":-0.04}}"#,
+            r#"{"bones":{"NECK":-5e-5}}"#,
+        ] {
+            assert!(
+                parse_body_proportions(rejected, 1.7).is_err(),
+                "accepted {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn proportions_version_field_tolerates_null_zero_and_integer_floats() {
+        for raw in [
+            r#"{"version":null,"bones":{"LOWER_LEG":0.4}}"#,
+            r#"{"version":0,"bones":{"LOWER_LEG":0.4}}"#,
+            r#"{"version":0.0,"bones":{"LOWER_LEG":0.4}}"#,
+            r#"{"version":1.0,"bones":{"LOWER_LEG":0.4}}"#,
+        ] {
+            let imported = parse_body_proportions(raw, 1.7).unwrap();
+            assert!(imported.legacy, "expected v1 split for {raw}");
+            close(imported.bones["FOOT_DISTANCE"], 0.044 * 1.7);
+            close(
+                imported.bones["LOWER_LEG"] + imported.bones["FOOT_DISTANCE"],
+                0.4,
+            );
+        }
+
+        let v2_float =
+            parse_body_proportions(r#"{"version":2.0,"bones":{"LOWER_LEG":0.4}}"#, 1.7).unwrap();
+        assert!(!v2_float.legacy);
+        close(v2_float.bones["LOWER_LEG"], 0.4);
+        assert!(!v2_float.bones.contains_key("FOOT_DISTANCE"));
+
+        for rejected in [
+            r#"{"version":1.5,"bones":{"NECK":0.1}}"#,
+            r#"{"version":3.0,"bones":{"NECK":0.1}}"#,
+            r#"{"version":-1,"bones":{"NECK":0.1}}"#,
+            r#"{"version":true,"bones":{"NECK":0.1}}"#,
+            r#"{"version":2.0,"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"NECK","value":0.1}]}"#,
+        ] {
+            assert!(
+                parse_body_proportions(rejected, 1.7).is_err(),
+                "accepted {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn proportions_v21_mixed_bones_torso_and_null_offsets() {
+        let mixed = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":null},
+                {"bone":"CHEST_OFFSET","value":null},
+                {"bone":"HIP_OFFSET","value":null},
+                {"bone":"SKELETON_OFFSET","value":null},
+                {"bone":"ELBOW_OFFSET","value":null},
+                {"bone":"HAND_Y","value":null},
+                {"bone":"HAND_Z","value":null},
+                {"bone":" lower_chest ","value":0.14},
+                {"bone":"upper_waist","value":0.11},
+                {"bone":"LOWER_WAIST","value":0.12},
+                {"bone":"hand","value":0.085},
+                {"bone":"LOWER_LEG","value":0.39},
+                {"bone":"foot_distance","value":0.075}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(mixed.legacy);
+        close(mixed.bones["LOWER_CHEST"], 0.14);
+        close(mixed.bones["UPPER_WAIST"], 0.11);
+        close(mixed.bones["LOWER_WAIST"], 0.12);
+        close(mixed.bones["HAND"], 0.085);
+        close(mixed.bones["LOWER_LEG"], 0.39);
+        close(mixed.bones["FOOT_DISTANCE"], 0.075);
+        assert!(!mixed.bones.contains_key("HEAD"));
+
+        let explicit_wins = parse_body_proportions(
+            r#"{"skeletonParts":[
+                {"bone":"CHEST","value":0.20},
+                {"bone":"LOWER_CHEST","value":0.14},
+                {"bone":"WAIST","value":0.30},
+                {"bone":"UPPER_WAIST","value":0.11},
+                {"bone":"LOWER_WAIST","value":0.12},
+                {"bone":"HAND_Y","value":0.05},
+                {"bone":"HAND_Z","value":0.0},
+                {"bone":"HAND","value":0.09}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(explicit_wins.bones["LOWER_CHEST"], 0.14);
+        close(explicit_wins.bones["UPPER_WAIST"], 0.11);
+        close(explicit_wins.bones["LOWER_WAIST"], 0.12);
+        close(explicit_wins.bones["HAND"], 0.09);
+
+        let torso_only = parse_body_proportions(
+            r#"{"skeletonParts":[{"bone":"TORSO","value":0.596},{"bone":"NECK","value":0.1}]}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(torso_only.legacy);
+        let d = SkeletonProportions::DEFAULT;
+        close(torso_only.bones["UPPER_CHEST"], d.upper_chest);
+        close(torso_only.bones["LOWER_CHEST"], d.lower_chest);
+        close(torso_only.bones["UPPER_WAIST"], d.upper_waist);
+        close(torso_only.bones["LOWER_WAIST"], d.lower_waist);
+        close(torso_only.bones["HIP"], d.hip);
+        assert!(!torso_only.bones.contains_key("TORSO"));
+
+        let torso_with_hip = parse_body_proportions(
+            r#"{"skeletonParts":[{"bone":"torso","value":0.56},{"bone":"HIP","value":0.04}]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(torso_with_hip.bones["HIP"], 0.04);
+        let torso_sum = torso_with_hip.bones["UPPER_CHEST"]
+            + torso_with_hip.bones["LOWER_CHEST"]
+            + torso_with_hip.bones["UPPER_WAIST"]
+            + torso_with_hip.bones["LOWER_WAIST"]
+            + torso_with_hip.bones["HIP"];
+        close(torso_sum, 0.56);
+
+        let torso_dropped = parse_body_proportions(
+            r#"{"skeletonParts":[
+                {"bone":"TORSO","value":0.80},
+                {"bone":"CHEST","value":0.13},
+                {"bone":"WAIST","value":0.22}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(torso_dropped.bones["LOWER_CHEST"], 0.13);
+        close(torso_dropped.bones["UPPER_WAIST"], 0.11);
+        close(torso_dropped.bones["LOWER_WAIST"], 0.11);
+        assert!(!torso_dropped.bones.contains_key("UPPER_CHEST"));
+        assert!(!torso_dropped.bones.contains_key("HIP"));
+        assert!(!torso_dropped.bones.contains_key("TORSO"));
+
+        for rejected in [
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"NECK","value":null}]}"#,
+            r#"{"skeletonParts":[{"bone":"HEAD","value":null}]}"#,
+            r#"{"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"NOT_A_BONE","value":0.1}]}"#,
+        ] {
+            assert!(
+                parse_body_proportions(rejected, 1.7).is_err(),
+                "accepted {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn proportions_v21_keys_in_bones_proportions_and_flat_objects() {
+        for raw in [
+            r#"{"version":1,"bones":{"HEAD":null,"CHEST":0.13,"WAIST":0.22,"SHOULDERS_DISTANCE":-0.03,"HAND_Y":0.08,"HAND_Z":0}}"#,
+            r#"{"version":null,"proportions":{"HEAD":null,"CHEST":0.13,"WAIST":0.22,"SHOULDERS_DISTANCE":-0.03,"HAND_Y":0.08,"HAND_Z":0}}"#,
+            r#"{"HEAD":null,"CHEST":0.13,"WAIST":0.22,"SHOULDERS_DISTANCE":-0.03,"HAND_Y":0.08,"HAND_Z":0}"#,
+        ] {
+            let imported = parse_body_proportions(raw, 1.7).unwrap();
+            assert!(imported.legacy, "expected legacy for {raw}");
+            close(imported.bones["LOWER_CHEST"], 0.13);
+            close(imported.bones["UPPER_WAIST"], 0.11);
+            close(imported.bones["LOWER_WAIST"], 0.11);
+            close(imported.bones["SHOULDERS_DISTANCE"], 0.0);
+            close(imported.bones["HAND"], 0.08);
+            assert!(!imported.bones.contains_key("HEAD"));
+            assert!(!imported.bones.contains_key("CHEST"));
+            assert!(!imported.bones.contains_key("WAIST"));
+        }
+
+        let current_proportions = parse_body_proportions(
+            r#"{"version":2,"proportions":{"LOWER_LEG":0.4,"FOOT_DISTANCE":0.08}}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(!current_proportions.legacy);
+        close(current_proportions.bones["LOWER_LEG"], 0.4);
+        close(current_proportions.bones["FOOT_DISTANCE"], 0.08);
+
+        for rejected in [
+            r#"{"version":2,"bones":{"CHEST":0.13,"NECK":0.1}}"#,
+            r#"{"version":2,"proportions":{"WAIST":0.22,"NECK":0.1}}"#,
+            r#"{"version":2,"TORSO":0.56}"#,
+        ] {
+            assert!(
+                parse_body_proportions(rejected, 1.7).is_err(),
+                "accepted {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn proportions_v21_foot_length_stub_guard_upgrades_default_and_preserves_custom() {
+        let upgraded = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"LOWER_LEG","value":0.45},
+                {"bone":"FOOT_LENGTH","value":0.05}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(upgraded.legacy);
+        close(upgraded.bones["FOOT_DISTANCE"], 0.044 * 1.7);
+        close(
+            upgraded.bones["FOOT_LENGTH"],
+            SkeletonProportions::for_eye_height(Metres(1.7)).foot_length,
+        );
+
+        let custom_long = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"LOWER_LEG","value":0.45},
+                {"bone":"FOOT_LENGTH","value":0.12}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(custom_long.bones["FOOT_LENGTH"], 0.12);
+
+        let custom_short = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"LOWER_LEG","value":0.45},
+                {"bone":"FOOT_LENGTH","value":0.06}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(custom_short.bones["FOOT_LENGTH"], 0.06);
+
+        let not_steeper_than_ankle = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"LOWER_LEG","value":0.12},
+                {"bone":"FOOT_LENGTH","value":0.05}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(not_steeper_than_ankle.bones["FOOT_DISTANCE"], 0.02);
+        close(not_steeper_than_ankle.bones["FOOT_LENGTH"], 0.05);
+
+        let explicit_ankle = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[
+                {"bone":"HEAD","value":0.1},
+                {"bone":"LOWER_LEG","value":0.38},
+                {"bone":"FOOT_DISTANCE","value":0.075},
+                {"bone":"FOOT_LENGTH","value":0.05}
+            ]}"#,
+            1.7,
+        )
+        .unwrap();
+        close(explicit_ankle.bones["FOOT_LENGTH"], 0.05);
+
+        let non_v21 = parse_body_proportions(
+            r#"{"version":1,"bones":{"LOWER_LEG":0.45,"FOOT_LENGTH":0.05}}"#,
+            1.7,
+        )
+        .unwrap();
+        close(non_v21.bones["FOOT_LENGTH"], 0.05);
+
+        let absent_foot_length = parse_body_proportions(
+            r#"{"version":1,"skeletonParts":[{"bone":"HEAD","value":0.1},{"bone":"LOWER_LEG","value":0.45}]}"#,
+            1.7,
+        )
+        .unwrap();
+        assert!(!absent_foot_length.bones.contains_key("FOOT_LENGTH"));
     }
 }
