@@ -23,7 +23,7 @@ pub(crate) fn mounted(panel: &Panel) -> PanelView {
         );
         std::fs::read_to_string(dir.join("bundle.js")).unwrap()
     });
-    let mut view = PanelView::new(SOURCE.clone(), &panel.locale, None).unwrap();
+    let mut view = PanelView::new(SOURCE.clone(), &panel.locale, &[]).unwrap();
     view.update(panel).unwrap();
     let _ = view.guide.set(panel.motion, 0.0).unwrap();
     view.surface.render().unwrap().unwrap();
@@ -249,13 +249,21 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
     view.surface.suspend();
     assert!(view.surface.snapshot(TIMEOUT).unwrap() == standing);
 
-    // 1. Bend -> None clears the left column on the very first rendered frame (no stale pose flash).
-    view.update(&Panel::default()).unwrap();
+    let bend = view.guide.renderer_lifetime();
+    assert!(bend.upgrade().is_some());
+    view.update(&Panel {
+        prompt: Prompt {
+            title: "Ready".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
     let first_cleared = view
         .surface
         .render()
         .unwrap()
-        .expect("expected immediate frame for Panel::default()");
+        .expect("expected immediate frame for the text prompt");
     assert!(
         first_cleared.as_chunks::<6400>().0.iter().all(|row| {
             row[..200 * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 0)
@@ -265,10 +273,10 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
                     .iter()
                     .all(|p| p[3] != 255)
         }),
-        "kept-alive guide leaked stale pixels on the first frame after motion became None"
+        "guide leaked stale pixels on the first text frame"
     );
+    assert!(bend.upgrade().is_none(), "text retained the 3D renderer");
 
-    // 2. None -> Bend -> Height: the first Height frame matches a fresh Height panel with no 3D bleed-through.
     view.update(&panel).unwrap();
     let _ = view.guide.set(panel.motion, 0.5).unwrap();
     let until = Instant::now() + TIMEOUT;
@@ -288,6 +296,8 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
         std::thread::park_timeout(Duration::from_millis(10));
     }
 
+    let resumed = view.guide.renderer_lifetime();
+    assert!(resumed.upgrade().is_some());
     let height_panel = Panel {
         motion: Some(Motion::Height(HeightPose::TouchFloor)),
         buttons: controls(["Back"]),
@@ -320,10 +330,13 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
         .collect();
     assert_eq!(
         first_height, expected_height,
-        "kept-alive guide bled through the first Height illustration frame"
+        "guide bled through the first Height illustration frame"
+    );
+    assert!(
+        resumed.upgrade().is_none(),
+        "Height retained the 3D renderer"
     );
 
-    // 3. Height -> Step resumes the kept-alive 3D guide with the Step pose and preserves hit-testing.
     let next = Panel {
         motion: Some(Motion::Step),
         buttons: controls(["Back"]),
@@ -373,14 +386,31 @@ fn gpu_guide_replays_in_the_left_column_and_recovers_from_suspend() {
         }
         assert!(
             Instant::now() < until,
-            "kept-alive guide did not render Step pose after motion resumed"
+            "guide did not render Step pose after motion resumed"
         );
         std::thread::park_timeout(Duration::from_millis(10));
     }
     assert_eq!(view.surface.hit(uv(360, 370)), Hit::Empty);
     assert_eq!(view.surface.hit(uv(1010, 370)), Hit::Drag);
+    let step = view.guide.renderer_lifetime();
+    view.update(&panel).unwrap();
+    assert!(view.guide.set(panel.motion, 0.0).unwrap());
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(frame) = view.surface.render().unwrap()
+            && frame == standing.as_slice()
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "Step did not switch to Bend");
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+    assert!(
+        step.upgrade().is_some(),
+        "adjacent motions remounted the guide"
+    );
     assert_eq!(
-        click(&mut view, &next, uv(800, 770)).as_deref(),
+        click(&mut view, &panel, uv(800, 770)).as_deref(),
         Some("Back")
     );
 }

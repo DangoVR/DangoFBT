@@ -15,6 +15,8 @@ struct State {
     pose: Option<(GuideMotion, f32)>,
     waker: Option<GpuWaker>,
     error: Option<String>,
+    #[cfg(test)]
+    renderer: std::sync::Weak<()>,
 }
 
 pub(super) struct Guide(Arc<Mutex<State>>);
@@ -27,8 +29,15 @@ impl Guide {
             state: Arc::clone(&state),
             camera: OrbitCamera::new_guide(GuideView::ThreeQuarter),
             gpu: None,
+            #[cfg(test)]
+            lifetime: Arc::new(()),
         });
         guide
+    }
+
+    #[cfg(test)]
+    pub(super) fn renderer_lifetime(&self) -> std::sync::Weak<()> {
+        self.0.lock().unwrap().renderer.clone()
     }
 
     /// Updates the requested 3D guide pose. Returns `true` when the displayed 3D
@@ -68,12 +77,19 @@ struct Renderer {
     state: Arc<Mutex<State>>,
     camera: OrbitCamera,
     gpu: Option<(nsh_gpu::wgpu::TextureFormat, GpuViewportRenderer)>,
+    #[cfg(test)]
+    lifetime: Arc<()>,
 }
 
 impl GpuRenderer for Renderer {
     fn prepare(&mut self, cx: &GpuContext<'_>) {
         self.gpu = None;
-        self.state.lock().unwrap().waker = Some(cx.waker());
+        let mut state = self.state.lock().unwrap();
+        state.waker = Some(cx.waker());
+        #[cfg(test)]
+        {
+            state.renderer = Arc::downgrade(&self.lifetime);
+        }
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {

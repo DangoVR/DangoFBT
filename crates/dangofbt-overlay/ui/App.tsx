@@ -1,4 +1,4 @@
-import { cleanup, effect, gpuView, host, Image, mount, signal, Text, View } from "nsh";
+import { cleanup, gpuView, host, Image, mount, signal, Text, View } from "nsh";
 import { Button } from "./src/ui/Button";
 
 interface Control {
@@ -25,6 +25,9 @@ function Demonstration(props: { motion: NonNullable<Panel["motion"]> }) {
 
   return (
     <View class="absolute left-[6px] top-0 w-[266px] h-[360px] overflow-hidden">
+      <If when={typeof props.motion === "string"}>
+        <Guide style={{ position: "absolute", left: -47, top: 18, width: 360, height: 360 }} />
+      </If>
       <If when={image()}>
         {(uri) => <Image src={uri()} class="absolute left-[18px] top-[20px] w-[230px] h-[320px] object-contain" />}
       </If>
@@ -59,13 +62,6 @@ function Controls(props: { items: Control[]; tools: boolean; split: boolean }) {
 }
 
 function PanelView(props: { panel: Panel }) {
-  const showGuide = () => typeof props.panel.motion === "string";
-  const keepGuide = signal(showGuide());
-  effect(() => {
-    if (showGuide()) {
-      keepGuide.set(true);
-    }
-  });
   const split = () => props.panel.motion !== null;
   const tools = () => props.panel.tools.length > 0;
   const hint = () => !tools() && !props.panel.buttons.length && props.panel.input_hint;
@@ -89,24 +85,6 @@ function PanelView(props: { panel: Panel }) {
     <View class="flex-1">
       <If when={expanded()}>
         <View class="absolute left-[6px] right-[6px] top-[5px] bottom-[5px] rounded-[18px] bg-background" style={{ opacity: 0.94 * opacity() }} />
-      </If>
-      <If when={keepGuide()}>
-        <View
-          class="absolute overflow-hidden"
-          style={showGuide()
-            ? { left: 6, top: 0, width: 266, height: 360 }
-            : { left: 0, top: 18, width: 1, height: 1 }}
-        >
-          <Guide
-            style={{
-              position: "absolute",
-              left: showGuide() ? -47 : 0,
-              top: showGuide() ? 18 : 0,
-              width: 360,
-              height: 360,
-            }}
-          />
-        </View>
       </If>
       <If when={props.panel.motion}>
         {(motion) => <Demonstration motion={motion()} />}
