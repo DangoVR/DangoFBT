@@ -12,7 +12,23 @@
      /// Where `uri` is served, for files [`Assets::read`] does not have at
      /// hand: the engine downloads them from there with its network stack
      /// (the web page, which holds only the files it preloaded). `None`, the
-@@ -6011,6 +6016,10 @@ impl<M: TextEngine> State<M> {
+@@ -1733,6 +1738,15 @@ impl Assets for DynamicAssets {
+         }
+     }
+ 
++    fn register_font_file(&self, uri: &str) -> bool {
++        // Extension assets must resolve through `read` before the host's files.
++        let path = uri.strip_prefix("asset:/").unwrap_or(uri).trim_start_matches('/');
++        if path.starts_with("ext/") {
++            return false;
++        }
++        self.inner.as_ref().is_some_and(|inner| inner.register_font_file(uri))
++    }
++
+     fn url(&self, uri: &str) -> Option<String> {
+         self.inner.as_ref()?.url(uri)
+     }
+@@ -6011,6 +6025,10 @@ impl<M: TextEngine> State<M> {
          let mut fonts = Vec::new();
          script.take_fonts(&mut fonts);
          for uri in fonts {
