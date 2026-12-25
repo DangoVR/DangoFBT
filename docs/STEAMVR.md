@@ -18,7 +18,9 @@ After three consecutive failures, automatic retries stop. Check **Advanced diagn
 
 ## Open DangoFBT in the SteamVR dashboard
 
-Select **DangoFBT** in the SteamVR dashboard. On Windows and Linux X11, the tab mirrors the desktop window, including its current page, language, and 3D view. Use the trigger to click or drag, and use the SteamVR scroll control to move through lists. Use the PC for typing and for separate windows such as file pickers.
+In DangoFBT, go to **Settings → Behaviour → Desktop** and turn on **SteamVR overlay app**. Select **DangoFBT** in the SteamVR dashboard.
+
+On Windows and Linux X11, the tab mirrors the desktop window, including its current page, language, and 3D view. Use the trigger to click or drag, and use the SteamVR scroll control to move through lists. Use the PC for typing and for separate windows such as file pickers.
 
 Choose **Float in World** on the DangoFBT tab to keep the window in view when you switch tabs or close the dashboard. Calibration instructions can appear alongside the floating window.
 
@@ -28,7 +30,7 @@ When you quit SteamVR, the dashboard tab and calibration guide close. They wait 
 
 Native Wayland sessions do not support this window capture. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before registering the tab.
 
-**Settings → Behaviour → Desktop** has two independent switches. Both are on by default and take effect without restarting SteamVR.
+The overlay app is off by default. The in-VR calibration guide is on by default. You can change either switch independently without restarting SteamVR.
 
 - **SteamVR overlay app.** Adds the dashboard tab and tracker alerts. Turn it off to use only the calibration guide. The helper then exits when you finish or dismiss the guide.
 - **In-VR calibration guide.** Shows movement cues and measurement controls in the headset when the dashboard is closed. Turning it off leaves the measurement running on the desktop.
@@ -37,7 +39,11 @@ On Windows, access denied or three consecutive failures pause the overlay. After
 
 With both off, DangoFBT runs the helper only when you explicitly [check your skeleton in VR](#check-your-skeleton-in-vr). Tracker output and controller shortcuts work independently.
 
-When no calibration is in progress, a tracker disconnect or recovery lasting two seconds triggers a brief alert. A tracker that drops to 20% battery triggers one alert and must reach 25% before the next one. Alerts expire after five seconds and do not take input.
+When you enable **SteamVR overlay app**, the headset shows an alert if a tracker disconnects or reconnects and stays that way for two seconds. HID trackers are excluded by default. Turn on **Include HID trackers** to receive their alerts, or turn off **Tracker offline alerts** to silence disconnects and reconnects for all trackers.
+
+**Low battery alerts for trackers** is a separate switch, on by default for all trackers including HID. A tracker that drops to 20% battery triggers one alert and must reach 25% before the next one.
+
+Alerts appear below the center of your view when no calibration is in progress. They disappear after five seconds and do not take input.
 
 ## Switching tracker drivers
 

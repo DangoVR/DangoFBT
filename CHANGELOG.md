@@ -21,6 +21,24 @@ suffixes:
 
 ## [Unreleased]
 
+### Added
+
+- Set tracker offline and low battery alerts separately in **Settings → Behaviour → Desktop**.
+  HID trackers still report low battery, but disconnect and reconnect alerts require **Include HID trackers**.
+
+### Changed
+
+- **SteamVR overlay app** is off by default for new profiles. Existing choices are preserved.
+  The in-VR calibration guide stays on by default. Tracker alerts are smaller and appear below the center of the view.
+- Windows releases idle dashboard textures, loads the bundled Chinese font directly from disk,
+  and spends less CPU and GPU time animating the tracker list.
+
+### Fixed
+
+- Continuous Calibration no longer counts delayed HID samples twice or mistakes a smooth yaw reset for movement.
+- Keep extended knees from flipping when adjusting game proportions and release foot support sooner when lifting a foot.
+- Keep both skeletons, the measuring tape, and its readout visible together during a VR skeleton check.
+
 ## [26.12.0-beta.4] - 2026-12-25
 
 ### Added

@@ -65,6 +65,12 @@ When both knees would sink below the floor in a deep kneel, the solver lifts the
 
 Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
+### Knee and foot contact with game proportions
+
+When narrower avatar hips would push the knees together, the game pose solver tries to preserve up to 4 cm of the physical knee gap. The correction fades as you cross your knees. Near full extension, small ankle adjustments preserve the measured bend direction so the knee does not flip.
+
+Game output smooths changes in knee and foot support during weight shifts and landings. Foot support releases faster once the ankle and toes have both risen more than 1 cm above their loaded positions. Lifting just the heel keeps the normal smoothing.
+
 ### Kneeling on a bed
 
 With floor clipping on, kneel upright on both knees for a moment before sitting back. DangoFBT estimates the surface height from your knees while they are steady. It needs a calibrated floor, a headset that tracks position and rotation trackers on both thighs and shins.
