@@ -881,6 +881,7 @@ impl DangoFbtEngineSession {
             knee_shift: Metres(edit.knee_shift_cm / 100.0),
             proportions_enabled: edit.proportions_enabled,
             points_enabled: edit.points_enabled,
+            foot_anchor: dangofbt_domain::FootOutputAnchor::default(),
             points: edit.points,
         };
         Ok((offsets, edit.avatar_id, edit.remove_avatar))

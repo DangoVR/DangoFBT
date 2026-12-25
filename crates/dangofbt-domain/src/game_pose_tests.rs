@@ -355,9 +355,9 @@ fn unloading_the_foot_in_a_deep_kneel_only_releases_the_shin() {
         let pose = pose_at(foot);
         let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
         assert!(knee.distance(physical.head) < 0.00051);
-        assert!((hip.distance(knee) - 0.413).abs() < 0.00051);
-        // Scaling adds 8 mm and the knee shift takes 5 mm back out of the shin.
-        let released = 0.003 * (1.0 - foot);
+        // At ~159° fold, knee_shift is attenuated by fold_weight so only the +2% leg scale remains.
+        assert!((hip.distance(knee) - 0.408).abs() < 0.00051);
+        let released = 0.008 * (1.0 - foot);
         let expected = physical.tail + physical.rotation.rotate_vector(Vector::Y).scale(-released);
         assert!(ankle.distance(expected) < 0.00051, "foot {foot}");
         for i in [0, 5] {
@@ -737,5 +737,223 @@ fn hugging_knees_keeps_legs_uncrossed_across_leg_scales_and_knee_shifts() {
                 );
             }
         }
+    }
+}
+
+fn bone_from_endpoints(
+    head: Position,
+    tail: Position,
+    rotation: Rotation<BoneSpace, WorldSpace>,
+) -> BoneState {
+    let aligned = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), tail - head);
+    BoneState::new(head, tail, aligned).with_rotation(rotation)
+}
+
+#[test]
+fn standing_knees_together_with_narrow_hips_bends_forward_without_medial_collapse() {
+    for shin_shift in [-0.02_f32, 0.0] {
+        let mut bones = rig([0.0; 4], [[0.0; 2]; 2], shin_shift);
+        let hip = bones[Hip.index()];
+        for (side, [upper, lower, foot]) in [
+            [LeftUpperLeg, LeftLowerLeg, LeftFoot],
+            [RightUpperLeg, RightLowerLeg, RightFoot],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let socket = hip.tail + Vector::X.scale(sign * 0.115);
+            // Knees together (6 cm separation) with anatomical inward femur Q-angle.
+            let thigh_dx = -sign * 0.085;
+            let thigh_dy = -(0.40_f32 * 0.40 - thigh_dx * thigh_dx).sqrt();
+            let knee = socket + Vector::new(thigh_dx, thigh_dy, 0.0);
+            let ankle = knee + Vector::new(0.0, -0.40, -shin_shift);
+            let thigh_rot = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(
+                Vector::Z,
+                thigh_dx.atan2(-thigh_dy),
+            );
+            bones[upper.index()] = bone_from_endpoints(socket, knee, thigh_rot);
+            bones[lower.index()] = bone_from_endpoints(knee, ankle, Rotation::IDENTITY);
+            bones[foot.index()] = segment(ankle, 0.07, 0.12, 0.0);
+        }
+
+        for leg_percent in [100, 110] {
+            let p = GameProportions {
+                hip_percent: 80,
+                leg_percent,
+                ..Default::default()
+            };
+            let pose = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+            let [l_hip, l_knee, l_ankle] = pose.limbs[2].unwrap().unwrap();
+            let [r_hip, r_knee, r_ankle] = pose.limbs[3].unwrap().unwrap();
+            let game_ksep = r_knee.0[0] - l_knee.0[0];
+            assert!(
+                game_ksep >= 0.06,
+                "shin_shift={shin_shift} leg={leg_percent}%: knees collapsed medially (sep={game_ksep}, lk={l_knee:?}, rk={r_knee:?})"
+            );
+            // Knees bend naturally forward (-Z), not medially inward.
+            assert!(
+                l_knee.0[2] < l_hip.0[2] - 0.02 && r_knee.0[2] < r_hip.0[2] - 0.02,
+                "shin_shift={shin_shift} leg={leg_percent}%: expected forward knee bend, got lk={l_knee:?} rk={r_knee:?}"
+            );
+            // Ankles stay grounded and segment lengths stay exact.
+            assert!(l_ankle.distance(bones[LeftFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+            assert!(r_ankle.distance(bones[RightFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+            let scale = f32::from(leg_percent) / 100.0;
+            near(l_hip.distance(l_knee), 0.40 * scale);
+            near(r_hip.distance(r_knee), 0.40 * scale);
+            near(l_knee.distance(l_ankle), (0.40 * scale).hypot(shin_shift));
+            near(r_knee.distance(r_ankle), (0.40 * scale).hypot(shin_shift));
+        }
+    }
+}
+
+#[test]
+fn anti_knee_crossing_preserves_uncrossed_legs_and_leaves_physical_crossing_intact() {
+    let seated_rig = |knee_x: f32, ankle_x: f32, yaw_rad: f32| {
+        let mut bones = rig([0.0; 4], [[FRAC_PI_2, 0.0]; 2], 0.0);
+        let hip = bones[Hip.index()];
+        for (side, [upper, lower, foot]) in [
+            [LeftUpperLeg, LeftLowerLeg, LeftFoot],
+            [RightUpperLeg, RightLowerLeg, RightFoot],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let socket = hip.tail + Vector::X.scale(sign * 0.115);
+            let knee_dx = sign * knee_x - sign * 0.115;
+            let knee_dz = -(0.40_f32 * 0.40 - knee_dx * knee_dx).sqrt();
+            let knee = socket + Vector::new(knee_dx, 0.0, knee_dz);
+            let shin_dx = sign * ankle_x - sign * knee_x;
+            let shin_dy = -(0.40_f32 * 0.40 - shin_dx * shin_dx).sqrt();
+            let ankle = knee + Vector::new(shin_dx, shin_dy, 0.0);
+            let thigh_rot =
+                Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::X, FRAC_PI_2);
+            bones[upper.index()] = bone_from_endpoints(socket, knee, thigh_rot);
+            bones[lower.index()] = bone_from_endpoints(knee, ankle, Rotation::IDENTITY);
+            bones[foot.index()] = segment(ankle, 0.07, 0.12, 0.0);
+        }
+        if yaw_rad != 0.0 {
+            let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, yaw_rad);
+            for bone in &mut bones {
+                bone.head = yaw.rotate_point(bone.head);
+                bone.tail = yaw.rotate_point(bone.tail);
+                bone.rotation = yaw * bone.rotation;
+                bone.geometric_orientation = yaw * bone.geometric_orientation;
+                bone.output_orientation = yaw * bone.output_orientation;
+            }
+        }
+        bones
+    };
+
+    let narrow = GameProportions {
+        hip_percent: 80,
+        ..Default::default()
+    };
+
+    // (1) Lifted/seated uncrossed knees stay uncrossed across world yaw and support transitions.
+    for yaw_rad in [0.0, FRAC_PI_2] {
+        let bones = seated_rig(0.015, 0.015, yaw_rad);
+        let hip_right = bones[Hip.index()].rotation.rotate_vector(Vector::X);
+        let phys_ksep =
+            hip_right.dot(bones[RightUpperLeg.index()].tail - bones[LeftUpperLeg.index()].tail);
+        near(phys_ksep, 0.03);
+
+        let mut prev_left_knee = None::<Position>;
+        for step in 0..=20 {
+            let foot = step as f32 / 20.0;
+            let support = [GameSupport { foot, knee: 0.0 }; 2];
+            let pose = game_pose(&bones, [None; 2], support, narrow);
+            let [l_hip, l_knee, l_ankle] = pose.limbs[2].unwrap().unwrap();
+            let [r_hip, r_knee, r_ankle] = pose.limbs[3].unwrap().unwrap();
+            let game_ksep = hip_right.dot(r_knee - l_knee);
+            assert!(
+                game_ksep >= phys_ksep - 1e-4,
+                "yaw={yaw_rad} foot={foot}: game knees crossed or closed past physical ({game_ksep} < {phys_ksep})"
+            );
+            if let Some(last) = prev_left_knee {
+                assert!(
+                    l_knee.distance(last) < 0.005,
+                    "yaw={yaw_rad} foot={foot}: knee jumped {} m",
+                    l_knee.distance(last)
+                );
+            }
+            prev_left_knee = Some(l_knee);
+            near(l_hip.distance(l_knee), 0.40);
+            near(r_hip.distance(r_knee), 0.40);
+            near(l_knee.distance(l_ankle), 0.40);
+            near(r_knee.distance(r_ankle), 0.40);
+            if step == 20 {
+                assert!(l_ankle.distance(bones[LeftFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+                assert!(r_ankle.distance(bones[RightFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+            }
+        }
+    }
+
+    // (2) Planted legs with crossed ankles but uncrossed flexed knees swivel outward without
+    // detaching ankles or changing segment lengths.
+    let planted_bones = seated_rig(0.015, -0.04, 0.0);
+    let planted_pose = game_pose(&planted_bones, [None; 2], [PLANTED; 2], narrow);
+    let [l_hip, l_knee, l_ankle] = planted_pose.limbs[2].unwrap().unwrap();
+    let [r_hip, r_knee, r_ankle] = planted_pose.limbs[3].unwrap().unwrap();
+    assert!(
+        r_knee.0[0] - l_knee.0[0] >= 0.03 - 1e-4,
+        "planted swivel failed to restore knee sep: lk={l_knee:?} rk={r_knee:?}"
+    );
+    near(l_hip.distance(l_knee), 0.40);
+    near(r_hip.distance(r_knee), 0.40);
+    near(l_knee.distance(l_ankle), 0.40);
+    near(r_knee.distance(r_ankle), 0.40);
+    assert!(l_ankle.distance(planted_bones[LeftFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+    assert!(r_ankle.distance(planted_bones[RightFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+
+    // (3) Genuinely crossed physical legs (phys_ksep < 0) must stay crossed untouched.
+    let crossed_bones = seated_rig(-0.04, -0.04, 0.0);
+    let hip_right = crossed_bones[Hip.index()].rotation.rotate_vector(Vector::X);
+    let phys_ksep = hip_right
+        .dot(crossed_bones[RightUpperLeg.index()].tail - crossed_bones[LeftUpperLeg.index()].tail);
+    assert!(phys_ksep < -0.07);
+    for support in [[FREE; 2], [PLANTED; 2]] {
+        let pose = game_pose(&crossed_bones, [None; 2], support, narrow);
+        let l_knee = pose.points[3].tail;
+        let r_knee = pose.points[4].tail;
+        let game_ksep = hip_right.dot(r_knee - l_knee);
+        assert!(
+            game_ksep < -0.05,
+            "support={support:?}: physically crossed legs should remain crossed (sep={game_ksep})"
+        );
+    }
+}
+
+#[test]
+fn planted_deep_squat_attenuates_knee_shift_while_seated_90_keeps_full_shift() {
+    // Deep squat (~135° knee flexion: 1.35 + 1.00 = 2.35 rad ≈ 134.6°).
+    let squat = rig([0.0; 4], [[1.35, -1.00]; 2], -0.02);
+    let base_p = length(110);
+    let shifted_p = GameProportions {
+        knee_shift: Metres(-0.04),
+        ..base_p
+    };
+    let squat_base = game_pose(&squat, [None; 2], [PLANTED; 2], base_p);
+    let squat_shifted = game_pose(&squat, [None; 2], [PLANTED; 2], shifted_p);
+    let [_, base_knee, _] = squat_base.limbs[2].unwrap().unwrap();
+    let [hip, shifted_knee, ankle] = squat_shifted.limbs[2].unwrap().unwrap();
+    let vertical_delta = (shifted_knee.0[1] - base_knee.0[1]).abs();
+    let total_delta = shifted_knee.distance(base_knee);
+    assert!(
+        vertical_delta < 0.015 && total_delta < 0.02,
+        "deep squat knee_shift overshot: dy={vertical_delta} total={total_delta} base={base_knee:?} shifted={shifted_knee:?}"
+    );
+    assert!(ankle.distance(squat[LeftFoot.index()].head) < CONTACT_TOLERANCE + 1e-5);
+    assert!(shifted_knee.0[2] < hip.0[2] - 0.25);
+
+    // 90°-seated pose has fold_weight == 0 so the full -4 cm knee_shift stays exact.
+    let seated = rig([0.0; 4], [[FRAC_PI_2, 0.0]; 2], 0.0);
+    for support in [[FREE; 2], [PLANTED; 2]] {
+        let pose = game_pose(&seated, [None; 2], support, shifted_p);
+        let [s_hip, s_knee, s_ankle] = pose.limbs[2].unwrap().unwrap();
+        near(s_hip.distance(s_knee), 0.48);
+        near(s_knee.distance(s_ankle), 0.40);
     }
 }

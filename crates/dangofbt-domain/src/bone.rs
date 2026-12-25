@@ -662,6 +662,73 @@ pub fn valid_game_avatar_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+/// Anchor point along the foot bone (`head` = ankle, `tail` = ball) used as the base
+/// for foot tracker output before applying [`BindingOffset`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum FootOutputAnchor {
+    /// Upper instep near the ankle (30% from `head` toward `tail`).
+    #[default]
+    Instep,
+    /// Ankle joint (`head`).
+    Ankle,
+    /// Legacy SlimeVR ball-of-foot endpoint (`tail`).
+    Classic,
+}
+
+impl FootOutputAnchor {
+    /// Fraction from `head` (ankle) toward `tail` (ball) for [`Self::Instep`].
+    pub const INSTEP_FRACTION: f32 = 0.30;
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Instep => "instep",
+            Self::Ankle => "ankle",
+            Self::Classic => "classic",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "instep" => Some(Self::Instep),
+            "ankle" => Some(Self::Ankle),
+            "classic" => Some(Self::Classic),
+            _ => None,
+        }
+    }
+
+    /// Interpolation fraction along `head -> tail`: `0.0` at ankle, `0.30` at instep, `1.0` at ball.
+    #[must_use]
+    pub const fn tail_fraction(self) -> f32 {
+        match self {
+            Self::Instep => Self::INSTEP_FRACTION,
+            Self::Ankle => 0.0,
+            Self::Classic => 1.0,
+        }
+    }
+
+    /// World-space anchor point on `state`.
+    #[must_use]
+    pub fn position(self, state: &BoneState) -> Point<WorldSpace> {
+        match self {
+            Self::Ankle => state.head,
+            Self::Classic => state.tail,
+            Self::Instep => state.head.lerp(state.tail, Self::INSTEP_FRACTION),
+        }
+    }
+
+    /// Vector from `state.tail` to [`Self::position`].
+    #[must_use]
+    pub fn displacement_from_tail(self, state: &BoneState) -> Vector<WorldSpace> {
+        match self {
+            Self::Classic => Vector::ZERO,
+            Self::Ankle => state.head - state.tail,
+            Self::Instep => (state.head - state.tail).scale(1.0 - Self::INSTEP_FRACTION),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameOffsets {
     pub enabled: bool,
@@ -676,6 +743,7 @@ pub struct GameOffsets {
     pub chest_shift: Metres,
     pub proportions_enabled: bool,
     pub points_enabled: bool,
+    pub foot_anchor: FootOutputAnchor,
     pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
 }
 
@@ -692,6 +760,7 @@ impl Default for GameOffsets {
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
+            foot_anchor: FootOutputAnchor::Instep,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
         }
     }
@@ -749,7 +818,22 @@ impl bincode::Encode for GameOffsets {
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.leg_percent != 100
+        if self.foot_anchor != FootOutputAnchor::Classic {
+            let anchor_tag: u8 = match self.foot_anchor {
+                FootOutputAnchor::Classic => 0,
+                FootOutputAnchor::Instep => 1,
+                FootOutputAnchor::Ankle => 2,
+            };
+            (
+                5_u8,
+                self.enabled,
+                self.proportions(),
+                self.proportions_enabled,
+                self.points_enabled,
+                anchor_tag,
+            )
+                .encode(encoder)?;
+        } else if self.leg_percent != 100
             || self.shoulder_percent != 100
             || self.hip_percent != 100
             || self.chest_shift.0 != 0.0
@@ -790,7 +874,10 @@ impl<C> bincode::Decode<C> for GameOffsets {
     fn decode<D: bincode::de::Decoder<Context = C>>(
         decoder: &mut D,
     ) -> Result<Self, bincode::error::DecodeError> {
-        let mut offsets = Self::default();
+        let mut offsets = Self {
+            foot_anchor: FootOutputAnchor::Classic,
+            ..Self::default()
+        };
         match u8::decode(decoder)? {
             tag @ 0..=1 => offsets.enabled = tag == 1,
             2 => (offsets.enabled, offsets.arm_percent) = bincode::Decode::decode(decoder)?,
@@ -813,6 +900,30 @@ impl<C> bincode::Decode<C> for GameOffsets {
                     offsets.points_enabled,
                 ) = bincode::Decode::decode(decoder)?;
                 offsets = offsets.with_proportions(proportions);
+            }
+            5 => {
+                let proportions;
+                let anchor_tag: u8;
+                (
+                    offsets.enabled,
+                    proportions,
+                    offsets.proportions_enabled,
+                    offsets.points_enabled,
+                    anchor_tag,
+                ) = bincode::Decode::decode(decoder)?;
+                offsets = offsets.with_proportions(proportions);
+                offsets.foot_anchor = match anchor_tag {
+                    0 => FootOutputAnchor::Classic,
+                    1 => FootOutputAnchor::Instep,
+                    2 => FootOutputAnchor::Ankle,
+                    other => {
+                        return Err(bincode::error::DecodeError::UnexpectedVariant {
+                            type_name: "FootOutputAnchor",
+                            allowed: &bincode::error::AllowedEnumVariants::Range { min: 0, max: 2 },
+                            found: u32::from(other),
+                        });
+                    }
+                };
             }
             tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),
         }

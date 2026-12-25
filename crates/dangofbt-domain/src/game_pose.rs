@@ -128,6 +128,7 @@ struct Leg {
     socket: Span,
     reach: Span,
     pre_shift_reach: Span,
+    kneecap: Span,
     thigh: Span,
     shin: Span,
     knee: Position,
@@ -167,9 +168,10 @@ impl GamePose {
             let thigh = thigh - thigh_up.scale(a * scale);
             let shin = shin - shin_up.scale(b * scale);
             let pre_shift_reach = thigh + shin;
-            let shifted_thigh = thigh + thigh_up.scale(shift);
-            let shifted_shin = shin - shin_up.scale(shift);
             let fold = fold_weight(thigh, shin);
+            let effective_shift = shift * (1.0 - fold);
+            let shifted_thigh = thigh + thigh_up.scale(effective_shift);
+            let shifted_shin = shin - shin_up.scale(effective_shift);
             let socket = upper.head - hip.tail;
             Leg {
                 socket: socket + lateral_change(hip, socket, p.hip_percent),
@@ -178,6 +180,7 @@ impl GamePose {
                 // the near-zero hip-ankle chord cannot swing or cross the knees.
                 reach: pre_shift_reach.lerp(shifted_thigh + shifted_shin, fold),
                 pre_shift_reach,
+                kneecap: upper.rotation.rotate_vector(Vector::new(0.0, 0.0, -1.0)),
                 thigh: shifted_thigh,
                 shin: shifted_shin,
                 knee: upper.tail,
@@ -246,12 +249,24 @@ impl GamePose {
         self.points[0].head = spine[4];
         self.points[0].tail = spine[5];
         self.points[5] = redirected(self.points[5], spine[0], spine[1]);
-        for (i, placement) in placements.into_iter().enumerate() {
+        let mut chains: [[Position; 3]; 2] = std::array::from_fn(|i| {
             let upper = self.points[3 + i];
-            let [socket, knee, ankle] = placement.joints;
-            let socket = upper.head.lerp(socket, t);
-            let knee = upper.tail.lerp(knee, t);
-            let ankle = legs[i].ankle.lerp(ankle, t);
+            let [socket, knee, ankle] = placements[i].joints;
+            [
+                upper.head.lerp(socket, t),
+                upper.tail.lerp(knee, t),
+                legs[i].ankle.lerp(ankle, t),
+            ]
+        });
+        let hip_right = hip.rotation.rotate_vector(Vector::X);
+        let phys_ksep = hip_right.dot(legs[1].knee - legs[0].knee);
+        let game_ksep = hip_right.dot(chains[1][1] - chains[0][1]);
+        let min_sep = phys_ksep.min(0.04);
+        if t > 0.0 && phys_ksep > 0.0 && game_ksep < min_sep {
+            restore_knee_separation(&mut chains, &legs, hip_right, game_ksep, min_sep);
+        }
+        for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
+            let upper = self.points[3 + i];
             self.points[3 + i] = redirected(upper, socket, knee);
             self.limbs[2 + i] = Ok(Some([socket, knee, ankle]));
             let foot = &mut self.points[1 + i];
@@ -261,17 +276,135 @@ impl GamePose {
     }
 }
 
+fn restore_knee_separation(
+    chains: &mut [[Position; 3]; 2],
+    legs: &[Leg; 2],
+    hip_right: Span,
+    game_ksep: f32,
+    min_sep: f32,
+) {
+    let eff_foot = legs.each_ref().map(Leg::effective_foot);
+    let mobility = legs.each_ref().map(|leg| 1.0 - leg.support.knee);
+    let total_mobility = mobility[0] + mobility[1];
+    let max_mobility = mobility[0].max(mobility[1]);
+    if total_mobility <= 1e-6 || max_mobility <= 1e-6 {
+        return;
+    }
+    let target_sep = game_ksep + (min_sep - game_ksep) * max_mobility;
+    let apply_side = |chains: &mut [[Position; 3]; 2], side: usize, need: f32| {
+        if need <= 1e-7 || mobility[side] <= 1e-6 {
+            return;
+        }
+        let outward = hip_right.scale(if side == 0 { -1.0 } else { 1.0 });
+        let free_need = need * (1.0 - eff_foot[side]);
+        let achieved = abduct_free_leg(&mut chains[side], outward, free_need);
+        let swivel_need = (need - achieved).max(0.0);
+        swivel_planted_knee(&mut chains[side], outward, legs[side].kneecap, swivel_need);
+    };
+    let deficit = target_sep - game_ksep;
+    apply_side(chains, 0, deficit * (mobility[0] / total_mobility));
+    apply_side(chains, 1, deficit * (mobility[1] / total_mobility));
+    let remaining = target_sep - hip_right.dot(chains[1][1] - chains[0][1]);
+    if remaining > 1e-5 {
+        apply_side(chains, 0, remaining);
+        let remaining = target_sep - hip_right.dot(chains[1][1] - chains[0][1]);
+        if remaining > 1e-5 {
+            apply_side(chains, 1, remaining);
+        }
+    }
+}
+
+fn abduct_free_leg(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
+    if delta <= 0.0 {
+        return 0.0;
+    }
+    let thigh = chain[1] - chain[0];
+    let len = thigh.length();
+    if len < 1e-6 {
+        return 0.0;
+    }
+    let shin = chain[2] - chain[1];
+    let cur_out = thigh.dot(outward);
+    let target_out = (cur_out + delta).min(0.99 * len);
+    let achieved = target_out - cur_out;
+    if achieved <= 1e-7 {
+        return 0.0;
+    }
+    let perp = thigh - outward.scale(cur_out);
+    let perp_len = perp.length();
+    if perp_len < 1e-6 {
+        return 0.0;
+    }
+    let new_perp_len = (len * len - target_out * target_out).max(0.0).sqrt();
+    let new_knee = chain[0] + outward.scale(target_out) + perp.scale(new_perp_len / perp_len);
+    chain[1] = new_knee;
+    chain[2] = new_knee + shin;
+    achieved
+}
+
+fn swivel_planted_knee(chain: &mut [Position; 3], outward: Span, kneecap: Span, delta: f32) -> f32 {
+    if delta <= 0.0 {
+        return 0.0;
+    }
+    let chord = chain[2] - chain[0];
+    let d = chord.length();
+    if d < 1e-6 {
+        return 0.0;
+    }
+    let axis = chord.scale(d.recip());
+    let thigh = chain[1] - chain[0];
+    let along = thigh.dot(axis);
+    let radial = thigh - axis.scale(along);
+    let radius = radial.length();
+    if radius < 1e-5 {
+        return 0.0;
+    }
+    let out_perp = outward - axis.scale(outward.dot(axis));
+    let out_len = out_perp.length();
+    if out_len < 1e-5 {
+        return 0.0;
+    }
+    let e_out = out_perp.scale(out_len.recip());
+    let u0 = radial.scale(radius.recip());
+    let c0 = u0.dot(e_out).clamp(-1.0, 1.0);
+    let leverage = radius * out_len;
+    let c1 = (c0 + delta / leverage).min(1.0);
+    let achieved = (c1 - c0) * leverage;
+    if achieved <= 1e-7 {
+        return 0.0;
+    }
+    let mut u_perp = u0 - e_out.scale(c0);
+    if u_perp.length_sq() < 1e-8 {
+        let cap_perp = kneecap - axis.scale(kneecap.dot(axis));
+        u_perp = cap_perp - e_out.scale(cap_perp.dot(e_out));
+    }
+    let u_perp_dir = u_perp.normalize_or_zero();
+    let sin_part = (1.0 - c1 * c1).max(0.0).sqrt();
+    let u1 = if u_perp_dir.length_sq() > 1e-8 {
+        e_out.scale(c1) + u_perp_dir.scale(sin_part)
+    } else {
+        let ortho = axis.cross(e_out).normalize_or_zero();
+        e_out.scale(c1) + ortho.scale(sin_part)
+    };
+    chain[1] = chain[0] + axis.scale(along) + u1.scale(radius);
+    achieved
+}
+
 impl Leg {
-    fn place(&self, pelvis: Position) -> Placement {
-        let root = pelvis + self.socket;
-        let GameSupport { mut foot, knee } = self.support;
+    fn effective_foot(&self) -> f32 {
         // Sitting with knees pulled up and folded tightly (hugging knees) bears weight on the
         // pelvis rather than the tucked feet; pinning the ankle across a tiny hip-ankle chord
         // would flip or cross the knees.
         let thigh_dir = self.thigh.normalize_or_zero();
         let seated_hug =
             fold_weight(self.thigh, self.shin) * smoothstep(-0.08, 0.15, thigh_dir.0[1]);
-        foot *= 1.0 - seated_hug;
+        self.support.foot * (1.0 - seated_hug)
+    }
+
+    fn place(&self, pelvis: Position) -> Placement {
+        let root = pelvis + self.socket;
+        let knee = self.support.knee;
+        let foot = self.effective_foot();
         let mut thigh = self.thigh;
         let mut shin = self.shin;
         let target = self.reach.lerp(self.ankle - root, foot);
@@ -340,17 +473,37 @@ impl Leg {
             .cross(axis)
             .normalize_or_zero();
         let fold_pole = smoothstep(0.0, -0.45, alignment);
-        let bend = if swung_bend.length_sq() > 1e-8 && apex_bend.length_sq() > 1e-8 {
+        let straight_pole = smoothstep(0.85, 0.97, alignment);
+        let sagittal_bend = axis.cross(self.kneecap).cross(axis).normalize_or_zero();
+        let fold_bend = if swung_bend.length_sq() > 1e-8 && apex_bend.length_sq() > 1e-8 {
             swung_bend.lerp(apex_bend, fold_pole)
         } else if apex_bend.length_sq() > 1e-8 {
             apex_bend
         } else {
             swung_bend
         };
+        let bend = if straight_pole > 0.0 && sagittal_bend.length_sq() > 1e-8 {
+            if fold_bend.length_sq() > 1e-8 {
+                let blended = fold_bend
+                    .normalize_or_zero()
+                    .lerp(sagittal_bend, straight_pole);
+                if blended.length_sq() > 1e-8 {
+                    blended
+                } else {
+                    sagittal_bend
+                }
+            } else {
+                sagittal_bend
+            }
+        } else {
+            fold_bend
+        };
         // Near extension the pole is noise. Bound the new slack by the observed bend.
         let min_reach = inner.max(outer - 4.0 * (outer - chord).max(0.0));
         let d = distance.clamp(min_reach, outer);
-        if bend.length_sq() < 1e-8 || ((d - chord).abs() < 1e-6 && fold_pole == 0.0) {
+        if bend.length_sq() < 1e-8
+            || ((d - chord).abs() < 1e-6 && fold_pole == 0.0 && straight_pole == 0.0)
+        {
             return [rotated, swing.rotate_vector(self.shin)];
         }
         let along = ((a - b) * outer + d * d) / (2.0 * d);
