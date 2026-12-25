@@ -1,6 +1,7 @@
 import { Canvas, cleanup, computed, Image, Scroll, signal, Text, token, View, type PanEvent, type ViewRef } from "nsh";
 import type { Bone, TrackerKeyId, Translate } from "../../store";
 import { Button, Icon, Tabs, Tooltip, type IconName } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import { boneLabel, boneSide, figures, type FigureTab, type Side } from "./bodyFigures";
 
@@ -574,7 +575,7 @@ function DigitGroupCard(props: BodyFigureSelectorProps & {
                 variant={isSelected() ? "primary" : "ghost"}
                 disabled={props.disabled}
                 tooltip={warning() ? <Tooltip label={warning()!} /> : undefined}
-                class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"}`}
+                class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"} ${trackerGlowMotion}`}
                 style={glow()}
                 onPress={() => props.onSelect({ bone: item().bone })}
               >
@@ -808,7 +809,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
                     size="sm"
                     variant={isSelected() ? "primary" : "ghost"}
                     disabled={props.disabled}
-                    class="h-auto w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5"
+                    class={`h-auto w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 ${trackerGlowMotion}`}
                     style={glow()}
                     onPress={() => props.onSelect({ bone: item().bone })}
                   >

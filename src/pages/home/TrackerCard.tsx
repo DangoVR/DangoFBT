@@ -9,6 +9,7 @@ import {
   type Translate,
 } from "../../store";
 import { Badge, Button, Icon, Tooltip } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import {
   batteryIcon,
   batteryTone,
@@ -179,7 +180,7 @@ export function TrackerCard(props: TrackerCardProps) {
           variant="card"
           class={`min-h-16 flex-1 flex-col items-stretch gap-1.5 rounded-lg border px-3 py-2.5 ${
             warning() ? "border-warning/80" : "border-transparent"
-          }`}
+          } ${trackerGlowMotion}`}
           style={glow()}
           tooltip={warning()
             ? <Tooltip label={props.store.t(warning()!.labelKey)} />

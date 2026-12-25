@@ -21,6 +21,7 @@ export const iconSize = { sm: 14, md: 16, lg: 20 } satisfies Record<ControlSize,
 export const focusRing = "focus-visible:ring-2 focus-visible:ring-ring";
 // Interpolating tracker shadows would create a new blur bitmap between each pair of glow levels.
 export const controlMotion = "transition-[color,opacity,transform,filter] duration-120 ease-out motion-reduce:transition-none";
+export const trackerGlowMotion = "transition-[opacity,transform,filter] motion-reduce:transition-none";
 export const pressScale = "motion-safe:active:scale-(--press-scale)";
 export const revealSpring = { damping: 22, stiffness: 260 };
 

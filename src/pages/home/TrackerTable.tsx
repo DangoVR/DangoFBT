@@ -4,6 +4,7 @@ import { cleanup, computed, LayoutAnimation, linkedSignal, PanResponder, reduceM
 import { dongleRoute, trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import { DongleDiagnosticScopes, type ChartWindow } from "../charts";
 import {
   batteryIcon,
@@ -601,7 +602,7 @@ function TrackerTableRow(props: TableRowProps) {
             role="link" variant="card" size="sm"
             class={`min-h-12 justify-start self-stretch rounded-lg border ${
               warning() ? "border-warning/80" : "border-transparent"
-            } ${tableInset}`}
+            } ${tableInset} ${trackerGlowMotion}`}
             style={glow()}
             tooltip={warning()
               ? <Tooltip label={props.store.t(warning()!.labelKey)} />

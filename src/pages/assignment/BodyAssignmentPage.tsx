@@ -2,6 +2,7 @@ import { batch, cleanup, computed, createAnimatedValue, effect, linkedSignal, Sc
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type AssignmentSwap, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import {
   assignmentDeviceIcon,
   conflictsOnBone,
@@ -101,7 +102,7 @@ function AssignmentRow(props: AssignmentRowProps) {
         size="md"
         class={`h-auto min-h-12 w-full justify-between gap-2 overflow-hidden rounded-lg border px-2.5 py-2 ${
           props.selected ? "border-ring bg-primary/20" : "border-border bg-card/90"
-        }`}
+        } ${trackerGlowMotion}`}
         style={glow()}
         variant={props.selected ? "primary" : "secondary"}
         disabled={props.disabled}
