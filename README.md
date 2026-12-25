@@ -92,7 +92,7 @@ Settings live in `~/.var/app/dev.dangovr.DangoFBT/config/dangofbt`. USB devices 
 
 ## Build from source
 
-Install Git, Python 3, a C/C++ toolchain, [rustup](https://rustup.rs/) and the prebuilt [NSH v0.11.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.11.0). Rustup uses [the stable Rust toolchain](rust-toolchain.toml); on macOS, keep `~/.cargo/bin` ahead of Homebrew on `PATH` so Homebrew's `rust` formula does not shadow it. On Linux, install the development packages for GTK 4.14 or later, WebKitGTK 6.0 and libudev. On Windows, use the MSVC toolchain.
+Install Git, Python 3, a C/C++ toolchain, [rustup](https://rustup.rs/) and the prebuilt [NSH v0.11.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.11.0). Rustup uses [the pinned Rust toolchain](rust-toolchain.toml); on macOS, keep `~/.cargo/bin` ahead of Homebrew on `PATH` so Homebrew's `rust` formula does not shadow it. On Linux, install the development packages for GTK 4.14 or later, WebKitGTK 6.0 and libudev. On Windows, use the MSVC toolchain.
 
 Run from the repository root:
 

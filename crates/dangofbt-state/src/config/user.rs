@@ -90,7 +90,7 @@ impl UserProfile {
 
     pub fn standing_height_or_estimate(&self) -> f32 {
         self.standing_height
-            .unwrap_or_else(|| self.user_height / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
+            .unwrap_or(self.user_height / SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO)
     }
 
     pub fn is_default_proportions(&self) -> bool {

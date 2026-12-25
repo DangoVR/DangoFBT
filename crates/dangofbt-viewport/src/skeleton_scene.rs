@@ -442,7 +442,7 @@ fn place_mount(
         .and_then(|[_, _, z]| {
             let (s, c) = (-dot(z, right), dot(z, back));
             let length = (s * s + c * c).sqrt();
-            (length > 1e-5).then(|| (s / length, c / length))
+            (length > 1e-5).then_some((s / length, c / length))
         })
         .unwrap_or_else(yaw);
     let normal = add(scale(right, -sin), scale(back, cos));

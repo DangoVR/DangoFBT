@@ -108,10 +108,10 @@ jobs:
           ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build dangofbt-release for local input check
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
@@ -201,10 +201,10 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install pinned NSH CLI (v0.11.0)
         shell: pwsh
@@ -306,10 +306,10 @@ jobs:
             flatpak install --user -y flathub org.gnome.Platform//51 org.gnome.Sdk//51
           fi
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install pinned NSH CLI (v0.11.0)
         run: |
@@ -408,10 +408,10 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Install pinned NSH CLI (v0.11.0)
         run: |
@@ -469,10 +469,10 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain with Android targets
+      - name: Install pinned Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Install pinned NSH CLI (v0.11.0)
@@ -534,10 +534,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Package headless server archive
         run: scripts/package-server.sh --out dist/server
@@ -566,10 +566,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build trusted dangofbt-release tool
         shell: pwsh
@@ -848,10 +848,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build trusted dangofbt-release tool
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
@@ -1032,10 +1032,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build trusted dangofbt-release binary
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
@@ -1275,10 +1275,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
+      - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.101.0
 
       - name: Build trusted dangofbt-release binary
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml

@@ -484,13 +484,13 @@ impl MetricAccumulator {
 
         let minutes = (self.eval_secs / 60.0).max(1e-3);
         let gs_fp_pct = (self.gs_foot_neg > 0)
-            .then(|| 100.0 * self.gs_foot_fp as f32 / self.gs_foot_neg as f32);
+            .then_some(100.0 * self.gs_foot_fp as f32 / self.gs_foot_neg as f32);
         let gs_fn_pct = (self.gs_foot_pos > 0)
-            .then(|| 100.0 * self.gs_foot_fn as f32 / self.gs_foot_pos as f32);
+            .then_some(100.0 * self.gs_foot_fn as f32 / self.gs_foot_pos as f32);
         let knee_fp_pct = (self.gs_knee_neg > 0)
-            .then(|| 100.0 * self.gs_knee_fp as f32 / self.gs_knee_neg as f32);
+            .then_some(100.0 * self.gs_knee_fp as f32 / self.gs_knee_neg as f32);
         let knee_fn_pct = (self.gs_knee_pos > 0)
-            .then(|| 100.0 * self.gs_knee_fn as f32 / self.gs_knee_pos as f32);
+            .then_some(100.0 * self.gs_knee_fn as f32 / self.gs_knee_pos as f32);
 
         RunMetrics {
             scenario: scenario.to_owned(),
