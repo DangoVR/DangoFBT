@@ -4,6 +4,8 @@
 
 #[cfg(feature = "ipc")]
 pub mod ipc;
+#[cfg(feature = "ipc")]
+mod ipc_hid;
 pub mod solarxr_rpc;
 #[cfg(feature = "ws")]
 pub mod solarxr_ws;

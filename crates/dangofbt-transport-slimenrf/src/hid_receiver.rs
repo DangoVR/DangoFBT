@@ -6,18 +6,15 @@ use std::fmt;
 use std::io;
 #[cfg(feature = "legacy-ext")]
 use std::sync::Arc;
-#[cfg(not(feature = "v3"))]
 use std::time::Duration;
 #[cfg(feature = "v3")]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::DongleLease;
 #[cfg(feature = "legacy")]
 use dangofbt_domain::DongleId;
-#[cfg(any(feature = "v3", feature = "legacy-ext"))]
-use dangofbt_domain::MonoTime;
-use dangofbt_domain::{CaptureTime, DongleHardwareMeta, IngressEvent, TransportOrigin};
-use dangofbt_host_core::{IngressError, IngressPort};
+use dangofbt_domain::{CaptureTime, DongleHardwareMeta, IngressEvent, MonoTime, TransportOrigin};
+use dangofbt_host_core::{HidTapDevice, IngressError, IngressPort};
 pub use dangofbt_protocol::hid::ReportTiming;
 #[cfg(all(feature = "legacy", feature = "v3"))]
 use dangofbt_protocol::hid::is_v3_non_basic_report;
@@ -31,8 +28,12 @@ use dangofbt_protocol::hid::{
 
 #[cfg(feature = "legacy-ext")]
 mod firmware;
+mod tap;
 #[cfg(feature = "legacy-ext")]
 pub use firmware::FirmwareRoutes;
+pub use tap::{
+    ByteMatch, HidTap, ReportFilter, TapError, TapOwner, TapSubscription, TapWrite, TapWriteStatus,
+};
 
 /// Number of consecutive empty reads before the receiver must be reopened.
 pub const REOPEN_EMPTY_READ_THRESHOLD: u8 = 30;
@@ -62,6 +63,11 @@ type DecoderSession<'a> = (SlimeHidDecoder, &'a IngressPort);
 pub trait HidServerSource {
     /// Mints an ingress port for SlimeNRF HID sessions.
     fn hid_ingress(&self) -> IngressPort;
+
+    /// Returns the shared raw HID forwarding registry, if installed.
+    fn hid_tap(&self) -> HidTap {
+        HidTap::default()
+    }
 
     /// Returns the shared firmware query route table for legacy receivers, if installed.
     #[cfg(feature = "legacy-ext")]
@@ -530,6 +536,7 @@ pub struct HidReceiverLoop {
     v3_ingress: IngressPort,
     #[cfg(feature = "legacy-ext")]
     firmware_routes: Option<Arc<FirmwareRoutes>>,
+    tap: Option<HidTap>,
     ownership: Option<DongleLease>,
     empty_read_limit: Option<u8>,
     #[cfg(all(feature = "legacy", feature = "v3"))]
@@ -542,13 +549,20 @@ impl HidReceiverLoop {
     /// Mints HID ingress capabilities from `server` and attaches firmware routing when available.
     #[must_use]
     pub fn new(server: &impl HidServerSource) -> Self {
-        let receiver = Self::from_ingress(server.hid_ingress());
+        let receiver = Self::from_ingress(server.hid_ingress()).with_hid_tap(server.hid_tap());
         #[cfg(feature = "legacy-ext")]
         let receiver = match server.hid_firmware_routes() {
             Some(routes) => receiver.with_firmware_routes(routes),
             None => receiver,
         };
         receiver
+    }
+
+    /// Registers a shared raw HID forwarding registry to receive this loop's receivers.
+    #[must_use]
+    pub fn with_hid_tap(mut self, tap: HidTap) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     /// Creates a receiver loop directly from an [`IngressPort`].
@@ -561,6 +575,7 @@ impl HidReceiverLoop {
             v3_ingress: ingress.with_origin(TransportOrigin::HidV3),
             #[cfg(feature = "legacy-ext")]
             firmware_routes: None,
+            tap: None,
             ownership: None,
             empty_read_limit: Some(REOPEN_EMPTY_READ_THRESHOLD),
             #[cfg(all(feature = "legacy", feature = "v3"))]
@@ -617,6 +632,43 @@ impl HidReceiverLoop {
         #[cfg(not(feature = "legacy"))]
         {
             self.v3_ingress.now()
+        }
+    }
+
+    fn attach_tap(
+        &self,
+        device: &impl HidDeviceTransport,
+        input_only: bool,
+    ) -> Option<tap::Client> {
+        let serial = device.serial_number().filter(|serial| !serial.is_empty())?;
+        let (vendor_id, product_id) = device.usb_ids().unzip();
+        let tap = self.tap.as_ref()?;
+        #[cfg(feature = "legacy")]
+        let ingress = &self.legacy_ingress;
+        #[cfg(not(feature = "legacy"))]
+        let ingress = &self.v3_ingress;
+        tap.attach(
+            HidTapDevice {
+                serial: serial.into(),
+                dongle: None,
+                vendor_id,
+                product_id,
+                protocol: 0,
+            },
+            ingress.hid_tap_wake(),
+            input_only,
+        )
+    }
+
+    fn record_protocol(tap: &Option<tap::Client>, protocol: u8) {
+        if let Some(client) = tap {
+            client.set_protocol(protocol);
+        }
+    }
+
+    fn record_dongle(tap: &Option<tap::Client>, dongle: &str) {
+        if let Some(client) = tap {
+            client.set_dongle(dongle);
         }
     }
 
@@ -681,6 +733,7 @@ impl HidReceiverLoop {
         decoder: &mut SlimeHidDecoder,
         ingress: &IngressPort,
         device: &impl HidDeviceTransport,
+        tap: &Option<tap::Client>,
         report: &[u8],
         timing: ReportTiming,
     ) -> Result<(), HidReceiverError> {
@@ -710,17 +763,52 @@ impl HidReceiverLoop {
                         session,
                         dongle,
                         meta,
-                    } => ingress.push_lifecycle(IngressEvent::DongleAttached {
-                        session,
-                        dongle,
-                        meta: with_usb_descriptors(device, meta),
-                    }),
+                    } => {
+                        Self::record_dongle(tap, &dongle.0);
+                        ingress.push_lifecycle(IngressEvent::DongleAttached {
+                            session,
+                            dongle,
+                            meta: with_usb_descriptors(device, meta),
+                        })
+                    }
                     other => ingress.push_lifecycle(other),
                 }
                 .map_err(Into::into);
             }
         });
         result
+    }
+
+    #[cfg(feature = "legacy-ext")]
+    fn poll_firmware(
+        device: &mut impl HidDeviceTransport,
+        firmware: &mut Option<firmware::Client<'_>>,
+        tap: &Option<tap::Client>,
+        decoder: &SlimeHidDecoder,
+        report: &[u8],
+        now: MonoTime,
+    ) {
+        if let Some(client) = firmware.as_mut() {
+            let recent_tap_write = tap.as_ref().and_then(tap::Client::last_write);
+            client.poll(device, decoder, report, now, recent_tap_write);
+        }
+    }
+
+    fn poll_tap_writes(
+        device: &mut impl HidDeviceTransport,
+        #[cfg(feature = "legacy-ext")] firmware: &Option<firmware::Client<'_>>,
+        tap: &mut Option<tap::Client>,
+        now: MonoTime,
+    ) {
+        if let Some(client) = tap.as_mut() {
+            #[cfg(feature = "legacy-ext")]
+            let write_gate = firmware
+                .as_ref()
+                .map_or(tap::WriteGate::AllowAll, |fw| fw.write_gate(now));
+            #[cfg(not(feature = "legacy-ext"))]
+            let write_gate = tap::WriteGate::AllowAll;
+            client.poll_writes(device, now, write_gate);
+        }
     }
 
     #[cfg(all(feature = "legacy", feature = "v3"))]
@@ -735,6 +823,7 @@ impl HidReceiverLoop {
         now: MonoTime,
         negotiating: &mut NegotiatingState,
         session: &mut Option<DecoderSession<'a>>,
+        tap: &mut Option<tap::Client>,
         #[cfg(feature = "legacy-ext")] events_client: &mut LegacyEventsClient,
         #[cfg(feature = "legacy-ext")] firmware: &mut Option<firmware::Client<'a>>,
     ) -> Result<(), HidReceiverError> {
@@ -748,7 +837,9 @@ impl HidReceiverLoop {
             SlimeHidDecoder::with_version(id, HidProtocolVersion::LegacyV2),
             ingress,
         ));
+        Self::record_protocol(tap, 2);
         if let Some(serial) = device.serial_number().filter(|s| !s.is_empty()) {
+            Self::record_dongle(tap, serial);
             device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
             if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
@@ -778,15 +869,20 @@ impl HidReceiverLoop {
         };
         while let Some(buffered) = negotiating.buffered.pop_front() {
             let report = &buffered.bytes[..buffered.len];
-            self.decode_and_dispatch(decoder, ingress, device, report, buffered.timing)?;
+            self.decode_and_dispatch(decoder, ingress, device, tap, report, buffered.timing)?;
             #[cfg(feature = "legacy-ext")]
             {
                 if let Some(ack) = decoder.take_events_ack() {
                     events_client.on_ack(device, ack, buffered.timing.captured_at.0)?;
                 }
-                if let Some(client) = firmware.as_mut() {
-                    client.poll(device, decoder, report, buffered.timing.captured_at.0);
-                }
+                Self::poll_firmware(
+                    device,
+                    firmware,
+                    tap,
+                    decoder,
+                    report,
+                    buffered.timing.captured_at.0,
+                );
             }
         }
         #[cfg(feature = "legacy-ext")]
@@ -818,7 +914,15 @@ impl HidReceiverLoop {
         let mut events_client = LegacyEventsClient::new();
         #[cfg(feature = "legacy-ext")]
         let mut firmware: Option<firmware::Client<'a>> = None;
+        let mut tap = self.attach_tap(device, input_only);
         while !should_stop() {
+            Self::poll_tap_writes(
+                device,
+                #[cfg(feature = "legacy-ext")]
+                &firmware,
+                &mut tap,
+                self.now().0,
+            );
             let (len, timing) =
                 match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
                     Ok(read) => read,
@@ -853,6 +957,7 @@ impl HidReceiverLoop {
                             now,
                             &mut negotiating,
                             session,
+                            &mut tap,
                             #[cfg(feature = "legacy-ext")]
                             &mut events_client,
                             #[cfg(feature = "legacy-ext")]
@@ -870,9 +975,7 @@ impl HidReceiverLoop {
                         #[cfg(feature = "legacy-ext")]
                         {
                             events_client.tick(device, now)?;
-                            if let Some(client) = &mut firmware {
-                                client.poll(device, decoder, &[], now);
-                            }
+                            Self::poll_firmware(device, &mut firmware, &tap, decoder, &[], now);
                         }
                     }
                 }
@@ -886,11 +989,15 @@ impl HidReceiverLoop {
                     "HID report exceeds the transport buffer",
                 )
             })?;
+            if let Some(client) = tap.as_mut() {
+                client.deliver(report, captured_at.0);
+            }
 
             if session.is_none() {
                 if let Some(declared_version) = v3_basic_dongle_protocol_version(report) {
                     if declared_version >= 3 {
                         negotiating.buffered.clear();
+                        Self::record_protocol(&tap, 3);
                         device.set_protocol_mode(HidProtocolVersion::V3)?;
                         let ingress = &self.v3_ingress;
                         let id = ingress.open_session()?;
@@ -909,6 +1016,7 @@ impl HidReceiverLoop {
                             captured_at.0,
                             &mut negotiating,
                             session,
+                            &mut tap,
                             #[cfg(feature = "legacy-ext")]
                             &mut events_client,
                             #[cfg(feature = "legacy-ext")]
@@ -948,6 +1056,7 @@ impl HidReceiverLoop {
                             captured_at.0,
                             &mut negotiating,
                             session,
+                            &mut tap,
                             #[cfg(feature = "legacy-ext")]
                             &mut events_client,
                             #[cfg(feature = "legacy-ext")]
@@ -980,6 +1089,7 @@ impl HidReceiverLoop {
                         session: old_decoder.session(),
                     })?;
                 }
+                Self::record_protocol(&tap, 3);
                 device.set_protocol_mode(HidProtocolVersion::V3)?;
                 let ingress = &self.v3_ingress;
                 let id = ingress.open_session()?;
@@ -996,7 +1106,7 @@ impl HidReceiverLoop {
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
+            self.decode_and_dispatch(decoder, ingress, device, &tap, report, timing)?;
             if decoder.version() == HidProtocolVersion::V3 {
                 if !input_only {
                     v3_client.tick_v3(device, decoder, captured_at.0)?;
@@ -1008,9 +1118,14 @@ impl HidReceiverLoop {
                         events_client.on_ack(device, ack, captured_at.0)?;
                     }
                     events_client.tick(device, captured_at.0)?;
-                    if let Some(client) = &mut firmware {
-                        client.poll(device, decoder, report, captured_at.0);
-                    }
+                    Self::poll_firmware(
+                        device,
+                        &mut firmware,
+                        &tap,
+                        decoder,
+                        report,
+                        captured_at.0,
+                    );
                 }
             }
         }
@@ -1035,8 +1150,6 @@ impl HidReceiverLoop {
             Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
             Err(error) => return Err(error.into()),
         };
-        #[cfg(not(feature = "legacy-ext"))]
-        let _ = input_only;
 
         device.set_protocol_mode(HidProtocolVersion::LegacyV2)?;
         let ingress = &self.legacy_ingress;
@@ -1045,9 +1158,12 @@ impl HidReceiverLoop {
             SlimeHidDecoder::with_version(id, HidProtocolVersion::LegacyV2),
             ingress,
         ));
+        let mut tap = self.attach_tap(device, input_only);
+        Self::record_protocol(&tap, 2);
         #[cfg(feature = "legacy-ext")]
         let mut firmware: Option<firmware::Client<'a>> = None;
         if let Some(serial) = device.serial_number().filter(|s| !s.is_empty()) {
+            Self::record_dongle(&tap, serial);
             device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
             if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
@@ -1078,6 +1194,13 @@ impl HidReceiverLoop {
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
         while !should_stop() {
+            Self::poll_tap_writes(
+                device,
+                #[cfg(feature = "legacy-ext")]
+                &firmware,
+                &mut tap,
+                self.now().0,
+            );
             let (len, timing) =
                 match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
                     Ok(read) => read,
@@ -1104,15 +1227,12 @@ impl HidReceiverLoop {
                 if !input_only {
                     let now = self.now().0;
                     events_client.tick(device, now)?;
-                    if let Some((decoder, _)) = session.as_ref()
-                        && let Some(client) = &mut firmware
-                    {
-                        client.poll(device, decoder, &[], now);
+                    if let Some((decoder, _)) = session.as_ref() {
+                        Self::poll_firmware(device, &mut firmware, &tap, decoder, &[], now);
                     }
                 }
                 continue;
             }
-            #[cfg(feature = "legacy-ext")]
             let captured_at = timing.captured_at;
             empty_reads = 0;
             let report = buf.get(..len).ok_or_else(|| {
@@ -1121,19 +1241,20 @@ impl HidReceiverLoop {
                     "HID report exceeds the transport buffer",
                 )
             })?;
+            if let Some(client) = tap.as_mut() {
+                client.deliver(report, captured_at.0);
+            }
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
+            self.decode_and_dispatch(decoder, ingress, device, &tap, report, timing)?;
             #[cfg(feature = "legacy-ext")]
             if !input_only {
                 if let Some(ack) = decoder.take_events_ack() {
                     events_client.on_ack(device, ack, captured_at.0)?;
                 }
                 events_client.tick(device, captured_at.0)?;
-                if let Some(client) = &mut firmware {
-                    client.poll(device, decoder, report, captured_at.0);
-                }
+                Self::poll_firmware(device, &mut firmware, &tap, decoder, report, captured_at.0);
             }
         }
         #[cfg(feature = "legacy-ext")]
@@ -1160,7 +1281,15 @@ impl HidReceiverLoop {
             };
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
+        let mut tap = self.attach_tap(device, input_only);
         while !should_stop() {
+            Self::poll_tap_writes(
+                device,
+                #[cfg(feature = "legacy-ext")]
+                &None,
+                &mut tap,
+                self.now().0,
+            );
             let (len, timing) =
                 match device.read_report_timed(&mut buf, READ_TIMEOUT, &|| self.now()) {
                     Ok(read) => read,
@@ -1201,11 +1330,15 @@ impl HidReceiverLoop {
                     "HID report exceeds the transport buffer",
                 )
             })?;
+            if let Some(client) = tap.as_mut() {
+                client.deliver(report, captured_at.0);
+            }
 
             if session.is_none() {
                 if let Some(declared_version) = v3_basic_dongle_protocol_version(report)
                     && declared_version >= 3
                 {
+                    Self::record_protocol(&tap, 3);
                     device.set_protocol_mode(HidProtocolVersion::V3)?;
                     let ingress = &self.v3_ingress;
                     let id = ingress.open_session()?;
@@ -1228,7 +1361,7 @@ impl HidReceiverLoop {
             let Some((decoder, ingress)) = session else {
                 continue;
             };
-            self.decode_and_dispatch(decoder, ingress, device, report, timing)?;
+            self.decode_and_dispatch(decoder, ingress, device, &tap, report, timing)?;
             if !input_only {
                 v3_client.tick_v3(device, decoder, captured_at.0)?;
             }
@@ -1259,7 +1392,8 @@ mod tests {
     #[cfg(feature = "legacy-ext")]
     use dangofbt_host_core::HidFirmwareBridge;
     use dangofbt_host_core::{
-        Control, CoreHandle, CoreShared, GameRoutingState, OutputAvailability, ServerLogBuffer,
+        Control, CoreHandle, CoreShared, GameRoutingState, HidTapBridge, OutputAvailability,
+        ServerLogBuffer,
     };
     #[cfg(all(feature = "legacy", not(feature = "v3")))]
     use dangofbt_protocol::hid::SLIME_HID_SERVER_HELLO;
@@ -1322,6 +1456,7 @@ mod tests {
 
     struct TestServer {
         core: CoreHandle,
+        tap: HidTap,
         #[cfg(feature = "legacy-ext")]
         firmware_routes: Arc<FirmwareRoutes>,
     }
@@ -1374,6 +1509,8 @@ mod tests {
                 None,
             ));
             let core = CoreHandle::new(shared);
+            let tap = HidTap::default();
+            let _ = core.set_hid_tap_hook(Arc::new(tap.clone()) as Arc<dyn HidTapBridge>);
             #[cfg(feature = "legacy-ext")]
             let firmware_routes = {
                 let routes = Arc::new(FirmwareRoutes::new());
@@ -1383,6 +1520,7 @@ mod tests {
             };
             Self {
                 core,
+                tap,
                 #[cfg(feature = "legacy-ext")]
                 firmware_routes,
             }
@@ -1391,6 +1529,11 @@ mod tests {
         #[cfg(feature = "legacy")]
         fn handle(&self) -> &CoreHandle {
             &self.core
+        }
+
+        #[cfg(feature = "legacy")]
+        fn hid_tap(&self) -> HidTap {
+            self.tap.clone()
         }
 
         fn drain_ingress(&self) -> Vec<IngressEvent> {
@@ -1417,6 +1560,10 @@ mod tests {
             self.core.mint_ingress(origin)
         }
 
+        fn hid_tap(&self) -> HidTap {
+            self.tap.clone()
+        }
+
         #[cfg(feature = "legacy-ext")]
         fn hid_firmware_routes(&self) -> Option<Arc<FirmwareRoutes>> {
             Some(Arc::clone(&self.firmware_routes))
@@ -1428,7 +1575,7 @@ mod tests {
     fn sends_hello_and_reopens_after_thirty_consecutive_empty_reads() {
         let server = TestServer::new();
         let runtime = HidReceiverLoop::new(&server);
-        #[cfg(feature = "v3")]
+        #[cfg(all(feature = "legacy", feature = "v3"))]
         let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut reads = 0;
@@ -1498,7 +1645,7 @@ mod tests {
         let server = TestServer::new();
         let engine = server.handle();
         let runtime = HidReceiverLoop::new(&server);
-        #[cfg(feature = "v3")]
+        #[cfg(all(feature = "legacy", feature = "v3"))]
         let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut tracker = None;
@@ -1564,7 +1711,7 @@ mod tests {
         let server = TestServer::new();
         let engine = server.handle();
         let runtime = HidReceiverLoop::new(&server);
-        #[cfg(feature = "v3")]
+        #[cfg(all(feature = "legacy", feature = "v3"))]
         let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
         let mut writes = Vec::new();
         let mut replies = Vec::new();
@@ -1826,7 +1973,7 @@ mod tests {
 
         let server = TestServer::new();
         let runtime = HidReceiverLoop::new(&server);
-        #[cfg(feature = "v3")]
+        #[cfg(all(feature = "legacy", feature = "v3"))]
         let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
 
         let mut keepalive = [254u8; HID_REPORT_SIZE];
@@ -2386,5 +2533,248 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, IngressEvent::SessionClosed { .. }))
         );
+    }
+
+    #[cfg(feature = "legacy")]
+    #[test]
+    fn raw_tap_forwards_reports_and_writes_queued_output() {
+        const SERIAL: &str = "test-receiver";
+        let server = TestServer::new();
+        let tap = server.hid_tap();
+        let runtime = HidReceiverLoop::new(&server);
+        #[cfg(all(feature = "legacy", feature = "v3"))]
+        let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
+        let mut writes = Vec::new();
+        let mut subscription = None;
+        let mut output = None;
+        let step = std::cell::Cell::new(0);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                step.set(step.get() + 1);
+                match step.get() {
+                    1 => {
+                        buf[..8].copy_from_slice(&[255, 3, 1, 2, 3, 4, 5, 6]);
+                        buf[16..18].copy_from_slice(&[3, 3]);
+                        Ok(32)
+                    }
+                    2 => {
+                        let devices = tap.devices();
+                        assert_eq!(devices.len(), 1);
+                        assert_eq!(devices[0].serial.as_ref(), SERIAL);
+                        assert_eq!(devices[0].dongle.as_deref(), Some(SERIAL));
+                        assert_eq!(
+                            (devices[0].vendor_id, devices[0].product_id),
+                            (Some(0x1209), Some(0x7690))
+                        );
+                        assert_eq!(devices[0].protocol, 2);
+                        subscription = Some(
+                            tap.subscribe(
+                                SERIAL,
+                                ReportFilter {
+                                    tests: vec![ByteMatch::at(0, 12)],
+                                    max_per_second: None,
+                                },
+                            )
+                            .unwrap(),
+                        );
+                        output = Some(tap.send(SERIAL, &[0xf0, 0x42]).unwrap());
+                        // A legacy report the decoder accepts.
+                        buf[..16]
+                            .copy_from_slice(&[12, 15, 3, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 0, 0]);
+                        Ok(16)
+                    }
+                    _ => Ok(0),
+                }
+            },
+        };
+        runtime.run(device, || step.get() == 3).unwrap();
+
+        let mut subscription = subscription.unwrap();
+        let mut buf = [0; HID_REPORT_SIZE];
+        let report = subscription
+            .pop(&mut buf)
+            .expect("the motion packet was forwarded");
+        assert_eq!(
+            report.bytes(&buf),
+            &[12, 15, 3, 9, 8, 7, 6, 5, 4, 3, 2, 3, 24, 9, 0, 0]
+        );
+        assert_eq!(report.lost, 0);
+        assert!(subscription.pop(&mut buf).is_none());
+        // The receiver closed with `run`, which ends the subscription.
+        assert!(subscription.is_ended());
+        assert!(writes.iter().any(|write| write.as_slice() == [0xf0, 0x42]));
+        assert!(matches!(
+            output.unwrap().wait(Duration::ZERO),
+            Some(TapWriteStatus::Written(2))
+        ));
+        assert!(tap.devices().is_empty());
+    }
+
+    #[cfg(feature = "legacy")]
+    #[test]
+    fn input_only_receiver_rejects_tap_writes_without_issuing_usb_write() {
+        const SERIAL: &str = "input-only-receiver";
+
+        struct InputOnlyDevice {
+            reads: usize,
+            tap_writes_attempted: usize,
+            tap: HidTap,
+            pending: Option<TapWrite>,
+        }
+
+        impl HidDeviceTransport for InputOnlyDevice {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                self.reads += 1;
+                buf.fill(0);
+                if self.reads == 1 {
+                    self.pending = Some(self.tap.send(SERIAL, &[0xf0, 0x42]).unwrap());
+                }
+                Ok(0)
+            }
+
+            fn write_report(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                // Only the initial probe runs before the first read.
+                if self.reads > 0 {
+                    self.tap_writes_attempted += 1;
+                }
+                Err(io::ErrorKind::Unsupported.into())
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some((0x1209, 0x7690))
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some(SERIAL)
+            }
+        }
+
+        let server = TestServer::new();
+        let tap = server.hid_tap();
+        let runtime = HidReceiverLoop::new(&server);
+        let reads = std::cell::Cell::new(0);
+        let mut device = InputOnlyDevice {
+            reads: 0,
+            tap_writes_attempted: 0,
+            tap: tap.clone(),
+            pending: None,
+        };
+        let done_reads = &reads;
+        struct Counted<'a> {
+            inner: &'a mut InputOnlyDevice,
+            reads: &'a std::cell::Cell<usize>,
+        }
+        impl HidDeviceTransport for Counted<'_> {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                timeout: Duration,
+            ) -> io::Result<usize> {
+                let res = self.inner.read_report(buf, timeout);
+                self.reads.set(self.inner.reads);
+                res
+            }
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.inner.write_report(buf)
+            }
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                self.inner.usb_ids()
+            }
+            fn serial_number(&self) -> Option<&str> {
+                self.inner.serial_number()
+            }
+        }
+        runtime
+            .run(
+                Counted {
+                    inner: &mut device,
+                    reads: done_reads,
+                },
+                || done_reads.get() >= 2,
+            )
+            .unwrap();
+
+        assert_eq!(device.tap_writes_attempted, 0);
+        assert_eq!(
+            device.pending.unwrap().poll(),
+            Some(TapWriteStatus::Failed(None))
+        );
+    }
+
+    #[cfg(all(feature = "legacy-ext", feature = "legacy"))]
+    #[test]
+    fn tap_owner_continues_writing_during_own_ota_while_other_client_and_firmware_query_wait() {
+        const SERIAL: &str = "test-receiver";
+        let server = TestServer::new();
+        let engine = server.handle();
+        let tap = server.hid_tap();
+        let owner_a = tap.alloc_owner();
+        let owner_b = tap.alloc_owner();
+        let runtime = HidReceiverLoop::new(&server);
+        #[cfg(all(feature = "legacy", feature = "v3"))]
+        let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
+
+        let mut writes = Vec::new();
+        let mut a_first: Option<TapWrite> = None;
+        let mut a_second: Option<TapWrite> = None;
+        let mut b_other: Option<TapWrite> = None;
+        let mut fw_reply = None;
+        let step = std::cell::Cell::new(0);
+
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                step.set(step.get() + 1);
+                buf.fill(0);
+                match step.get() {
+                    1 => {
+                        // Legacy v2 report registers tap + firmware route; owner_a sends OTA init.
+                        buf[..8].copy_from_slice(&[255, 3, 1, 2, 3, 4, 5, 6]);
+                        a_first = Some(tap.send_as(owner_a, SERIAL, &[0xaa, 1]).unwrap());
+                        Ok(16)
+                    }
+                    2 => {
+                        // Receiver replies 0xF4 (ready) for owner_a's write; owner_b queues ahead
+                        // of owner_a's second chunk, and an internal 0xF0 query is requested.
+                        buf[..3].copy_from_slice(&[0xf4, 3, 1]);
+                        b_other = Some(tap.send_as(owner_b, SERIAL, &[0xbb, 1]).unwrap());
+                        a_second = Some(tap.send_as(owner_a, SERIAL, &[0xaa, 2]).unwrap());
+                        fw_reply = engine.query_hid_firmware(SERIAL, None);
+                        Ok(16)
+                    }
+                    3 => Ok(0),
+                    _ => unreachable!(),
+                }
+            },
+        };
+
+        runtime.run(device, || step.get() == 3).unwrap();
+
+        assert!(matches!(
+            a_first.unwrap().poll(),
+            Some(TapWriteStatus::Written(2))
+        ));
+        assert!(
+            matches!(a_second.unwrap().poll(), Some(TapWriteStatus::Written(2))),
+            "initiating OTA client must not be self-blocked by 0xF4 quiet period"
+        );
+        assert!(
+            matches!(b_other.unwrap().poll(), Some(TapWriteStatus::NotWritten)),
+            "other clients must stay deferred while OTA quiet period is active"
+        );
+        assert!(matches!(
+            fw_reply.unwrap().try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+        assert!(writes.iter().any(|w| w.as_slice() == [0xaa, 1]));
+        assert!(writes.iter().any(|w| w.as_slice() == [0xaa, 2]));
+        assert!(!writes.iter().any(|w| w.as_slice() == [0xbb, 1]));
+        assert!(!writes.iter().any(|w| w.first() == Some(&0xf0)));
     }
 }

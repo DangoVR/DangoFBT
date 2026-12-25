@@ -16,7 +16,7 @@ use dangofbt_engine::{
 };
 use dangofbt_state::{DevicesConfig, OverviewSnapshot, PersistentSnapshot};
 
-use super::hooks::HidFirmwareBridge;
+use super::hooks::{HidFirmwareBridge, HidTapBridge};
 use super::subscriptions::{
     IMU_TELEMETRY_CAPACITY, IngressError, TELEMETRY_CAPACITY, TRACKER_RADIO_TELEMETRY_CAPACITY,
     TelemetryRing, TelemetrySample, TelemetryTopic, TrackerRadioSample,
@@ -686,6 +686,19 @@ impl Control {
         }
     }
 
+    /// Wakes the desktop IPC poll loop when a raw HID tap subscription receives a report.
+    pub fn wake_desktop_ipc_for_hid(&self) {
+        if let Some(waker) = &self.desktop_ipc_waker {
+            waker.wake_force();
+        }
+    }
+
+    /// Returns whether the desktop IPC loop was enabled for this runtime.
+    #[must_use]
+    pub fn desktop_ipc_enabled(&self) -> bool {
+        self.desktop_ipc_waker.is_some()
+    }
+
     /// Drains and rearms the desktop IPC self-pipe after a poll wake.
     pub fn drain_desktop_ipc_wake(&self) {
         if let Some(waker) = &self.desktop_ipc_waker {
@@ -919,6 +932,7 @@ pub struct CoreShared {
     pub driver_fallback_status: Mutex<DriverFallbackStatusSnapshot>,
     pub native_hand_missing: Mutex<BTreeMap<u64, u8>>,
     pub hid_firmware_hook: OnceLock<Arc<dyn HidFirmwareBridge>>,
+    pub hid_tap_hook: OnceLock<Arc<dyn HidTapBridge>>,
 }
 
 impl CoreShared {
@@ -967,6 +981,7 @@ impl CoreShared {
             driver_fallback_status: Mutex::new(DriverFallbackStatusSnapshot::default()),
             native_hand_missing: Mutex::new(BTreeMap::new()),
             hid_firmware_hook: OnceLock::new(),
+            hid_tap_hook: OnceLock::new(),
         }
     }
 

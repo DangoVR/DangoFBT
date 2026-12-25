@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_host_core::{Control, IngressPort};
 use dangofbt_protocol::hid_forward::{ClockSync, Datagram, Descriptor, Frame, MAX_DATAGRAM};
-use dangofbt_transport_slimenrf::{DongleLease, FirmwareRoutes};
+use dangofbt_transport_slimenrf::{DongleLease, FirmwareRoutes, HidTap};
 use quinn_proto::{Connection, Dir, Event, SendDatagramError, Side, StreamEvent, StreamId};
 
 use crate::auth::{Admissions, Auth};
@@ -23,6 +23,7 @@ pub(crate) struct Resources {
     pub service: Arc<Forwarding>,
     pub ingress: IngressPort,
     pub firmware: Arc<FirmwareRoutes>,
+    pub tap: HidTap,
     pub control: Arc<Control>,
 }
 
@@ -44,6 +45,7 @@ impl Receivers for Resources {
             descriptor,
             self.ingress.clone(),
             self.firmware.clone(),
+            self.tap.clone(),
         )
     }
 }

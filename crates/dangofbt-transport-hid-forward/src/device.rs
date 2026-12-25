@@ -5,7 +5,8 @@ use dangofbt_host_core::IngressPort;
 use dangofbt_protocol::hid::{HID_REPORT_SIZE, HidProtocolVersion};
 use dangofbt_protocol::hid_forward::{Classifier, Descriptor, Frame, Report, WriteStatus};
 use dangofbt_transport_slimenrf::{
-    DongleLease, FirmwareRoutes, HidDeviceTransport, HidReceiverLoop, HidRouting, ReportTiming,
+    DongleLease, FirmwareRoutes, HidDeviceTransport, HidReceiverLoop, HidRouting, HidTap,
+    ReportTiming,
 };
 use std::collections::VecDeque;
 use std::io;
@@ -395,6 +396,7 @@ impl HostPort {
         descriptor: Descriptor,
         ingress: IngressPort,
         firmware: Arc<FirmwareRoutes>,
+        tap: HidTap,
     ) -> io::Result<Self> {
         let (inputs, rx) = input_channel();
         let (acks, ack) = mpsc::sync_channel(MAX_UNACKED);
@@ -414,6 +416,7 @@ impl HostPort {
                 .with_empty_read_limit(None)
                 .with_ownership(lease)
                 .with_firmware_routes(firmware)
+                .with_hid_tap(tap)
                 .run(transport, || false);
         })?;
         Ok(Self {
@@ -494,12 +497,14 @@ impl HidDeviceTransport for RemoteHidTransport {
     }
 
     fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let bytes = buf.try_into().map_err(|_| {
-            io::Error::new(
+        if buf.is_empty() || buf.len() > HID_REPORT_SIZE {
+            return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "expected a 64-byte USB output report",
-            )
-        })?;
+                "expected a 1..=64-byte USB output report",
+            ));
+        }
+        let mut bytes = [0u8; HID_REPORT_SIZE];
+        bytes[..buf.len()].copy_from_slice(buf);
         self.seq = self.seq.checked_add(1).ok_or_else(disconnected)?;
         self.send(HostEvent::Write(Frame::Out {
             seq: self.seq,
@@ -521,7 +526,7 @@ impl HidDeviceTransport for RemoteHidTransport {
             {
                 Ok((seq, status)) if seq == self.seq => {
                     return match status {
-                        WriteStatus::Ok => Ok(64),
+                        WriteStatus::Ok => Ok(buf.len()),
                         WriteStatus::Unsupported => Err(io::ErrorKind::Unsupported.into()),
                         WriteStatus::IoError => Err(io::Error::other("remote USB output failed")),
                     };

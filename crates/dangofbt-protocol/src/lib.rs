@@ -12,6 +12,8 @@ pub mod hid;
 pub mod hid_forward;
 #[cfg(feature = "ipc")]
 pub mod ipc;
+#[cfg(feature = "ipc")]
+pub mod ipc_hid;
 #[cfg(feature = "osc-wire")]
 pub mod osc;
 #[cfg(feature = "serial-ota")]

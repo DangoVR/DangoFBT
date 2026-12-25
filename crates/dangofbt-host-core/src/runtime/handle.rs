@@ -732,6 +732,20 @@ impl CoreHandle {
             .and_then(|hook| hook.query(serial, tracker))
     }
 
+    /// Registers the process-wide raw HID tap hook once.
+    pub fn set_hid_tap_hook(
+        &self,
+        hook: Arc<dyn super::hooks::HidTapBridge>,
+    ) -> Result<(), Arc<dyn super::hooks::HidTapBridge>> {
+        self.0.hid_tap_hook.set(hook)
+    }
+
+    /// Returns the registered raw HID tap hook, if installed.
+    #[must_use]
+    pub fn hid_tap_hook(&self) -> Option<Arc<dyn super::hooks::HidTapBridge>> {
+        self.0.hid_tap_hook.get().cloned()
+    }
+
     /// Delivers accumulated command replies to waiting [`CommandTicket`] callers.
     pub fn flush_command_replies(&self, pending: &mut Vec<(NonZeroU64, Reply)>) {
         if pending.is_empty() {

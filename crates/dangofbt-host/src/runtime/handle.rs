@@ -38,6 +38,11 @@ use dangofbt_state::{BridgeTopology, OverviewSnapshot, PersistentSnapshot};
 use dangofbt_steamvr::BindingsProviderStateHandle;
 #[cfg(feature = "transport-slimenrf-legacy-ext")]
 use dangofbt_transport_slimenrf::FirmwareRoutes;
+#[cfg(any(
+    feature = "transport-slimenrf-legacy",
+    feature = "transport-slimenrf-v3"
+))]
+use dangofbt_transport_slimenrf::HidTap;
 
 /// Feature-gated optional host service state attached to [`EngineHandle`].
 #[derive(Debug)]
@@ -52,6 +57,11 @@ pub(super) struct HostServices {
     pub(super) firmware: FirmwareManager,
     #[cfg(feature = "transport-slimenrf-legacy-ext")]
     pub(super) hid_firmware: Arc<FirmwareRoutes>,
+    #[cfg(any(
+        feature = "transport-slimenrf-legacy",
+        feature = "transport-slimenrf-v3"
+    ))]
+    pub(super) hid_tap: HidTap,
     #[cfg(feature = "bvh")]
     pub(super) bvh_status: Arc<Mutex<BvhRecordingStatus>>,
     #[cfg(feature = "steamvr")]
@@ -74,6 +84,16 @@ impl EngineHandle {
     #[cfg(feature = "transport-hid-forward")]
     pub fn hid_forwarding(&self) -> Arc<crate::hid_forward::Forwarding> {
         Arc::clone(&self.services.forwarding)
+    }
+
+    /// Raw HID forwarding registry for the HID receivers this host has open.
+    #[cfg(any(
+        feature = "transport-slimenrf-legacy",
+        feature = "transport-slimenrf-v3"
+    ))]
+    #[must_use]
+    pub fn hid_tap(&self) -> HidTap {
+        self.services.hid_tap.clone()
     }
 
     /// Returns the underlying protocol-agnostic [`CoreHandle`].

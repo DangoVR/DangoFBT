@@ -14,7 +14,11 @@ pub use control::{
     UdpPeerState, WifiAccess,
 };
 pub use handle::{CoreHandle, WeakCoreHandle};
-pub use hooks::{HidFirmwareBridge, OtaDeviceObserver};
+pub use hooks::{
+    HID_TAP_REPORT_SIZE, HidFirmwareBridge, HidTapBridge, HidTapByteTest, HidTapDevice,
+    HidTapError, HidTapReport, HidTapSubscription, HidTapWrite, HidTapWriteStatus,
+    OtaDeviceObserver,
+};
 pub use registry::{EgressBridge, EgressContext, IngressContext, IngressTransport};
 pub use subscriptions::{
     IngressError, IngressPort, OverviewSubscription, TelemetryRing, TelemetrySample,
