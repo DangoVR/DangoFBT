@@ -1,10 +1,52 @@
 # Windows resource use: DangoFBT and SlimeVR Server
 
-On 2026-12-18, with nine physical trackers online and the 3D preview visible, DangoFBT used **51.5 MiB** of private resident memory and SlimeVR Server used **569.1 MiB**. After minimizing the windows, the figures were **15.7 MiB** and **492.1 MiB**. Both applications continued receiving tracker data.
+## DangoFBT on 2026-12-25
 
-The comparison below uses DangoFBT `acbfea4`. With ten simulated trackers moving at 100 Hz, this build used less CPU but more GPU time and dedicated video memory than SlimeVR with the preview visible. A [separate test of the optimized Windows build](#foreground-rendering-with-ten-simulated-trackers) shows foreground usage with the preview on and off.
+The Windows release ZIP for `bae7e510` used **56.2 MiB** of private resident memory in the desktop app's VR mode. The [SteamVR dashboard](#steamvr-dashboard) is a separate feature. Enabling it starts a helper process, even when another dashboard tab is visible.
 
-## Results
+### Desktop and in-app VR mode
+
+Ten simulated trackers sent motion data over loopback UDP at 100 Hz each. SteamVR was off. Values are medians of five runs. All memory columns use MiB.
+
+| Window | Private working set | Total working set | Private commit | CPU (%) | GPU 3D (%) | Dedicated VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| Home, preview on | 57.4 | 130.5 | 135.1 | 0.46 | 0.84 | 49.8 |
+| Home, preview off | 53.9 | 125.4 | 119.9 | 0.36 | 0.42 | 39.7 |
+| In-app VR | 56.2 | 129.9 | 132.8 | 0.19 | 0.08 | 40.2 |
+| Minimized after Home, preview on | 19.2 | 30.6 | 113.0 | 0.11 | 0.00 | 19.3 |
+| Minimized after Home, preview off | 17.7 | 28.6 | 101.1 | 0.12 | 0.00 | 10.9 |
+| Minimized after in-app VR | 15.1 | 25.6 | 116.2 | 0.10 | 0.00 | 22.5 |
+
+Across the five runs, Home used 57.2 to 58.5 MiB of private resident memory with the preview on and 53.3 to 53.9 MiB with it off. GPU 3D usage ranged from 0.84% to 0.86% with the preview on and 0.41% to 0.43% with it off. CPU ranges overlapped. In-app VR used 55.3 to 58.5 MiB while active and 14.4 to 15.5 MiB when minimized.
+
+### SteamVR dashboard
+
+With SteamVR running and the dashboard off by default, the test app ran as one process. In one headset session, in-app VR used 59.4 MiB of private resident memory and 133.2 MiB of total working set. Minimized, it used 9.0 MiB and 20.5 MiB respectively. Each state had eight one-second samples with valid headset poses.
+
+A second session used Home with the preview off and the dashboard enabled. The sampler switched between the DangoFBT tab and another tab five times. It checked the helper's rendering PID and the 1600 × 860 mirror texture each time DangoFBT was visible. All 68 headset poses were valid. Each row gives the median of five readings at the end of the indicated interval, in MiB.
+
+| Dashboard state | Desktop private | Helper private | Combined private | Sum of working sets | Combined private commit | Helper local VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| DangoFBT visible for 3 s | 54.3 | 17.3 | 71.7 | 185.1 | 203.6 | 52.4 |
+| Another tab visible for 8 s | 54.3 | 16.6 | 71.0 | 184.3 | 202.8 | 19.0 |
+
+The helper releases its mirror textures after five idle seconds. Its local VRAM ranged from 52.41 to 52.45 MiB while visible and returned to 19.03 MiB after every switch away. Combined private resident memory changed little, ranging from 71.05 to 71.72 MiB while visible and 69.89 to 71.56 MiB after switching away.
+
+**Why a counter can exceed 200 MiB.** Private commit includes memory that is not resident in RAM. The sum of working sets can count shared pages twice. The combined private working set counts only resident pages exclusive to each process. Each column uses its own median, so rounded components need not add up to the reported total.
+
+### How the December 25 runs were measured
+
+- **System:** Windows 11 Pro build 26300, Ryzen 9 9950X3D, GeForce RTX 4070 Ti SUPER, 2560 × 1440 at 100% scaling. The sampler followed only the test app's process tree, excluding the installed copy, SteamVR, the simulator and the sampler.
+- **Desktop:** Each run started with a fresh profile on a separate Windows desktop. The active window showed the Simplified Chinese tracker table at 1440 × 900 or in-app VR at 640 × 840. Screenshots and window state confirmed the selected view. HID and controller shortcuts were off. Driver IPC was enabled only for the headset sessions.
+- **Sampling:** The three desktop scenarios ran in varying order. After warm-up, the sampler recorded six one-second intervals with the window active and another six starting about six seconds after minimization, for 180 samples. Memory and VRAM use the median within each run. CPU and GPU use time-weighted means within each run.
+- **Input:** SolarXR confirmed all ten assigned trackers moved at 99 to 100 TPS across 60 desktop checks. The sender missed two scheduling slots in one preview-on run. Excluding that run gave 57.7 MiB private and 0.85% GPU 3D. Both headset sessions reported 100 TPS per tracker at the input checks.
+- **Counters:** CPU is the share of all 32 logical processors. GPU 3D is the busiest physical 3D engine after summing the app's processes per engine. Desktop VRAM uses the Windows dedicated GPU memory counter. The dashboard table uses the helper's WDDM local memory usage from `D3DKMTQueryVideoMemoryInfo`.
+
+These short runs measure steady use and dashboard switching, not startup peaks or memory growth over a long play session. Simulated UDP input does not exercise the USB receivers or the radio link.
+
+## Comparison with SlimeVR Server on 2026-12-18
+
+The paired runs below used DangoFBT `acbfea4` and SlimeVR Server `0f649034`. With the preview visible, DangoFBT used less private memory and CPU but more GPU 3D time and dedicated VRAM. The December 25 runs used different inputs and did not retest SlimeVR Server.
 
 Each pair is **DangoFBT / SlimeVR Server**. Memory is the private working set of the application and its child processes. VRAM is dedicated GPU memory. Both are in MiB. The preview column records the setting before minimization.
 
@@ -41,7 +83,7 @@ The simulated trackers drove the upper chest, hips, thighs and lower legs at 100
 | Minimized | On | 19.0 / 500.5 | 0.17 / 1.15 | 0.00 / 0.00 | 19.6 / 71.4 |
 | Minimized | Off | 16.9 / 478.0 | 0.17 / 0.99 | 0.00 / 0.00 | 11.1 / 70.4 |
 
-## Test conditions
+### Test conditions for the paired runs
 
 - **Builds:** DangoFBT 0.1.0 (`acbfea4`), Windows release package. SlimeVR Server 22.0.0-rc.6 (`0f649034`), Steam build 27063005, bundled Java 25.
 - **System:** Windows 11 Pro build 26300, Ryzen 9 9950X3D (16 cores, 32 logical processors), GeForce RTX 4070 Ti SUPER, 2560 × 1440 at 100% scaling. SteamVR and games were not running.

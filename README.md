@@ -75,7 +75,7 @@ Feature differences below compare DangoFBT against upstream SlimeVR v22 ([detail
 
 | Area | DangoFBT | Upstream SlimeVR |
 | --- | --- | --- |
-| **Architecture and resource use** | Single-process Rust and Native Shell app using direct in-process rendering with no WebSocket hop, using much less RAM and lower CPU in both foreground and minimized states (see [Windows resource comparison](#windows-resource-comparison)). | Separate Java 25 server and Electron or WebView UI over WebSocket, with higher foreground and background RAM and CPU overhead. |
+| **Architecture and resource use** | The Rust tracker server and Native Shell desktop UI share one process. The optional SteamVR overlay runs in a separate process. See the [Windows resource comparison](#windows-resource-comparison). | The Electron or WebView UI connects to a separate Java 25 server over WebSocket. |
 | **Tracking solver and physics** | 61-bone solver with analytical 2-bone IK, anatomical per-axis joint limits, ankle-pivot foot-sole and limb-thickness contact, selectable **Foot output position** (**Instep near ankle (Recommended)**, **Ankle joint**, or **Classic forefoot (SlimeVR)**), kneeling-on-bed support, and multi-contact headset-free localizer. | Iterative CCD-IK, deviation-cone limits, floor-level foot bone that outputs the foot tip, and single-bone headset-free localizer. |
 | **Continuous calibration** | Enabled by default with no pose recording required. Runs a 50 Hz 6-axis heading estimator with rest lock, lying and seated slow-drift compensation, relative joint-axis learning, and a bypass toggle. | Stay Aligned starts disabled and uses pose-specific calibration recordings (with a default kneeling preset). |
 | **Calibration and proportions** | **Guided** (default), **Quick Step**, and **Classic** mounting with offline step-log replay. Unified 4-tab **Body Proportions** workspace with 3-point controller quick leg measure, 40-second local **AutoBone** (**Finish Early** from 16 s once squats, straight-leg forward hip hinges, and neutral return are covered), **Check skeleton in VR** with **Free tape (hold trigger)**, and per-avatar 3D **Game proportions** (with eight shared **Binding point offsets**). | Single displacement walk fit and static pose guides. SlimeVR v22 has no local AutoBone optimizer. |
@@ -88,7 +88,24 @@ See [differences from SlimeVR](docs/UPSTREAM_DIFFERENCES.md) for every protocol 
 
 ### Windows resource comparison
 
-Measured on Windows 11 with **9 physical SlimeNRF trackers online**, comparing DangoFBT `0.1.0` (`acbfea4`) against SlimeVR Server `22.0.0-rc.6` (`0f649034`) by median private resident memory and dedicated VRAM. Each pair is **DangoFBT / SlimeVR Server**. Tracking stays active in both minimized states. Full workloads and test conditions are in [docs/WINDOWS_PERFORMANCE.md](docs/WINDOWS_PERFORMANCE.md).
+#### DangoFBT desktop, 2026-12-25
+
+The Windows 11 release ZIP (`bae7e510`) ran on a separate Win32 desktop with HID and SteamVR off. Ten simulated trackers each sent motion data over UDP at 100 Hz. Values are medians across five runs. Tracking continued while the window was minimized.
+
+| Window | Private working set (MiB) | CPU (%) | GPU 3D (%) | Dedicated VRAM (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Home (3D preview on) | 57.4 | 0.46 | 0.84 | 49.8 |
+| Home (3D preview off) | 53.9 | 0.36 | 0.42 | 39.7 |
+| In-app VR | 56.2 | 0.19 | 0.08 | 40.2 |
+| Minimized after Home (preview on) | 19.2 | 0.11 | 0.00 | 19.3 |
+| Minimized after Home (preview off) | 17.7 | 0.12 | 0.00 | 10.9 |
+| Minimized after in-app VR | 15.1 | 0.10 | 0.00 | 22.5 |
+
+See the [Windows performance report](docs/WINDOWS_PERFORMANCE.md) for counter definitions and separate SteamVR measurements.
+
+#### Historical comparison with SlimeVR Server, 2026-12-18
+
+This Windows 11 comparison used **9 physical SlimeNRF trackers** instead of simulated UDP trackers. Each pair shows **DangoFBT / SlimeVR Server** for DangoFBT `0.1.0` (`acbfea4`) and SlimeVR Server `22.0.0-rc.6` (`0f649034`). RAM is the private working set. VRAM is dedicated GPU memory. Both apps continued tracking while minimized.
 
 | Window state | RAM (MiB) | CPU (%) | GPU 3D (%) | VRAM (MiB) |
 | --- | ---: | ---: | ---: | ---: |
@@ -96,8 +113,6 @@ Measured on Windows 11 with **9 physical SlimeNRF trackers online**, comparing D
 | **Foreground (3D preview off)** | **45.0** / 563.6 | **0.66** / 1.05 | 0.32 / 0.32 | **34.1** / 60.4 |
 | **Minimized (preview was on)** | **15.7** / 492.1 | **0.14** / 0.94 | 0.00 / 0.00 | **19.6** / 59.5 |
 | **Minimized (preview was off)** | **14.4** / 479.7 | **0.19** / 0.48 | 0.00 / 0.00 | **11.1** / 60.4 |
-
-With the 3D preview visible in that earlier `acbfea4` build, DangoFBT used more foreground GPU 3D time and VRAM than SlimeVR Server. On the later Windows-optimized build (`f449c8d`), a separate 10-tracker 100 Hz foreground test with HID disabled ([test details](docs/WINDOWS_PERFORMANCE.md#foreground-rendering-with-ten-simulated-trackers)) dropped GPU and VRAM use to **1.40%** GPU 3D and **45.9 MiB** VRAM (**51.0 MiB** RAM and **1.12%** CPU) with the 3D preview on, and **0.80%** GPU 3D and **37.3 MiB** VRAM (**46.7 MiB** RAM and **1.05%** CPU) with the preview off.
 
 ## Connect your trackers
 
