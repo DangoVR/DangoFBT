@@ -108,6 +108,9 @@ function New-IsolatedOpenVrState {
 
 Write-Host "== 1. Verify installer.iss U2 / APPUPDATE / standalone-inventory invariants" -ForegroundColor Cyan
 $issText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $IssTemplate).ProviderPath)
+Assert-Condition ($issText.Contains('DisableFinishedPage=yes')) "installer.iss must auto-exit on completion with DisableFinishedPage=yes"
+Assert-Condition ($issText.Contains('Filename: "{app}\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasoriginaluser')) "installer.iss must launch app via ShouldLaunchApp without a Finished page checkbox"
+Assert-Condition (-not $issText.Contains('postinstall')) "installer.iss must not leave ignored postinstall [Run] entries when DisableFinishedPage=yes"
 Assert-Condition ($issText.Contains('AppWasRunning := not IsAppUpdate and InstalledAppRunning;')) "installer.iss must guard AppWasRunning with not IsAppUpdate"
 Assert-Condition ($issText.Contains('Excludes: "\drivers\@DriverId@,\nsh\assets\standalone-inventory.json"')) "installer.iss must use comma-separated anchored Excludes for driver and standalone-inventory.json"
 Assert-Condition (-not $issText.Contains('Excludes: "drivers\@DriverId@\*;nsh\assets\standalone-inventory.json"')) "installer.iss must not use semicolon in Excludes"

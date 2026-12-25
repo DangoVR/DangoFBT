@@ -10,6 +10,7 @@ DefaultDirName={autopf}\@AppName@
 DefaultGroupName=@AppName@
 DisableProgramGroupPage=yes
 DisableDirPage=auto
+DisableFinishedPage=yes
 PrivilegesRequired=lowest
 UsePreviousTasks=no
 ArchitecturesAllowed=x64compatible
@@ -74,8 +75,7 @@ Name: "{autodesktop}\@AppName@"; Filename: "{app}\@AppName@.exe"; AppUserModelID
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action register -DriverDir ""{app}\drivers\@DriverBuild@\@DriverId@"""; Tasks: steamvr_install; Check: not IsAppUpdate; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Tasks: firewall or esp; Check: not IsAppUpdate; Flags: shellexec waituntilterminated
-Filename: "{app}\@AppName@.exe"; Check: RestartApp; Flags: nowait runasoriginaluser
-Filename: "{app}\@AppName@.exe"; Description: "{cm:LaunchProgram,@AppName@}"; Check: not RestartApp; Flags: nowait postinstall skipifsilent
+Filename: "{app}\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasoriginaluser
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action uninstall"; RunOnceId: "UnregisterDangoFbtDriver"; Flags: runhidden waituntilterminated
@@ -122,6 +122,11 @@ end;
 function IsAppUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:APPUPDATE|0}') = '1';
+end;
+
+function ShouldLaunchApp: Boolean;
+begin
+  Result := RestartApp or (not IsAppUpdate and not WizardSilent);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

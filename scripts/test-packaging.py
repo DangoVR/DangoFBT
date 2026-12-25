@@ -753,6 +753,10 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             'Type: files; Name: "{app}\\nsh\\assets\\standalone-inventory.json"',
             text,
         )
+        self.assertIn("DisableFinishedPage=yes", text)
+        self.assertIn("Result := RestartApp or (not IsAppUpdate and not WizardSilent);", text)
+        self.assertIn('Filename: "{app}\\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasoriginaluser', text)
+        self.assertNotIn("postinstall", text)
         self.assertIn("AppWasRunning := not IsAppUpdate and InstalledAppRunning;", text)
         self.assertIn(
             'Type: files; Name: "{app}\\drivers\\keep"; Tasks: steamvr_install; Check: not IsAppUpdate',
