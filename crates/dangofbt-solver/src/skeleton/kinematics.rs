@@ -217,6 +217,7 @@ pub(super) struct IkState<'a> {
     pub(super) floor_only: [bool; 2],
     pub(super) constrained: bool,
     pub(super) constraint_mode: JointConstraintMode,
+    pub(super) dt: f32,
     pub(super) knee_bends: &'a mut [Option<(f32, f32)>; 2],
     pub(super) last_poles: &'a mut [Option<Vector<WorldSpace>>; 4],
     pub(super) raw_hand_rotations: [Option<Orientation>; 2],
@@ -246,6 +247,7 @@ pub(super) fn solve_targets(
         root,
         constrained: ik.constrained,
         constraint_mode: ik.constraint_mode,
+        dt: ik.dt,
         knee_bends: ik.knee_bends,
         last_poles: ik.last_poles,
         raw_hand_rotations: ik.raw_hand_rotations,
@@ -268,8 +270,83 @@ fn limb_pole_index(upper: Bone) -> Option<usize> {
 }
 
 pub(super) const ANKLE_TOLERANCE: f32 = 1e-5;
-const MAX_KNEE_TRAVEL_PER_COMPRESSION: f32 = 18.0;
+const STRAIGHT_KNEE_TRAVEL_PER_COMPRESSION: f32 = 10.0;
+const HYPEREXTENDED_KNEE_TRAVEL_PER_COMPRESSION: f32 = 18.0;
+const KNEE_POLE_TAU_SLOW_S: f32 = 0.085;
+const KNEE_POLE_TAU_FAST_S: f32 = 0.025;
 const KNEE_FLEXION_DEG: f32 = 165.0;
+
+/// Keeps `last_pole` tracking a leg whose IK did not run this frame without resetting
+/// temporal pole smoothing when a hovering foot flickers across the floor threshold.
+pub(super) fn track_idle_leg_pole(
+    last_pole: &mut Option<Vector<WorldSpace>>,
+    upper: &BoneState,
+    lower: &BoneState,
+    lower_geo: &Geometry,
+    dt: f32,
+) {
+    let h_pos = upper.head;
+    let k_pos = upper.tail;
+    let neutral_e = if lower_geo.tail.0[2].abs() > 1e-6 {
+        k_pos
+            + lower.rotation.rotate_vector(Vector::new(
+                lower_geo.tail.0[0],
+                lower_geo.tail.0[1],
+                0.0,
+            ))
+    } else {
+        lower.tail
+    };
+    let chord = neutral_e - h_pos;
+    let reach = chord.length();
+    let fk_bend = if reach > 1e-4 {
+        let dir = chord.scale(reach.recip());
+        let femur = k_pos - h_pos;
+        femur - dir.scale(femur.dot(dir))
+    } else {
+        Vector::ZERO
+    };
+    let kneecap = upper.rotation.rotate_vector(Vector::new(0.0, 0.0, -1.0));
+    let raw_hint = if fk_bend.dot(kneecap) > 0.03 {
+        fk_bend.normalize_or_zero()
+    } else {
+        kneecap
+    };
+    if raw_hint.length_sq() <= 1e-6 {
+        return;
+    }
+    *last_pole = Some(
+        if dt > 0.0
+            && dt <= 0.1
+            && let Some(prev) = *last_pole
+        {
+            let dot = prev.dot(raw_hint).clamp(-1.0, 1.0);
+            if dot < -0.95 {
+                raw_hint
+            } else {
+                let angle = dot.acos();
+                let turn_mag =
+                    super::remap(angle, 6.0_f32.to_radians(), 30.0_f32.to_radians(), 0.0, 1.0);
+                let tau =
+                    KNEE_POLE_TAU_SLOW_S + (KNEE_POLE_TAU_FAST_S - KNEE_POLE_TAU_SLOW_S) * turn_mag;
+                let alpha = 1.0 - (-dt / tau).exp();
+                let axis = prev.cross(raw_hint);
+                if axis.length_sq() > 1e-10 {
+                    Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+                        axis.normalize_or_zero(),
+                        angle * alpha,
+                    )
+                    .rotate_vector(prev)
+                    .normalize_or_zero()
+                } else {
+                    raw_hint
+                }
+            }
+        } else {
+            raw_hint
+        },
+    );
+}
 const ANATOMICAL_KNEE_EXTENSION_DEG: f32 = 10.0;
 const CLASSIC_KNEE_EXTENSION_DEG: f32 = 6.0;
 
@@ -451,6 +528,7 @@ struct Ccd<'a> {
     root: Position,
     constrained: bool,
     constraint_mode: JointConstraintMode,
+    dt: f32,
     knee_bends: &'a mut [Option<(f32, f32)>; 2],
     last_poles: &'a mut [Option<Vector<WorldSpace>>; 4],
     raw_hand_rotations: [Option<Orientation>; 2],
@@ -929,11 +1007,12 @@ impl Ccd<'_> {
             Vector::ZERO
         };
         let fk_bend_perp = fk_bend - d_dir.scale(fk_bend.dot(d_dir));
-        let pole_bend_perp = if ankle && self.geometry[lower.index()].tail.0[2] < 0.0 {
-            // Positive `foot_shift` shifts `LowerLeg.tail` forward (`-Z`), biasing `fk_bend_perp`
-            // backward even on a straight or slightly flexed knee. Measure pole trust and direction
-            // from the `foot_shift`-neutral shin axis so slightly flexed legs keep their IMU plane,
-            // while leaving `fk_bend_perp` exact for the geometric `(x, forward)` triangle below.
+        let pole_bend_perp = if ankle && self.geometry[lower.index()].tail.0[2].abs() > 1e-6 {
+            // Non-zero `foot_shift` offsets `LowerLeg.tail` along local Z, biasing `fk_bend_perp`
+            // even on a straight or slightly flexed knee. Measure pole trust and direction from
+            // the `foot_shift`-neutral shin axis so straight legs stay anchored to the kneecap
+            // and slightly flexed legs keep their true IMU plane, while leaving `fk_bend_perp`
+            // exact for the geometric `(x, forward)` triangle below.
             let lower_tail = self.geometry[lower.index()].tail;
             let neutral_e = k_pos
                 + orig_lower.rotate_vector(Vector::new(lower_tail.0[0], lower_tail.0[1], 0.0));
@@ -949,7 +1028,7 @@ impl Ccd<'_> {
         } else {
             fk_bend_perp
         };
-        let pole = if let Some(hint_dir) = hint_perp {
+        let raw_pole = if let Some(hint_dir) = hint_perp {
             hint_dir
         } else {
             // Hyperextension points opposite the knee pole. Blending toward it swings
@@ -959,7 +1038,8 @@ impl Ccd<'_> {
             } else {
                 pole_bend_perp.length()
             };
-            let trust = ((bend - 0.01) / 0.04).clamp(0.0, 1.0);
+            let trust_t = ((bend - 0.01) / 0.04).clamp(0.0, 1.0);
+            let trust = trust_t * trust_t * (3.0 - 2.0 * trust_t);
             if trust <= 0.0 {
                 fallback_perp
             } else if trust >= 1.0 {
@@ -984,29 +1064,71 @@ impl Ccd<'_> {
                     .normalize_or_zero()
             }
         };
+        let pole = if ankle
+            && hint_perp.is_none()
+            && self.dt > 0.0
+            && self.dt <= 0.1
+            && let Some(prev) = prev_perp
+        {
+            let leg_idx = usize::from(upper.side() == BoneSide::Right);
+            if self.knee_bends[leg_idx].is_some() {
+                prev
+            } else {
+                let dot = prev.dot(raw_pole).clamp(-1.0, 1.0);
+                let angle = if dot < -0.98 {
+                    dot.acos()
+                } else {
+                    d_dir.dot(prev.cross(raw_pole)).atan2(dot)
+                };
+                // Damp high-frequency swivel noise near straight legs while staying snappy
+                // on deep knee bends or fast intentional turns.
+                let bend_depth = super::remap(h, 0.04, 0.16, 0.0, 1.0);
+                let turn_mag = super::remap(
+                    angle.abs(),
+                    6.0_f32.to_radians(),
+                    30.0_f32.to_radians(),
+                    0.0,
+                    1.0,
+                );
+                let tau = KNEE_POLE_TAU_SLOW_S
+                    + (KNEE_POLE_TAU_FAST_S - KNEE_POLE_TAU_SLOW_S) * bend_depth.max(turn_mag);
+                let alpha = 1.0 - (-self.dt / tau).exp();
+                Rotation::<WorldSpace, WorldSpace>::from_axis_angle(d_dir, angle * alpha)
+                    .rotate_vector(prev)
+                    .normalize_or_zero()
+            }
+        } else {
+            raw_pole
+        };
         if let Some(idx) = pole_idx {
             self.last_poles[idx] = Some(pole);
         }
 
         let mut bend = pole.scale(h);
+        let mut damped_cusp = false;
         if ankle && knee_hint.is_none() {
             // Turning the hip-ankle axis alone does not require a new knee bend.
+            // Decompose `fk_bend_perp` in the raw pole basis so temporal pole damping takes effect.
             let radius = fk_bend_perp.length();
+            let raw_lateral = d_dir.cross(raw_pole);
             let lateral = d_dir.cross(pole);
-            let x = fk_bend_perp.dot(lateral) * (h / radius.max(h).max(1e-5));
+            let x = fk_bend_perp.dot(raw_lateral) * (h / radius.max(h).max(1e-5));
             let z = (h * h - x * x).max(0.0).sqrt();
             // Measure both floor passes from FK so the second cannot amplify the first,
             // unless Pass 1 already bent the knee forward for a horizontal skating target.
             let index = usize::from(upper.side() == BoneSide::Right);
             let horiz = (target - e_pos).project_xz().length();
             let (reach, forward) =
-                *self.knee_bends[index].get_or_insert((fk_reach, fk_bend_perp.dot(pole)));
-            let adjusted = if forward < 0.0 {
-                let travel = (reach - d_raw).max(0.0) + horiz;
-                (forward + MAX_KNEE_TRAVEL_PER_COMPRESSION * travel).clamp(-z, z)
-            } else {
-                z
-            };
+                *self.knee_bends[index].get_or_insert((fk_reach, fk_bend_perp.dot(raw_pole)));
+            let travel = (reach - d_raw).max(0.0) + horiz;
+            let hyper_t = super::remap(forward, 0.0, -0.015, 0.0, 1.0);
+            let hyper_w = hyper_t * hyper_t * (3.0 - 2.0 * hyper_t);
+            let max_travel = STRAIGHT_KNEE_TRAVEL_PER_COMPRESSION
+                + (HYPEREXTENDED_KNEE_TRAVEL_PER_COMPRESSION
+                    - STRAIGHT_KNEE_TRAVEL_PER_COMPRESSION)
+                    * hyper_w;
+            let adjusted = (forward + max_travel * travel).clamp(-z, z);
+            damped_cusp = adjusted.abs() < z - 1e-4;
             if horiz > ANKLE_TOLERANCE && adjusted >= 0.0 {
                 self.knee_bends[index] = Some((d_raw, adjusted));
             }
@@ -1066,7 +1188,8 @@ impl Ccd<'_> {
         self.inputs[lower.index()].rotation = self.constrained_rotation(lower, proposed_lower);
         build_bone(self.bones, self.geometry, self.inputs, self.root, lower);
 
-        if self.bones[lower.index()].tail.distance(target) > 0.002
+        if !damped_cusp
+            && self.bones[lower.index()].tail.distance(target) > 0.002
             && d_raw > min_reach
             && d_raw < l1 + l2
         {
@@ -1979,6 +2102,7 @@ mod tests {
                 floor_only: [false; 2],
                 constrained,
                 constraint_mode,
+                dt: 0.0,
                 knee_bends: &mut [None; 2],
                 last_poles: &mut last_poles,
                 raw_hand_rotations: [None; 2],
@@ -2009,6 +2133,7 @@ mod tests {
             root: Position::ORIGIN,
             constrained,
             constraint_mode: JointConstraintMode::Anatomical,
+            dt: 0.0,
             knee_bends: &mut [None; 2],
             last_poles: &mut [None; 4],
             raw_hand_rotations: [None; 2],
@@ -2490,6 +2615,7 @@ mod tests {
                         floor_only: [true, false],
                         constrained: true,
                         constraint_mode: mode,
+                        dt: 0.0,
                         knee_bends: &mut [None; 2],
                         last_poles: &mut [None; 4],
                         raw_hand_rotations: [None; 2],
@@ -2540,6 +2666,7 @@ mod tests {
                     floor_only: [floor_only, false],
                     constrained: true,
                     constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
                     knee_bends: &mut [None; 2],
                     last_poles: &mut [None; 4],
                     raw_hand_rotations: [None; 2],
@@ -2705,6 +2832,7 @@ mod tests {
                 floor_only: [true, false],
                 constrained: true,
                 constraint_mode: JointConstraintMode::Anatomical,
+                dt: 0.0,
                 knee_bends: &mut [None; 2],
                 last_poles: &mut [None; 4],
                 raw_hand_rotations: [None; 2],
@@ -2938,6 +3066,7 @@ mod tests {
                     floor_only: [false; 2],
                     constrained: true,
                     constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
                     knee_bends: &mut [None; 2],
                     last_poles: &mut last_poles,
                     raw_hand_rotations: [None; 2],
@@ -3203,6 +3332,7 @@ mod tests {
                 floor_only: [false; 2],
                 constrained: true,
                 constraint_mode: JointConstraintMode::Anatomical,
+                dt: 0.0,
                 knee_bends: &mut knee_bends,
                 last_poles: &mut last_poles,
                 raw_hand_rotations: [None; 2],
@@ -3222,6 +3352,7 @@ mod tests {
                 floor_only: [true; 2],
                 constrained: true,
                 constraint_mode: JointConstraintMode::Anatomical,
+                dt: 0.0,
                 knee_bends: &mut knee_bends,
                 last_poles: &mut last_poles,
                 raw_hand_rotations: [None; 2],
@@ -3324,6 +3455,7 @@ mod tests {
                     floor_only: [true, false],
                     constrained: true,
                     constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
                     knee_bends: &mut [None; 2],
                     last_poles: &mut last_poles,
                     raw_hand_rotations: [None; 2],
@@ -3374,6 +3506,7 @@ mod tests {
                     floor_only: [true, false],
                     constrained: true,
                     constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
                     knee_bends: &mut [None; 2],
                     last_poles: &mut [None; 4],
                     raw_hand_rotations: [None; 2],
@@ -3396,5 +3529,228 @@ mod tests {
             }
             prev_knee = Some(knee);
         }
+    }
+
+    #[test]
+    fn straight_leg_floor_cusp_has_no_forward_zero_cliff_and_caps_jitter() {
+        let geometry = Bone::ALL.map(|b| {
+            Geometry::new(
+                SkeletonProportions {
+                    foot_shift: 0.0,
+                    ..SkeletonProportions::DEFAULT
+                },
+                b,
+            )
+        });
+        let thigh = Bone::LeftUpperLeg.index();
+        let shin = Bone::LeftLowerLeg.index();
+
+        // Sweep thigh/shin pitch continuously across hyperextension -> straight -> slight flexion
+        // under a 0.5 mm floor lift: there must be no step cliff across `forward == 0`, and knee
+        // travel stays bounded below the raw sqrt(2 L Δd) cusp spike (~14 mm).
+        let mut prev_knee: Option<Position> = None;
+        for step in -10..=10 {
+            let deg = step as f32 * 0.03;
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[thigh].rotation = Orientation::from_axis_angle(Vector::X, deg.to_radians());
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::X, (-deg).to_radians());
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let fk_knee = bones[thigh].tail;
+            let target = bones[shin].tail + Vector::Y.scale(0.0005);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            super::solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [true, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
+                    knee_bends: &mut [None; 2],
+                    last_poles: &mut [None; 4],
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            let knee = bones[thigh].tail;
+            assert!(
+                knee.distance(fk_knee) < 0.006,
+                "0.5 mm floor lift pumped knee by {:.4} m at deg={deg}",
+                knee.distance(fk_knee)
+            );
+            if let Some(prev) = prev_knee {
+                let jump = knee.distance(prev);
+                assert!(
+                    jump < 0.0015,
+                    "knee jumped {jump:.4} m across forward==0 sweep at step {step} (deg={deg})"
+                );
+            }
+            prev_knee = Some(knee);
+        }
+    }
+
+    #[test]
+    fn negative_foot_shift_and_temporal_pole_damping_reduce_knee_ik_jitter() {
+        let thigh = Bone::LeftUpperLeg.index();
+        let shin = Bone::LeftLowerLeg.index();
+        let rad = f32::to_radians;
+
+        // 1. Negative foot_shift (-2 cm default and -3.9 cm) on a straight leg with shin yaw/roll
+        // noise must keep the pole anchored to the kneecap instead of triggering false bend trust.
+        for foot_shift in [-0.02_f32, -0.039] {
+            let geometry = Bone::ALL.map(|b| {
+                Geometry::new(
+                    SkeletonProportions {
+                        foot_shift,
+                        ..SkeletonProportions::DEFAULT
+                    },
+                    b,
+                )
+            });
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::Y, rad(15.0))
+                * LocalRotation::from_axis_angle(Vector::Z, rad(1.5));
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let target = bones[shin].tail + Vector::Y.scale(0.001);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            let mut last_poles = [None; 4];
+            super::solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [true, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.0,
+                    knee_bends: &mut [None; 2],
+                    last_poles: &mut last_poles,
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            let pole = last_poles[0].expect("pole recorded");
+            assert!(
+                pole.0[0].abs() < 0.05 && pole.0[2] < -0.99,
+                "negative foot_shift={foot_shift} biased straight-leg pole sideways: {pole:?}"
+            );
+        }
+
+        // 2. Multi-frame noisy slight knee bend (~10°): temporal pole damping cuts single-frame
+        // lateral knee jitter dramatically while preserving exact ankle reach and fast intentional turns.
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let run_jitter_sim = |dt: f32| {
+            let mut last_poles = [None; 4];
+            let mut prev_knee: Option<Position> = None;
+            let mut max_step = 0.0_f32;
+            let mut max_ankle_err = 0.0_f32;
+            for frame in 0..120 {
+                let sign = if frame % 2 == 0 { 1.0 } else { -1.0 };
+                let roll_noise = sign * 1.5_f32;
+                let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+                let mut inputs = [InputSample::default(); BONE_COUNT];
+                inputs[thigh].rotation = Orientation::from_axis_angle(Vector::Z, rad(roll_noise))
+                    * LocalRotation::from_axis_angle(Vector::X, rad(5.0));
+                inputs[thigh].rotation_active = true;
+                inputs[shin].rotation = Orientation::from_axis_angle(Vector::Z, rad(-roll_noise))
+                    * LocalRotation::from_axis_angle(Vector::X, rad(-5.0));
+                inputs[shin].rotation_active = true;
+                build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+                let target = bones[shin].tail + Vector::Y.scale(0.015);
+                let mut targets = [None; BONE_COUNT];
+                targets[shin] = Some(target);
+                super::solve_targets(
+                    &mut bones,
+                    &geometry,
+                    &mut inputs,
+                    &targets,
+                    Position::ORIGIN,
+                    IkState {
+                        floor_only: [true, false],
+                        constrained: true,
+                        constraint_mode: JointConstraintMode::Anatomical,
+                        dt,
+                        knee_bends: &mut [None; 2],
+                        last_poles: &mut last_poles,
+                        raw_hand_rotations: [None; 2],
+                    },
+                );
+                let knee = bones[thigh].tail;
+                if frame >= 10
+                    && let Some(prev) = prev_knee
+                {
+                    max_step = max_step.max(knee.distance(prev));
+                }
+                max_ankle_err = max_ankle_err.max(bones[shin].tail.distance(target));
+                prev_knee = Some(knee);
+            }
+            (max_step, max_ankle_err)
+        };
+        let (undamped_step, _) = run_jitter_sim(0.0);
+        let (damped_step, damped_ankle_err) = run_jitter_sim(0.004);
+        assert!(
+            damped_ankle_err < 0.0005,
+            "temporal pole damping degraded ankle reach: {damped_ankle_err:.5} m"
+        );
+        assert!(
+            damped_step < undamped_step * 0.35,
+            "temporal pole damping did not sufficiently reduce knee jitter: damped={damped_step:.5} m vs undamped={undamped_step:.5} m"
+        );
+
+        // 3. Intentional 45° outward knee turn over 200 ms tracks cleanly without sluggish lag.
+        let mut last_poles = [None; 4];
+        for frame in 0..50 {
+            let turn = rad(45.0 * (frame as f32 / 49.0));
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            let yaw = Orientation::from_axis_angle(Vector::Y, turn);
+            inputs[thigh].rotation = yaw * LocalRotation::from_axis_angle(Vector::X, rad(20.0));
+            inputs[thigh].rotation_active = true;
+            inputs[shin].rotation = yaw * LocalRotation::from_axis_angle(Vector::X, rad(-20.0));
+            inputs[shin].rotation_active = true;
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let target = bones[shin].tail + Vector::Y.scale(0.01);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            super::solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [true, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    dt: 0.004,
+                    knee_bends: &mut [None; 2],
+                    last_poles: &mut last_poles,
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+        }
+        let expected = Orientation::from_axis_angle(Vector::Y, rad(45.0))
+            .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+        let final_pole = last_poles[0].expect("pole recorded");
+        let lag_deg = final_pole
+            .dot(expected)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!(
+            lag_deg < 8.0,
+            "intentional 45° knee turn lagged by {lag_deg:.2}°"
+        );
     }
 }

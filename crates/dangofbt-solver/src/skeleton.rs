@@ -797,6 +797,7 @@ impl SkeletonSolver {
                     knee_bends: &mut knee_bends,
                     constrained: true,
                     constraint_mode,
+                    dt,
                     last_poles: &mut self.last_poles,
                     raw_hand_rotations,
                 },
@@ -852,6 +853,7 @@ impl SkeletonSolver {
                             knee_bends: &mut knee_bends,
                             constrained: true,
                             constraint_mode,
+                            dt,
                             last_poles: &mut self.last_poles,
                             raw_hand_rotations,
                         },
@@ -867,6 +869,17 @@ impl SkeletonSolver {
                         );
                     }
                     self.apply_untracked_foot_attitude(&mut samples, root, Some(&post_targets));
+                }
+            }
+            for (side, [thigh, shin, _]) in LEGS.into_iter().enumerate() {
+                if knee_bends[side].is_none() {
+                    kinematics::track_idle_leg_pole(
+                        &mut self.last_poles[side],
+                        &self.published[thigh.index()],
+                        &self.published[shin.index()],
+                        &self.geometry[shin.index()],
+                        dt,
+                    );
                 }
             }
             if self.paused {
