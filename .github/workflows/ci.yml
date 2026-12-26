@@ -79,7 +79,7 @@ jobs:
   linux:
     name: Linux verify & unsigned package
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - name: Record build start timestamp
         run: echo "CI_BUILD_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -205,12 +205,19 @@ jobs:
           GDK_BACKEND=x11 xvfb-run -a cargo test --locked --manifest-path ext/dangofbt-native/Cargo.toml --lib x11_dashboard_click_reaches_gtk -- --ignored
           config_dir="$(mktemp -d "${RUNNER_TEMP}/dangofbt-verify.XXXXXX")"
           trap 'rm -rf "$config_dir"' EXIT
-          DANGOFBT_CONFIG_DIR="$config_dir" \
+          mkdir -p "$config_dir/app" "$config_dir/suite"
+          DANGOFBT_CONFIG_DIR="$config_dir/app" \
             DANGOFBT_DISABLE_IPC=1 \
             DANGOFBT_DISABLE_HID=1 \
             DANGOFBT_UDP_PORT=0 \
             DANGOFBT_BIND_LOOPBACK=1 \
-            nsh test .
+            nsh test App.test.tsx
+          DANGOFBT_CONFIG_DIR="$config_dir/suite" \
+            DANGOFBT_DISABLE_IPC=1 \
+            DANGOFBT_DISABLE_HID=1 \
+            DANGOFBT_UDP_PORT=0 \
+            DANGOFBT_BIND_LOOPBACK=1 \
+            nsh test crates/dangofbt-overlay/ui src
 
       - name: Package unsigned Linux tar.gz, headless server & inspect archive
         run: |
@@ -248,7 +255,8 @@ jobs:
         run: |
           python3 scripts/ci-trim-cargo-cache.py \
             --subdir shared-deps \
-            --max-targets-mib 3000 \
+            --drop-profiles describe \
+            --max-targets-mib 2800 \
             --build-start-epoch "$CI_BUILD_START_EPOCH"
 
       - name: Save huacnlee/cargo shared-deps cache (Linux, main only)
@@ -268,7 +276,7 @@ jobs:
   windows:
     name: Windows verify & unsigned package
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 90
     steps:
       - name: Record build start timestamp
         shell: pwsh
@@ -418,7 +426,9 @@ jobs:
           $tmp = Join-Path $origTemp ('dfn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
           $appData = Join-Path $tmp 'appdata'
           $localAppData = Join-Path $tmp 'localappdata'
-          New-Item -ItemType Directory -Force -Path $appData, $localAppData | Out-Null
+          $appCfg = Join-Path $tmp 'cfg-app'
+          $suiteCfg = Join-Path $tmp 'cfg-suite'
+          New-Item -ItemType Directory -Force -Path $appData, $localAppData, $appCfg, $suiteCfg | Out-Null
           try {
             $env:TEMP = $tmp
             $env:TMP = $tmp
@@ -428,9 +438,14 @@ jobs:
             $env:DANGOFBT_DISABLE_IPC = '1'
             $env:DANGOFBT_DISABLE_HID = '1'
             $env:DANGOFBT_UDP_PORT = '0'
-            nsh.exe test .
+            $env:DANGOFBT_CONFIG_DIR = $appCfg
+            nsh.exe test App.test.tsx
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:DANGOFBT_CONFIG_DIR = $suiteCfg
+            nsh.exe test crates/dangofbt-overlay/ui src
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
+            Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
             $env:TEMP = $origTemp
             $env:TMP = $origTemp
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
@@ -485,7 +500,8 @@ jobs:
         run: |
           python scripts/ci-trim-cargo-cache.py `
             --subdir shared-deps `
-            --max-targets-mib 3000 `
+            --drop-profiles describe `
+            --max-targets-mib 2800 `
             --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
 
       - name: Save huacnlee/cargo shared-deps cache (Windows, main only)
@@ -684,7 +700,8 @@ jobs:
         run: |
           python scripts/ci-trim-cargo-cache.py `
             --subdir shared-deps `
-            --max-targets-mib 2200 `
+            --drop-profiles describe `
+            --max-targets-mib 2000 `
             --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
 
       - name: Save huacnlee/cargo shared-deps cache (Android ${{ matrix.abi }}, main only)
@@ -831,7 +848,8 @@ jobs:
         run: |
           python3 scripts/ci-trim-cargo-cache.py \
             --subdir shared-deps \
-            --max-targets-mib 2500 \
+            --drop-profiles describe \
+            --max-targets-mib 2200 \
             --build-start-epoch "$CI_BUILD_START_EPOCH"
 
       - name: Save huacnlee/cargo shared-deps cache (macOS, main only)

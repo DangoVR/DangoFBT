@@ -133,6 +133,11 @@ def main() -> int:
         default=0.0,
         help="Unix epoch recorded before build started; files newer than this are never pruned",
     )
+    parser.add_argument(
+        "--drop-profiles",
+        default="",
+        help="Comma-separated top-level profile directories inside <subdir> to drop post-build (e.g. describe)",
+    )
     args = parser.parse_args()
 
     cargo_home = Path(args.cargo_home)
@@ -140,6 +145,19 @@ def main() -> int:
     targets_dir = targets_root if args.subdir in ("", ".") else targets_root / args.subdir
     before_bytes = dir_size_bytes(targets_dir)
     all_targets_bytes = dir_size_bytes(targets_root)
+
+    dropped_profiles: list[str] = []
+    dropped_bytes = 0
+    for raw_name in args.drop_profiles.split(","):
+        profile_name = raw_name.strip()
+        if not profile_name or "/" in profile_name or "\\" in profile_name or profile_name in (".", ".."):
+            continue
+        pdir = targets_dir / profile_name
+        if pdir.is_dir():
+            sz = dir_size_bytes(pdir)
+            shutil.rmtree(pdir, ignore_errors=True)
+            dropped_profiles.append(f"{profile_name}={sz / (1024 * 1024):.1f} MiB")
+            dropped_bytes += sz
 
     inc_dirs, inc_bytes = remove_incremental_dirs(targets_dir)
     max_bytes = max(1, args.max_targets_mib) * 1024 * 1024
@@ -153,11 +171,12 @@ def main() -> int:
     )
     mib = 1024 * 1024
     breakdown = format_profile_breakdown(targets_dir)
+    dropped_note = f", dropped profiles [{', '.join(dropped_profiles)}] / {dropped_bytes / mib:.1f} MiB" if dropped_profiles else ""
     print(
         f"ci-trim-cargo-cache ({targets_dir}): {before_bytes / mib:.1f} MiB -> {after_bytes / mib:.1f} MiB "
         f"(all targets: {all_targets_bytes / mib:.1f} MiB; "
         f"removed {inc_dirs} incremental dirs / {inc_bytes / mib:.1f} MiB, "
-        f"{stale_files} stale files / {stale_bytes / mib:.1f} MiB; "
+        f"{stale_files} stale files / {stale_bytes / mib:.1f} MiB{dropped_note}; "
         f"cap {args.max_targets_mib} MiB; registry-cache+git {registry_bytes / mib:.1f} MiB)"
     )
     print(f"ci-trim-cargo-cache breakdown: {breakdown}")
