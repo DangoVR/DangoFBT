@@ -14,9 +14,9 @@ use zip::write::SimpleFileOptions;
 
 use dangofbt_release::{
     BuildManifestOptions, CalVer, Channel, CheckInputsOptions, CheckPromotionOptions,
-    InspectArchiveOptions, Platform, StandaloneInventory, VerifyFeedOptions, build_manifest,
-    check_inputs, check_promotion, cli, derive_public_key, inspect_archive, validate_build_number,
-    validate_updater_config, verify_feed,
+    InspectArchiveOptions, Platform, ReleaseTrack, StandaloneInventory, VerifyFeedOptions,
+    build_manifest, check_inputs, check_promotion, cli, derive_public_key, inspect_archive,
+    validate_build_number, validate_updater_config, verify_feed,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -501,6 +501,15 @@ fn calver_unpadded_january_rollover_and_cross_month_beta() {
     // Channel policy (including nightly).
     let dec_nightly = CalVer::parse("26.12.0-nightly.1").expect("dec nightly");
     let jan_nightly_ok = CalVer::parse("27.1.0-nightly.2").expect("jan nightly 2");
+    assert_eq!(jan_stable.track, ReleaseTrack::Stable);
+    assert_eq!(jan_stable.beta_counter(), None);
+    assert_eq!(jan_stable.nightly_counter(), None);
+    assert_eq!(dec_beta.track, ReleaseTrack::Beta { counter: 2 });
+    assert_eq!(dec_beta.beta_counter(), Some(2));
+    assert_eq!(dec_beta.nightly_counter(), None);
+    assert_eq!(dec_nightly.track, ReleaseTrack::Nightly { counter: 1 });
+    assert_eq!(dec_nightly.beta_counter(), None);
+    assert_eq!(dec_nightly.nightly_counter(), Some(1));
     assert!(dec_nightly.is_nightly());
     assert!(dec_nightly.is_prerelease());
     assert!(dec_nightly.ensure_newer_than(&dec_beta).is_ok());
@@ -514,10 +523,12 @@ fn calver_unpadded_january_rollover_and_cross_month_beta() {
     );
     assert!(CalVer::parse("27.1.0-nightly.0").is_err());
     assert!(CalVer::parse("27.1.0-nightly.01").is_err());
+    assert!(CalVer::parse("27.1.0-beta.1.nightly.1").is_err());
+    assert!(CalVer::parse("27.1.0-beta.0.nightly.1").is_err());
     assert!(dec_nightly.ensure_channel_allowed(Channel::Nightly).is_ok());
     assert!(dec_nightly.ensure_channel_allowed(Channel::Beta).is_err());
     assert!(dec_nightly.ensure_channel_allowed(Channel::Stable).is_err());
-    assert!(dec_beta.ensure_channel_allowed(Channel::Nightly).is_ok());
+    assert!(dec_beta.ensure_channel_allowed(Channel::Nightly).is_err());
     assert!(dec_beta.ensure_channel_allowed(Channel::Beta).is_ok());
     assert!(dec_beta.ensure_channel_allowed(Channel::Stable).is_err());
     assert!(jan_stable.ensure_channel_allowed(Channel::Stable).is_ok());
@@ -2485,7 +2496,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         .is_err()
     );
 
-    // 5. Unpublished nightly leaves advance_nightly=false on stable and beta promotions.
+    // 5. Unpublished nightly leaves advance_nightly=false on stable promotion.
     let rep_no_nightly = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: cand_dir,
         candidate_assets_dir: None,
@@ -2505,8 +2516,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     assert!(rep_no_nightly.advance_beta);
     assert!(!rep_no_nightly.advance_nightly);
 
-    // 6. Beta promotion cascading to nightly: advances older nightly, preserves newer/equal nightly,
-    //    rejects equal/higher nightly build on cascade, and rejects cross-month beta counter regression.
+    // 6. Beta promotion stays independent of nightly: never advances nightly and does not fail on
+    //    live_nightly version or build.
     let beta_cand_dir = tmp.path().join("beta-cand");
     let beta_setup = tmp
         .path()
@@ -2541,10 +2552,10 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         &live_nightly_older,
         br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-nightly.2","platforms":{}}"#,
     );
-    let live_nightly_same_beta = tmp.path().join("live-nightly-same-beta.json");
+    let live_nightly_higher = tmp.path().join("live-nightly-higher.json");
     write_file(
-        &live_nightly_same_beta,
-        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-beta.4","platforms":{}}"#,
+        &live_nightly_higher,
+        br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-nightly.9","platforms":{}}"#,
     );
     let live_nightly_beta8 = tmp.path().join("live-nightly-beta8.json");
     write_file(
@@ -2572,8 +2583,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     assert!(!rep_beta_no_nightly.advance_beta);
     assert!(!rep_beta_no_nightly.advance_nightly);
 
-    // 6a. Beta newer than live nightly advances nightly.
-    let rep_beta_adv = check_promotion(&CheckPromotionOptions {
+    // 6a. Beta newer than live nightly (27.1.0-beta.4 > 26.12.0-nightly.2) NEVER advances nightly.
+    let rep_beta_no_cascade = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: beta_cand_dir.clone(),
         candidate_assets_dir: None,
         expected_id: id.into(),
@@ -2588,78 +2599,55 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_nightly_manifest: Some(live_nightly_older.clone()),
         live_nightly_build: Some(12),
     })
-    .expect("beta newer than live nightly should advance nightly");
-    assert!(!rep_beta_adv.advance_beta);
-    assert!(rep_beta_adv.advance_nightly);
+    .expect("beta newer than live nightly passes without cascading");
+    assert!(!rep_beta_no_cascade.advance_beta);
+    assert!(!rep_beta_no_cascade.advance_nightly);
 
-    // 6b. Beta older than or equal to live nightly does NOT downgrade nightly.
-    for (label, nightly_path) in [
-        ("newer nightly", live_nightly_old.clone()),
-        ("equal nightly", live_nightly_same_beta),
+    // 6b. Beta does not fail on live_nightly version or equal/higher live_nightly_build.
+    for (label, nightly_path, cand_build, nightly_build) in [
+        (
+            "older nightly with equal build",
+            live_nightly_older.clone(),
+            16,
+            16,
+        ),
+        (
+            "older nightly with higher build",
+            live_nightly_older,
+            16,
+            20,
+        ),
+        (
+            "newer nightly with higher build",
+            live_nightly_old.clone(),
+            16,
+            18,
+        ),
+        ("farther nightly version", live_nightly_higher, 16, 30),
+        ("higher beta counter on nightly", live_nightly_beta8, 16, 25),
     ] {
-        let rep_keep = check_promotion(&CheckPromotionOptions {
+        let rep_indep = check_promotion(&CheckPromotionOptions {
             candidate_feed_dir: beta_cand_dir.clone(),
             candidate_assets_dir: None,
             expected_id: id.into(),
             expected_public_key: public.clone(),
             channel: Channel::Beta,
             require_platforms: vec![],
-            candidate_build: Some(16),
+            candidate_build: Some(cand_build),
             live_stable_manifest: None,
             live_stable_build: None,
             live_beta_manifest: Some(live_beta_prev.clone()),
             live_beta_build: Some(10),
             live_nightly_manifest: Some(nightly_path),
-            live_nightly_build: Some(18),
+            live_nightly_build: Some(nightly_build),
         })
-        .unwrap_or_else(|e| panic!("beta should preserve {label}: {e}"));
-        assert!(!rep_keep.advance_nightly, "must not overwrite {label}");
-    }
-
-    // 6c. Beta cascading to older nightly rejects equal and lower build numbers.
-    for cand_build in [11, 12] {
+        .unwrap_or_else(|e| panic!("beta should stay independent of {label}: {e}"));
+        assert!(!rep_indep.advance_beta);
         assert!(
-            check_promotion(&CheckPromotionOptions {
-                candidate_feed_dir: beta_cand_dir.clone(),
-                candidate_assets_dir: None,
-                expected_id: id.into(),
-                expected_public_key: public.clone(),
-                channel: Channel::Beta,
-                require_platforms: vec![],
-                candidate_build: Some(cand_build),
-                live_stable_manifest: None,
-                live_stable_build: None,
-                live_beta_manifest: Some(live_beta_prev.clone()),
-                live_beta_build: Some(10),
-                live_nightly_manifest: Some(live_nightly_older.clone()),
-                live_nightly_build: Some(12),
-            })
-            .is_err(),
-            "beta cascade must reject candidate_build ({cand_build}) <= live_nightly_build (12)"
+            !rep_indep.advance_nightly,
+            "must not advance nightly on {label}"
         );
     }
-
-    // 6d. Beta cascading to nightly rejects cross-month beta counter regression (26.12.0-beta.8 -> 27.1.0-beta.4).
-    let counter_err = check_promotion(&CheckPromotionOptions {
-        candidate_feed_dir: beta_cand_dir,
-        candidate_assets_dir: None,
-        expected_id: id.into(),
-        expected_public_key: public.clone(),
-        channel: Channel::Beta,
-        require_platforms: vec![],
-        candidate_build: Some(16),
-        live_stable_manifest: None,
-        live_stable_build: None,
-        live_beta_manifest: Some(live_beta_prev.clone()),
-        live_beta_build: Some(10),
-        live_nightly_manifest: Some(live_nightly_beta8),
-        live_nightly_build: Some(15),
-    })
-    .expect_err("beta -> nightly cascade must enforce continuous beta counter");
-    assert!(
-        counter_err.to_string().contains("beta counter"),
-        "unexpected error: {counter_err}"
-    );
 
     // 7. Direct Channel::Nightly promotion validates version & build against all three live channels.
     let nightly_cand_dir = tmp.path().join("nightly-cand");

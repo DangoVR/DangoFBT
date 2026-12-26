@@ -29,9 +29,9 @@ const MOBILE_LINK_PLATFORMS: [&str; 3] = ["android", "ios", "harmonyos"];
 pub struct BuildManifestOptions {
     /// Application identifier (e.g. `dev.dangovr.dangofbt`).
     pub id: String,
-    /// Release version (`YY.M.PATCH[-beta.N]`).
+    /// Release version (`YY.M.PATCH[-(beta|nightly).N]`).
     pub version: String,
-    /// Target channel (`beta` or `stable`).
+    /// Target channel (`nightly`, `beta`, or `stable`).
     pub channel: Channel,
     /// Immutable HTTPS base URL for this version's assets and notes.
     pub base_url: String,
@@ -106,7 +106,7 @@ pub struct VerifyFeedOptions {
     pub expected_id: String,
     /// Expected Ed25519 public key (base64).
     pub expected_public_key: String,
-    /// Target channel (`beta` or `stable`); rejects prereleases on `stable`.
+    /// Target channel (`nightly`, `beta`, or `stable`); rejects prereleases on `stable`, nightlies on `beta`, and betas on `nightly`.
     pub channel: Channel,
     /// Optional local directory containing the referenced release asset files.
     pub assets_dir: Option<PathBuf>,
@@ -576,7 +576,7 @@ pub struct CheckPromotionReport {
     /// `true` when promoting `stable` and the live `beta` feed exists with an older SemVer,
     /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `beta`.
     pub advance_beta: bool,
-    /// `true` when promoting `stable` or `beta` and the live `nightly` feed exists with an older SemVer,
+    /// `true` when promoting `stable` and the live `nightly` feed exists with an older SemVer,
     /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `nightly`.
     pub advance_nightly: bool,
     /// Verified feed details.
@@ -585,7 +585,8 @@ pub struct CheckPromotionReport {
 
 /// Validates that a staged candidate may safely promote to `opts.channel`
 /// without version/build regression across channels, and reports whether a
-/// promotion should also advance downstream channels (`beta` / `nightly`).
+/// `stable` promotion should also advance strictly older live `beta` / `nightly`
+/// channels (`beta` never advances `nightly`).
 pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionReport, Error> {
     if let Some(build) = opts.candidate_build {
         validate_build_number(build)?;
@@ -678,27 +679,11 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
                     )));
                 }
             }
-            let advance_nightly = match &live_nightly_ver {
-                Some(nightly_ver) if candidate_ver.semver > nightly_ver.semver => {
-                    candidate_ver.ensure_newer_than(nightly_ver)?;
-                    true
-                }
-                _ => false,
-            };
-            if advance_nightly
-                && let (Some(cand_build), Some(prev_nightly_build)) =
-                    (opts.candidate_build, opts.live_nightly_build)
-                && cand_build <= prev_nightly_build
-            {
-                return Err(Error::Manifest(format!(
-                    "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
-                )));
-            }
             Ok(CheckPromotionReport {
                 version: feed.version.clone(),
                 channel: opts.channel,
                 advance_beta: false,
-                advance_nightly,
+                advance_nightly: false,
                 feed,
             })
         }

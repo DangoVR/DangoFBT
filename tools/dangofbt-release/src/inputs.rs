@@ -22,11 +22,11 @@ pub const INDEPENDENT_CRATE_DIRS: [&str; 3] = [
 pub struct CheckInputsOptions {
     /// Repository root directory containing `nsh.json`, `Cargo.toml`, and changelogs.
     pub repo_root: PathBuf,
-    /// Optional target channel (`beta` or `stable`).
+    /// Optional target channel (`nightly`, `beta`, or `stable`).
     pub channel: Option<Channel>,
     /// Optional expected release version string (for example from a tag `v<version>`).
     pub expected_version: Option<String>,
-    /// Optional previous published version to enforce strict SemVer & beta progression.
+    /// Optional previous published version to enforce strict SemVer & prerelease counter progression.
     pub previous_version: Option<String>,
     /// Optional previous published integer build number to enforce monotonicity.
     pub previous_build: Option<u64>,

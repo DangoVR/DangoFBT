@@ -35,7 +35,7 @@ OPTIONS:
   --repo-root <dir>          Repository root (defaults to current directory)
   --channel <nightly|beta|stable>  Validate version against target release channel
   --version <expected>       Require exact match with nsh.json version
-  --previous-version <v>     Require strictly newer SemVer & continuous beta counter
+  --previous-version <v>     Require strictly newer SemVer & prerelease counter progression
   --previous-build <n>       Require strictly greater build number
   --require-notes            Require non-empty CHANGELOG.md & CHANGELOG.zh.md sections
   --allow-unreleased         Fall back to Unreleased/未发布 heading for dry-run checks

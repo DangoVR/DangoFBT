@@ -111,7 +111,7 @@ impl Error {
 /// Release channel targeted by an update feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
-    /// Continuous development channel (`nightly`); accepts nightly, beta, and stable versions.
+    /// Continuous development channel (`nightly`); accepts nightly and stable versions (rejects beta).
     Nightly,
     /// Pre-release channel (`beta`); accepts both beta and stable versions.
     Beta,
@@ -206,6 +206,23 @@ impl FromStr for Platform {
     }
 }
 
+/// Release track encoded in a [`CalVer`] version string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseTrack {
+    /// Non-prerelease stable version (`YY.M.PATCH`).
+    Stable,
+    /// Beta prerelease version (`YY.M.PATCH-beta.<N>`, `N >= 1`).
+    Beta {
+        /// Continuous beta counter across month boundaries (`>= 1`).
+        counter: u64,
+    },
+    /// Nightly prerelease version (`YY.M.PATCH-nightly.<N>`, `N >= 1`).
+    Nightly {
+        /// Continuous nightly counter across month boundaries (`>= 1`).
+        counter: u64,
+    },
+}
+
 /// Validated DangoFBT calendar version (`YY.M.PATCH` with optional `-beta.N` or `-nightly.N`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalVer {
@@ -215,10 +232,8 @@ pub struct CalVer {
     pub month: u8,
     /// Monthly release counter (`0..=65535`).
     pub patch: u16,
-    /// Continuous beta counter across month boundaries (`>= 1`) if `-beta.N`.
-    pub beta: Option<u64>,
-    /// Continuous nightly counter (`>= 1`, e.g. `1` or `20261221`) if `-nightly.N`.
-    pub nightly: Option<u64>,
+    /// Release track and prerelease counters parsed from the version suffix.
+    pub track: ReleaseTrack,
     /// Parsed SemVer value used for NSH precedence comparison.
     pub semver: semver::Version,
     /// Original version string.
@@ -226,7 +241,8 @@ pub struct CalVer {
 }
 
 impl CalVer {
-    /// Parses and validates a DangoFBT CalVer string (`YY.M.PATCH[-(beta|nightly).N]`).
+    /// Parses and validates a DangoFBT CalVer string
+    /// (`YY.M.PATCH`, `YY.M.PATCH-beta.N`, or `YY.M.PATCH-nightly.N`).
     pub fn parse(raw: &str) -> Result<Self, Error> {
         if raw.is_empty() {
             return Err(Error::Validation("version must not be empty".into()));
@@ -245,7 +261,7 @@ impl CalVer {
         let parts: Vec<&str> = core.split('.').collect();
         if parts.len() != 3 {
             return Err(Error::Validation(format!(
-                "version {raw:?} must match YY.M.PATCH[-beta.N]"
+                "version {raw:?} must match YY.M.PATCH[-beta.N | -nightly.N]"
             )));
         }
 
@@ -293,38 +309,22 @@ impl CalVer {
             ))
         })?;
 
-        let (beta, nightly) = match pre {
-            None => (None, None),
+        let track = match pre {
+            None => ReleaseTrack::Stable,
             Some(prerelease) => {
-                let (kind, num_str) = if let Some(rest) = prerelease.strip_prefix("beta.") {
-                    ("beta", rest)
-                } else if let Some(rest) = prerelease.strip_prefix("nightly.") {
-                    ("nightly", rest)
-                } else {
-                    return Err(Error::Validation(format!(
-                        "version {raw:?} prerelease must be `-beta.N` or `-nightly.N` (N >= 1), got {prerelease:?}"
-                    )));
-                };
-                if num_str.is_empty()
-                    || !num_str.bytes().all(|b| b.is_ascii_digit())
-                    || num_str.starts_with('0')
-                {
-                    return Err(Error::Validation(format!(
-                        "version {raw:?} {kind} counter must be a positive unpadded integer, got {num_str:?}"
-                    )));
-                }
-                let n: u64 = num_str.parse().map_err(|_| {
-                    Error::Validation(format!("version {raw:?} has invalid {kind} counter"))
-                })?;
-                if n == 0 {
-                    return Err(Error::Validation(format!(
-                        "version {raw:?} {kind} counter must be >= 1"
-                    )));
-                }
-                if kind == "beta" {
-                    (Some(n), None)
-                } else {
-                    (None, Some(n))
+                let segs: Vec<&str> = prerelease.split('.').collect();
+                match segs.as_slice() {
+                    ["beta", n_str] => ReleaseTrack::Beta {
+                        counter: parse_unpadded_positive_u64(raw, "beta counter", n_str)?,
+                    },
+                    ["nightly", n_str] => ReleaseTrack::Nightly {
+                        counter: parse_unpadded_positive_u64(raw, "nightly counter", n_str)?,
+                    },
+                    _ => {
+                        return Err(Error::Validation(format!(
+                            "version {raw:?} prerelease must be `-beta.N` or `-nightly.N`, got {prerelease:?}"
+                        )));
+                    }
                 }
             }
         };
@@ -336,49 +336,74 @@ impl CalVer {
             yy,
             month,
             patch,
-            beta,
-            nightly,
+            track,
             semver,
             raw: raw.to_owned(),
         })
     }
 
-    /// Returns `true` when this version has a `-beta.N` prerelease suffix.
+    /// Returns `true` when this version is on the `beta` track (`-beta.N`).
     #[must_use]
     pub const fn is_beta(&self) -> bool {
-        self.beta.is_some()
+        matches!(self.track, ReleaseTrack::Beta { .. })
     }
 
-    /// Returns `true` when this version has a `-nightly.N` prerelease suffix.
+    /// Returns `true` when this version is on the `nightly` track (`-nightly.N`).
     #[must_use]
     pub const fn is_nightly(&self) -> bool {
-        self.nightly.is_some()
+        matches!(self.track, ReleaseTrack::Nightly { .. })
     }
 
     /// Returns `true` when this version has any prerelease suffix (`-beta.N` or `-nightly.N`).
     #[must_use]
     pub const fn is_prerelease(&self) -> bool {
-        self.beta.is_some() || self.nightly.is_some()
+        !matches!(self.track, ReleaseTrack::Stable)
+    }
+
+    /// Returns the beta counter `N` when this version is on the `beta` track (`-beta.N`).
+    #[must_use]
+    pub const fn beta_counter(&self) -> Option<u64> {
+        match self.track {
+            ReleaseTrack::Beta { counter } => Some(counter),
+            ReleaseTrack::Stable | ReleaseTrack::Nightly { .. } => None,
+        }
+    }
+
+    /// Returns the nightly counter `N` when this version is on the `nightly` track (`-nightly.N`).
+    #[must_use]
+    pub const fn nightly_counter(&self) -> Option<u64> {
+        match self.track {
+            ReleaseTrack::Nightly { counter } => Some(counter),
+            ReleaseTrack::Stable | ReleaseTrack::Beta { .. } => None,
+        }
     }
 
     /// Rejects publishing an incompatible prerelease version to `channel`.
     pub fn ensure_channel_allowed(&self, channel: Channel) -> Result<(), Error> {
-        match channel {
-            Channel::Stable if self.is_prerelease() => Err(Error::Validation(format!(
-                "cannot publish prerelease version {} to the stable channel",
-                self.raw
-            ))),
-            Channel::Beta if self.is_nightly() => Err(Error::Validation(format!(
+        match (channel, self.track) {
+            (Channel::Stable, ReleaseTrack::Beta { .. } | ReleaseTrack::Nightly { .. }) => {
+                Err(Error::Validation(format!(
+                    "cannot publish prerelease version {} to the stable channel",
+                    self.raw
+                )))
+            }
+            (Channel::Beta, ReleaseTrack::Nightly { .. }) => Err(Error::Validation(format!(
                 "cannot publish nightly version {} to the beta channel",
                 self.raw
             ))),
-            _ => Ok(()),
+            (Channel::Nightly, ReleaseTrack::Beta { .. }) => Err(Error::Validation(format!(
+                "cannot publish beta version {} to the nightly channel",
+                self.raw
+            ))),
+            (Channel::Stable, ReleaseTrack::Stable)
+            | (Channel::Beta, ReleaseTrack::Stable | ReleaseTrack::Beta { .. })
+            | (Channel::Nightly, ReleaseTrack::Stable | ReleaseTrack::Nightly { .. }) => Ok(()),
         }
     }
 
     /// Verifies that `self` strictly advances beyond `previous` under SemVer
-    /// precedence and preserves continuous prerelease counters for matching
-    /// prerelease tracks.
+    /// precedence and preserves continuous beta/nightly counters across month
+    /// boundaries.
     pub fn ensure_newer_than(&self, previous: &Self) -> Result<(), Error> {
         if self.semver <= previous.semver {
             return Err(Error::Validation(format!(
@@ -386,24 +411,50 @@ impl CalVer {
                 self.raw, previous.raw
             )));
         }
-        if let (Some(prev_beta), Some(cur_beta)) = (previous.beta, self.beta)
-            && cur_beta <= prev_beta
-        {
-            return Err(Error::Validation(format!(
-                "beta counter in {} must continue increasing past {} (beta.{cur_beta} <= beta.{prev_beta})",
-                self.raw, previous.raw
-            )));
-        }
-        if let (Some(prev_nightly), Some(cur_nightly)) = (previous.nightly, self.nightly)
-            && cur_nightly <= prev_nightly
-        {
-            return Err(Error::Validation(format!(
-                "nightly counter in {} must continue increasing past {} (nightly.{cur_nightly} <= nightly.{prev_nightly})",
-                self.raw, previous.raw
-            )));
+        match (previous.track, self.track) {
+            (ReleaseTrack::Beta { counter: prev_b }, ReleaseTrack::Beta { counter: cur_b })
+                if cur_b <= prev_b =>
+            {
+                return Err(Error::Validation(format!(
+                    "beta counter in {} must continue increasing past {} (beta.{cur_b} <= beta.{prev_b})",
+                    self.raw, previous.raw
+                )));
+            }
+            (
+                ReleaseTrack::Nightly { counter: prev_n },
+                ReleaseTrack::Nightly { counter: cur_n },
+            ) if cur_n <= prev_n => {
+                return Err(Error::Validation(format!(
+                    "nightly counter in {} must continue increasing past {} (nightly.{cur_n} <= nightly.{prev_n})",
+                    self.raw, previous.raw
+                )));
+            }
+            (ReleaseTrack::Stable, _)
+            | (_, ReleaseTrack::Stable)
+            | (ReleaseTrack::Beta { .. }, ReleaseTrack::Beta { .. })
+            | (ReleaseTrack::Nightly { .. }, ReleaseTrack::Nightly { .. })
+            | (ReleaseTrack::Beta { .. }, ReleaseTrack::Nightly { .. })
+            | (ReleaseTrack::Nightly { .. }, ReleaseTrack::Beta { .. }) => {}
         }
         Ok(())
     }
+}
+
+fn parse_unpadded_positive_u64(raw_ver: &str, label: &str, digits: &str) -> Result<u64, Error> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.starts_with('0') {
+        return Err(Error::Validation(format!(
+            "version {raw_ver:?} {label} must be a positive unpadded integer, got {digits:?}"
+        )));
+    }
+    let n: u64 = digits
+        .parse()
+        .map_err(|_| Error::Validation(format!("version {raw_ver:?} has invalid {label}")))?;
+    if n == 0 {
+        return Err(Error::Validation(format!(
+            "version {raw_ver:?} {label} must be >= 1"
+        )));
+    }
+    Ok(n)
 }
 
 /// Validates that a build number fits Windows' 16-bit `FILEVERSION` component (`1..=65535`).
