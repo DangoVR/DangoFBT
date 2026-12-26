@@ -4,7 +4,7 @@ If `AGENTS.local.md` exists at the repository root, read it before starting work
 
 ## Getting started
 
-Follow [Build from source](README.md#build-from-source) for prerequisites and packaging, and run commands from the repository root. Use the README's NSH CLI version so the generated runner and native extension share one `nsh-core` runtime.
+Follow [Build from source](README.md#build-from-source) for prerequisites and packaging, and run commands from the repository root. Use the README's NSH CLI version so the generated runner and native extension share one `nsh-core` runtime. [huacnlee/cargo](https://github.com/huacnlee/cargo) is recommended locally and used in CI (with `build.gc.enabled = false` during CI builds and post-build cache trimming) to share compiled dependencies across the root workspace, `ext/*`, and `tools/dangofbt-release`.
 
 For the tracking server alone, start with `cargo test -p dangofbt-host`. For the app, run `nsh run .` or `scripts/verify.sh --nsh` from the repository root.
 

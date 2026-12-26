@@ -55,7 +55,7 @@ Check [AGENTS.md](AGENTS.md) for the full protocol, port, hardware, and platform
 
 ## Local development and testing
 
-Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C and C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), and the pinned NSH v0.11.0 CLI).
+Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C and C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), recommended [huacnlee/cargo](https://github.com/huacnlee/cargo), and the pinned NSH v0.11.0 CLI). Because `ext/*` and `tools/dangofbt-release` are separate Cargo workspaces, `huacnlee/cargo` avoids compiling shared dependencies multiple times and matches GitHub Actions CI.
 
 ### One-time setup
 

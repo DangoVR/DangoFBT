@@ -170,7 +170,7 @@ flatpak run dev.dangovr.DangoFBT
 
 ## 从源码构建
 
-安装 Git、Python 3、C/C++ 工具链、[rustup](https://rustup.rs/) 以及预编译的 [NSH v0.11.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。rustup 会自动按 [rust-toolchain.toml](rust-toolchain.toml) 选用固定 Rust 工具链。在 macOS 上请将 `~/.cargo/bin` 排在 Homebrew 路径之前，避免被 Homebrew 的 `rust` 包遮蔽。Linux 需安装 GTK 4.14 及以上、WebKitGTK 6.0 与 libudev 开发包；Windows 请使用 MSVC 工具链。
+安装 Git、Python 3、C/C++ 工具链、[rustup](https://rustup.rs/) 以及预编译的 [NSH v0.11.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.11.0)。rustup 会自动按 [rust-toolchain.toml](rust-toolchain.toml) 选用固定 Rust 工具链。推荐安装 [huacnlee/cargo](https://github.com/huacnlee/cargo) 替代官方 Cargo（CI 也采用同一版本），让根工作区、`ext/*` 模块、`tools/dangofbt-release` 及多个 git worktree 共享 `~/.cargo/targets/shared-deps/` 依赖缓存并自动控制磁盘占用；官方 rustup Cargo 也可正常构建。在 macOS 上请将 `~/.cargo/bin` 排在 Homebrew 路径之前，避免被 Homebrew 的 `rust` 包遮蔽。Linux 需安装 GTK 4.14 及以上、WebKitGTK 6.0 与 libudev 开发包；Windows 请使用 MSVC 工具链。
 
 在仓库根目录运行：
 
