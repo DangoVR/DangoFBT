@@ -36,12 +36,15 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     ["Recordings", "/recordings"],
     ["VR mode", "/vr-mode"],
     ["Measure your body", "/onboarding/body-proportions/auto"],
+    ["Game offsets", "/onboarding/body-proportions/game-offsets"],
+    ["Foot output position", "/onboarding/body-proportions/game-offsets"],
   ];
 
   for (const [query, expectedRoute] of cases) {
     const hits = filterIndexedDestinations(indexed, query);
     expect(hits.some((entry) => entry.route === expectedRoute)).toBe(true);
   }
+  expect(destinations.some((entry) => (entry.route as string) === "/settings/game-offsets")).toBe(false);
 });
 
 test("getSettingsSearchDestinations filters platform-specific routes and keywords", () => {

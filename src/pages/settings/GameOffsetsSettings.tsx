@@ -419,7 +419,7 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   effect(() => {
     const highlight = activeSettingHighlight();
-    if (highlight?.route !== "/settings/game-offsets") return;
+    if (highlight?.route !== "/onboarding/body-proportions/game-offsets") return;
     const match = groups.find((item) => t(`game-offsets-${item.id}`) === highlight.label);
     if (match) untracked(() => select(match, 0));
     else {

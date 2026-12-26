@@ -572,7 +572,7 @@ test("router leave guard protects all exits and survives avatar remounts", async
   await app.waitFor("text:route:/");
   expect(promptCount).toBe(0);
   await app.host.send("returnToGameOffsets");
-  await app.waitFor("text:route:/settings/game-offsets");
+  await app.waitFor("text:route:/onboarding/body-proportions/game-offsets");
 
   // Dirty state + navbar navigation to "/" + Cancel stays on page and keeps the draft.
   await app.press("id:game-offsets-enabled");
@@ -580,7 +580,7 @@ test("router leave guard protects all exits and survives avatar remounts", async
   await app.type(up, "3");
   await app.host.send("navigate", "/");
   expect(promptCount).toBe(1);
-  expect(app.texts()).toContain("route:/settings/game-offsets");
+  expect(app.texts()).toContain("route:/onboarding/body-proportions/game-offsets");
   expect(app.value(up)).toBe("3");
 
   // Dirty state + open proportions button + Save persists edits and navigates.
@@ -591,7 +591,7 @@ test("router leave guard protects all exits and survives avatar remounts", async
 
   // Return, edit again, trigger router.goBack(), Discard reverts and navigates back.
   await app.host.send("returnToGameOffsets");
-  await app.waitFor("text:route:/settings/game-offsets");
+  await app.waitFor("text:route:/onboarding/body-proportions/game-offsets");
   await app.clear(up);
   await app.type(up, "6");
   expect(app.value(up)).toBe("6");
@@ -602,13 +602,13 @@ test("router leave guard protects all exits and survives avatar remounts", async
 
   // Switching avatarId remounts Editor without clobbering the new Editor's leave guard.
   await app.host.send("returnToGameOffsets");
-  await app.waitFor("text:route:/settings/game-offsets");
+  await app.waitFor("text:route:/onboarding/body-proportions/game-offsets");
   await app.host.send("avatar", "avtr_guard_test");
   await app.clear(up);
   await app.type(up, "4");
   await app.host.send("navigate", "/settings/tracking");
   expect(promptCount).toBe(4);
-  expect(app.texts()).toContain("route:/settings/game-offsets");
+  expect(app.texts()).toContain("route:/onboarding/body-proportions/game-offsets");
   expect(app.value(up)).toBe("4");
 });
 

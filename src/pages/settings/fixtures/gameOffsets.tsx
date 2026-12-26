@@ -48,7 +48,7 @@ mount(() => {
     RightUpperLeg: { vmc: "required" },
   });
   const router = createRouter("/onboarding/body-proportions/manual");
-  router.navigate("/settings/game-offsets", { alonePage: true });
+  router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true });
   host.on<boolean>("active", active.set);
   host.on<boolean>("mounted", mounted.set);
   host.on<boolean>("embedded", embedded.set);
@@ -56,7 +56,7 @@ mount(() => {
   host.on<typeof routing extends { (): infer T } ? T : never>("routing", routing.set);
   host.on<RouteId>("navigate", (to) => router.navigate(to));
   host.on("goBack", () => { router.goBack(); });
-  host.on("returnToGameOffsets", () => router.navigate("/settings/game-offsets", { alonePage: true }));
+  host.on("returnToGameOffsets", () => router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true }));
   store.applyDelta({ initial: true, profileEpoch: 7, updatedTrackers: [], removedTrackers: [] });
   let reject = false;
   host.on<boolean>("reject", (value) => { reject = value; });
@@ -133,7 +133,7 @@ mount(() => {
     <Window id="main" title="Game offsets">
       <If when={embedded()} else={(
         <Scroll class="flex-1">
-          <If when={mounted() && router.route() === "/settings/game-offsets"}>
+          <If when={mounted() && router.route() === "/onboarding/body-proportions/game-offsets"}>
             <GameOffsetsSettings
               store={store}
               settings={settings}
@@ -153,7 +153,7 @@ mount(() => {
         </Scroll>
       )}>
         <View class="min-h-0 flex-1 flex-col">
-          <If when={mounted() && router.route() === "/settings/game-offsets"}>
+          <If when={mounted() && router.route() === "/onboarding/body-proportions/game-offsets"}>
             <GameOffsetsSettings
               store={store}
               settings={settings}

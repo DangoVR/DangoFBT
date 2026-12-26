@@ -490,9 +490,7 @@ export function App(props: AppProps) {
         onShortcutRecordingChange: (recording) => shortcutRecording.set(recording),
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
-        gameOffsetsActive: () =>
-          currentRoute() === "/settings/game-offsets"
-          || currentRoute() === "/onboarding/body-proportions/game-offsets",
+        gameOffsetsActive: () => currentRoute() === "/onboarding/body-proportions/game-offsets",
         previewGameOffsets: (offsets, epoch) => nativeHandle.session.previewGameOffsets(offsets, epoch),
         setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
         listGameAvatars: (epoch) => nativeHandle.session.listGameAvatars(epoch),
@@ -537,7 +535,6 @@ export function App(props: AppProps) {
           windowVisible()
           && (currentRoute() === "/settings/driver"
             || currentRoute() === "/settings/routing"
-            || currentRoute() === "/settings/game-offsets"
             || currentRoute() === "/onboarding/body-proportions/game-offsets"
             || currentRoute() === "/settings/osc/vrchat"
             || currentRoute() === "/settings/osc/vmc"),
@@ -1649,9 +1646,6 @@ export function App(props: AppProps) {
           settings={settings}
           buildInfo={buildInfo}
           updates={updates}
-          audio={audio}
-          resetDelaysMs={resetDelaysMs}
-          onSelectMountingMethod={selectMountingMethod}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}

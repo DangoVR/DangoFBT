@@ -1,7 +1,5 @@
 import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
-import type { QuickMountingMethod, QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import type { CustomSoundSlot } from "../../desktop/audio";
-import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppUpdateController } from "../../desktop/updates";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
@@ -9,7 +7,6 @@ import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute
 import { Icon, SETTINGS_SIDEBAR_DEFAULT_WIDTH } from "../../ui";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
-import { GameOffsetsSettings } from "./GameOffsetsSettings";
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteReceiversSettings } from "./RemoteReceivers";
@@ -47,9 +44,6 @@ export interface SettingsRouterProps {
   updates?: AppUpdateController;
   continuousCalibrationSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
-  audio?: ResetCountdownAudio;
-  resetDelaysMs?: () => Partial<ResetDelaysMs>;
-  onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
 }
 
 type Section = (typeof SETTINGS_SECTIONS)[number];
@@ -78,16 +72,6 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
     case "routing": return <RoutingSettings store={props.store} settings={props.settings} router={props.router} />;
-    case "game-offsets": return (
-      <GameOffsetsSettings
-        store={props.store}
-        settings={props.settings}
-        router={props.router}
-        audio={props.audio}
-        resetDelaysMs={props.resetDelaysMs}
-        onSelectMountingMethod={props.onSelectMountingMethod}
-      />
-    );
     case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
@@ -351,8 +335,8 @@ function SettingsContent(
     <View
       testID="settings-overscroll-container"
       class="relative min-h-0 flex-1 overflow-hidden"
-      {...(!platform.desktop && props.section !== "game-offsets" ? panResponder.panHandlers : {})}
-      onWheel={platform.desktop && props.section !== "game-offsets" ? handleWheel : undefined}
+      {...(!platform.desktop ? panResponder.panHandlers : {})}
+      onWheel={platform.desktop ? handleWheel : undefined}
     >
       <View
         class={`min-h-0 flex-1 ${pullOffset() === 0 ? "transition duration-150 ease-out motion-reduce:transition-none" : ""}`}
@@ -424,9 +408,6 @@ export function SettingsRouter(props: SettingsRouterProps) {
           pendingWheelIdleAfterSwitch = false;
           return (
             <SettingsContent store={props.store} router={props.router} settings={props.settings}
-              audio={props.audio}
-              resetDelaysMs={props.resetDelaysMs}
-              onSelectMountingMethod={props.onSelectMountingMethod}
               onPreviewResetSound={props.onPreviewResetSound}
               onPreviewSoundSlot={props.onPreviewSoundSlot}
               androidNotificationPermission={props.androidNotificationPermission}

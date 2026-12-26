@@ -33,12 +33,14 @@ function selectedLinks(node: AccessibilityNode): string[] {
   return node.children.flatMap(selectedLinks);
 }
 
-test("Bone Routing opens Game offsets and selects its entry in Outputs", async () => {
+test("Bone Routing opens Game offsets in Body Proportions workspace and Settings omits standalone Game offsets", async () => {
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1200, height: 1060, platform: "linux" });
   await app.press("id:nav-/settings");
+  expect(app.accessibility("id:settings-nav--settings-game-offsets")).toBeNull();
   await app.press("id:settings-nav--settings-routing");
   await app.press("id:routing-game-offsets");
-  expect(app.accessibility("id:settings-nav--settings-game-offsets")!.selected).toBe(true);
+  await app.waitFor("id:body-proportions-game-offsets");
+  expect(app.accessibility("id:proportions-tab-game-offsets")!.selected).toBe(true);
 });
 
 test("switching Settings pages keeps the scrolled link under the pointer", async () => {

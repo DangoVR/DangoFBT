@@ -250,33 +250,6 @@ function buildSettingsMessages(
         "settings-routing-bones",
       ],
     ],
-    "/settings/game-offsets": [
-      "game-offsets-title",
-      "game-offsets-description",
-      [
-        "game-offsets-enabled",
-        "game-offsets-hip",
-        "game-offsets-chest",
-        "game-offsets-knee",
-        "game-offsets-foot",
-        "game-offsets-elbow",
-        "game-offsets-arm",
-        "game-offsets-arm-length",
-        "game-offsets-elbow-shift",
-        "game-offsets-leg",
-        "game-offsets-leg-length",
-        "game-offsets-knee-shift",
-        "game-offsets-ankle-height",
-        "game-offsets-ankle-shift",
-        "game-offsets-torso",
-        "game-offsets-torso-length",
-        "game-offsets-chest-shift",
-        "game-offsets-shoulder-width",
-        "game-offsets-hip-width",
-        "game-offsets-proportions-enabled",
-        "game-offsets-points-enabled",
-      ],
-    ],
     "/settings/driver": [
       "settings-sidebar-driver",
       "settings-driver-enable-description",
@@ -450,6 +423,32 @@ function buildSettingsMessages(
   };
 }
 
+const GAME_OFFSETS_ROUTE: SettingsDestinationRoute = "/onboarding/body-proportions/game-offsets";
+const GAME_OFFSETS_KEYWORDS: readonly string[] = [
+  "game-offsets-enabled",
+  "game-offsets-foot-anchor",
+  "game-offsets-hip",
+  "game-offsets-chest",
+  "game-offsets-knee",
+  "game-offsets-foot",
+  "game-offsets-elbow",
+  "game-offsets-arm",
+  "game-offsets-arm-length",
+  "game-offsets-elbow-shift",
+  "game-offsets-leg",
+  "game-offsets-leg-length",
+  "game-offsets-knee-shift",
+  "game-offsets-ankle-height",
+  "game-offsets-ankle-shift",
+  "game-offsets-torso",
+  "game-offsets-torso-length",
+  "game-offsets-chest-shift",
+  "game-offsets-shoulder-width",
+  "game-offsets-hip-width",
+  "game-offsets-proportions-enabled",
+  "game-offsets-points-enabled",
+];
+
 const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
   { route: "/", titleKey: "navbar-home", descriptionKey: "home-no_trackers-title" },
   { route: "/checklist", titleKey: "tracking_checklist", descriptionKey: "settings-tracking_checklist-active_steps-desc" },
@@ -461,6 +460,19 @@ const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
   { route: "/onboarding/body-proportions/scaled", titleKey: "navbar-body_proportions", descriptionKey: "onboarding-user_height-title" },
   { route: "/onboarding/body-proportions/auto", titleKey: "onboarding-automatic_proportions-title", descriptionKey: "navbar-body_proportions" },
   { route: "/onboarding/body-proportions/manual", titleKey: "onboarding-user_height-manual-proportions", descriptionKey: "navbar-body_proportions" },
+  {
+    route: GAME_OFFSETS_ROUTE,
+    titleKey: "game-offsets-title",
+    descriptionKey: "game-offsets-description",
+    keywordKeys: GAME_OFFSETS_KEYWORDS,
+  },
+  ...GAME_OFFSETS_KEYWORDS.map((keywordKey) => ({
+    id: `${GAME_OFFSETS_ROUTE}#${keywordKey}`,
+    route: GAME_OFFSETS_ROUTE,
+    titleKey: keywordKey,
+    descriptionKey: "game-offsets-title",
+    highlightKey: keywordKey,
+  })),
   { route: "/firmware-update", titleKey: "firmware-update-title", descriptionKey: "firmware-update-description" },
 ];
 

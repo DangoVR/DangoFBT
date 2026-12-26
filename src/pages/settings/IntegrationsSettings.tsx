@@ -394,7 +394,7 @@ export function RoutingSettings(props: IntegrationProps) {
           testID="routing-game-offsets"
           icon="bone"
           label={t("game-offsets-edit")}
-          onPress={() => props.router.navigate("/settings/game-offsets")}
+          onPress={() => props.router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true })}
         />
       </View>
 

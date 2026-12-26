@@ -445,7 +445,7 @@ test("global VR compare persists across Settings navigation, shows a slim single
   await app.waitFor("id:body-check-panel");
   expect(app.shows("id:body-check-active-bar")).toBe(false);
 
-  await app.host.send("navigate", { route: "/settings/game-offsets" });
+  await app.host.send("navigate", { route: "/settings/routing" });
   await app.waitFor("id:other-route-page");
   await app.waitFor("id:body-check-active-bar");
   expect(app.shows("id:body-check-scroll")).toBe(false);
