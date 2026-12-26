@@ -59,6 +59,15 @@ function Get-RuleNamesForGroup {
     )
 }
 
+function Get-DisplayNamePatternsForGroup {
+    param([string]$Group)
+    return @(
+        "$Group Application (*)",
+        "$Group UDP *",
+        "$Group TCP *"
+    )
+}
+
 function Get-ExistingRulesForGroup {
     param([string]$Group)
     $found = @()
@@ -72,7 +81,24 @@ function Get-ExistingRulesForGroup {
             if ($r) { $found += $r }
         } catch {}
     }
+    foreach ($pattern in (Get-DisplayNamePatternsForGroup -Group $Group)) {
+        try {
+            $byDisplay = Get-NetFirewallRule -DisplayName $pattern -ErrorAction SilentlyContinue
+            if ($byDisplay) { $found += $byDisplay }
+        } catch {}
+    }
     return @($found | Sort-Object -Property Name -Unique)
+}
+
+function Get-DuplicateAppRules {
+    param([string]$ExePath)
+    if ([string]::IsNullOrWhiteSpace($ExePath)) { return @() }
+    try {
+        return @(Get-NetFirewallApplicationFilter -Program $ExePath -ErrorAction SilentlyContinue |
+            Get-NetFirewallRule -ErrorAction SilentlyContinue)
+    } catch {
+        return @()
+    }
 }
 
 if ($Action -eq "status") {
@@ -121,29 +147,37 @@ if (-not (Test-IsAdmin)) {
 }
 
 function Remove-ManagedRules {
-    $total = 0
+    param([string]$ExePath = "")
+    $toRemove = @()
     $groups = @($GroupName)
     if ($GroupName -ne $LegacyGroupName) {
         $groups += $LegacyGroupName
     }
     foreach ($grp in $groups) {
         $rules = Get-ExistingRulesForGroup -Group $grp
-        foreach ($r in $rules) {
-            Remove-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue
-            $total++
-        }
+        if ($rules) { $toRemove += $rules }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExePath)) {
+        $dupAppRules = Get-DuplicateAppRules -ExePath $ExePath
+        if ($dupAppRules) { $toRemove += $dupAppRules }
+    }
+    $unique = @($toRemove | Sort-Object -Property Name -Unique)
+    $total = 0
+    foreach ($r in $unique) {
+        Remove-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue
+        $total++
     }
     return $total
 }
 
 if ($Action -eq "remove") {
-    $removed = Remove-ManagedRules
+    $removed = Remove-ManagedRules -ExePath $resolvedExe
     Write-Host "Removed $removed Windows Firewall rule(s) for $GroupName (including any legacy $LegacyGroupName rules)."
     exit 0
 }
 
 if ($Action -eq "add") {
-    $null = Remove-ManagedRules
+    $null = Remove-ManagedRules -ExePath $resolvedExe
 
     if (-not [string]::IsNullOrWhiteSpace($resolvedExe) -and (Test-Path -LiteralPath $resolvedExe -PathType Leaf)) {
         New-NetFirewallRule -Name "$GroupName-App-In"  -DisplayName "$GroupName Application (Inbound)"  -Group $GroupName -Direction Inbound  -Action Allow -Program $resolvedExe -Profile Private,Domain | Out-Null

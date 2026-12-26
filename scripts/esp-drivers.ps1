@@ -9,6 +9,7 @@ param(
     [string]$Action = "status",
     [string[]]$Drivers = @("CH340", "CP210x"),
     [string]$LocalDir = "",
+    [string]$BaseUrl = "",
     [switch]$NoElevate
 )
 
@@ -91,6 +92,15 @@ if ($selected.Count -eq 0) {
     exit 0
 }
 
+$resolvedBaseUrl = if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
+    $BaseUrl.Trim()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_ESP_DRIVERS_URL)) {
+    $env:DANGOFBT_ESP_DRIVERS_URL.Trim()
+} else {
+    "https://updates.dangovr.dev/dangofbt/esp-drivers"
+}
+$resolvedBaseUrl = $resolvedBaseUrl.TrimEnd('/')
+
 if (-not (Test-IsAdmin)) {
     if ($NoElevate) {
         Write-Error "Administrator privileges are required to install ESP USB-to-Serial drivers."
@@ -103,6 +113,7 @@ if (-not (Test-IsAdmin)) {
         "-Action", "install",
         "-Drivers", "`"$driversArg`"",
         "-LocalDir", "`"$LocalDir`"",
+        "-BaseUrl", "`"$resolvedBaseUrl`"",
         "-NoElevate"
     )
     try {
@@ -115,7 +126,6 @@ if (-not (Test-IsAdmin)) {
 }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$baseUrl = "https://raw.githubusercontent.com/SlimeVR/SlimeVR-Installer/main/windows/web"
 $tempRoot = Join-Path $env:TEMP ("dangofbt-esp-drivers-" + [guid]::NewGuid().ToString("N"))
 $hadError = $false
 
@@ -144,8 +154,8 @@ try {
                     if (-not (Test-Path -LiteralPath $destParent -PathType Container)) {
                         New-Item -ItemType Directory -Path $destParent -Force | Out-Null
                     }
-                    $url = "$baseUrl/$($entry.RemoteFolder)/$relFile"
-                    Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 20
+                    $url = "$resolvedBaseUrl/$($entry.RemoteFolder)/$relFile"
+                    Invoke-WebRequest -Uri $url -OutFile $dest -Headers @{ "User-Agent" = "DangoFBT-Installer" } -UseBasicParsing -TimeoutSec 20
                 }
                 $infPath = Join-Path $dlDir $entry.InfName
             } catch {

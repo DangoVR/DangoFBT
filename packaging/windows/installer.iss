@@ -20,7 +20,8 @@ OutputBaseFilename=@AppName@-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ShowLanguageDialog=yes
+ShowLanguageDialog=auto
+UsePreviousLanguage=yes
 LanguageDetectionMethod=uilanguage
 CloseApplications=yes
 CloseApplicationsFilter=@AppName@.exe,dangofbt-overlay.exe
@@ -37,11 +38,12 @@ SetupIconFile=@AppName@\nsh\icon.ico
 @CustomMessages@
 
 [Tasks]
-Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsUpgrade; Flags: exclusive
-Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsUpgrade; Flags: exclusive unchecked
-Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsUpgrade; Flags: exclusive
-Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsUpgrade; Flags: exclusive unchecked
-Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
+Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsSteamVrRunning; Flags: exclusive
+Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsSteamVrRunning; Flags: exclusive unchecked
+Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsSteamVrRunning; Flags: exclusive
+Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsSteamVrRunning; Flags: exclusive unchecked
+Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: not FirewallRulesConfigured
+Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: FirewallRulesConfigured; Flags: unchecked
 Name: "esp"; Description: "{cm:TaskEsp}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
 
@@ -81,12 +83,83 @@ Filename: "{app}\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasorig
 Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action uninstall"; RunOnceId: "UnregisterDangoFbtDriver"; Flags: runhidden waituntilterminated
 
 [Code]
+const
+  FirewallRulesRegKey = 'SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules';
+
 var
-  AppWasRunning, SaveKeep: Boolean;
+  AppWasRunning, SaveKeep, SteamVrChecked, SteamVrRunningCache, FirewallConfiguredCache: Boolean;
+  FirewallCheckedExe: String;
 
 function IsUpgrade: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\@AppName@.exe'));
+end;
+
+function IsSteamVrRunning: Boolean;
+var
+  Locator, Services, Processes: Variant;
+begin
+  if SteamVrChecked then
+  begin
+    Result := SteamVrRunningCache;
+    Exit;
+  end;
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="vrserver.exe"');
+    Result := Processes.Count > 0;
+  except
+    Log('Cannot determine whether SteamVR is running: ' + GetExceptionMessage);
+  end;
+  SteamVrRunningCache := Result;
+  SteamVrChecked := True;
+end;
+
+function FirewallRuleMatches(const Name, RequiredToken: String): Boolean;
+var
+  Raw, Lower: String;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, FirewallRulesRegKey, Name, Raw) then
+    Exit;
+  Lower := Lowercase('|' + Raw + '|');
+  if (Pos('|action=allow|', Lower) = 0) or (Pos('|active=true|', Lower) = 0) then
+    Exit;
+  if (RequiredToken <> '') and (Pos(Lowercase(RequiredToken), Lower) = 0) then
+    Exit;
+  Result := True;
+end;
+
+function FirewallRulesConfigured: Boolean;
+var
+  Exe, AppToken: String;
+begin
+  Exe := RemoveBackslashUnlessRoot(ExpandConstant('{app}')) + '\@AppName@.exe';
+  if (FirewallCheckedExe <> '') and (CompareText(FirewallCheckedExe, Exe) = 0) then
+  begin
+    Result := FirewallConfiguredCache;
+    Exit;
+  end;
+  AppToken := '|app=' + Exe + '|';
+  Result :=
+    FirewallRuleMatches('@AppName@-App-In', AppToken) and
+    FirewallRuleMatches('@AppName@-App-Out', AppToken) and
+    FirewallRuleMatches('@AppName@-UDP-6969-In', '|lport=6969|') and
+    FirewallRuleMatches('@AppName@-UDP-6969-Out', '|lport=6969|') and
+    FirewallRuleMatches('@AppName@-UDP-35903-In', '|lport=35903|') and
+    FirewallRuleMatches('@AppName@-UDP-35903-Out', '|lport=35903|') and
+    FirewallRuleMatches('@AppName@-TCP-21115-In', '|lport=21115|') and
+    FirewallRuleMatches('@AppName@-TCP-21115-Out', '|lport=21115|') and
+    FirewallRuleMatches('@AppName@-TCP-21110-In', '|lport=21110|') and
+    FirewallRuleMatches('@AppName@-TCP-21110-Out', '|lport=21110|') and
+    FirewallRuleMatches('@AppName@-UDP-8266-In', '|lport=8266|') and
+    FirewallRuleMatches('@AppName@-UDP-8266-Out', '|lport=8266|') and
+    (not RegValueExists(HKEY_LOCAL_MACHINE, FirewallRulesRegKey, 'SlimeVR-Rust-App-In')) and
+    (not RegValueExists(HKEY_LOCAL_MACHINE, FirewallRulesRegKey, 'SlimeVR-Rust-UDP-6969-In'));
+  FirewallCheckedExe := Exe;
+  FirewallConfiguredCache := Result;
 end;
 
 function RestartApp: Boolean;
@@ -146,7 +219,7 @@ begin
   end;
 
   AppWasRunning := not IsAppUpdate and InstalledAppRunning;
-  SaveKeep := not IsAppUpdate and (not IsUpgrade or
+  SaveKeep := not IsAppUpdate and (not IsUpgrade or not IsSteamVrRunning or
     (Pos('steamvr_keep', Lowercase(ExpandConstant('{param:TASKS|},{param:MERGETASKS|}'))) > 0));
 end;
 

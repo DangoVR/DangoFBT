@@ -7,7 +7,7 @@ pub enum UiLocaleSpan {
     Text(String),
     /// Bold emphasis.
     Bold(String),
-    /// A link to SlimeVR's documentation.
+    /// A link to DangoVR's documentation.
     DocsLink { label: String, path: Option<String> },
     /// A link to the project's Discord server.
     DiscordLink { label: String },

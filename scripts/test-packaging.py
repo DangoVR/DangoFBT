@@ -753,6 +753,24 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             'Type: files; Name: "{app}\\nsh\\assets\\standalone-inventory.json"',
             text,
         )
+        self.assertIn("ShowLanguageDialog=auto", text)
+        self.assertIn("UsePreviousLanguage=yes", text)
+        self.assertIn(
+            'Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsSteamVrRunning; Flags: exclusive',
+            text,
+        )
+        self.assertIn(
+            'Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsSteamVrRunning; Flags: exclusive',
+            text,
+        )
+        self.assertIn(
+            'Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: not FirewallRulesConfigured',
+            text,
+        )
+        self.assertIn(
+            'Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: FirewallRulesConfigured; Flags: unchecked',
+            text,
+        )
         self.assertIn("DisableFinishedPage=yes", text)
         self.assertIn("Result := RestartApp or (not IsAppUpdate and not WizardSilent);", text)
         self.assertIn('Filename: "{app}\\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasoriginaluser', text)
@@ -769,6 +787,14 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
         self.assertIn('Tasks: desktopicon; Check: not IsAppUpdate', text)
         self.assertIn('Tasks: steamvr_install; Check: not IsAppUpdate; Flags: runhidden waituntilterminated', text)
         self.assertIn('Tasks: firewall or esp; Check: not IsAppUpdate; Flags: shellexec waituntilterminated', text)
+        esp_text = (REPO_ROOT / "scripts" / "esp-drivers.ps1").read_text(encoding="utf-8")
+        self.assertIn("https://updates.dangovr.dev/dangofbt/esp-drivers", esp_text)
+        self.assertIn("DANGOFBT_ESP_DRIVERS_URL", esp_text)
+        self.assertNotIn("SlimeVR-Installer", esp_text)
+        fw_text = (REPO_ROOT / "scripts" / "windows-firewall.ps1").read_text(encoding="utf-8")
+        self.assertIn("Get-DisplayNamePatternsForGroup", fw_text)
+        self.assertIn("Get-DuplicateAppRules", fw_text)
+        self.assertIn("Remove-ManagedRules -ExePath $resolvedExe", fw_text)
 
     def test_package_windows_ps1_contract(self) -> None:
         text = PACKAGE_WIN_PS1.read_text(encoding="utf-8")

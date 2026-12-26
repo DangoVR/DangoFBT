@@ -70,12 +70,12 @@ fn socket_paths(directory: Option<&Path>) -> Vec<PathBuf> {
         #[cfg(target_os = "linux")]
         if let Some(dir) = &data_home {
             push_unique(
-                dir.join("dev.slimevr.SlimeVR")
+                dir.join("dev.dangovr.DangoFBT")
                     .join(DESKTOP_IPC_SOCKET_NAME),
             );
         } else if let Some(home) = &home {
             push_unique(
-                home.join(".local/share/dev.slimevr.SlimeVR")
+                home.join(".local/share/dev.dangovr.DangoFBT")
                     .join(DESKTOP_IPC_SOCKET_NAME),
             );
         }
@@ -104,6 +104,18 @@ fn socket_paths(directory: Option<&Path>) -> Vec<PathBuf> {
             for config in [".config/openvr", "config/openvr"] {
                 push_unique(steam.join(config).join(SLIMEVR_COMPAT_IPC_SOCKET_NAME));
             }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = &data_home {
+            push_unique(
+                dir.join("dev.dangovr.DangoFBT")
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+            );
+        } else if let Some(home) = &home {
+            push_unique(
+                home.join(".local/share/dev.dangovr.DangoFBT")
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+            );
         }
         if let Some(dir) = &data_home {
             push_unique(
@@ -762,6 +774,16 @@ mod tests {
         assert!(
             primary_pos < compat_pos,
             "DangoFBTRpc must precede SlimeVRRpc: {paths:?}"
+        );
+        #[cfg(target_os = "linux")]
+        assert!(
+            paths
+                .iter()
+                .filter(|p| {
+                    p.file_name().and_then(|n| n.to_str()) == Some(DESKTOP_IPC_SOCKET_NAME)
+                })
+                .all(|p| !p.to_string_lossy().contains("dev.slimevr.SlimeVR")),
+            "Primary DangoFBTRpc paths must not use dev.slimevr.SlimeVR: {paths:?}"
         );
     }
 

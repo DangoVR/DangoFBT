@@ -109,6 +109,35 @@ pub enum ExchangeAction {
     CloseError,
 }
 
+#[cfg(target_os = "linux")]
+const LINUX_PRESSURE_VESSEL_DATA_DIR: &str = "dev.dangovr.DangoFBT";
+
+#[cfg(target_os = "linux")]
+fn is_pressure_vessel_runtime() -> bool {
+    std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_some_and(|val| !val.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_desktop_ipc_socket_dir(
+    pressure_vessel: bool,
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    xdg_runtime_dir: Option<PathBuf>,
+    temp_dir: PathBuf,
+) -> PathBuf {
+    let pv_dir = pressure_vessel.then(|| {
+        xdg_data_home
+            .map(|dir| dir.join(LINUX_PRESSURE_VESSEL_DATA_DIR))
+            .or_else(|| {
+                home.map(|home| {
+                    home.join(".local/share")
+                        .join(LINUX_PRESSURE_VESSEL_DATA_DIR)
+                })
+            })
+    });
+    pv_dir.flatten().or(xdg_runtime_dir).unwrap_or(temp_dir)
+}
+
 fn desktop_ipc_socket_dir(config_dir: &std::path::Path) -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("DANGOFBT_SOCKET_DIR")
         .filter(|dir| !dir.is_empty())
@@ -124,30 +153,20 @@ fn desktop_ipc_socket_dir(config_dir: &std::path::Path) -> std::path::PathBuf {
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
     #[cfg(target_os = "linux")]
     let directory = {
-        let is_pv = std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_some_and(|val| !val.is_empty());
-        let pv_dir = is_pv.then(|| {
+        let _ = config_dir;
+        linux_desktop_ipc_socket_dir(
+            is_pressure_vessel_runtime(),
             std::env::var_os("XDG_DATA_HOME")
                 .filter(|dir| !dir.is_empty())
-                .map(|dir| std::path::PathBuf::from(dir).join("dev.slimevr.SlimeVR"))
-                .or_else(|| {
-                    std::env::var_os("HOME")
-                        .filter(|dir| !dir.is_empty())
-                        .map(|home| {
-                            std::path::PathBuf::from(home).join(".local/share/dev.slimevr.SlimeVR")
-                        })
-                })
-        });
-        pv_dir
-            .flatten()
-            .or_else(|| {
-                std::env::var_os("XDG_RUNTIME_DIR")
-                    .filter(|dir| !dir.is_empty())
-                    .map(std::path::PathBuf::from)
-            })
-            .unwrap_or_else(|| {
-                let _ = config_dir;
-                std::env::temp_dir()
-            })
+                .map(std::path::PathBuf::from),
+            std::env::var_os("HOME")
+                .filter(|dir| !dir.is_empty())
+                .map(std::path::PathBuf::from),
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .filter(|dir| !dir.is_empty())
+                .map(std::path::PathBuf::from),
+            std::env::temp_dir(),
+        )
     };
     #[cfg(all(not(windows), not(target_os = "linux")))]
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
@@ -824,6 +843,14 @@ mod desktop_ipc {
         /// Binds the primary `DangoFBTRpc` socket and, unless disabled, the `SlimeVRRpc` compatibility socket.
         pub fn bind(directory: &Path) -> io::Result<Self> {
             let primary_path = desktop_ipc_socket_path(directory);
+            #[cfg(target_os = "linux")]
+            if !super::has_explicit_socket_dir_env()
+                && super::is_pressure_vessel_runtime()
+                && let Some(parent) = primary_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
             let compat_path = desktop_ipc_compat_socket_path(directory);
             let compat_enabled = !is_ipc_compat_disabled();
             Self::bind_paths(
@@ -1192,7 +1219,9 @@ mod desktop_ipc {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::desktop_ipc_socket_path;
+    use std::path::PathBuf;
+
+    use super::{desktop_ipc_socket_path, linux_desktop_ipc_socket_dir};
 
     #[test]
     fn linux_socket_path_falls_back_to_temp_dir_when_env_unset() {
@@ -1208,5 +1237,39 @@ mod tests {
                 std::env::temp_dir().join(dangofbt_protocol::DESKTOP_IPC_SOCKET_NAME)
             );
         }
+    }
+
+    #[test]
+    fn linux_pressure_vessel_uses_dangofbt_data_dir() {
+        assert_eq!(
+            linux_desktop_ipc_socket_dir(
+                true,
+                Some(PathBuf::from("/xdg/data")),
+                Some(PathBuf::from("/home/user")),
+                Some(PathBuf::from("/run/user/1000")),
+                PathBuf::from("/tmp"),
+            ),
+            PathBuf::from("/xdg/data/dev.dangovr.DangoFBT")
+        );
+        assert_eq!(
+            linux_desktop_ipc_socket_dir(
+                true,
+                None,
+                Some(PathBuf::from("/home/user")),
+                Some(PathBuf::from("/run/user/1000")),
+                PathBuf::from("/tmp"),
+            ),
+            PathBuf::from("/home/user/.local/share/dev.dangovr.DangoFBT")
+        );
+        assert_eq!(
+            linux_desktop_ipc_socket_dir(
+                false,
+                Some(PathBuf::from("/xdg/data")),
+                Some(PathBuf::from("/home/user")),
+                Some(PathBuf::from("/run/user/1000")),
+                PathBuf::from("/tmp"),
+            ),
+            PathBuf::from("/run/user/1000")
+        );
     }
 }

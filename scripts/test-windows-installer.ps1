@@ -108,6 +108,12 @@ function New-IsolatedOpenVrState {
 
 Write-Host "== 1. Verify installer.iss U2 / APPUPDATE / standalone-inventory invariants" -ForegroundColor Cyan
 $issText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $IssTemplate).ProviderPath)
+Assert-Condition ($issText.Contains('ShowLanguageDialog=auto')) "installer.iss must skip language prompt when OS or saved language matches"
+Assert-Condition ($issText.Contains('UsePreviousLanguage=yes')) "installer.iss must persist and reuse the confirmed installer language"
+Assert-Condition ($issText.Contains('Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsSteamVrRunning; Flags: exclusive')) "installer.iss must default to steamvr_install when SteamVR is not running"
+Assert-Condition ($issText.Contains('Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsSteamVrRunning; Flags: exclusive')) "installer.iss must default to steamvr_keep when SteamVR is running"
+Assert-Condition ($issText.Contains('Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: not FirewallRulesConfigured')) "installer.iss must auto-select firewall when rules are absent"
+Assert-Condition ($issText.Contains('Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Check: FirewallRulesConfigured; Flags: unchecked')) "installer.iss must skip firewall by default when rules already exist"
 Assert-Condition ($issText.Contains('DisableFinishedPage=yes')) "installer.iss must auto-exit on completion with DisableFinishedPage=yes"
 Assert-Condition ($issText.Contains('Filename: "{app}\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasoriginaluser')) "installer.iss must launch app via ShouldLaunchApp without a Finished page checkbox"
 Assert-Condition (-not $issText.Contains('postinstall')) "installer.iss must not leave ignored postinstall [Run] entries when DisableFinishedPage=yes"
@@ -507,6 +513,9 @@ try {
                 Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\dangofbt"))) "Inno Setup Excludes must exclude unversioned drivers\dangofbt"
                 Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "nsh\assets\standalone-inventory.json"))) "Inno Setup Excludes must exclude standalone-inventory.json"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\keep")) "Missing drivers\keep for steamvr_keep task"
+                $uninstallRegKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${testAppId}_is1"
+                $savedLang = (Get-ItemProperty -LiteralPath $uninstallRegKey -Name "Inno Setup: Language" -ErrorAction Stop)."Inno Setup: Language"
+                Assert-Condition ($savedLang -eq "en") "Expected persisted installer language 'en', got '$savedLang'"
 
                 # 4c. Valid A -> B /APPUPDATE=1 preserves drivers\keep, keeps old driver, upgrades to B.
                 $updProc = Start-Process -FilePath $setupB -ArgumentList @(
@@ -523,6 +532,8 @@ try {
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\keep")) "/APPUPDATE=1 must preserve drivers\keep"
                 Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\install.pending"))) "/APPUPDATE=1 must not create drivers\install.pending"
                 Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "nsh\assets\standalone-inventory.json"))) "/APPUPDATE=1 must not leave standalone-inventory.json"
+                $savedLangAfter = (Get-ItemProperty -LiteralPath $uninstallRegKey -Name "Inno Setup: Language" -ErrorAction Stop)."Inno Setup: Language"
+                Assert-Condition ($savedLangAfter -eq "en") "Expected installer language 'en' preserved across upgrade, got '$savedLangAfter'"
 
                 # 4d. Pending registration marker (install.pending) is also preserved across /APPUPDATE=1.
                 Remove-Item -LiteralPath (Join-Path $installDir "drivers\keep") -Force
