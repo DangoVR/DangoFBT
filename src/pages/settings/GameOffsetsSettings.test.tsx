@@ -16,7 +16,8 @@ const reset = "id:game-offsets-reset";
 const proportions = "id:game-offsets-proportions-enabled";
 const points = "id:game-offsets-points-enabled";
 const initial = {
-  currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0, legPercent: 100,
+  currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
+  ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
   footAnchor: "instep",
 };
@@ -284,18 +285,25 @@ test("joint sliders stop at the shift limits in a narrow editor", async () => {
 });
 
 test("leg length and torso widths preview together and reset by group", async () => {
-  const app = await open(fixture, options);
+  const app = await open(fixture, { ...options, height: 1120 });
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-leg");
   await app.drag(messageLabel("leg-length"), { x: app.layout("id:game-leg-slider")!.width, y: 0 });
   expect(app.enabled("id:game-leg-more")).toBe(false);
+  await app.press("id:game-ankle-height-more");
+  await app.press("id:game-ankle-shift-less");
   await app.press("id:game-offsets-torso");
+  await app.drag(messageLabel("torso-length"), { x: -app.layout("id:game-torso-slider")!.width, y: 0 });
+  expect(app.enabled("id:game-torso-less")).toBe(false);
   await app.press("id:game-chest-shift-more");
   await app.drag(messageLabel("shoulder-width"), { x: -app.layout("id:game-shoulder-width-slider")!.width, y: 0 });
   await app.press("id:game-hip-width-more");
-  expect(preview(app.texts())).toMatchObject({ legPercent: 125, chestShiftCm: 0.1, shoulderPercent: 80, hipPercent: 101 });
+  expect(preview(app.texts())).toMatchObject({
+    legPercent: 125, ankleHeightCm: 0.1, ankleShiftCm: -0.1,
+    torsoPercent: 75, chestShiftCm: 0.1, shoulderPercent: 80, hipPercent: 101,
+  });
   await app.press("id:game-torso-reset");
-  expect(preview(app.texts())).toMatchObject({ ...initial, legPercent: 125 });
+  expect(preview(app.texts())).toMatchObject({ ...initial, legPercent: 125, ankleHeightCm: 0.1, ankleShiftCm: -0.1 });
   await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-reset");
   expect(preview(app.texts())).toBeNull();

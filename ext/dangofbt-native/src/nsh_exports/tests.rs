@@ -978,6 +978,8 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(driver_only["gameOffsetLimits"]["shiftCm"], 10.0);
     assert_eq!(driver_only["gameOffsetLimits"]["legMin"], 75);
     assert_eq!(driver_only["gameOffsetLimits"]["legMax"], 125);
+    assert_eq!(driver_only["gameOffsetLimits"]["torsoMin"], 75);
+    assert_eq!(driver_only["gameOffsetLimits"]["torsoMax"], 125);
     let mut edit = driver_only["gameOffsets"].clone();
     assert_eq!(edit["armPercent"], 100);
     assert_eq!(edit["footAnchor"], "instep");
@@ -1011,11 +1013,14 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     edit["footAnchor"] = json!("ankle");
     edit["armPercent"] = json!(105);
     edit["legPercent"] = json!(108);
+    edit["torsoPercent"] = json!(86);
     edit["chestShiftCm"] = json!(10.0);
     edit["shoulderPercent"] = json!(97);
     edit["hipPercent"] = json!(114);
     edit["elbowShiftCm"] = json!(-10.0);
     edit["kneeShiftCm"] = json!(10.0);
+    edit["ankleHeightCm"] = json!(4.5);
+    edit["ankleShiftCm"] = json!(-2.5);
     edit["pointsEnabled"] = json!(false);
     edit["points"][3] = json!({"up": 4.0, "forward": -2.5});
     edit["points"][4] = json!({"up": -15.0, "forward": 15.0});
@@ -1028,7 +1033,10 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(saved.user().game_offsets.points[3].forward.0, -0.025);
     assert_eq!(saved.user().game_offsets.arm_percent, 105);
     assert_eq!(saved.user().game_offsets.leg_percent, 108);
+    assert_eq!(saved.user().game_offsets.torso_percent, 86);
     assert_eq!(saved.user().game_offsets.chest_shift.0, 0.1);
+    assert_eq!(saved.user().game_offsets.ankle_height.0, 0.045);
+    assert_eq!(saved.user().game_offsets.ankle_shift.0, -0.025);
     assert_eq!(saved.user().game_offsets.points[4].up.0, -0.15);
     assert_eq!(saved.user().game_offsets.points[4].forward.0, 0.15);
     assert_eq!(saved.user().game_offsets.shoulder_percent, 97);
@@ -1081,6 +1089,10 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     for (key, value) in [
         ("elbowShiftCm", -10.1),
         ("kneeShiftCm", 10.1),
+        ("ankleHeightCm", 10.1),
+        ("ankleHeightCm", -10.1),
+        ("ankleShiftCm", 10.1),
+        ("ankleShiftCm", -10.1),
         ("chestShiftCm", 10.1),
     ] {
         let mut bad = edit.clone();
@@ -1100,6 +1112,8 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         ("armPercent", json!(102.5)),
         ("legPercent", json!(74)),
         ("legPercent", json!(126)),
+        ("torsoPercent", json!(74)),
+        ("torsoPercent", json!(126)),
         ("shoulderPercent", json!(79)),
         ("hipPercent", json!(121)),
     ] {

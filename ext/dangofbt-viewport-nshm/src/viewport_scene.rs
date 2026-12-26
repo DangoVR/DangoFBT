@@ -105,6 +105,10 @@ where
     }
 }
 
+fn default_game_percent() -> u8 {
+    100
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GamePoint {
@@ -116,7 +120,13 @@ struct GamePoint {
     arm_percent: u8,
     elbow_shift_cm: f32,
     knee_shift_cm: f32,
+    #[serde(default)]
+    ankle_height_cm: f32,
+    #[serde(default)]
+    ankle_shift_cm: f32,
     leg_percent: u8,
+    #[serde(default = "default_game_percent")]
+    torso_percent: u8,
     chest_shift_cm: f32,
     shoulder_percent: u8,
     hip_percent: u8,
@@ -162,7 +172,10 @@ impl GamePoint {
                 arm_percent: self.arm_percent,
                 elbow_shift: Metres(self.elbow_shift_cm / 100.0),
                 knee_shift: Metres(self.knee_shift_cm / 100.0),
+                ankle_height: Metres(self.ankle_height_cm / 100.0),
+                ankle_shift: Metres(self.ankle_shift_cm / 100.0),
                 leg_percent: self.leg_percent,
+                torso_percent: self.torso_percent,
                 chest_shift: Metres(self.chest_shift_cm / 100.0),
                 shoulder_percent: self.shoulder_percent,
                 hip_percent: self.hip_percent,
@@ -469,7 +482,10 @@ impl Scene {
                                 &mut self.game_inputs,
                                 point.proportions_enabled
                                     && (point.knee_shift_cm != 0.0
+                                        || point.ankle_height_cm != 0.0
+                                        || point.ankle_shift_cm != 0.0
                                         || point.leg_percent != 100
+                                        || point.torso_percent != 100
                                         || point.hip_percent != 100
                                         || point.chest_shift_cm != 0.0),
                             )
@@ -1389,10 +1405,13 @@ pub(crate) mod tests {
                 panic!("missing adjusted leg");
             };
             assert_eq!(root, thigh.head.0);
-            assert_eq!(end, shin.tail.0);
             let knee = Point::new(joint[0], joint[1], joint[2]);
+            let ankle = Point::new(end[0], end[1], end[2]);
+            assert!(ankle.distance(shin.tail) > 0.04);
+            let expected_shin =
+                (shin.tail - shin.head) - shin.rotation.rotate_vector(Vector::Y).scale(0.05);
             assert!((thigh.head.distance(knee) - thigh.length.0 + 0.05).abs() < 1e-5);
-            assert!((shin.tail.distance(knee) - shin.length.0 - 0.05).abs() < 1e-5);
+            assert!((ankle.distance(knee) - expected_shin.length()).abs() < 1e-5);
             let marker = scene.game_markers().next().unwrap();
             assert_eq!(marker.original, thigh.tail.0);
             let [x, y, z] = marker.draft;
@@ -1401,7 +1420,7 @@ pub(crate) mod tests {
             );
 
             let frame = scene.draw_software(target);
-            for anchor in [thigh.head, shin.tail] {
+            for anchor in [thigh.head, ankle] {
                 let [x, y, z] = (knee + (anchor - knee).scale(0.25)).0;
                 let [x, y, _, w] = transform(&camera.view_projection_matrix(1.0), [x, y, z, 1.0]);
                 let col = ((1.0 + x / w) * 160.0) as usize;

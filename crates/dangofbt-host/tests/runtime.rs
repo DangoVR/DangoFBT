@@ -1303,12 +1303,19 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         });
     };
     let bound_knee = |shift| {
-        let thigh = dangofbt_domain::game_leg(
-            &pose.bones[Bone::LeftUpperLeg.index()],
-            &pose.bones[Bone::LeftLowerLeg.index()],
-            Metres(shift),
+        let thigh = dangofbt_domain::game_pose(
+            &pose.bones,
+            [None; 2],
+            [dangofbt_domain::GameSupport {
+                foot: 1.0,
+                knee: 0.0,
+            }; 2],
+            dangofbt_domain::GameProportions {
+                knee_shift: Metres(shift),
+                ..Default::default()
+            },
         )
-        .unwrap();
+        .points[3];
         offsets.points[3].position(&thigh).0
     };
     let adjusted = bound_knee(0.02);

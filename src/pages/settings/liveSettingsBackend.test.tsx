@@ -86,7 +86,8 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
 
   const draft = {
     enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
-    currentAvatarId: "avtr_a", legPercent: 102, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
+    ankleHeightCm: 3.5, ankleShiftCm: -1.5,
+    currentAvatarId: "avtr_a", legPercent: 102, torsoPercent: 88, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
     proportionsEnabled: true, pointsEnabled: false, footAnchor: "instep" as const,
     points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
   };
@@ -893,6 +894,9 @@ test("liveSettingsBackend parses footAnchor with instep default and forwards upd
     elbowShiftCm: 0,
     legPercent: 100,
     kneeShiftCm: 0,
+    ankleHeightCm: 0,
+    ankleShiftCm: 0,
+    torsoPercent: 100,
     chestShiftCm: 0,
     shoulderPercent: 100,
     hipPercent: 100,

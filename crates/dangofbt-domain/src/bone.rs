@@ -628,9 +628,52 @@ pub struct GameProportions {
     pub elbow_shift: Metres,
     pub leg_percent: u8,
     pub knee_shift: Metres,
+    pub ankle_height: Metres,
+    pub ankle_shift: Metres,
+    pub torso_percent: u8,
     pub chest_shift: Metres,
     pub shoulder_percent: u8,
     pub hip_percent: u8,
+}
+
+#[derive(bincode::Encode, bincode::Decode)]
+struct LegacyGameProportions {
+    arm_percent: u8,
+    elbow_shift: Metres,
+    leg_percent: u8,
+    knee_shift: Metres,
+    chest_shift: Metres,
+    shoulder_percent: u8,
+    hip_percent: u8,
+}
+
+impl From<GameProportions> for LegacyGameProportions {
+    fn from(p: GameProportions) -> Self {
+        Self {
+            arm_percent: p.arm_percent,
+            elbow_shift: p.elbow_shift,
+            leg_percent: p.leg_percent,
+            knee_shift: p.knee_shift,
+            chest_shift: p.chest_shift,
+            shoulder_percent: p.shoulder_percent,
+            hip_percent: p.hip_percent,
+        }
+    }
+}
+
+impl From<LegacyGameProportions> for GameProportions {
+    fn from(p: LegacyGameProportions) -> Self {
+        Self {
+            arm_percent: p.arm_percent,
+            elbow_shift: p.elbow_shift,
+            leg_percent: p.leg_percent,
+            knee_shift: p.knee_shift,
+            chest_shift: p.chest_shift,
+            shoulder_percent: p.shoulder_percent,
+            hip_percent: p.hip_percent,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for GameProportions {
@@ -649,8 +692,12 @@ impl GameProportions {
             && scale.contains(&self.hip_percent)
             && (GameOffsets::MIN_LEG_PERCENT..=GameOffsets::MAX_LEG_PERCENT)
                 .contains(&self.leg_percent)
+            && (GameOffsets::MIN_TORSO_PERCENT..=GameOffsets::MAX_TORSO_PERCENT)
+                .contains(&self.torso_percent)
             && self.elbow_shift.0.abs() <= shift
             && self.knee_shift.0.abs() <= shift
+            && self.ankle_height.0.abs() <= shift
+            && self.ankle_shift.0.abs() <= shift
             && self.chest_shift.0.abs() <= shift
     }
 }
@@ -734,11 +781,16 @@ pub struct GameOffsets {
     pub enabled: bool,
     pub arm_percent: u8,
     pub leg_percent: u8,
+    pub torso_percent: u8,
     pub shoulder_percent: u8,
     pub hip_percent: u8,
     /// Positive shifts transfer length from the upper to the lower segment after scaling.
     pub elbow_shift: Metres,
     pub knee_shift: Metres,
+    /// Positive values raise the game ankle along the shin (+Y).
+    pub ankle_height: Metres,
+    /// Positive values move the game ankle forward along the shin (-Z).
+    pub ankle_shift: Metres,
     /// Positive shifts transfer length from waist to chest.
     pub chest_shift: Metres,
     pub proportions_enabled: bool,
@@ -753,10 +805,13 @@ impl Default for GameOffsets {
             enabled: false,
             arm_percent: 100,
             leg_percent: 100,
+            torso_percent: 100,
             shoulder_percent: 100,
             hip_percent: 100,
             elbow_shift: Metres(0.0),
             knee_shift: Metres(0.0),
+            ankle_height: Metres(0.0),
+            ankle_shift: Metres(0.0),
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
@@ -773,6 +828,8 @@ impl GameOffsets {
     pub const MAX_ARM_PERCENT: u8 = 120;
     pub const MIN_LEG_PERCENT: u8 = 75;
     pub const MAX_LEG_PERCENT: u8 = 125;
+    pub const MIN_TORSO_PERCENT: u8 = 75;
+    pub const MAX_TORSO_PERCENT: u8 = 125;
 
     #[must_use]
     pub fn proportions(self) -> GameProportions {
@@ -781,6 +838,9 @@ impl GameOffsets {
             elbow_shift: self.elbow_shift,
             leg_percent: self.leg_percent,
             knee_shift: self.knee_shift,
+            ankle_height: self.ankle_height,
+            ankle_shift: self.ankle_shift,
+            torso_percent: self.torso_percent,
             chest_shift: self.chest_shift,
             shoulder_percent: self.shoulder_percent,
             hip_percent: self.hip_percent,
@@ -794,6 +854,9 @@ impl GameOffsets {
             elbow_shift: p.elbow_shift,
             leg_percent: p.leg_percent,
             knee_shift: p.knee_shift,
+            ankle_height: p.ankle_height,
+            ankle_shift: p.ankle_shift,
+            torso_percent: p.torso_percent,
             chest_shift: p.chest_shift,
             shoulder_percent: p.shoulder_percent,
             hip_percent: p.hip_percent,
@@ -812,25 +875,51 @@ impl GameOffsets {
     }
 }
 
+fn encode_foot_anchor(anchor: FootOutputAnchor) -> u8 {
+    match anchor {
+        FootOutputAnchor::Classic => 0,
+        FootOutputAnchor::Instep => 1,
+        FootOutputAnchor::Ankle => 2,
+    }
+}
+
+fn decode_foot_anchor(tag: u8) -> Result<FootOutputAnchor, bincode::error::DecodeError> {
+    match tag {
+        0 => Ok(FootOutputAnchor::Classic),
+        1 => Ok(FootOutputAnchor::Instep),
+        2 => Ok(FootOutputAnchor::Ankle),
+        other => Err(bincode::error::DecodeError::UnexpectedVariant {
+            type_name: "FootOutputAnchor",
+            allowed: &bincode::error::AllowedEnumVariants::Range { min: 0, max: 2 },
+            found: u32::from(other),
+        }),
+    }
+}
+
 // The epoch follows the points in recordings. Keep the original bool and scale-only tags.
 impl bincode::Encode for GameOffsets {
     fn encode<E: bincode::enc::Encoder>(
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.foot_anchor != FootOutputAnchor::Classic {
-            let anchor_tag: u8 = match self.foot_anchor {
-                FootOutputAnchor::Classic => 0,
-                FootOutputAnchor::Instep => 1,
-                FootOutputAnchor::Ankle => 2,
-            };
+        if self.torso_percent != 100 || self.ankle_height.0 != 0.0 || self.ankle_shift.0 != 0.0 {
             (
-                5_u8,
+                6_u8,
                 self.enabled,
                 self.proportions(),
                 self.proportions_enabled,
                 self.points_enabled,
-                anchor_tag,
+                encode_foot_anchor(self.foot_anchor),
+            )
+                .encode(encoder)?;
+        } else if self.foot_anchor != FootOutputAnchor::Classic {
+            (
+                5_u8,
+                self.enabled,
+                LegacyGameProportions::from(self.proportions()),
+                self.proportions_enabled,
+                self.points_enabled,
+                encode_foot_anchor(self.foot_anchor),
             )
                 .encode(encoder)?;
         } else if self.leg_percent != 100
@@ -841,7 +930,7 @@ impl bincode::Encode for GameOffsets {
             (
                 4_u8,
                 self.enabled,
-                self.proportions(),
+                LegacyGameProportions::from(self.proportions()),
                 self.proportions_enabled,
                 self.points_enabled,
             )
@@ -892,17 +981,30 @@ impl<C> bincode::Decode<C> for GameOffsets {
                 ) = bincode::Decode::decode(decoder)?;
             }
             4 => {
-                let proportions;
+                let proportions: LegacyGameProportions;
                 (
                     offsets.enabled,
                     proportions,
                     offsets.proportions_enabled,
                     offsets.points_enabled,
                 ) = bincode::Decode::decode(decoder)?;
-                offsets = offsets.with_proportions(proportions);
+                offsets = offsets.with_proportions(proportions.into());
             }
             5 => {
-                let proportions;
+                let proportions: LegacyGameProportions;
+                let anchor_tag: u8;
+                (
+                    offsets.enabled,
+                    proportions,
+                    offsets.proportions_enabled,
+                    offsets.points_enabled,
+                    anchor_tag,
+                ) = bincode::Decode::decode(decoder)?;
+                offsets = offsets.with_proportions(proportions.into());
+                offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
+            }
+            6 => {
+                let proportions: GameProportions;
                 let anchor_tag: u8;
                 (
                     offsets.enabled,
@@ -912,18 +1014,7 @@ impl<C> bincode::Decode<C> for GameOffsets {
                     anchor_tag,
                 ) = bincode::Decode::decode(decoder)?;
                 offsets = offsets.with_proportions(proportions);
-                offsets.foot_anchor = match anchor_tag {
-                    0 => FootOutputAnchor::Classic,
-                    1 => FootOutputAnchor::Instep,
-                    2 => FootOutputAnchor::Ankle,
-                    other => {
-                        return Err(bincode::error::DecodeError::UnexpectedVariant {
-                            type_name: "FootOutputAnchor",
-                            allowed: &bincode::error::AllowedEnumVariants::Range { min: 0, max: 2 },
-                            found: u32::from(other),
-                        });
-                    }
-                };
+                offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
             }
             tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),
         }

@@ -152,6 +152,9 @@ export interface GameProportions {
   elbowShiftCm: number;
   legPercent: number;
   kneeShiftCm: number;
+  ankleHeightCm: number;
+  ankleShiftCm: number;
+  torsoPercent: number;
   chestShiftCm: number;
   shoulderPercent: number;
   hipPercent: number;
@@ -175,6 +178,8 @@ export interface GameOffsetLimits {
   armMax: number;
   legMin: number;
   legMax: number;
+  torsoMin?: number;
+  torsoMax?: number;
 }
 export type RoutingCell = "unsupported" | "off" | "on" | "required";
 export type RoutingMatrix = Readonly<Partial<Record<Bone, Readonly<Partial<Record<RoutingOutput, RoutingCell>>>>>>;

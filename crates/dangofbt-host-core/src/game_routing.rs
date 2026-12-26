@@ -504,8 +504,8 @@ impl LimbHistory {
             self.mapped = GAME_OFFSET_BONES.map(|bone| match bone {
                 Bone::LeftUpperArm => adjusted(0),
                 Bone::RightUpperArm => adjusted(1),
-                Bone::LeftUpperLeg => adjusted(2),
-                Bone::RightUpperLeg => adjusted(3),
+                Bone::LeftUpperLeg | Bone::LeftFoot => adjusted(2),
+                Bone::RightUpperLeg | Bone::RightFoot => adjusted(3),
                 _ => pose.spine.is_some(),
             });
         } else {
@@ -699,8 +699,16 @@ mod tests {
 
     fn bent_leg(sequence: u64, angle: f32) -> PoseFrame {
         let (mut frame, _) = bent_arm(sequence, angle);
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Z, angle);
         frame.bones[Bone::LeftUpperLeg.index()] = frame.bones[ARM];
-        frame.bones[Bone::LeftLowerLeg.index()] = frame.bones[Bone::LeftLowerArm.index()];
+        let mut lower = frame.bones[Bone::LeftLowerArm.index()];
+        lower.rotation = (turn
+            * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+                Vector::Z,
+                std::f32::consts::FRAC_PI_2,
+            ))
+        .into_space();
+        frame.bones[Bone::LeftLowerLeg.index()] = lower;
         frame
     }
 
@@ -799,20 +807,17 @@ mod tests {
         for (proportions, points) in [(true, true), (false, true), (true, false), (false, false)] {
             game.offsets.proportions_enabled = proportions;
             game.offsets.points_enabled = points;
+            let mut planted = FallbackFrameMeta::default();
+            planted.game_support[0].foot = 1.0;
             let mut driver = physical;
-            game.apply_driver(
-                &mut driver,
-                &routes,
-                &FallbackFrameMeta::default(),
-                &mut LimbHistory::default(),
-            );
+            game.apply_driver(&mut driver, &routes, &planted, &mut LimbHistory::default());
             let mut osc = physical;
             game.apply(
                 &mut osc,
                 &routes,
                 RoutingOutput::VrChat,
                 &[None; 2],
-                Default::default(),
+                planted.game_support,
             );
             let tracker = shared_bone_position(&driver, &osc, knee);
             let thigh = if proportions { 0.27 } else { 0.3 };
@@ -826,6 +831,23 @@ mod tests {
                 osc.bones[knee.index()].rotation,
                 driver.bones[knee.index()].rotation
             );
+            if proportions {
+                let mut free_driver = physical;
+                let mut free_routes = routes;
+                free_routes[Bone::LeftFoot.index()] = RoutingOutput::Driver.bit();
+                game.apply_driver(
+                    &mut free_driver,
+                    &free_routes,
+                    &FallbackFrameMeta::default(),
+                    &mut LimbHistory::default(),
+                );
+                let free_tracker = free_driver.bones[knee.index()].tail;
+                let free_joint =
+                    Point::ORIGIN + (free_tracker - Point::ORIGIN).scale(thigh / radius);
+                let free_ankle = free_driver.bones[Bone::LeftFoot.index()].head;
+                assert!((free_joint.distance(free_ankle) - shin).abs() < 1e-6);
+                assert!(free_ankle.distance(ankle) > 0.03);
+            }
             if !proportions && !points {
                 assert_eq!(osc.bones, physical.bones);
                 assert_eq!(driver.bones, physical.bones);

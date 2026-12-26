@@ -618,20 +618,23 @@ pub(crate) fn write_heights(
     Ok(())
 }
 
-pub(super) fn game_scales(p: &mut GameProportions) -> [(&'static str, &mut u8); 4] {
+pub(super) fn game_scales(p: &mut GameProportions) -> [(&'static str, bool, &mut u8); 5] {
     [
-        ("armPercent", &mut p.arm_percent),
-        ("legPercent", &mut p.leg_percent),
-        ("shoulderPercent", &mut p.shoulder_percent),
-        ("hipPercent", &mut p.hip_percent),
+        ("armPercent", true, &mut p.arm_percent),
+        ("legPercent", true, &mut p.leg_percent),
+        ("torsoPercent", false, &mut p.torso_percent),
+        ("shoulderPercent", true, &mut p.shoulder_percent),
+        ("hipPercent", true, &mut p.hip_percent),
     ]
 }
 
-pub(super) fn game_shifts(p: &mut GameProportions) -> [(&'static str, &mut f32); 3] {
+pub(super) fn game_shifts(p: &mut GameProportions) -> [(&'static str, bool, &mut f32); 5] {
     [
-        ("elbowShift", &mut p.elbow_shift.0),
-        ("kneeShift", &mut p.knee_shift.0),
-        ("chestShift", &mut p.chest_shift.0),
+        ("elbowShift", true, &mut p.elbow_shift.0),
+        ("kneeShift", true, &mut p.knee_shift.0),
+        ("ankleHeight", false, &mut p.ankle_height.0),
+        ("ankleShift", false, &mut p.ankle_shift.0),
+        ("chestShift", true, &mut p.chest_shift.0),
     ]
 }
 
@@ -640,20 +643,20 @@ fn parse_game_proportions(
     complete: bool,
 ) -> Result<GameProportions, ConfigError> {
     let mut p = GameProportions::default();
-    for (key, target) in game_scales(&mut p) {
+    for (key, required, target) in game_scales(&mut p) {
         if let Some(value) = fields.remove(key) {
             *target = value
                 .as_i32()
                 .and_then(|n| u8::try_from(n).ok())
                 .ok_or_else(|| ConfigError::schema(key))?;
-        } else if complete {
+        } else if complete && required {
             return Err(ConfigError::schema(key));
         }
     }
-    for (key, target) in game_shifts(&mut p) {
+    for (key, required, target) in game_shifts(&mut p) {
         if let Some(value) = fields.remove(key) {
             *target = value.as_f32().ok_or_else(|| ConfigError::schema(key))?;
-        } else if complete {
+        } else if complete && required {
             return Err(ConfigError::schema(key));
         }
     }
@@ -665,12 +668,12 @@ fn parse_game_proportions(
 
 fn encode_game_proportions(mut p: GameProportions, complete: bool) -> Result<Object, ConfigError> {
     let mut fields = Object::new();
-    for (key, scale) in game_scales(&mut p) {
+    for (key, _, scale) in game_scales(&mut p) {
         if complete || key == "armPercent" || *scale != 100 {
             fields.insert(key.to_owned(), i32::from(*scale).into());
         }
     }
-    for (key, shift) in game_shifts(&mut p) {
+    for (key, _, shift) in game_shifts(&mut p) {
         if complete || *shift != 0.0 {
             fields.insert(key.to_owned(), float(*shift)?);
         }

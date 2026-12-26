@@ -15,8 +15,8 @@ function MotionFixture() {
   };
   const router = createRouter();
   const general = {
-    armPercent: 100, legPercent: 100, shoulderPercent: 100, hipPercent: 100,
-    elbowShiftCm: 0, kneeShiftCm: 0, chestShiftCm: 0,
+    armPercent: 100, legPercent: 100, torsoPercent: 100, shoulderPercent: 100, hipPercent: 100,
+    elbowShiftCm: 0, kneeShiftCm: 0, ankleHeightCm: 0, ankleShiftCm: 0, chestShiftCm: 0,
   };
   const settings = {
     gameOffsets: () => ({

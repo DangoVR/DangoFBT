@@ -55,8 +55,9 @@ const groups = [
 const sections = ["arm", "leg", "torso"] as const;
 type Section = typeof sections[number];
 const neutral: GameProportions = {
-  armPercent: 100, elbowShiftCm: 0, legPercent: 100, kneeShiftCm: 0,
-  chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
+  armPercent: 100, elbowShiftCm: 0,
+  legPercent: 100, kneeShiftCm: 0, ankleHeightCm: 0, ankleShiftCm: 0,
+  torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
 };
 const proportionKeys = Object.keys(neutral) as (keyof GameProportions)[];
 const differ = (a: GameProportions, b: GameProportions) => proportionKeys.some((key) => a[key] !== b[key]);
@@ -217,8 +218,11 @@ function Editor(props: GameOffsetsSettingsProps & {
     leg: [
       { key: "legPercent", id: "leg", label: "leg-length" },
       { key: "kneeShiftCm", id: "knee-shift", label: "knee-shift" },
+      { key: "ankleHeightCm", id: "ankle-height", label: "ankle-height" },
+      { key: "ankleShiftCm", id: "ankle-shift", label: "ankle-shift" },
     ],
     torso: [
+      { key: "torsoPercent", id: "torso", label: "torso-length" },
       { key: "chestShiftCm", id: "chest-shift", label: "chest-shift" },
       { key: "shoulderPercent", id: "shoulder-width", label: "shoulder-width" },
       { key: "hipPercent", id: "hip-width", label: "hip-width" },
@@ -767,15 +771,23 @@ function Editor(props: GameOffsetsSettingsProps & {
               {(field) => {
                 const key = field().key;
                 const percent = neutral[key] === 100;
-                const leg = key === "legPercent";
+                const min = key === "legPercent"
+                  ? limits.legMin
+                  : key === "torsoPercent"
+                    ? (limits.torsoMin ?? limits.legMin)
+                    : percent ? limits.armMin : -limits.shiftCm;
+                const max = key === "legPercent"
+                  ? limits.legMax
+                  : key === "torsoPercent"
+                    ? (limits.torsoMax ?? limits.legMax)
+                    : percent ? limits.armMax : limits.shiftCm;
                 return (
                   <View class="gap-1">
                     <ProportionSlider id={`game-${field().id}`} label={t(`game-offsets-${field().label}`)}
                       unit={percent ? "%" : t("unit-cm")} step={percent ? 1 : 0.1}
-                      min={leg ? limits.legMin : percent ? limits.armMin : -limits.shiftCm}
-                      max={leg ? limits.legMax : percent ? limits.armMax : limits.shiftCm}
+                      min={min} max={max}
                       value={offsets()[key]} disabled={action.pending()} onChange={(value) => patch({ [key]: value })} />
-                    <If when={percent && selection() !== "torso"}>
+                    <If when={key === "armPercent" || key === "legPercent" || key === "torsoPercent"}>
                       <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                         {t("game-offsets-arm-saved", { percent: saved()[key] })}
                       </Text>
@@ -871,7 +883,9 @@ function Editor(props: GameOffsetsSettingsProps & {
         gamePoint={{
           bone: bone(), points: points(), view: view(), detail: detail(), armPercent: offsets().armPercent,
           elbowShiftCm: offsets().elbowShiftCm, kneeShiftCm: offsets().kneeShiftCm,
-          legPercent: offsets().legPercent, chestShiftCm: offsets().chestShiftCm,
+          ankleHeightCm: offsets().ankleHeightCm, ankleShiftCm: offsets().ankleShiftCm,
+          legPercent: offsets().legPercent, torsoPercent: offsets().torsoPercent,
+          chestShiftCm: offsets().chestShiftCm,
           shoulderPercent: offsets().shoulderPercent, hipPercent: offsets().hipPercent,
           proportionsEnabled: offsets().proportionsEnabled, pointsEnabled: offsets().pointsEnabled,
           footAnchor: offsets().footAnchor,

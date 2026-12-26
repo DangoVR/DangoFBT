@@ -54,14 +54,21 @@ use super::ui_state::{
 };
 use super::wire::{WireBone, wire_object};
 
+fn default_game_percent() -> u8 {
+    100
+}
+
 fn game_proportions_json(p: GameProportions) -> JsonValue {
     json!({
         "armPercent": p.arm_percent,
         "legPercent": p.leg_percent,
+        "torsoPercent": p.torso_percent,
         "shoulderPercent": p.shoulder_percent,
         "hipPercent": p.hip_percent,
         "elbowShiftCm": p.elbow_shift.0 * 100.0,
         "kneeShiftCm": p.knee_shift.0 * 100.0,
+        "ankleHeightCm": p.ankle_height.0 * 100.0,
+        "ankleShiftCm": p.ankle_shift.0 * 100.0,
         "chestShiftCm": p.chest_shift.0 * 100.0,
     })
 }
@@ -747,6 +754,8 @@ impl DangoFbtEngineSession {
                     "armMax": GameOffsets::MAX_ARM_PERCENT,
                     "legMin": GameOffsets::MIN_LEG_PERCENT,
                     "legMax": GameOffsets::MAX_LEG_PERCENT,
+                    "torsoMin": GameOffsets::MIN_TORSO_PERCENT,
+                    "torsoMax": GameOffsets::MAX_TORSO_PERCENT,
                 }),
             ),
             ("values", JsonValue::Object(values)),
@@ -851,11 +860,17 @@ impl DangoFbtEngineSession {
             enabled: bool,
             arm_percent: u8,
             leg_percent: u8,
+            #[serde(default = "default_game_percent")]
+            torso_percent: u8,
             shoulder_percent: u8,
             hip_percent: u8,
             chest_shift_cm: f32,
             elbow_shift_cm: f32,
             knee_shift_cm: f32,
+            #[serde(default)]
+            ankle_height_cm: f32,
+            #[serde(default)]
+            ankle_shift_cm: f32,
             current_avatar_id: Option<String>,
             avatar_id: Option<String>,
             #[serde(default)]
@@ -893,11 +908,14 @@ impl DangoFbtEngineSession {
             enabled: edit.enabled,
             arm_percent: edit.arm_percent,
             leg_percent: edit.leg_percent,
+            torso_percent: edit.torso_percent,
             shoulder_percent: edit.shoulder_percent,
             hip_percent: edit.hip_percent,
             chest_shift: Metres(edit.chest_shift_cm / 100.0),
             elbow_shift: Metres(edit.elbow_shift_cm / 100.0),
             knee_shift: Metres(edit.knee_shift_cm / 100.0),
+            ankle_height: Metres(edit.ankle_height_cm / 100.0),
+            ankle_shift: Metres(edit.ankle_shift_cm / 100.0),
             proportions_enabled: edit.proportions_enabled,
             points_enabled: edit.points_enabled,
             foot_anchor,

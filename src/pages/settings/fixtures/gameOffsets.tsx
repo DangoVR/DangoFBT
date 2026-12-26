@@ -23,7 +23,10 @@ mount(() => {
   const initial = Array.from({ length: 8 }, () => ({ up: 0, forward: 0 }));
   initial[3] = { up: 1, forward: 3 };
   initial[4] = { up: 2, forward: -3 };
-  const neutral = { legPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100 };
+  const neutral = {
+    legPercent: 100, torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
+    ankleHeightCm: 0, ankleShiftCm: 0,
+  };
   const avatar = signal<string | null>(null);
   const modesRead = signal(false);
   const avatars = signal<Record<string, GameProportions>>({});
@@ -97,7 +100,7 @@ mount(() => {
       trackingDataState: "received", lastTrackingElapsedMs: 0, outputState: "ready", outputAddress: "127.0.0.1",
       outputPort: 9000, targetSource: "manual", lastFrameSentElapsedMs: 0, oscqueryState: "disabled", oscqueryPort: null,
     }),
-    gameOffsetLimits: () => ({ cm: 15, shiftCm: 10, armMin: 80, armMax: 120, legMin: 75, legMax: 125 }),
+    gameOffsetLimits: () => ({ cm: 15, shiftCm: 10, armMin: 80, armMax: 120, legMin: 75, legMax: 125, torsoMin: 75, torsoMax: 125 }),
     gameOffsetsActive: active,
     previewGameOffsets(offsets, epoch) {
       if (epoch !== store.profileEpoch() || (offsets && (reject || offsets.currentAvatarId !== avatar()))) {

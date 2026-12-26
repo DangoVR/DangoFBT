@@ -166,6 +166,9 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"legPercent":74}"#,
         r#"{"legPercent":126}"#,
         r#"{"legPercent":99.5}"#,
+        r#"{"torsoPercent":74}"#,
+        r#"{"torsoPercent":126}"#,
+        r#"{"torsoPercent":99.5}"#,
         r#"{"shoulderPercent":79}"#,
         r#"{"shoulderPercent":121}"#,
         r#"{"hipPercent":79}"#,
@@ -174,8 +177,14 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"chestShift":-0.101}"#,
         r#"{"elbowShift":0.101}"#,
         r#"{"kneeShift":-0.101}"#,
+        r#"{"ankleHeight":0.101}"#,
+        r#"{"ankleHeight":-0.101}"#,
+        r#"{"ankleShift":0.101}"#,
+        r#"{"ankleShift":-0.101}"#,
         r#"{"elbowShift":"0.01"}"#,
         r#"{"kneeShift":null}"#,
+        r#"{"ankleHeight":"0.01"}"#,
+        r#"{"ankleShift":null}"#,
         r#"{"proportionsEnabled":1}"#,
         r#"{"pointsEnabled":null}"#,
         r#"{"points":{"HIP":{"up":0.151,"forward":0}}}"#,
@@ -211,16 +220,29 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     assert_eq!(avatar.elbow_shift.0, -0.1);
     assert_eq!(avatar.knee_shift.0, 0.1);
     assert_eq!(avatar.chest_shift.0, 0.1);
-    user.game_avatars.insert("avtr_B".into(), avatar);
+    assert_eq!(avatar.torso_percent, 100);
+    assert_eq!(avatar.ankle_height.0, 0.0);
+    assert_eq!(avatar.ankle_shift.0, 0.0);
+    let mut with_new = avatar;
+    with_new.torso_percent = 84;
+    with_new.ankle_height.0 = 0.045;
+    with_new.ankle_shift.0 = -0.02;
+    user.game_offsets.torso_percent = 88;
+    user.game_offsets.ankle_height.0 = 0.03;
+    user.game_offsets.ankle_shift.0 = 0.015;
+    user.game_avatars.insert("avtr_B".into(), with_new);
     let mut imported = UserProfile::default();
     imported
         .game_avatars
         .insert("avtr_A".into(), Default::default());
     user.merge_from(&imported);
     let restored = UserProfile::from_json(&user.to_json().unwrap()).unwrap();
-    assert_eq!(restored.game_offsets.proportions(), general);
+    assert_eq!(
+        restored.game_offsets.proportions(),
+        user.game_offsets.proportions()
+    );
     assert_eq!(restored.game_avatars["avtr_A"], GameProportions::default());
-    assert_eq!(restored.game_avatars["avtr_B"], avatar);
+    assert_eq!(restored.game_avatars["avtr_B"], with_new);
 
     for invalid in [
         raw.replace("avtr_A", "bad/id"),
@@ -228,6 +250,18 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
         raw.replace("125", "99.5"),
         raw.replace("\"hipPercent\":120", "\"hipPercent\":121"),
         raw.replace("\"chestShift\":0.1", "\"chestShift\":-0.101"),
+        raw.replace(
+            "\"chestShift\":0.1",
+            "\"chestShift\":0.1,\"torsoPercent\":74",
+        ),
+        raw.replace(
+            "\"chestShift\":0.1",
+            "\"chestShift\":0.1,\"ankleHeight\":0.101",
+        ),
+        raw.replace(
+            "\"chestShift\":0.1",
+            "\"chestShift\":0.1,\"ankleShift\":-0.101",
+        ),
         raw.replace("\"elbowShift\":-0.1,", ""),
         raw.replace("\"elbowShift\":-0.1", "\"points\":{}"),
         raw.replace("\"armPercent\":80", "\"armPercent\":80,\"enabled\":true"),
@@ -246,6 +280,9 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
 fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
     let mut user = UserProfile::default();
     user.game_offsets.leg_percent = 95;
+    user.game_offsets.torso_percent = 86;
+    user.game_offsets.ankle_height.0 = 0.04;
+    user.game_offsets.ankle_shift.0 = -0.02;
     user.game_avatars
         .insert("avtr_secret".into(), Default::default());
     user.game_avatars
@@ -256,6 +293,9 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
     assert_eq!(user.game_avatars[&id], GameProportions::default());
     let other = aliases.avatar("avtr_other");
     assert_eq!(user.game_avatars[&other].leg_percent, 95);
+    assert_eq!(user.game_avatars[&other].torso_percent, 86);
+    assert_eq!(user.game_avatars[&other].ankle_height.0, 0.04);
+    assert_eq!(user.game_avatars[&other].ankle_shift.0, -0.02);
     let config = bincode::config::standard();
     let bytes = bincode::encode_to_vec(&user, config).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("avtr_secret"));
@@ -264,6 +304,20 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
 
     type Legacy = (i32, f32, BTreeMap<String, f32>, BTreeMap<Bone, GloveConfig>);
     let (mut legacy, _) = bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
+    // Legacy recordings without the new optional avatar keys decode cleanly with neutral defaults.
+    let mut legacy_only = legacy.clone();
+    for suffix in ["torsoPercent", "ankleHeight", "ankleShift"] {
+        assert!(
+            legacy_only
+                .2
+                .remove(&format!("gameAvatars.{id}.{suffix}"))
+                .is_some()
+        );
+    }
+    let legacy_bytes = bincode::encode_to_vec(&legacy_only, config).unwrap();
+    let (decoded_legacy, _) =
+        bincode::decode_from_slice::<UserProfile, _>(&legacy_bytes, config).unwrap();
+    assert_eq!(decoded_legacy.game_avatars[&id], GameProportions::default());
     let key = format!("gameAvatars.{id}.legPercent");
     assert_eq!(legacy.2.remove(&key), Some(100.0));
     let reject = |legacy: &Legacy| {

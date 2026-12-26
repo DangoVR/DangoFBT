@@ -236,7 +236,13 @@ function parseFootOutputAnchor(raw: unknown): FootOutputAnchor {
 
 function normalizeGameOffsets(raw: GameOffsets | undefined): GameOffsets | null {
   if (!raw) return null;
-  return { ...raw, footAnchor: parseFootOutputAnchor((raw as { footAnchor?: unknown }).footAnchor) };
+  return {
+    ...raw,
+    torsoPercent: raw.torsoPercent ?? 100,
+    ankleHeightCm: raw.ankleHeightCm ?? 0,
+    ankleShiftCm: raw.ankleShiftCm ?? 0,
+    footAnchor: parseFootOutputAnchor((raw as { footAnchor?: unknown }).footAnchor),
+  };
 }
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;

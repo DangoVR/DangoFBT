@@ -6,7 +6,6 @@ use crate::{
     BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport, Metres, Point, Rotation, Vector,
     WorldSpace,
     bone::{JointTarget, game_joint},
-    game_leg,
 };
 
 type Position = Point<WorldSpace>;
@@ -25,7 +24,7 @@ pub struct GamePose {
 
 const LEGS: [[crate::Bone; 2]; 2] = [[LeftUpperLeg, LeftLowerLeg], [RightUpperLeg, RightLowerLeg]];
 const CONTACT_TOLERANCE: f32 = 0.005;
-const CUSP_TOLERANCE: f32 = 0.0005;
+const CUSP_TOLERANCE: f32 = 0.0015;
 
 pub fn game_pose(
     bones: &[BoneState; BONE_COUNT],
@@ -40,28 +39,12 @@ pub fn game_pose(
         spine: None,
     };
     let p = proportions;
-    if p.leg_percent != 100 || p.hip_percent != 100 || p.chest_shift.0 != 0.0 {
-        pose.rebuild_body(bones, support, p);
-    } else if p.knee_shift.0 != 0.0 {
-        for (side, [thigh, shin]) in LEGS.into_iter().enumerate() {
-            let upper = &bones[thigh.index()];
-            let lower = &bones[shin.index()];
-            let fold = fold_weight(upper.tail - upper.head, lower.tail - lower.head);
-            let effective_shift = Metres(p.knee_shift.0 * (1.0 - fold));
-            let load = support[side].knee;
-            pose.limbs[2 + side] = game_leg(upper, lower, effective_shift).map(|split| {
-                // Blend after solving so a folded leg cannot cross its reach limit as load changes.
-                let leg = if load == 0.0 {
-                    split
-                } else if load == 1.0 {
-                    *upper
-                } else {
-                    redirected(*upper, upper.head, split.tail.lerp(upper.tail, load))
-                };
-                pose.points[3 + side] = leg;
-                Some([leg.head, leg.tail, lower.tail])
-            });
-        }
+    let torso_changed = p.leg_percent != 100
+        || p.torso_percent != 100
+        || p.hip_percent != 100
+        || p.chest_shift.0 != 0.0;
+    if torso_changed || p.knee_shift.0 != 0.0 || p.ankle_height.0 != 0.0 || p.ankle_shift.0 != 0.0 {
+        pose.rebuild_body(bones, support, p, torso_changed);
     }
     if p.arm_percent != 100 || p.elbow_shift.0 != 0.0 || p.shoulder_percent != 100 {
         for (side, (shoulder, forearm)) in
@@ -126,10 +109,11 @@ fn fold_weight(thigh: Span, shin: Span) -> f32 {
 
 struct Leg {
     socket: Span,
-    pre_shift_reach: Span,
     kneecap: Span,
     thigh: Span,
     shin: Span,
+    phys_knee: Position,
+    phys_ankle: Position,
     knee: Position,
     ankle: Position,
     support: GameSupport,
@@ -151,8 +135,8 @@ fn sole_pair_adjustment(legs: &[Leg; 2], left: &BoneState, right: &BoneState) ->
     let up = |foot: &BoneState| foot.rotation.rotate_vector(Vector::Y);
     let facing = smoothstep(-0.5, -0.9, up(left).dot(up(right)));
     let weight = facing * smoothstep(release, 0.015, gap_sq.sqrt());
-    let [l, r] = legs.each_ref().map(|leg| leg.socket + leg.pre_shift_reach);
-    let measured = legs[1].ankle - legs[0].ankle;
+    let [l, r] = legs.each_ref().map(|leg| leg.socket + leg.thigh + leg.shin);
+    let measured = legs[1].phys_ankle - legs[0].phys_ankle;
     ((r - l) - measured).scale(0.5 * weight)
 }
 
@@ -162,11 +146,20 @@ impl GamePose {
         bones: &[BoneState; BONE_COUNT],
         support: [GameSupport; 2],
         p: GameProportions,
+        torso_changed: bool,
     ) {
         let hip = &bones[Hip.index()];
+        let torso =
+            [UpperChest, LowerChest, UpperWaist, LowerWaist].map(|bone| &bones[bone.index()]);
+        let torso_scale = f32::from(p.torso_percent) / 100.0;
+        let torso_delta = torso
+            .iter()
+            .map(|bone| bone.tail - bone.head)
+            .fold(hip.tail - hip.head, |acc, span| acc + span)
+            .scale(torso_scale - 1.0);
         let scale = (f32::from(p.leg_percent) - 100.0) / 100.0;
         let mut gain = 0.0;
-        let mut valid_lengths = true;
+        let mut leg_valid = [false; 2];
         let legs: [Leg; 2] = std::array::from_fn(|i| {
             let [upper, lower] = LEGS[i].map(|bone| &bones[bone.index()]);
             let thigh = upper.tail - upper.head;
@@ -177,31 +170,81 @@ impl GamePose {
             let a = -thigh_up.dot(thigh);
             let b = -shin_up.dot(shin);
             let shift = p.knee_shift.0;
-            valid_lengths &= a * (1.0 + scale) > shift && b * (1.0 + scale) > -shift;
+            let ankle_up = p.ankle_height.0;
+            leg_valid[i] = a > 0.0
+                && b > 0.0
+                && a * (1.0 + scale) > shift
+                && b * (1.0 + scale) - ankle_up > -shift;
             gain += (a + b) * scale * 0.5;
             let thigh = thigh - thigh_up.scale(a * scale);
-            let shin = shin - shin_up.scale(b * scale);
-            let effective_shift = shift * (1.0 - fold_weight(thigh, shin));
+            let shin_offset =
+                lower
+                    .rotation
+                    .rotate_vector(Vector::new(0.0, ankle_up, -p.ankle_shift.0));
+            let shin = shin - shin_up.scale(b * scale) + shin_offset;
+            let effective_shift =
+                shift * (1.0 - fold_weight(thigh, shin)) * (1.0 - support[i].knee);
             let socket = upper.head - hip.tail;
             Leg {
                 socket: socket + lateral_change(hip, socket, p.hip_percent),
-                pre_shift_reach: thigh + shin,
                 kneecap: upper.rotation.rotate_vector(Vector::new(0.0, 0.0, -1.0)),
                 thigh: thigh + thigh_up.scale(effective_shift),
                 shin: shin - shin_up.scale(effective_shift),
-                knee: upper.tail,
-                ankle: lower.tail,
+                phys_knee: upper.tail,
+                phys_ankle: lower.tail,
+                knee: upper.tail + torso_delta,
+                ankle: lower.tail + torso_delta + shin_offset,
                 support: support[i],
             }
         });
-        let torso =
-            [UpperChest, LowerChest, UpperWaist, LowerWaist].map(|bone| &bones[bone.index()]);
+        if !torso_changed {
+            let pair = if leg_valid[0] && leg_valid[1] {
+                sole_pair_adjustment(&legs, &self.points[1], &self.points[2])
+            } else {
+                Span::ZERO
+            };
+            let mut chains: [[Position; 3]; 2] = std::array::from_fn(|i| {
+                let upper = self.points[3 + i];
+                if !leg_valid[i] {
+                    return [upper.head, upper.tail, legs[i].phys_ankle];
+                }
+                let placed = legs[i].place(hip.tail, if i == 0 { pair } else { pair.scale(-1.0) });
+                let t = placed.fraction;
+                let [socket, knee, ankle] = placed.joints;
+                [
+                    upper.head.lerp(socket, t),
+                    upper.tail.lerp(knee, t),
+                    legs[i].phys_ankle.lerp(ankle, t),
+                ]
+            });
+            if leg_valid[0] && leg_valid[1] {
+                apply_leg_separation(&mut chains, &legs, hip);
+            }
+            for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
+                if !leg_valid[i] {
+                    self.limbs[2 + i] = Err(ArmReachError::Ambiguous);
+                    continue;
+                }
+                let upper = self.points[3 + i];
+                self.points[3 + i] = redirected(upper, socket, knee);
+                self.limbs[2 + i] = Ok(Some([socket, knee, ankle]));
+                let foot = &mut self.points[1 + i];
+                foot.tail = ankle + (foot.tail - foot.head);
+                foot.head = ankle;
+            }
+            return;
+        }
         let chest = torso[0].length.0 + torso[1].length.0;
         let waist = torso[2].length.0 + torso[3].length.0;
-        let ratio = 1.0 - gain / (chest + waist);
+        let ratio = torso_scale - gain / (chest + waist);
         let chest_ratio = ratio + p.chest_shift.0 / chest;
         let waist_ratio = ratio - p.chest_shift.0 / waist;
-        if !(valid_lengths && chest > 0.0 && waist > 0.0 && chest_ratio > 0.0 && waist_ratio > 0.0)
+        if !(leg_valid[0]
+            && leg_valid[1]
+            && chest > 0.0
+            && waist > 0.0
+            && chest_ratio > 0.0
+            && waist_ratio > 0.0)
         {
             self.limbs[2..].fill(Err(ArmReachError::Ambiguous));
             return;
@@ -210,8 +253,9 @@ impl GamePose {
             let factor = if i < 2 { chest_ratio } else { waist_ratio };
             (torso[i].tail - torso[i].head).scale(factor)
         });
+        let hip_span = (hip.tail - hip.head).scale(torso_scale);
         // Dividing by projected length amplifies corrections nearly parallel to the spine.
-        let torso_length = (chest + waist - gain).max(0.01);
+        let torso_length = ((chest + waist) * torso_scale - gain).max(0.01);
         let contacts = support
             .iter()
             .map(|s| s.knee + (1.0 - s.knee) * s.foot)
@@ -224,7 +268,7 @@ impl GamePose {
             for (i, span) in spans.iter().enumerate() {
                 spine[i + 1] = spine[i] + *span;
             }
-            spine[5] = spine[4] + (hip.tail - hip.head);
+            spine[5] = spine[4] + hip_span;
             let placed = [
                 legs[0].place(spine[5], pair),
                 legs[1].place(spine[5], pair.scale(-1.0)),
@@ -258,6 +302,7 @@ impl GamePose {
         self.spine = Some(spine);
         self.points[0].head = spine[4];
         self.points[0].tail = spine[5];
+        self.points[0].length = Metres(spine[4].distance(spine[5]));
         self.points[5] = redirected(self.points[5], spine[0], spine[1]);
         let mut chains: [[Position; 3]; 2] = std::array::from_fn(|i| {
             let upper = self.points[3 + i];
@@ -265,19 +310,10 @@ impl GamePose {
             [
                 upper.head.lerp(socket, t),
                 upper.tail.lerp(knee, t),
-                legs[i].ankle.lerp(ankle, t),
+                legs[i].phys_ankle.lerp(ankle, t),
             ]
         });
-        let hip_right = hip.rotation.rotate_vector(Vector::X);
-        let phys_ksep = hip_right.dot(legs[1].knee - legs[0].knee);
-        let game_ksep = hip_right.dot(chains[1][1] - chains[0][1]);
-        // Keep the measured gap through contact, then release as the legs cross.
-        let gap = 0.04;
-        let deficit = phys_ksep.min(gap) - game_ksep;
-        if deficit > 0.0 && phys_ksep > -gap {
-            let correction = deficit * smoothstep(-gap, 0.0, phys_ksep);
-            restore_knee_separation(&mut chains, &legs, hip_right, correction);
-        }
+        apply_leg_separation(&mut chains, &legs, hip);
         for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
             let upper = self.points[3 + i];
             self.points[3 + i] = redirected(upper, socket, knee);
@@ -286,6 +322,30 @@ impl GamePose {
             foot.tail = ankle + (foot.tail - foot.head);
             foot.head = ankle;
         }
+    }
+}
+
+fn apply_leg_separation(chains: &mut [[Position; 3]; 2], legs: &[Leg; 2], hip: &BoneState) {
+    let hip_right = hip.rotation.rotate_vector(Vector::X);
+    let phys_ksep = hip_right.dot(legs[1].phys_knee - legs[0].phys_knee);
+    let game_ksep = hip_right.dot(chains[1][1] - chains[0][1]);
+    // Keep the measured gap through contact, then release as the legs cross.
+    let gap = 0.04;
+    let deficit = phys_ksep.min(gap) - game_ksep;
+    if deficit > 0.0 && phys_ksep > -gap {
+        let correction = deficit * smoothstep(-gap, 0.0, phys_ksep);
+        restore_knee_separation(chains, legs, hip_right, correction);
+    }
+    let phys_adiff = legs[1].phys_ankle - legs[0].phys_ankle;
+    let phys_asep = hip_right.dot(phys_adiff);
+    let game_asep = hip_right.dot(chains[1][2] - chains[0][2]);
+    let sagittal = (phys_adiff - hip_right.scale(phys_asep)).length();
+    let proximity = smoothstep(0.25, 0.12, sagittal);
+    let ankle_gap = 0.10;
+    let ankle_deficit = phys_asep.min(ankle_gap) - game_asep;
+    if ankle_deficit > 0.0 && phys_asep > -gap && proximity > 0.0 {
+        let correction = ankle_deficit * smoothstep(-gap, 0.0, phys_asep) * proximity;
+        restore_ankle_separation(chains, legs, hip_right, correction);
     }
 }
 
@@ -321,31 +381,90 @@ fn restore_knee_separation(
     apply_side(chains, 1, left);
 }
 
-fn abduct_free_leg(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
+fn restore_ankle_separation(
+    chains: &mut [[Position; 3]; 2],
+    legs: &[Leg; 2],
+    hip_right: Span,
+    correction: f32,
+) {
+    let mobility = legs.each_ref().map(|leg| 1.0 - leg.effective_foot());
+    let total_mobility = mobility[0] + mobility[1];
+    let max_mobility = mobility[0].max(mobility[1]);
+    if total_mobility <= 1e-6 || max_mobility <= 1e-6 {
+        return;
+    }
+    let apply_side = |chains: &mut [[Position; 3]; 2], side: usize, need: f32| {
+        if need <= 1e-7 || mobility[side] <= 1e-6 {
+            return need;
+        }
+        let outward = hip_right.scale(if side == 0 { -1.0 } else { 1.0 });
+        let whole_need = need * (1.0 - legs[side].support.knee);
+        let achieved = abduct_free_ankle(&mut chains[side], outward, whole_need);
+        let shin_need = (need - achieved).max(0.0);
+        let shin_achieved = abduct_free_shin(&mut chains[side], outward, shin_need);
+        shin_need - shin_achieved
+    };
+    let deficit = correction * max_mobility;
+    let [left, right] =
+        [0, 1].map(|side| apply_side(chains, side, deficit * (mobility[side] / total_mobility)));
+    apply_side(chains, 0, right);
+    apply_side(chains, 1, left);
+}
+
+fn abduct_vector(v: Span, outward: Span, delta: f32) -> Option<(Span, f32)> {
     if delta <= 0.0 {
-        return 0.0;
+        return None;
     }
-    let thigh = chain[1] - chain[0];
-    let len = thigh.length();
+    let len = v.length();
     if len < 1e-6 {
-        return 0.0;
+        return None;
     }
-    let shin = chain[2] - chain[1];
-    let cur_out = thigh.dot(outward);
+    let cur_out = v.dot(outward);
     let target_out = (cur_out + delta).min(0.99 * len);
     let achieved = target_out - cur_out;
     if achieved <= 1e-7 {
-        return 0.0;
+        return None;
     }
-    let perp = thigh - outward.scale(cur_out);
+    let perp = v - outward.scale(cur_out);
     let perp_len = perp.length();
     if perp_len < 1e-6 {
-        return 0.0;
+        return None;
     }
     let new_perp_len = (len * len - target_out * target_out).max(0.0).sqrt();
-    let new_knee = chain[0] + outward.scale(target_out) + perp.scale(new_perp_len / perp_len);
+    let rotated = outward.scale(target_out) + perp.scale(new_perp_len / perp_len);
+    Some((rotated, achieved))
+}
+
+fn abduct_free_leg(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
+    let thigh = chain[1] - chain[0];
+    let Some((new_thigh, achieved)) = abduct_vector(thigh, outward, delta) else {
+        return 0.0;
+    };
+    let shin = chain[2] - chain[1];
+    let new_knee = chain[0] + new_thigh;
     chain[1] = new_knee;
     chain[2] = new_knee + shin;
+    achieved
+}
+
+fn abduct_free_ankle(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
+    let reach = chain[2] - chain[0];
+    let Some((new_reach, achieved)) = abduct_vector(reach, outward, delta) else {
+        return 0.0;
+    };
+    let swing = Rotation::from_two_vectors(reach, new_reach);
+    let thigh = chain[1] - chain[0];
+    chain[1] = chain[0] + swing.rotate_vector(thigh);
+    chain[2] = chain[0] + new_reach;
+    achieved
+}
+
+fn abduct_free_shin(chain: &mut [Position; 3], outward: Span, delta: f32) -> f32 {
+    let shin = chain[2] - chain[1];
+    let Some((new_shin, achieved)) = abduct_vector(shin, outward, delta) else {
+        return 0.0;
+    };
+    chain[2] = chain[1] + new_shin;
     achieved
 }
 
@@ -414,7 +533,7 @@ impl Leg {
         let foot = self.effective_foot();
         let mut thigh = self.thigh;
         let mut shin = self.shin;
-        let target = (self.pre_shift_reach + pair).lerp(self.ankle - root, foot);
+        let target = (self.thigh + self.shin + pair).lerp(self.ankle - root, foot);
         if knee < 1.0 && (target - thigh - shin).length_sq() > 1e-12 {
             [thigh, shin] = self.bend(target);
         }
@@ -456,12 +575,8 @@ impl Leg {
         let b = self.shin.length();
         let outer = a + b;
         let inner = (a - b).abs();
-        let ref_reach = if self.pre_shift_reach.length_sq() > 1e-12 {
-            self.pre_shift_reach
-        } else {
-            self.thigh + self.shin
-        };
-        let chord = (self.thigh + self.shin).length();
+        let ref_reach = self.thigh + self.shin;
+        let chord = ref_reach.length();
         let distance = target.length();
         if distance < 1e-6 || ref_reach.length_sq() < 1e-12 {
             return [self.thigh, self.shin];
@@ -492,12 +607,14 @@ impl Leg {
         };
         let bend = if straight_pole > 0.0 && sagittal_bend.length_sq() > 1e-8 {
             if swung_bend.length_sq() > 1e-8 {
-                // A tiny ankle correction must not replace the measured pole. Opposite
+                // A tiny ankle correction must not replace the measured pole, unless the
+                // leg is nearly straight and radial bend is itself noise-dominated. Opposite
                 // poles would cancel halfway and flip the knee across the chord.
                 let adjustment = (target - self.thigh - self.shin).length();
-                let weight = straight_pole
-                    * smoothstep(0.0, 0.5 * radial.length(), adjustment)
-                    * smoothstep(-1.0, 0.0, swung_bend.dot(sagittal_bend));
+                let small_bend = smoothstep(0.025, 0.005, radial.length());
+                let trigger = smoothstep(0.0, 0.5 * radial.length(), adjustment).max(small_bend);
+                let weight =
+                    straight_pole * trigger * smoothstep(-1.0, 0.0, swung_bend.dot(sagittal_bend));
                 swung_bend.lerp(sagittal_bend, weight)
             } else {
                 sagittal_bend

@@ -508,7 +508,33 @@ fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches
         offsets.knee_shift = Metres(invalid);
         assert!(!offsets.is_valid());
         offsets.knee_shift = Metres(0.0);
+        offsets.ankle_height = Metres(invalid);
+        assert!(!offsets.is_valid());
+        offsets.ankle_height = Metres(0.0);
+        offsets.ankle_shift = Metres(invalid);
+        assert!(!offsets.is_valid());
+        offsets.ankle_shift = Metres(0.0);
         offsets.chest_shift = Metres(invalid);
+        assert!(!offsets.is_valid());
+    }
+    for percent in [
+        GameOffsets::MIN_TORSO_PERCENT,
+        GameOffsets::MAX_TORSO_PERCENT,
+    ] {
+        let offsets = GameOffsets {
+            torso_percent: percent,
+            ..GameOffsets::default()
+        };
+        assert!(offsets.is_valid());
+    }
+    for percent in [
+        GameOffsets::MIN_TORSO_PERCENT - 1,
+        GameOffsets::MAX_TORSO_PERCENT + 1,
+    ] {
+        let offsets = GameOffsets {
+            torso_percent: percent,
+            ..GameOffsets::default()
+        };
         assert!(!offsets.is_valid());
     }
 }
@@ -609,11 +635,21 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
             points_enabled: false,
             foot_anchor: anchor,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
+            ..GameOffsets::default()
         };
         offsets.points[1] = BindingOffset {
             up: Metres(0.01),
             forward: Metres(-0.02),
         };
+        let legacy_tuple = (
+            offsets.arm_percent,
+            offsets.elbow_shift,
+            offsets.leg_percent,
+            offsets.knee_shift,
+            offsets.chest_shift,
+            offsets.shoulder_percent,
+            offsets.hip_percent,
+        );
         let bytes =
             bincode::encode_to_vec(Command::SetGameOffsets { offsets, epoch }, config).unwrap();
         let expected = bincode::encode_to_vec(
@@ -621,7 +657,7 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
                 50_u32,
                 5_u8,
                 offsets.enabled,
-                offsets.proportions(),
+                legacy_tuple,
                 offsets.proportions_enabled,
                 offsets.points_enabled,
                 expected_anchor_tag,
@@ -648,20 +684,37 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
 
     // Tag 5 with anchor_tag = 0 decodes Classic, and out-of-range anchor tags fail cleanly.
     let points = [BindingOffset::default(); GAME_OFFSET_BONES.len()];
-    let props = GameProportions::default();
-    let tag5_classic =
-        bincode::encode_to_vec((5_u8, true, props, true, true, 0_u8, points), config).unwrap();
+    let legacy_default = (
+        100_u8,
+        Metres(0.0),
+        100_u8,
+        Metres(0.0),
+        Metres(0.0),
+        100_u8,
+        100_u8,
+    );
+    let tag5_classic = bincode::encode_to_vec(
+        (5_u8, true, legacy_default, true, true, 0_u8, points),
+        config,
+    )
+    .unwrap();
     let (decoded, used) =
         bincode::decode_from_slice::<GameOffsets, _>(&tag5_classic, config).unwrap();
     assert_eq!(used, tag5_classic.len());
     assert_eq!(decoded.foot_anchor, FootOutputAnchor::Classic);
+    assert_eq!(decoded.torso_percent, 100);
+    assert_eq!(decoded.ankle_height, Metres(0.0));
+    assert_eq!(decoded.ankle_shift, Metres(0.0));
     assert!(decoded.enabled);
 
-    let tag5_invalid =
-        bincode::encode_to_vec((5_u8, true, props, true, true, 3_u8, points), config).unwrap();
+    let tag5_invalid = bincode::encode_to_vec(
+        (5_u8, true, legacy_default, true, true, 3_u8, points),
+        config,
+    )
+    .unwrap();
     assert!(bincode::decode_from_slice::<GameOffsets, _>(&tag5_invalid, config).is_err());
 
-    // Legacy tags 0..=4 all decode foot_anchor as Classic for exact historical replay.
+    // Legacy tags 0..=4 all decode foot_anchor as Classic and new proportions as neutral.
     let legacy_props = GameProportions {
         arm_percent: 95,
         elbow_shift: Metres(0.01),
@@ -670,7 +723,17 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
         chest_shift: Metres(0.03),
         shoulder_percent: 92,
         hip_percent: 88,
+        ..GameProportions::default()
     };
+    let legacy_props_tuple = (
+        legacy_props.arm_percent,
+        legacy_props.elbow_shift,
+        legacy_props.leg_percent,
+        legacy_props.knee_shift,
+        legacy_props.chest_shift,
+        legacy_props.shoulder_percent,
+        legacy_props.hip_percent,
+    );
     let legacy_cases = [
         bincode::encode_to_vec((0_u8, points), config).unwrap(),
         bincode::encode_to_vec((1_u8, points), config).unwrap(),
@@ -689,7 +752,11 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
             config,
         )
         .unwrap(),
-        bincode::encode_to_vec((4_u8, true, legacy_props, false, true, points), config).unwrap(),
+        bincode::encode_to_vec(
+            (4_u8, true, legacy_props_tuple, false, true, points),
+            config,
+        )
+        .unwrap(),
     ];
     for (tag, bytes) in legacy_cases.into_iter().enumerate() {
         let (decoded, used) = bincode::decode_from_slice::<GameOffsets, _>(&bytes, config).unwrap();
@@ -699,10 +766,75 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
             FootOutputAnchor::Classic,
             "legacy tag {tag} must decode Classic"
         );
+        assert_eq!(decoded.torso_percent, 100);
+        assert_eq!(decoded.ankle_height, Metres(0.0));
+        assert_eq!(decoded.ankle_shift, Metres(0.0));
         if tag == 4 {
             assert_eq!(decoded.proportions(), legacy_props);
             assert!(!decoded.proportions_enabled);
             assert!(decoded.points_enabled);
         }
+    }
+}
+
+#[test]
+fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
+    let config = bincode::config::standard();
+    let epoch = ProfileEpoch(1357);
+    for (anchor, expected_anchor_tag) in [
+        (FootOutputAnchor::Classic, 0_u8),
+        (FootOutputAnchor::Instep, 1_u8),
+        (FootOutputAnchor::Ankle, 2_u8),
+    ] {
+        let mut offsets = GameOffsets {
+            enabled: true,
+            arm_percent: 104,
+            leg_percent: 108,
+            torso_percent: 86,
+            shoulder_percent: 95,
+            hip_percent: 88,
+            elbow_shift: Metres(-0.01),
+            knee_shift: Metres(0.02),
+            ankle_height: Metres(0.045),
+            ankle_shift: Metres(-0.025),
+            chest_shift: Metres(0.03),
+            proportions_enabled: true,
+            points_enabled: true,
+            foot_anchor: anchor,
+            points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
+        };
+        offsets.points[2] = BindingOffset {
+            up: Metres(-0.02),
+            forward: Metres(0.03),
+        };
+        let bytes =
+            bincode::encode_to_vec(Command::SetGameOffsets { offsets, epoch }, config).unwrap();
+        let expected = bincode::encode_to_vec(
+            (
+                50_u32,
+                6_u8,
+                offsets.enabled,
+                offsets.proportions(),
+                offsets.proportions_enabled,
+                offsets.points_enabled,
+                expected_anchor_tag,
+                offsets.points,
+                epoch,
+            ),
+            config,
+        )
+        .unwrap();
+        assert_eq!(bytes, expected);
+        let (decoded, used) = bincode::decode_from_slice::<Command, _>(&bytes, config).unwrap();
+        assert_eq!(used, bytes.len());
+        let Command::SetGameOffsets {
+            offsets: actual,
+            epoch: actual_epoch,
+        } = decoded
+        else {
+            panic!("expected SetGameOffsets");
+        };
+        assert_eq!(actual, offsets);
+        assert_eq!(actual_epoch, epoch);
     }
 }

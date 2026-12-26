@@ -41,12 +41,15 @@ bincode::impl_borrow_decode!(SettingsProfile);
 const GAME_ENABLED: &str = "gameOffsets.enabled";
 const GAME_ARM_PERCENT: &str = "gameOffsets.armPercent";
 const GAME_LEG_PERCENT: &str = "gameOffsets.legPercent";
+const GAME_TORSO_PERCENT: &str = "gameOffsets.torsoPercent";
 const GAME_SHOULDER_PERCENT: &str = "gameOffsets.shoulderPercent";
 const GAME_HIP_PERCENT: &str = "gameOffsets.hipPercent";
 const GAME_CHEST_SHIFT: &str = "gameOffsets.chestShift";
 const AVATAR_PREFIX: &str = "gameAvatars.";
 const GAME_ELBOW_SHIFT: &str = "gameOffsets.elbowShift";
 const GAME_KNEE_SHIFT: &str = "gameOffsets.kneeShift";
+const GAME_ANKLE_HEIGHT: &str = "gameOffsets.ankleHeight";
+const GAME_ANKLE_SHIFT: &str = "gameOffsets.ankleShift";
 const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
 const GAME_POINTS_ENABLED: &str = "gameOffsets.pointsEnabled";
 const GAME_FOOT_ANCHOR: &str = "gameOffsets.footAnchor";
@@ -75,6 +78,8 @@ impl Encode for UserProfile {
                 .then_some((GAME_ARM_PERCENT, f32::from(game.arm_percent))),
             (game.leg_percent != defaults.leg_percent)
                 .then_some((GAME_LEG_PERCENT, f32::from(game.leg_percent))),
+            (game.torso_percent != defaults.torso_percent)
+                .then_some((GAME_TORSO_PERCENT, f32::from(game.torso_percent))),
             (game.shoulder_percent != defaults.shoulder_percent)
                 .then_some((GAME_SHOULDER_PERCENT, f32::from(game.shoulder_percent))),
             (game.hip_percent != defaults.hip_percent)
@@ -82,6 +87,8 @@ impl Encode for UserProfile {
             (game.chest_shift.0 != 0.0).then_some((GAME_CHEST_SHIFT, game.chest_shift.0)),
             (game.elbow_shift.0 != 0.0).then_some((GAME_ELBOW_SHIFT, game.elbow_shift.0)),
             (game.knee_shift.0 != 0.0).then_some((GAME_KNEE_SHIFT, game.knee_shift.0)),
+            (game.ankle_height.0 != 0.0).then_some((GAME_ANKLE_HEIGHT, game.ankle_height.0)),
+            (game.ankle_shift.0 != 0.0).then_some((GAME_ANKLE_SHIFT, game.ankle_shift.0)),
             (!game.proportions_enabled).then_some((GAME_PROPORTIONS_ENABLED, 0.0)),
             (!game.points_enabled).then_some((GAME_POINTS_ENABLED, 0.0)),
         ];
@@ -99,7 +106,7 @@ impl Encode for UserProfile {
             + usize::from(foot_anchor.is_some())
             + heights.iter().flatten().count()
             + 3 * self.mount_positions.len()
-            + 7 * self.game_avatars.len();
+            + 10 * self.game_avatars.len();
         (self.proportions.len() + metadata).encode(encoder)?;
         for entry in &self.proportions {
             entry.encode(encoder)?;
@@ -138,10 +145,10 @@ impl Encode for UserProfile {
             if !valid_game_avatar_id(id) || !p.is_valid() {
                 return Err(EncodeError::Other("invalid game avatar"));
             }
-            for (key, scale) in game_scales(&mut p) {
+            for (key, _, scale) in game_scales(&mut p) {
                 (format!("{AVATAR_PREFIX}{id}.{key}"), f32::from(*scale)).encode(encoder)?;
             }
-            for (key, shift) in game_shifts(&mut p) {
+            for (key, _, shift) in game_shifts(&mut p) {
                 (format!("{AVATAR_PREFIX}{id}.{key}"), *shift).encode(encoder)?;
             }
         }
@@ -219,6 +226,7 @@ impl<Context> Decode<Context> for UserProfile {
                 switch(proportions.remove(GAME_POINTS_ENABLED).unwrap_or(1.0))?;
             for (key, target) in [
                 (GAME_LEG_PERCENT, &mut game_offsets.leg_percent),
+                (GAME_TORSO_PERCENT, &mut game_offsets.torso_percent),
                 (GAME_SHOULDER_PERCENT, &mut game_offsets.shoulder_percent),
                 (GAME_HIP_PERCENT, &mut game_offsets.hip_percent),
             ] {
@@ -229,6 +237,8 @@ impl<Context> Decode<Context> for UserProfile {
             game_offsets.chest_shift.0 = proportions.remove(GAME_CHEST_SHIFT).unwrap_or_default();
             game_offsets.elbow_shift.0 = proportions.remove(GAME_ELBOW_SHIFT).unwrap_or_default();
             game_offsets.knee_shift.0 = proportions.remove(GAME_KNEE_SHIFT).unwrap_or_default();
+            game_offsets.ankle_height.0 = proportions.remove(GAME_ANKLE_HEIGHT).unwrap_or_default();
+            game_offsets.ankle_shift.0 = proportions.remove(GAME_ANKLE_SHIFT).unwrap_or_default();
             for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&mut game_offsets.points) {
                 let name = bone_name(bone);
                 offset.up.0 = proportions
@@ -256,17 +266,20 @@ impl<Context> Decode<Context> for UserProfile {
                 return Err(invalid());
             }
             let id = id.to_owned();
-            let mut take = |key: &str| {
-                proportions
-                    .remove(&format!("{AVATAR_PREFIX}{id}.{key}"))
-                    .ok_or_else(invalid)
-            };
             let mut p = GameProportions::default();
-            for (key, scale) in game_scales(&mut p) {
-                *scale = percent(take(key)?)?;
+            for (key, required, scale) in game_scales(&mut p) {
+                if let Some(value) = proportions.remove(&format!("{AVATAR_PREFIX}{id}.{key}")) {
+                    *scale = percent(value)?;
+                } else if required {
+                    return Err(invalid());
+                }
             }
-            for (key, shift) in game_shifts(&mut p) {
-                *shift = take(key)?;
+            for (key, required, shift) in game_shifts(&mut p) {
+                if let Some(value) = proportions.remove(&format!("{AVATAR_PREFIX}{id}.{key}")) {
+                    *shift = value;
+                } else if required {
+                    return Err(invalid());
+                }
             }
             if !p.is_valid() {
                 return Err(invalid());
