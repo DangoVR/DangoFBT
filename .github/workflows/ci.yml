@@ -177,6 +177,8 @@ jobs:
             huacnlee-cargo-linux-v2-
 
       - name: Run Clippy across workspace, ext/*, and release tool
+        env:
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
           cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -185,6 +187,8 @@ jobs:
           done
 
       - name: Run Rust unit & integration tests (including Lavapipe GPU tests)
+        env:
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
           cargo test --locked --workspace
@@ -197,6 +201,8 @@ jobs:
           done
 
       - name: Run NSH typechecks, overlay checks & isolated headless UI tests
+        env:
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
           nsh check .
@@ -242,7 +248,7 @@ jobs:
           scripts/package.sh --target linux --require-updater
           cp .nsh/out/DangoFBT.tar.gz "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz"
 
-          cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
+          RUSTFLAGS="-C debuginfo=0" cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
             --path "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz" \
             --platform linux-x86_64 \
             --expected-id "$app_id" \
@@ -388,6 +394,8 @@ jobs:
 
       - name: Run Windows Clippy & Rust tests
         shell: powershell
+        env:
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           $ErrorActionPreference = "Stop"
           $extManifests = @(
@@ -424,6 +432,8 @@ jobs:
 
       - name: Run Windows NSH check, overlay & isolated UI tests
         shell: powershell
+        env:
+          RUSTFLAGS: "-C debuginfo=0"
         run: |
           $ErrorActionPreference = "Stop"
           nsh.exe check .
@@ -496,6 +506,7 @@ jobs:
           Copy-Item -LiteralPath ".nsh\out\DangoFBT.zip" -Destination $zipDest -Force
           Copy-Item -LiteralPath ".nsh\out\DangoFBT-setup.exe" -Destination $exeDest -Force
 
+          $env:RUSTFLAGS = "-C debuginfo=0"
           cargo.exe run --locked --manifest-path tools\dangofbt-release\Cargo.toml -- inspect-archive `
             --path $zipDest `
             --platform windows-x86_64 `
