@@ -27,6 +27,7 @@ env:
   HUACNLEE_CARGO_MACOS_X64_SHA256: "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"
   CARGO_FORK_AUTO_UPDATE: "0"
   CARGO_BUILD_GC_ENABLED: "false"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -73,7 +74,7 @@ jobs:
 
   # ============================================================================
   # Linux: clippy, unit/GPU/NSH tests + unsigned tar.gz & headless server
-  # Shares one huacnlee/cargo ~/.cargo/targets cache (~1.5 GiB compressed)
+  # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
   # ============================================================================
   linux:
     name: Linux verify & unsigned package
@@ -106,35 +107,26 @@ jobs:
           toolchain: 1.101.0
           components: clippy
 
-      - name: Cache pinned NSH CLI & huacnlee/cargo (Linux x86_64)
-        id: cache-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-tools
-          key: ci-tools-linux-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
-
       - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
           tools_dir="$RUNNER_TEMP/ci-tools"
           mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
 
-          if [ "${{ steps.cache-tools.outputs.cache-hit }}" != "true" ]; then
-            nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-            nsh_tar="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
-            nsh_sha="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz.sha256"
-            curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz" -o "$nsh_tar"
-            curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz.sha256" -o "$nsh_sha"
-            test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
-            test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "${NSH_LINUX_X64_SHA256,,}"
-            tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
+          nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+          nsh_tar="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
+          nsh_sha="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz.sha256"
+          curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz" -o "$nsh_tar"
+          curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz.sha256" -o "$nsh_sha"
+          test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
+          test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "${NSH_LINUX_X64_SHA256,,}"
+          tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
 
-            cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
-            cargo_tar="$RUNNER_TEMP/$cargo_asset"
-            curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
-            test "$(sha256sum "$cargo_tar" | awk '{print tolower($1)}')" = "${HUACNLEE_CARGO_LINUX_X64_SHA256,,}"
-            tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
-          fi
+          cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          cargo_tar="$RUNNER_TEMP/$cargo_asset"
+          curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+          test "$(sha256sum "$cargo_tar" | awk '{print tolower($1)}')" = "${HUACNLEE_CARGO_LINUX_X64_SHA256,,}"
+          tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
 
           nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
@@ -142,31 +134,47 @@ jobs:
 
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$cargo_home/bin"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          export PATH="$cargo_home/bin:$PATH"
           cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
           test -n "$cargo_fork_bin"
-          if [ -x "$cargo_home/bin/cargo" ] && [ ! -e "$cargo_home/bin/cargo.rustup" ]; then
-            cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+          if { [ -e "$cargo_home/bin/cargo" ] || [ -L "$cargo_home/bin/cargo" ]; } && [ ! -e "$cargo_home/bin/cargo.rustup" ] && [ ! -L "$cargo_home/bin/cargo.rustup" ]; then
+            if [ -L "$cargo_home/bin/cargo" ]; then
+              ln -sfn "$(readlink "$cargo_home/bin/cargo")" "$cargo_home/bin/cargo.rustup"
+            else
+              cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+            fi
           fi
-          install -m 755 "$cargo_fork_bin" "$cargo_home/bin/cargo"
+          staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
+          install -m 755 "$cargo_fork_bin" "$staged"
+          mv -f "$staged" "$cargo_home/bin/cargo"
           printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
 
+          hash -r
+          cargo_path="$(command -v cargo)"
           cargo_ver="$(cargo --version)"
-          echo "$cargo_ver"
-          [[ "$cargo_ver" == *"huacnlee/cargo"* ]]
+          echo "cargo path: $cargo_path"
+          echo "cargo version: $cargo_ver"
+          case "$cargo_ver" in
+            *"huacnlee/cargo"*) ;;
+            *)
+              echo "ERROR: expected huacnlee/cargo, got: $cargo_ver ($cargo_path)" >&2
+              exit 1
+              ;;
+          esac
           "$nsh_bin" --version
 
-      - name: Restore huacnlee/cargo cache (Linux)
+      - name: Restore huacnlee/cargo shared-deps cache (Linux)
         id: cache-cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
-          key: huacnlee-cargo-linux-v1-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            huacnlee-cargo-linux-v1-
+            huacnlee-cargo-linux-v2-
 
       - name: Run Clippy across workspace, ext/*, and release tool
         run: |
@@ -235,27 +243,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Trim post-build cache before saving (Linux budget 4.5 GiB uncompressed)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Trim post-build shared-deps cache before saving (main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         run: |
           python3 scripts/ci-trim-cargo-cache.py \
-            --max-targets-mib 4500 \
+            --subdir shared-deps \
+            --max-targets-mib 3000 \
             --build-start-epoch "$CI_BUILD_START_EPOCH"
 
-      - name: Save huacnlee/cargo cache (Linux)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Save huacnlee/cargo shared-deps cache (Linux, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
+            ~/.cargo/targets/shared-deps
           key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
 
   # ============================================================================
   # Windows: clippy, unit/NSH tests + unsigned ZIP/Setup & live installer tests
-  # Shares one huacnlee/cargo ~/.cargo/targets cache (~1.4 GiB compressed)
+  # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
   # ============================================================================
   windows:
     name: Windows verify & unsigned package
@@ -276,13 +284,6 @@ jobs:
           toolchain: 1.101.0
           components: clippy
 
-      - name: Cache pinned NSH CLI & huacnlee/cargo (Windows x86_64)
-        id: cache-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-tools
-          key: ci-tools-windows-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
-
       - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
@@ -292,28 +293,26 @@ jobs:
           $cargoDir = Join-Path $toolsDir "cargo"
           New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
 
-          if ("${{ steps.cache-tools.outputs.cache-hit }}" -ne "true") {
-            $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
-            $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
-            $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
-            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
-            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
-            $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
-            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
-              throw "NSH archive SHA-256 mismatch"
-            }
-            Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
-
-            $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
-            $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
-            Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
-            $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
-            if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
-              throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
-            }
-            Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
+          $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+          $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
+          $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
+          Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
+          Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
+          $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "NSH archive SHA-256 mismatch"
           }
+          Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
+
+          $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+          $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+          Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+          $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+          if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+          }
+          Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
 
           $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
           if (-not $nshExe) { throw "nsh.exe not found" }
@@ -322,6 +321,9 @@ jobs:
           $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
           $cargoBinDir = Join-Path $cargoHome "bin"
           New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$cargoBinDir;$env:Path"
+
           $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
           $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
           $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
@@ -332,23 +334,24 @@ jobs:
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
           [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
 
-          $verOut = (& $cargoTarget --version)
-          Write-Host $verOut
-          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut" }
+          $resolvedCargo = (Get-Command cargo.exe).Source
+          $verOut = (& cargo.exe --version)
+          Write-Host "cargo path: $resolvedCargo"
+          Write-Host "cargo version: $verOut"
+          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut ($resolvedCargo)" }
           & $nshExe.FullName --version
 
-      - name: Restore huacnlee/cargo cache (Windows)
+      - name: Restore huacnlee/cargo shared-deps cache (Windows)
         id: cache-cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
-          key: huacnlee-cargo-windows-v1-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-windows-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            huacnlee-cargo-windows-v1-
+            huacnlee-cargo-windows-v2-
 
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh
@@ -476,28 +479,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Trim post-build cache before saving (Windows budget 4.5 GiB uncompressed)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Trim post-build shared-deps cache before saving (main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python scripts/ci-trim-cargo-cache.py `
-            --max-targets-mib 4500 `
+            --subdir shared-deps `
+            --max-targets-mib 3000 `
             --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
 
-      - name: Save huacnlee/cargo cache (Windows)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Save huacnlee/cargo shared-deps cache (Windows, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
+            ~/.cargo/targets/shared-deps
           key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
 
   # ============================================================================
   # Android: separate parallel arm64-v8a & x86_64 debug-signed APK builds
-  # Each ABI keeps its own ~0.7 GiB compressed cache and runs ~2x faster
+  # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
   # ============================================================================
   android:
     name: Package Android APK (${{ matrix.abi }}, debug-signed)
@@ -526,13 +529,6 @@ jobs:
           toolchain: 1.101.0
           targets: ${{ matrix.rust_target }}
 
-      - name: Cache pinned NSH CLI & huacnlee/cargo (Windows x86_64)
-        id: cache-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-tools
-          key: ci-tools-windows-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
-
       - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
@@ -542,28 +538,26 @@ jobs:
           $cargoDir = Join-Path $toolsDir "cargo"
           New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
 
-          if ("${{ steps.cache-tools.outputs.cache-hit }}" -ne "true") {
-            $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
-            $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
-            $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
-            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
-            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
-            $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
-            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
-              throw "NSH archive SHA-256 mismatch"
-            }
-            Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
-
-            $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
-            $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
-            Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
-            $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
-            if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
-              throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
-            }
-            Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
+          $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+          $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
+          $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
+          Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
+          Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
+          $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "NSH archive SHA-256 mismatch"
           }
+          Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
+
+          $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+          $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+          Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+          $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+          if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+          }
+          Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
 
           $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
           if (-not $nshExe) { throw "nsh.exe not found" }
@@ -572,6 +566,9 @@ jobs:
           $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
           $cargoBinDir = Join-Path $cargoHome "bin"
           New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$cargoBinDir;$env:Path"
+
           $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
           $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
           $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
@@ -582,22 +579,23 @@ jobs:
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
           [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
 
-          $verOut = (& $cargoTarget --version)
-          Write-Host $verOut
-          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut" }
+          $resolvedCargo = (Get-Command cargo.exe).Source
+          $verOut = (& cargo.exe --version)
+          Write-Host "cargo path: $resolvedCargo"
+          Write-Host "cargo version: $verOut"
+          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut ($resolvedCargo)" }
 
-      - name: Restore huacnlee/cargo cache (Android ${{ matrix.abi }})
+      - name: Restore huacnlee/cargo shared-deps cache (Android ${{ matrix.abi }})
         id: cache-cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
-          key: huacnlee-cargo-android-${{ matrix.abi }}-v1-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'rust-toolchain.toml') }}
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-android-${{ matrix.abi }}-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            huacnlee-cargo-android-${{ matrix.abi }}-v1-
+            huacnlee-cargo-android-${{ matrix.abi }}-v2-
 
       - name: Ensure Android SDK platform 37 is installed
         shell: powershell
@@ -680,28 +678,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Trim post-build cache before saving (Android ${{ matrix.abi }} budget 2.5 GiB uncompressed)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Trim post-build shared-deps cache before saving (Android ${{ matrix.abi }}, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python scripts/ci-trim-cargo-cache.py `
-            --max-targets-mib 2500 `
+            --subdir shared-deps `
+            --max-targets-mib 2200 `
             --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
 
-      - name: Save huacnlee/cargo cache (Android ${{ matrix.abi }})
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Save huacnlee/cargo shared-deps cache (Android ${{ matrix.abi }}, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
+            ~/.cargo/targets/shared-deps
           key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
 
   # ============================================================================
   # macOS: DriverKit C++20 tests + ad-hoc arm64 cross-compile on macos-15-intel
-  # Keeps one ~1.0 GiB compressed cache
+  # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
   # ============================================================================
   macos:
     name: Package macOS arm64 (ad-hoc, cross-compiled on macos-15-intel)
@@ -720,35 +718,26 @@ jobs:
           toolchain: 1.101.0
           targets: aarch64-apple-darwin
 
-      - name: Cache pinned NSH CLI & huacnlee/cargo (macOS x86_64)
-        id: cache-tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ci-tools
-          key: ci-tools-macos-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
-
       - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
           tools_dir="$RUNNER_TEMP/ci-tools"
           mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
 
-          if [ "${{ steps.cache-tools.outputs.cache-hit }}" != "true" ]; then
-            nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-            nsh_tar="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz"
-            nsh_sha="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz.sha256"
-            curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz" -o "$nsh_tar"
-            curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz.sha256" -o "$nsh_sha"
-            test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
-            test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
-            tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
+          nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+          nsh_tar="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz"
+          nsh_sha="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz.sha256"
+          curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz" -o "$nsh_tar"
+          curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz.sha256" -o "$nsh_sha"
+          test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
+          test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
 
-            cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-apple-darwin.tar.gz"
-            cargo_tar="$RUNNER_TEMP/$cargo_asset"
-            curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
-            test "$(shasum -a 256 "$cargo_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$HUACNLEE_CARGO_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
-            tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
-          fi
+          cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-apple-darwin.tar.gz"
+          cargo_tar="$RUNNER_TEMP/$cargo_asset"
+          curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+          test "$(shasum -a 256 "$cargo_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$HUACNLEE_CARGO_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
 
           nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
@@ -756,31 +745,48 @@ jobs:
 
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           mkdir -p "$cargo_home/bin"
+          # Ensure ~/.cargo/bin precedes Homebrew rustup (/usr/local/bin/cargo).
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          export PATH="$cargo_home/bin:$PATH"
           cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
           test -n "$cargo_fork_bin"
-          if [ -x "$cargo_home/bin/cargo" ] && [ ! -e "$cargo_home/bin/cargo.rustup" ]; then
-            cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+          if { [ -e "$cargo_home/bin/cargo" ] || [ -L "$cargo_home/bin/cargo" ]; } && [ ! -e "$cargo_home/bin/cargo.rustup" ] && [ ! -L "$cargo_home/bin/cargo.rustup" ]; then
+            if [ -L "$cargo_home/bin/cargo" ]; then
+              ln -sfn "$(readlink "$cargo_home/bin/cargo")" "$cargo_home/bin/cargo.rustup"
+            else
+              cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+            fi
           fi
-          install -m 755 "$cargo_fork_bin" "$cargo_home/bin/cargo"
+          staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
+          install -m 755 "$cargo_fork_bin" "$staged"
+          mv -f "$staged" "$cargo_home/bin/cargo"
           printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
 
+          hash -r
+          cargo_path="$(command -v cargo)"
           cargo_ver="$(cargo --version)"
-          echo "$cargo_ver"
-          [[ "$cargo_ver" == *"huacnlee/cargo"* ]]
+          echo "cargo path: $cargo_path"
+          echo "cargo version: $cargo_ver"
+          case "$cargo_ver" in
+            *"huacnlee/cargo"*) ;;
+            *)
+              echo "ERROR: expected huacnlee/cargo, got: $cargo_ver ($cargo_path)" >&2
+              exit 1
+              ;;
+          esac
           "$nsh_bin" --version
 
-      - name: Restore huacnlee/cargo cache (macOS)
+      - name: Restore huacnlee/cargo shared-deps cache (macOS)
         id: cache-cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
-          key: huacnlee-cargo-macos-v1-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            huacnlee-cargo-macos-v1-
+            huacnlee-cargo-macos-v2-
 
       - name: Run iPadOS DriverKit protocol C++20 tests
         run: |
@@ -820,20 +826,91 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Trim post-build cache before saving (macOS budget 3.0 GiB uncompressed)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Trim post-build shared-deps cache before saving (macOS, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         run: |
           python3 scripts/ci-trim-cargo-cache.py \
-            --max-targets-mib 3000 \
+            --subdir shared-deps \
+            --max-targets-mib 2500 \
             --build-start-epoch "$CI_BUILD_START_EPOCH"
 
-      - name: Save huacnlee/cargo cache (macOS)
-        if: steps.cache-cargo.outputs.cache-hit != 'true'
+      - name: Save huacnlee/cargo shared-deps cache (macOS, main only)
+        if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/targets
+            ~/.cargo/targets/shared-deps
           key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
+  # ============================================================================
+  # Keep steady-state compressed cache footprint well under GitHub's 10 GiB cap
+  # by keeping only the newest main cache per platform after lockfile changes.
+  # Runs only on push to main with isolated actions:write permission.
+  # ============================================================================
+  prune-superseded-caches:
+    name: Prune superseded main caches
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && always()
+    needs: [linux, windows, android, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded main lockfile caches & report compressed usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          prefixes = (
+              "huacnlee-cargo-linux-v2-",
+              "huacnlee-cargo-windows-v2-",
+              "huacnlee-cargo-android-arm64-v8a-v2-",
+              "huacnlee-cargo-android-x86_64-v2-",
+              "huacnlee-cargo-macos-v2-",
+          )
+
+          def list_caches() -> list[dict]:
+              raw = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/caches?per_page=100", "--jq", ".actions_caches[] | @json"],
+                  text=True,
+              )
+              return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+          caches = list_caches()
+          deleted = 0
+          freed_bytes = 0
+          for prefix in prefixes:
+              matched = [
+                  c for c in caches
+                  if c.get("ref") == "refs/heads/main" and str(c.get("key", "")).startswith(prefix)
+              ]
+              matched.sort(key=lambda c: str(c.get("created_at", "")), reverse=True)
+              for old in matched[1:]:
+                  cid = old["id"]
+                  sz = int(old.get("size_in_bytes", 0))
+                  print(f"Deleting superseded cache {cid}: {old['key']} ({sz / 1048576:.1f} MiB compressed)")
+                  subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                      check=False,
+                      stdout=subprocess.DEVNULL,
+                  )
+                  deleted += 1
+                  freed_bytes += sz
+
+          remaining = list_caches()
+          total_mib = sum(int(c.get("size_in_bytes", 0)) for c in remaining) / 1048576
+          print(
+              f"Cache cleanup done: deleted {deleted} superseded entries ({freed_bytes / 1048576:.1f} MiB); "
+              f"repo total compressed cache: {total_mib:.1f} MiB / 10240.0 MiB ({total_mib / 10240.0 * 100:.1f}%)"
+          )
+          for c in sorted(remaining, key=lambda x: int(x.get("size_in_bytes", 0)), reverse=True):
+              print(f"  - {c['key']} [{c.get('ref')}]: {int(c.get('size_in_bytes', 0)) / 1048576:.1f} MiB")
+          PY

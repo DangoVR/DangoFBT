@@ -2,13 +2,14 @@
 """Post-build cache trimmer for huacnlee/cargo in GitHub Actions.
 
 Runs strictly AFTER all build/test/packaging steps finish and right before
-`actions/cache/save`, never during compilation (where `build.gc.enabled = false`
-prevents mid-build cache eviction and timeout loops).
+`actions/cache/save` (on `main` only), never during compilation (where
+`build.gc.enabled = false` prevents mid-build cache eviction and timeout loops).
 
-1. Removes disposable `incremental/` directories under `<cargo_home>/targets`.
-2. If `<cargo_home>/targets` still exceeds `--max-targets-mib`, prunes oldest
-   stale leaf artifacts strictly older than `--build-start-epoch - 60` so
+1. Removes disposable `incremental/` directories under `<cargo_home>/targets/<subdir>`.
+2. If `<cargo_home>/targets/<subdir>` still exceeds `--max-targets-mib`, prunes
+   oldest stale leaf artifacts strictly older than `--build-start-epoch - 60` so
    nothing compiled or updated by the current run is ever removed.
+3. Prints a per-profile uncompressed breakdown to make cache budgets auditable.
 """
 
 from __future__ import annotations
@@ -31,6 +32,22 @@ def dir_size_bytes(path: Path) -> int:
             except OSError:
                 pass
     return total
+
+
+def format_profile_breakdown(targets_dir: Path) -> str:
+    if not targets_dir.is_dir():
+        return "none"
+    mib = 1024 * 1024
+    parts: list[tuple[int, str]] = []
+    for entry in targets_dir.iterdir():
+        if entry.is_dir():
+            sz = dir_size_bytes(entry)
+            if sz > 0:
+                parts.append((sz, entry.name))
+    if not parts:
+        return "empty"
+    parts.sort(reverse=True)
+    return ", ".join(f"{name}={sz / mib:.1f} MiB" for sz, name in parts[:8])
 
 
 def remove_incremental_dirs(targets_dir: Path) -> tuple[int, int]:
@@ -81,7 +98,6 @@ def prune_stale_files(targets_dir: Path, max_bytes: int, cutoff_epoch: float) ->
         except OSError:
             pass
 
-    # Clean up empty directories left behind by pruning.
     for root, dirs, files in os.walk(targets_dir, topdown=False):
         if not dirs and not files:
             p = Path(root)
@@ -101,10 +117,15 @@ def main() -> int:
         help="Path to CARGO_HOME (defaults to $CARGO_HOME or ~/.cargo)",
     )
     parser.add_argument(
+        "--subdir",
+        default="shared-deps",
+        help="Subdirectory under <cargo_home>/targets to trim (default: shared-deps; '.' for all)",
+    )
+    parser.add_argument(
         "--max-targets-mib",
         type=int,
-        default=4096,
-        help="Soft post-build uncompressed MiB cap for <cargo_home>/targets",
+        default=3000,
+        help="Soft post-build uncompressed MiB cap for <cargo_home>/targets/<subdir>",
     )
     parser.add_argument(
         "--build-start-epoch",
@@ -115,8 +136,10 @@ def main() -> int:
     args = parser.parse_args()
 
     cargo_home = Path(args.cargo_home)
-    targets_dir = cargo_home / "targets"
+    targets_root = cargo_home / "targets"
+    targets_dir = targets_root if args.subdir in ("", ".") else targets_root / args.subdir
     before_bytes = dir_size_bytes(targets_dir)
+    all_targets_bytes = dir_size_bytes(targets_root)
 
     inc_dirs, inc_bytes = remove_incremental_dirs(targets_dir)
     max_bytes = max(1, args.max_targets_mib) * 1024 * 1024
@@ -126,16 +149,18 @@ def main() -> int:
     after_bytes = dir_size_bytes(targets_dir)
     registry_bytes = (
         dir_size_bytes(cargo_home / "registry" / "cache")
-        + dir_size_bytes(cargo_home / "registry" / "index")
         + dir_size_bytes(cargo_home / "git" / "db")
     )
     mib = 1024 * 1024
+    breakdown = format_profile_breakdown(targets_dir)
     print(
-        f"ci-trim-cargo-cache: targets {before_bytes / mib:.1f} MiB -> {after_bytes / mib:.1f} MiB "
-        f"(removed {inc_dirs} incremental dirs / {inc_bytes / mib:.1f} MiB, "
+        f"ci-trim-cargo-cache ({targets_dir}): {before_bytes / mib:.1f} MiB -> {after_bytes / mib:.1f} MiB "
+        f"(all targets: {all_targets_bytes / mib:.1f} MiB; "
+        f"removed {inc_dirs} incremental dirs / {inc_bytes / mib:.1f} MiB, "
         f"{stale_files} stale files / {stale_bytes / mib:.1f} MiB; "
-        f"cap {args.max_targets_mib} MiB; registry+git {registry_bytes / mib:.1f} MiB)"
+        f"cap {args.max_targets_mib} MiB; registry-cache+git {registry_bytes / mib:.1f} MiB)"
     )
+    print(f"ci-trim-cargo-cache breakdown: {breakdown}")
     return 0
 
 
