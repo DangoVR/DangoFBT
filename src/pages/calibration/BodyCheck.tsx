@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { Bone, ProfileEpoch, Translate } from "../../store";
-import { Badge, Button, Checkbox, Dialog, NumberInput, Select, StatusDot, Switch, type Status } from "../../ui";
+import { Badge, Button, Checkbox, Dialog, Icon, NumberInput, Select, StatusDot, Switch, Toggle, type Status } from "../../ui";
 
 const layerNames = ["physical", "game", "bindings"] as const;
 type Layer = typeof layerNames[number];
@@ -92,7 +92,7 @@ const jointNames: Record<string, string> = {
 
 const defaultSelection = (): Selection => ({
   bone: "LeftLowerLeg",
-  mode: "joint",
+  mode: "tape",
   hand: "right",
   tipCm: [0, 0, 0],
   tapeBone: null,
@@ -138,6 +138,9 @@ function distanceBreakdown(t: Translate, { distanceCm, horizontalCm }: Partial<R
 
 export interface BodyCheckController {
   available: () => boolean;
+  globalHosted: boolean;
+  hasDockedHost: () => boolean;
+  registerDockedHost: (active: () => boolean) => void;
   t: Translate;
   state: () => Snapshot["state"];
   active: () => boolean;
@@ -180,15 +183,28 @@ export function createBodyCheckController(options: {
   request: () => BodyCheckRequest | undefined;
   epoch: () => ProfileEpoch | null;
   onApplied?: () => void;
+  globalHost?: boolean;
   t: Translate;
 }): BodyCheckController {
   const t = options.t;
+  const globalHosted = options.globalHost === true;
   const selection = signal<Selection>(defaultSelection());
   const snapshot = signal<Snapshot>({ state: "off" });
   const layers = signal(defaultLayers());
   const confirmed = signal<number | null>(null);
   const applied = signal(false);
-  const panelOpen = signal(false);
+  const dockedHosts = signal<readonly (() => boolean)[]>([]);
+  const hasDockedHost = computed(() => dockedHosts().some((hostActive) => hostActive()));
+  const dockedOpen = signal(false);
+  const dialogOpen = signal(false);
+  const panelOpen = computed(() => (hasDockedHost() ? dockedOpen() : dialogOpen()));
+
+  function registerDockedHost(hostActive: () => boolean) {
+    dockedHosts.update((list) => [...list, hostActive]);
+    cleanup(() => {
+      dockedHosts.update((list) => list.filter((item) => item !== hostActive));
+    });
+  }
 
   const available = computed(() => Boolean(options.request()));
   const state = computed(() => snapshot().state);
@@ -286,7 +302,8 @@ export function createBodyCheckController(options: {
       const next = request(action, payload) as Snapshot;
       snapshot.set(next);
       if (next.state === "off") {
-        panelOpen.set(false);
+        dockedOpen.set(false);
+        dialogOpen.set(false);
         confirmed.set(null);
         layers.set({ ...layers(), preview: false });
         return;
@@ -313,7 +330,8 @@ export function createBodyCheckController(options: {
     layers.set(defaultLayers());
     confirmed.set(null);
     applied.set(false);
-    panelOpen.set(false);
+    dockedOpen.set(false);
+    dialogOpen.set(false);
   }
 
   cleanup(release);
@@ -339,7 +357,12 @@ export function createBodyCheckController(options: {
   });
 
   function start() {
-    panelOpen.set(true);
+    if (hasDockedHost()) {
+      dockedOpen.set(true);
+      dialogOpen.set(false);
+    } else {
+      dialogOpen.set(true);
+    }
     send("start");
   }
 
@@ -349,20 +372,31 @@ export function createBodyCheckController(options: {
     confirmed.set(null);
     applied.set(false);
     layers.set({ ...layers(), preview: false });
-    panelOpen.set(false);
+    dockedOpen.set(false);
+    dialogOpen.set(false);
   }
 
   function openPanel() {
-    if (state() !== "off") panelOpen.set(true);
+    if (state() === "off") return;
+    if (hasDockedHost()) {
+      dockedOpen.set(true);
+      dialogOpen.set(false);
+    } else {
+      dialogOpen.set(true);
+    }
   }
 
   function hidePanel() {
-    if (active()) panelOpen.set(false);
-    else stop();
+    if (active()) {
+      if (hasDockedHost()) dockedOpen.set(false);
+      else dialogOpen.set(false);
+    } else {
+      stop();
+    }
   }
 
   function dismissOverlay() {
-    if (active()) panelOpen.set(false);
+    if (active()) dialogOpen.set(false);
     else stop();
   }
 
@@ -399,6 +433,9 @@ export function createBodyCheckController(options: {
 
   return {
     available,
+    globalHosted,
+    hasDockedHost,
+    registerDockedHost,
     t,
     state,
     active,
@@ -470,6 +507,7 @@ export function BodyCheckHeaderAction(props: {
 export function BodyCheckActiveBar(props: {
   controller: BodyCheckController;
   showQuickLayers: boolean;
+  flush?: boolean;
   onBeforeLayoutChange?: () => void;
 }) {
   const ctrl = props.controller;
@@ -477,68 +515,102 @@ export function BodyCheckActiveBar(props: {
   return (
     <View
       testID="body-check-active-bar"
-      class="gap-2 rounded-lg border border-primary/50 bg-card px-3 py-2"
+      class={props.flush
+        ? "shrink-0 flex-row items-center gap-2.5 border-t border-primary/40 bg-card px-3 py-1.5"
+        : "shrink-0 flex-row items-center gap-2 rounded-lg border border-primary/40 bg-card px-2.5 py-1.5"}
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <StatusDot status={ctrl.statusTone()} class="shrink-0" />
-          <Text
-            testID="body-check-bar-summary"
-            accessibilityLiveRegion="polite"
-            class="min-w-0 flex-1 text-(length:--type-xs) tabular-nums text-foreground"
-          >
-            {ctrl.barSummary()}
-          </Text>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-1.5">
-          <Button
-            testID="body-check-open"
-            size="sm"
-            variant="secondary"
-            icon="sliders"
-            label={t("body-check-open-panel")}
-            onPress={() => {
-              props.onBeforeLayoutChange?.();
-              ctrl.openPanel();
-            }}
-          />
-          <Button
-            testID="body-check-stop"
-            size="sm"
-            variant="destructive"
-            label={t("body-check-stop")}
-            onPress={() => {
-              props.onBeforeLayoutChange?.();
-              ctrl.stop();
-            }}
-          />
-        </View>
+      <View class={`flex-1 flex-row items-center gap-1.5 ${props.showQuickLayers ? "min-w-28" : "min-w-0"}`}>
+        <StatusDot status={ctrl.statusTone()} class="shrink-0" />
+        <Text
+          testID="body-check-bar-summary"
+          accessibilityLiveRegion="polite"
+          style={{ numberOfLines: 1, textAlignVertical: "center" }}
+          class="min-w-0 flex-1 truncate text-(length:--type-xs) leading-tight tabular-nums text-foreground"
+        >
+          {ctrl.barSummary()}
+        </Text>
       </View>
       <If when={props.showQuickLayers}>
-        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 pt-2">
+        <View class="h-4 w-px shrink-0 bg-border" />
+        <Scroll horizontal class="min-w-0 max-w-full shrink" contentClass="flex-row items-center gap-1.5">
           <Each of={layerNames} key={(layer) => layer}>
-            {(layer) => (
-              <Switch
-                testID={`body-check-bar-${layer()}`}
-                size="sm"
-                label={t(`body-check-${layer()}`)}
-                disabled={ctrl.layers().preview}
-                checked={ctrl.layers().preview ? layer() === "physical" : ctrl.layers()[layer()]}
-                onChange={({ checked }) => ctrl.toggle(layer(), checked)}
-              />
-            )}
+            {(layer) => {
+              const active = () => (ctrl.layers().preview ? layer() === "physical" : ctrl.layers()[layer()]);
+              return (
+                <Toggle
+                  testID={`body-check-bar-${layer()}`}
+                  size="sm"
+                  class="min-h-0 h-7 shrink-0 gap-1.5 rounded-md px-2.5 py-0 pointer-coarse:min-h-10"
+                  disabled={ctrl.layers().preview}
+                  pressed={active()}
+                  accessibilityLabel={t(`body-check-${layer()}`)}
+                  onChange={({ pressed }) => ctrl.toggle(layer(), pressed)}
+                >
+                  <Icon
+                    name={active() ? "eye" : "eye-off"}
+                    size={12}
+                    tone={active() ? "ring" : "muted-foreground"}
+                  />
+                  <Text
+                    style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                    class={`text-(length:--type-xs) leading-tight ${active() ? "font-medium text-accent-foreground" : "text-muted-foreground"}`}
+                  >
+                    {t(`body-check-${layer()}`)}
+                  </Text>
+                </Toggle>
+              );
+            }}
           </Each>
           <If when={ctrl.hasChange()}>
-            <Switch
+            <Toggle
               testID="body-check-bar-preview"
               size="sm"
-              label={t("body-check-preview")}
-              checked={ctrl.layers().preview}
-              onChange={({ checked }) => ctrl.toggle("preview", checked)}
-            />
+              class="min-h-0 h-7 shrink-0 gap-1.5 rounded-md px-2.5 py-0 pointer-coarse:min-h-10"
+              pressed={ctrl.layers().preview}
+              accessibilityLabel={t("body-check-preview")}
+              onChange={({ pressed }) => ctrl.toggle("preview", pressed)}
+            >
+              <Icon
+                name={ctrl.layers().preview ? "eye" : "eye-off"}
+                size={12}
+                tone={ctrl.layers().preview ? "ring" : "muted-foreground"}
+              />
+              <Text
+                style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                class={`text-(length:--type-xs) leading-tight ${ctrl.layers().preview ? "font-medium text-accent-foreground" : "text-muted-foreground"}`}
+              >
+                {t("body-check-preview")}
+              </Text>
+            </Toggle>
           </If>
-        </View>
+        </Scroll>
       </If>
+      <View class="h-4 w-px shrink-0 bg-border" />
+      <View class="shrink-0 flex-row items-center gap-2">
+        <Button
+          testID="body-check-open"
+          size="sm"
+          variant="secondary"
+          icon="sliders"
+          class="min-h-0 h-7 rounded-md px-2.5 py-0 pointer-coarse:min-h-10"
+          label={t("body-check-open-panel")}
+          onPress={() => {
+            props.onBeforeLayoutChange?.();
+            ctrl.openPanel();
+          }}
+        />
+        <Button
+          testID="body-check-stop"
+          size="sm"
+          variant="destructive"
+          class="min-h-0 h-7 rounded-md px-2.5 py-0 pointer-coarse:min-h-10"
+          label={t("body-check-stop")}
+          onPress={() => {
+            props.onBeforeLayoutChange?.();
+            ctrl.stop();
+          }}
+        />
+      </View>
     </View>
   );
 }

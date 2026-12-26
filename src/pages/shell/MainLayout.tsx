@@ -22,6 +22,8 @@ export interface MainLayoutProps extends Pick<
   sidebarWidth?: number;
   /** Persists a newly committed desktop Home right sidebar width. */
   onSidebarWidthChange?: (width: number) => void;
+  /** Optional slim global VR compare bar rendered at the bottom of the shell. */
+  bodyCheckBar?: JSX.Element;
   /** The current route owns its scrolling; resizes don't remount the page. */
   children?: JSX.Element;
 }
@@ -123,6 +125,7 @@ export function MainLayout(props: MainLayoutProps) {
           </If>
         </View>
       </View>
+      {props.bodyCheckBar}
       <If when={compact() && !wizard()}>
         <Navbar router={props.router} t={props.store.t} recordings={!!props.motion} compact />
       </If>

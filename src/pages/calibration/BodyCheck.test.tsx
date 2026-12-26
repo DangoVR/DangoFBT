@@ -2,14 +2,22 @@ import { NativeI18n } from "dangofbt-native";
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./BodyCheck.harness.tsx";
+const globalFixture = "../../test/fixtures/bodyCheckGlobal.tsx";
 const desktop = { width: 1080, height: 900, platform: "linux", reducedMotion: true, clock: {}, host: {} } as const;
 const message = (key: string, args?: Record<string, string>) => NativeI18n.format("en", `body-check-${key}`, args);
 
-test("compact VR check starts at the left knee and closing the dialog keeps comparison active for live proportion edits", async () => {
+async function switchToJointMode(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:body-check-mode");
+  await app.press(`role:option[${message("joint")}]`);
+  await app.waitFor("id:body-check-target");
+}
+
+test("compact VR check starts in free tape mode and closing the dialog keeps comparison active for live proportion edits", async () => {
   const app = await open(fixture, { ...desktop, width: 390, height: 540 });
   await app.press("id:body-check-start");
   await app.waitFor(`text:${message("waiting")}`);
-  expect(app.shows(`text:${message("knee", { side: "Left" })}`)).toBe(true);
+  expect(app.shows("id:body-check-tape-card")).toBe(true);
+  expect(app.shows(`text:${message("tape-free")}`)).toBe(true);
   const stop = app.layout("id:body-check-stop")!;
   const hide = app.layout("id:body-check-hide")!;
   expect(stop.clipped).toBe(false);
@@ -37,7 +45,7 @@ test("compact VR check starts at the left knee and closing the dialog keeps comp
   await app.waitFor("id:body-check-active-bar");
   await app.press("id:body-check-stop");
   await app.waitFor("id:body-check-start");
-  await app.waitFor("text:right joint LeftLowerLeg 0,0,0");
+  await app.waitFor("text:right tape FREE 0,0,0");
   const stopped = app.texts().find((line) => line.startsWith("Stops 1 · Reads "));
   expect(stopped).toBeDefined();
   await app.clock!.runFor(600);
@@ -79,10 +87,17 @@ test("wide VR check docks beside proportions for live editing and survives switc
   expect(app.shows("id:body-check-panel")).toBe(true);
   expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
 
-  // Switching to the 3D preview tab keeps VR comparison active and exposes quick layer toggles.
+  // Switching to the 3D preview tab keeps VR comparison active and exposes single-row quick layer toggles.
   await app.press(`role:tab[${message("preview-tab")}]`);
   await app.waitFor("id:skeleton-slot-placeholder");
   await app.waitFor("id:body-check-active-bar");
+  const bar = app.layout("id:body-check-active-bar")!;
+  const gameToggle = app.layout("id:body-check-bar-game")!;
+  const stopBtn = app.layout("id:body-check-stop")!;
+  expect(bar.height).toBeLessThanOrEqual(46);
+  expect(Math.abs(gameToggle.y - stopBtn.y)).toBeLessThanOrEqual(4);
+  expect(gameToggle.clipped).toBe(false);
+  expect(stopBtn.clipped).toBe(false);
   expect(app.shows("id:body-check-bar-summary")).toBe(true);
   expect(app.shows("id:body-check-bar-game")).toBe(true);
   expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
@@ -135,6 +150,8 @@ test("a trigger mark stays separate from live heights and can be saved after con
 test("the probe uses the selected joint and holds typed contact offsets to the controller range", async () => {
   const app = await open(fixture, desktop);
   await app.press("id:body-check-start");
+  await switchToJointMode(app);
+  expect(app.shows(`text:${message("knee", { side: "Left" })}`)).toBe(true);
   await app.press("id:body-check-target");
   await app.press(`role:option[${message("hip", { side: "Right" })}]`);
   if (app.layout("id:body-check-tip-Z")!.clipped) await app.scroll("id:body-check-scroll", 1200);
@@ -147,6 +164,7 @@ test("the probe uses the selected joint and holds typed contact offsets to the c
 test("layer switches preserve the physical measurement and a new mark revokes confirmation", async () => {
   const app = await open(fixture, { ...desktop, height: 1280 });
   await app.press("id:body-check-start");
+  await switchToJointMode(app);
   const frame = {
     state: "ready", sample: 5, marked: ["LeftLowerLeg", "LeftFoot"],
     mark: { probeCm: 47, targetCm: 48, deltaCm: -1 },
@@ -189,6 +207,7 @@ test("layer switches preserve the physical measurement and a new mark revokes co
 test("inconsistent joint marks can be cleared but never applied", async () => {
   const app = await open(fixture, { ...desktop, height: 1280 });
   await app.press("id:body-check-start");
+  await switchToJointMode(app);
   await app.host.send("frame", {
     state: "ready", sample: 8, marked: ["LeftLowerLeg", "LeftFoot"],
     counts: { LeftLowerLeg: 4, LeftFoot: 3 },
@@ -206,6 +225,7 @@ test("inconsistent joint marks can be cleared but never applied", async () => {
 test("unchanged widths, torso and conflicting limbs remain visible without authorizing a change", async () => {
   const app = await open(fixture, { ...desktop, height: 1600 });
   await app.press("id:body-check-start");
+  await switchToJointMode(app);
   const counts = { LeftUpperArm: 4, RightUpperArm: 3, LeftLowerArm: 3, RightLowerArm: 3,
     LeftUpperLeg: 3, RightUpperLeg: 3, UpperChest: 3, Hip: 2 };
   const stable = { count: 3, spread: 0.007, confidence: "stable" };
@@ -296,11 +316,9 @@ test("an ended native session closes the panel and stops reading", async () => {
   expect(app.texts()).toContain(stopped);
 });
 
-test("free tape mode displays live 3D span, vertical/horizontal axes, and applies targeted hip width", async () => {
+test("free tape mode is selected by default, displays live 3D span and axes, and applies targeted hip width", async () => {
   const app = await open(fixture, { ...desktop, height: 1280 });
   await app.press("id:body-check-start");
-  await app.press("id:body-check-mode");
-  await app.press(`role:option[${message("tape")}]`);
   await app.waitFor("id:body-check-tape-card");
   expect(app.shows("text:right tape FREE 0,0,0")).toBe(true);
 
@@ -332,6 +350,7 @@ test("free tape mode displays live 3D span, vertical/horizontal axes, and applie
 test("FOOT_SHIFT rows render localized label and signed negative centimetre values cleanly", async () => {
   const app = await open(fixture, { ...desktop, height: 1280 });
   await app.press("id:body-check-start");
+  await switchToJointMode(app);
   await app.host.send("frame", {
     state: "ready",
     sample: 21,
@@ -361,4 +380,114 @@ test("FOOT_SHIFT rows render localized label and signed negative centimetre valu
   await app.press("id:body-check-apply");
   await app.waitFor(`text:${message("applied")}`);
   await app.press("id:body-check-stop");
+});
+
+test("global VR compare persists across Settings navigation, shows a slim single-row bar at the bottom, and opens a dialog outside Body Proportions", async () => {
+  const app = await open(globalFixture, { ...desktop, width: 1280, height: 800, host: { params: { locale: "zh-Hans", theme: "dango-dark" } } });
+  const zh = (key: string) => NativeI18n.format("zh-Hans", `body-check-${key}`);
+
+  await app.press("id:body-check-start");
+  await app.waitFor("id:body-check-panel");
+  expect(app.shows("id:body-check-tape-card")).toBe(true);
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+
+  // Switch docked right pane to 3D preview -> single-row slim bar appears at the bottom of the shell.
+  await app.press(`role:tab[${zh("preview-tab")}]`);
+  await app.waitFor("id:skeleton-slot-placeholder");
+  await app.waitFor("id:body-check-active-bar");
+
+  const topBar = app.layout("id:top-bar")!;
+  const bar = app.layout("id:body-check-active-bar")!;
+  const physical = app.layout("id:body-check-bar-physical")!;
+  const game = app.layout("id:body-check-bar-game")!;
+  const bindings = app.layout("id:body-check-bar-bindings")!;
+  const openBtn = app.layout("id:body-check-open")!;
+  const stopBtn = app.layout("id:body-check-stop")!;
+
+  expect(bar.y).toBeGreaterThan(topBar.y + topBar.height + 400);
+  expect(bar.y + bar.height).toBeGreaterThanOrEqual(798);
+  expect(bar.y + bar.height).toBeLessThanOrEqual(800);
+  expect(bar.height).toBeLessThanOrEqual(46);
+  for (const item of [physical, game, bindings, openBtn, stopBtn]) {
+    expect(item.clipped).toBe(false);
+    expect(Math.abs(item.y - stopBtn.y)).toBeLessThanOrEqual(4);
+    expect(item.x + item.width).toBeLessThanOrEqual(1280);
+  }
+
+  // Navigate to Settings -> VR compare stays active globally without stopping or popping up a modal.
+  await app.host.send("navigate", { route: "/settings/tracking" });
+  await app.waitFor("id:other-route-page");
+  expect(app.shows("id:body-check-active-bar")).toBe(true);
+  expect(app.shows("id:body-check-scroll")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Toggle layers directly from the global slim bar while on Settings.
+  await app.press("id:body-check-bar-game");
+  expect(app.texts()).toContain("Layers physical game · Applied 0");
+
+  // Clicking Show panel on Settings opens the floating BodyCheckDialog over Settings.
+  await app.press("id:body-check-open");
+  await app.waitFor("id:body-check-scroll");
+  expect(app.shows("id:body-check-tape-card")).toBe(true);
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+
+  // Escape dismisses the dialog back to the slim bar while keeping VR compare running.
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:body-check-active-bar");
+  expect(app.shows("id:body-check-scroll")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Return to Body Proportions, re-open docked panel, then navigate directly to Settings ->
+  // docked panel collapses cleanly into the global slim bar with no modal popup.
+  await app.host.send("navigate", { route: "/onboarding/body-proportions/manual", alonePage: true });
+  await app.waitFor("id:body-check-active-bar");
+  await app.press("id:body-check-open");
+  await app.waitFor("id:body-check-panel");
+  expect(app.shows("id:body-check-active-bar")).toBe(false);
+
+  await app.host.send("navigate", { route: "/settings/game-offsets" });
+  await app.waitFor("id:other-route-page");
+  await app.waitFor("id:body-check-active-bar");
+  expect(app.shows("id:body-check-scroll")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("Stops 0 · Reads "))).toBe(true);
+
+  // Explicit Stop ends the global VR compare session cleanly.
+  await app.press("id:body-check-stop");
+  await app.waitFor("id:body-check-active-bar", { state: "gone" });
+  expect(app.texts().some((line) => line.startsWith("Stops 1 · Reads "))).toBe(true);
+});
+
+test("global slim bar stays single-row and unclipped at 1024px in English light theme and hides quick layers on narrow viewports", async () => {
+  const wide = await open(globalFixture, { ...desktop, width: 1024, height: 768, host: { params: { locale: "en", theme: "hanami" } } });
+  await wide.press("id:body-check-start");
+  await wide.waitFor("id:body-check-panel");
+  await wide.host.send("frame", {
+    state: "ready",
+    sample: 4,
+    tapeLast: { distanceCm: 31.2, dyCm: 0.4, horizontalCm: 31.2 },
+    lengths: [{ bone: "HIPS_WIDTH", before: 0.27, after: 0.312, count: 1, spread: 0.0, confidence: "single" }],
+  });
+  await wide.clock!.runFor(210);
+  await wide.press(`role:tab[${message("preview-tab")}]`);
+  await wide.waitFor("id:body-check-active-bar");
+
+  const bar = wide.layout("id:body-check-active-bar")!;
+  const openBtn = wide.layout("id:body-check-open")!;
+  const stopBtn = wide.layout("id:body-check-stop")!;
+  expect(bar.height).toBeLessThanOrEqual(46);
+  expect(openBtn.clipped).toBe(false);
+  expect(stopBtn.clipped).toBe(false);
+  expect(stopBtn.x + stopBtn.width).toBeLessThanOrEqual(1024);
+
+  const narrow = await open(globalFixture, { ...desktop, width: 760, height: 640, host: { params: { locale: "zh-Hans", theme: "dango-dark" } } });
+  await narrow.press("id:body-check-start");
+  await narrow.waitFor("id:body-check-scroll");
+  await narrow.press("id:body-check-hide");
+  await narrow.waitFor("id:body-check-active-bar");
+  expect(narrow.shows("id:body-check-bar-physical")).toBe(false);
+  const narrowBar = narrow.layout("id:body-check-active-bar")!;
+  const narrowStop = narrow.layout("id:body-check-stop")!;
+  expect(narrowBar.height).toBeLessThanOrEqual(46);
+  expect(narrowStop.clipped).toBe(false);
+  expect(narrowStop.x + narrowStop.width).toBeLessThanOrEqual(760);
 });

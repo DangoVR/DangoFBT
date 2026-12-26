@@ -22,6 +22,7 @@ export interface BodyProportionsGameOffsetsPageProps {
 /** Hosts Game Offsets directly inside the Body Proportions workspace with shared VR BodyCheck continuity. */
 export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsetsPageProps) {
   const dockedBodyCheck = computed(() => windowSize().width >= 1024);
+  props.bodyCheckController?.registerDockedHost(() => dockedBodyCheck());
   const showDockedBodyCheck = computed(() =>
     Boolean(props.bodyCheckController?.available() && dockedBodyCheck()
       && props.bodyCheckController.state() !== "off" && props.bodyCheckController.panelOpen()),
@@ -48,7 +49,7 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
         bodyCheck={props.bodyCheckController}
         onBeforeLayoutChange={animatePane}
       />
-      <If when={showActiveBodyCheckBar() ? props.bodyCheckController ?? null : null}>
+      <If when={!props.bodyCheckController?.globalHosted && showActiveBodyCheckBar() ? props.bodyCheckController ?? null : null}>
         {(ctrl) => (
           <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
             <BodyCheckActiveBar
@@ -100,7 +101,7 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
           />
         )}
       />
-      <If when={props.bodyCheckController?.available() && !dockedBodyCheck() ? props.bodyCheckController : null}>
+      <If when={!props.bodyCheckController?.globalHosted && props.bodyCheckController?.available() && !dockedBodyCheck() ? props.bodyCheckController : null}>
         {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
       </If>
     </View>

@@ -211,6 +211,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         return null;
     }
   });
+  bodyCheck?.registerDockedHost(() => dockedLayout() && phase() === null);
 
   const eye = () => props.eyeHeightMetres ?? props.heightCalibration?.eyeHeightMetres ?? defaultStandingHeight * eyeHeightRatio;
   const skeletonEye = () => props.skeletonEyeHeightMetres ?? eye();
@@ -478,7 +479,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
             previewOnLeft = bounds.origin.x > 0;
           }}
         >
-          <If when={showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
+          <If when={!bodyCheck?.globalHosted && showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
           {(ctrl) => (
             <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
               <BodyCheckActiveBar
@@ -980,7 +981,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           </If>
         </View>
       </If>
-      <If when={bodyCheck?.available() && !dockedLayout() ? bodyCheck : null}>
+      <If when={!bodyCheck?.globalHosted && bodyCheck?.available() && !dockedLayout() ? bodyCheck : null}>
         {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
       </If>
       </View>

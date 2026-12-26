@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import type { GuideMotion } from "../../components/Viewport3D";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import {
@@ -15,6 +15,7 @@ import {
   PROPORTIONS_PREVIEW_MAX_WIDTH,
   PROPORTIONS_PREVIEW_MIN_WIDTH,
   Switch,
+  Tabs,
   type Status,
 } from "../../ui";
 import type { ProfileEpoch } from "../../store";
@@ -131,6 +132,22 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     onCommit: (width) => props.onPreviewWidthChange?.(width),
   });
   const bodyCheck = props.bodyCheckController;
+  bodyCheck?.registerDockedHost(() => dockedLayout() && Boolean(props.skeletonSlot));
+  const showDockedBodyCheck = computed(() =>
+    Boolean(bodyCheck?.available() && dockedLayout() && Boolean(props.skeletonSlot)
+      && bodyCheck.state() !== "off" && bodyCheck.panelOpen()),
+  );
+  const showBodyCheckTabs = computed(() =>
+    Boolean(props.skeletonSlot && bodyCheck?.available() && dockedLayout() && bodyCheck.active()),
+  );
+  const showActiveBodyCheckBar = computed(() =>
+    Boolean(bodyCheck?.available() && bodyCheck.active() && !bodyCheck.panelOpen()),
+  );
+  const animatePane = () => {
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    }
+  };
 
   const ab = () => props.autobone ?? null;
   const phase = () => ab()?.phase ?? "idle";
@@ -731,12 +748,13 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           t={t}
           disabled={phase() === "recording" || phase() === "processing"}
           bodyCheck={bodyCheck}
+          onBeforeLayoutChange={animatePane}
         />
       </If>
-      <If when={bodyCheck?.available() && bodyCheck.active() && !bodyCheck.panelOpen() ? bodyCheck : null}>
+      <If when={!bodyCheck?.globalHosted && showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
         {(ctrl) => (
           <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
-            <BodyCheckActiveBar controller={ctrl()} showQuickLayers={false} />
+            <BodyCheckActiveBar controller={ctrl()} showQuickLayers={dockedLayout()} onBeforeLayoutChange={animatePane} />
           </View>
         )}
       </If>
@@ -790,22 +808,49 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           <View
             testID="auto-preview-pane"
             style={dockedLayout() ? { width: previewPane.width() } : undefined}
-            class={`relative shrink-0 border-border bg-viewport ${
+            class={`relative shrink-0 flex-col border-border bg-background ${
               dockedLayout() ? "h-auto border-t-0" : "h-64 w-full border-t"
             }`}
           >
-            <If when={bodyCheck?.available() && bodyCheck.state() !== "off" && bodyCheck.panelOpen() ? bodyCheck : null} else={(
-              <View class="min-h-0 flex-1">
+            <If when={showBodyCheckTabs() ? bodyCheck ?? null : null}>
+              {(ctrl) => (
+                <View class="shrink-0 border-b border-border px-3 py-2">
+                  <Tabs
+                    testID="body-check-pane-tabs"
+                    size="sm"
+                    options={[
+                      { value: "vr", label: t("body-check-panel-tab") },
+                      { value: "preview", label: t("body-check-preview-tab") },
+                    ]}
+                    value={ctrl().panelOpen() ? "vr" : "preview"}
+                    onChange={({ value }) => {
+                      animatePane();
+                      if (value === "vr") ctrl().openPanel();
+                      else ctrl().hidePanel();
+                    }}
+                  />
+                </View>
+              )}
+            </If>
+            <If when={showDockedBodyCheck() ? bodyCheck ?? null : null} else={(
+              <View class="min-h-0 flex-1 bg-viewport">
                 {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
               </View>
             )}>
-              {(ctrl) => <BodyCheckPanel controller={ctrl()} showHeader showHide />}
+              {(ctrl) => (
+                <BodyCheckPanel
+                  controller={ctrl()}
+                  showHeader={!showBodyCheckTabs()}
+                  showHide={false}
+                  onBeforeLayoutChange={animatePane}
+                />
+              )}
             </If>
           </View>
         </View>
       </If>
-      <If when={bodyCheck?.available() && !props.skeletonSlot ? bodyCheck : null}>
-        {(ctrl) => <BodyCheckDialog controller={ctrl()} />}
+      <If when={!bodyCheck?.globalHosted && bodyCheck?.available() && (!dockedLayout() || !props.skeletonSlot) ? bodyCheck : null}>
+        {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
       </If>
     </View>
   );

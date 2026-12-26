@@ -574,6 +574,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     t,
   });
   const dockedBodyCheck = computed(() => windowSize().width >= 1024);
+  bodyCheck.registerDockedHost(() => dockedBodyCheck());
   let previewOnLeft = false;
   const previewPane = createResizablePaneWidth({
     controlledWidth: () => props.previewWidth,
@@ -872,7 +873,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           <If when={!props.onChangeProportions}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>
-          <If when={showActiveBodyCheckBar()}>
+          <If when={!bodyCheck.globalHosted && showActiveBodyCheckBar()}>
             <BodyCheckActiveBar
               controller={bodyCheck}
               showQuickLayers={showQuickLayersInBar()}
@@ -1009,7 +1010,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           </If>
         </View>
       </If>
-      <If when={bodyCheck.available() && !dockedBodyCheck()}>
+      <If when={!bodyCheck.globalHosted && bodyCheck.available() && !dockedBodyCheck()}>
         <BodyCheckDialog controller={bodyCheck} onBeforeLayoutChange={animatePane} />
       </If>
       </View>

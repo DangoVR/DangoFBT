@@ -45,6 +45,11 @@ export { BodyProportionsAutoPage } from "./BodyProportionsAutoPage";
 export type { BodyProportionsAutoPageProps } from "./BodyProportionsAutoPage";
 export { BodyProportionsGameOffsetsPage } from "./BodyProportionsGameOffsetsPage";
 export type { BodyProportionsGameOffsetsPageProps } from "./BodyProportionsGameOffsetsPage";
-export { createBodyCheckController, type BodyCheckController } from "./BodyCheck";
+export {
+  BodyCheckActiveBar,
+  BodyCheckDialog,
+  createBodyCheckController,
+  type BodyCheckController,
+} from "./BodyCheck";
 export { ProportionsWorkspaceBar, type ProportionsWorkspaceBarProps, type ProportionsWorkspaceTab } from "./ProportionsWorkspaceBar";
 export type { CalibrationPageProps, MountingAvailability } from "./CalibrationLayout";

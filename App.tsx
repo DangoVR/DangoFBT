@@ -39,6 +39,8 @@ import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff, ty
 import { BodyAssignmentPage } from "./src/pages/assignment";
 import {
   AutoMountingPage,
+  BodyCheckActiveBar,
+  BodyCheckDialog,
   BodyProportionsAutoPage,
   BodyProportionsGameOffsetsPage,
   BodyProportionsManualPage,
@@ -1226,19 +1228,16 @@ export function App(props: AppProps) {
         request: () => (action, options) => nativeHandle.session.bodyCheck(action, options),
         epoch: () => store.profileEpoch(),
         onApplied: () => proportions?.refresh(),
+        globalHost: true,
         t: store.t,
       })
     : undefined;
 
-  if (sharedBodyCheck) {
-    effect(() => {
-      if (!currentRoute().startsWith("/onboarding/body-proportions/")) {
-        untracked(() => {
-          if (sharedBodyCheck.active()) sharedBodyCheck.stop();
-        });
-      }
-    });
-  }
+  const animateBodyCheck = () => {
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    }
+  };
 
   const renderOnboardingHandoff = (handoff: OnboardingHandoff) => {
     switch (handoff.route) {
@@ -1908,6 +1907,16 @@ export function App(props: AppProps) {
         dateFormat={() => settings?.values?.()?.dateFormat}
         serialBackground={settings?.serialBackgroundStatus}
         onDisconnectSerial={settings?.disconnectSerial}
+        bodyCheckBar={sharedBodyCheck ? (
+          <If when={sharedBodyCheck.available() && sharedBodyCheck.active() && !sharedBodyCheck.panelOpen()}>
+            <BodyCheckActiveBar
+              controller={sharedBodyCheck}
+              flush
+              showQuickLayers={windowSize().width >= 1024}
+              onBeforeLayoutChange={animateBodyCheck}
+            />
+          </If>
+        ) : undefined}
         updateBanner={(
           <If when={platform.os === "linux" && store.linuxUdevRulesMissing?.() === true && !udevBannerDismissed()}>
             <View testID="linux-udev-banner" class="gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">
@@ -2005,6 +2014,9 @@ export function App(props: AppProps) {
           proportions?.refresh();
         }}
       />
+      <If when={sharedBodyCheck && sharedBodyCheck.available() && !sharedBodyCheck.hasDockedHost() ? sharedBodyCheck : null}>
+        {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animateBodyCheck} />}
+      </If>
       <If when={nativeHandle !== null && supportsSteamVrOutputs(capabilities) && !startupError()}>
         <DriverUpdateDialog
           t={store.t}
