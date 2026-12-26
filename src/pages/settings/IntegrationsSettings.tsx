@@ -2,7 +2,7 @@ import { computed, Scroll, signal, Text, View } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { AppRouter, Bone, Translate } from "../../store";
-import { Button, Card, Checkbox, Dialog, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
+import { Badge, Button, Card, Checkbox, Dialog, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createAction,
   createSettingsForm,
@@ -906,7 +906,19 @@ export function DriverSettings(props: IntegrationProps) {
 
         <SettingsGroup
           title={t("settings-driver-controller_fallback-group")}
+          badge={<Badge testID="controller-fallback-beta-badge" status="warning" label={t("settings-driver-controller_fallback-beta_badge")} />}
           description={t("settings-driver-controller_fallback-description")}
+          details={(
+            <View
+              testID="controller-fallback-beta-notice"
+              class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2"
+            >
+              <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
+                {t("settings-driver-controller_fallback-beta_notice")}
+              </Text>
+            </View>
+          )}
         >
           <SettingsField
             inlineControl

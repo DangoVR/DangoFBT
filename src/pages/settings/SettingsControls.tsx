@@ -81,11 +81,12 @@ export function createSettingsForm(props: SettingsFormProps): SettingsForm {
   };
 }
 
-export function SettingsSectionDivider(props: { title: string }) {
+export function SettingsSectionDivider(props: { title: string; badge?: JSX.Element }) {
   return (
-    <View class="flex-row items-center gap-3 pt-1">
+    <View class="flex-row items-center gap-2 pt-1">
       <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
-      <View class="h-px flex-1 bg-border" />
+      {props.badge}
+      <View class="ms-1 h-px flex-1 bg-border" />
     </View>
   );
 }
@@ -96,6 +97,7 @@ export function SettingsSectionDivider(props: { title: string }) {
  */
 export function SettingsGroup(props: {
   title?: string;
+  badge?: JSX.Element;
   description?: string;
   details?: JSX.Element;
   children?: JSX.Element;
@@ -107,7 +109,7 @@ export function SettingsGroup(props: {
       <If when={props.title || props.description || props.details}>
         <View class="min-w-0 gap-1.5 px-1">
           <If when={props.title}>
-            {(title) => <SettingsSectionDivider title={title()} />}
+            {(title) => <SettingsSectionDivider title={title()} badge={props.badge} />}
           </If>
           <If when={props.description}>
             {(desc) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}

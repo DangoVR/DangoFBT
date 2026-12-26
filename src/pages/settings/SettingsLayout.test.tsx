@@ -37,6 +37,9 @@ test("Bone Routing opens Game offsets in Body Proportions workspace and Settings
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1200, height: 1060, platform: "linux" });
   await app.press("id:nav-/settings");
   expect(app.accessibility("id:settings-nav--settings-game-offsets")).toBeNull();
+  await app.press("id:settings-nav--settings-driver");
+  await app.waitFor("id:controller-fallback-beta-badge");
+  expect(app.shows("id:controller-fallback-beta-notice")).toBe(true);
   await app.press("id:settings-nav--settings-routing");
   await app.press("id:routing-game-offsets");
   await app.waitFor("id:body-proportions-game-offsets");
