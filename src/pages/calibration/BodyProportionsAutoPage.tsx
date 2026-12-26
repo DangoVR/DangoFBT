@@ -763,8 +763,15 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
         else={
           <CalibrationLayout
             title={t("onboarding-automatic_proportions-title")}
+            badge={<Badge testID="autobone-beta-badge" status="warning" label={t("calibration-autobone-beta_badge")} />}
             description={phase() === "idle" ? t("calibration-autobone-intro") : undefined}
           >
+            <View testID="autobone-beta-notice" class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+              <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
+              <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
+                {t("calibration-autobone-beta_notice")}
+              </Text>
+            </View>
             {content}
           </CalibrationLayout>
         }
@@ -781,12 +788,21 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           >
             <Scroll class="min-h-0 flex-1" contentClass="w-full max-w-3xl self-center gap-5 p-4">
               <View class="gap-2">
-                <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
-                  {t("onboarding-automatic_proportions-title")}
-                </Text>
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
+                    {t("onboarding-automatic_proportions-title")}
+                  </Text>
+                  <Badge testID="autobone-beta-badge" status="warning" label={t("calibration-autobone-beta_badge")} />
+                </View>
                 <If when={phase() === "idle"}>
                   <Text class="text-muted-foreground">{t("calibration-autobone-intro")}</Text>
                 </If>
+                <View testID="autobone-beta-notice" class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+                  <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
+                  <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
+                    {t("calibration-autobone-beta_notice")}
+                  </Text>
+                </View>
               </View>
               {content}
             </Scroll>

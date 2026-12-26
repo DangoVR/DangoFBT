@@ -207,6 +207,10 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   });
 
   await app.waitFor("id:autobone-start");
+  expect(app.shows("id:autobone-beta-badge")).toBe(true);
+  expect(app.shows("id:autobone-beta-notice")).toBe(true);
+  expect(app.layout("id:autobone-beta-badge")!.clipped).toBe(false);
+  expect(app.layout("id:autobone-beta-notice")!.clipped).toBe(false);
   expect(app.texts().some((text) => text.includes("173.0"))).toBe(true);
   await app.press("id:ab-set-missing");
   await app.waitFor("id:autobone-assign");
