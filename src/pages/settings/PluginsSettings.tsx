@@ -29,6 +29,7 @@ interface ExtensionRow {
   readonly inStore: boolean;
   readonly disabled: boolean;
   readonly uninstalled: boolean;
+  readonly revoked: boolean;
   readonly pendingBuild: number | undefined;
   readonly loaded: ExtensionInfo | undefined;
 }
@@ -54,6 +55,9 @@ function extensionStateLabelKey(state: string): string {
 }
 
 function extensionPill(row: ExtensionRow): { tone: StatusPillTone; labelKey: string } {
+  if (row.revoked) {
+    return { tone: "destructive", labelKey: "settings-plugins-state-uninstalling" };
+  }
   if (row.uninstalled) {
     return { tone: "warning", labelKey: "settings-plugins-state-uninstalling" };
   }
@@ -83,6 +87,7 @@ function extensionPill(row: ExtensionRow): { tone: StatusPillTone; labelKey: str
 
 /** Whether the store differs from what this session loaded: the change waits for a restart. */
 function waitsForRestart(row: ExtensionRow): boolean {
+  if (row.revoked) return row.loaded !== undefined || row.inStore;
   if (row.uninstalled) return row.loaded !== undefined;
   if (!row.inStore) return false;
   if (row.disabled) return row.loaded !== undefined;
@@ -98,8 +103,10 @@ export function PluginsSettings(props: SettingsFormProps) {
   const extensionPanels = computed(() => settingsPluginPanels());
   const extensionStore = computed(() => props.settings?.extensionStore?.() ?? NO_EXTENSIONS);
   const extensionStoreError = computed(() => props.settings?.extensionStoreError?.() ?? null);
+  const revokedExtensionIds = computed(() => new Set(props.settings?.revokedExtensions?.() ?? []));
   const extensionRows = computed(() => {
     const removed = sessionUninstalledIds();
+    const revoked = revokedExtensionIds();
     const rows = new Map<string, ExtensionRow>();
     for (const entry of extensionStore()) {
       rows.set(entry.id, {
@@ -107,6 +114,7 @@ export function PluginsSettings(props: SettingsFormProps) {
         inStore: true,
         disabled: entry.disabled,
         uninstalled: false,
+        revoked: revoked.has(entry.id),
         pendingBuild: entry.pendingBuild,
         loaded: undefined,
       });
@@ -119,6 +127,7 @@ export function PluginsSettings(props: SettingsFormProps) {
         inStore: existing !== undefined,
         disabled: existing?.disabled ?? uninstalled,
         uninstalled,
+        revoked: revoked.has(ext.id),
         pendingBuild: existing?.pendingBuild,
         loaded: ext,
       });

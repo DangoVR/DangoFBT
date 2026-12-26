@@ -1134,6 +1134,21 @@ impl DangoFbtEngineSession {
         Self::install_extension_bytes_impl(bytes, sys).await
     }
 
+    /// Fetches and verifies the root-signed extension revocation list (CRL) from the
+    /// configured update origin and persists it into NSH's trust store when no extension
+    /// trial is active. Answers with `{ status, sequence?, revokedInstalledIds }`.
+    ///
+    /// # Errors
+    /// Throws when the platform does not support extensions, the fetched CRL fails
+    /// signature or format verification, or the network or trust store read fails.
+    pub async fn sync_extension_revocations(
+        this: Instance<Self>,
+        sys: System,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::sync_extension_revocations_impl(sys).await
+    }
+
     /// Reads the global, active profile, device, and UI configuration as text.
     ///
     /// # Errors

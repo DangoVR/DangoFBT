@@ -524,6 +524,7 @@ export interface SettingsBackend {
   openMaintenanceTools?: () => Promise<void>;
   extensionStore?: () => readonly ExtensionStoreEntry[];
   extensionStoreError?: () => string | null;
+  revokedExtensions?: () => readonly string[];
   loadedExtensions?: () => readonly import("nsh/extensions").ExtensionInfo[];
   refreshExtensionStore?: () => Promise<void>;
   setExtensionDisabled?: (id: string, disabled: boolean) => Promise<void>;

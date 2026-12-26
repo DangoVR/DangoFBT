@@ -3,6 +3,9 @@
 //! session's assets and trials in place until NSH has finished with them.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod revocations;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
     use std::fs;
     use std::io::{ErrorKind, Read};
@@ -17,15 +20,16 @@ mod desktop {
     use serde_json::json;
 
     use super::super::DangoFbtEngineSession;
+    use super::revocations;
     use crate::APP_ID;
 
     /// Directory and package filenames matching `nsh_engine::updates` (asserted equal in tests).
-    const EXTENSIONS: &str = "extensions";
+    pub(super) const EXTENSIONS: &str = "extensions";
     const ASSETS: &str = "assets";
     const NEXT: &str = "next.nshpkg";
-    const TRYING: &str = "trying.nshpkg";
-    const CURRENT: &str = "current.nshpkg";
-    const PACKAGE_FILES: [&str; 2] = [CURRENT, NEXT];
+    pub(super) const TRYING: &str = "trying.nshpkg";
+    pub(super) const CURRENT: &str = "current.nshpkg";
+    pub(super) const PACKAGE_FILES: [&str; 2] = [CURRENT, NEXT];
 
     /// Beside `extensions`, where the launcher does not look.
     const DISABLED: &str = "extensions-disabled";
@@ -36,7 +40,7 @@ mod desktop {
     const BACKUP: &str = "next.nshpkg.bak";
 
     /// Upper bound on an extension `.nshpkg` read into memory or verified.
-    const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
+    pub(super) const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
     /// Process-wide lock serializing store reads and mutations inside blocking workers.
     /// Never held across `.await` or UI prompts.
@@ -81,7 +85,7 @@ mod desktop {
         })
     }
 
-    fn updates_dir_for(support_dir: &Path, app_id: &str) -> PathBuf {
+    pub(super) fn updates_dir_for(support_dir: &Path, app_id: &str) -> PathBuf {
         support_dir.join(app_dir_name(Some(app_id))).join("updates")
     }
 
@@ -165,7 +169,7 @@ mod desktop {
     }
 
     /// NSH owns both the launch trial and each digest-scoped runtime trial.
-    fn trial_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    pub(super) fn trial_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
         fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -189,7 +193,7 @@ mod desktop {
     }
 
     /// The extension ids that hold at least one package under `dir`, sorted.
-    fn ids_in(dir: &Path) -> Result<Vec<String>, String> {
+    pub(super) fn ids_in(dir: &Path) -> Result<Vec<String>, String> {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -419,7 +423,7 @@ mod desktop {
         Ok(())
     }
 
-    fn check_package_size(len: u64, label: &str) -> Result<(), String> {
+    pub(super) fn check_package_size(len: u64, label: &str) -> Result<(), String> {
         if len > MAX_PACKAGE_BYTES {
             return Err(format!(
                 "{label} exceeds the {} MiB package size limit",
@@ -663,7 +667,7 @@ mod desktop {
         })
     }
 
-    fn lock_store() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn lock_store() -> std::sync::MutexGuard<'static, ()> {
         STORE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -762,6 +766,22 @@ mod desktop {
                 let verify = build_verifier(updater, updates.clone())?;
                 let (_, stored) = install_package(&updates, &bytes, verify)?;
                 Ok(store_json(&stored))
+            })
+            .await
+            .map_err(|err| err.to_string())?
+        }
+
+        pub(in crate::nsh_exports) async fn sync_extension_revocations_impl(
+            sys: System,
+        ) -> Result<JsonValue, String> {
+            let updater = sys.updater.clone();
+            blocking(move || {
+                let updates = updates_dir()?;
+                revocations::sync_extension_revocations_blocking(
+                    updater.as_deref(),
+                    APP_ID,
+                    &updates,
+                )
             })
             .await
             .map_err(|err| err.to_string())?
@@ -1932,6 +1952,12 @@ mod mobile {
 
         pub(in crate::nsh_exports) async fn install_extension_bytes_impl(
             _bytes: Vec<u8>,
+            _sys: System,
+        ) -> Result<JsonValue, String> {
+            Err(UNSUPPORTED.to_owned())
+        }
+
+        pub(in crate::nsh_exports) async fn sync_extension_revocations_impl(
             _sys: System,
         ) -> Result<JsonValue, String> {
             Err(UNSUPPORTED.to_owned())

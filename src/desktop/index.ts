@@ -21,6 +21,18 @@ export {
   type DangoFbtAudioController,
 } from "./audio";
 export {
+  createExtensionRevocationsController,
+  EXTENSION_REVOCATIONS_FRESH_MS,
+  EXTENSION_REVOCATIONS_STARTUP_DELAY_MS,
+  EXTENSION_REVOCATIONS_TRIAL_RETRY_MS,
+  parseExtensionRevocationsResult,
+  type ExtensionRevocationsController,
+  type ExtensionRevocationsControllerOptions,
+  type ExtensionRevocationsSyncResult,
+  type ExtensionRevocationsSyncStatus,
+  type NativeExtensionRevocationsSessionAdapter,
+} from "./extensionRevocations";
+export {
   CloseConfirmDialog,
   type CloseConfirmDialogProps,
 } from "./CloseConfirmDialog";

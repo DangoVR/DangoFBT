@@ -147,6 +147,9 @@ export interface NativeSettingsAdapter {
   readExtensionFile?(path: string): Uint8Array | Promise<Uint8Array>;
   inspectExtensionBytes?(bytes: Uint8Array): unknown;
   installExtensionBytes?(bytes: Uint8Array): unknown;
+  syncExtensionRevocations?(): Promise<void>;
+  ensureExtensionRevocationsFresh?(): Promise<void>;
+  revokedExtensions?: () => readonly string[];
   pickExtensionFiles?: typeof Picker.pickFiles;
   restartApp?(): Promise<boolean>;
 }
@@ -1208,7 +1211,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     extensionStore: adapter.listExtensionStore && (() => extensionStore()),
     extensionStoreError: adapter.listExtensionStore && (() => extensionStoreError()),
+    revokedExtensions: adapter.revokedExtensions,
     refreshExtensionStore: adapter.listExtensionStore && (async () => {
+      await adapter.syncExtensionRevocations?.().catch(() => {});
       const gen = ++extensionStoreGen;
       const raw = await adapter.listExtensionStore!();
       applyExtensionStoreResult(gen, raw);
@@ -1242,8 +1247,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       : undefined,
     readExtensionFile: adapter.readExtensionFile && (async (path) =>
       adapter.readExtensionFile!(path)),
-    inspectExtensionBytes: adapter.inspectExtensionBytes && (async (bytes) =>
-      parsePackage(await adapter.inspectExtensionBytes!(bytes))),
+    inspectExtensionBytes: adapter.inspectExtensionBytes && (async (bytes) => {
+      await adapter.ensureExtensionRevocationsFresh?.().catch(() => {});
+      return parsePackage(await adapter.inspectExtensionBytes!(bytes));
+    }),
     installExtensionBytes: adapter.installExtensionBytes && (async (bytes) => {
       const gen = ++extensionStoreGen;
       const raw = await adapter.installExtensionBytes!(bytes);

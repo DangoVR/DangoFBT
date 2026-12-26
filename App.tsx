@@ -27,7 +27,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
+import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createExtensionRevocationsController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout, SIDEBAR_DEFAULT_WIDTH } from "./src/pages/shell";
 import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
@@ -464,6 +464,12 @@ export function App(props: AppProps) {
 
   const isDevBuild = appInfo().development;
   const canManageExtensionStore = capabilities.desktopLifecycle && !isDevBuild;
+  const extensionRevocations = nativeHandle && canManageExtensionStore
+    ? createExtensionRevocationsController({
+        session: nativeHandle.session,
+        enabled: true,
+      })
+    : undefined;
   let desktopRef: DesktopIntegrationHandle | null = null;
   let updatesRef: AppUpdateController | undefined;
   const settings = nativeHandle
@@ -630,6 +636,15 @@ export function App(props: AppProps) {
         installExtensionBytes: canManageExtensionStore
           ? (bytes) => nativeHandle.session.installExtensionBytes(bytes)
           : undefined,
+        syncExtensionRevocations: extensionRevocations
+          ? async () => { await extensionRevocations.syncNow(); }
+          : undefined,
+        ensureExtensionRevocationsFresh: extensionRevocations
+          ? () => extensionRevocations.ensureFreshForInstall()
+          : undefined,
+        revokedExtensions: extensionRevocations
+          ? () => extensionRevocations.revokedInstalledIds()
+          : undefined,
         restartApp: canManageExtensionStore && !props.bridge
           ? () => desktopRef?.restartApp() ?? Promise.resolve(false)
           : undefined,
@@ -783,6 +798,7 @@ export function App(props: AppProps) {
       })
     : undefined;
   announcements?.maybeStartBackgroundRefresh();
+  extensionRevocations?.maybeStartBackgroundSync();
 
   const continuousCalibration = nativeHandle
     ? createLiveContinuousCalibrationAdapter({
@@ -1138,6 +1154,7 @@ export function App(props: AppProps) {
     });
   }
   cleanup(() => {
+    extensionRevocations?.dispose();
     announcements?.dispose();
     updates?.dispose();
     if (ownedAudio) audio.dispose();
