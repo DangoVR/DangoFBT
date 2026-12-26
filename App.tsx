@@ -495,6 +495,7 @@ export function App(props: AppProps) {
         setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
         listGameAvatars: (epoch) => nativeHandle.session.listGameAvatars(epoch),
         clearGameAvatar: (epoch) => nativeHandle.session.clearGameAvatar(epoch),
+        setGameAvatarName: (avatarId, name, epoch) => nativeHandle.session.setGameAvatarName(avatarId, name, epoch),
         setDriverFallbackSettings: (patch, epoch) =>
           nativeHandle.session.setDriverFallbackSettings(patch, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),

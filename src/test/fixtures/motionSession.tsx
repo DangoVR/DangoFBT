@@ -27,6 +27,9 @@ function MotionFixture() {
       avtr_walk: { ...general, legPercent: 106 },
       avtr_reach: { ...general, armPercent: 104 },
     }),
+    gameAvatarNames: () => ({
+      avtr_walk: "Walking Cat",
+    }),
   };
   const missing = "/media/removed/walk.dangofbt_rec";
   const folderTarget = signal("");

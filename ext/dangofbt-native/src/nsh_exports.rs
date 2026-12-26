@@ -301,6 +301,16 @@ impl DangoFbtEngineSession {
         self.clear_game_avatar_impl(epoch)
     }
 
+    /// Sets or clears a user-assigned display remark for a game avatar ID.
+    pub fn set_game_avatar_name(
+        &mut self,
+        avatar_id: String,
+        name: Option<String>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.set_game_avatar_name_impl(avatar_id, name, epoch)
+    }
+
     /// Atomically updates coupled controller tracking fallback settings at the caller's profile epoch.
     pub fn set_driver_fallback_settings(
         &mut self,

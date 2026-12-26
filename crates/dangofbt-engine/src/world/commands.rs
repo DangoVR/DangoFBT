@@ -261,6 +261,34 @@ impl World {
                 user.game_offsets = shared;
                 Ok(Change::persistent(changed))
             }
+            Command::SetGameAvatarName {
+                avatar_id,
+                name,
+                epoch,
+            } => {
+                self.check_epoch(*epoch)?;
+                if !dangofbt_domain::valid_game_avatar_id(avatar_id) {
+                    return Err(CommandError::Precondition("invalid avatar ID"));
+                }
+                let normalized = match name.as_deref() {
+                    None => None,
+                    Some(raw) => dangofbt_domain::normalize_game_avatar_name(raw)
+                        .map_err(|_| CommandError::Precondition("invalid avatar remark"))?,
+                };
+                let names = &mut self.profiles.user.game_avatar_names;
+                let changed = match normalized {
+                    None => names.remove(avatar_id).is_some(),
+                    Some(clean) => {
+                        if names.get(avatar_id).map(String::as_str) == Some(clean.as_str()) {
+                            false
+                        } else {
+                            names.insert(avatar_id.clone(), clean);
+                            true
+                        }
+                    }
+                };
+                Ok(Change::persistent(changed))
+            }
             Command::UpdateDriverSettings { epoch, patch } => {
                 self.cmd_update_driver_settings(*epoch, *patch)
             }

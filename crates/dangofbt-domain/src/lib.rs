@@ -14,8 +14,8 @@ mod recording;
 
 pub use bone::{
     ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState,
-    FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions, SkeletonProportions,
-    game_arm, game_leg, valid_game_avatar_id,
+    FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions, MAX_GAME_AVATAR_NAME_CHARS,
+    SkeletonProportions, game_arm, game_leg, normalize_game_avatar_name, valid_game_avatar_id,
 };
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{

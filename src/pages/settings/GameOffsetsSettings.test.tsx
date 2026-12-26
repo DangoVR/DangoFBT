@@ -342,15 +342,67 @@ test("status strip reflects enabled state, scope, muted layer, routing, and VRCh
   await app.host.send("routing", { Hip: { driver: "on" } });
   expect(app.shows(message("status-active"))).toBe(true);
 
-  // Avatar scope reflects general vs avatar override vs editing general with override kept.
+  // Avatar scope reflects general vs avatar override vs editing general with override kept (masked ID by default).
   await app.host.send("avatar", "avtr_anime");
-  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: "avtr_anime" }));
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: "avtr_an****me" }));
   await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-more");
   await app.press("id:game-offsets-avatar-save");
-  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-avatar", { id: "avtr_anime" }));
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-avatar", { id: "avtr_an****me" }));
   await app.press("id:game-offsets-edit-general");
-  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-overridden", { id: "avtr_anime" }));
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-overridden", { id: "avtr_an****me" }));
+});
+
+test("avatar IDs mask middle digits by default, toggle full reveal, and allow adding/editing/clearing custom remarks", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  const fullId = "avtr_12345678-90ab-cdef-1234-567890abcdef";
+  const maskedId = "avtr_1234****cdef";
+  await app.host.send("avatar", fullId);
+
+  // Masked by default in both status banner and avatar card.
+  await app.waitFor(`text:${maskedId}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(maskedId);
+  expect(app.texts().some((line) => line.includes(fullId))).toBe(false);
+
+  // Eye toggle reveals the full ID and masks it back.
+  await app.press("id:game-offsets-toggle-avatar-mask");
+  await app.waitFor(`text:${fullId}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(fullId);
+  await app.press("id:game-offsets-toggle-avatar-mask");
+  await app.waitFor(`text:${maskedId}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(maskedId);
+
+  // Add a custom remark for the active avatar even before saving per-avatar offsets.
+  await app.press("id:game-offsets-edit-avatar-name");
+  await app.waitFor("id:game-offsets-avatar-name-input");
+  await app.type("id:game-offsets-avatar-name-input", "Main Cat");
+  await app.press("id:game-offsets-avatar-name-save");
+  await app.waitFor(`text:Main Cat (${maskedId})`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(`Main Cat (${maskedId})`);
+  expect(app.texts()).toContain(
+    NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: `Main Cat (${maskedId})` }),
+  );
+
+  // Save per-avatar proportions, switch away, and rename the saved avatar in the Saved avatars list.
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-leg-more");
+  await app.press("id:game-offsets-avatar-save");
+  await app.host.send("avatar", "avtr_99990000-1111-2222-3333-444455556666");
+  await app.press("id:game-offsets-profiles");
+  await app.waitFor(`text:Main Cat (${maskedId})`);
+  await app.press(`id:game-offsets-rename-${fullId}`);
+  await app.clear("id:game-offsets-avatar-name-input");
+  await app.type("id:game-offsets-avatar-name-input", "Fox Alt");
+  await app.press("id:game-offsets-avatar-name-save");
+  await app.waitFor(`text:Fox Alt (${maskedId})`);
+
+  // Clearing the input removes the remark and reverts to the masked ID.
+  await app.press(`id:game-offsets-rename-${fullId}`);
+  await app.clear("id:game-offsets-avatar-name-input");
+  await app.press("id:game-offsets-avatar-name-save");
+  await app.waitFor(`text:${maskedId}`);
+  expect(app.texts().some((line) => line.includes("Fox Alt"))).toBe(false);
 });
 
 test("avatar proportions survive switching while points and switches stay shared", async () => {

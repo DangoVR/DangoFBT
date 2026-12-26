@@ -241,6 +241,14 @@ impl RecordingAliases {
                 }
             }
             Command::SetAvatarGameOffsets { avatar_id, .. } => *avatar_id = self.avatar(avatar_id),
+            Command::SetGameAvatarName {
+                avatar_id, name, ..
+            } => {
+                *avatar_id = self.avatar(avatar_id);
+                if let Some(label) = name.as_mut() {
+                    *label = self.label(label);
+                }
+            }
             Command::SetVmcVrmJson { vrm_json, .. } => *vrm_json = None,
             Command::SetVrcWarningMuted { id, .. } => *id = self.label(id).into(),
             Command::CreateProfile { name, .. }

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::glove::{self, GloveConfig};
 use dangofbt_domain::{
     BindingOffset, Bone, EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
-    GameProportions, Metres, SkeletonProportions, valid_game_avatar_id,
+    GameProportions, Metres, SkeletonProportions, normalize_game_avatar_name, valid_game_avatar_id,
 };
 
 use super::error::ConfigError;
@@ -43,6 +43,7 @@ pub struct UserProfile {
     pub glove: BTreeMap<Bone, GloveConfig>,
     pub game_offsets: GameOffsets,
     pub game_avatars: BTreeMap<String, GameProportions>,
+    pub game_avatar_names: BTreeMap<String, String>,
     /// Measured case centers in metres from each bone's head, in its local axes.
     pub mount_positions: BTreeMap<Bone, [f32; 3]>,
 }
@@ -69,6 +70,7 @@ impl UserProfile {
             glove: BTreeMap::new(),
             game_offsets: GameOffsets::default(),
             game_avatars: BTreeMap::new(),
+            game_avatar_names: BTreeMap::new(),
             mount_positions: BTreeMap::new(),
         }
     }
@@ -469,6 +471,20 @@ impl UserProfile {
             }
             game_avatars.insert(id, parse_game_proportions(avatar, true)?);
         }
+        let mut game_avatar_names = BTreeMap::new();
+        for (id, value) in take_object(&mut fields, "gameAvatarNames")? {
+            if !valid_game_avatar_id(&id) {
+                return Err(ConfigError::schema("invalid game avatar id"));
+            }
+            let raw = value
+                .as_str()
+                .ok_or_else(|| ConfigError::schema("invalid game avatar name"))?;
+            let name = normalize_game_avatar_name(raw)
+                .map_err(|_| ConfigError::schema("invalid game avatar name"))?;
+            if let Some(name) = name {
+                game_avatar_names.insert(id, name);
+            }
+        }
         Ok(Self {
             version,
             user_height,
@@ -478,6 +494,7 @@ impl UserProfile {
             glove: glove::parse(take_object(&mut fields, "glove")?)?,
             game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
             game_avatars,
+            game_avatar_names,
             mount_positions,
         })
     }
@@ -546,6 +563,21 @@ impl UserProfile {
             }
             fields.insert("gameAvatars".to_owned(), Value::Object(avatars));
         }
+        if !self.game_avatar_names.is_empty() {
+            let mut names = Object::new();
+            for (id, raw) in &self.game_avatar_names {
+                if !valid_game_avatar_id(id) {
+                    return Err(ConfigError::schema("invalid game avatar id"));
+                }
+                let Some(name) = normalize_game_avatar_name(raw)
+                    .map_err(|_| ConfigError::schema("invalid game avatar name"))?
+                else {
+                    return Err(ConfigError::schema("invalid game avatar name"));
+                };
+                names.insert(id.clone(), Value::String(name));
+            }
+            fields.insert("gameAvatarNames".to_owned(), Value::Object(names));
+        }
         Ok(encode_object(fields))
     }
 
@@ -565,6 +597,13 @@ impl UserProfile {
         for (id, &value) in &imported.game_avatars {
             if valid_game_avatar_id(id) && value.is_valid() {
                 self.game_avatars.insert(id.clone(), value);
+            }
+        }
+        for (id, raw) in &imported.game_avatar_names {
+            if valid_game_avatar_id(id)
+                && let Ok(Some(name)) = normalize_game_avatar_name(raw)
+            {
+                self.game_avatar_names.insert(id.clone(), name);
             }
         }
         self.mount_positions.extend(&imported.mount_positions);

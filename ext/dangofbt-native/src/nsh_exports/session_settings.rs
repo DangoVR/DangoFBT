@@ -742,9 +742,16 @@ impl DangoFbtEngineSession {
         {
             avatars.insert(id.to_owned(), game_proportions_json(*p));
         }
+        let avatar_names: Map<String, JsonValue> = snapshot
+            .user()
+            .game_avatar_names
+            .iter()
+            .map(|(id, name)| (id.clone(), JsonValue::String(name.clone())))
+            .collect();
         wire_object([
             ("gameOffsets", game_offsets),
             ("gameAvatars", JsonValue::Object(avatars)),
+            ("gameAvatarNames", JsonValue::Object(avatar_names)),
             (
                 "gameOffsetLimits",
                 json!({
@@ -847,6 +854,20 @@ impl DangoFbtEngineSession {
             .engine()
             .ok_or("tracking server unavailable")?
             .clear_game_avatar();
+        Ok(self.get_engine_settings_impl())
+    }
+
+    pub(super) fn set_game_avatar_name_impl(
+        &mut self,
+        avatar_id: String,
+        name: Option<String>,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::SetGameAvatarName {
+            avatar_id,
+            name,
+            epoch: ProfileEpoch(epoch),
+        })?;
         Ok(self.get_engine_settings_impl())
     }
 

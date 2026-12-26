@@ -458,8 +458,10 @@ export interface SettingsBackend {
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
   gameAvatars?: () => Record<string, GameProportions> | undefined;
+  gameAvatarNames?: () => Record<string, string> | undefined;
   listGameAvatars?: (epoch: ProfileEpoch) => Record<string, GameProportions>;
   clearGameAvatar?: (epoch: ProfileEpoch) => Promise<void>;
+  setGameAvatarName?: (avatarId: string, name: string | null, epoch: ProfileEpoch | null) => Promise<void>;
   gameOffsetLimits?: () => GameOffsetLimits | undefined;
   gameOffsetsActive?: () => boolean;
   previewGameOffsets?: (offsets: GameOffsetEdit | null, epoch: ProfileEpoch) => void;

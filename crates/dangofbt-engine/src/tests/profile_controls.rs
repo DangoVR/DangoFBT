@@ -935,6 +935,49 @@ fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
 }
 
 #[test]
+fn game_avatar_names_set_trim_clear_and_validate_epoch() {
+    let mut rig = Rig::new();
+    let epoch = rig.core.game_offsets().0;
+    let out = rig.edit(
+        1,
+        Command::SetGameAvatarName {
+            avatar_id: "avtr_12345678-abcd".into(),
+            name: Some("  Main Cat  ".into()),
+            epoch,
+        },
+    );
+    assert_eq!(
+        saved(&out)
+            .user()
+            .game_avatar_names
+            .get("avtr_12345678-abcd"),
+        Some(&"Main Cat".to_owned())
+    );
+    let mut rig = Rig::restart(&out);
+    let stale = rig.advance(
+        2,
+        [command(
+            1,
+            Command::SetGameAvatarName {
+                avatar_id: "avtr_12345678-abcd".into(),
+                name: Some("Other".into()),
+                epoch: ProfileEpoch(epoch.0 + 1),
+            },
+        )],
+    );
+    assert_eq!(reply(&stale, 1), Err(CommandError::StaleEpoch));
+    let out = rig.edit(
+        3,
+        Command::SetGameAvatarName {
+            avatar_id: "avtr_12345678-abcd".into(),
+            name: Some("   ".into()),
+            epoch,
+        },
+    );
+    assert!(saved(&out).user().game_avatar_names.is_empty());
+}
+
+#[test]
 fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
     let mut rig = Rig::new();
     let epoch = ProfileEpoch(0);

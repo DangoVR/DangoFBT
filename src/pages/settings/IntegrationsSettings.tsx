@@ -1,8 +1,9 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { DOCS_LINKS } from "../../brand";
+import { formatAvatarDisplay, MAX_GAME_AVATAR_NAME_CHARS } from "../../lib/avatarDisplay";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { AppRouter, Bone, Translate } from "../../store";
-import { Badge, Button, Card, Checkbox, Dialog, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
+import { Badge, Button, Card, Checkbox, Dialog, Icon, IconButton, Input, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createAction,
   createSettingsForm,
@@ -1302,6 +1303,31 @@ export function VrchatOscSettings(props: IntegrationProps) {
   const eyeHeight = () => props.settings?.vrcOscStatus?.()?.avatarEyeHeightM;
   const headsetHeight = () => props.settings?.vrcOscStatus?.()?.headsetHeightM;
   const wristDistance = () => props.settings?.vrcOscStatus?.()?.wristDistanceM;
+  const avatarId = () => props.settings?.vrcOscStatus?.()?.avatarId ?? null;
+  const revealAvatarId = signal(false);
+  const editingRemark = signal(false);
+  const remarkDraft = signal("");
+  const remarkAction = createAction();
+  const avatarDisplay = () => {
+    const id = avatarId();
+    if (!id) return t("settings-osc-vrchat-waiting");
+    return formatAvatarDisplay(id, props.settings?.gameAvatarNames?.()?.[id], revealAvatarId());
+  };
+  const openRemarkEditor = () => {
+    const id = avatarId();
+    if (!id) return;
+    remarkAction.clearError();
+    remarkDraft.set(props.settings?.gameAvatarNames?.()?.[id] ?? "");
+    editingRemark.set(true);
+  };
+  const saveRemark = async () => {
+    const id = avatarId();
+    const epoch = props.store.profileEpoch();
+    if (!id || epoch === null || !props.settings?.setGameAvatarName || remarkAction.pending()) return;
+    const trimmed = remarkDraft().trim();
+    const ok = await remarkAction.run(() => props.settings!.setGameAvatarName!(id, trimmed.length > 0 ? trimmed : null, epoch));
+    if (ok) editingRemark.set(false);
+  };
   const manualNetwork = () => form.value("vrcOscQuery") === false;
   const networkModes = computed(() => [
     { value: "auto", title: t("settings-osc-vrchat-status-network-mode-auto") },
@@ -1322,12 +1348,72 @@ export function VrchatOscSettings(props: IntegrationProps) {
         />
         <If when={form.value("vrcAvatarInfo")}>
           <View testID="vrc-avatar-info" class="gap-2 border-t border-border/60 px-4 py-3">
-            <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+            <View class="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-avatar-id")}</Text>
-              <Text style={{ userSelect: "text" }} class="min-w-0 shrink text-(length:--type-xs) text-foreground">
-                {props.settings?.vrcOscStatus?.()?.avatarId ?? t("settings-osc-vrchat-waiting")}
-              </Text>
+              <View class="min-w-0 shrink flex-row items-center gap-1">
+                <Text testID="vrc-avatar-id-value" style={{ userSelect: "text" }} class="min-w-0 shrink text-(length:--type-xs) text-foreground">
+                  {avatarDisplay()}
+                </Text>
+                <If when={avatarId()}>
+                  <IconButton
+                    testID="vrc-avatar-id-toggle-mask"
+                    size="sm"
+                    variant="ghost"
+                    icon={revealAvatarId() ? "eye-off" : "eye"}
+                    accessibilityLabel={t(revealAvatarId() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")}
+                    tooltip={<Tooltip label={t(revealAvatarId() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")} />}
+                    onPress={() => revealAvatarId.update((v) => !v)}
+                  />
+                  <If when={props.settings?.setGameAvatarName && props.store.profileEpoch() !== null}>
+                    <IconButton
+                      testID="vrc-avatar-name-edit"
+                      size="sm"
+                      variant="ghost"
+                      icon="pencil"
+                      accessibilityLabel={t("game-offsets-avatar-remark")}
+                      tooltip={<Tooltip label={t("game-offsets-avatar-remark")} />}
+                      disabled={remarkAction.pending()}
+                      onPress={() => (editingRemark() ? editingRemark.set(false) : openRemarkEditor())}
+                    />
+                  </If>
+                </If>
+              </View>
             </View>
+            <If when={editingRemark() && avatarId()}>
+              <View class="flex-row flex-wrap items-center gap-1.5">
+                <Input
+                  testID="vrc-avatar-name-input"
+                  size="sm"
+                  class="min-w-44 flex-1"
+                  accessibilityLabel={t("game-offsets-avatar-remark")}
+                  placeholder={t("game-offsets-avatar-remark-placeholder")}
+                  maxLength={MAX_GAME_AVATAR_NAME_CHARS}
+                  value={remarkDraft()}
+                  disabled={remarkAction.pending()}
+                  returnKeyType="done"
+                  onChange={({ value }) => remarkDraft.set(value)}
+                  onSubmit={() => { void saveRemark(); }}
+                  onKeyDown={({ key }) => { if (key === "Escape") editingRemark.set(false); }}
+                />
+                <Button
+                  testID="vrc-avatar-name-save"
+                  size="sm"
+                  variant="primary"
+                  label={t("game-offsets-avatar-remark-save")}
+                  disabled={remarkAction.pending()}
+                  onPress={() => { void saveRemark(); }}
+                />
+                <Button
+                  testID="vrc-avatar-name-cancel"
+                  size="sm"
+                  variant="ghost"
+                  label={t("settings-profiles-cancel")}
+                  disabled={remarkAction.pending()}
+                  onPress={() => editingRemark.set(false)}
+                />
+              </View>
+              <SettingsError message={remarkAction.error()} />
+            </If>
             <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-eye-height")}</Text>
               <Text class="text-(length:--type-xs) tabular-nums text-foreground">

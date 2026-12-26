@@ -295,6 +295,7 @@ impl<Context> Decode<Context> for UserProfile {
             glove: BTreeMap::decode(decoder)?,
             game_offsets,
             game_avatars,
+            game_avatar_names: BTreeMap::new(),
             mount_positions,
         })
     }
@@ -316,6 +317,7 @@ impl UserProfile {
             .into_iter()
             .map(|(id, value)| (aliases.avatar(&id), value))
             .collect();
+        self.game_avatar_names.clear();
         let mut proportions = self.skeleton_proportions();
         let fields = proportion_fields(&mut proportions);
         self.proportions

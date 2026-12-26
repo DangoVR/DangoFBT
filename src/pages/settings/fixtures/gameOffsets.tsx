@@ -30,6 +30,7 @@ mount(() => {
   const avatar = signal<string | null>(null);
   const modesRead = signal(false);
   const avatars = signal<Record<string, GameProportions>>({});
+  const avatarNames = signal<Record<string, string>>({});
   host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
     ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
@@ -64,6 +65,7 @@ mount(() => {
     store.applyDelta({ initial: true, profileEpoch: 8, updatedTrackers: [], removedTrackers: [] });
     preview.set(null);
     avatars.set({});
+    avatarNames.set({});
     saved.set({
       ...neutral, enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
       proportionsEnabled: false, pointsEnabled: true, footAnchor: "ankle", points: initial.map(() => ({ up: 4, forward: 0 })),
@@ -79,7 +81,16 @@ mount(() => {
   const settings: SettingsBackend = {
     values: () => ({ mountingMethod: mountingMethod() }),
     gameOffsets: saved,
+    gameAvatarNames: () => avatarNames(),
     listGameAvatars: () => avatars(),
+    async setGameAvatarName(id, name, epoch) {
+      if (epoch !== store.profileEpoch()) throw new Error("Profile changed");
+      const trimmed = name?.trim() ?? "";
+      const next = { ...avatarNames() };
+      if (trimmed) next[id] = trimmed;
+      else delete next[id];
+      avatarNames.set(next);
+    },
     async clearGameAvatar(epoch) {
       if (epoch !== store.profileEpoch()) throw new Error("Profile changed");
       avatar.set(null);

@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, linkedSignal, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import { createViewportCamera, Viewport3D } from "../../components/Viewport3D";
+import { formatAvatarDisplay } from "../../lib/avatarDisplay";
 import { formatLocalDateTime, type DateFormatPreference } from "../../lib/dateFormat";
 import type { AppRouter, ProfileEpoch, Translate } from "../../store";
 import { Button, Card, Icon, IconButton, Select, Slider, Tooltip } from "../../ui";
@@ -172,7 +173,7 @@ export function MotionStrip(props: { session: MotionSession; router: AppRouter }
 
 interface RecordingsPageProps {
   session: MotionSession;
-  settings?: Pick<SettingsBackend, "gameOffsets" | "listGameAvatars">;
+  settings?: Pick<SettingsBackend, "gameOffsets" | "listGameAvatars" | "gameAvatarNames">;
   profileEpoch?: Accessor<ProfileEpoch | null>;
   router: AppRouter;
   openDirectory: (recordingPath: string) => Promise<void>;
@@ -389,10 +390,16 @@ function Player(props: Pick<RecordingsPageProps, "session" | "settings" | "profi
       return { avatars, error: error instanceof Error ? error.message : String(error) };
     }
   });
-  const choices = computed(() => [
-    { value: "@general", title: t("game-offsets-general") },
-    ...Object.keys(profiles().avatars).sort().map(id => ({ value: id, title: id })),
-  ]);
+  const choices = computed(() => {
+    const names = props.settings?.gameAvatarNames?.();
+    return [
+      { value: "@general", title: t("game-offsets-general") },
+      ...Object.keys(profiles().avatars).sort().map((id) => ({
+        value: id,
+        title: formatAvatarDisplay(id, names?.[id]),
+      })),
+    ];
+  });
   function comparison(initial: string, firstLabel: string) {
     const selection = linkedSignal<string>(() => {
       props.profileEpoch?.();

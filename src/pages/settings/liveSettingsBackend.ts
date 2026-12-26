@@ -100,6 +100,7 @@ export interface NativeSettingsAdapter {
   gameOffsetsActive?: () => boolean;
   listGameAvatars?(epoch: number): unknown;
   clearGameAvatar?(epoch: number): unknown;
+  setGameAvatarName?(avatarId: string, name: string | null, epoch: number): unknown;
   previewGameOffsets?(offsets: GameOffsetEdit | null, epoch: number): void;
   setGameOffsets?(offsets: GameOffsetEdit, epoch: number): unknown;
   setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
@@ -258,6 +259,7 @@ interface EngineSettingsSnapshot {
   routing?: RoutingMatrix | null;
   gameOffsets?: GameOffsets;
   gameAvatars?: Record<string, GameProportions>;
+  gameAvatarNames?: Record<string, string>;
   gameOffsetLimits?: GameOffsetLimits;
   manualTrackerOverlap?: boolean;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
@@ -979,6 +981,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     routing: () => engine().routing ?? null,
     gameOffsets,
     gameAvatars: () => engine().gameAvatars,
+    gameAvatarNames: () => engine().gameAvatarNames,
     listGameAvatars: adapter.listGameAvatars && ((epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
       return adapter.listGameAvatars!(epoch) as Record<string, GameProportions>;
@@ -986,6 +989,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     clearGameAvatar: adapter.clearGameAvatar && (async (epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
       const result = adapter.clearGameAvatar!(epoch);
+      if (epoch === adapter.store.profileEpoch()) applySnapshot(result, epoch);
+    }),
+    setGameAvatarName: adapter.setGameAvatarName && (async (avatarId, name, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      const result = await adapter.setGameAvatarName!(avatarId, name, epoch);
       if (epoch === adapter.store.profileEpoch()) applySnapshot(result, epoch);
     }),
     gameOffsetLimits: () => engine().gameOffsetLimits,

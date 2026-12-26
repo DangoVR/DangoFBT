@@ -702,11 +702,28 @@ impl GameProportions {
     }
 }
 
+pub const MAX_GAME_AVATAR_NAME_CHARS: usize = 64;
+
 pub fn valid_game_avatar_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// Validates and trims a user-assigned remark for a VRChat/game avatar ID.
+///
+/// Empty or whitespace-only input normalizes to `Ok(None)` (clear remark).
+pub fn normalize_game_avatar_name(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_GAME_AVATAR_NAME_CHARS || trimmed.chars().any(char::is_control)
+    {
+        return Err("invalid avatar remark");
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 /// Anchor point along the foot bone (`head` = ankle, `tail` = ball) used as the base

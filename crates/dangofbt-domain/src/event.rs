@@ -932,6 +932,11 @@ pub enum Command {
         remove: bool,
         epoch: ProfileEpoch,
     },
+    SetGameAvatarName {
+        avatar_id: String,
+        name: Option<String>,
+        epoch: ProfileEpoch,
+    },
     SetStandingHeight {
         metres: Option<f32>,
         epoch: ProfileEpoch,

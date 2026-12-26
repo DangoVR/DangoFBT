@@ -144,6 +144,33 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
             .unwrap()
             .contains("gameOffsets")
     );
+    assert!(
+        !UserProfile::default()
+            .to_json()
+            .unwrap()
+            .contains("gameAvatarNames")
+    );
+    let mut named = UserProfile::default();
+    named
+        .game_avatar_names
+        .insert("avtr_12345678-90ab-cdef".to_owned(), "Main Cat".to_owned());
+    let encoded_names = named.to_json().unwrap();
+    assert!(encoded_names.contains("\"gameAvatarNames\""));
+    assert_eq!(UserProfile::from_json(&encoded_names).unwrap(), named);
+    let mut merged = UserProfile::default();
+    merged.merge_from(&named);
+    assert_eq!(
+        merged.game_avatar_names.get("avtr_12345678-90ab-cdef"),
+        Some(&"Main Cat".to_owned())
+    );
+    let mut redacted = named.clone();
+    redacted.redact_recording(&mut Default::default());
+    assert!(redacted.game_avatar_names.is_empty());
+    assert!(
+        UserProfile::from_json(r#"{"version":2,"gameAvatarNames":{"avtr_ok":"bad\nname"}}"#)
+            .is_err()
+    );
+    assert!(UserProfile::from_json(r#"{"version":2,"gameAvatarNames":{"bad id":"Cat"}}"#).is_err());
     for percent in [80, 100, 120] {
         user.game_offsets.arm_percent = percent;
         assert_eq!(

@@ -982,12 +982,12 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(driver_only["gameOffsetLimits"]["torsoMax"], 125);
     let mut edit = driver_only["gameOffsets"].clone();
     assert_eq!(edit["armPercent"], 100);
-    assert_eq!(edit["footAnchor"], "instep");
+    assert_eq!(edit["footAnchor"], "ankle");
     // footAnchor persists and round-trips even while enabled is false.
     for (label, expected) in [
-        ("ankle", dangofbt_domain::FootOutputAnchor::Ankle),
-        ("classic", dangofbt_domain::FootOutputAnchor::Classic),
         ("instep", dangofbt_domain::FootOutputAnchor::Instep),
+        ("classic", dangofbt_domain::FootOutputAnchor::Classic),
+        ("ankle", dangofbt_domain::FootOutputAnchor::Ankle),
     ] {
         let mut disabled_edit = edit.clone();
         disabled_edit["enabled"] = json!(false);
@@ -1082,6 +1082,19 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     let deleted = session.set_game_offsets(remove, 0).unwrap();
     assert_eq!(deleted["gameOffsets"], edit);
     assert_eq!(session.list_game_avatars(0).unwrap(), json!({}));
+    let named = session
+        .set_game_avatar_name("avtr_12345678-90ab".into(), Some("  Cat  ".into()), 0)
+        .unwrap();
+    assert_eq!(named["gameAvatarNames"]["avtr_12345678-90ab"], "Cat");
+    assert!(
+        session
+            .set_game_avatar_name("avtr_12345678-90ab".into(), Some("Late".into()), 1)
+            .is_err()
+    );
+    let cleared_name = session
+        .set_game_avatar_name("avtr_12345678-90ab".into(), None, 0)
+        .unwrap();
+    assert_eq!(cleared_name["gameAvatarNames"], json!({}));
     assert_eq!(saved.user().game_offsets.elbow_shift.0, -0.1);
     assert_eq!(saved.user().game_offsets.knee_shift.0, 0.1);
     assert!(!saved.user().game_offsets.points_enabled);

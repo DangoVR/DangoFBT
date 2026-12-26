@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { QuickCalibrationBar, type QuickMountingMethod, type QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
+import { formatAvatarDisplay, MAX_GAME_AVATAR_NAME_CHARS } from "../../lib/avatarDisplay";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, Bone } from "../../store";
@@ -21,6 +22,7 @@ import {
   Select,
   Slider,
   Switch,
+  Tooltip,
 } from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
 import type { FootOutputAnchor, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
@@ -209,7 +211,12 @@ function Editor(props: GameOffsetsSettingsProps & {
   const saved = () => editingGeneral() ? props.settings!.gameOffsets!()! : props.saved;
   const profiles = signal<Record<string, GameProportions> | null>(null);
   const deleting = signal<string | null>(null);
+  const revealAvatarIds = signal(false);
+  const renaming = signal<string | null>(null);
+  const renameDraft = signal("");
   const profileIds = computed(() => Object.keys(profiles() ?? {}));
+  const avatarRemark = (id: string) => props.settings?.gameAvatarNames?.()?.[id] ?? null;
+  const avatarLabel = (id: string) => formatAvatarDisplay(id, avatarRemark(id), revealAvatarIds());
   const fields: Record<Section, readonly { key: keyof GameProportions; id: string; label: string }[]> = {
     arm: [
       { key: "armPercent", id: "arm", label: "arm-length" },
@@ -478,6 +485,25 @@ function Editor(props: GameOffsetsSettingsProps & {
     void save({ ...props.settings!.gameOffsets!()!, currentAvatarId: avatar, avatarId: id, removeAvatar: true }, true);
   }
 
+  function startRename(id: string) {
+    deleting.set(null);
+    action.clearError();
+    renameDraft.set(avatarRemark(id) ?? "");
+    renaming.set(id);
+  }
+
+  function cancelRename() {
+    renaming.set(null);
+    renameDraft.set("");
+  }
+
+  async function commitRename(id: string) {
+    if (!props.settings?.setGameAvatarName || epoch === null || action.pending()) return;
+    const trimmed = renameDraft().trim();
+    const ok = await action.run(() => props.settings!.setGameAvatarName!(id, trimmed.length > 0 ? trimmed : null, epoch));
+    if (ok) cancelRename();
+  }
+
   async function save(next: GameOffsetEdit & { currentAvatarId: string | null }, apply: boolean, keepShared = false): Promise<boolean> {
     if (action.pending() || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return false;
     const before = props.saved;
@@ -533,10 +559,10 @@ function Editor(props: GameOffsetsSettingsProps & {
     const scopeText = !avatar
       ? t("game-offsets-scope-general")
       : !props.saved.avatarId
-        ? t("game-offsets-scope-general-for-avatar", { id: avatar })
+        ? t("game-offsets-scope-general-for-avatar", { id: avatarLabel(avatar) })
         : editingGeneral()
-          ? t("game-offsets-scope-general-overridden", { id: avatar })
-          : t("game-offsets-scope-avatar", { id: avatar });
+          ? t("game-offsets-scope-general-overridden", { id: avatarLabel(avatar) })
+          : t("game-offsets-scope-avatar", { id: avatarLabel(avatar) });
     const detailText = !enabled
       ? t("game-offsets-status-disabled-hint")
       : allLayersOff
@@ -931,15 +957,79 @@ function Editor(props: GameOffsetsSettingsProps & {
     </View>
   );
 
+  const renderAvatarRenameRow = (id: string) => (
+    <View testID={`game-offsets-rename-row-${id}`} class="min-w-0 flex-row flex-wrap items-center gap-1.5">
+      <Input
+        testID="game-offsets-avatar-name-input"
+        size="sm"
+        class="min-w-44 flex-1"
+        accessibilityLabel={t("game-offsets-avatar-remark")}
+        placeholder={t("game-offsets-avatar-remark-placeholder")}
+        maxLength={MAX_GAME_AVATAR_NAME_CHARS}
+        value={renameDraft()}
+        disabled={action.pending()}
+        returnKeyType="done"
+        onChange={({ value }) => renameDraft.set(value)}
+        onSubmit={() => { void commitRename(id); }}
+        onKeyDown={({ key }) => { if (key === "Escape") cancelRename(); }}
+      />
+      <Button
+        testID="game-offsets-avatar-name-save"
+        size="sm"
+        variant="primary"
+        label={t("game-offsets-avatar-remark-save")}
+        disabled={action.pending()}
+        onPress={() => { void commitRename(id); }}
+      />
+      <Button
+        testID="game-offsets-avatar-name-cancel"
+        size="sm"
+        variant="ghost"
+        label={t("settings-profiles-cancel")}
+        disabled={action.pending()}
+        onPress={cancelRename}
+      />
+    </View>
+  );
+
   const renderAvatarCard = () => (
     <Card class="min-w-0 gap-2.5 p-3.5 sm:p-4">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="min-w-44 flex-1 flex-row flex-wrap items-center gap-2">
+        <View class="min-w-44 flex-1 flex-row flex-wrap items-center gap-1.5">
           <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">
             {t(!avatar ? "game-offsets-no-avatar" : !props.saved.avatarId || editingGeneral() ? "game-offsets-general" : "game-offsets-avatar")}
           </Text>
           <If when={avatar}>
-            <Text class="rounded-md bg-secondary/70 px-2 py-0.5 text-(length:--type-xs) text-foreground">{avatar}</Text>
+            <View class="min-w-0 flex-row items-center gap-1">
+              <Text
+                testID="game-offsets-current-avatar-id"
+                style={{ userSelect: "text" }}
+                class="rounded-md bg-secondary/70 px-2 py-0.5 text-(length:--type-xs) text-foreground"
+              >
+                {avatarLabel(avatar!)}
+              </Text>
+              <IconButton
+                testID="game-offsets-toggle-avatar-mask"
+                size="sm"
+                variant="ghost"
+                icon={revealAvatarIds() ? "eye-off" : "eye"}
+                accessibilityLabel={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")}
+                tooltip={<Tooltip label={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")} />}
+                onPress={() => revealAvatarIds.update((v) => !v)}
+              />
+              <If when={props.settings?.setGameAvatarName && epoch !== null}>
+                <IconButton
+                  testID="game-offsets-edit-avatar-name"
+                  size="sm"
+                  variant="ghost"
+                  icon="pencil"
+                  accessibilityLabel={t("game-offsets-avatar-remark")}
+                  tooltip={<Tooltip label={t("game-offsets-avatar-remark")} />}
+                  disabled={action.pending()}
+                  onPress={() => (renaming() === avatar ? cancelRename() : startRename(avatar!))}
+                />
+              </If>
+            </View>
           </If>
         </View>
         <If when={props.saved.avatarId}>
@@ -948,6 +1038,9 @@ function Editor(props: GameOffsetsSettingsProps & {
             onChange={({ checked }) => { discard(); general.set(checked); }} />
         </If>
       </View>
+      <If when={avatar && renaming() === avatar}>
+        {renderAvatarRenameRow(avatar!)}
+      </If>
       <If when={editingGeneral()}>
         <Text class="text-(length:--type-xs) text-warning-text">{t("game-offsets-override-kept")}</Text>
       </If>
@@ -963,6 +1056,17 @@ function Editor(props: GameOffsetsSettingsProps & {
             disabled={dirty() || action.pending() || epoch === null}
             onPress={() => { if (epoch !== null) void action.run(() => props.settings!.clearGameAvatar!(epoch)); }} />
         </If>
+        <If when={!avatar && profileIds().length > 0}>
+          <IconButton
+            testID="game-offsets-toggle-avatar-mask"
+            size="sm"
+            variant="ghost"
+            icon={revealAvatarIds() ? "eye-off" : "eye"}
+            accessibilityLabel={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")}
+            tooltip={<Tooltip label={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")} />}
+            onPress={() => revealAvatarIds.update((v) => !v)}
+          />
+        </If>
       </View>
       <If when={avatar && props.settings?.clearGameAvatar}>
         <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-clear-hint")}</Text>
@@ -972,20 +1076,37 @@ function Editor(props: GameOffsetsSettingsProps & {
       </If>
       <Each of={profileIds()} key={(id) => id}>
         {(id) => (
-          <View class="min-w-0 flex-row flex-wrap items-center gap-2 border-t border-border/60 pt-2">
-            <Text class="min-w-44 flex-1 text-(length:--type-sm) text-foreground">
-              {deleting() === id() ? t("settings-profiles-delete_confirm", { name: id() }) : id()}
-            </Text>
-            <If when={deleting() === id()} else={<>
-              <Button size="sm" testID={`game-offsets-copy-${id()}`} label={t("game-offsets-copy")}
-                disabled={blocked() || action.pending()} onPress={() => patch(profiles()![id()]!)} />
-              <Button size="sm" testID={`game-offsets-delete-${id()}`} label={t("settings-profiles-delete")}
-                disabled={dirty() || action.pending()} onPress={() => deleting.set(id())} />
-            </>}>
-              <Button size="sm" variant="destructive" testID={`game-offsets-confirm-${id()}`} label={t("settings-profiles-delete_action")}
-                disabled={dirty() || action.pending()} onPress={() => removeProfile(id())} />
-              <Button size="sm" variant="ghost" label={t("settings-profiles-cancel")}
-                disabled={action.pending()} onPress={() => deleting.set(null)} />
+          <View class="min-w-0 gap-2 border-t border-border/60 pt-2">
+            <View class="min-w-0 flex-row flex-wrap items-center gap-2">
+              <Text class="min-w-44 flex-1 text-(length:--type-sm) text-foreground">
+                {deleting() === id() ? t("settings-profiles-delete_confirm", { name: avatarLabel(id()) }) : avatarLabel(id())}
+              </Text>
+              <If when={deleting() === id()} else={<>
+                <If when={props.settings?.setGameAvatarName && epoch !== null}>
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    icon="pencil"
+                    testID={`game-offsets-rename-${id()}`}
+                    accessibilityLabel={t("game-offsets-avatar-remark")}
+                    tooltip={<Tooltip label={t("game-offsets-avatar-remark")} />}
+                    disabled={action.pending()}
+                    onPress={() => (renaming() === id() ? cancelRename() : startRename(id()))}
+                  />
+                </If>
+                <Button size="sm" testID={`game-offsets-copy-${id()}`} label={t("game-offsets-copy")}
+                  disabled={blocked() || action.pending()} onPress={() => patch(profiles()![id()]!)} />
+                <Button size="sm" testID={`game-offsets-delete-${id()}`} label={t("settings-profiles-delete")}
+                  disabled={dirty() || action.pending()} onPress={() => { cancelRename(); deleting.set(id()); }} />
+              </>}>
+                <Button size="sm" variant="destructive" testID={`game-offsets-confirm-${id()}`} label={t("settings-profiles-delete_action")}
+                  disabled={dirty() || action.pending()} onPress={() => removeProfile(id())} />
+                <Button size="sm" variant="ghost" label={t("settings-profiles-cancel")}
+                  disabled={action.pending()} onPress={() => deleting.set(null)} />
+              </If>
+            </View>
+            <If when={renaming() === id() && id() !== avatar}>
+              {renderAvatarRenameRow(id())}
             </If>
           </View>
         )}
