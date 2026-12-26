@@ -19,7 +19,7 @@ const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
   ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
-  footAnchor: "instep",
+  footAnchor: "ankle",
 };
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
@@ -655,14 +655,14 @@ test("foot output position selector saves immediately even when game offsets are
   expect(app.shows("id:game-offsets-foot-anchor")).toBe(true);
   expect(app.enabled("id:game-offsets-foot-anchor")).toBe(true);
   expect(app.layout("id:game-offsets-foot-anchor")!.clipped).toBe(false);
-  expect(app.texts()).toContain(instepLabel);
-
-  // Switch to ankle while Game Offsets is OFF.
-  await app.press("id:game-offsets-foot-anchor");
-  await app.press(`role:option[${ankleLabel}]`);
-  expect(writes(app.texts())).toHaveLength(1);
-  expect(writes(app.texts())[0]).toMatchObject({ epoch: 7, enabled: false, footAnchor: "ankle" });
   expect(app.texts()).toContain(ankleLabel);
+
+  // Switch to instep while Game Offsets is OFF.
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${instepLabel}]`);
+  expect(writes(app.texts())).toHaveLength(1);
+  expect(writes(app.texts())[0]).toMatchObject({ epoch: 7, enabled: false, footAnchor: "instep" });
+  expect(app.texts()).toContain(instepLabel);
   expect(app.shows(message("recalibrate"))).toBe(true);
 
   // Switch to classic while still OFF and verify persistence.

@@ -884,7 +884,7 @@ impl DangoFbtEngineSession {
         }
         let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
         let foot_anchor = match edit.foot_anchor.as_deref() {
-            None => FootOutputAnchor::Instep,
+            None => FootOutputAnchor::default(),
             Some(raw) => {
                 FootOutputAnchor::parse(raw).ok_or_else(|| "invalid foot anchor".to_owned())?
             }

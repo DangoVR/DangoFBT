@@ -563,8 +563,8 @@ fn foot_binding_starts_at_the_tail_and_ignores_mesh_alignment() {
 
 #[test]
 fn foot_output_anchor_conversions_and_geometry() {
-    assert_eq!(FootOutputAnchor::default(), FootOutputAnchor::Instep);
-    assert_eq!(GameOffsets::default().foot_anchor, FootOutputAnchor::Instep);
+    assert_eq!(FootOutputAnchor::default(), FootOutputAnchor::Ankle);
+    assert_eq!(GameOffsets::default().foot_anchor, FootOutputAnchor::Ankle);
     near(FootOutputAnchor::INSTEP_FRACTION, 0.30);
 
     for (anchor, label, fraction) in [

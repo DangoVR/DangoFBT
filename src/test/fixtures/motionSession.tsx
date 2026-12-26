@@ -20,7 +20,7 @@ function MotionFixture() {
   };
   const settings = {
     gameOffsets: () => ({
-      ...general, enabled: false, proportionsEnabled: true, pointsEnabled: true, footAnchor: "instep" as const,
+      ...general, enabled: false, proportionsEnabled: true, pointsEnabled: true, footAnchor: "ankle" as const,
       points: Array.from({ length: 8 }, (_, i) => ({ up: i === 3 ? 2 : 0, forward: 0 })),
     }),
     listGameAvatars: () => ({

@@ -106,7 +106,7 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
     }
     assert_eq!(
         user.game_offsets.foot_anchor,
-        dangofbt_domain::FootOutputAnchor::Instep
+        dangofbt_domain::FootOutputAnchor::Ankle
     );
     let point = user.game_offsets.points[7];
     assert_eq!((point.up.0, point.forward.0), (-0.15, 0.15));
@@ -123,13 +123,13 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         let encoded = user.to_json().unwrap();
         assert_eq!(
             encoded.contains("\"footAnchor\""),
-            anchor != dangofbt_domain::FootOutputAnchor::Instep
+            anchor != dangofbt_domain::FootOutputAnchor::Ankle
         );
         assert_eq!(UserProfile::from_json(&encoded).unwrap(), user);
     }
     // Non-default footAnchor alone persists even when gameOffsets is disabled and otherwise default.
     for anchor in [
-        dangofbt_domain::FootOutputAnchor::Ankle,
+        dangofbt_domain::FootOutputAnchor::Instep,
         dangofbt_domain::FootOutputAnchor::Classic,
     ] {
         let mut only_anchor = UserProfile::default();

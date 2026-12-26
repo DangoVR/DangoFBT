@@ -33,7 +33,7 @@ mount(() => {
   host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
     ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
-    proportionsEnabled: true, pointsEnabled: true, footAnchor: "instep", points: initial,
+    proportionsEnabled: true, pointsEnabled: true, footAnchor: "ankle", points: initial,
   });
   const writes = signal<string[]>([]);
   const preview = signal<GameOffsetEdit | null>(null);
@@ -66,7 +66,7 @@ mount(() => {
     avatars.set({});
     saved.set({
       ...neutral, enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
-      proportionsEnabled: false, pointsEnabled: true, footAnchor: "instep", points: initial.map(() => ({ up: 4, forward: 0 })),
+      proportionsEnabled: false, pointsEnabled: true, footAnchor: "ankle", points: initial.map(() => ({ up: 4, forward: 0 })),
     });
   }));
   host.on("tracker", () => store.applyDelta({

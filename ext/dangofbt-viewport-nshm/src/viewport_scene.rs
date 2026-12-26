@@ -99,7 +99,7 @@ where
 {
     let raw = Option::<String>::deserialize(deserializer)?;
     match raw.as_deref() {
-        None => Ok(FootOutputAnchor::Instep),
+        None => Ok(FootOutputAnchor::default()),
         Some(value) => FootOutputAnchor::parse(value)
             .ok_or_else(|| serde::de::Error::custom("invalid foot anchor")),
     }
@@ -1273,7 +1273,7 @@ pub(crate) mod tests {
         for bone in GAME_OFFSET_BONES {
             let state = &scene.pose().bones[bone.index()];
             let base = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
-                FootOutputAnchor::Instep.position(state)
+                FootOutputAnchor::Ankle.position(state)
             } else {
                 state.tail
             };
@@ -1881,7 +1881,7 @@ pub(crate) mod tests {
         let target = preview_target_spec(320.0, 320.0, 1.0).unwrap();
         let now = Instant::now();
         for (label, expected_anchor) in [
-            (None, FootOutputAnchor::Instep),
+            (None, FootOutputAnchor::Ankle),
             (Some("instep"), FootOutputAnchor::Instep),
             (Some("ankle"), FootOutputAnchor::Ankle),
             (Some("classic"), FootOutputAnchor::Classic),

@@ -234,7 +234,7 @@ function clampHomeSidebarWidth(value: number): number {
 }
 
 function parseFootOutputAnchor(raw: unknown): FootOutputAnchor {
-  return raw === "instep" || raw === "ankle" || raw === "classic" ? raw : "instep";
+  return raw === "instep" || raw === "ankle" || raw === "classic" ? raw : "ankle";
 }
 
 function normalizeGameOffsets(raw: GameOffsets | undefined): GameOffsets | null {

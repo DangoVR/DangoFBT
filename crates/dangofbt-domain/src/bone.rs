@@ -714,9 +714,9 @@ pub fn valid_game_avatar_id(id: &str) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum FootOutputAnchor {
     /// Upper instep near the ankle (30% from `head` toward `tail`).
-    #[default]
     Instep,
     /// Ankle joint (`head`).
+    #[default]
     Ankle,
     /// Legacy SlimeVR ball-of-foot endpoint (`tail`).
     Classic,
@@ -815,7 +815,7 @@ impl Default for GameOffsets {
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
-            foot_anchor: FootOutputAnchor::Instep,
+            foot_anchor: FootOutputAnchor::Ankle,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
         }
     }

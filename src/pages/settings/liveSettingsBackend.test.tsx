@@ -886,7 +886,7 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
   store.dispose();
 });
 
-test("liveSettingsBackend parses footAnchor with instep default and forwards updates on preview and save", async () => {
+test("liveSettingsBackend parses footAnchor with ankle default and forwards updates on preview and save", async () => {
   const store = mockStore();
   const baseOffsets = {
     enabled: false,
@@ -934,24 +934,24 @@ test("liveSettingsBackend parses footAnchor with instep default and forwards upd
     },
   });
 
-  // Omitted footAnchor from native JSON defaults cleanly to "instep".
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
+  // Omitted footAnchor from native JSON defaults cleanly to "ankle".
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
 
   // Preview forwards normalized footAnchor.
-  backend.previewGameOffsets!({ ...baseOffsets, enabled: true, footAnchor: "ankle" }, 3);
+  backend.previewGameOffsets!({ ...baseOffsets, enabled: true, footAnchor: "instep" }, 3);
   expect(previews).toHaveLength(1);
-  expect((previews[0] as { footAnchor?: string }).footAnchor).toBe("ankle");
+  expect((previews[0] as { footAnchor?: string }).footAnchor).toBe("instep");
 
   // Saving updates persisted footAnchor even when enabled is false.
   await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "classic" }, 3);
   expect((saves[0] as { footAnchor?: string }).footAnchor).toBe("classic");
   expect(backend.gameOffsets?.()?.footAnchor).toBe("classic");
 
-  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "ankle" }, 3);
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
+  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "instep" }, 3);
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
 
-  // Unexpected value from native JSON falls back to "instep".
+  // Unexpected value from native JSON falls back to "ankle".
   engineState = { ...engineState, gameOffsets: { ...baseOffsets, footAnchor: "unexpected" } };
   await backend.createProfile!("settings", "p2");
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
+  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
 });

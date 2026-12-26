@@ -1136,7 +1136,7 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     let pose = eventually("physical pose", || engine.with_latest_pose(|p| p.copied()));
     let epoch = pose.profile_epoch;
     let knee = pose.bones[Bone::LeftUpperLeg.index()].tail.0;
-    let foot = FootOutputAnchor::Instep
+    let foot = FootOutputAnchor::Ankle
         .position(&pose.bones[Bone::LeftFoot.index()])
         .0;
     let [x, y, z] = knee;
@@ -1565,7 +1565,7 @@ fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
                 }
                 point.output
             } else if bone == Bone::LeftFoot {
-                dangofbt_domain::FootOutputAnchor::Instep.position(state)
+                dangofbt_domain::FootOutputAnchor::Ankle.position(state)
             } else {
                 state.tail
             };

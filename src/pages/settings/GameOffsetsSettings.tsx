@@ -569,8 +569,8 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   const footAnchorDescriptionRef = signal<ViewRef | null>(null);
   const footAnchorItems = computed<{ value: FootOutputAnchor; title: string }[]>(() => [
-    { value: "instep", title: t("game-offsets-foot-anchor-instep") },
     { value: "ankle", title: t("game-offsets-foot-anchor-ankle") },
+    { value: "instep", title: t("game-offsets-foot-anchor-instep") },
     { value: "classic", title: t("game-offsets-foot-anchor-classic") },
   ]);
 
