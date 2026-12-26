@@ -1,0 +1,733 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NSH_VERSION: "0.11.0"
+  NSH_WINDOWS_X64_SHA256: "3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6"
+  NSH_LINUX_X64_SHA256: "518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287"
+  NSH_MACOS_X64_SHA256: "dea350654299c81bfbaf2bfbad4a9bbc870e565da49b327f8e489cd38c0370b2"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ============================================================================
+  # Fast static checks (formatting, crate boundaries, i18n, packaging scripts)
+  # ============================================================================
+  hygiene:
+    name: Format, boundaries, i18n & script tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install pinned Rust toolchain (rustfmt)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt
+
+      - name: Check Rust formatting across workspace, ext/*, and release tool
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          for manifest in ext/*/Cargo.toml tools/dangofbt-release/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" --check
+          done
+
+      - name: Run crate boundary checks
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts/test_check_boundaries.py
+          python3 scripts/check_boundaries.py
+
+      - name: Run Fluent i18n checks
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts/test_i18n_tool.py
+          python3 scripts/i18n_tool.py check --strict
+          python3 scripts/i18n_tool.py scan-hardcoded --strict
+
+      - name: Run packaging script unit tests
+        run: python3 -m unittest scripts/test-packaging.py
+
+  # ============================================================================
+  # Linux checks: clippy, unit/integration/GPU tests, NSH check & headless tests
+  # ============================================================================
+  linux-test:
+    name: Linux clippy, tests & NSH verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install Linux development & headless test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev \
+            libudev-dev \
+            woff2 \
+            xvfb \
+            xauth \
+            mesa-vulkan-drivers
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-test
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
+            tools/dangofbt-release -> tools/dangofbt-release/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-linux-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_LINUX_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
+            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+            asset="nsh-linux-x86_64.tar.gz"
+            tmp_tar="$RUNNER_TEMP/$asset"
+            tmp_sha="$RUNNER_TEMP/$asset.sha256"
+            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+            actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
+            test "$actual_sha" = "$remote_sha"
+            test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
+            mkdir -p "$RUNNER_TEMP/nsh-cli"
+            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          fi
+          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+          "$nsh_bin" --version
+
+      - name: Run Clippy across workspace, ext/*, and release tool
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          for manifest in ext/*/Cargo.toml tools/dangofbt-release/Cargo.toml; do
+            cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+          done
+
+      - name: Run Rust unit & integration tests (including Lavapipe GPU tests)
+        run: |
+          set -euo pipefail
+          cargo test --locked --workspace
+          cargo test --locked -p dangofbt-host --features hid,serial,transport-hid-forward
+          lvp_icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          test -f "$lvp_icd"
+          VK_ICD_FILENAMES="$lvp_icd" cargo test --locked -p dangofbt-viewport --features gpu
+          for manifest in ext/*/Cargo.toml tools/dangofbt-release/Cargo.toml; do
+            cargo test --locked --manifest-path "$manifest"
+          done
+
+      - name: Run NSH typechecks, overlay checks & isolated headless UI tests
+        run: |
+          set -euo pipefail
+          nsh check .
+          nsh check crates/dangofbt-overlay/ui
+          cargo test --locked -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip live_room_view_matches_raw_head
+          GDK_BACKEND=x11 xvfb-run -a cargo test --locked --manifest-path ext/dangofbt-native/Cargo.toml --lib x11_dashboard_click_reaches_gtk -- --ignored
+          config_dir="$(mktemp -d "${RUNNER_TEMP}/dangofbt-verify.XXXXXX")"
+          trap 'rm -rf "$config_dir"' EXIT
+          DANGOFBT_CONFIG_DIR="$config_dir" \
+            DANGOFBT_DISABLE_IPC=1 \
+            DANGOFBT_DISABLE_HID=1 \
+            DANGOFBT_UDP_PORT=0 \
+            DANGOFBT_BIND_LOOPBACK=1 \
+            nsh test .
+
+  # ============================================================================
+  # Windows checks: clippy, tests, NSH verify & installer helper tests
+  # ============================================================================
+  windows-test:
+    name: Windows clippy, tests & NSH verify
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-test
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
+          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
+            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+            $assetName = "nsh-windows-x86_64.zip"
+            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+              throw "NSH archive SHA-256 mismatch"
+            }
+            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+          }
+          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found" }
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $nshExe.FullName --version
+
+      - name: Run Windows Clippy & Rust tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $extManifests = @(
+            'ext\dangofbt-native\Cargo.toml',
+            'ext\dangofbt-viewport-nshm\Cargo.toml',
+            'ext\dangofbt-steamvr-nshm\Cargo.toml'
+          )
+          cargo.exe clippy --locked --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($manifest in $extManifests) {
+            cargo.exe clippy --locked --manifest-path $manifest --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $origTemp = $env:TEMP
+          $cargoTmp = Join-Path $origTemp ('dft-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+          New-Item -ItemType Directory -Force -Path $cargoTmp | Out-Null
+          try {
+            $env:TEMP = $cargoTmp
+            $env:TMP = $cargoTmp
+            $env:DANGOFBT_BIND_LOOPBACK = '1'
+            cargo.exe test --locked --workspace
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo.exe test --locked -p dangofbt-host --features hid,serial,transport-hid-forward
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($manifest in $extManifests) {
+              cargo.exe test --locked --manifest-path $manifest
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } finally {
+            $env:TEMP = $origTemp
+            $env:TMP = $origTemp
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $cargoTmp
+          }
+
+      - name: Run Windows NSH check, overlay & installer helper tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          nsh.exe check .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nsh.exe check crates\dangofbt-overlay\ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo.exe test --locked -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client --skip live_room_view_matches_raw_head
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\scripts\test-windows-installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $origTemp = $env:TEMP
+          $tmp = Join-Path $origTemp ('dfn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+          $appData = Join-Path $tmp 'appdata'
+          $localAppData = Join-Path $tmp 'localappdata'
+          New-Item -ItemType Directory -Force -Path $appData, $localAppData | Out-Null
+          try {
+            $env:TEMP = $tmp
+            $env:TMP = $tmp
+            $env:APPDATA = $appData
+            $env:LOCALAPPDATA = $localAppData
+            $env:DANGOFBT_BIND_LOOPBACK = '1'
+            $env:DANGOFBT_DISABLE_IPC = '1'
+            $env:DANGOFBT_DISABLE_HID = '1'
+            $env:DANGOFBT_UDP_PORT = '0'
+            nsh.exe test .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            $env:TEMP = $origTemp
+            $env:TMP = $origTemp
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
+          }
+
+  # ============================================================================
+  # Unsigned / test-signed packaging builds (zero production secrets)
+  # ============================================================================
+  package-linux:
+    name: Package Linux x86_64 (unsigned tar.gz + server)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install Linux packaging dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev \
+            libudev-dev \
+            woff2 \
+            pkg-config
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package-linux
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
+            tools/dangofbt-release -> tools/dangofbt-release/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-linux-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_LINUX_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
+            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+            asset="nsh-linux-x86_64.tar.gz"
+            tmp_tar="$RUNNER_TEMP/$asset"
+            tmp_sha="$RUNNER_TEMP/$asset.sha256"
+            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+            actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
+            test "$actual_sha" = "$remote_sha"
+            test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
+            mkdir -p "$RUNNER_TEMP/nsh-cli"
+            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          fi
+          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+
+      - name: Package Linux standalone archive, headless server, and inspect
+        run: |
+          set -euo pipefail
+          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
+          export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
+
+          rm -rf .nsh/out dist/ci-linux
+          mkdir -p dist/ci-linux
+          scripts/package.sh --target linux --require-updater
+          cp .nsh/out/DangoFBT.tar.gz "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz"
+
+          cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
+            --path "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz" \
+            --platform linux-x86_64 \
+            --expected-id "$app_id" \
+            --expected-version "$version" \
+            --expected-build "$build_num" \
+            --expected-public-key "$pubkey" \
+            --require-updater
+
+          scripts/package-server.sh --out dist/ci-linux
+
+      - name: Upload unsigned Linux CI artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-linux-x86_64
+          path: dist/ci-linux/
+          if-no-files-found: error
+          retention-days: 7
+
+  package-windows:
+    name: Package Windows x86_64 (unsigned ZIP + Setup)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package-windows
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
+            tools/dangofbt-release -> tools/dangofbt-release/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
+          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
+            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+            $assetName = "nsh-windows-x86_64.zip"
+            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+              throw "NSH archive SHA-256 mismatch"
+            }
+            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+          }
+          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found" }
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          if (-not $candidates) {
+            choco install innosetup --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package unsigned Windows ZIP + Setup, test driver/installer, and inspect
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse --short HEAD).Trim()
+          $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+
+          if (Test-Path -LiteralPath ".nsh\out") { Remove-Item -LiteralPath ".nsh\out" -Recurse -Force }
+          .\scripts\package-windows.ps1 -RequireInno -RequireUpdater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\scripts\test-windows-driver.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\scripts\test-windows-installer.ps1 -RunLiveSetup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $dist = "dist\ci-windows"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          $zipDest = Join-Path $dist "DangoFBT-$($manifest.version)-windows-x86_64.zip"
+          $exeDest = Join-Path $dist "DangoFBT-$($manifest.version)-windows-x86_64-setup.exe"
+          Copy-Item -LiteralPath ".nsh\out\DangoFBT.zip" -Destination $zipDest -Force
+          Copy-Item -LiteralPath ".nsh\out\DangoFBT-setup.exe" -Destination $exeDest -Force
+
+          cargo.exe run --locked --manifest-path tools\dangofbt-release\Cargo.toml -- inspect-archive `
+            --path $zipDest `
+            --platform windows-x86_64 `
+            --expected-id "$($manifest.id)" `
+            --expected-version "$($manifest.version)" `
+            --expected-build "$($manifest.build)" `
+            --expected-public-key "$($manifest.updater.publicKey)" `
+            --require-updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned Windows CI artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-windows-x86_64
+          path: dist/ci-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  package-android:
+    name: Package Android APK (debug-signed)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install pinned Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package-android
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
+          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
+            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+            $assetName = "nsh-windows-x86_64.zip"
+            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+              throw "NSH archive SHA-256 mismatch"
+            }
+            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+          }
+          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found" }
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Ensure Android SDK platform 37 is installed
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdkRoot = if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) {
+            $env:ANDROID_HOME
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:ANDROID_SDK_ROOT)) {
+            $env:ANDROID_SDK_ROOT
+          } else {
+            "C:\Android\android-sdk"
+          }
+          if (-not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
+            throw "Android SDK directory not found: $sdkRoot"
+          }
+          "ANDROID_HOME=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_SDK_ROOT=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $hasPlatform37 = @(Get-ChildItem -LiteralPath (Join-Path $sdkRoot "platforms") -Directory -Filter "android-37*" -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "android.jar") -PathType Leaf }).Count -gt 0
+          if (-not $hasPlatform37) {
+            $sdkManager = @(
+              (Join-Path $sdkRoot "cmdline-tools\latest\bin\sdkmanager.bat"),
+              (Get-ChildItem -Path (Join-Path $sdkRoot "cmdline-tools") -Filter "sdkmanager.bat" -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 1 -ExpandProperty FullName)
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            if (-not $sdkManager) {
+              throw "sdkmanager.bat not found under $sdkRoot\cmdline-tools"
+            }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+              $listOut = (& $sdkManager --sdk_root="$sdkRoot" --list 2>&1) -join "`n"
+              $platformPkg = if ($listOut -match 'platforms;android-37\.0\b') {
+                "platforms;android-37.0"
+              } elseif ($listOut -match 'platforms;android-37\b') {
+                "platforms;android-37"
+              } else {
+                throw "Android SDK platform 37 not found in sdkmanager catalog"
+              }
+              $yesLines = (@("y") * 40) -join "`r`n"
+              $yesLines | & $sdkManager --sdk_root="$sdkRoot" --licenses 2>&1 | Out-Null
+              $yesLines | & $sdkManager --sdk_root="$sdkRoot" "$platformPkg" 2>&1 | ForEach-Object { "$_" }
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+          }
+
+      - name: Rebuild Android glue JAR against runner JDK and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/build-android-glue.sh
+
+      - name: Package debug-signed Android APK
+        shell: powershell
+        env:
+          ANDROID_ABIS: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a,x86_64' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse --short HEAD).Trim()
+          $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+
+          .\scripts\package-android.ps1 -Format apk -Abi $env:ANDROID_ABIS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Path "dist\ci-android" -Force | Out-Null
+          $apk = Get-ChildItem -LiteralPath ".nsh\out" -Filter "*.apk" | Select-Object -First 1
+          if (-not $apk) { throw "No APK found under .nsh\out" }
+          Copy-Item -LiteralPath $apk.FullName -Destination "dist\ci-android\DangoFBT-$($manifest.version)-android-debug.apk" -Force
+
+      - name: Upload debug-signed Android APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-android-apk
+          path: dist/ci-android/
+          if-no-files-found: error
+          retention-days: 7
+
+  package-macos:
+    name: Package macOS arm64 (ad-hoc, cross-compiled on macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install pinned Rust toolchain with Apple Silicon target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.101.0
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: package-macos
+          workspaces: |
+            . -> target
+            ext/dangofbt-native -> ext/dangofbt-native/target
+            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
+            tools/dangofbt-release -> tools/dangofbt-release/target
+
+      - name: Cache pinned NSH CLI (v0.11.0)
+        id: cache-nsh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nsh-cli
+          key: nsh-cli-macos-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_MACOS_X64_SHA256 }}
+
+      - name: Install pinned NSH CLI (v0.11.0)
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
+            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+            asset="nsh-macos-x86_64.tar.gz"
+            tmp_tar="$RUNNER_TEMP/$asset"
+            tmp_sha="$RUNNER_TEMP/$asset.sha256"
+            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+            actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print tolower($1)}')"
+            test "$actual_sha" = "$remote_sha"
+            test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+            mkdir -p "$RUNNER_TEMP/nsh-cli"
+            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          fi
+          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+          "$nsh_bin" --version
+
+      - name: Run iPadOS DriverKit protocol C++20 tests
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d "${RUNNER_TEMP}/dangofbt-hid.XXXXXX")"
+          trap 'rm -rf "$test_dir"' EXIT
+          xcrun clang++ -std=c++20 -Wall -Wextra -Werror ios/tests/ProtocolTests.cpp -o "$test_dir/protocol"
+          "$test_dir/protocol"
+
+      - name: Package ad-hoc macOS arm64 archive and inspect
+        run: |
+          set -euo pipefail
+          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
+          export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
+
+          rm -rf .nsh/out dist/ci-macos
+          mkdir -p dist/ci-macos
+          scripts/package.sh --target macos --arch arm64 --require-updater --sign - --zip
+          zip_dest="dist/ci-macos/DangoFBT-${version}-macos-aarch64.zip"
+          cp .nsh/out/DangoFBT.zip "$zip_dest"
+
+          cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
+            --path "$zip_dest" \
+            --platform macos-aarch64 \
+            --expected-id "$app_id" \
+            --expected-version "$version" \
+            --expected-build "$build_num" \
+            --expected-public-key "$pubkey" \
+            --require-updater
+
+      - name: Upload ad-hoc macOS arm64 CI artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-macos-aarch64
+          path: dist/ci-macos/
+          if-no-files-found: error
+          retention-days: 7

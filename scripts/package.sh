@@ -4,6 +4,7 @@
 #
 # Usage:
 #   scripts/package.sh [--target linux|macos] [--format tar|deb|rpm|appimage|flatpak]
+#                      [--arch arm64|x86_64|universal]
 #                      [--out <dir>] [--require-updater]
 #                      [--sign <identity>] [--notarize] [--dmg] [--zip]
 #                      [--gpg-sign <key-id>]
@@ -435,6 +436,7 @@ main() {
 
   local target=""
   local format=""
+  local macos_arch=""
   local out_dir=".nsh/out"
   local require_updater=0
   local sign_identity=""
@@ -455,6 +457,11 @@ main() {
       --format)
         [ "$#" -ge 2 ] || { echo "--format requires a value" >&2; exit 2; }
         format="$2"
+        shift 2
+        ;;
+      --arch)
+        [ "$#" -ge 2 ] || { echo "--arch requires a value" >&2; exit 2; }
+        macos_arch="$2"
         shift 2
         ;;
       --out)
@@ -520,9 +527,19 @@ main() {
       ;;
   esac
 
-  if [ "$target" != macos ] && { [ "$sign_explicit" -eq 1 ] || [ "$notarize" -eq 1 ] || [ "$make_dmg" -eq 1 ] || [ "$make_zip" -eq 1 ]; }; then
-    echo "--sign, --notarize, --dmg, and --zip are only supported for --target macos" >&2
+  if [ "$target" != macos ] && { [ "$sign_explicit" -eq 1 ] || [ "$notarize" -eq 1 ] || [ "$make_dmg" -eq 1 ] || [ "$make_zip" -eq 1 ] || [ -n "$macos_arch" ]; }; then
+    echo "--arch, --sign, --notarize, --dmg, and --zip are only supported for --target macos" >&2
     exit 2
+  fi
+
+  if [ -n "$macos_arch" ]; then
+    case "$macos_arch" in
+      arm64 | x86_64 | universal) ;;
+      *)
+        echo "unsupported macOS arch: $macos_arch (expected arm64, x86_64, or universal)" >&2
+        exit 2
+        ;;
+    esac
   fi
 
   if [ -n "$format" ] && [ "$format" != "tar" ]; then
@@ -600,6 +617,9 @@ main() {
   local pkg_args=(. --target "$target" --out "$out_dir")
   if [ "$target" = macos ]; then
     pkg_args+=(--sign "$macos_sign")
+    if [ -n "$macos_arch" ]; then
+      pkg_args+=(--arch "$macos_arch")
+    fi
   elif [ "$format" = flatpak ]; then
     flatpak_id=dev.dangovr.DangoFBT
     command -v flatpak >/dev/null || { echo "flatpak is required for --format flatpak" >&2; exit 1; }
