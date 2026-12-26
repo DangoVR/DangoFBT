@@ -717,6 +717,7 @@ pub const DRIVER_EXT_SKELETAL_HANDS_V1: u32 = 1 << 4;
 /// Same-host retrieval timestamps and reference generations in slots 6 and 7.
 pub const DRIVER_EXT_POSE_TIME_V2: u32 = 1 << 5;
 pub const DRIVER_EXT_NATIVE_HANDS_V1: u32 = 1 << 6;
+pub const DRIVER_EXT_HAND_ROTATION_V1: u32 = 1 << 7;
 const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
 const DRIVER_MSG_SKELETAL_HANDS: u8 = 243;
 const DRIVER_MSG_NATIVE_HAND_CONFIG: u8 = 244;
@@ -822,6 +823,11 @@ impl DriverExtensions {
     #[must_use]
     pub const fn has_native_hands_v1(self) -> bool {
         self.has_skeletal_hands_v1() && (self.flags & DRIVER_EXT_NATIVE_HANDS_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_hand_rotation_v1(self) -> bool {
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_HAND_ROTATION_V1) != 0
     }
 }
 
@@ -1000,6 +1006,7 @@ pub enum DriverRequest<'a> {
         display_name: Option<&'a str>,
         manufacturer: Option<&'a str>,
         body_part: u8,
+        device_from_hand: Option<[f32; 4]>,
     },
     UpdateTrackerStatus {
         tracker_id: u16,
@@ -1411,6 +1418,7 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 display_name: table.string(1)?,
                 manufacturer: table.string(2)?,
                 body_part: table.u8(3)?,
+                device_from_hand: table.floats(4)?,
             },
             6 => DriverRequest::UpdateTrackerStatus {
                 tracker_id: table.u16(0)?.unwrap_or_default(),
@@ -2754,13 +2762,18 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     display_name,
                     manufacturer,
                     body_part,
+                    device_from_hand,
                 } => {
                     let hw = Ref(b.byte_vector(hardware_identifier.as_bytes(), true));
                     let display =
                         display_name.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
                     let mfr =
                         manufacturer.map_or(Absent, |s| Ref(b.byte_vector(s.as_bytes(), true)));
-                    (4u8, b.table([hw, display, mfr, Byte(body_part)]))
+                    let table = match device_from_hand {
+                        Some(q) => b.table([hw, display, mfr, Byte(body_part), Quat(q)]),
+                        None => b.table([hw, display, mfr, Byte(body_part)]),
+                    };
+                    (4u8, table)
                 }
                 DriverRequest::UpdateTrackerStatus { tracker_id, status } => {
                     (6u8, b.table([Short(tracker_id), Byte(status)]))
@@ -3578,6 +3591,7 @@ mod tests {
                     display_name: Some("Meta Quest 3 (Left Controller)"),
                     manufacturer: Some("Meta"),
                     body_part: 18,
+                    device_from_hand: None,
                 },
             },
             DriverIncoming {
@@ -3889,6 +3903,7 @@ mod tests {
                         display_name: Some("Meta Quest 3"),
                         manufacturer: Some("Oculus"),
                         body_part: 1,
+                        device_from_hand: None,
                     },
                 },
                 DriverIncoming {
@@ -4601,6 +4616,28 @@ mod tests {
     }
 
     #[test]
+    fn driver_hand_rotation_preserves_legacy_registration_layout() {
+        for device_from_hand in [None, Some([0.5, -0.5, 0.5, 0.5])] {
+            let requests = [DriverIncoming {
+                tx_id: Some(1),
+                message: DriverRequest::AddTrackerRequest {
+                    hardware_identifier: "LHR-LEFT",
+                    display_name: None,
+                    manufacturer: None,
+                    body_part: 18,
+                    device_from_hand,
+                },
+            }];
+            let bytes = encode_driver_requests(&requests);
+            let table = driver_payload(&bytes, 0);
+            let slots = if device_from_hand.is_some() { 5 } else { 4 };
+            assert_eq!(table.vtable.len(), 4 + 2 * slots);
+            assert_eq!(table.floats(4).unwrap(), device_from_hand);
+            assert_eq!(decode_requests(&bytes).unwrap().driver, requests);
+        }
+    }
+
+    #[test]
     fn driver_pose_time_extension_keeps_legacy_fields_and_eight_byte_alignment() {
         let ext = DriverExtensions::dangofbt(DRIVER_EXT_POSE_TIME_V2);
         assert!(ext.has_pose_time_v2());
@@ -4998,7 +5035,8 @@ mod tests {
             | DRIVER_EXT_POSE_TIME_V2
             | DRIVER_EXT_TRACKER_MODELS_V1
             | DRIVER_EXT_SKELETAL_HANDS_V1
-            | DRIVER_EXT_NATIVE_HANDS_V1;
+            | DRIVER_EXT_NATIVE_HANDS_V1
+            | DRIVER_EXT_HAND_ROTATION_V1;
         let dgfb = DriverExtensions::dangofbt(all_flags);
         let slrs_subset =
             DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V2);
@@ -5024,6 +5062,7 @@ mod tests {
         assert!(!host_to_legacy.has_tracker_models_v1());
         assert!(!host_to_legacy.has_skeletal_hands_v1());
         assert!(!host_to_legacy.has_native_hands_v1());
+        assert!(!host_to_legacy.has_hand_rotation_v1());
 
         // Legacy host (SLRS) negotiating with new driver (DGFB) replies with peer's DGFB namespace.
         let legacy_to_new = slrs_subset.negotiate(dgfb);
@@ -5036,10 +5075,12 @@ mod tests {
 
         // Same-namespace DGFB <-> DGFB keeps DGFB.
         assert_eq!(dgfb.negotiate(dgfb), dgfb);
+        let rotation = DriverExtensions::dangofbt(DRIVER_EXT_HAND_ROTATION_V1);
+        assert!(dgfb.negotiate(rotation).has_hand_rotation_v1());
 
         // Unknown namespace never cross-negotiates with DGFB or SLRS.
         let unknown = DriverExtensions {
-            flags: DRIVER_EXT_FALLBACK_V1,
+            flags: all_flags,
             namespace: 0x554E_4B4E,
         };
         assert_eq!(dgfb.negotiate(unknown), DriverExtensions::NONE);
@@ -5047,6 +5088,7 @@ mod tests {
         assert!(!unknown.has_fallback_v1());
         assert!(!unknown.has_pose_time_v2());
         assert!(!unknown.has_tracker_models_v1());
+        assert!(!unknown.has_hand_rotation_v1());
 
         // Zero flags produce NONE.
         assert_eq!(DriverExtensions::dangofbt(0), DriverExtensions::NONE);

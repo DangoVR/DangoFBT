@@ -1,4 +1,4 @@
-//! Pure-std OpenVR `openvrpaths.vrpath` and `chaperone_info.vrchap` universe lookup.
+//! Pure-std OpenVR path, chaperone universe and render model lookup.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,6 +109,39 @@ pub fn parse_universe_from_json(text: &str, target: u64) -> Option<StandingOrigi
         return Some(StandingOrigin { translation, yaw });
     }
     None
+}
+
+/// Device-local `rotate_xyz` angles in degrees, before changing the hand basis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OpenXrHandRotation {
+    Palm([f64; 3]),
+    Grip([f64; 3]),
+}
+
+#[must_use]
+pub fn parse_openxr_hand_rotation(text: &str) -> Option<OpenXrHandRotation> {
+    let mut parser = JsonParser::new(text);
+    let root = parser.parse_value(0)?;
+    parser.ws();
+    if parser.pos != text.len() {
+        return None;
+    }
+    let components = root.get("components")?;
+    let rotation = |name: &str| {
+        let [x, y, z] = components
+            .get(name)?
+            .get("component_local")?
+            .get("rotate_xyz")?
+            .as_array()?
+        else {
+            return None;
+        };
+        let angles = [x.as_f64()?, y.as_f64()?, z.as_f64()?];
+        angles.into_iter().all(f64::is_finite).then_some(angles)
+    };
+    rotation("openxr_handmodel")
+        .map(OpenXrHandRotation::Palm)
+        .or_else(|| rotation("openxr_grip").map(OpenXrHandRotation::Grip))
 }
 
 enum JsonVal {

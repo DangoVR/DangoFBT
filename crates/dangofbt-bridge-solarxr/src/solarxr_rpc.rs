@@ -1013,7 +1013,8 @@ impl DriverPeer {
                                     | DRIVER_EXT_POSE_TIME_V2
                                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
                                     | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1
-                                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1,
+                                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1
+                                    | solarxr::DRIVER_EXT_HAND_ROTATION_V1,
                             )
                             .negotiate(extensions);
                         }
@@ -1072,6 +1073,7 @@ impl DriverPeer {
                     display_name,
                     manufacturer,
                     body_part,
+                    device_from_hand,
                 } => {
                     let hw_trimmed = hardware_identifier.trim();
                     let Some(session) = self.session.filter(|_| {
@@ -1090,8 +1092,12 @@ impl DriverPeer {
                         continue;
                     };
                     let intended_role = WireVersion::Rewrite.bone(body_part);
-                    let (intended_bone_offset, rotation_offset) =
-                        driver_tracker_offsets(display_name, intended_role);
+                    let (intended_bone_offset, rotation_offset) = driver_tracker_offsets(
+                        display_name,
+                        intended_role,
+                        device_from_hand
+                            .filter(|_| self.negotiated_extensions.has_hand_rotation_v1()),
+                    );
                     if let Some(&existing_id) = self.tracker_by_hw.get(hw_trimmed) {
                         if let Some(state) = self.trackers.get_mut(&existing_id) {
                             state.display_name =
@@ -1931,6 +1937,7 @@ fn register_driver_tracker(ingress: &IngressPort, state: &DriverTrackerState) ->
 fn driver_tracker_offsets(
     display_name: Option<&str>,
     body_part: Option<Bone>,
+    device_from_hand: Option<[f32; 4]>,
 ) -> (Option<[f32; 3]>, Rotation<WorldSpace, WorldSpace>) {
     let rot_xz = |x_deg: f32, z_deg: f32| {
         let rx = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
@@ -1943,7 +1950,7 @@ fn driver_tracker_offsets(
         );
         rx * rz
     };
-    match display_name {
+    let (offset, preset) = match display_name {
         Some("Knuckles Left") => (Some([-0.02, 0.07, 0.13]), rot_xz(26.0, 16.0)),
         Some("Knuckles Right") => (Some([0.02, 0.07, 0.13]), rot_xz(26.0, -16.0)),
         Some("Meta Quest 3 (Left Controller)" | "Oculus Quest3 (Left Controller)") => {
@@ -1964,7 +1971,21 @@ fn driver_tracker_offsets(
             Some(Bone::RightHand) => (Some([0.02, 0.07, 0.13]), rot_xz(24.5, -16.0)),
             _ => (None, Rotation::IDENTITY),
         },
-    }
+    };
+    let Some(hand) = device_from_hand
+        .filter(|_| matches!(body_part, Some(Bone::LeftHand | Bone::RightHand)))
+        .filter(|q| (0.99..=1.01).contains(&q.iter().map(|v| v * v).sum::<f32>()))
+        .and_then(|q| Rotation::try_from_xyzw(q).ok())
+    else {
+        return (offset, preset);
+    };
+    // Express the same device-to-wrist lever in the corrected hand axes.
+    let offset = offset.map(|[x, y, z]| {
+        (hand.inverse() * preset)
+            .rotate_vector(Vector::new(x, y, z))
+            .0
+    });
+    (offset, hand)
 }
 
 const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
@@ -2845,6 +2866,24 @@ pub fn encode_feed_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_hand_rotation_rejects_invalid_or_misassigned_frames() {
+        let hand = Some(Bone::LeftHand);
+        let preset = driver_tracker_offsets(Some("Knuckles Left"), hand, None);
+        for q in [[0.0; 4], [1.0; 4], [f32::NAN, 0.0, 0.0, 1.0]] {
+            assert_eq!(
+                driver_tracker_offsets(Some("Knuckles Left"), hand, Some(q)),
+                preset
+            );
+        }
+        for bone in [Some(Bone::Head), Some(Bone::LeftFoot), None] {
+            assert_eq!(
+                driver_tracker_offsets(None, bone, Some([0.5; 4])),
+                driver_tracker_offsets(None, bone, None)
+            );
+        }
+    }
 
     #[test]
     fn driver_pose_clock_preserves_snapshot_spacing_in_one_receive_burst() {

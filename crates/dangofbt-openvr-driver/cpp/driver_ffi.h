@@ -53,6 +53,7 @@ typedef struct CFeederDeviceMeta {
     const char* model;
     const char* manufacturer;
     const char* controller_type;
+    const char* render_model_path;
 } CFeederDeviceMeta;
 
 typedef struct CFullDriverPose {

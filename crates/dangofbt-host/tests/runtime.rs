@@ -1001,6 +1001,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
             display_name: Some("Quest 3"),
             manufacturer: Some("Meta"),
             body_part: 1,
+            device_from_hand: None,
         },
     }]);
     driver
@@ -2371,6 +2372,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 display_name: Some("Meta Quest 3"),
                 manufacturer: Some("Oculus"),
                 body_part: 1,
+                device_from_hand: None,
             },
         },
         solarxr::DriverIncoming {
@@ -2380,6 +2382,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 display_name: Some("Meta Quest 3 (Left Controller)"),
                 manufacturer: Some("Oculus"),
                 body_part: 18,
+                device_from_hand: None,
             },
         },
         solarxr::DriverIncoming {
@@ -2389,6 +2392,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 display_name: Some("Hand Left"),
                 manufacturer: Some("Virtual Desktop"),
                 body_part: 18,
+                device_from_hand: None,
             },
         },
         solarxr::DriverIncoming {
@@ -2398,6 +2402,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 display_name: Some("SlimeVR Virtual Tracker"),
                 manufacturer: Some("SlimeVR"),
                 body_part: 18,
+                device_from_hand: None,
             },
         },
     ]);

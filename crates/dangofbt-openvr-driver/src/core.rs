@@ -21,7 +21,7 @@ use crate::math::{
     matrix34_to_rotation_xyzw, quat_normalize, sanitize_f64,
 };
 use crate::roles::{
-    DEVICE_CLASS_GENERIC_TRACKER, DEVICE_CLASS_INVALID, feeder_body_part,
+    DEVICE_CLASS_CONTROLLER, DEVICE_CLASS_GENERIC_TRACKER, DEVICE_CLASS_INVALID, feeder_body_part,
     is_blacklisted_tracking_system, openvr_tracker_role, serial_for_bone,
 };
 use crate::skeletal_output::{HANDS, HandOutput};
@@ -106,7 +106,7 @@ pub struct FeederPoseSample {
 }
 
 /// Metadata queried once when a physical OpenVR device first appears.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FeederDeviceMeta {
     pub device_index: u32,
     pub device_class: i32,
@@ -116,6 +116,7 @@ pub struct FeederDeviceMeta {
     pub model: String,
     pub manufacturer: String,
     pub controller_type: String,
+    pub device_from_hand: Option<[f32; 4]>,
 }
 
 /// Synchronization parameters for the C++ `TrackedDevicePoseUpdated` mailbox/suppression hook.
@@ -171,7 +172,7 @@ pub struct DecodedServerBundle {
 /// Owned feeder requests prepared under `DriverCore` lock for off-lock FlatBuffer encoding.
 #[derive(Debug, Default)]
 pub struct PreparedFeederBatch {
-    add_metas: Vec<(u32, String, String, String, u8)>,
+    add_metas: Vec<(u32, FeederDeviceMeta, u8)>,
     status_updates: Vec<(u16, u8)>,
     pose_updates: Vec<PreparedFeederPose>,
     battery_updates: Vec<(u16, u8, bool)>,
@@ -207,14 +208,15 @@ impl PreparedFeederBatch {
                 + self.pose_updates.len()
                 + self.battery_updates.len(),
         );
-        for (device_index, serial, model, manufacturer, body_part) in &self.add_metas {
+        for (tx_id, meta, body_part) in &self.add_metas {
             requests.push(DriverIncoming {
-                tx_id: Some(*device_index),
+                tx_id: Some(*tx_id),
                 message: DriverRequest::AddTrackerRequest {
-                    hardware_identifier: serial.as_str(),
-                    display_name: Some(model.as_str()),
-                    manufacturer: Some(manufacturer.as_str()),
+                    hardware_identifier: &meta.serial,
+                    display_name: Some(&meta.model),
+                    manufacturer: Some(&meta.manufacturer),
                     body_part: *body_part,
+                    device_from_hand: meta.device_from_hand,
                 },
             });
         }
@@ -284,6 +286,8 @@ struct RawMotion {
 struct FeederDeviceSlot {
     blacklisted: bool,
     sent_add_message: bool,
+    controller: bool,
+    add_tx_base: u32,
     needs_retry_backoff: bool,
     retry_add_after: Option<Instant>,
     tracker_id: u16,
@@ -299,6 +303,8 @@ impl Default for FeederDeviceSlot {
         Self {
             blacklisted: false,
             sent_add_message: false,
+            controller: false,
+            add_tx_base: 0,
             needs_retry_backoff: false,
             retry_add_after: None,
             tracker_id: 0,
@@ -327,6 +333,7 @@ pub struct DriverCore {
     source_reference_generation: Option<u64>,
     reference_generation: u64,
     pose_time_negotiated: bool,
+    hand_rotation_negotiated: bool,
     models_negotiated: bool,
     skeletal_negotiated: bool,
     skeletal_sides: u8,
@@ -364,6 +371,7 @@ impl DriverCore {
             source_reference_generation: None,
             reference_generation: 0,
             pose_time_negotiated: false,
+            hand_rotation_negotiated: false,
             models_negotiated: false,
             skeletal_negotiated: false,
             skeletal_sides: 0,
@@ -644,6 +652,7 @@ impl DriverCore {
     pub fn on_disconnected_with_hold(&mut self, keep_output: bool) -> CoreActions {
         self.handshake_accepted = false;
         self.pose_time_negotiated = false;
+        self.hand_rotation_negotiated = false;
         self.models_negotiated = false;
         self.reset_skeletal_hands(false);
         self.pending_models = None;
@@ -764,6 +773,7 @@ impl DriverCore {
         for msg in decoded.messages {
             match msg.message {
                 DecodedDriverMessage::HandshakeAvailable => {
+                    self.hand_rotation_negotiated = false;
                     self.reset_skeletal_hands(false);
                     self.fallback.set_negotiated(false);
                     if self.steamvr_ready {
@@ -776,6 +786,8 @@ impl DriverCore {
                     self.reset_skeletal_hands(
                         status == HandshakeStatus::Accepted && extensions.has_skeletal_hands_v1(),
                     );
+                    self.hand_rotation_negotiated =
+                        status == HandshakeStatus::Accepted && extensions.has_hand_rotation_v1();
                     self.models_negotiated =
                         status == HandshakeStatus::Accepted && extensions.has_tracker_models_v1();
                     self.pending_models = Some(solarxr::TrackerModels::default());
@@ -846,19 +858,23 @@ impl DriverCore {
                     self.sync_virtual_hand_suppression(&mut actions);
                 }
                 DecodedDriverMessage::AddTrackerResponse { status, tracker_id } => {
-                    if let Some(reply_to) = msg.reply_to
-                        && let Some(slot) = self.feeder_devices.get_mut(reply_to as usize)
-                    {
-                        slot.last_raw_motion = None;
-                        if status != AddTrackerStatus::Error && tracker_id != 0 {
-                            slot.tracker_id = tracker_id;
-                            slot.needs_retry_backoff = false;
-                            slot.retry_add_after = None;
-                        } else {
-                            slot.tracker_id = 0;
-                            slot.sent_add_message = false;
-                            slot.needs_retry_backoff = true;
-                        }
+                    let Some(reply_to) = msg.reply_to else {
+                        continue;
+                    };
+                    let idx = reply_to as usize % MAX_TRACKED_DEVICES;
+                    let slot = &mut self.feeder_devices[idx];
+                    if !slot.sent_add_message || slot.add_tx_base + idx as u32 != reply_to {
+                        continue;
+                    }
+                    slot.last_raw_motion = None;
+                    if status != AddTrackerStatus::Error && tracker_id != 0 {
+                        slot.tracker_id = tracker_id;
+                        slot.needs_retry_backoff = false;
+                        slot.retry_add_after = None;
+                    } else {
+                        slot.tracker_id = 0;
+                        slot.sent_add_message = false;
+                        slot.needs_retry_backoff = true;
                     }
                 }
                 DecodedDriverMessage::SkeletonUpdate {
@@ -1128,12 +1144,12 @@ impl DriverCore {
         let reference_generation = self.reference_generation;
         let pose_time_negotiated = self.pose_time_negotiated;
         let mut batch = PreparedFeederBatch::default();
-        let mut seen_mask = 0u64;
+        let mut connected_mask = 0u64;
 
         for sample in samples {
             let idx = sample.device_index as usize;
-            if idx < 64 {
-                seen_mask |= 1u64 << idx;
+            if idx < 64 && sample.device_is_connected {
+                connected_mask |= 1u64 << idx;
             }
             let Some(slot) = self.feeder_devices.get_mut(idx) else {
                 continue;
@@ -1155,7 +1171,7 @@ impl DriverCore {
                     continue;
                 }
                 slot.retry_add_after = None;
-                let Some(meta) = get_meta(sample.device_index) else {
+                let Some(mut meta) = get_meta(sample.device_index) else {
                     slot.retry_add_after = Some(now + Duration::from_millis(500));
                     continue;
                 };
@@ -1170,28 +1186,23 @@ impl DriverCore {
                     slot.retry_add_after = Some(now + Duration::from_millis(500));
                     continue;
                 }
-                let model = if meta.model.is_empty() {
-                    format!("Device {}", sample.device_index)
-                } else {
-                    meta.model
-                };
-                let manufacturer = if meta.manufacturer.is_empty() {
-                    "OpenVR".to_owned()
-                } else {
-                    meta.manufacturer
-                };
+                if meta.model.is_empty() {
+                    meta.model = format!("Device {}", sample.device_index);
+                }
+                if meta.manufacturer.is_empty() {
+                    meta.manufacturer = "OpenVR".to_owned();
+                }
                 let body_part = feeder_body_part(
                     meta.device_class,
                     meta.controller_role_hint,
                     &meta.controller_type,
                 );
-                batch.add_metas.push((
-                    sample.device_index,
-                    meta.serial,
-                    model,
-                    manufacturer,
-                    body_part,
-                ));
+                slot.controller = meta.device_class == DEVICE_CLASS_CONTROLLER;
+                if !self.hand_rotation_negotiated || !slot.controller || body_part == 0 {
+                    meta.device_from_hand = None;
+                }
+                let tx_id = slot.add_tx_base + sample.device_index;
+                batch.add_metas.push((tx_id, meta, body_part));
                 slot.sent_add_message = true;
                 continue;
             }
@@ -1337,10 +1348,11 @@ impl DriverCore {
         // after `VREvent_TrackedDeviceDeactivated`) must transition cleanly to `Disconnected`
         // rather than leaving the server in an `Ok` or `Occluded` (`TPS 0`) state.
         for (idx, slot) in self.feeder_devices.iter_mut().enumerate() {
-            if slot.tracker_id == 0 || slot.status == TrackerStatus::Disconnected {
+            if connected_mask & (1u64 << idx) != 0 {
                 continue;
             }
-            if idx < 64 && (seen_mask & (1u64 << idx)) != 0 {
+            let registered_controller = slot.controller && slot.sent_add_message;
+            if !registered_controller && slot.status == TrackerStatus::Disconnected {
                 continue;
             }
             let still_connected_in_override = self
@@ -1348,11 +1360,21 @@ impl DriverCore {
                 .feeder_native_override(idx as u32, now_ns)
                 .is_some_and(|ov| ov.device_is_connected);
             slot.last_raw_motion = None;
-            if !still_connected_in_override {
+            if still_connected_in_override {
+                continue;
+            }
+            if slot.status != TrackerStatus::Disconnected {
                 slot.status = TrackerStatus::Disconnected;
                 batch
                     .status_updates
                     .push((slot.tracker_id, TrackerStatus::Disconnected as u8));
+            }
+            if slot.controller {
+                // A late AddTrackerResponse must not bind the next controller in this slot.
+                *slot = FeederDeviceSlot {
+                    add_tx_base: slot.add_tx_base.wrapping_add(MAX_TRACKED_DEVICES as u32),
+                    ..FeederDeviceSlot::default()
+                };
             }
         }
 
@@ -1448,7 +1470,8 @@ fn build_handshake_request() -> Vec<u8> {
                     | DRIVER_EXT_POSE_TIME_V2
                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
                     | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1
-                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1,
+                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1
+                    | solarxr::DRIVER_EXT_HAND_ROTATION_V1,
             ),
         },
     }])
@@ -1763,6 +1786,145 @@ mod tests {
         }
     }
 
+    fn hand_meta(serial: &str) -> FeederDeviceMeta {
+        FeederDeviceMeta {
+            device_index: 2,
+            device_class: DEVICE_CLASS_CONTROLLER,
+            controller_role_hint: crate::roles::CONTROLLER_ROLE_LEFT_HAND,
+            tracking_system: "lighthouse".into(),
+            serial: serial.into(),
+            model: String::new(),
+            manufacturer: String::new(),
+            controller_type: String::new(),
+            device_from_hand: Some([0.6, 0.0, 0.0, 0.8]),
+        }
+    }
+
+    #[test]
+    fn hand_rotation_requires_negotiation_and_a_physical_hand_controller() {
+        use crate::roles::{
+            CONTROLLER_ROLE_LEFT_HAND, CONTROLLER_ROLE_RIGHT_HAND, DEVICE_CLASS_HMD,
+        };
+
+        let mut core = DriverCore::new();
+        let supported = DriverExtensions::dangofbt(solarxr::DRIVER_EXT_HAND_ROTATION_V1);
+        for extensions in [supported, DriverExtensions::NONE] {
+            core.handle_server_bundle(&solarxr::encode_driver_messages(&[
+                solarxr::DriverOutgoing {
+                    reply_to: None,
+                    message: solarxr::DriverMessage::HandshakeResponse {
+                        status: HandshakeStatus::Accepted,
+                        extensions,
+                    },
+                },
+            ]));
+            let enabled = extensions.has_hand_rotation_v1();
+            for (index, (class, role, hand)) in [
+                (DEVICE_CLASS_CONTROLLER, CONTROLLER_ROLE_LEFT_HAND, true),
+                (DEVICE_CLASS_CONTROLLER, CONTROLLER_ROLE_RIGHT_HAND, true),
+                (DEVICE_CLASS_CONTROLLER, 0, false),
+                (DEVICE_CLASS_HMD, CONTROLLER_ROLE_LEFT_HAND, false),
+                (
+                    DEVICE_CLASS_GENERIC_TRACKER,
+                    CONTROLLER_ROLE_LEFT_HAND,
+                    false,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let sample = FeederPoseSample {
+                    device_index: index as u32,
+                    device_class: class,
+                    ..tracked_pose()
+                };
+                let bytes = core.process_feeder_poses(&[sample], Instant::now(), |device_index| {
+                    Some(FeederDeviceMeta {
+                        device_index,
+                        device_class: class,
+                        controller_role_hint: role,
+                        controller_type: "vive_tracker_handed".into(),
+                        ..hand_meta("CTRL")
+                    })
+                });
+                let requests = solarxr::decode_requests(&bytes).unwrap();
+                let DriverRequest::AddTrackerRequest {
+                    device_from_hand, ..
+                } = requests.driver[0].message
+                else {
+                    panic!("expected registration")
+                };
+                assert_eq!(
+                    device_from_hand,
+                    (enabled && hand).then_some([0.6, 0.0, 0.0, 0.8])
+                );
+            }
+            core.on_disconnected();
+        }
+    }
+
+    #[test]
+    fn replacement_controller_refreshes_metadata_and_ignores_stale_registration() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.hand_rotation_negotiated = true;
+        let now = Instant::now();
+        let sample = FeederPoseSample {
+            device_index: 2,
+            device_class: DEVICE_CLASS_CONTROLLER,
+            ..tracked_pose()
+        };
+        let register = |core: &mut DriverCore, meta: FeederDeviceMeta| {
+            assert_eq!(core.feeder_indices_needing_meta(&[sample], now), [2]);
+            let mut meta = Some(meta);
+            let batch = core.prepare_feeder_batch_at(&[sample], now, 0, |_| meta.take());
+            assert!(batch.pose_updates.is_empty());
+            batch.add_metas.into_iter().next().unwrap()
+        };
+        let reply = |core: &mut DriverCore, tx_id, tracker_id| {
+            core.handle_server_bundle(&solarxr::encode_driver_messages(&[
+                solarxr::DriverOutgoing {
+                    reply_to: Some(tx_id),
+                    message: solarxr::DriverMessage::AddTrackerResponse {
+                        status: AddTrackerStatus::Created,
+                        tracker_id,
+                    },
+                },
+            ]));
+        };
+        let (first, _, _) = register(&mut core, hand_meta("first"));
+        reply(&mut core, first, 7);
+        let poll = |core: &mut DriverCore, samples: &[FeederPoseSample]| {
+            core.prepare_feeder_batch_at(samples, now, 0, |_| panic!("unexpected metadata lookup"))
+        };
+        let pose = poll(&mut core, &[sample]).pose_updates[0];
+        assert_eq!(pose.tracker_id, 7);
+        assert_eq!(pose.rotation, [0.0, 0.0, 0.0, 1.0]);
+        let disconnected = FeederPoseSample {
+            device_is_connected: false,
+            ..sample
+        };
+        assert_eq!(
+            poll(&mut core, &[disconnected]).status_updates,
+            [(7, TrackerStatus::Disconnected as u8)]
+        );
+        let (pending, _, _) = register(&mut core, hand_meta("pending"));
+        assert!(poll(&mut core, &[]).is_empty());
+        let (replacement, meta, _) = register(
+            &mut core,
+            FeederDeviceMeta {
+                device_from_hand: None,
+                ..hand_meta("replacement")
+            },
+        );
+        assert_eq!(meta.serial, "replacement");
+        assert_eq!(meta.device_from_hand, None);
+        reply(&mut core, pending, 8);
+        assert!(poll(&mut core, &[sample]).is_empty());
+        reply(&mut core, replacement, 9);
+        assert_eq!(poll(&mut core, &[sample]).pose_updates[0].tracker_id, 9);
+    }
+
     #[test]
     fn repeated_polls_send_only_changed_devices_and_timed_keepalives() {
         let mut core = DriverCore::new();
@@ -1993,6 +2155,7 @@ mod tests {
                 model: "Tracker".to_owned(),
                 manufacturer: "Valve".to_owned(),
                 controller_type: String::new(),
+                device_from_hand: None,
             })
         });
         assert_eq!(calls, 2);

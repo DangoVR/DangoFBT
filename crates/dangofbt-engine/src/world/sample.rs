@@ -1753,9 +1753,12 @@ impl World {
         } else if let Some(side) = hand_side_for_bone(bone)
             && self.trackers.hand_controller(side) == Some(key)
         {
-            let forward_y = obs
-                .latest_raw_attitude
+            let forward_y = input
+                .raw
                 .filter(|_| super::step_mounting::fresh_rotation(input, at))
+                .and_then(|(_, raw)| {
+                    Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(raw.observed_xyzw()).ok()
+                })
                 .map_or(0.0, |rotation| -rotation.rotate_vector(Vector::Z).0[1]);
             self.calibration.height.observe_controller(
                 sample.captured_at.0,

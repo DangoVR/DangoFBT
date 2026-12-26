@@ -1773,15 +1773,30 @@ fn height_uses_fresh_raw_controller_samples_before_wrist_offset_and_saves_head_h
     );
     rig.advance(2, [command(5, Command::StartHeightCalibration)]);
     let tilted = Rotation::from_euler_yxz(0.4, 0.0, 0.0);
-    for at in (320..=640).step_by(16) {
+    for at in (320..=624).step_by(16) {
         rig.advance(at, [positioned(hand, at - 300, 0.13, tilted)]);
     }
     assert_eq!(
         rig.core.calibration_status().height_status,
         HeightCalibrationStatus::RecordingFloor
     );
+    let hand_frame = Rotation::from_axis_angle(Vector::X, 50.6_f32.to_radians());
+    let controller = |at, device: Rotation<WorldSpace, WorldSpace>| {
+        let mut event = positioned(hand, at, 0.13, device);
+        if let WorldInput::Ingress(IngressEvent::Sample { sample, .. }) = &mut event {
+            sample.rotation =
+                Some(RawRotation::from_driver_xyzw(device.xyzw(), hand_frame).unwrap());
+        }
+        event
+    };
+    let tip_up = Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+    rig.advance(640, [controller(640, tip_up)]);
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForControllerPitch
+    );
     for at in (656..=960).step_by(16) {
-        rig.advance(at, [positioned(hand, at, 0.13, tilted)]);
+        rig.advance(at, [controller(at, tilted)]);
     }
     assert_eq!(
         rig.core.calibration_status().height_status,

@@ -266,6 +266,7 @@ fn driver_peer_gates_reduced_arms_by_extension_and_controller_dependency() {
             display_name: None,
             manufacturer: None,
             body_part: 1,
+            device_from_hand: None,
         },
     }]);
     peer.handle_incoming(&add, core, |_| false);
@@ -318,6 +319,106 @@ fn driver_peer_gates_reduced_arms_by_extension_and_controller_dependency() {
     drop(peer);
     server.shutdown().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn driver_hand_rotation_preserves_room_pose_and_quest_wrist_targets() {
+    use dangofbt_domain::{Point, Rotation, Vector, WorldSpace};
+
+    type Rot = Rotation<WorldSpace, WorldSpace>;
+    let device = Rot::from_euler_yxz(0.0, 0.7, -0.3);
+    let model = Rot::from_axis_angle(Vector::X, 50.6_f32.to_radians());
+    let ext = DriverExtensions::slimevr_rust(solarxr::DRIVER_EXT_HAND_ROTATION_V1);
+    for allow in [true, false] {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let core = engine.core();
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            allow,
+        );
+        peer.handle_incoming(&handshake("SteamVR", ext), core, |_| false);
+        assert_eq!(peer.negotiated_extensions().has_hand_rotation_v1(), allow);
+
+        for (side, bone, name, sign) in [
+            (0, Bone::LeftHand, "Meta Quest 3 (Left Controller)", -1.0),
+            (1, Bone::RightHand, "Meta Quest 3 (Right Controller)", 1.0),
+        ] {
+            let add = solarxr::encode_driver_requests(&[DriverIncoming {
+                tx_id: Some(1),
+                message: DriverRequest::AddTrackerRequest {
+                    hardware_identifier: name,
+                    display_name: Some(name),
+                    manufacturer: Some("Oculus"),
+                    body_part: bone.solarxr_body_part_id(),
+                    device_from_hand: Some(model.xyzw()),
+                },
+            }]);
+            peer.handle_incoming(&add, core, |_| false);
+            let tracker_id = peer.tracker_channel(name).unwrap().channel.0;
+            let position = Point::new(sign * 0.3, 1.2, -0.4);
+            let update = solarxr::encode_driver_requests(&[
+                DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::UpdateTrackerStatus {
+                        tracker_id,
+                        status: 2,
+                    },
+                },
+                DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::UpdateTrackerPosition {
+                        tracker_id,
+                        rotation: Some(device.xyzw()),
+                        position: Some(position.0),
+                        linear_velocity: None,
+                        linear_acceleration: None,
+                        angular_velocity: None,
+                        sample: None,
+                    },
+                },
+            ]);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let (probe, wrist, hand) = loop {
+                peer.handle_incoming(&update, core, |_| false);
+                let targets = engine.with_latest_pose_and_fallback(|pair| {
+                    let (_, meta) = pair?;
+                    Some((meta.room_controllers[side]?, meta.game_wrists[side]?))
+                });
+                if let Some((probe, wrist)) = targets
+                    && let Some(q) = engine
+                        .overview_snapshot()
+                        .trackers
+                        .iter()
+                        .find(|row| row.key == wrist.source)
+                        .and_then(|row| row.rotation_xyzw)
+                {
+                    break (probe, wrist, Rot::try_from_xyzw(q).unwrap());
+                }
+                assert!(Instant::now() < deadline, "missing {bone:?} sample");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(probe.position, position);
+            assert!(device.angle_between(probe.rotation.into_space()) < 1e-5);
+            let legacy =
+                Rot::from_euler_yxz(24.5_f32.to_radians(), 0.0, -sign * 16_f32.to_radians());
+            let expected = device * if allow { model } else { legacy };
+            assert!(
+                hand.angle_between(expected) < 1e-5,
+                "{bone:?}, allow={allow}"
+            );
+            let offset = Vector::new(sign * 0.02, 0.07, 0.13);
+            let target = position + (device * legacy).rotate_vector(offset);
+            assert!(
+                wrist.position.distance(target) < 1e-5,
+                "{bone:?}, allow={allow}"
+            );
+        }
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[test]
@@ -753,6 +854,7 @@ fn driver_peer_retracts_virtual_trackers_without_losing_input_or_fallback() {
             display_name: Some("HMD"),
             manufacturer: None,
             body_part: 1,
+            device_from_hand: None,
         },
     }]);
     let reply = peer.handle_incoming(&add, core, |_| false);
@@ -1028,6 +1130,7 @@ fn driver_peer_disconnect_keeps_hmd_row_and_caches_battery_until_reconnect() {
             display_name: Some("Test HMD"),
             manufacturer: Some("Valve"),
             body_part: 1, // HEAD
+            device_from_hand: None,
         },
     }]);
     let _ = peer.handle_incoming(&add, core, |_| false);

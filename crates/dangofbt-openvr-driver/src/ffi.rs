@@ -14,6 +14,8 @@ use crate::fallback::{ControllerCandidate, os_monotonic_ns};
 use crate::math::FullDriverPose;
 use crate::runtime::DriverRuntime;
 
+mod render_model;
+
 /// Plain C pose struct mirroring `CDriverPose` in `cpp/driver_ffi.h`.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
@@ -102,6 +104,7 @@ pub struct CFeederDeviceMeta {
     pub model: *const c_char,
     pub manufacturer: *const c_char,
     pub controller_type: *const c_char,
+    pub render_model_path: *const c_char,
 }
 
 /// Full OpenVR `DriverPose_t` mirror matching `CFullDriverPose` in `cpp/driver_ffi.h`.
@@ -377,6 +380,14 @@ impl DriverHost for FfiHost {
                     model: cstr_to_string(m.model),
                     manufacturer: cstr_to_string(m.manufacturer),
                     controller_type: cstr_to_string(m.controller_type),
+                    device_from_hand: if m.render_model_path.is_null() {
+                        None
+                    } else {
+                        CStr::from_ptr(m.render_model_path)
+                            .to_str()
+                            .ok()
+                            .and_then(render_model::load)
+                    },
                 }
             };
             *slot = Some(converted);

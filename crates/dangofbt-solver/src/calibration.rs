@@ -174,7 +174,7 @@ impl HeightCalibration {
             .unwrap_or(0.0);
         let near_floor =
             y.is_finite() && (y <= MAX_ORIGIN || (reference..=reference + MAX_ORIGIN).contains(&y));
-        // SteamVR controller poses already include up to 26° of wrist pitch.
+        // Only reject near-vertical, tip-up devices. The wrist may have a different pitch.
         self.upward[side] = near_floor && forward_y > 70.0_f32.to_radians().sin();
         if !near_floor || self.upward[side] {
             *window = Stability {

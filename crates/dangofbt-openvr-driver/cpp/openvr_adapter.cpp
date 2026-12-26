@@ -2210,6 +2210,26 @@ private:
         return written;
     }
 
+    static std::string render_model_path(std::string model) {
+        auto* resources = vr::VRResources();
+        if (resources == nullptr || model.empty()) {
+            return {};
+        }
+        std::replace(model.begin(), model.end(), '\\', '/');
+        if (model.size() < 5 || model.compare(model.size() - 5, 5, ".json") != 0) {
+            const auto separator = model.find_last_of("/}");
+            const auto name_start = separator == std::string::npos ? 0 : separator + 1;
+            const auto name_size = model.size() - name_start;
+            model.push_back('/');
+            model.append(model, name_start, name_size);
+            model += ".json";
+        }
+        char path[4096]{};
+        const auto size = resources->GetResourceFullPath(
+            model.c_str(), "rendermodels", path, sizeof(path));
+        return size > 0 && size <= sizeof(path) ? std::string(path) : std::string{};
+    }
+
     static uint8_t cb_get_device_meta(
         void* /*ctx*/,
         uint32_t device_index,
@@ -2251,6 +2271,15 @@ private:
         const std::string controller_type =
             props->GetStringProperty(container, vr::Prop_ControllerType_String, &err);
 
+        std::string model_path;
+        if (device_class == vr::TrackedDeviceClass_Controller &&
+            (controller_role_hint == vr::TrackedControllerRole_LeftHand ||
+             controller_role_hint == vr::TrackedControllerRole_RightHand) &&
+            !is_blacklisted_controller_system(tracking_system)) {
+            model_path = render_model_path(
+                props->GetStringProperty(container, vr::Prop_RenderModelName_String, &err));
+        }
+
         CFeederDeviceMeta meta{};
         meta.device_index = device_index;
         meta.device_class = device_class;
@@ -2260,6 +2289,7 @@ private:
         meta.model = model.c_str();
         meta.manufacturer = manufacturer.c_str();
         meta.controller_type = controller_type.c_str();
+        meta.render_model_path = model_path.empty() ? nullptr : model_path.c_str();
 
         cb(user_data, &meta);
         return 1;

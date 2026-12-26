@@ -337,6 +337,7 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 model: "Index HMD".to_owned(),
                 manufacturer: "Valve".to_owned(),
                 controller_type: String::new(),
+                device_from_hand: None,
             },
         );
         st.feeder_metas.insert(
@@ -350,6 +351,7 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 model: "Knuckles Left".to_owned(),
                 manufacturer: "Valve".to_owned(),
                 controller_type: String::new(),
+                device_from_hand: None,
             },
         );
         st.feeder_metas.insert(
@@ -363,6 +365,7 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 model: "DangoFBT Virtual Tracker".to_owned(),
                 manufacturer: "DangoVR".to_owned(),
                 controller_type: "dangofbt_tracker_waist".to_owned(),
+                device_from_hand: None,
             },
         );
     }
@@ -1178,6 +1181,7 @@ fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
         model: "Test HMD".into(),
         manufacturer: "Valve".into(),
         controller_type: String::new(),
+        device_from_hand: None,
     };
 
     // First pose queues AddTrackerRequest.
@@ -1319,6 +1323,7 @@ fn short_occlusion_handshake_arm_geometry_and_runtime_status_roundtrip() {
     };
     assert!(extensions.has_fallback_short_occlusion());
     assert!(extensions.has_skeletal_hands_v1());
+    assert!(extensions.has_hand_rotation_v1());
     let supported = DriverExtensions::dangofbt(
         solarxr::DRIVER_EXT_FALLBACK_V1 | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION,
     );
@@ -1586,6 +1591,7 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
                             model: "Index HMD".to_owned(),
                             manufacturer: "Valve".to_owned(),
                             controller_type: String::new(),
+                            device_from_hand: None,
                         },
                     ),
                     (
@@ -1599,6 +1605,7 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
                             model: "Knuckles Left".to_owned(),
                             manufacturer: "Valve".to_owned(),
                             controller_type: String::new(),
+                            device_from_hand: None,
                         },
                     ),
                 ]),
@@ -1870,6 +1877,7 @@ fn generic_tracker_reaches_engine_without_run_frame_after_readiness() {
                 model: "VIVE Tracker".to_owned(),
                 manufacturer: "HTC".to_owned(),
                 controller_type: String::new(),
+                device_from_hand: None,
             },
         );
     }
@@ -2015,6 +2023,7 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
                 model: "Quest Streaming HMD".to_owned(),
                 manufacturer: "Meta".to_owned(),
                 controller_type: String::new(),
+                device_from_hand: None,
             },
         );
     }
