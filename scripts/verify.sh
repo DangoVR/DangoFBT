@@ -109,12 +109,23 @@ if [ "$run_nsh" = 1 ]; then
     DANGOFBT_DISABLE_HID=1 \
     DANGOFBT_UDP_PORT=0 \
     DANGOFBT_BIND_LOOPBACK=1 nsh test App.test.tsx
-  step "nsh test crates/dangofbt-overlay/ui src (config: $config_dir/suite)"
+  step "nsh test src/**/*.test.{ts,tsx} (config: $config_dir/suite)"
+  src_tests=()
+  while IFS= read -r test_file; do
+    src_tests+=("$test_file")
+  done < <(find src -type f \( -name '*.test.tsx' -o -name '*.test.ts' \) | sort)
+  [ "${#src_tests[@]}" -gt 0 ] || { echo "no test files found under src/" >&2; exit 1; }
   DANGOFBT_CONFIG_DIR="$config_dir/suite" \
     DANGOFBT_DISABLE_IPC=1 \
     DANGOFBT_DISABLE_HID=1 \
     DANGOFBT_UDP_PORT=0 \
-    DANGOFBT_BIND_LOOPBACK=1 nsh test crates/dangofbt-overlay/ui src
+    DANGOFBT_BIND_LOOPBACK=1 nsh test "${src_tests[@]}"
+  step "nsh test crates/dangofbt-overlay/ui"
+  DANGOFBT_CONFIG_DIR="$config_dir/suite" \
+    DANGOFBT_DISABLE_IPC=1 \
+    DANGOFBT_DISABLE_HID=1 \
+    DANGOFBT_UDP_PORT=0 \
+    DANGOFBT_BIND_LOOPBACK=1 nsh test crates/dangofbt-overlay/ui
 fi
 
 if [ "$run_package" = 1 ]; then

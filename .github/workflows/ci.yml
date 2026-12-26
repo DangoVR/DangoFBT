@@ -212,12 +212,23 @@ jobs:
             DANGOFBT_UDP_PORT=0 \
             DANGOFBT_BIND_LOOPBACK=1 \
             nsh test App.test.tsx
+          src_tests=()
+          while IFS= read -r test_file; do
+            src_tests+=("$test_file")
+          done < <(find src -type f \( -name '*.test.tsx' -o -name '*.test.ts' \) | sort)
+          test "${#src_tests[@]}" -gt 0
           DANGOFBT_CONFIG_DIR="$config_dir/suite" \
             DANGOFBT_DISABLE_IPC=1 \
             DANGOFBT_DISABLE_HID=1 \
             DANGOFBT_UDP_PORT=0 \
             DANGOFBT_BIND_LOOPBACK=1 \
-            nsh test crates/dangofbt-overlay/ui src
+            nsh test "${src_tests[@]}"
+          DANGOFBT_CONFIG_DIR="$config_dir/suite" \
+            DANGOFBT_DISABLE_IPC=1 \
+            DANGOFBT_DISABLE_HID=1 \
+            DANGOFBT_UDP_PORT=0 \
+            DANGOFBT_BIND_LOOPBACK=1 \
+            nsh test crates/dangofbt-overlay/ui
 
       - name: Package unsigned Linux tar.gz, headless server & inspect archive
         run: |
@@ -442,7 +453,16 @@ jobs:
             nsh.exe test App.test.tsx
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $env:DANGOFBT_CONFIG_DIR = $suiteCfg
-            nsh.exe test crates/dangofbt-overlay/ui src
+            $srcTests = @(
+              Get-ChildItem -Path src -Recurse -File |
+                Where-Object { $_.Name -like '*.test.tsx' -or $_.Name -like '*.test.ts' } |
+                Sort-Object FullName |
+                ForEach-Object { $_.FullName }
+            )
+            if ($srcTests.Count -eq 0) { throw "No test files found under src/" }
+            & nsh.exe test @srcTests
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & nsh.exe test crates\dangofbt-overlay\ui
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
