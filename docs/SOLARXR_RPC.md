@@ -94,6 +94,7 @@ Over desktop `AF_UNIX` (`DangoFBTRpc` and `SlimeVRRpc`), the bundled `dangofbt` 
 | `DRIVER_EXT_SKELETAL_HANDS_V1` | `1 << 4` | `SkeletalHands` (`243`, server to driver) | Reports live hand coverage (`sides: u8`, per-hand `u16` coverage masks) for skeletal hand injection. |
 | `DRIVER_EXT_POSE_TIME_V2` | `1 << 5` | `UpdateTrackerPosition` (`8`) slots 6 and 7 | Sends same-host `retrieved_at_ns` and `reference_generation` as aligned `u64` fields. |
 | `DRIVER_EXT_NATIVE_HANDS_V1` | `1 << 6` | `NativeHandConfig` (`244`, server to driver); `NativeHandStatus` (`245`, driver to server) | Coordinates native controller skeleton integration per hand. Requires `DRIVER_EXT_SKELETAL_HANDS_V1`. |
+| `DRIVER_EXT_HAND_ROTATION_V1` | `1 << 7` | `AddTrackerRequest` (`4`, driver to server) slot 4 | Optional inline `device_from_hand` quaternion (`x, y, z, w`) for physical hand controllers. The host computes `world_from_hand = world_from_device * device_from_hand` without changing raw poses. The driver uses `openxr_handmodel * Rx(+90°)` from the controller model, or `openxr_grip` directly if the palm pose is absent. If the peers did not negotiate this flag or the model provides neither pose, the driver sends only slots 0–3. |
 
 #### Tracker acceleration and pose timing
 

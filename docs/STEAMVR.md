@@ -133,6 +133,10 @@ Choose **Display** to adjust distance, vertical offset, size, or background opac
 
 You can use finger sensors while holding a compatible controller, use a glove on its own, or do one of each. The bundled driver switches each hand independently when a controller connects or disconnects.
 
+**Wrist direction.** The bundled driver reads the [OpenXR palm pose](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/ext/ext_palm_pose.adoc) from each [SteamVR controller model](https://github.com/ValveSoftware/openvr/wiki/Render-Model-Reference). Check the skeleton with your index fingers extended. The hands should point along your fingers, even when the laser pointer aims elsewhere. If the model lacks a palm pose, DangoFBT uses its OpenXR grip orientation or the controller preset. This works without changing your OpenXR runtime.
+
+The default wrist position, controller rays and measurement probes stay in place. Custom wrist offsets follow the hand axes. If you used the controller as your glove reference before updating, repeat **Glove calibration** with the new wrist direction.
+
 1. Check that your tracked controller or wrist IMU is assigned to the correct hand. Assign at least one finger sensor on that side. Run **Full Reset**. For pose mounting, run **Fingers Calibration** within two minutes. **Toes Calibration** is a separate action and does not change foot mounting.
 2. Open **Glove calibration** on Home or in **VR mode**. Hold your fingers straight through the first countdown, then make a fist for the second. A tracked controller takes priority as the wrist reference. Keep the same reference through both captures. Repeat after moving the sensors or changing the reference. Clearing the fit restores the standard finger response.
 3. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. You can do this with automatic routing and **Controller Tracking Fallback** enabled. The fingers follow their hand. Do not enable a separate tracker for each joint.
