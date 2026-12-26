@@ -21,16 +21,50 @@ suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.6] - 2026-12-26
+
+### Added
+
+- Scale **Torso length** independently of leg length (75%–125%) and adjust **Ankle height** and
+  **Ankle forward / back** (±10 cm) in **Body Proportions → Game offsets** without pulling the
+  hip or knee out of place.
+- Mask displayed VRChat avatar IDs by default and add custom remarks in **Game offsets** and
+  **Integrations**, with a toggle to reveal the full ID when needed.
+- Desktop builds automatically sync signed extension revocation lists (CRL) from the update feed
+  on startup, on **Plugins** refresh, and before installing a `.nshpkg`.
+
 ### Changed
 
-- Beta and Nightly installations keep their subscribed release channel when applying a newer Stable release through an in-app update.
+- **Ankle center (Recommended)** is now the default **Foot output position**.
+- **Check skeleton in VR** is now available globally across the Body Proportions workspace with
+  **Free tape (hold trigger)** selected by default and a quick action bar along the bottom.
+- Removed the duplicate standalone **Game offsets** settings page; use the **Game offsets** tab
+  under **Body Proportions** instead.
+- Marked **AutoBone** and **Controller tracking fallback** as **Beta** with accuracy caveats.
+- Muted the VRChat **FBT spine mode** warning by default (existing profiles migrate once while
+  preserving explicit unmutes).
+- Beta and Nightly installations keep their subscribed release channel when applying a newer
+  Stable release through an in-app update.
+- Windows installer remembers the chosen language on upgrades, selects the SteamVR driver install
+  task by default unless `vrserver.exe` is running, and only enables the firewall task when
+  required rules are missing or legacy rules remain. In-app docs links, ESP driver downloads, and
+  Linux Pressure Vessel IPC paths now use `dangovr.dev` / `dev.dangovr.DangoFBT`.
 
 ### Fixed
 
-- Comparing both skeletons in VR no longer makes the entire overlay blink when SteamVR runs out of slots. As you turn your head, DangoFBT reuses slots from bones and markers outside both eyes’ fields of view.
-- The game skeleton keeps each big toe aligned with its foot.
-- Stabilized the pelvis when the knees turn far apart in a seated pose. The game skeleton preserves the gap between facing soles as they meet. Adjusting game knee height no longer shifts a raised foot when changing body proportions.
-- Floor clipping no longer bends straight knees to lift the toes when lying face down.
+- Comparing both skeletons in VR no longer makes the entire overlay blink when SteamVR runs out
+  of slots. As you turn your head, DangoFBT reuses slots from bones and markers outside both
+  eyes’ fields of view.
+- Stabilized the analytical knee IK pole and straight-leg compression travel so legs no longer
+  snap or jitter near full extension.
+- Stabilized the pelvis when the knees turn far apart in a seated pose, preserved the gap between
+  facing soles, kept side-by-side raised ankles from crossing under leg scaling, and kept each
+  big toe aligned with its foot.
+- Adjusting game knee height shifts both knee and ankle on bent or lifted legs while keeping
+  planted feet pinned, and floor clipping lifts straight legs from the hip instead of bending
+  the knees when lying face down.
+- Fixed an intermittent Windows shutdown race when relaunching the embedded server and serialized
+  GPU viewport readback callbacks.
 
 ## [26.12.0-beta.5] - 2026-12-25
 
