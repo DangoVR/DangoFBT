@@ -1191,7 +1191,7 @@ fn all_four_versioned_documents_round_trip() {
             loaded.user().version(),
             loaded.devices().version()
         ],
-        [1, 2, 2, 2]
+        [1, 3, 2, 2]
     );
     assert!(loaded.settings().to_json().contains("serverFutureSetting"));
     for file in [
@@ -1863,4 +1863,39 @@ fn settings_migrates_legacy_stay_aligned_keys_and_aliases_ui_field() {
             .unwrap()
     );
     assert!(profile.continuous_calibration_enabled());
+}
+
+#[test]
+fn spine_mode_vrc_warning_is_muted_by_default_and_migrated_once_from_v2() {
+    let mut defaults = SettingsProfile::default();
+    assert_eq!(defaults.version(), 3);
+    assert!(defaults.vrc_warning_muted("spineModeOk"));
+    assert_eq!(defaults.muted_vrc_warnings(), ["spineModeOk"]);
+
+    let v2_empty = SettingsProfile::from_json(r#"{"version":2,"mutedVRCWarnings":[]}"#).unwrap();
+    assert_eq!(v2_empty.version(), 3);
+    assert_eq!(v2_empty.muted_vrc_warnings(), ["spineModeOk"]);
+
+    let v2_other =
+        SettingsProfile::from_json(r#"{"version":2,"mutedVRCWarnings":["userHeightOk"]}"#).unwrap();
+    assert_eq!(
+        v2_other.muted_vrc_warnings(),
+        ["userHeightOk", "spineModeOk"]
+    );
+
+    let v2_already =
+        SettingsProfile::from_json(r#"{"version":2,"mutedVRCWarnings":["spineModeOk"]}"#).unwrap();
+    assert_eq!(v2_already.muted_vrc_warnings(), ["spineModeOk"]);
+
+    // Explicitly unmuting spineModeOk persists on v3 and is not re-added on reload.
+    assert!(defaults.set_vrc_warning_muted("spineModeOk", false));
+    let reloaded = SettingsProfile::from_json(&defaults.to_json()).unwrap();
+    assert_eq!(reloaded.version(), 3);
+    assert!(!reloaded.vrc_warning_muted("spineModeOk"));
+    assert!(reloaded.muted_vrc_warnings().is_empty());
+
+    // Recording redaction keeps the source mute set without re-injecting defaults.
+    let mut redacted = reloaded;
+    redacted.redact_recording(&mut Default::default());
+    assert!(redacted.muted_vrc_warnings().is_empty());
 }

@@ -686,4 +686,36 @@ mod tests {
         let reports = evaluate_vrc_warnings(&values, &user, full_arms, &[]);
         assert!(reports.iter().all(|r| r.valid));
     }
+
+    #[test]
+    fn default_settings_mute_spine_mode_warning_without_hiding_current_value() {
+        let values = VrcConfigValues {
+            legacy_mode: false,
+            shoulder_tracking_disabled: true,
+            user_height: Some(1.70),
+            calibration_visuals: true,
+            tracker_model: VrcTrackerModel::Axis,
+            spine_mode: VrcSpineMode::LockBoth,
+            avatar_measurement_type: VrcAvatarMeasurementType::Height,
+        };
+        let mut user = UserProfile::default();
+        user.set_standing_height(Some(1.70)).unwrap();
+
+        let mut settings = dangofbt_state::SettingsProfile::default();
+        let reports = evaluate_vrc_warnings(&values, &user, 0, &settings.muted_vrc_warnings());
+        let spine = reports.iter().find(|r| r.id == "spineModeOk").unwrap();
+        assert_eq!(
+            spine.current,
+            VrcWarningValue::SpineMode(VrcSpineMode::LockBoth)
+        );
+        assert!(!spine.valid);
+        assert!(spine.muted);
+        assert!(reports.iter().all(|r| r.valid || r.muted));
+
+        settings.set_vrc_warning_muted("spineModeOk", false);
+        let unmuted = evaluate_vrc_warnings(&values, &user, 0, &settings.muted_vrc_warnings());
+        let spine = unmuted.iter().find(|r| r.id == "spineModeOk").unwrap();
+        assert!(!spine.muted);
+        assert!(!unmuted.iter().all(|r| r.valid || r.muted));
+    }
 }

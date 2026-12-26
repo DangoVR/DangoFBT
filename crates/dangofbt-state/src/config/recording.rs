@@ -397,9 +397,10 @@ impl SettingsProfile {
                 .any(|step| s.as_str() == Some(step.name()))
         });
         mem::swap(self.array_mut("mutedChecklistSteps"), steps);
+        let muted = self.array_mut("mutedVRCWarnings");
+        muted.clear();
         for warning in source.muted_ids("mutedVRCWarnings") {
-            self.array_mut("mutedVRCWarnings")
-                .push(aliases.label(warning).into());
+            muted.push(aliases.label(warning).into());
         }
         let bindings = source.array_mut("keybinds");
         let defaults = self.array_mut("keybinds");

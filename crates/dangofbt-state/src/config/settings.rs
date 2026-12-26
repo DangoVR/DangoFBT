@@ -41,8 +41,8 @@ pub fn validate_driver_fallback_range(deadzone_m: f32, range_m: f32) -> Result<(
 // Keep the on-disk settings fields together. The private tree retains fields that do not
 // yet need runtime access as well as new fields written by newer servers.
 const SETTINGS_DEFAULTS: &str = r#"{
-    "version": 2,
-    "mutedVRCWarnings": [],
+    "version": 3,
+    "mutedVRCWarnings": ["spineModeOk"],
     "mutedChecklistSteps": [],
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
@@ -92,7 +92,7 @@ impl Default for SettingsProfile {
 }
 
 impl SettingsProfile {
-    pub const VERSION: i32 = 2;
+    pub const VERSION: i32 = 3;
 
     pub fn version(&self) -> i32 {
         self.fields["version"]
@@ -102,9 +102,10 @@ impl SettingsProfile {
 
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
         let mut fields = parse_object(raw)?;
+        let raw_version = fields.get("version").and_then(Value::as_i32);
         let version = read_version(&mut fields, Self::VERSION)?;
         fields.insert("version".to_owned(), version.into());
-        migrate_legacy_settings_fields(&mut fields);
+        migrate_legacy_settings_fields(&mut fields, raw_version);
         merge_defaults(&mut fields, &DEFAULT_SETTINGS)?;
         normalize_loaded_driver_fallback(&mut fields);
         let settings = Self { fields };
@@ -447,7 +448,7 @@ impl SettingsProfile {
     }
 }
 
-fn migrate_legacy_settings_fields(fields: &mut Object) {
+fn migrate_legacy_settings_fields(fields: &mut Object, raw_version: Option<i32>) {
     if let Some(legacy) = fields.remove("stayAlignedConfig")
         && !fields.contains_key("continuousCalibrationConfig")
     {
@@ -482,6 +483,14 @@ fn migrate_legacy_settings_fields(fields: &mut Object) {
             }
         }
         *items = normalized;
+    }
+    if raw_version.is_some_and(|version| version < 3)
+        && let Some(Value::Array(items)) = fields.get_mut("mutedVRCWarnings")
+        && !items
+            .iter()
+            .any(|item| item.as_str() == Some("spineModeOk"))
+    {
+        items.push(Value::String("spineModeOk".to_owned()));
     }
 }
 
