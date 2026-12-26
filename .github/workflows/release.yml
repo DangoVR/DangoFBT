@@ -81,7 +81,13 @@ env:
   NSH_VERSION: "0.11.0"
   NSH_WINDOWS_X64_SHA256: "3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6"
   NSH_LINUX_X64_SHA256: "518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287"
-  NSH_MACOS_ARM64_SHA256: "0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c"
+  NSH_MACOS_X64_SHA256: "dea350654299c81bfbaf2bfbad4a9bbc870e565da49b327f8e489cd38c0370b2"
+  HUACNLEE_CARGO_VERSION: "0.103.0-6"
+  HUACNLEE_CARGO_LINUX_X64_SHA256: "f372e8a1bc0b8d2839c3c3f43684de81d153ee3c33952767cb12abe127fe06ec"
+  HUACNLEE_CARGO_WINDOWS_X64_SHA256: "e96d8cd6e8a645958285b177d366fc4d23904552387fa59f13eb9e7da36509fd"
+  HUACNLEE_CARGO_MACOS_X64_SHA256: "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"
+  CARGO_FORK_AUTO_UPDATE: "0"
+  CARGO_BUILD_GC_ENABLED: "false"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -206,10 +212,15 @@ jobs:
         with:
           toolchain: 1.101.0
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $toolsDir = Join-Path $env:RUNNER_TEMP "release-tools"
+          $nshDir = Join-Path $toolsDir "nsh"
+          $cargoDir = Join-Path $toolsDir "cargo"
+          New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
+
           $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
           $assetName = "nsh-windows-x86_64.zip"
           $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
@@ -221,16 +232,59 @@ jobs:
           if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
             throw "NSH archive SHA-256 mismatch: actual=$actualSha remote=$remoteSha pinned=$($env:NSH_WINDOWS_X64_SHA256)"
           }
-          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
-          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
-          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshDir -Force
+
+          $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+          $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+          Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+          $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+          if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+          }
+          Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
+
+          $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
           if (-not $nshExe) { throw "nsh.exe not found in extracted NSH archive" }
           $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $cargoBinDir = Join-Path $cargoHome "bin"
+          New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$cargoBinDir;$env:Path"
+
+          $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
+          $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
+          $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
+          if (-not $cargoForkExe) { throw "huacnlee/cargo cargo.exe not found" }
+          if ((Test-Path -LiteralPath $cargoTarget) -and -not (Test-Path -LiteralPath $cargoBackup)) {
+            Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
+          }
+          Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+
+          $resolvedCargo = (Get-Command cargo.exe).Source
+          $cargoVer = (& cargo.exe --version)
+          Write-Host "cargo path: $resolvedCargo"
+          Write-Host "cargo version: $cargoVer"
+          if ($cargoVer -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $cargoVer ($resolvedCargo)" }
+
           $verOut = (& $nshExe.FullName --version)
           Write-Host $verOut
           if ($verOut -notmatch "^nsh $([regex]::Escape($env:NSH_VERSION))\b") {
             throw "Unexpected NSH version: $verOut"
           }
+
+      - name: Restore huacnlee/cargo shared-deps cache (Windows, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-windows-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-windows-v2-
 
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh
@@ -311,9 +365,12 @@ jobs:
         with:
           toolchain: 1.101.0
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
+          tools_dir="$RUNNER_TEMP/release-tools"
+          mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
+
           base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
           asset="nsh-linux-x86_64.tar.gz"
           tmp_tar="$RUNNER_TEMP/$asset"
@@ -324,14 +381,69 @@ jobs:
           actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
           test "$actual_sha" = "$remote_sha"
           test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
-          mkdir -p "$RUNNER_TEMP/nsh-cli"
-          tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
-          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          tar -xzf "$tmp_tar" -C "$tools_dir/nsh"
+
+          cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          cargo_tar="$RUNNER_TEMP/$cargo_asset"
+          curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+          test "$(sha256sum "$cargo_tar" | awk '{print tolower($1)}')" = "${HUACNLEE_CARGO_LINUX_X64_SHA256,,}"
+          tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
+
+          nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
           dirname "$nsh_bin" >> "$GITHUB_PATH"
+
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/bin"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          export PATH="$cargo_home/bin:$PATH"
+          cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
+          test -n "$cargo_fork_bin"
+          if { [ -e "$cargo_home/bin/cargo" ] || [ -L "$cargo_home/bin/cargo" ]; } && [ ! -e "$cargo_home/bin/cargo.rustup" ] && [ ! -L "$cargo_home/bin/cargo.rustup" ]; then
+            if [ -L "$cargo_home/bin/cargo" ]; then
+              ln -sfn "$(readlink "$cargo_home/bin/cargo")" "$cargo_home/bin/cargo.rustup"
+            else
+              cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+            fi
+          fi
+          staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
+          install -m 755 "$cargo_fork_bin" "$staged"
+          mv -f "$staged" "$cargo_home/bin/cargo"
+          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+
+          hash -r
+          cargo_path="$(command -v cargo)"
+          cargo_ver="$(cargo --version)"
+          echo "cargo path: $cargo_path"
+          echo "cargo version: $cargo_ver"
+          case "$cargo_ver" in
+            *"huacnlee/cargo"*) ;;
+            *)
+              echo "ERROR: expected huacnlee/cargo, got: $cargo_ver ($cargo_path)" >&2
+              exit 1
+              ;;
+          esac
+
           ver_out="$("$nsh_bin" --version)"
           echo "$ver_out"
-          [[ "$ver_out" == "nsh ${NSH_VERSION}"* ]]
+          case "$ver_out" in
+            "nsh ${NSH_VERSION}"*) ;;
+            *)
+              echo "ERROR: unexpected NSH version: $ver_out" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Restore huacnlee/cargo shared-deps cache (Linux, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-v2-
 
       - name: Build dangofbt-release for local Linux archive inspection
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
@@ -397,10 +509,10 @@ jobs:
           retention-days: 7
 
   build-macos:
-    name: Build macOS arm64 (unsigned .app)
+    name: Build macOS arm64 (unsigned .app, cross-compiled on macos-15-intel)
     needs: [validate]
     if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout exact validated commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -408,16 +520,20 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
 
-      - name: Install pinned Rust toolchain
+      - name: Install pinned Rust toolchain with Apple Silicon target
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.101.0
+          targets: aarch64-apple-darwin
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
+          tools_dir="$RUNNER_TEMP/release-tools"
+          mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
+
           base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-          asset="nsh-macos-arm64.tar.gz"
+          asset="nsh-macos-x86_64.tar.gz"
           tmp_tar="$RUNNER_TEMP/$asset"
           tmp_sha="$RUNNER_TEMP/$asset.sha256"
           curl -fsSL "$base_url/$asset" -o "$tmp_tar"
@@ -425,15 +541,71 @@ jobs:
           remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
           actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print tolower($1)}')"
           test "$actual_sha" = "$remote_sha"
-          test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_ARM64_SHA256" | tr '[:upper:]' '[:lower:]')"
-          mkdir -p "$RUNNER_TEMP/nsh-cli"
-          tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
-          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+          test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          tar -xzf "$tmp_tar" -C "$tools_dir/nsh"
+
+          cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-apple-darwin.tar.gz"
+          cargo_tar="$RUNNER_TEMP/$cargo_asset"
+          curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+          test "$(shasum -a 256 "$cargo_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$HUACNLEE_CARGO_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
+
+          nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
           dirname "$nsh_bin" >> "$GITHUB_PATH"
+
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/bin"
+          # Ensure ~/.cargo/bin precedes Homebrew rustup (/usr/local/bin/cargo).
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          export PATH="$cargo_home/bin:$PATH"
+          cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
+          test -n "$cargo_fork_bin"
+          if { [ -e "$cargo_home/bin/cargo" ] || [ -L "$cargo_home/bin/cargo" ]; } && [ ! -e "$cargo_home/bin/cargo.rustup" ] && [ ! -L "$cargo_home/bin/cargo.rustup" ]; then
+            if [ -L "$cargo_home/bin/cargo" ]; then
+              ln -sfn "$(readlink "$cargo_home/bin/cargo")" "$cargo_home/bin/cargo.rustup"
+            else
+              cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+            fi
+          fi
+          staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
+          install -m 755 "$cargo_fork_bin" "$staged"
+          mv -f "$staged" "$cargo_home/bin/cargo"
+          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+
+          hash -r
+          cargo_path="$(command -v cargo)"
+          cargo_ver="$(cargo --version)"
+          echo "cargo path: $cargo_path"
+          echo "cargo version: $cargo_ver"
+          case "$cargo_ver" in
+            *"huacnlee/cargo"*) ;;
+            *)
+              echo "ERROR: expected huacnlee/cargo, got: $cargo_ver ($cargo_path)" >&2
+              exit 1
+              ;;
+          esac
+
           ver_out="$("$nsh_bin" --version)"
           echo "$ver_out"
-          [[ "$ver_out" == "nsh ${NSH_VERSION}"* ]]
+          case "$ver_out" in
+            "nsh ${NSH_VERSION}"*) ;;
+            *)
+              echo "ERROR: unexpected NSH version: $ver_out" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Restore huacnlee/cargo shared-deps cache (macOS, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-macos-v2-
 
       - name: Build unsigned macOS .app bundle
         env:
@@ -446,7 +618,7 @@ jobs:
           set -euo pipefail
           rm -rf .nsh/out dist/macos-unsigned
           mkdir -p dist/macos-unsigned
-          scripts/package.sh --target macos --require-updater --sign -
+          scripts/package.sh --target macos --arch arm64 --require-updater --sign -
           COPYFILE_DISABLE=1 tar -czf dist/macos-unsigned/DangoFBT-unsigned.app.tar.gz -C .nsh/out DangoFBT.app
 
       - name: Upload unsigned macOS .app bundle
@@ -475,10 +647,15 @@ jobs:
           toolchain: 1.101.0
           targets: aarch64-linux-android,x86_64-linux-android
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $toolsDir = Join-Path $env:RUNNER_TEMP "release-tools"
+          $nshDir = Join-Path $toolsDir "nsh"
+          $cargoDir = Join-Path $toolsDir "cargo"
+          New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
+
           $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
           $assetName = "nsh-windows-x86_64.zip"
           $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
@@ -490,10 +667,59 @@ jobs:
           if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
             throw "NSH archive SHA-256 mismatch"
           }
-          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
-          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
-          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshDir -Force
+
+          $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+          $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+          Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+          $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+          if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+          }
+          Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
+
+          $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found in extracted NSH archive" }
           $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $cargoBinDir = Join-Path $cargoHome "bin"
+          New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoBinDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$cargoBinDir;$env:Path"
+
+          $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
+          $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
+          $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
+          if (-not $cargoForkExe) { throw "huacnlee/cargo cargo.exe not found" }
+          if ((Test-Path -LiteralPath $cargoTarget) -and -not (Test-Path -LiteralPath $cargoBackup)) {
+            Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
+          }
+          Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+
+          $resolvedCargo = (Get-Command cargo.exe).Source
+          $cargoVer = (& cargo.exe --version)
+          Write-Host "cargo path: $resolvedCargo"
+          Write-Host "cargo version: $cargoVer"
+          if ($cargoVer -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $cargoVer ($resolvedCargo)" }
+
+          $verOut = (& $nshExe.FullName --version)
+          Write-Host $verOut
+          if ($verOut -notmatch "^nsh $([regex]::Escape($env:NSH_VERSION))\b") {
+            throw "Unexpected NSH version: $verOut"
+          }
+
+      - name: Restore huacnlee/cargo shared-deps cache (Android arm64-v8a baseline, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-android-arm64-v8a-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-android-arm64-v8a-v2-
 
       - name: Ensure Android SDK platform 37 and build-tools are installed
         shell: powershell
@@ -598,6 +824,60 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.101.0
+
+      - name: Install pinned huacnlee/cargo (disable mid-build GC)
+        run: |
+          set -euo pipefail
+          tools_dir="$RUNNER_TEMP/release-tools"
+          mkdir -p "$tools_dir/cargo"
+
+          cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          cargo_tar="$RUNNER_TEMP/$cargo_asset"
+          curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+          test "$(sha256sum "$cargo_tar" | awk '{print tolower($1)}')" = "${HUACNLEE_CARGO_LINUX_X64_SHA256,,}"
+          tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
+
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/bin"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+          export PATH="$cargo_home/bin:$PATH"
+          cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
+          test -n "$cargo_fork_bin"
+          if { [ -e "$cargo_home/bin/cargo" ] || [ -L "$cargo_home/bin/cargo" ]; } && [ ! -e "$cargo_home/bin/cargo.rustup" ] && [ ! -L "$cargo_home/bin/cargo.rustup" ]; then
+            if [ -L "$cargo_home/bin/cargo" ]; then
+              ln -sfn "$(readlink "$cargo_home/bin/cargo")" "$cargo_home/bin/cargo.rustup"
+            else
+              cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+            fi
+          fi
+          staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
+          install -m 755 "$cargo_fork_bin" "$staged"
+          mv -f "$staged" "$cargo_home/bin/cargo"
+          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+
+          hash -r
+          cargo_path="$(command -v cargo)"
+          cargo_ver="$(cargo --version)"
+          echo "cargo path: $cargo_path"
+          echo "cargo version: $cargo_ver"
+          case "$cargo_ver" in
+            *"huacnlee/cargo"*) ;;
+            *)
+              echo "ERROR: expected huacnlee/cargo, got: $cargo_ver ($cargo_path)" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Restore huacnlee/cargo shared-deps cache (Linux, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-v2-
 
       - name: Package headless server archive
         run: scripts/package-server.sh --out dist/server
@@ -905,7 +1185,7 @@ jobs:
     name: Sign, notarize (when configured), and inspect macOS arm64
     needs: [validate, build-macos]
     if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     environment: release-sign
     steps:
       - name: Checkout trusted workflow commit
