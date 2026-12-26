@@ -2,7 +2,7 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
@@ -75,6 +75,7 @@ enum ServerState {
 }
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
+static SHUTDOWN_DONE: Condvar = Condvar::new();
 
 /// Forwards updated overlay feature toggles and locale to the active overlay supervisor, if any.
 pub fn update_overlay_preferences(preferences: OverlayPreferences) {
@@ -169,13 +170,19 @@ pub fn try_shared_engine_handle() -> Option<EngineHandle> {
 /// Takes the shared running server out of process state and awaits a clean shutdown.
 ///
 /// Drops the SteamVR overlay supervisor and stops any mobile platform guard before calling
-/// `RunningServer::shutdown()`.
+/// `RunningServer::shutdown()`. If another thread is already shutting the server down, waits
+/// until that shutdown completes before returning.
 ///
 /// # Errors
 /// Returns any worker or configuration flush error surfaced by `RunningServer::shutdown`.
 pub fn shutdown_runtime() -> Result<(), String> {
     let taken = {
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+        while matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
+            guard = SHUTDOWN_DONE
+                .wait(guard)
+                .expect("runtime server lock poisoned");
+        }
         match guard.take() {
             Some(running @ ServerState::Running { .. }) => {
                 *guard = Some(ServerState::ShuttingDown);
@@ -193,16 +200,22 @@ pub fn shutdown_runtime() -> Result<(), String> {
         server,
     }) = taken
     {
+        struct ShutdownResetGuard;
+        impl Drop for ShutdownResetGuard {
+            fn drop(&mut self) {
+                let mut guard = SERVER.lock().expect("runtime server lock poisoned");
+                if matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
+                    *guard = None;
+                }
+                SHUTDOWN_DONE.notify_all();
+            }
+        }
+        let _reset_guard = ShutdownResetGuard;
         drop(overlay);
         if let Some(mobile) = mobile {
             mobile.shutdown();
         }
-        let out = server.shutdown().map_err(|error| error.to_string());
-        let mut guard = SERVER.lock().expect("runtime server lock poisoned");
-        if matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
-            *guard = None;
-        }
-        out
+        server.shutdown().map_err(|error| error.to_string())
     } else {
         Ok(())
     }
@@ -453,5 +466,41 @@ mod tests {
         let manifest: serde_json::Value =
             serde_json::from_str(include_str!("../../../nsh.json")).unwrap();
         assert_eq!(manifest["id"], APP_ID);
+    }
+
+    #[test]
+    fn shutdown_runtime_waits_for_in_flight_shutdown_to_clear() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+        use std::time::Duration;
+
+        {
+            let mut guard = super::SERVER.lock().unwrap();
+            assert!(guard.is_none());
+            *guard = Some(super::ServerState::ShuttingDown);
+        }
+
+        let finished = Arc::new(AtomicBool::new(false));
+        let waiter_done = Arc::clone(&finished);
+        let waiter = thread::spawn(move || {
+            super::shutdown_runtime().unwrap();
+            waiter_done.store(true, Ordering::SeqCst);
+        });
+
+        thread::sleep(Duration::from_millis(30));
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "shutdown_runtime must wait while ServerState::ShuttingDown is active"
+        );
+
+        {
+            let mut guard = super::SERVER.lock().unwrap();
+            *guard = None;
+            super::SHUTDOWN_DONE.notify_all();
+        }
+
+        waiter.join().unwrap();
+        assert!(finished.load(Ordering::SeqCst));
     }
 }

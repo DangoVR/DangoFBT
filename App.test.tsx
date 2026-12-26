@@ -53,6 +53,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   expect(first.dialogs()).toHaveLength(1);
   expect(first.shows("id:onboarding-stepper")).toBe(true);
   await first.quitRequest();
+  await DangoFbtEngineSession.shutdownServer();
 
   const wizard = await launch();
   await wizard.waitFor("id:onboarding-start");
@@ -65,6 +66,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await wizard.press(fromTitleBar === "en" ? "text:English" : "text:简体中文");
   await wizard.waitFor(`label:${NativeI18n.format(fromTitleBar, "navbar-settings")}`);
   await wizard.quitRequest();
+  await DangoFbtEngineSession.shutdownServer();
 
   const preferences = new DangoFbtEngineSession();
   const saved = preferences.getPreferences() as { locale: string };
@@ -98,6 +100,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await configured.press(message("navbar-onboarding"));
   await configured.waitFor("id:onboarding-start");
   await configured.quitRequest();
+  await DangoFbtEngineSession.shutdownServer();
 });
 
 test("the wide title-bar logo bypasses setup without confirmation and the next launch opens Home", async () => {
@@ -112,6 +115,7 @@ test("the wide title-bar logo bypasses setup without confirmation and the next l
   await app.waitFor("id:home-page");
   expect(app.dialogs()).toHaveLength(0);
   await app.quitRequest();
+  await DangoFbtEngineSession.shutdownServer();
 
   const relaunched = await launch();
   await relaunched.waitFor("id:home-page");
@@ -164,12 +168,14 @@ test("the final VR runtime choice completes setup and the next launch opens Home
     await app.press(text("onboarding-quiz-runtime-answer-standalone"));
     await app.waitFor("id:home-page");
     await app.quitRequest();
+    await DangoFbtEngineSession.shutdownServer();
 
     const relaunched = await launch();
     await relaunched.waitFor("id:home-page");
   } finally {
-    // Restore default engine settings (vrcEnabled=false, mountingMethod=UNKNOWN) so sibling UI tests
-    // sharing DANGOFBT_CONFIG_DIR observe clean defaults.
+    // Wait for any in-flight quitRequest shutdown, then restore default engine settings
+    // (vrcEnabled=false, mountingMethod=UNKNOWN) so sibling UI tests see clean defaults.
+    await DangoFbtEngineSession.shutdownServer();
     const cleanup = new DangoFbtEngineSession();
     cleanup.resetSettings("server");
     cleanup.dispose();
