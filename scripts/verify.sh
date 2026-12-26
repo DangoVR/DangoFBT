@@ -98,16 +98,23 @@ if [ "$run_nsh" = 1 ]; then
     GDK_BACKEND=x11 xvfb-run -a cargo test --manifest-path ext/dangofbt-native/Cargo.toml --lib x11_dashboard_click_reaches_gtk -- --ignored
   fi
 
-  # DANGOFBT_CONFIG_DIR keeps the live ~/.config/dangofbt
-  # ui_preferences.json out of the headless run.
+  # DANGOFBT_CONFIG_DIR keeps the live ~/.config/dangofbt out of headless runs,
+  # and gives App.test.tsx (which mutates persisted setup state) its own profile dir.
   config_dir="$(mktemp -d "${TMPDIR:-/tmp}/dangofbt-verify.XXXXXX")"
   trap 'rm -rf "$config_dir"' EXIT
-  step "nsh test . (config: $config_dir)"
-  DANGOFBT_CONFIG_DIR="$config_dir" \
+  mkdir -p "$config_dir/app" "$config_dir/suite"
+  step "nsh test App.test.tsx (config: $config_dir/app)"
+  DANGOFBT_CONFIG_DIR="$config_dir/app" \
     DANGOFBT_DISABLE_IPC=1 \
     DANGOFBT_DISABLE_HID=1 \
     DANGOFBT_UDP_PORT=0 \
-    DANGOFBT_BIND_LOOPBACK=1 nsh test .
+    DANGOFBT_BIND_LOOPBACK=1 nsh test App.test.tsx
+  step "nsh test crates/dangofbt-overlay/ui src (config: $config_dir/suite)"
+  DANGOFBT_CONFIG_DIR="$config_dir/suite" \
+    DANGOFBT_DISABLE_IPC=1 \
+    DANGOFBT_DISABLE_HID=1 \
+    DANGOFBT_UDP_PORT=0 \
+    DANGOFBT_BIND_LOOPBACK=1 nsh test crates/dangofbt-overlay/ui src
 fi
 
 if [ "$run_package" = 1 ]; then

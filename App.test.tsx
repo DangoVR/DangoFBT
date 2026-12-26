@@ -124,45 +124,54 @@ test("the final VR runtime choice completes setup and the next launch opens Home
   preferences.dispose();
 
   const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux", reducedMotion: false });
-  const app = await launch();
   const text = (key: string) => `text:${NativeI18n.format(locale, key)}`;
-  const next = () => app.press(`id:onboarding-stepper >> ${text("onboarding-continue")}`);
 
-  await app.waitFor("id:onboarding-start");
-  await app.press("id:onboarding-start");
-  await app.press(text("onboarding-quiz-slimeset-answer-dongle"));
-  app.onDialog((dialog) => dialog.buttons[1] ?? null); // All trackers are connected
-  await next();
-  await app.waitFor("id:body-figure-stage");
-  await next();
-  await app.waitFor("id:mounting-choose-manual");
-  expect(app.shows("id:step-headset-requirement")).toBe(true);
-  await app.press("id:mounting-pause-step");
-  await app.waitFor("id:mounting-resume-step");
-  await app.press("id:mounting-pause-pose");
-  await app.press("id:mounting-resume-step");
-  expect(app.shows("id:mounting-pause-step")).toBe(true);
-  expect(app.shows("id:mounting-resume-pose")).toBe(true);
-  for (const method of ["step", "pose", "manual"]) {
-    const button = app.layout(`id:mounting-choose-${method}`)!;
-    expect(button.width).toBeGreaterThanOrEqual(140);
-    expect(button.height).toBeGreaterThanOrEqual(48);
+  try {
+    const app = await launch();
+    const next = () => app.press(`id:onboarding-stepper >> ${text("onboarding-continue")}`);
+
+    await app.waitFor("id:onboarding-start");
+    await app.press("id:onboarding-start");
+    await app.press(text("onboarding-quiz-slimeset-answer-dongle"));
+    app.onDialog((dialog) => dialog.buttons[1] ?? null); // All trackers are connected
+    await next();
+    await app.waitFor("id:body-figure-stage");
+    await next();
+    await app.waitFor("id:mounting-choose-manual");
+    expect(app.shows("id:step-headset-requirement")).toBe(true);
+    await app.press("id:mounting-pause-step");
+    await app.waitFor("id:mounting-resume-step");
+    await app.press("id:mounting-pause-pose");
+    await app.press("id:mounting-resume-step");
+    expect(app.shows("id:mounting-pause-step")).toBe(true);
+    expect(app.shows("id:mounting-resume-pose")).toBe(true);
+    for (const method of ["step", "pose", "manual"]) {
+      const button = app.layout(`id:mounting-choose-${method}`)!;
+      expect(button.width).toBeGreaterThanOrEqual(140);
+      expect(button.height).toBeGreaterThanOrEqual(48);
+    }
+    expect(app.shows("id:mounting-preview-manual")).toBe(false);
+    expect(app.shows(text("step_mounting-motion-Step-description"))).toBe(true);
+    expect(app.shows(text("onboarding-manual_mounting-description"))).toBe(true);
+    expect(app.shows("id:onboarding-skip")).toBe(true);
+    app.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
+    await app.keyboard.press("escape");
+    expect(app.dialogs()).toHaveLength(2);
+    await app.press("id:mounting-choose-manual");
+    await app.press(text("onboarding-manual_mounting-next"));
+    await app.press(`id:body-proportions-scaled >> ${text("onboarding-continue")}`);
+    await app.press(text("onboarding-quiz-usage-answer-VRC"));
+    await app.press(text("onboarding-quiz-runtime-answer-standalone"));
+    await app.waitFor("id:home-page");
+    await app.quitRequest();
+
+    const relaunched = await launch();
+    await relaunched.waitFor("id:home-page");
+  } finally {
+    // Restore default engine settings (vrcEnabled=false, mountingMethod=UNKNOWN) so sibling UI tests
+    // sharing DANGOFBT_CONFIG_DIR observe clean defaults.
+    const cleanup = new DangoFbtEngineSession();
+    cleanup.resetSettings("server");
+    cleanup.dispose();
   }
-  expect(app.shows("id:mounting-preview-manual")).toBe(false);
-  expect(app.shows(text("step_mounting-motion-Step-description"))).toBe(true);
-  expect(app.shows(text("onboarding-manual_mounting-description"))).toBe(true);
-  expect(app.shows("id:onboarding-skip")).toBe(true);
-  app.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
-  await app.keyboard.press("escape");
-  expect(app.dialogs()).toHaveLength(2);
-  await app.press("id:mounting-choose-manual");
-  await app.press(text("onboarding-manual_mounting-next"));
-  await app.press(`id:body-proportions-scaled >> ${text("onboarding-continue")}`);
-  await app.press(text("onboarding-quiz-usage-answer-VRC"));
-  await app.press(text("onboarding-quiz-runtime-answer-standalone"));
-  await app.waitFor("id:home-page");
-  await app.quitRequest();
-
-  const relaunched = await launch();
-  await relaunched.waitFor("id:home-page");
 });
