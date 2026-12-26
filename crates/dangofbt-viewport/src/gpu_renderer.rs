@@ -2,9 +2,10 @@
 
 use std::cell::RefCell;
 use std::pin::pin;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
+use std::time::Duration;
 
 use wgpu::util::{DeviceExt, StagingBelt, TextureBlitter};
 
@@ -55,13 +56,16 @@ struct RenderTarget {
     readback: Option<wgpu::Buffer>,
 }
 
+type ReadbackSignal = (Mutex<Option<Result<(), wgpu::BufferAsyncError>>>, Condvar);
+
 #[derive(Debug)]
 struct PendingReadback {
     generation: u64,
     size: wgpu::Extent3d,
     padded_row: u32,
     buffer: wgpu::Buffer,
-    status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>>,
+    submission: wgpu::SubmissionIndex,
+    status: Arc<ReadbackSignal>,
 }
 
 /// Outcome of polling an in-flight asynchronous GPU readback.
@@ -629,8 +633,9 @@ impl GpuViewportRenderer {
         }
         let status = pending
             .status
+            .0
             .lock()
-            .expect("viewport readback lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .take();
         let Some(result) = status else {
             return Ok(ReadbackPoll::Pending);
@@ -1155,13 +1160,15 @@ impl GpuViewportRenderer {
             size,
         );
         self.uploads.finish_and_recall_on_submit(&encoder);
-        self.shared.queue.submit([encoder.finish()]);
-        let status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> = Arc::default();
+        let submission = self.shared.queue.submit([encoder.finish()]);
+        let status: Arc<ReadbackSignal> = Arc::new((Mutex::new(None), Condvar::new()));
         let status_cb = Arc::clone(&status);
         readback
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
-                *status_cb.lock().expect("viewport readback lock poisoned") = Some(result);
+                let (lock, ready) = &*status_cb;
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                ready.notify_all();
             });
         let _ = self.shared.device.poll(wgpu::PollType::Poll);
         self.pending_readback = Some(PendingReadback {
@@ -1169,6 +1176,7 @@ impl GpuViewportRenderer {
             size,
             padded_row,
             buffer: readback,
+            submission,
             status,
         });
         Ok(())
@@ -1182,7 +1190,16 @@ impl GpuViewportRenderer {
         frame: &mut RgbaFrame,
     ) -> Result<(), String> {
         self.submit_readback(projection, spec, floor, 0)?;
-        if let Err(error) = self.shared.device.poll(wgpu::PollType::wait_indefinitely()) {
+        let submission = self
+            .pending_readback
+            .as_ref()
+            .expect("pending readback was just submitted")
+            .submission
+            .clone();
+        if let Err(error) = self.shared.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        }) {
             if let Some(pending) = self.pending_readback.take() {
                 self.recycle_readback_buffer(pending, false);
             }
@@ -1192,12 +1209,26 @@ impl GpuViewportRenderer {
             .pending_readback
             .take()
             .expect("pending readback was just submitted");
-        let result = pending
-            .status
-            .lock()
-            .expect("viewport readback lock poisoned")
-            .take()
-            .ok_or("viewport readback callback was not delivered")?;
+        let (lock, ready) = &*pending.status;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let result = loop {
+            if let Some(result) = guard.take() {
+                break result;
+            }
+            let (next, wait) = ready
+                .wait_timeout(guard, Duration::from_millis(10))
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+            if guard.is_none() && wait.timed_out() {
+                drop(guard);
+                if let Err(error) = self.shared.device.poll(wgpu::PollType::Poll) {
+                    self.recycle_readback_buffer(pending, false);
+                    return Err(format!("poll viewport readback: {error}"));
+                }
+                guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        drop(guard);
         self.unpack_completed_readback(pending, result, frame)
     }
 
@@ -1277,8 +1308,9 @@ impl GpuViewportRenderer {
 fn pending_is_mapped(pending: &PendingReadback) -> bool {
     pending
         .status
+        .0
         .lock()
-        .expect("viewport readback lock poisoned")
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(Result::is_ok)
 }
@@ -1676,8 +1708,6 @@ fn unpack_rows(mapped: &[u8], row_bytes: usize, padded_row: usize, pixels: &mut 
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::test_pose::t_pose;
 
@@ -2331,23 +2361,34 @@ mod tests {
             },
             extent(target.width, target.height),
         );
-        renderer.queue().submit([encoder.finish()]);
+        let submission = renderer.queue().submit([encoder.finish()]);
         let slice = readback.slice(..);
-        let status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> = Arc::default();
-        let status_cb = Arc::clone(&status);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |res| {
-            *status_cb.lock().unwrap() = Some(res);
+            let _ = tx.send(res);
         });
         renderer
             .device()
-            .poll(wgpu::PollType::wait_indefinitely())
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
             .expect("poll test readback");
-        status
-            .lock()
-            .unwrap()
-            .take()
-            .unwrap()
-            .expect("map test readback");
+        let result = loop {
+            match rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(res) => break res,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    renderer
+                        .device()
+                        .poll(wgpu::PollType::Poll)
+                        .expect("poll pending test readback");
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("test readback callback dropped before delivery");
+                }
+            }
+        };
+        result.expect("map test readback");
         let mapped = slice.get_mapped_range().expect("access test readback");
         let mut pixels = Vec::with_capacity((target.width * target.height * 4) as usize);
         for row in mapped.chunks_exact(padded_row as usize) {
