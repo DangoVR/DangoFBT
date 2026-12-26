@@ -287,13 +287,14 @@ jobs:
           key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
 
   # ============================================================================
-  # Windows: clippy, unit/NSH tests + unsigned ZIP/Setup & live installer tests
-  # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
+  # Windows: clippy, unit/ext/overlay tests, NSH check + unsigned ZIP/Setup &
+  # live driver/installer verification. (Headless TSX UI suite runs on Linux so
+  # Windows avoids a 43m duplicate headless-runner compile and ~1.5 GiB cache.)
   # ============================================================================
   windows:
     name: Windows verify & unsigned package
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     steps:
       - name: Record build start timestamp
         shell: pwsh
@@ -430,7 +431,7 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $cargoTmp
           }
 
-      - name: Run Windows NSH check, overlay & isolated UI tests
+      - name: Run Windows NSH check & overlay panel tests
         shell: powershell
         env:
           RUSTFLAGS: "-C debuginfo=0"
@@ -442,44 +443,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo.exe test --locked -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client --skip live_room_view_matches_raw_head
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $origTemp = $env:TEMP
-          $tmp = Join-Path $origTemp ('dfn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-          $appData = Join-Path $tmp 'appdata'
-          $localAppData = Join-Path $tmp 'localappdata'
-          $appCfg = Join-Path $tmp 'cfg-app'
-          $suiteCfg = Join-Path $tmp 'cfg-suite'
-          New-Item -ItemType Directory -Force -Path $appData, $localAppData, $appCfg, $suiteCfg | Out-Null
-          try {
-            $env:TEMP = $tmp
-            $env:TMP = $tmp
-            $env:APPDATA = $appData
-            $env:LOCALAPPDATA = $localAppData
-            $env:DANGOFBT_BIND_LOOPBACK = '1'
-            $env:DANGOFBT_DISABLE_IPC = '1'
-            $env:DANGOFBT_DISABLE_HID = '1'
-            $env:DANGOFBT_UDP_PORT = '0'
-            $env:DANGOFBT_CONFIG_DIR = $appCfg
-            nsh.exe test App.test.tsx
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $env:DANGOFBT_CONFIG_DIR = $suiteCfg
-            $srcTests = @(
-              Get-ChildItem -Path src -Recurse -File |
-                Where-Object { $_.Name -like '*.test.tsx' -or $_.Name -like '*.test.ts' } |
-                Sort-Object FullName |
-                ForEach-Object { $_.FullName }
-            )
-            if ($srcTests.Count -eq 0) { throw "No test files found under src/" }
-            & nsh.exe test @srcTests
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & nsh.exe test crates\dangofbt-overlay\ui
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
-            $env:TEMP = $origTemp
-            $env:TMP = $origTemp
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
-          }
 
       - name: Package unsigned Windows ZIP + Setup, test driver/installer, and inspect
         shell: powershell
