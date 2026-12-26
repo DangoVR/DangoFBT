@@ -79,6 +79,7 @@ interface HarnessOptions {
   checkWindowsSetupUpdate?: NativeUpdaterSessionAdapter["checkWindowsSetupUpdate"];
   downloadWindowsSetupUpdate?: NativeUpdaterSessionAdapter["downloadWindowsSetupUpdate"];
   prepareWindowsSetupHandoff?: NativeUpdaterSessionAdapter["prepareWindowsSetupHandoff"];
+  setPreference?: NativeUpdaterSessionAdapter["setPreference"];
   nshCheckForUpdate?: NshUpdaterAdapter["checkForUpdate"];
   nshDownloadUpdate?: NshUpdaterAdapter["downloadUpdate"];
   nshInstallAndRestart?: NshUpdaterAdapter["installAndRestart"];
@@ -104,6 +105,7 @@ function createHarness(opts: HarnessOptions = {}) {
     windowsInvalidations: 0,
     windowsHandoffs: [] as number[],
     clearFailureLog: 0,
+    setPreferences: [] as Array<{ key: string; value: unknown }>,
     nshChecks: [] as Array<UpdateCheckOptions | null | undefined>,
     nshDownloads: 0,
     nshInstalls: 0,
@@ -164,6 +166,10 @@ function createHarness(opts: HarnessOptions = {}) {
     },
     clearAppUpdateFailureLog: () => {
       calls.clearFailureLog += 1;
+    },
+    setPreference: (key, value) => {
+      calls.setPreferences.push({ key, value });
+      return opts.setPreference?.(key, value);
     },
   };
 
@@ -1201,5 +1207,63 @@ test("Windows Portable runs fresh SteamVR blocker probe before standalone replac
   expect(h.controller.steamvrRunning()).toBe(true);
   expect(h.controller.phase()).toBe("ready-to-install");
   expect(h.calls.nshInstalls).toBe(0);
+  h.controller.dispose();
+});
+
+test("standalone install persists pendingAppUpdate before installAndRestart and clears it on failure", async () => {
+  const events: string[] = [];
+  let shouldFail = true;
+  const h = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0-beta.5",
+      defaultChannel: "beta",
+      availableChannels: ["stable", "beta", "nightly"],
+    },
+    setPreference: (key, value) => {
+      events.push(`pref:${key}=${JSON.stringify(value)}`);
+    },
+    nshCheckForUpdate: async () => ({
+      version: "26.12.0",
+      notes: "Cascaded stable release",
+      url: "https://updates.dangovr.dev/dangofbt/releases/v26.12.0/DangoFBT-26.12.0-linux-x86_64.tar.gz",
+      canInstall: true,
+      shell: false,
+    }),
+    nshDownloadUpdate: async () => {},
+    nshInstallAndRestart: async () => {
+      events.push("installAndRestart");
+      if (shouldFail) {
+        throw new Error("replacement failed");
+      }
+    },
+  });
+
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.controller.phase()).toBe("failed");
+  expect(events).toEqual([
+    'pref:pendingAppUpdate={"version":"26.12.0","channel":"beta"}',
+    "installAndRestart",
+    "pref:pendingAppUpdate=null",
+  ]);
+  expect(h.calls.setPreferences).toEqual([
+    { key: "pendingAppUpdate", value: { version: "26.12.0", channel: "beta" } },
+    { key: "pendingAppUpdate", value: null },
+  ]);
+
+  shouldFail = false;
+  await h.controller.retry();
+  expect(events).toEqual([
+    'pref:pendingAppUpdate={"version":"26.12.0","channel":"beta"}',
+    "installAndRestart",
+    "pref:pendingAppUpdate=null",
+    'pref:pendingAppUpdate={"version":"26.12.0","channel":"beta"}',
+    "installAndRestart",
+  ]);
   h.controller.dispose();
 });

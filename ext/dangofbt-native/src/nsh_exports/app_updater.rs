@@ -792,6 +792,8 @@ impl DangoFbtEngineSession {
                     .map_err(|_| "updater state lock poisoned".to_owned())?;
                 state.reserve_handoff(offer_id)?
             };
+            let pending_version = offer.version.clone();
+            let pending_channel = offer.channel.clone();
 
             // If this future is dropped while staging runs in `blocking`, mark aborted so the
             // blocking closure cleans up and releases `HandoffPending` once I/O finishes.
@@ -882,9 +884,14 @@ impl DangoFbtEngineSession {
                 return Err(err);
             }
 
+            this.with_mut(|session| {
+                let _ =
+                    session.set_pending_app_update_impl(Some((&pending_version, &pending_channel)));
+            });
+
             // Spawn the helper in `blocking`; once spawned, `HandoffPending` stays set permanently.
             abort_guard.disarmed = true;
-            let spawn_res = blocking(move || -> Result<(PathBuf, String), String> {
+            let spawn_res = match blocking(move || -> Result<(PathBuf, String), String> {
                 let files = armed
                     .files
                     .as_ref()
@@ -898,7 +905,19 @@ impl DangoFbtEngineSession {
                 Ok((files.staged_setup_path, files.target_version))
             })
             .await
-            .map_err(|err| err.to_string())??;
+            .map_err(|err| err.to_string())
+            .and_then(|res| res)
+            {
+                Ok(res) => res,
+                Err(err) => {
+                    if !this.is_disposed() {
+                        this.with_mut(|session| {
+                            let _ = session.set_pending_app_update_impl(None);
+                        });
+                    }
+                    return Err(err);
+                }
+            };
 
             Ok(json!({
                 "stagedPath": spawn_res.0.display().to_string(),

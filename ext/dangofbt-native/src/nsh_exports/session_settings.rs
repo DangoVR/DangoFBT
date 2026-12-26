@@ -22,8 +22,8 @@ use dangofbt_native_core::runtime_singleton::{
     StartupFailure, config_dir, try_shared_engine_handle, update_overlay_preferences,
 };
 use dangofbt_native_core::ui_prefs::{
-    DEFAULT_PREFERENCE_KEYS, OverlayPreferences, UPDATE_CHANNEL, load_preferences_and_sync,
-    normalized_preference,
+    DEFAULT_PREFERENCE_KEYS, OverlayPreferences, PENDING_APP_UPDATE, UPDATE_CHANNEL,
+    load_preferences_and_sync, normalized_preference,
 };
 use dangofbt_protocol::solarxr::{
     FallbackActiveMode, FallbackHandReason, FallbackHandState, FallbackHookStatus,
@@ -292,7 +292,14 @@ impl DangoFbtEngineSession {
         value: JsonValue,
     ) -> Result<JsonValue, String> {
         let value = normalized_preference(&key, value);
-        let previous = self.preferences.insert(key.clone(), value);
+        let previous = if key == PENDING_APP_UPDATE && value.is_null() {
+            self.preferences.remove(PENDING_APP_UPDATE)
+        } else {
+            self.preferences.insert(key.clone(), value)
+        };
+        let previous_pending = (key == UPDATE_CHANNEL)
+            .then(|| self.preferences.remove(PENDING_APP_UPDATE))
+            .flatten();
         let json = serde_json::to_vec_pretty(&self.preferences)
             .expect("UI preferences contain only JSON values");
         if let Err(error) = self.config.save_ui_preferences(&json) {
@@ -301,11 +308,30 @@ impl DangoFbtEngineSession {
             } else {
                 self.preferences.remove(&key);
             }
+            if let Some(previous_pending) = previous_pending {
+                self.preferences
+                    .insert(PENDING_APP_UPDATE.to_owned(), previous_pending);
+            }
             return Err(error.to_string());
         }
         self.apply_preferences(Some(&key));
         self.post_ui_state();
         Ok(self.get_preferences_impl())
+    }
+
+    pub(super) fn set_pending_app_update_impl(
+        &mut self,
+        pending: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        let value = match pending {
+            Some((version, channel)) => json!({
+                "version": version,
+                "channel": channel,
+            }),
+            None => JsonValue::Null,
+        };
+        self.set_preference_impl(PENDING_APP_UPDATE.to_owned(), value)
+            .map(|_| ())
     }
 
     fn apply_preferences(&mut self, changed_key: Option<&str>) {

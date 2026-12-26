@@ -12,9 +12,9 @@ use super::ownership::{
     UPDATER_CONFIG_REL, classify_installation, probe_directory, scan_entries_strict,
 };
 use dangofbt_native_core::ui_prefs::{
-    AUTO_CHECK_UPDATES, INSTALLED_UPDATE_CHANNEL, LAST_UPDATE_CHECK_AT, UPDATE_CHANNEL,
-    default_update_channel_for_version, load_preferences, load_preferences_for_version,
-    normalized_preference,
+    AUTO_CHECK_UPDATES, INSTALLED_UPDATE_CHANNEL, LAST_UPDATE_CHECK_AT, PENDING_APP_UPDATE,
+    PendingAppUpdate, UPDATE_CHANNEL, default_update_channel_for_version, load_preferences,
+    load_preferences_for_version, normalized_preference, parse_pending_app_update,
 };
 
 use crate::nsh_exports::DangoFbtEngineSession;
@@ -254,11 +254,41 @@ fn failure_log_reads_bounded_and_clears_cleanly() {
 #[test]
 fn update_preferences_normalize_channel_autocheck_and_timestamp() {
     assert_eq!(
-        default_update_channel_for_version("26.12.0-nightly.1"),
+        default_update_channel_for_version("26.12.0-nightly.13"),
         "nightly"
     );
-    assert_eq!(default_update_channel_for_version("26.12.0-beta.2"), "beta");
+    assert_eq!(default_update_channel_for_version("26.12.0-beta.5"), "beta");
     assert_eq!(default_update_channel_for_version("26.12.0"), "stable");
+
+    assert_eq!(
+        parse_pending_app_update(Some(&json!({
+            "version": " 26.12.0 ",
+            "channel": " beta ",
+        }))),
+        Some(PendingAppUpdate {
+            version: "26.12.0".into(),
+            channel: "beta".into(),
+        })
+    );
+    assert_eq!(
+        parse_pending_app_update(Some(&json!({ "version": "   ", "channel": "beta" }))),
+        None
+    );
+    assert_eq!(
+        parse_pending_app_update(Some(&json!({ "version": "26.12.0", "channel": "canary" }))),
+        None
+    );
+    assert_eq!(
+        normalized_preference(
+            PENDING_APP_UPDATE,
+            json!({ "version": " 26.12.0 ", "channel": "nightly" })
+        ),
+        json!({ "version": "26.12.0", "channel": "nightly" })
+    );
+    assert_eq!(
+        normalized_preference(PENDING_APP_UPDATE, json!("invalid")),
+        JsonValue::Null
+    );
 
     assert_eq!(
         normalized_preference(UPDATE_CHANNEL, json!("stable")),
@@ -414,6 +444,165 @@ fn load_preferences_syncs_update_channel_when_installed_build_channel_changes() 
     assert!(!should_persist);
     assert_eq!(fallback[UPDATE_CHANNEL], json!("beta"));
     assert_eq!(fallback[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+}
+
+#[test]
+fn load_preferences_preserves_subscribed_channel_across_cascaded_in_app_updates() {
+    // Beta user on 26.12.0-beta.5 updating in-app to cascaded stable 26.12.0 keeps beta.
+    let beta_dir = TempDir::new();
+    let beta_config = ConfigStore::new(beta_dir.path());
+    let (mut beta_prefs, should_persist) =
+        load_preferences_for_version(&beta_config, "26.12.0-beta.5");
+    assert!(!should_persist);
+    assert_eq!(beta_prefs[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(beta_prefs[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    beta_prefs.insert(LAST_UPDATE_CHECK_AT.to_owned(), json!(1_735_000_000_100u64));
+    beta_prefs.insert(
+        PENDING_APP_UPDATE.to_owned(),
+        json!({
+            "version": "26.12.0",
+            "channel": "beta",
+        }),
+    );
+    beta_config
+        .save_ui_preferences(&serde_json::to_vec(&beta_prefs).unwrap())
+        .unwrap();
+
+    let (beta_first_launch, should_persist) = load_preferences_for_version(&beta_config, "26.12.0");
+    assert!(should_persist);
+    assert_eq!(beta_first_launch[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(beta_first_launch[INSTALLED_UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(beta_first_launch[LAST_UPDATE_CHECK_AT], json!(0));
+    assert!(!beta_first_launch.contains_key(PENDING_APP_UPDATE));
+
+    // Subsequent normal restart on 26.12.0 stays on beta without rewriting preferences.
+    beta_config
+        .save_ui_preferences(&serde_json::to_vec(&beta_first_launch).unwrap())
+        .unwrap();
+    let (beta_second_launch, should_persist) =
+        load_preferences_for_version(&beta_config, "26.12.0");
+    assert!(!should_persist);
+    assert_eq!(beta_second_launch[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(
+        beta_second_launch[INSTALLED_UPDATE_CHANNEL],
+        json!("stable")
+    );
+    assert!(!beta_second_launch.contains_key(PENDING_APP_UPDATE));
+
+    // Nightly user on 26.12.0-nightly.13 updating in-app to cascaded stable 26.12.0 keeps nightly.
+    let nightly_dir = TempDir::new();
+    let nightly_config = ConfigStore::new(nightly_dir.path());
+    let (mut nightly_prefs, should_persist) =
+        load_preferences_for_version(&nightly_config, "26.12.0-nightly.13");
+    assert!(!should_persist);
+    assert_eq!(nightly_prefs[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(nightly_prefs[INSTALLED_UPDATE_CHANNEL], json!("nightly"));
+    nightly_prefs.insert(LAST_UPDATE_CHECK_AT.to_owned(), json!(1_735_000_000_300u64));
+    nightly_prefs.insert(
+        PENDING_APP_UPDATE.to_owned(),
+        json!({
+            "version": "26.12.0",
+            "channel": "nightly",
+        }),
+    );
+    nightly_config
+        .save_ui_preferences(&serde_json::to_vec(&nightly_prefs).unwrap())
+        .unwrap();
+
+    let (nightly_first_launch, should_persist) =
+        load_preferences_for_version(&nightly_config, "26.12.0");
+    assert!(should_persist);
+    assert_eq!(nightly_first_launch[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(
+        nightly_first_launch[INSTALLED_UPDATE_CHANNEL],
+        json!("stable")
+    );
+    assert_eq!(nightly_first_launch[LAST_UPDATE_CHECK_AT], json!(0));
+    assert!(!nightly_first_launch.contains_key(PENDING_APP_UPDATE));
+
+    // Subsequent normal restart on 26.12.0 stays on nightly without rewriting preferences.
+    nightly_config
+        .save_ui_preferences(&serde_json::to_vec(&nightly_first_launch).unwrap())
+        .unwrap();
+    let (nightly_second_launch, should_persist) =
+        load_preferences_for_version(&nightly_config, "26.12.0");
+    assert!(!should_persist);
+    assert_eq!(nightly_second_launch[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(
+        nightly_second_launch[INSTALLED_UPDATE_CHANNEL],
+        json!("stable")
+    );
+    assert!(!nightly_second_launch.contains_key(PENDING_APP_UPDATE));
+}
+
+#[test]
+fn load_preferences_ignores_and_strips_mismatched_or_corrupted_pending_app_update() {
+    let dir = TempDir::new();
+    let config = ConfigStore::new(dir.path());
+
+    // Aborted update to 26.12.0 relaunched on 26.12.0-beta.5 strips marker and keeps timestamp.
+    let aborted = serde_json::to_vec(&json!({
+        "updateChannel": "beta",
+        "installedUpdateChannel": "beta",
+        "lastUpdateCheckAt": 1_735_000_000_444u64,
+        "pendingAppUpdate": {
+            "version": "26.12.0",
+            "channel": "beta",
+        },
+    }))
+    .unwrap();
+    config.save_ui_preferences(&aborted).unwrap();
+    let (relaunched, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.5");
+    assert!(should_persist);
+    assert_eq!(relaunched[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(relaunched[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(
+        relaunched[LAST_UPDATE_CHECK_AT],
+        json!(1_735_000_000_444u64)
+    );
+    assert!(!relaunched.contains_key(PENDING_APP_UPDATE));
+
+    // Manual downgrade to 26.12.0-beta.4 with stale marker targeting 26.12.0 strips marker.
+    config.save_ui_preferences(&aborted).unwrap();
+    let (downgraded, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.4");
+    assert!(should_persist);
+    assert_eq!(downgraded[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(downgraded[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+    assert!(!downgraded.contains_key(PENDING_APP_UPDATE));
+
+    // Manual install of a different stable version 26.12.1 ignores marker and syncs to stable.
+    config.save_ui_preferences(&aborted).unwrap();
+    let (manual_stable, should_persist) = load_preferences_for_version(&config, "26.12.1");
+    assert!(should_persist);
+    assert_eq!(manual_stable[UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(manual_stable[INSTALLED_UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(manual_stable[LAST_UPDATE_CHECK_AT], json!(0));
+    assert!(!manual_stable.contains_key(PENDING_APP_UPDATE));
+
+    // Corrupted pendingAppUpdate values are stripped cleanly without breaking other preferences.
+    for malformed in [
+        json!("broken"),
+        JsonValue::Null,
+        json!({ "version": "", "channel": "beta" }),
+        json!({ "version": "26.12.0", "channel": "unknown" }),
+    ] {
+        let raw = serde_json::to_vec(&json!({
+            "themeId": "hanami",
+            "updateChannel": "beta",
+            "installedUpdateChannel": "beta",
+            "lastUpdateCheckAt": 1_735_000_000_555u64,
+            "pendingAppUpdate": malformed,
+        }))
+        .unwrap();
+        config.save_ui_preferences(&raw).unwrap();
+        let (cleaned, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.5");
+        assert!(should_persist);
+        assert_eq!(cleaned["themeId"], json!("hanami"));
+        assert_eq!(cleaned[UPDATE_CHANNEL], json!("beta"));
+        assert_eq!(cleaned[INSTALLED_UPDATE_CHANNEL], json!("beta"));
+        assert_eq!(cleaned[LAST_UPDATE_CHECK_AT], json!(1_735_000_000_555u64));
+        assert!(!cleaned.contains_key(PENDING_APP_UPDATE));
+    }
 }
 
 #[test]
@@ -1875,5 +2064,65 @@ mod desktop_tests {
             .set_preference("updateChannel".into(), json!("stable"))
             .unwrap();
         assert!(!UPDATER_STATE.lock().unwrap().has_active_offer());
+    }
+
+    #[test]
+    fn set_preference_removes_pending_app_update_on_null_and_channel_change() {
+        use dangofbt_native_core::ui_prefs::{PENDING_APP_UPDATE, UPDATE_CHANNEL};
+        use dangofbt_state::ConfigStore;
+        use serde_json::Map;
+
+        use crate::engine_bridge::EngineBridge;
+        use crate::nsh_exports::DangoFbtEngineSession;
+        use crate::runtime_singleton::StartupFailure;
+
+        let dir = TempDir::new();
+        let config = ConfigStore::new(dir.path());
+        let mut session = DangoFbtEngineSession::with_bridge(
+            EngineBridge::detached(),
+            Some(StartupFailure {
+                stage: "test".into(),
+                endpoint: String::new(),
+                addr_in_use: false,
+                message: "detached".into(),
+            }),
+            ConfigStore::new(dir.path()),
+        );
+
+        let stored = session
+            .set_preference(
+                PENDING_APP_UPDATE.into(),
+                json!({ "version": " 26.12.0 ", "channel": "beta" }),
+            )
+            .unwrap();
+        assert_eq!(
+            stored[PENDING_APP_UPDATE],
+            json!({ "version": "26.12.0", "channel": "beta" })
+        );
+
+        let cleared = session
+            .set_preference(PENDING_APP_UPDATE.into(), JsonValue::Null)
+            .unwrap();
+        assert!(cleared.get(PENDING_APP_UPDATE).is_none());
+        let on_disk: Map<String, JsonValue> =
+            serde_json::from_str(&config.load_ui_preferences().unwrap().unwrap()).unwrap();
+        assert!(!on_disk.contains_key(PENDING_APP_UPDATE));
+
+        session
+            .set_pending_app_update_impl(Some(("26.12.0", "beta")))
+            .unwrap();
+        assert_eq!(
+            session.get_preferences()[PENDING_APP_UPDATE],
+            json!({ "version": "26.12.0", "channel": "beta" })
+        );
+
+        let after_channel_change = session
+            .set_preference(UPDATE_CHANNEL.into(), json!("stable"))
+            .unwrap();
+        assert_eq!(after_channel_change[UPDATE_CHANNEL], json!("stable"));
+        assert!(after_channel_change.get(PENDING_APP_UPDATE).is_none());
+        let on_disk: Map<String, JsonValue> =
+            serde_json::from_str(&config.load_ui_preferences().unwrap().unwrap()).unwrap();
+        assert!(!on_disk.contains_key(PENDING_APP_UPDATE));
     }
 }

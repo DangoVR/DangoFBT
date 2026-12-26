@@ -142,6 +142,7 @@ export interface NativeUpdaterSessionAdapter {
   invalidateWindowsSetupOffer(): void;
   prepareWindowsSetupHandoff(offerId: number): Promise<unknown>;
   clearAppUpdateFailureLog(): void;
+  setPreference?(key: string, value: unknown): unknown;
 }
 
 export type OpenUrlOutcome = { readonly opened?: boolean } | void;
@@ -777,6 +778,16 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     }
   }
 
+  function persistPendingAppUpdate(
+    pending: { readonly version: string; readonly channel: UpdateChannel } | null,
+  ): void {
+    try {
+      options.session.setPreference?.("pendingAppUpdate", pending);
+    } catch {
+      // Best-effort marker persistence; do not block standalone installation.
+    }
+  }
+
   function hasPendingChannelInvalidation(expectedChannel: UpdateChannel): boolean {
     return disposed
       || handoffCommitted
@@ -1322,7 +1333,13 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         // then triggers `desktop::restart()` (which fires `Application.on("quit")` to run
         // `shutdownServer()` once). Leave the tracking server live until replacement succeeds so
         // failures leave tracking running without disruption.
-        await updater.installAndRestart();
+        persistPendingAppUpdate({ version: current.version, channel: current.channel });
+        try {
+          await updater.installAndRestart();
+        } catch (cause) {
+          persistPendingAppUpdate(null);
+          throw cause;
+        }
         return true;
       }
 

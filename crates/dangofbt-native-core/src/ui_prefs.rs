@@ -13,8 +13,41 @@ use crate::i18n::{I18N_STORE, default_locale, supported_locale};
 pub const SETUP_WIZARD_HANDLED: &str = "setupWizardHandled";
 pub const UPDATE_CHANNEL: &str = "updateChannel";
 pub const INSTALLED_UPDATE_CHANNEL: &str = "installedUpdateChannel";
+pub const PENDING_APP_UPDATE: &str = "pendingAppUpdate";
 pub const AUTO_CHECK_UPDATES: &str = "autoCheckUpdates";
 pub const LAST_UPDATE_CHECK_AT: &str = "lastUpdateCheckAt";
+
+/// Persisted marker recording an in-app update handoff so the next launch preserves the
+/// subscribed channel across cascaded releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAppUpdate {
+    pub version: String,
+    pub channel: String,
+}
+
+fn parse_update_channel(value: Option<&JsonValue>) -> Option<&'static str> {
+    match value.and_then(JsonValue::as_str).map(str::trim) {
+        Some("stable") => Some("stable"),
+        Some("beta") => Some("beta"),
+        Some("nightly") => Some("nightly"),
+        _ => None,
+    }
+}
+
+/// Parses a serialized `pendingAppUpdate` preference marker at the JSON boundary.
+#[must_use]
+pub fn parse_pending_app_update(value: Option<&JsonValue>) -> Option<PendingAppUpdate> {
+    let obj = value?.as_object()?;
+    let version = obj.get("version")?.as_str()?.trim();
+    if version.is_empty() {
+        return None;
+    }
+    let channel = parse_update_channel(obj.get("channel"))?;
+    Some(PendingAppUpdate {
+        version: version.to_owned(),
+        channel: channel.to_owned(),
+    })
+}
 
 /// UI preference keys that are always normalized and populated with defaults on load.
 pub const DEFAULT_PREFERENCE_KEYS: [&str; 13] = [
@@ -79,11 +112,17 @@ pub fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
         "steamVrOverlay" | "steamVrHidTrackerAlerts" | SETUP_WIZARD_HANDLED => {
             JsonValue::Bool(value.as_bool().unwrap_or(false))
         }
-        UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL => match value.as_str().map(str::trim) {
-            Some(channel @ ("stable" | "beta" | "nightly")) => {
-                JsonValue::String(channel.to_owned())
-            }
-            _ => JsonValue::String(default_update_channel().to_owned()),
+        UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL => JsonValue::String(
+            parse_update_channel(Some(&value))
+                .unwrap_or_else(default_update_channel)
+                .to_owned(),
+        ),
+        PENDING_APP_UPDATE => match parse_pending_app_update(Some(&value)) {
+            Some(pending) => json!({
+                "version": pending.version,
+                "channel": pending.channel,
+            }),
+            None => JsonValue::Null,
         },
         LAST_UPDATE_CHECK_AT => {
             // Accept both JSON integers and whole-number floats serialized from JS `Date.now()`.
@@ -118,21 +157,19 @@ pub fn load_preferences_for_version(
     let had_valid_file = parsed.is_some();
     let mut preferences = parsed.unwrap_or_default();
     let binary_channel = default_update_channel_for_version(app_version);
-    let parse_channel = |value: Option<&JsonValue>| -> Option<String> {
-        value
-            .and_then(JsonValue::as_str)
-            .map(str::trim)
-            .filter(|channel| matches!(*channel, "stable" | "beta" | "nightly"))
-            .map(str::to_owned)
-    };
-    let previous_installed = parse_channel(preferences.get(INSTALLED_UPDATE_CHANNEL));
-    let previous_channel = parse_channel(preferences.get(UPDATE_CHANNEL));
+    let had_pending_entry = preferences.contains_key(PENDING_APP_UPDATE);
+    let pending_update = parse_pending_app_update(preferences.remove(PENDING_APP_UPDATE).as_ref());
+    let matched_pending = pending_update.filter(|pending| pending.version == app_version);
+    let previous_installed = parse_update_channel(preferences.get(INSTALLED_UPDATE_CHANNEL));
+    let previous_channel = parse_update_channel(preferences.get(UPDATE_CHANNEL));
 
     for key in DEFAULT_PREFERENCE_KEYS {
         let value = preferences.remove(key).unwrap_or_default();
         let normalized = if matches!(key, UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL) {
             JsonValue::String(
-                parse_channel(Some(&value)).unwrap_or_else(|| binary_channel.to_owned()),
+                parse_update_channel(Some(&value))
+                    .unwrap_or(binary_channel)
+                    .to_owned(),
             )
         } else {
             normalized_preference(key, value)
@@ -140,27 +177,38 @@ pub fn load_preferences_for_version(
         preferences.insert(key.to_owned(), normalized);
     }
 
-    let channel_switched = match previous_installed.as_deref() {
-        Some(installed) => installed != binary_channel,
-        None => previous_channel
-            .as_deref()
-            .is_some_and(|saved| saved != binary_channel),
-    };
     let mut should_persist = false;
-    if channel_switched {
+    if let Some(pending) = matched_pending {
         preferences.insert(
             UPDATE_CHANNEL.to_owned(),
+            JsonValue::String(pending.channel),
+        );
+        preferences.insert(
+            INSTALLED_UPDATE_CHANNEL.to_owned(),
             JsonValue::String(binary_channel.to_owned()),
         );
         preferences.insert(LAST_UPDATE_CHECK_AT.to_owned(), JsonValue::from(0u64));
         should_persist = true;
-    }
-    preferences.insert(
-        INSTALLED_UPDATE_CHANNEL.to_owned(),
-        JsonValue::String(binary_channel.to_owned()),
-    );
-    if had_valid_file && previous_installed.as_deref() != Some(binary_channel) {
-        should_persist = true;
+    } else {
+        let channel_switched = match previous_installed {
+            Some(installed) => installed != binary_channel,
+            None => previous_channel.is_some_and(|saved| saved != binary_channel),
+        };
+        if channel_switched {
+            preferences.insert(
+                UPDATE_CHANNEL.to_owned(),
+                JsonValue::String(binary_channel.to_owned()),
+            );
+            preferences.insert(LAST_UPDATE_CHECK_AT.to_owned(), JsonValue::from(0u64));
+            should_persist = true;
+        }
+        preferences.insert(
+            INSTALLED_UPDATE_CHANNEL.to_owned(),
+            JsonValue::String(binary_channel.to_owned()),
+        );
+        if had_valid_file && (previous_installed != Some(binary_channel) || had_pending_entry) {
+            should_persist = true;
+        }
     }
 
     if let Some(sounds) = preferences
