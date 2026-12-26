@@ -21,11 +21,17 @@ env:
   NSH_WINDOWS_X64_SHA256: "3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6"
   NSH_LINUX_X64_SHA256: "518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287"
   NSH_MACOS_X64_SHA256: "dea350654299c81bfbaf2bfbad4a9bbc870e565da49b327f8e489cd38c0370b2"
+  HUACNLEE_CARGO_VERSION: "0.103.0-6"
+  HUACNLEE_CARGO_LINUX_X64_SHA256: "f372e8a1bc0b8d2839c3c3f43684de81d153ee3c33952767cb12abe127fe06ec"
+  HUACNLEE_CARGO_WINDOWS_X64_SHA256: "e96d8cd6e8a645958285b177d366fc4d23904552387fa59f13eb9e7da36509fd"
+  HUACNLEE_CARGO_MACOS_X64_SHA256: "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"
+  CARGO_FORK_AUTO_UPDATE: "0"
+  CARGO_BUILD_GC_ENABLED: "false"
   CARGO_TERM_COLOR: always
 
 jobs:
   # ============================================================================
-  # Fast static checks (formatting, crate boundaries, i18n, packaging scripts)
+  # Fast static checks (~30s, zero cache footprint)
   # ============================================================================
   hygiene:
     name: Format, boundaries, i18n & script tests
@@ -66,17 +72,21 @@ jobs:
         run: python3 -m unittest scripts/test-packaging.py
 
   # ============================================================================
-  # Linux checks: clippy, unit/integration/GPU tests, NSH check & headless tests
+  # Linux: clippy, unit/GPU/NSH tests + unsigned tar.gz & headless server
+  # Shares one huacnlee/cargo ~/.cargo/targets cache (~1.5 GiB compressed)
   # ============================================================================
-  linux-test:
-    name: Linux clippy, tests & NSH verify
+  linux:
+    name: Linux verify & unsigned package
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
+      - name: Record build start timestamp
+        run: echo "CI_BUILD_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Install Linux development & headless test dependencies
+      - name: Install Linux development, headless test & packaging dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -84,6 +94,7 @@ jobs:
             libgtk-4-dev \
             libwebkitgtk-6.0-dev \
             libudev-dev \
+            pkg-config \
             woff2 \
             xvfb \
             xauth \
@@ -95,45 +106,67 @@ jobs:
           toolchain: 1.101.0
           components: clippy
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: linux-test
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
-            tools/dangofbt-release -> tools/dangofbt-release/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
+      - name: Cache pinned NSH CLI & huacnlee/cargo (Linux x86_64)
+        id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-linux-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_LINUX_X64_SHA256 }}
+          path: ${{ runner.temp }}/ci-tools
+          key: ci-tools-linux-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
-          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
-            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-            asset="nsh-linux-x86_64.tar.gz"
-            tmp_tar="$RUNNER_TEMP/$asset"
-            tmp_sha="$RUNNER_TEMP/$asset.sha256"
-            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
-            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
-            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
-            actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
-            test "$actual_sha" = "$remote_sha"
-            test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
-            mkdir -p "$RUNNER_TEMP/nsh-cli"
-            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          tools_dir="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
+
+          if [ "${{ steps.cache-tools.outputs.cache-hit }}" != "true" ]; then
+            nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+            nsh_tar="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
+            nsh_sha="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz.sha256"
+            curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz" -o "$nsh_tar"
+            curl -fsSL "$nsh_url/nsh-linux-x86_64.tar.gz.sha256" -o "$nsh_sha"
+            test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
+            test "$(sha256sum "$nsh_tar" | awk '{print tolower($1)}')" = "${NSH_LINUX_X64_SHA256,,}"
+            tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
+
+            cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+            cargo_tar="$RUNNER_TEMP/$cargo_asset"
+            curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+            test "$(sha256sum "$cargo_tar" | awk '{print tolower($1)}')" = "${HUACNLEE_CARGO_LINUX_X64_SHA256,,}"
+            tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
           fi
-          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+
+          nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
           dirname "$nsh_bin" >> "$GITHUB_PATH"
+
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/bin"
+          cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
+          test -n "$cargo_fork_bin"
+          if [ -x "$cargo_home/bin/cargo" ] && [ ! -e "$cargo_home/bin/cargo.rustup" ]; then
+            cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+          fi
+          install -m 755 "$cargo_fork_bin" "$cargo_home/bin/cargo"
+          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+
+          cargo_ver="$(cargo --version)"
+          echo "$cargo_ver"
+          [[ "$cargo_ver" == *"huacnlee/cargo"* ]]
           "$nsh_bin" --version
+
+      - name: Restore huacnlee/cargo cache (Linux)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: huacnlee-cargo-linux-v1-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-v1-
 
       - name: Run Clippy across workspace, ext/*, and release tool
         run: |
@@ -171,14 +204,69 @@ jobs:
             DANGOFBT_BIND_LOOPBACK=1 \
             nsh test .
 
+      - name: Package unsigned Linux tar.gz, headless server & inspect archive
+        run: |
+          set -euo pipefail
+          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
+          export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
+
+          rm -rf .nsh/out dist/ci-linux
+          mkdir -p dist/ci-linux
+          scripts/package.sh --target linux --require-updater
+          cp .nsh/out/DangoFBT.tar.gz "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz"
+
+          cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
+            --path "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz" \
+            --platform linux-x86_64 \
+            --expected-id "$app_id" \
+            --expected-version "$version" \
+            --expected-build "$build_num" \
+            --expected-public-key "$pubkey" \
+            --require-updater
+
+          scripts/package-server.sh --out dist/ci-linux
+
+      - name: Upload unsigned Linux CI artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-linux-x86_64
+          path: dist/ci-linux/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Trim post-build cache before saving (Linux budget 4.5 GiB uncompressed)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/ci-trim-cargo-cache.py \
+            --max-targets-mib 4500 \
+            --build-start-epoch "$CI_BUILD_START_EPOCH"
+
+      - name: Save huacnlee/cargo cache (Linux)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
   # ============================================================================
-  # Windows checks: clippy, tests, NSH verify & installer helper tests
+  # Windows: clippy, unit/NSH tests + unsigned ZIP/Setup & live installer tests
+  # Shares one huacnlee/cargo ~/.cargo/targets cache (~1.4 GiB compressed)
   # ============================================================================
-  windows-test:
-    name: Windows clippy, tests & NSH verify
+  windows:
+    name: Windows verify & unsigned package
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
+      - name: Record build start timestamp
+        shell: pwsh
+        run: |
+          "CI_BUILD_START_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -188,46 +276,93 @@ jobs:
           toolchain: 1.101.0
           components: clippy
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: windows-test
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
+      - name: Cache pinned NSH CLI & huacnlee/cargo (Windows x86_64)
+        id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
+          path: ${{ runner.temp }}/ci-tools
+          key: ci-tools-windows-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
-          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
-            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
-            $assetName = "nsh-windows-x86_64.zip"
-            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
-            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
-            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
-            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
-            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+          $toolsDir = Join-Path $env:RUNNER_TEMP "ci-tools"
+          $nshDir = Join-Path $toolsDir "nsh"
+          $cargoDir = Join-Path $toolsDir "cargo"
+          New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
+
+          if ("${{ steps.cache-tools.outputs.cache-hit }}" -ne "true") {
+            $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+            $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
+            $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
+            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
+            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
+            $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
             if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
               throw "NSH archive SHA-256 mismatch"
             }
-            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+            Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
+
+            $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+            $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+            Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+            $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+            if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+              throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+            }
+            Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
           }
-          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+
+          $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
           if (-not $nshExe) { throw "nsh.exe not found" }
           $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $cargoBinDir = Join-Path $cargoHome "bin"
+          New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
+          $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
+          $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
+          if (-not $cargoForkExe) { throw "huacnlee/cargo cargo.exe not found" }
+          if ((Test-Path -LiteralPath $cargoTarget) -and -not (Test-Path -LiteralPath $cargoBackup)) {
+            Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
+          }
+          Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+
+          $verOut = (& $cargoTarget --version)
+          Write-Host $verOut
+          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut" }
           & $nshExe.FullName --version
+
+      - name: Restore huacnlee/cargo cache (Windows)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: huacnlee-cargo-windows-v1-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-windows-v1-
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          if (-not $candidates) {
+            choco install innosetup --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Run Windows Clippy & Rust tests
         shell: powershell
@@ -265,7 +400,7 @@ jobs:
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $cargoTmp
           }
 
-      - name: Run Windows NSH check, overlay & installer helper tests
+      - name: Run Windows NSH check, overlay & isolated UI tests
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
@@ -274,8 +409,6 @@ jobs:
           nsh.exe check crates\dangofbt-overlay\ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo.exe test --locked -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client --skip live_room_view_matches_raw_head
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\scripts\test-windows-installer.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $origTemp = $env:TEMP
@@ -298,171 +431,6 @@ jobs:
             $env:TEMP = $origTemp
             $env:TMP = $origTemp
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
-          }
-
-  # ============================================================================
-  # Unsigned / test-signed packaging builds (zero production secrets)
-  # ============================================================================
-  package-linux:
-    name: Package Linux x86_64 (unsigned tar.gz + server)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Install Linux packaging dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev \
-            libwebkitgtk-6.0-dev \
-            libudev-dev \
-            woff2 \
-            pkg-config
-
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: 1.101.0
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: package-linux
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
-            tools/dangofbt-release -> tools/dangofbt-release/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-linux-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_LINUX_X64_SHA256 }}
-
-      - name: Install pinned NSH CLI (v0.11.0)
-        run: |
-          set -euo pipefail
-          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
-            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-            asset="nsh-linux-x86_64.tar.gz"
-            tmp_tar="$RUNNER_TEMP/$asset"
-            tmp_sha="$RUNNER_TEMP/$asset.sha256"
-            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
-            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
-            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
-            actual_sha="$(sha256sum "$tmp_tar" | awk '{print tolower($1)}')"
-            test "$actual_sha" = "$remote_sha"
-            test "$actual_sha" = "${NSH_LINUX_X64_SHA256,,}"
-            mkdir -p "$RUNNER_TEMP/nsh-cli"
-            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
-          fi
-          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
-          test -n "$nsh_bin"
-          dirname "$nsh_bin" >> "$GITHUB_PATH"
-
-      - name: Package Linux standalone archive, headless server, and inspect
-        run: |
-          set -euo pipefail
-          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
-          export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
-
-          rm -rf .nsh/out dist/ci-linux
-          mkdir -p dist/ci-linux
-          scripts/package.sh --target linux --require-updater
-          cp .nsh/out/DangoFBT.tar.gz "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz"
-
-          cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- inspect-archive \
-            --path "dist/ci-linux/DangoFBT-${version}-linux-x86_64.tar.gz" \
-            --platform linux-x86_64 \
-            --expected-id "$app_id" \
-            --expected-version "$version" \
-            --expected-build "$build_num" \
-            --expected-public-key "$pubkey" \
-            --require-updater
-
-          scripts/package-server.sh --out dist/ci-linux
-
-      - name: Upload unsigned Linux CI artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-linux-x86_64
-          path: dist/ci-linux/
-          if-no-files-found: error
-          retention-days: 7
-
-  package-windows:
-    name: Package Windows x86_64 (unsigned ZIP + Setup)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: 1.101.0
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: package-windows
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-            ext/dangofbt-steamvr-nshm -> ext/dangofbt-steamvr-nshm/target
-            tools/dangofbt-release -> tools/dangofbt-release/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
-
-      - name: Install pinned NSH CLI (v0.11.0)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
-          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
-            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
-            $assetName = "nsh-windows-x86_64.zip"
-            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
-            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
-            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
-            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
-            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
-            if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
-              throw "NSH archive SHA-256 mismatch"
-            }
-            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
-          }
-          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
-          if (-not $nshExe) { throw "nsh.exe not found" }
-          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Ensure Inno Setup 6 is installed
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
-          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
-          if (-not $candidates) {
-            choco install innosetup --no-progress --yes
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Package unsigned Windows ZIP + Setup, test driver/installer, and inspect
@@ -508,58 +476,128 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  package-android:
-    name: Package Android APK (debug-signed)
+      - name: Trim post-build cache before saving (Windows budget 4.5 GiB uncompressed)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/ci-trim-cargo-cache.py `
+            --max-targets-mib 4500 `
+            --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
+
+      - name: Save huacnlee/cargo cache (Windows)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
+  # ============================================================================
+  # Android: separate parallel arm64-v8a & x86_64 debug-signed APK builds
+  # Each ABI keeps its own ~0.7 GiB compressed cache and runs ~2x faster
+  # ============================================================================
+  android:
+    name: Package Android APK (${{ matrix.abi }}, debug-signed)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust_target: aarch64-linux-android
+          - abi: x86_64
+            rust_target: x86_64-linux-android
     steps:
+      - name: Record build start timestamp
+        shell: pwsh
+        run: |
+          "CI_BUILD_START_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Install pinned Rust toolchain with Android targets
+      - name: Install pinned Rust toolchain with ${{ matrix.rust_target }}
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.101.0
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: ${{ matrix.rust_target }}
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: package-android
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
+      - name: Cache pinned NSH CLI & huacnlee/cargo (Windows x86_64)
+        id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-windows-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_WINDOWS_X64_SHA256 }}
+          path: ${{ runner.temp }}/ci-tools
+          key: ci-tools-windows-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $nshRoot = Join-Path $env:RUNNER_TEMP "nsh-cli"
-          if ("${{ steps.cache-nsh.outputs.cache-hit }}" -ne "true") {
-            $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
-            $assetName = "nsh-windows-x86_64.zip"
-            $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
-            $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
-            Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
-            Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
-            $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+          $toolsDir = Join-Path $env:RUNNER_TEMP "ci-tools"
+          $nshDir = Join-Path $toolsDir "nsh"
+          $cargoDir = Join-Path $toolsDir "cargo"
+          New-Item -ItemType Directory -Path $nshDir, $cargoDir -Force | Out-Null
+
+          if ("${{ steps.cache-tools.outputs.cache-hit }}" -ne "true") {
+            $nshBase = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+            $nshZip = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip"
+            $nshSha = Join-Path $env:RUNNER_TEMP "nsh-windows-x86_64.zip.sha256"
+            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip" -OutFile $nshZip
+            Invoke-WebRequest -Uri "$nshBase/nsh-windows-x86_64.zip.sha256" -OutFile $nshSha
+            $remoteSha = ((Get-Content -LiteralPath $nshSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $nshZip).Hash.ToLowerInvariant()
             if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
               throw "NSH archive SHA-256 mismatch"
             }
-            Expand-Archive -LiteralPath $tmpZip -DestinationPath $nshRoot -Force
+            Expand-Archive -LiteralPath $nshZip -DestinationPath $nshDir -Force
+
+            $cargoAsset = "cargo-$($env:HUACNLEE_CARGO_VERSION)-x86_64-pc-windows-msvc.zip"
+            $cargoZip = Join-Path $env:RUNNER_TEMP $cargoAsset
+            Invoke-WebRequest -Uri "https://github.com/huacnlee/cargo/releases/download/v$($env:HUACNLEE_CARGO_VERSION)/$cargoAsset" -OutFile $cargoZip
+            $cargoActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cargoZip).Hash.ToLowerInvariant()
+            if ($cargoActualSha -ne $env:HUACNLEE_CARGO_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+              throw "huacnlee/cargo SHA-256 mismatch: $cargoActualSha"
+            }
+            Expand-Archive -LiteralPath $cargoZip -DestinationPath $cargoDir -Force
           }
-          $nshExe = Get-ChildItem -LiteralPath $nshRoot -Filter "nsh.exe" -Recurse | Select-Object -First 1
+
+          $nshExe = Get-ChildItem -LiteralPath $nshDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
           if (-not $nshExe) { throw "nsh.exe not found" }
           $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          $cargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $cargoBinDir = Join-Path $cargoHome "bin"
+          New-Item -ItemType Directory -Path $cargoBinDir -Force | Out-Null
+          $cargoTarget = Join-Path $cargoBinDir "cargo.exe"
+          $cargoBackup = Join-Path $cargoBinDir "cargo.rustup.exe"
+          $cargoForkExe = Get-ChildItem -LiteralPath $cargoDir -Filter "cargo.exe" -Recurse | Select-Object -First 1
+          if (-not $cargoForkExe) { throw "huacnlee/cargo cargo.exe not found" }
+          if ((Test-Path -LiteralPath $cargoTarget) -and -not (Test-Path -LiteralPath $cargoBackup)) {
+            Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
+          }
+          Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+
+          $verOut = (& $cargoTarget --version)
+          Write-Host $verOut
+          if ($verOut -notmatch "huacnlee/cargo") { throw "Expected huacnlee/cargo, got: $verOut" }
+
+      - name: Restore huacnlee/cargo cache (Android ${{ matrix.abi }})
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: huacnlee-cargo-android-${{ matrix.abi }}-v1-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-android-${{ matrix.abi }}-v1-
 
       - name: Ensure Android SDK platform 37 is installed
         shell: powershell
@@ -615,37 +653,64 @@ jobs:
           set -euo pipefail
           scripts/build-android-glue.sh
 
-      - name: Package debug-signed Android APK
+      - name: Package debug-signed Android APK (${{ matrix.abi }})
         shell: powershell
         env:
-          ANDROID_ABIS: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a,x86_64' }}
+          ANDROID_ABI: ${{ matrix.abi }}
         run: |
           $ErrorActionPreference = "Stop"
           $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse --short HEAD).Trim()
           $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
           $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
 
-          .\scripts\package-android.ps1 -Format apk -Abi $env:ANDROID_ABIS
+          .\scripts\package-android.ps1 -Format apk -Abi $env:ANDROID_ABI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          New-Item -ItemType Directory -Path "dist\ci-android" -Force | Out-Null
+          $dist = "dist\ci-android-$($env:ANDROID_ABI)"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $apk = Get-ChildItem -LiteralPath ".nsh\out" -Filter "*.apk" | Select-Object -First 1
           if (-not $apk) { throw "No APK found under .nsh\out" }
-          Copy-Item -LiteralPath $apk.FullName -Destination "dist\ci-android\DangoFBT-$($manifest.version)-android-debug.apk" -Force
+          Copy-Item -LiteralPath $apk.FullName -Destination (Join-Path $dist "DangoFBT-$($manifest.version)-android-$($env:ANDROID_ABI)-debug.apk") -Force
 
-      - name: Upload debug-signed Android APK
+      - name: Upload debug-signed Android APK (${{ matrix.abi }})
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-android-apk
-          path: dist/ci-android/
+          name: ci-android-${{ matrix.abi }}
+          path: dist/ci-android-${{ matrix.abi }}/
           if-no-files-found: error
           retention-days: 7
 
-  package-macos:
+      - name: Trim post-build cache before saving (Android ${{ matrix.abi }} budget 2.5 GiB uncompressed)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/ci-trim-cargo-cache.py `
+            --max-targets-mib 2500 `
+            --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
+
+      - name: Save huacnlee/cargo cache (Android ${{ matrix.abi }})
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
+  # ============================================================================
+  # macOS: DriverKit C++20 tests + ad-hoc arm64 cross-compile on macos-15-intel
+  # Keeps one ~1.0 GiB compressed cache
+  # ============================================================================
+  macos:
     name: Package macOS arm64 (ad-hoc, cross-compiled on macos-15-intel)
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
+      - name: Record build start timestamp
+        run: echo "CI_BUILD_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -655,44 +720,67 @@ jobs:
           toolchain: 1.101.0
           targets: aarch64-apple-darwin
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: package-macos
-          workspaces: |
-            . -> target
-            ext/dangofbt-native -> ext/dangofbt-native/target
-            ext/dangofbt-viewport-nshm -> ext/dangofbt-viewport-nshm/target
-            tools/dangofbt-release -> tools/dangofbt-release/target
-
-      - name: Cache pinned NSH CLI (v0.11.0)
-        id: cache-nsh
+      - name: Cache pinned NSH CLI & huacnlee/cargo (macOS x86_64)
+        id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/nsh-cli
-          key: nsh-cli-macos-x86_64-${{ env.NSH_VERSION }}-${{ env.NSH_MACOS_X64_SHA256 }}
+          path: ${{ runner.temp }}/ci-tools
+          key: ci-tools-macos-x86_64-nsh-${{ env.NSH_VERSION }}-cargo-${{ env.HUACNLEE_CARGO_VERSION }}
 
-      - name: Install pinned NSH CLI (v0.11.0)
+      - name: Install pinned NSH CLI & huacnlee/cargo (disable mid-build GC)
         run: |
           set -euo pipefail
-          if [ "${{ steps.cache-nsh.outputs.cache-hit }}" != "true" ]; then
-            base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
-            asset="nsh-macos-x86_64.tar.gz"
-            tmp_tar="$RUNNER_TEMP/$asset"
-            tmp_sha="$RUNNER_TEMP/$asset.sha256"
-            curl -fsSL "$base_url/$asset" -o "$tmp_tar"
-            curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
-            remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
-            actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print tolower($1)}')"
-            test "$actual_sha" = "$remote_sha"
-            test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
-            mkdir -p "$RUNNER_TEMP/nsh-cli"
-            tar -xzf "$tmp_tar" -C "$RUNNER_TEMP/nsh-cli"
+          tools_dir="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$tools_dir/nsh" "$tools_dir/cargo"
+
+          if [ "${{ steps.cache-tools.outputs.cache-hit }}" != "true" ]; then
+            nsh_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+            nsh_tar="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz"
+            nsh_sha="$RUNNER_TEMP/nsh-macos-x86_64.tar.gz.sha256"
+            curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz" -o "$nsh_tar"
+            curl -fsSL "$nsh_url/nsh-macos-x86_64.tar.gz.sha256" -o "$nsh_sha"
+            test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(awk '{print tolower($1)}' "$nsh_sha")"
+            test "$(shasum -a 256 "$nsh_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+            tar -xzf "$nsh_tar" -C "$tools_dir/nsh"
+
+            cargo_asset="cargo-${HUACNLEE_CARGO_VERSION}-x86_64-apple-darwin.tar.gz"
+            cargo_tar="$RUNNER_TEMP/$cargo_asset"
+            curl -fsSL "https://github.com/huacnlee/cargo/releases/download/v${HUACNLEE_CARGO_VERSION}/${cargo_asset}" -o "$cargo_tar"
+            test "$(shasum -a 256 "$cargo_tar" | awk '{print tolower($1)}')" = "$(printf '%s' "$HUACNLEE_CARGO_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+            tar -xzf "$cargo_tar" -C "$tools_dir/cargo"
           fi
-          nsh_bin="$(find "$RUNNER_TEMP/nsh-cli" -type f -name nsh -perm -111 | head -n 1)"
+
+          nsh_bin="$(find "$tools_dir/nsh" -type f -name nsh -perm -111 | head -n 1)"
           test -n "$nsh_bin"
           dirname "$nsh_bin" >> "$GITHUB_PATH"
+
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home/bin"
+          cargo_fork_bin="$(find "$tools_dir/cargo" -type f -name cargo -perm -111 | head -n 1)"
+          test -n "$cargo_fork_bin"
+          if [ -x "$cargo_home/bin/cargo" ] && [ ! -e "$cargo_home/bin/cargo.rustup" ]; then
+            cp -p "$cargo_home/bin/cargo" "$cargo_home/bin/cargo.rustup"
+          fi
+          install -m 755 "$cargo_fork_bin" "$cargo_home/bin/cargo"
+          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+
+          cargo_ver="$(cargo --version)"
+          echo "$cargo_ver"
+          [[ "$cargo_ver" == *"huacnlee/cargo"* ]]
           "$nsh_bin" --version
+
+      - name: Restore huacnlee/cargo cache (macOS)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: huacnlee-cargo-macos-v1-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-macos-v1-
 
       - name: Run iPadOS DriverKit protocol C++20 tests
         run: |
@@ -731,3 +819,21 @@ jobs:
           path: dist/ci-macos/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Trim post-build cache before saving (macOS budget 3.0 GiB uncompressed)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/ci-trim-cargo-cache.py \
+            --max-targets-mib 3000 \
+            --build-start-epoch "$CI_BUILD_START_EPOCH"
+
+      - name: Save huacnlee/cargo cache (macOS)
+        if: steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
