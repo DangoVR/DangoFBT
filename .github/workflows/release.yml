@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Target release channel (stable rejects -beta.N versions)
+        description: Target release channel (stable rejects prereleases; beta rejects nightly; nightly rejects beta)
         type: choice
         required: true
         default: beta
         options:
+          - nightly
           - beta
           - stable
       ref:
@@ -87,7 +88,7 @@ env:
   HUACNLEE_CARGO_WINDOWS_X64_SHA256: "e96d8cd6e8a645958285b177d366fc4d23904552387fa59f13eb9e7da36509fd"
   HUACNLEE_CARGO_MACOS_X64_SHA256: "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"
   CARGO_FORK_AUTO_UPDATE: "0"
-  CARGO_BUILD_GC_ENABLED: "false"
+  CARGO_BUILD_GC_FREQUENCY: "never"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -146,13 +147,20 @@ jobs:
           if [ "$EVENT_NAME" = "push" ]; then
             tag_version="${REF_NAME#v}"
             expected_args+=(--version "$tag_version")
-            if [[ "$tag_version" == *-beta.* ]]; then
+            if [[ "$tag_version" == *-nightly.* ]]; then
+              channel="nightly"
+            elif [[ "$tag_version" == *-beta.* ]]; then
               channel="beta"
             else
               channel="stable"
             fi
           else
             channel="$INPUT_CHANNEL"
+          fi
+
+          notes_args=()
+          if [ "$channel" = "nightly" ]; then
+            notes_args+=(--allow-unreleased)
           fi
 
           prev_args=()
@@ -174,6 +182,7 @@ jobs:
             --channel "$channel" \
             "${expected_args[@]}" \
             "${prev_args[@]}" \
+            "${notes_args[@]}" \
             --require-notes \
             --out-notes-dir dist/notes
 
@@ -261,7 +270,7 @@ jobs:
             Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
           }
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
-          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nfrequency = 'never'`n", [Text.UTF8Encoding]::new($false))
 
           $resolvedCargo = (Get-Command cargo.exe).Source
           $cargoVer = (& cargo.exe --version)
@@ -308,6 +317,7 @@ jobs:
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
           DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
         run: |
           $ErrorActionPreference = "Stop"
           if (Test-Path -LiteralPath ".nsh\out") { Remove-Item -LiteralPath ".nsh\out" -Recurse -Force }
@@ -409,7 +419,7 @@ jobs:
           staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
           install -m 755 "$cargo_fork_bin" "$staged"
           mv -f "$staged" "$cargo_home/bin/cargo"
-          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+          printf '[build.gc]\nfrequency = "never"\n' > "$cargo_home/config.toml"
 
           hash -r
           cargo_path="$(command -v cargo)"
@@ -455,6 +465,7 @@ jobs:
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
           DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
           VERSION: ${{ needs.validate.outputs.version }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
           BUILD_NUM: ${{ needs.validate.outputs.build }}
@@ -482,6 +493,7 @@ jobs:
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
           DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
           VERSION: ${{ needs.validate.outputs.version }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
           BUILD_NUM: ${{ needs.validate.outputs.build }}
@@ -571,7 +583,7 @@ jobs:
           staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
           install -m 755 "$cargo_fork_bin" "$staged"
           mv -f "$staged" "$cargo_home/bin/cargo"
-          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+          printf '[build.gc]\nfrequency = "never"\n' > "$cargo_home/config.toml"
 
           hash -r
           cargo_path="$(command -v cargo)"
@@ -614,6 +626,7 @@ jobs:
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
           DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
         run: |
           set -euo pipefail
           rm -rf .nsh/out dist/macos-unsigned
@@ -696,7 +709,7 @@ jobs:
             Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
           }
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
-          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nfrequency = 'never'`n", [Text.UTF8Encoding]::new($false))
 
           $resolvedCargo = (Get-Command cargo.exe).Source
           $cargoVer = (& cargo.exe --version)
@@ -853,7 +866,7 @@ jobs:
           staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
           install -m 755 "$cargo_fork_bin" "$staged"
           mv -f "$staged" "$cargo_home/bin/cargo"
-          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+          printf '[build.gc]\nfrequency = "never"\n' > "$cargo_home/config.toml"
 
           hash -r
           cargo_path="$(command -v cargo)"
@@ -1573,7 +1586,7 @@ jobs:
           tag="v${VERSION}"
           files=(staging/bundle/*)
           prerelease_flag=()
-          if [ "$CHANNEL" = "beta" ]; then
+          if [ "$CHANNEL" = "beta" ] || [ "$CHANNEL" = "nightly" ]; then
             prerelease_flag+=(--prerelease)
           fi
 
@@ -1810,7 +1823,7 @@ jobs:
             aws_args+=(--endpoint-url "$S3_ENDPOINT_URL")
           fi
 
-          # 3. Fetch live stable and beta feeds; whenever a live feed exists, require valid metadata.json.
+          # 3. Fetch live stable, beta, and nightly feeds; whenever a live feed exists, require valid metadata.json.
           mkdir -p live-state
           promo_args=(
             check-promotion
@@ -1826,7 +1839,8 @@ jobs:
           )
 
           recover_beta_switch="false"
-          for ch in stable beta; do
+          recover_nightly_switch="false"
+          for ch in stable beta nightly; do
             code="$(curl -sS -o "live-state/${ch}.json" -w '%{http_code}' "${origin}/${ch}/latest.json")"
             if [ "$code" = "200" ]; then
               sig_code="$(curl -sS -o "live-state/${ch}.json.sig" -w '%{http_code}' "${origin}/${ch}/latest.json.sig")"
@@ -1841,6 +1855,8 @@ jobs:
                 echo "Recovering interrupted channel switch on ${ch} (live latest.json matches candidate; .sig missing or mismatched)"
                 if [ "$ch" = "beta" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
                   recover_beta_switch="true"
+                elif [ "$ch" = "nightly" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
+                  recover_nightly_switch="true"
                 fi
                 continue
               fi
@@ -1872,8 +1888,12 @@ jobs:
           promo_out="$("$release_bin" "${promo_args[@]}")"
           echo "$promo_out"
           advance_beta="$(printf '%s\n' "$promo_out" | sed -n 's/.*advance_beta=\(true\|false\).*/\1/p')"
+          advance_nightly="$(printf '%s\n' "$promo_out" | sed -n 's/.*advance_nightly=\(true\|false\).*/\1/p')"
           if [ "$recover_beta_switch" = "true" ]; then
             advance_beta="true"
+          fi
+          if [ "$recover_nightly_switch" = "true" ]; then
+            advance_nightly="true"
           fi
 
           # 4. Build an explicit allowlist of verified files to publish (never recursive S3 sync).
@@ -2047,9 +2067,13 @@ jobs:
 
           publish_channel "$TARGET_CHANNEL"
 
-          # 8. When promoting stable, also advance beta if stable is strictly newer
+          # 8. When promoting stable, advance strictly older live beta and nightly feeds
           #    using the exact same signed latest.json + latest.json.sig pair.
           if [ "$TARGET_CHANNEL" = "stable" ] && [ "$advance_beta" = "true" ]; then
             echo "Advancing beta channel to newer stable release ${VERSION}"
             publish_channel beta
+          fi
+          if [ "$TARGET_CHANNEL" = "stable" ] && [ "$advance_nightly" = "true" ]; then
+            echo "Advancing nightly channel to newer stable release ${VERSION}"
+            publish_channel nightly
           fi

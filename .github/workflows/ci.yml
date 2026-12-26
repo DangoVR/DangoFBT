@@ -26,7 +26,7 @@ env:
   HUACNLEE_CARGO_WINDOWS_X64_SHA256: "e96d8cd6e8a645958285b177d366fc4d23904552387fa59f13eb9e7da36509fd"
   HUACNLEE_CARGO_MACOS_X64_SHA256: "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"
   CARGO_FORK_AUTO_UPDATE: "0"
-  CARGO_BUILD_GC_ENABLED: "false"
+  CARGO_BUILD_GC_FREQUENCY: "never"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_TERM_COLOR: always
 
@@ -69,8 +69,11 @@ jobs:
           python3 scripts/i18n_tool.py check --strict
           python3 scripts/i18n_tool.py scan-hardcoded --strict
 
-      - name: Run packaging script unit tests
-        run: python3 -m unittest scripts/test-packaging.py
+      - name: Run packaging & CI helper script unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts/test-packaging.py
+          python3 -m unittest scripts/test_ci_trim_cargo_cache.py
 
   # ============================================================================
   # Linux: clippy, unit/GPU/NSH tests + unsigned tar.gz & headless server
@@ -148,7 +151,7 @@ jobs:
           staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
           install -m 755 "$cargo_fork_bin" "$staged"
           mv -f "$staged" "$cargo_home/bin/cargo"
-          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+          printf '[build.gc]\nfrequency = "never"\n' > "$cargo_home/config.toml"
 
           hash -r
           cargo_path="$(command -v cargo)"
@@ -358,7 +361,7 @@ jobs:
             Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
           }
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
-          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nfrequency = 'never'`n", [Text.UTF8Encoding]::new($false))
 
           $resolvedCargo = (Get-Command cargo.exe).Source
           $verOut = (& cargo.exe --version)
@@ -587,7 +590,7 @@ jobs:
             Copy-Item -LiteralPath $cargoTarget -Destination $cargoBackup -Force
           }
           Copy-Item -LiteralPath $cargoForkExe.FullName -Destination $cargoTarget -Force
-          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nenabled = false`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $cargoHome "config.toml"), "[build.gc]`nfrequency = 'never'`n", [Text.UTF8Encoding]::new($false))
 
           $resolvedCargo = (Get-Command cargo.exe).Source
           $verOut = (& cargo.exe --version)
@@ -771,7 +774,7 @@ jobs:
           staged="$(mktemp "$cargo_home/bin/.cargo.XXXXXXXX")"
           install -m 755 "$cargo_fork_bin" "$staged"
           mv -f "$staged" "$cargo_home/bin/cargo"
-          printf '[build.gc]\nenabled = false\n' > "$cargo_home/config.toml"
+          printf '[build.gc]\nfrequency = "never"\n' > "$cargo_home/config.toml"
 
           hash -r
           cargo_path="$(command -v cargo)"
