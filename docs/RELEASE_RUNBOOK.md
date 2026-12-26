@@ -41,7 +41,7 @@ Configure repository variables under **Settings → Secrets and variables → Ac
 | `DANGOFBT_UPDATER_PUBLIC_KEY` | `<base64 32-byte key>` | Embedded in `nsh-updater.json` and verified against the signing key |
 | `DANGOFBT_UPDATER_URL` | `https://updates.dangovr.dev/dangofbt/stable/latest.json` | Default stable manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_BETA_URL` | `https://updates.dangovr.dev/dangofbt/beta/latest.json` | Beta channel manifest URL embedded in packages |
-| `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL override supported by `scripts/package.sh` and `scripts/package-windows.ps1` (not yet wired into `.github/workflows/release.yml`) |
+| `DANGOFBT_UPDATER_NIGHTLY_URL` | `https://updates.dangovr.dev/dangofbt/nightly/latest.json` | Nightly channel manifest URL embedded in packages by `.github/workflows/release.yml`, `scripts/package.sh`, and `scripts/package-windows.ps1` |
 | `DANGOFBT_UPDATES_ORIGIN` | `https://updates.dangovr.dev/dangofbt` | Base origin for immutable asset URLs and live verification |
 | `DANGOFBT_UPDATES_S3_BUCKET` | `dangovr-updates` | Target object storage bucket (R2 or S3) for `promote-channel` |
 | `DANGOFBT_UPDATES_S3_PREFIX` | `dangofbt` | Key prefix within the bucket |
@@ -68,7 +68,7 @@ Require release-owner reviewer approval on **both** `release-sign` and `release-
 1. Assign the CalVer version at release time following [CHANGELOG.md](../CHANGELOG.md):
    - Stable: `YY.M.PATCH` (two-digit UTC year, unpadded UTC month `1` to `12`, monthly counter from `0`, such as `27.1.0`).
    - Beta: `YY.M.PATCH-beta.N` (`N >= 1`, continues increasing across month boundaries such as `26.12.0-beta.2` to `27.1.0-beta.3`, resets only after a stable release).
-   - Nightly: `YY.M.PATCH-nightly.N` (`N >= 1`, continues increasing across snapshots such as `26.12.0-nightly.1` to `26.12.0-nightly.2`, or date counters like `20261221`). Under SemVer precedence, `YY.M.PATCH-beta.N < YY.M.PATCH-nightly.N < YY.M.PATCH`. `stable` rejects prereleases, `beta` accepts `beta` and `stable` (rejecting `nightly`), and `nightly` accepts `nightly`, `beta`, and `stable`.
+   - Nightly: `YY.M.PATCH-nightly.N` (`N >= 1`, continues increasing across snapshots such as `26.12.0-nightly.1` to `26.12.0-nightly.2`, or date counters like `20261221`). Under SemVer precedence, `YY.M.PATCH-beta.N < YY.M.PATCH-nightly.N < YY.M.PATCH`. `stable` rejects prereleases. `beta` accepts `beta` and `stable` and rejects `nightly`. `nightly` accepts `nightly` and `stable` and rejects `beta`. Paired same-core `beta` and `nightly` builds cut from the same commit may share one integer `build` number.
 2. Increment integer `build` in `nsh.json` (`1..=65535` for Windows `FILEVERSION`).
 3. Keep exact version agreement across `nsh.json` (`version` and every `ext/*` dependency, with `dependencies.<name>.version` set to `"=<version>"` for `dangofbt-native`, `dangofbt-viewport-nshm`, and `dangofbt-steamvr-nshm`), `nsh.lock`, root `Cargo.toml` (`[workspace.package].version`), root `Cargo.lock`, and each `ext/*/Cargo.toml` and `ext/*/Cargo.lock` (including declared sibling entries inside `ext/dangofbt-native/Cargo.lock`).
 4. Keep independent crates (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) on explicit string versions (never `version.workspace = true`), and bump them only when those crates or the driver change.
@@ -94,7 +94,7 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 8. Test the staged Windows Setup, Windows portable ZIP, and Linux `tar.gz` upgrade paths on isolated test installations, and run the [SteamVR release acceptance](#steamvr-release-acceptance) checks on each shipped SteamVR target.
 9. Promote the exact verified candidate **without rebuilding**:
    - If you dispatched with `promote=true`, approve the waiting `release-promote` gate on that same run.
-   - If you staged from a `v*` tag push or a `promote=false` run, dispatch `workflow_dispatch` with `channel=<beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. All build and sign jobs are skipped. `promote-channel` downloads `staged-release-candidate` from `<staged_run_id>`, verifies live channel monotonicity and anonymous HTTPS downloads of every asset and localized note, switches `<channel>/`, and advances `beta/` with the same signed pair when promoting a newer `stable`.
+   - If you staged from a `v*` tag push or a `promote=false` run, dispatch `workflow_dispatch` with `channel=<nightly|beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. All build and sign jobs are skipped. `promote-channel` downloads `staged-release-candidate` from `<staged_run_id>`, verifies live channel monotonicity and anonymous HTTPS downloads of every asset and localized note, and switches `<channel>/`. Promoting `stable` advances strictly older live `beta/` and `nightly/` feeds with the exact same signed pair. `beta` and `nightly` remain independent prerelease channels and do not cascade into each other.
 
 ## 4. Platform code signing
 
@@ -167,7 +167,7 @@ Publishing invariants:
 - **Full anonymous verification before channel switch.** Before touching `/<channel>/`, `promote-channel` downloads every allowlisted file anonymously from its HTTPS URL (manifest, signature, localized notes, desktop archives, optional `.apk`, `.flatpak`, `dangofbt-server-*.tar.gz`, `SHA256SUMS.txt`, and `metadata.json`). It verifies exact SHA-256 equality on every file and validates the feed via `dangofbt-release verify-feed --assets-dir`.
 - **Identical signed bytes everywhere.** Copy the exact `latest.json` and `latest.json.sig` bytes from `/releases/v<version>/` to `/<channel>/`. Both asset URLs and `localizedNotes` URLs point to `/releases/v<version>/...`, preventing cross-generation mismatches during promotion.
 - **Revalidated channel pointers.** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
-- **Channel cascade progression.** Unreleased channels remain absent (HTTP 404) until published. `dangofbt-release check-promotion` compares against live `stable`, `beta`, and `nightly` feeds (`advance_beta` and `advance_nightly`). Promoting `stable` advances strictly older live `beta` and `nightly` feeds, and promoting `beta` advances a strictly older live `nightly` feed with the exact same signed `latest.json` and `.sig` pair without rebuilding or re-signing. In `.github/workflows/release.yml`, CI currently wires `beta` and `stable` with `advance_beta`, while `nightly` promotion runs directly through `dangofbt-release`.
+- **Channel cascade progression.** Unreleased channels remain absent (HTTP 404) until published. `dangofbt-release check-promotion` compares against live `stable`, `beta`, and `nightly` feeds and outputs `advance_beta` and `advance_nightly`. In `.github/workflows/release.yml`, `promote-channel` supports all three channels and applies both flags when promoting `stable`. Promoting `stable` advances strictly older live `beta/` and `nightly/` feeds with the exact same signed `latest.json` and `latest.json.sig` pair without rebuilding or re-signing. `beta` and `nightly` remain independent prerelease channels and do not cascade into each other.
 
 ### Signed announcement feeds
 
@@ -215,7 +215,7 @@ aws s3 cp "s3://${BUCKET}/dangofbt/releases/v${GOOD_VERSION}/latest.json.sig" \
 ### Planned rotation
 
 1. Generate the successor keypair offline (`nsh keygen dangofbt-updates-v2`).
-2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel paths (for example, `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`). `.github/workflows/release.yml` currently publishes `stable` and `beta`, while packaging scripts and `dangofbt-release` also support `nightly`.
+2. Prepare a bridge release whose embedded `nsh/assets/nsh-updater.json` points to the new channel paths (for example, `/dangofbt/v2/stable/latest.json`, `/dangofbt/v2/beta/latest.json`, and `/dangofbt/v2/nightly/latest.json`). `.github/workflows/release.yml`, the packaging scripts, and `dangofbt-release` all support `stable`, `beta`, and `nightly`.
 3. Run `workflow_dispatch` with `embedded_public_key=<new_public_key>` while keeping `DANGOFBT_UPDATER_PUBLIC_KEY` and `DANGOFBT_UPDATER_SECRET_KEY` on the **old** key. The build jobs embed the successor public key inside the archives. `stage-release` passes `--embedded-public-key` to `dangofbt-release build-manifest` so archive inspection checks the successor key while signing `latest.json` with the old secret key.
 4. Promote the bridge release onto the **old** channel paths.
 5. Update `DANGOFBT_UPDATER_PUBLIC_KEY`, `DANGOFBT_UPDATER_SECRET_KEY`, `DANGOFBT_UPDATES_ORIGIN`, and channel URLs to the new key and path for all subsequent releases.

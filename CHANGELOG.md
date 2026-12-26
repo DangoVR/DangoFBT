@@ -21,6 +21,10 @@ suffixes:
 
 ## [Unreleased]
 
+### Changed
+
+- Beta and Nightly installations keep their subscribed release channel when applying a newer Stable release through an in-app update.
+
 ### Fixed
 
 - Comparing both skeletons in VR no longer makes the entire overlay blink when SteamVR runs out of slots. As you turn your head, DangoFBT reuses slots from bones and markers outside both eyes’ fields of view.
