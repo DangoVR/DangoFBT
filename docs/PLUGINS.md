@@ -16,7 +16,9 @@ and a minimal starter template lives in [`examples/plugin-template/`](../example
 > hardcoded developer. DangoFBT ships an offline root public key in `nsh.json`
 > (`extensions.roots`). Third-party authors generate their own release keypair and receive a
 > scoped certificate via `nsh certify --root <root.secret> --key <author.pub> --apps "<id-pattern>" -o <author.cert>`.
-> NSH supports certificate revocation lists (CRLs) during verification when a revocation list is distributed.
+> NSH supports certificate revocation lists (CRLs) during verification; packaged desktop builds
+> automatically sync root-signed CRLs from `<update-origin>/extensions/revocations.json` into
+> NSH's trust store on startup and before installing packages (missing `404` feeds are ignored).
 
 ## Quick start
 
