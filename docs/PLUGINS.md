@@ -1,6 +1,6 @@
 # Writing DangoFBT plugins
 
-DangoFBT supports UI and control-plane plugins via **NSH extensions** (Host API **`1.1`**).
+DangoFBT supports UI and control-plane plugins via **NSH extensions** (Host API **`1.2`**).
 The plugin contract is declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts)
 and a minimal starter template lives in [`examples/plugin-template/`](../examples/plugin-template/).
 
@@ -97,8 +97,8 @@ Every registration returns a dispose function tied to that specific registration
 | --- | --- | --- |
 | `registerNavPage(page)` | Desktop left rail (above Settings) and compact overflow menu, routed at `/plugin/<id>` | Added in API `1.1`. Supports optional `shortTitle` and `icon` (defaults to `"sliders"`, unknown names fall back to `"sliders"`). |
 | `registerSettingsPanel(panel)` | **Settings → Plugins** | Best for plugin configuration and diagnostics. |
-| `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext`; filter with `matches(dongle)`. |
-| `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId`); filter with `matches(tracker)`. |
+| `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext` (including optional read-only `capabilities` summary added in API `1.2`); filter with `matches(dongle)`. |
+| `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId` and optional read-only `capabilities` summary added in API `1.2`); filter with `matches(tracker)`. |
 
 All four lists sort by ascending `order` (default `100`), breaking ties lexicographically by `id`.
 Re-registering an existing `id` from the same `pluginId` replaces the previous entry; attempting to

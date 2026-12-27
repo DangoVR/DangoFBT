@@ -47,3 +47,9 @@ Ubuntu, `assets/fonts/Ubuntu-R.woff2`, is distributed under the [Ubuntu Font Lic
 ## OpenVR SDK
 
 [Valve's OpenVR SDK](https://github.com/ValveSoftware/openvr) supplies `third_party/openvr/headers/openvr_driver.h`, `linux64/libopenvr_api.so` and `win64/openvr_api.dll`. Copyright Valve Corporation. [BSD-3-Clause](../third_party/openvr/LICENSE).
+
+## SlimeNRF firmware image, recording, VQF, and CMSIS-DSP
+
+- **SlimeNRF Helper** (`MIT OR Apache-2.0`, © 2026 SlimeNRF Helper contributors): `crates/dangofbt-firmware-image/` and `crates/dangofbt-slimenrf-recording/` adapt the hardware-independent firmware image validator, `.slimecap` recording/replay library, and thermal-dump analysis core.
+- **vqf-c** (`MIT`, © 2024 Hugo Chiang) and **SlimeVR Tracker nRF** (`MIT`, © 2025 SlimeVR Contributors): `crates/dangofbt-slimenrf-recording/vendor/vqf/` (`LICENSE`, `LICENSE-SlimeVR`, `provenance.json`).
+- **ARM CMSIS-DSP** (`Apache-2.0`): `crates/dangofbt-slimenrf-recording/vendor/vqf/cmsis/` (`LICENSE`, `provenance.json`).
