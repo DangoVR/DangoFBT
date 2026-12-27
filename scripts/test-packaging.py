@@ -620,7 +620,7 @@ esac
             upd = json.loads(upd_member.read().decode("utf-8"))
             self.assertEqual(upd["publicKey"], TEST_KEY_A)
             self.assertEqual(upd["extensions"], manifest["extensions"])
-            self.assertEqual(upd["extensions"]["api"], "1.1")
+            self.assertEqual(upd["extensions"]["api"], "1.2")
             self.assertTrue(upd["extensions"]["roots"])
             self.assertNotIn("updater", upd)
 
