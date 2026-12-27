@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), deny(unsafe_code))]
 
 pub mod brand;
+pub mod device_mgmt;
 pub mod game_routing;
 #[cfg(feature = "mdns")]
 pub mod mdns;
@@ -14,6 +15,21 @@ pub mod recording;
 pub mod runtime;
 pub mod server_logs;
 
+pub use device_mgmt::{
+    BootloaderDeviceKind, CalibrationEvidence, CalibrationResetScope, CalibrationSessionSnapshot,
+    CalibrationStage, CapabilityAvailability, ChannelCapability, ChannelScope,
+    ChannelStateSnapshot, ChannelSupport, DeviceAction, DeviceActionError, DeviceActionOutcome,
+    DeviceLeaseGuard, DeviceManagementProvider, DeviceManagementSnapshot, DeviceOperation,
+    DeviceOperationCoordinator, DfuSupport, FirmwareCandidateSnapshot, FirmwareJobState,
+    FirmwareMethod, FirmwareTarget, FirmwareUpdateKind, FirmwareUpdateProvider,
+    FrozenTrackerTarget, ManagedDeviceId, PairedTrackerNotice, PairingCapability,
+    PairingSessionSnapshot, ProtocolFamily, ReceiverAction, ReceiverActions, ReceiverCapabilities,
+    ReceiverManagementSnapshot, ReceiverUpdateSupport, RemoteTrackerCommands, RssiChannelSample,
+    RssiScanSnapshot, SensorAxis, SensorCalibrationKind, SensorCalibrationProvider, TcalSetting,
+    TrackerAction, TrackerCalibrations, TrackerCapabilities, TrackerDfuMode, TrackerLinkKind,
+    TrackerManagementSnapshot, TrackerPower, TrackerResets, TrackerUpdateSupport,
+    UntrackedDeviceSnapshot,
+};
 pub use game_routing::{FrameKey, GameRouting, GameRoutingState};
 pub use net_util::{
     HttpConnection, MAX_HTTP_REQUEST, bind_tcp, json_escape, serve_tcp, stamp_ms, transient,

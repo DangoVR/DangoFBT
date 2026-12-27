@@ -29,7 +29,7 @@ void _assertSdkMatchesHost;
 void _assertTemplateMatchesHost;
 
 test("plugin host API version is 1.1", () => {
-  expect(PLUGIN_HOST_API_VERSION).toBe("1.1");
+  expect(PLUGIN_HOST_API_VERSION).toBe("1.2");
 });
 
 test("registrations sort by order then id, preserve replacements from stale disposers, and block cross-owner overwrites", () => {

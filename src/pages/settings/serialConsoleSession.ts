@@ -56,6 +56,7 @@ function samePortList(a: readonly SerialPort[] | undefined, b: readonly SerialPo
     if (
       p.id !== q.id
       || p.label !== q.label
+      || p.transport !== q.transport
       || p.online !== q.online
       || (p.logCount ?? 0) !== (q.logCount ?? 0)
       || p.matchedDongleId !== q.matchedDongleId

@@ -15,7 +15,7 @@ import {
 } from "../../lib/serialLogParser";
 import type { Translate } from "../../store";
 import { createAction, SettingsError, type ScrollableSettingsFormProps } from "./SettingsControls";
-import type { SerialCommand, SerialLine, SerialLineKind, SerialState, SerialSystemEvent } from "./settingsBackend";
+import type { SerialCommand, SerialLine, SerialLineKind, SerialPort, SerialState, SerialSystemEvent } from "./settingsBackend";
 import { normalizeThemeId, DANGOFBT_THEMES } from "../../themes/presets";
 
 const serialLabels: Record<SerialCommand, string> = {
@@ -238,7 +238,6 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   });
   const copiedFeedback = signal(false);
   const savedLogPath = signal<string | null>(null);
-  const wifiDialogOpen = signal(false);
   const wifiSsid = signal("");
   const wifiPassword = signal("");
   let scrollRef: ScrollRef | undefined;
@@ -278,19 +277,30 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     };
   });
 
+  function transportLabel(transport: SerialPort["transport"]) {
+    if (transport === "hidConsole") return t("settings-serial-transport-hid");
+    if (transport === "cdc") return t("settings-serial-transport-cdc");
+    return "";
+  }
+
+  function portTitle(port: SerialPort, title = port.label) {
+    const label = transportLabel(port.transport);
+    return label ? `${title} · ${label}` : title;
+  }
+
   const ports = computed(() => {
     const snap = state();
     const reconnectingId = snap?.reconnecting ? (snap.selection ?? snap.viewedPort ?? null) : null;
     const onlineItems = (snap?.ports ?? []).map((port) => ({
       value: `port:${port.id}`,
-      title: port.label,
+      title: portTitle(port),
       online: true as const,
     }));
     const offlineItems = (snap?.offlineLoggedPorts ?? [])
       .filter((port) => port.id !== reconnectingId)
       .map((port) => ({
         value: `port:${port.id}`,
-        title: `${port.label} (${t("settings-serial-port-offline_history", { count: port.logCount ?? 0 })})`,
+        title: portTitle(port, `${port.label} (${t("settings-serial-port-offline_history", { count: port.logCount ?? 0 })})`),
         online: false as const,
       }));
     return [
@@ -435,9 +445,15 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     }
   });
 
-  const supportsWifiProvisioning = computed(() => {
+  const commands = computed(() => state()?.openedPort?.commands ?? []);
+  const wifiPortId = computed(() => {
     const port = state()?.openedPort;
-    return Boolean(port?.commands.includes("wifi-scan") && props.settings?.sendSerialWifi);
+    return port && port.transport !== "hidConsole" && port.commands.includes("wifi-scan") && props.settings?.sendSerialWifi
+      ? port.id : undefined;
+  });
+  const wifiDialogOpen = linkedSignal(() => {
+    wifiPortId();
+    return false;
   });
 
   const selectedValue = () => {
@@ -448,6 +464,14 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     }
     return lastSelection()?.value ?? "auto";
   };
+  const currentTransport = computed(() => {
+    const snap = state();
+    if (!snap || snap.openedPort) return snap?.openedPort?.transport;
+    const selected = selectedValue();
+    if (selected === "auto") return snap.ports.length === 1 ? snap.ports[0]?.transport : undefined;
+    const id = selected.slice("port:".length);
+    return (snap.ports.find((port) => port.id === id) ?? snap.offlineLoggedPorts?.find((port) => port.id === id))?.transport;
+  });
   const needsPortSelection = computed(() => selectedValue() === "auto" && (state()?.ports.length ?? 0) > 1);
   const canConnect = () => {
     const selected = selectedValue();
@@ -629,12 +653,12 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   }
 
   function submitWifiCredentials() {
-    const port = state()?.openedPort;
+    const portId = wifiPortId();
     const sendWifi = props.settings?.sendSerialWifi;
     const ssid = wifiSsid().trim();
-    if (!port || !sendWifi || ssid.length === 0) return;
+    if (!portId || !sendWifi || ssid.length === 0) return;
     void wifiAction.run(async () => {
-      await sendWifi(port.id, ssid, wifiPassword());
+      await sendWifi(portId, ssid, wifiPassword());
       wifiPassword.set("");
       wifiDialogOpen.set(false);
     });
@@ -686,9 +710,14 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
               label={connectionLabel()}
               status={sessionError() ? "error" : state()?.openedPort ? "ok" : state()?.reconnecting ? "timed-out" : "disconnected"}
             />
-            <Text class="shrink-0 font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
-              {t("settings-serial-baud", { baud: "115200" })}
-            </Text>
+            <If when={currentTransport()}>
+              <Badge class="shrink-0" label={transportLabel(currentTransport())} />
+            </If>
+            <If when={currentTransport() !== "hidConsole"}>
+              <Text class="shrink-0 font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
+                {t("settings-serial-baud", { baud: "115200" })}
+              </Text>
+            </If>
           </View>
 
           <View class="min-w-48 flex-1 flex-row flex-wrap items-center justify-end gap-2">
@@ -789,7 +818,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
           </Scroll>
         </If>
 
-        <If when={props.settings?.sendSerialRawCommand || (state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
+        <If when={props.settings?.sendSerialRawCommand || commands().length > 0}>
           <View class="flex-row items-center gap-2 border-t border-border px-3 py-2">
             <If when={props.settings?.sendSerialRawCommand}>
               <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
@@ -821,7 +850,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                 />
               </View>
             </If>
-            <If when={(state()?.openedPort?.commands.length ?? 0) > 0 || supportsWifiProvisioning()}>
+            <If when={commands().length > 0}>
               <Popover
                 open={commandsOpen()}
                 onOpenChange={({ open }) => commandsOpen.set(open)}
@@ -837,7 +866,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                 }
               >
                 <View class="min-w-44 gap-1">
-                  <Each of={(state()?.openedPort?.commands ?? []).filter((c) => c !== "factory-reset" && c !== "clear-pairing")}>
+                  <Each of={commands().filter((c) =>
+                    c !== "factory-reset" && c !== "clear-pairing" && (c !== "wifi-scan" || currentTransport() !== "hidConsole"),
+                  )}>
                     {(kind) => (
                       <Button
                         size="sm"
@@ -852,7 +883,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                       />
                     )}
                   </Each>
-                  <If when={supportsWifiProvisioning()}>
+                  <If when={wifiPortId()}>
                     <Button
                       size="sm"
                       variant="ghost"

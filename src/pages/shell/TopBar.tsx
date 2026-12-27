@@ -42,6 +42,7 @@ export interface TopBarProps {
   /** Active background serial console state shown when navigating away from `/settings/serial`. */
   serialBackground?: () => SerialBackgroundStatus;
   onDisconnectSerial?: () => void | Promise<void>;
+  developerMode?: () => boolean;
   updateBanner?: JSX.Element;
 }
 
@@ -428,7 +429,11 @@ export function TopBar(props: TopBarProps) {
               store={props.store} router={props.router} compact={props.compact}
               settingsProfiles={props.settingsProfiles} userProfiles={props.userProfiles}
             />
-            <QuickSearchDialog t={props.store.t} navigate={(route, options) => props.router.navigate(route, options)} />
+            <QuickSearchDialog
+              t={props.store.t}
+              developerMode={props.developerMode?.() === true}
+              navigate={(route, options) => props.router.navigate(route, options)}
+            />
             <LocaleSelect
               testID="topbar-language"
               iconOnly

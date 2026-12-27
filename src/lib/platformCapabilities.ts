@@ -15,6 +15,9 @@ export interface PlatformCapabilities {
   readonly desktopFileDialogs: boolean;
   /** Desktop USB serial console (`serialport-rs`) and USB firmware flashing workflow. */
   readonly desktopSerialAndFlash: boolean;
+  readonly wiredUf2AndOpenDfu: boolean;
+  readonly wirelessDeviceManagement: boolean;
+  readonly developerRawTools: boolean;
   /** Desktop in-app update checks and self-update flows (Windows, Linux, macOS). */
   readonly desktopSelfUpdate: boolean;
 }
@@ -40,6 +43,9 @@ export function getPlatformCapabilities(
     desktopLifecycle: isDesktopOs,
     desktopFileDialogs: isDesktopOs,
     desktopSerialAndFlash: isDesktopOs,
+    wiredUf2AndOpenDfu: isDesktopOs,
+    wirelessDeviceManagement: true,
+    developerRawTools: isDesktopOs,
     desktopSelfUpdate,
   };
 }
@@ -90,11 +96,18 @@ export function isDestinationRouteSupported(
   route: RouteId,
   caps: PlatformCapabilities = getPlatformCapabilities(),
 ): boolean {
-  if (route === "/firmware-update" || route === "/onboarding/firmware-tool") {
-    return caps.desktopSerialAndFlash;
-  }
-  if (route === "/onboarding/quiz/runtime") {
-    return caps.steamvr;
+  switch (route) {
+    case "/devices":
+    case "/devices/calibration":
+    case "/devices/firmware":
+    case "/firmware-update":
+      return caps.wirelessDeviceManagement;
+    case "/devices/dev-tools":
+      return caps.developerRawTools;
+    case "/onboarding/firmware-tool":
+      return caps.desktopSerialAndFlash;
+    case "/onboarding/quiz/runtime":
+      return caps.steamvr;
   }
   if (route.startsWith("/settings/")) {
     return isSettingsRouteSupported(route as SettingsRoute, caps);

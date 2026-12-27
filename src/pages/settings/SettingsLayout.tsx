@@ -21,6 +21,7 @@ export interface SettingsLayoutProps {
   router: AppRouter;
   route: SettingsRoute;
   t: Translate;
+  developerMode?: boolean;
   sidebarWidth?: number;
   onSidebarWidthChange?: (width: number) => void;
   children?: JSX.Element;
@@ -213,6 +214,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
           <View class="shrink-0 p-3 pb-2">
             <QuickSearchDialog
               t={props.t}
+              developerMode={props.developerMode}
               navigate={navigate}
               bindShortcut={false}
               renderTrigger={(openSearch, shortcutLabel) => (

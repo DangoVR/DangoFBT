@@ -215,6 +215,7 @@ export interface SerialPort {
   id: string;
   label: string;
   commands: readonly SerialCommand[];
+  transport?: "cdc" | "hidConsole";
   kind?: SerialDeviceKind;
   serialNumber?: string | null;
   matchedDongleId?: string | null;

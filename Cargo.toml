@@ -18,6 +18,8 @@ members = [
     "crates/dangofbt-bridge-osc",
     "crates/dangofbt-bridge-vmc",
     "crates/dangofbt-device-tools",
+    "crates/dangofbt-firmware-image",
+    "crates/dangofbt-slimenrf-recording",
     "crates/dangofbt-steamvr",
     "crates/dangofbt-host",
     "crates/dangofbt-viewport",
@@ -65,5 +67,7 @@ dangofbt-bridge-solarxr = { path = "crates/dangofbt-bridge-solarxr", default-fea
 dangofbt-bridge-osc = { path = "crates/dangofbt-bridge-osc" }
 dangofbt-bridge-vmc = { path = "crates/dangofbt-bridge-vmc" }
 dangofbt-device-tools = { path = "crates/dangofbt-device-tools", default-features = false }
+dangofbt-firmware-image = { path = "crates/dangofbt-firmware-image" }
+dangofbt-slimenrf-recording = { path = "crates/dangofbt-slimenrf-recording" }
 dangofbt-steamvr = { path = "crates/dangofbt-steamvr" }
 dangofbt-host = { path = "crates/dangofbt-host", default-features = false }

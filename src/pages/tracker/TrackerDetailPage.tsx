@@ -1,11 +1,16 @@
-import { computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import type {
+  CalibrationResetScope, DeviceManagementController, FrozenTrackerTarget, RemoteTrackerCommands, TcalSetting, TrackerAction, TrackerCapabilities,
+} from "../../store/deviceManagement";
+import { formatActionError, sameTarget, supportsWirelessCommand, wirelessCommandTarget } from "../devices";
 import { TrackerStatusBadge } from "../../components";
 import { matchingMountingDirection, MountingEditor, type ManualMountingPageProps } from "../calibration";
 import type { DateFormatPreference } from "../../lib/dateFormat";
-import { trackerPluginPanels, type PluginTrackerContext } from "../../lib/plugins";
+import { trackerPluginPanels, type PluginTrackerCapabilitiesSummary, type PluginTrackerContext } from "../../lib/plugins";
 import { persistentTrackerId, trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
-import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Checkbox, Collapsible, Icon, IconButton, Input, NumberInput, Popover, Select, Switch, Tooltip } from "../../ui";
 import {
   conflictsOnBone,
   formatFirmwareCalibration,
@@ -23,6 +28,20 @@ export interface TrackerOffset {
   readonly z: number;
 }
 
+function sameTrackerCaps(
+  a: PluginTrackerCapabilitiesSummary | undefined,
+  b: PluginTrackerCapabilitiesSummary | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.family === b.family
+    && a.link === b.link
+    && a.identify === b.identify
+    && a.powerControl === b.powerControl
+    && a.calibration === b.calibration
+    && a.firmwareUpdate === b.firmwareUpdate;
+}
+
 function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrackerContext | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -31,7 +50,8 @@ function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrack
     && a.persistentId === b.persistentId
     && a.connected === b.connected
     && a.manufacturer === b.manufacturer
-    && a.model === b.model;
+    && a.model === b.model
+    && sameTrackerCaps(a.capabilities, b.capabilities);
 }
 
 function formatDriftRate(
@@ -95,6 +115,9 @@ export interface TrackerDetailPageProps<T> {
   store: EngineStore;
   router: AppRouter;
   source?: TrackerDetailSource<T>;
+  deviceMgmt?: DeviceManagementController;
+  onOpenCalibration?: (persistentId: string) => void;
+  onOpenFirmware?: (targetId?: string) => void;
   charts: TrackerDiagnosticSlot<T>;
   imuViewportSlot?: JSX.Element | (() => JSX.Element);
   mounting?: Pick<ManualMountingPageProps, "mountingYawDeg" | "onSetMountingYaw">;
@@ -154,6 +177,9 @@ export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
         <TrackerDetails
           trackerKey={props.trackerKey} store={props.store} router={props.router}
           source={props.source} charts={props.charts} imuViewportSlot={props.imuViewportSlot}
+          deviceMgmt={props.deviceMgmt}
+          onOpenCalibration={props.onOpenCalibration}
+          onOpenFirmware={props.onOpenFirmware}
           mounting={props.mounting}
           dateFormat={props.dateFormat}
           developerMode={props.developerMode}
@@ -201,6 +227,40 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const identity = tracker()?.identity;
     return identity?.kind === "Persistent" && identity.hardwareId.kind === "Udp" ? identity.hardwareId.deviceMacOrHost : null;
   });
+  const persistentId = computed(() => {
+    const row = tracker();
+    return row && persistentTrackerId(row);
+  });
+  const managedTracker = computed(() => {
+    const id = persistentId();
+    const device = id ? props.deviceMgmt?.trackerByPersistentId(id) : undefined;
+    return device?.capabilities.link === "external" ? undefined : device;
+  });
+  const receiver = computed(() => {
+    const link = managedTracker()?.capabilities.link;
+    if (link && link !== "external" && "wirelessViaReceiver" in link) {
+      return props.deviceMgmt?.receiverBySerial(link.wirelessViaReceiver.receiverSerial);
+    }
+  });
+  const controlTarget = computed(() => {
+    const device = managedTracker();
+    if (!device?.online || !device.target) return null;
+    const link = device.capabilities.link;
+    if ("wireless" in device.target || (link !== "external" && "wirelessViaReceiver" in link)) {
+      return wirelessCommandTarget(receiver(), device, tracker()) ?? null;
+    }
+    if ("directSerial" in device.target && !getPlatformCapabilities().desktopSerialAndFlash) return null;
+    return device.target;
+  }, {
+    equals: (a, b) => a === b || (!!a && !!b && sameTarget(a, b)),
+  });
+  function canSend(command?: keyof RemoteTrackerCommands) {
+    const target = controlTarget();
+    if (!target || !("wireless" in target)) return !!target;
+    const rx = receiver();
+    const device = managedTracker();
+    return !!command && !!rx && !!device && supportsWirelessCommand(rx, device, command);
+  }
   const hasAssignment = computed(() => !!tracker()?.assignedBone);
   const mountingEpoch = linkedSignal<ProfileEpoch | null>(() => {
     props.store.profileEpoch();
@@ -266,7 +326,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     return OFFSET_AXES.every((axis) => Math.abs(rounded[axis] - actual[axis]) < 1e-6) ? null : rounded;
   });
   const offsetDisabled = () => !props.source?.setOffset || !tracker()?.assignedBone || props.store.profileEpoch() === null || action.busy();
-  const back = () => props.router.navigate("/");
+  const back = () => {
+    if (!props.router.goBack()) props.router.navigate("/");
+  };
   let neckAcknowledged = false;
 
   const assign = (value: string | null) => {
@@ -333,12 +395,24 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   };
   const magnetometerLabel = () => t(details.value()?.magnetometer?.control === "firmware"
     ? "tracker-infos-magnetometer" : "tracker-settings-use_mag-label");
-  const setMagnetometer = (enabled: boolean) => {
-    const source = props.source;
-    const change = source?.setMagnetometer;
+  const magnetometerAction = detailAction();
+  const magnetometerControl = computed(() => {
     const mag = details.value()?.magnetometer;
-    if (!change || mag?.control !== "allowed" || mag.supported === false) return;
-    void action.run(t("tracker-detail-mag_error"), () => change.call(source, props.trackerKey, enabled));
+    if (!mag || mag.supported === false) return;
+    if (mag.control === "allowed" && props.source?.setMagnetometer) return "allowed";
+    if (mag.control === "firmware" && canSend("magToggle") && !props.deviceMgmt?.busy()
+      && managedTracker()?.capabilities.calibrations.magToggle === "available") return "firmware";
+  });
+  const setMagnetometer = (enabled: boolean) => {
+    const control = magnetometerControl();
+    if (!control) return;
+    void magnetometerAction.run(t("tracker-detail-mag_error"), async () => {
+      if (control === "allowed") {
+        await props.source!.setMagnetometer!(props.trackerKey, enabled);
+      } else {
+        await props.deviceMgmt!.executeAction({ tracker: { target: controlTarget()!, action: { setMagnetometer: { enabled } } } });
+      }
+    });
   };
   const editOffset = (axis: OffsetAxis, value: number | null) => {
     const values = offsetValues();
@@ -360,6 +434,11 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       if (isMounted()) draft.set(null);
     });
   };
+  const forgetWarning = () => {
+    const link = managedTracker()?.capabilities.link;
+    return wifiId() !== null || (link && link !== "external" && "wifiUdp" in link)
+      ? t("devices-wifi-forget-warning") : t("tracker-settings-forget-description");
+  };
   const forget = () => {
     const source = props.source;
     const device = wifiId();
@@ -368,7 +447,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     void action.run(t("tracker-detail-forget_error"), async (isMounted) => {
       const answer = await AlertDialog.show({
         title: t("tracker-settings-forget-modal-title"),
-        description: t("tracker-settings-forget-description"),
+        description: forgetWarning(),
         actions: [
           { id: "cancel", label: t("tracker-settings-forget-modal-cancel"), role: "cancel" },
           { id: "forget", label: t("tracker-settings-forget-modal-confirm"), role: "destructive" },
@@ -387,12 +466,37 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const info = details.value();
     const connected = entry.status.kind !== "Disconnected"
       && !(entry.status.kind === "Active" && entry.status.status === "TimedOut");
+    const pid = persistentTrackerId(entry);
+    const rawManaged = pid ? props.deviceMgmt?.trackerByPersistentId(pid) : undefined;
+    const capabilities: PluginTrackerCapabilitiesSummary | undefined = rawManaged
+      ? {
+          family: typeof rawManaged.capabilities.family === "string"
+            ? rawManaged.capabilities.family
+            : rawManaged.capabilities.family.external,
+          link: rawManaged.capabilities.link === "external"
+            ? "external"
+            : "wirelessViaReceiver" in rawManaged.capabilities.link
+              ? "wireless"
+              : "directUsb" in rawManaged.capabilities.link
+                ? "directUsb"
+                : "wifiUdp",
+          identify: rawManaged.capabilities.identify,
+          powerControl: rawManaged.capabilities.power.womSleep || rawManaged.capabilities.power.shutdown || rawManaged.capabilities.power.reboot,
+          calibration: Object.values(rawManaged.capabilities.calibrations).some((status) => status === "available"),
+          firmwareUpdate: rawManaged.capabilities.firmwareUpdate.esbApp
+            || rawManaged.capabilities.firmwareUpdate.esbBootloader
+            || rawManaged.capabilities.firmwareUpdate.uf2 === "available"
+            || rawManaged.capabilities.firmwareUpdate.espArduinoOta === "available"
+            || rawManaged.capabilities.firmwareUpdate.espSerial === "available",
+        }
+      : undefined;
     return {
       key: entry.key,
-      persistentId: persistentTrackerId(entry),
+      persistentId: pid,
       connected,
       manufacturer: info?.manufacturer,
       model: info?.model,
+      capabilities,
     };
   }, { equals: sameTrackerPluginContext });
   const matchedPluginPanels = computed(() => {
@@ -411,7 +515,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   return (
     <Scroll class="min-h-0 flex-1" testID="tracker-detail">
       <View class="gap-4 p-4">
-        <Button class="self-start" variant="ghost" label={t("tracker-settings-back")} onPress={back} />
+        <Button class={`self-start ${touch}`} variant="ghost" label={t("tracker-settings-back")} onPress={back} />
         <If when={tracker()} else={<Text class="text-muted-foreground">{t("tracker-detail-unavailable")}</Text>}>
           {(entry) => (
             <>
@@ -421,6 +525,21 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                 </Text>
                 <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
               </View>
+              <If when={managedTracker()}>
+                {(device) => (
+                  <Each of={[controlTarget()]}>
+                    {() => (
+                      <TrackerControls
+                        controller={props.deviceMgmt!} target={controlTarget()} capabilities={device().capabilities} canSend={canSend}
+                        name={details.value()?.customName || details.value()?.displayName || trackerDisplayName(entry(), t)}
+                        persistentId={device().persistentId} t={t}
+                        onOpenCalibration={props.onOpenCalibration} onOpenFirmware={props.onOpenFirmware}
+                        forgetWarning={forgetWarning} onForgotten={back}
+                      />
+                    )}
+                  </Each>
+                )}
+              </If>
               <View class="flex-col gap-4 lg:flex-row lg:items-start">
                 <View class="w-full shrink-0 gap-3 lg:w-80">
                   <Card class="min-w-0 gap-2" testID="device-hardware">
@@ -696,14 +815,22 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             )}>
                               <CardDescription class="text-(length:--type-xs)">{t("tracker-infos-magnetometer-status-v1", { status: "NOT_SUPPORTED" })}</CardDescription>
                             </If>
+                            <If when={magnetometerAction.error()}>
+                              {(message) => <Text role="alert" class="text-(length:--type-sm) text-destructive">{message()}</Text>}
+                            </If>
                           </View>
-                          <Switch
-                            testID="tracker-magnetometer"
-                            accessibilityLabel={magnetometerLabel()}
-                            checked={mag().supported !== false && mag().enabled}
-                            disabled={mag().supported === false || mag().control !== "allowed" || !props.source?.setMagnetometer || action.busy()}
-                            onChange={(event) => setMagnetometer(event.checked)}
-                          />
+                          <View class="shrink-0 flex-row items-center gap-2">
+                            <If when={magnetometerAction.busy()}>
+                              <Badge class="self-center" testID="tracker-magnetometer-busy" label={t("tracker-status-busy")} />
+                            </If>
+                            <Switch
+                              class={`self-center ${touch}`} testID="tracker-magnetometer"
+                              accessibilityLabel={magnetometerLabel()}
+                              checked={mag().supported !== false && mag().enabled}
+                              disabled={!magnetometerControl() || magnetometerAction.busy() || action.busy()}
+                              onChange={(event) => setMagnetometer(event.checked)}
+                            />
+                          </View>
                         </View>
                       )}
                     </If>
@@ -730,7 +857,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         <Button class="self-start" label={t("tracker-detail-save_offset")} disabled={!offsetToSave() || action.busy()} onPress={saveOffset} />
                       </View>
                     </If>
-                    <If when={wifiId() !== null}>
+                    <If when={wifiId() !== null && !(controlTarget() && managedTracker()?.capabilities.forget)}>
                       <View class="gap-2 border-t border-border pt-3">
                         <Button
                           class="self-start" variant="destructive" label={`${t("tracker-settings-forget-label")}…`}
@@ -796,5 +923,303 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
         </If>
       </View>
     </Scroll>
+  );
+}
+
+const touch = "pointer-coarse:min-h-12";
+const controlRow = "flex-row flex-wrap items-center gap-2";
+const resetScopes: readonly CalibrationResetScope[] = ["zro", "acc", "mag", "tcal", "bat"];
+const scopeLabels = {
+  zro: "devices-cal-zro", acc: "devices-cal-accel", mag: "devices-cal-mag", tcal: "devices-cal-tcal", bat: "devices-cal-battery",
+};
+const settingLabels = {
+  mag: "devices-cal-mag-auto", compensation: "devices-cal-compensation",
+  autoSampling: "devices-cal-auto-sampling", onBoot: "devices-cal-on-boot",
+};
+
+interface TrackerControlsProps {
+  controller: DeviceManagementController;
+  target: FrozenTrackerTarget | null;
+  capabilities: TrackerCapabilities;
+  canSend: (command?: keyof RemoteTrackerCommands) => boolean;
+  persistentId: string;
+  name: string;
+  t: Translate;
+  onOpenCalibration?: (persistentId: string) => void;
+  onOpenFirmware?: (targetId?: string) => void;
+  forgetWarning: () => string;
+  onForgotten: () => void;
+}
+
+function TrackerControls(props: TrackerControlsProps) {
+  const t = props.t;
+  const platform = getPlatformCapabilities();
+  const caps = () => props.capabilities;
+  const cal = () => caps().calibrations;
+  const canCalibrate = computed(() => !!props.onOpenCalibration && Object.values(cal()).includes("available"));
+  const canUpdate = computed(() => {
+    const fw = caps().firmwareUpdate;
+    return !!props.onOpenFirmware && (fw.esbApp || fw.esbBootloader || fw.espArduinoOta === "available"
+      || (platform.desktopSerialAndFlash && fw.espSerial === "available")
+      || (platform.wiredUf2AndOpenDfu && fw.uf2 === "available"));
+  });
+  const canIdentify = () => caps().identify && props.canSend("identify");
+  const canSleep = () => caps().power.womSleep && props.canSend("womSleep");
+  const canShutdown = () => caps().power.shutdown && props.canSend("shutdown");
+  const quick = computed(() => canCalibrate() || canUpdate() || canIdentify() || canSleep() || canShutdown());
+  const magAuto = () => cal().magOnline === "available" && props.canSend("magAuto");
+  const tcalSettings = () => cal().tcalSettings === "available" && props.canSend("tcalSettings");
+  const hasSettings = computed(() => magAuto() || tcalSettings());
+  const trackerId = computed(() => props.persistentId);
+  const settingsOpen = linkedSignal(() => {
+    trackerId();
+    return false;
+  });
+  const hasTimeout = computed(() => caps().power.womTimeout && props.canSend("womTimeout"));
+  const more = signal(false);
+  const choosingScopes = signal(false);
+  const selected = signal<readonly CalibrationResetScope[]>([]);
+  const scopes = computed(() => props.canSend("resetScopes") ? resetScopes.filter((scope) => caps().resets[scope]) : []);
+  const minutes = signal<number | null>(null);
+  const validMinutes = () => {
+    const value = minutes();
+    return value !== null && Number.isInteger(value) && value >= 1 && value <= 35791;
+  };
+  const pending = signal(false);
+  const disabled = () => pending() || props.controller.busy();
+  const error = signal<string | null>(null);
+  const receipt = signal<string | null>(null);
+  let disposed = false;
+  cleanup(() => { disposed = true; });
+
+  async function send(action: TrackerAction, confirmation?: { label: string; warning: string; available: () => boolean }) {
+    if (disposed || disabled()) return false;
+    const controller = props.controller;
+    const target = props.target;
+    if (!target) return false;
+    const id = props.persistentId;
+    pending.set(true);
+    error.set(null);
+    receipt.set(null);
+    try {
+      if (confirmation) {
+        const answer = await AlertDialog.show({
+          title: t("devices-cal-confirm-target", { name: props.name, action: confirmation.label }),
+          description: confirmation.warning,
+          actions: [
+            { id: "cancel", label: t("devices-cal-cancel"), role: "cancel" },
+            { id: "confirm", label: confirmation.label, role: action === "enterWomSleep" || action === "reboot"
+              || (typeof action === "object" && "enterDfu" in action) ? "default" : "destructive" },
+          ],
+          closeOnEscape: true,
+        });
+        if (answer.action !== "confirm" || disposed) return false;
+        if (controller !== props.controller || id !== props.persistentId || !props.target || !sameTarget(target, props.target)
+          || !confirmation.available()) {
+          error.set(t("devices-error-changed"));
+          return false;
+        }
+        if (controller.busy()) {
+          error.set(t("devices-error-busy"));
+          return false;
+        }
+      }
+      const result = await controller.executeAction({ tracker: { target, action } });
+      if (disposed) return false;
+      if (typeof result === "object") minutes.set(result.womTimeout.minutes);
+      else {
+        if (action === "resetWomTimeout") minutes.set(null);
+        receipt.set(result === "complete" ? "devices-cal-complete" : result === "accepted" ? "devices-cal-accepted" : "devices-cal-sent");
+        if (action === "forget" && result === "complete") props.onForgotten();
+      }
+      return true;
+    } catch (cause) {
+      if (!disposed) error.set(formatActionError(cause, t));
+      return false;
+    } finally {
+      if (!disposed) pending.set(false);
+    }
+  }
+
+  const maintenance = [
+    { id: "reboot", icon: "rotate-ccw", tone: "warning-text", label: "devices-reboot", warning: "devices-tracker-reboot-warning", available: () => caps().power.reboot && props.canSend("reboot") },
+    { id: "scanImu", icon: "search", tone: "foreground", label: "devices-scan-imu", available: () => caps().scanImu && props.canSend("scanImu") },
+    { id: "fusionReset", icon: "crosshair", tone: "warning-text", label: "devices-fusion-reset", warning: "devices-fusion-reset-warning", available: () => caps().resets.fusion && props.canSend("fusionReset") },
+    { id: "dfu-uf2", icon: "usb", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.uf2 && props.canSend("enterDfuUf2") },
+    { id: "dfu-ble", icon: "radio", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.ble && props.canSend("enterDfuBle") },
+    { id: "clearMagnetometerCalibration", icon: "rotate-ccw", tone: "destructive", label: "devices-cal-mag-clear", warning: "devices-cal-clear-warning", available: () => cal().magCal === "available" && props.canSend("magCal") },
+    { id: "resetCalibration", icon: "reset", tone: "destructive", label: "devices-cal-reset", available: () => scopes().length > 0 },
+    { id: "unpair", icon: "wifi-off", tone: "destructive", label: "devices-unpair", warning: "devices-unpair-warning", available: () => caps().unpair && props.canSend("unpair") },
+    { id: "forget", icon: "trash", tone: "destructive", label: "tracker-settings-forget-modal-confirm", available: () => caps().forget && props.canSend() },
+    { id: "factoryReset", icon: "alert-triangle", tone: "destructive", label: "settings-serial-factory_reset", warning: "devices-tracker-factory-warning", available: () => caps().resets.factoryReset && props.canSend() },
+  ] as const;
+  type Item = typeof maintenance[number];
+  const supported = computed(() => props.target ? maintenance.filter((item) => item.available()) : []);
+  const label = (item: Item) => t(item.label) + (item.id === "dfu-uf2" ? " UF2" : item.id === "dfu-ble" ? " BLE" : "");
+  function maintain(item: Item) {
+    more.set(false);
+    if (disabled() || !item.available()) return;
+    if (item.id === "resetCalibration") {
+      choosingScopes.set(true);
+      return;
+    }
+    if (item.id === "scanImu") {
+      void send(item.id);
+      return;
+    }
+    const command: TrackerAction = item.id === "dfu-uf2" || item.id === "dfu-ble"
+      ? { enterDfu: { mode: item.id === "dfu-uf2" ? "uf2" : "ble" } } : item.id;
+    void send(command, {
+      label: item.id === "clearMagnetometerCalibration" ? t("devices-cal-clear-confirm") : label(item),
+      warning: item.id === "forget" ? props.forgetWarning() : t(item.warning, { name: props.name }), available: item.available,
+    });
+  }
+  function closeScopes() {
+    selected.set([]);
+    choosingScopes.set(false);
+  }
+  const choices = computed(() => scopes().filter((scope) => selected().includes(scope)));
+  async function reset() {
+    const requested = choices();
+    if (!requested.length) return;
+    if (await send({ resetCalibration: { scopes: requested } }, {
+      label: t("devices-cal-reset-confirm"),
+      warning: t("devices-cal-reset-warning", { scopes: requested.map((scope) => t(scopeLabels[scope])).join(", ") }),
+      available: () => requested.every((scope) => scopes().includes(scope)),
+    })) closeScopes();
+  }
+
+  function Setting(setting: { id: TcalSetting | "mag" }) {
+    const lastSent = signal<boolean | null>(null);
+    const testID = () => setting.id === "mag" ? "tracker-mag-auto" : `tracker-tcal-${setting.id}`;
+    async function change(enabled: boolean) {
+      const id = setting.id;
+      if (await send(id === "mag" ? { setMagnetometerAuto: { enabled } } : { setTcal: { setting: id, enabled } })) {
+        lastSent.set(enabled);
+      }
+    }
+    return (
+      <View class={controlRow}>
+        <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">{t(settingLabels[setting.id])}</Text>
+        <View class="flex-row gap-1">
+          <Each of={[true, false]}>
+            {(enabled) => (
+              <Button class={`min-w-24 ${touch}`} size="sm" testID={`${testID()}-${enabled() ? "on" : "off"}`}
+                label={t(enabled() ? "devices-cal-send-on" : "devices-cal-send-off")}
+                accessibilityLabel={`${t(settingLabels[setting.id])} · ${t(enabled() ? "devices-cal-send-on" : "devices-cal-send-off")}`}
+                variant={lastSent() === enabled() ? "primary" : "secondary"} selected={lastSent() === enabled()}
+                disabled={disabled()} onPress={() => void change(enabled())} />
+            )}
+          </Each>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <If when={quick() || supported().length > 0 || hasSettings() || hasTimeout()}>
+      <Card testID="tracker-device-controls" class="gap-3">
+        <View class={controlRow}>
+          <CardTitle class="min-w-32 flex-1">{t("devices-tracker-controls")}</CardTitle>
+          <If when={disabled()}><Badge class="self-center" label={t("tracker-status-busy")} /></If>
+          <If when={supported().length > 0}>
+            <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-64 p-1"
+              trigger={<IconButton testID="tracker-maintenance-menu" icon="more" accessibilityLabel={t("navbar-more")}
+                tooltip={<Tooltip label={t("navbar-more")} />}
+                hasPopup expanded={more()} disabled={disabled()} class="self-center pointer-coarse:min-h-12 pointer-coarse:min-w-12" />}>
+              <Scroll class="max-h-80">
+                <View>
+                  <Each of={supported()} key={(item) => item.id}>
+                    {(item, index) => (
+                      <View class={index() > 0 && item().tone === "destructive" && supported()[index() - 1]?.tone !== "destructive"
+                        ? "border-t border-border mt-1 pt-1" : undefined}>
+                        <Button class={`${touch} w-full justify-start${item().tone === "destructive" ? " text-destructive hover:text-destructive" : ""}`}
+                          testID={`tracker-${item().id}`} label={label(item())} disabled={disabled()}
+                          variant="ghost" icon={item().icon} iconTone={item().tone} onPress={() => maintain(item())} />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </Scroll>
+            </Popover>
+          </If>
+        </View>
+        <If when={quick()}>
+          <View class={controlRow}>
+            <If when={canIdentify()}>
+              <Button class={touch} icon="zap" testID="tracker-identify" label={t("devices-identify")} disabled={disabled()} onPress={() => void send("identify")} />
+            </If>
+            <If when={canCalibrate()}>
+              <Button class={touch} icon="sliders" testID="tracker-calibrate" label={t("settings-serial-calibrate")} disabled={disabled()}
+                onPress={() => props.onOpenCalibration?.(props.persistentId)} />
+            </If>
+            <If when={canUpdate()}>
+              <Button class={touch} icon="download" testID="tracker-firmware" label={t("firmware-update-title")} disabled={disabled()}
+                onPress={() => props.onOpenFirmware?.(props.persistentId)} />
+            </If>
+            <If when={canSleep()}>
+              <Button class={touch} variant="warning" icon="moon" testID="tracker-sleep" label={t("devices-sleep")} disabled={disabled()}
+                onPress={() => void send("enterWomSleep", {
+                  label: t("devices-sleep"), warning: t("devices-sleep-warning", { name: props.name }), available: canSleep,
+                })} />
+            </If>
+            <If when={canShutdown()}>
+              <Button class={touch} variant="destructive" icon="alert-triangle" testID="tracker-shutdown" label={t("devices-shutdown")} disabled={disabled()}
+                onPress={() => void send("shutdown", { label: t("devices-shutdown"), warning: t("devices-shutdown-warning"), available: canShutdown })} />
+            </If>
+          </View>
+        </If>
+        <If when={choosingScopes() && scopes().length > 0}>
+          <View class="gap-2 border-t border-border pt-3">
+            <Text class="font-medium text-card-foreground">{t("devices-cal-reset")}</Text>
+            <View class={controlRow}>
+              <Each of={scopes()}>
+                {(scope) => (
+                  <Checkbox class={touch} testID={`tracker-reset-${scope()}`} label={t(scopeLabels[scope()])}
+                    checked={selected().includes(scope())} disabled={disabled()} onChange={(event) => selected.set(event.checked
+                      ? [...selected(), scope()] : selected().filter((item) => item !== scope()))} />
+                )}
+              </Each>
+            </View>
+            <View class={controlRow}>
+              <Button class={touch} testID="tracker-reset-cancel" label={t("devices-cal-cancel")} disabled={disabled()} onPress={closeScopes} />
+              <Button class={touch} testID="tracker-reset-confirm" label={t("devices-cal-reset-confirm")} variant="destructive"
+                disabled={disabled() || !choices().length} onPress={() => void reset()} />
+            </View>
+          </View>
+        </If>
+        <If when={hasTimeout()}>
+          <View class={`${controlRow} border-t border-border pt-3`}>
+            <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-wom-minutes")}</Text>
+            <NumberInput testID="tracker-wom-minutes" class="w-40 pointer-coarse:min-h-12" accessibilityLabel={t("devices-wom-minutes")}
+              value={minutes()} min={1} max={35791} step={1} disabled={disabled()} onChange={(event) => minutes.set(event.value)} />
+            <Button class={touch} testID="tracker-wom-query" label={t("devices-wom-query")} disabled={disabled()} onPress={() => void send("queryWomTimeout")} />
+            <Button class={touch} testID="tracker-wom-set" label={t("devices-wom-set")} disabled={disabled() || !validMinutes()}
+              onPress={() => void send({ setWomTimeout: { minutes: minutes()! } })} />
+            <Button class={touch} testID="tracker-wom-reset" variant="ghost" label={t("devices-wom-reset")} disabled={disabled()}
+              onPress={() => void send("resetWomTimeout", { label: t("devices-wom-reset"), warning: t("devices-wom-reset-warning"), available: hasTimeout })} />
+          </View>
+        </If>
+        <If when={hasSettings()}>
+          <View class="border-t border-border pt-2" testID="tracker-write-only-settings">
+            <Collapsible
+              open={settingsOpen()}
+              onOpenChange={(event) => settingsOpen.set(event.open)}
+              label={t("devices-tracker-write-only-settings")}
+            >
+              <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+              <If when={magAuto()}><Setting id="mag" /></If>
+              <If when={tcalSettings()}>
+                <Setting id="compensation" />
+                <Setting id="autoSampling" />
+                <Setting id="onBoot" />
+              </If>
+            </Collapsible>
+          </View>
+        </If>
+        <If when={error()}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
+        <If when={receipt()}>{(key) => <CardDescription>{t(key())}</CardDescription>}</If>
+      </Card>
+    </If>
   );
 }

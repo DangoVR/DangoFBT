@@ -1,5 +1,8 @@
 import type { DangoFbtThemeId } from "../themes/presets";
 import type { UiLocaleSpan } from "../ui/RichLocalizedText";
+import type { DeviceManagementBridge } from "./deviceManagement";
+import type { DevToolsBridge } from "./devTools";
+import type { HidForwardBridge } from "./hidForward";
 
 export type { UiLocaleSpan };
 export type ThemeId = DangoFbtThemeId;
@@ -337,7 +340,9 @@ export type Translate = (key: string, args?: FluentArgs) => string;
 
 /** One native session, or a headless test implementation of that same boundary. */
 export interface DangoFbtNativeBridge {
-  readonly hidForward?: import("./hidForward").HidForwardBridge;
+  readonly hidForward?: HidForwardBridge;
+  readonly deviceMgmt?: DeviceManagementBridge;
+  readonly devTools?: DevToolsBridge;
   /** First delivery is a full overview; subsequent ones are relative to this subscriber. */
   onOverview(listener: (delta: OverviewDelta) => void): Stop;
   /** Deliver the current session state first, then each replacement as it changes. */
@@ -375,6 +380,7 @@ export type OnboardingRoute = `/onboarding/${typeof ONBOARDING_STEPS[number]}`;
 export type TrackerRoute = `/tracker/${number}/${number | "null"}`;
 export type DongleRoute = `/dongle/${string}`;
 export type PluginRoute = `/plugin/${string}`;
+export type DevicesRoute = "/devices" | "/devices/calibration" | "/devices/firmware" | "/devices/dev-tools";
 export type RouteId = "/" | "/vr-mode" | "/checklist" | "/recordings" | "/firmware-update" | "/connecting"
   | "/error-reporting-consent" | "/settings" | "/onboarding"
-  | TrackerRoute | DongleRoute | PluginRoute | SettingsRoute | OnboardingRoute;
+  | TrackerRoute | DongleRoute | PluginRoute | DevicesRoute | SettingsRoute | OnboardingRoute;

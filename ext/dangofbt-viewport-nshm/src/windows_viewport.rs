@@ -96,15 +96,14 @@ impl Viewport {
         }
         let view = gpu.as_mut().unwrap();
         let mut state = self.preview.lock().unwrap();
-        let mut interaction = None;
         if state.target != Some(target) || view.bitmap.is_none() {
             state.scene.prepare_draw(Instant::now(), target);
             view.update(dc, &state.scene, target)
                 .map_err(|e| e.to_string())?;
             state.target = Some(target);
-            interaction = state.scene.interaction_event(target);
             let _ = self.clock.try_send(());
         }
+        let interaction = state.scene.frame_event(target);
         drop(state);
         if let Some(event) = interaction {
             self.cx.emit("interaction", event);
@@ -169,7 +168,7 @@ impl Presenter {
             let projection = self
                 .buffers
                 .imu(geometry, &imu, imu.model_kind, camera, target);
-            (projection, Floor::Imu)
+            (projection, imu.floor())
         } else {
             self.buffers.skeleton(
                 geometry,

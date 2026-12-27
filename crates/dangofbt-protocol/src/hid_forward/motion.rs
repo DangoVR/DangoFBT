@@ -1,6 +1,7 @@
 //! Report admission, microbatching, loss recovery and bounded resequencing.
 use super::{Batch, Datagram, Report};
-use crate::hid::{HidProtocolVersion, v3_packet_len};
+use crate::hid::{HidProtocolVersion, RCV_HID_TYPE_CMD_ACK, v3_packet_len};
+use crate::hid_cmd::{HidCmdStatus, OP_CLEAR, OP_REMOVE, decode_ack};
 use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -91,6 +92,16 @@ impl Classifier {
                 for slot in slots {
                     match slot[0] {
                         1 | 2 | 4 | 0xf8 => {}
+                        RCV_HID_TYPE_CMD_ACK => {
+                            safe = false;
+                            if decode_ack(slot).is_ok_and(|ack| {
+                                ack.status == HidCmdStatus::Ok
+                                    && matches!(ack.opcode, OP_REMOVE | OP_CLEAR)
+                            }) {
+                                self.registrations.fill(None);
+                                state = true;
+                            }
+                        }
                         255 => {
                             let entry = &mut self.registrations[usize::from(slot[1])];
                             let value = slot[2..].try_into().expect("14-byte registration");

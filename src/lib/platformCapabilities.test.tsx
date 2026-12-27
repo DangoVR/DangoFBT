@@ -15,6 +15,9 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(android.desktopLifecycle).toBe(false);
   expect(android.desktopFileDialogs).toBe(false);
   expect(android.desktopSerialAndFlash).toBe(false);
+  expect(android.wiredUf2AndOpenDfu).toBe(false);
+  expect(android.wirelessDeviceManagement).toBe(true);
+  expect(android.developerRawTools).toBe(false);
 
   expect(isSettingsRouteSupported("/settings/driver", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/maintenance", android)).toBe(false);
@@ -22,7 +25,11 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(isSettingsRouteSupported("/settings/vrc-warnings", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/serial", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/firmware-tool", android)).toBe(false);
-  expect(isDestinationRouteSupported("/firmware-update", android)).toBe(false);
+  expect(isDestinationRouteSupported("/firmware-update", android)).toBe(true);
+  expect(isDestinationRouteSupported("/devices", android)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/calibration", android)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/firmware", android)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/dev-tools", android)).toBe(false);
   expect(isDestinationRouteSupported("/onboarding/quiz/runtime", android)).toBe(false);
 
   expect(isSettingsRouteSupported("/settings/tracking", android)).toBe(true);
@@ -44,6 +51,11 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(windows.desktopLifecycle).toBe(true);
   expect(windows.desktopFileDialogs).toBe(true);
   expect(windows.desktopSerialAndFlash).toBe(true);
+  expect(windows.wiredUf2AndOpenDfu).toBe(true);
+  expect(windows.wirelessDeviceManagement).toBe(true);
+  expect(windows.developerRawTools).toBe(true);
+  expect(isDestinationRouteSupported("/devices", windows)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/dev-tools", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/driver", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/remote-receivers", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/keybinds", windows)).toBe(true);
@@ -62,7 +74,14 @@ test("iPad uses mobile features at any width without Android service or desktop 
   expect(isSettingsRouteSupported("/settings/serial", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/remote-receivers", ipad)).toBe(false);
   expect(isDestinationRouteSupported("/settings/remote-receivers", ipad)).toBe(false);
-  expect(isDestinationRouteSupported("/firmware-update", ipad)).toBe(false);
+  expect(isDestinationRouteSupported("/firmware-update", ipad)).toBe(true);
+  expect(isDestinationRouteSupported("/devices", ipad)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/calibration", ipad)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/firmware", ipad)).toBe(true);
+  expect(isDestinationRouteSupported("/devices/dev-tools", ipad)).toBe(false);
+  expect(ipad.wiredUf2AndOpenDfu).toBe(false);
+  expect(ipad.wirelessDeviceManagement).toBe(true);
+  expect(ipad.developerRawTools).toBe(false);
   expect(isSettingsRouteSupported("/settings/osc/vrchat", ipad)).toBe(true);
   expect(isDestinationRouteSupported("/vr-mode", ipad)).toBe(true);
   expect(defaultHomeLayout(ipad)).toBe("cards");

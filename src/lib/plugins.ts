@@ -9,7 +9,9 @@ import type {
   PluginHostApiVersion,
   PluginHostStore,
   PluginNavPage,
+  PluginReceiverCapabilitiesSummary,
   PluginSettingsPanel,
+  PluginTrackerCapabilitiesSummary,
   PluginTrackerContext,
   PluginTrackerKey,
   PluginTrackerKeyId,
@@ -26,7 +28,9 @@ export type {
   PluginHostApiVersion,
   PluginHostStore,
   PluginNavPage,
+  PluginReceiverCapabilitiesSummary,
   PluginSettingsPanel,
+  PluginTrackerCapabilitiesSummary,
   PluginTrackerContext,
   PluginTrackerKey,
   PluginTrackerKeyId,
@@ -34,7 +38,7 @@ export type {
   PluginTrackerSummary,
 };
 
-export const PLUGIN_HOST_API_VERSION: PluginHostApiVersion = "1.1";
+export const PLUGIN_HOST_API_VERSION: PluginHostApiVersion = "1.2";
 
 export interface DangoFbtPluginApi extends SdkPluginApi {
   readonly apiVersion: PluginHostApiVersion;

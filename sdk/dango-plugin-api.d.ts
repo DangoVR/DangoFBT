@@ -1,18 +1,18 @@
 /**
- * DangoFBT Plugin Host API declaration (API 1.1).
+ * DangoFBT Plugin Host API declaration (API 1.2).
  *
  * Copy this file into your standalone NSH extension project (for example as
  * `host.d.ts`) so TypeScript can type-check your `activate(host)` entry point
  * without importing DangoFBT internals.
  *
  * Compatibility: DangoFBT declares its host API version in `nsh.json` under
- * `extensions.api` (`"1.1"`). NSH accepts an extension when `host.major === ext.major`
+ * `extensions.api` (`"1.2"`). NSH accepts an extension when `host.major === ext.major`
  * and `host.minor >= ext.minor`. Extensions should still inspect `host.apiVersion`
  * inside `activate(host)` before calling optional APIs added in later minor versions.
  */
 import type { JSX } from "nsh";
 
-export type PluginHostApiVersion = "1.1";
+export type PluginHostApiVersion = "1.2";
 
 /** Stable key identifying a tracker slot and generation within the current session. */
 export interface PluginTrackerKey {
@@ -72,6 +72,26 @@ export interface PluginHostStore {
   trackingPaused(): boolean;
 }
 
+/** Read-only summary of receiver capabilities added in API 1.2. */
+export interface PluginReceiverCapabilitiesSummary {
+  readonly family: string;
+  readonly remoteForwarded: boolean;
+  readonly pairing: boolean;
+  readonly channelControl: boolean;
+  readonly rssiScan: boolean;
+  readonly firmwareUpdate: boolean;
+}
+
+/** Read-only summary of tracker capabilities added in API 1.2. */
+export interface PluginTrackerCapabilitiesSummary {
+  readonly family: string;
+  readonly link: "wireless" | "directUsb" | "wifiUdp" | "external";
+  readonly identify: boolean;
+  readonly powerControl: boolean;
+  readonly calibration: boolean;
+  readonly firmwareUpdate: boolean;
+}
+
 /** Context passed to panels rendered on a receiver detail page. */
 export interface PluginDongleContext {
   readonly id: string;
@@ -79,6 +99,8 @@ export interface PluginDongleContext {
   readonly manufacturer?: string;
   readonly model?: string;
   readonly board?: string;
+  /** Read-only device-management capability summary (API 1.2). */
+  readonly capabilities?: PluginReceiverCapabilitiesSummary;
 }
 
 /** Context passed to panels rendered on a tracker detail page. */
@@ -89,6 +111,8 @@ export interface PluginTrackerContext {
   readonly connected: boolean;
   readonly manufacturer?: string;
   readonly model?: string;
+  /** Read-only device-management capability summary (API 1.2). */
+  readonly capabilities?: PluginTrackerCapabilitiesSummary;
 }
 
 /** Card rendered on matching receiver detail pages. */

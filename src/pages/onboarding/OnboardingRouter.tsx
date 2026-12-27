@@ -9,8 +9,11 @@ import faceTracker from "../../../assets/images/quiz/quiz_mocap-pos_face.webp";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { confirmWizardSkip } from "../../lib/confirmWizardSkip";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
-import type { AppRouter, EngineStore, OnboardingRoute, Translate } from "../../store";
-import { AlertDialog, Button, Card, CardDescription, CardHeader, CardTitle, Icon, RadioGroup, type IconName } from "../../ui";
+import type {
+  AppRouter, DeviceManagementController, EngineStore, OnboardingRoute, PairedTrackerNotice, ReceiverManagementSnapshot, Translate,
+} from "../../store";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, RadioGroup, type IconName } from "../../ui";
+import { canStartPairing, formatActionError, protocolFamilyLabelKey, receiverDisplayName, sameTarget } from "../devices";
 import { OnboardingStepper } from "./OnboardingStepper";
 import { WifiProvisioningStep, type WifiProvisioner } from "./WifiProvisioningStep";
 
@@ -47,6 +50,7 @@ export interface OnboardingRouterProps {
   router: AppRouter;
   alonePage?: boolean;
   provisionWifi?: WifiProvisioner;
+  deviceMgmt?: DeviceManagementController;
   renderHandoff: (handoff: OnboardingHandoff) => JSX.Element;
   renderVrmUpload?: () => JSX.Element;
   onLocaleChange: (locale: string) => void | Promise<void>;
@@ -162,6 +166,191 @@ function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
     <Scroll class="flex-1 min-h-0" contentClass={props.centered ? "min-h-full justify-center" : undefined}>
       <View class={`w-full max-w-3xl self-center gap-4 p-4 sm:gap-5 sm:p-6 ${props.centered ? "items-center" : ""}`}>{props.children}</View>
     </Scroll>
+  );
+}
+
+interface PairingRow {
+  receiver: ReceiverManagementSnapshot;
+  count: number;
+  arrivals: readonly PairedTrackerNotice[];
+}
+
+function PairReceiver(props: {
+  receiver: ReceiverManagementSnapshot;
+  controller: DeviceManagementController;
+  count: number;
+  ready: boolean;
+  t: Translate;
+}) {
+  const serial = props.receiver.serial;
+  const controller = props.controller;
+  const available = () => props.receiver.online && canStartPairing(props.receiver.capabilities);
+  const active = computed(() => {
+    const value = props.receiver.pairing;
+    return typeof value === "object" && value.active.receiverSerial === serial ? value.active : null;
+  });
+  const pending = signal<"start" | "stop" | PairedTrackerNotice | null>(null);
+  const error = signal<string | null>(null);
+  type Session = { phase: "idle" | "completed" | "failed" | number };
+  const session = computed<Session>((previous) => {
+    const state = props.receiver.pairing;
+    const phase = typeof state === "object" ? state.active.startedAtMs : state;
+    return previous?.phase === phase ? previous : { phase };
+  });
+  const acknowledged = signal<{ session: Session; running: boolean } | null>(null);
+  const running = () => {
+    const ack = acknowledged();
+    return ack?.session === session() ? ack.running : active() !== null;
+  };
+  let owned = false;
+  let closed = false;
+  let latest = session();
+  effect(() => {
+    const next = session();
+    if (next === latest) return;
+    if (typeof next.phase !== "number" || typeof latest.phase === "number") owned = false;
+    latest = next;
+  });
+
+  async function pair(start: boolean) {
+    if (pending() || !available() || start === running() || (start && active())) return;
+    const before = session();
+    pending.set(start ? "start" : "stop");
+    error.set(null);
+    try {
+      await controller.executeAction({ receiver: {
+        receiverSerial: serial, action: start ? { startPairing: { targetCount: null } } : "stopPairing",
+      } });
+      owned = start && (closed || session() === before || !!active());
+      if (!closed && session() === before) acknowledged.set({ session: before, running: start });
+    } catch (cause) {
+      if (!closed) error.set(formatActionError(cause, props.t));
+    } finally {
+      pending.set(null);
+      if (closed && start && owned) stopOnLeave();
+    }
+  }
+
+  function stopOnLeave() {
+    if (!owned || pending() === "stop") return;
+    const rx = controller.receiverBySerial(serial);
+    if (!rx?.online || !canStartPairing(rx.capabilities)) return;
+    owned = false;
+    void controller.executeAction({ receiver: { receiverSerial: serial, action: "stopPairing" } }).catch(() => undefined);
+  }
+  cleanup(() => { closed = true; stopOnLeave(); });
+
+  function canIdentify(row: PairedTrackerNotice) {
+    if (!available() || !props.receiver.capabilities.remoteTrackerCommands.identify || !running()) return false;
+    const tracker = controller.trackerByPersistentId(row.persistentId);
+    return !tracker || (tracker.online && tracker.capabilities.identify && tracker.target !== null
+      && sameTarget(tracker.target, { wireless: { ...row, receiverSerial: serial } }));
+  }
+  async function identify(row: PairedTrackerNotice) {
+    if (pending() || !canIdentify(row)) return;
+    pending.set(row);
+    error.set(null);
+    try {
+      await controller.executeAction({ tracker: { target: { wireless: { ...row, receiverSerial: serial } }, action: "identify" } });
+    } catch (cause) {
+      if (!closed) error.set(formatActionError(cause, props.t));
+    } finally {
+      pending.set(null);
+    }
+  }
+
+  return (
+    <Card class="w-full gap-3">
+      <View class="flex-row flex-wrap items-center gap-2">
+        <Icon name="usb" tone="primary" />
+        <CardTitle class="min-w-32 flex-1">{receiverDisplayName(props.receiver)}</CardTitle>
+        <Badge label={props.t(protocolFamilyLabelKey(props.receiver.capabilities.family))} />
+      </View>
+      <View class="flex-row items-center gap-2">
+        <If when={props.count > 0}><Icon name="check" tone="success" /></If>
+        <Text testID={`onboarding-dongle-count-${serial}`} accessibilityLiveRegion="polite" class="min-w-0 flex-1 font-medium tabular-nums text-foreground">
+          {props.count ? props.t("onboarding-dongle-ready", { count: props.count }) : `${props.t("dongle-settings-paired_trackers")}: 0`}
+        </Text>
+      </View>
+      <If when={available()} else={<CardDescription>{props.t("onboarding-dongle-manual")}</CardDescription>}>
+        <If when={running()} else={(
+          <Button testID={`onboarding-pair-start-${serial}`} class="self-start pointer-coarse:min-h-12"
+            label={props.t("devices-pair-start")} icon="radio" variant={props.ready ? "secondary" : "primary"}
+            busy={pending() === "start"} disabled={!!pending() || !!active()} onPress={() => void pair(true)} />
+        )}>
+          <CardDescription>{props.t("devices-pair-guide")}</CardDescription>
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-foreground">{props.t("devices-pair-active", { count: active()?.newlyPaired.length ?? 0 })}</Text>
+            <Button testID={`onboarding-pair-stop-${serial}`} class="pointer-coarse:min-h-12" label={props.t("devices-pair-stop")}
+              busy={pending() === "stop"} disabled={!!pending()} onPress={() => void pair(false)} />
+          </View>
+          <Each of={active()?.newlyPaired ?? []} key={(row) => row.persistentId}>
+            {(row) => (
+              <View class="flex-row flex-wrap items-center gap-2 border-t border-border pt-2">
+                <View class="min-w-36 flex-1 gap-1">
+                  <Text class="font-medium text-foreground">{props.t("devices-pair-slot", { slot: row().slot })}</Text>
+                  <CardDescription>{row().persistentId}</CardDescription>
+                </View>
+                <If when={canIdentify(row())}>
+                  <Button testID={`onboarding-identify-${row().persistentId}`} class="pointer-coarse:min-h-12"
+                    label={props.t("devices-identify")} accessibilityLabel={props.t("devices-pair-identify-slot", { slot: row().slot })}
+                    busy={pending() === row()} disabled={!!pending()} onPress={() => void identify(row())} />
+                </If>
+              </View>
+            )}
+          </Each>
+        </If>
+      </If>
+      <If when={error() || (!running() && !pending() && props.receiver.pairing === "failed")}>
+        <Text accessibilityLiveRegion="assertive" class="text-destructive">{error() ?? props.t("devices-pair-failed")}</Text>
+      </If>
+    </Card>
+  );
+}
+
+function DongleStep(props: {
+  controller?: DeviceManagementController;
+  rows: readonly PairingRow[];
+  ready: boolean;
+  t: Translate;
+  alonePage?: boolean;
+  busy: boolean;
+  next: () => void;
+}) {
+  const refreshing = signal(false);
+  const error = signal<string | null>(null);
+  async function refresh() {
+    if (!props.controller || refreshing()) return;
+    refreshing.set(true);
+    error.set(null);
+    try {
+      await props.controller.inspect();
+    } catch (cause) {
+      error.set(formatActionError(cause, props.t));
+    } finally {
+      refreshing.set(false);
+    }
+  }
+  return (
+    <WizardContent centered>
+      <Text role="header" class="text-center text-(length:--type-xl) font-semibold text-foreground">{props.t("onboarding-wifi_creds-dongle-title")}</Text>
+      <If when={!props.rows.length}>
+        <Icon name="usb" size={44} tone="primary" />
+        <Text class="text-center text-foreground">{props.t("onboarding-dongle-plug")}</Text>
+        <If when={props.controller} else={<CardDescription>{props.t("onboarding-dongle-manual")}</CardDescription>}>
+          <Button testID="onboarding-dongle-refresh" class="pointer-coarse:min-h-12" icon="refresh-cw"
+            label={props.t("devices-refresh")} busy={refreshing()} onPress={() => void refresh()} />
+          <If when={error()}>{(message) => <Text accessibilityLiveRegion="assertive" class="text-destructive">{message()}</Text>}</If>
+        </If>
+      </If>
+      <Each of={props.rows} key={(row) => row.receiver.serial}>
+        {(row) => <PairReceiver receiver={row().receiver} controller={props.controller!} count={row().count} ready={props.ready} t={props.t} />}
+      </Each>
+      <If when={props.alonePage || !props.ready}>
+        <Button testID="onboarding-dongle-continue" class="pointer-coarse:min-h-12" variant={props.ready ? "primary" : "secondary"}
+          label={props.t(props.ready ? "onboarding-continue" : "onboarding-dongle-skip")} busy={props.busy} onPress={props.next} />
+      </If>
+    </WizardContent>
   );
 }
 
@@ -301,6 +490,37 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       busy.set(false);
     }
   };
+
+  const pairingRows = computed<PairingRow[]>((previous) => {
+    if (route() !== "/onboarding/dongle") return [];
+    const snapshot = props.deviceMgmt?.snapshot();
+    if (!snapshot) return [];
+    const rows: PairingRow[] = [];
+    for (const receiver of snapshot.receivers) {
+      if (!receiver.online) continue;
+      const serial = receiver.serial;
+      const ids = new Set<string>();
+      for (const tracker of snapshot.trackers) {
+        const link = tracker.capabilities.link;
+        if (link !== "external" && "wirelessViaReceiver" in link && link.wirelessViaReceiver.receiverSerial === serial) {
+          ids.add(tracker.persistentId);
+        }
+      }
+      const summary = props.store.dongles().find((row) => row.connected && row.id === serial);
+      const registered = Math.max(ids.size, summary?.pairedCount ?? 0, receiver.channel.onlineTrackers);
+      const session = receiver.pairing;
+      // Stop can clear the session before its arrivals reach the tracker registry.
+      const arrivals = typeof session === "object" && session.active.receiverSerial === serial
+        ? session.active.newlyPaired
+        : session === "idle" || session === "completed"
+          ? previous?.find((row) => row.receiver.serial === serial)?.arrivals ?? [] : [];
+      const linked = ids.size;
+      for (const notice of arrivals) ids.add(notice.persistentId);
+      rows.push({ receiver, count: Math.max(registered, ids.size), arrivals: ids.size > linked ? arrivals : [] });
+    }
+    return rows;
+  });
+  const dongleReady = computed(() => pairingRows().some((row) => row.count > 0));
 
   const connectedAssignments = computed(() => {
     let count = 0;
@@ -446,58 +666,50 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
             </Each>
           </WizardContent>
         );
-      case "/onboarding/add-trackers":
       case "/onboarding/dongle":
+        return <DongleStep controller={props.deviceMgmt} rows={pairingRows()} ready={dongleReady()} t={t}
+          alonePage={props.alonePage} busy={busy()} next={moreSets} />;
+      case "/onboarding/add-trackers":
         return (
-          <View class="min-h-0 flex-1 items-center justify-center p-6">
-            <View class={`w-full max-w-4xl gap-5 ${current === "/onboarding/add-trackers" && props.router.breakpoints().settingsTwoColumn ? "flex-row items-stretch" : ""}`}>
-              <If when={current === "/onboarding/add-trackers"}>
-                <Card class="flex-1 justify-between gap-5 p-6">
-                  <View class="gap-3">
-                    <View class="flex-row items-center gap-3">
-                      <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
-                        <Icon name="wifi" size={22} tone="primary-foreground" />
-                      </View>
-                      <CardTitle class="text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-v2")}</CardTitle>
+          <Scroll class="min-h-0 flex-1" contentClass="min-h-full justify-center p-4 sm:p-6">
+            <View class={`w-full max-w-4xl self-center gap-5 ${props.router.breakpoints().settingsTwoColumn ? "flex-row items-stretch" : ""}`}>
+              <Card class={`justify-between gap-5 p-6 ${props.router.breakpoints().settingsTwoColumn ? "flex-1" : ""}`}>
+                <View class="gap-3">
+                  <View class="flex-row items-center gap-3">
+                    <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
+                      <Icon name="wifi" size={22} tone="primary-foreground" />
                     </View>
-                    <CardDescription class="text-(length:--type-sm)">{t("onboarding-wifi_creds-description-v2")}</CardDescription>
+                    <CardTitle class="min-w-0 flex-1 text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-v2")}</CardTitle>
                   </View>
-                  <Button
-                    label={t("onboarding-wifi_creds-continue")}
-                    variant="primary"
-                    class="self-start px-5"
-                    onPress={() => navigate("/onboarding/connect-trackers")}
-                  />
-                </Card>
-              </If>
-              <Card class="flex-1 justify-between gap-5 p-6">
+                  <CardDescription class="text-(length:--type-sm)">{t("onboarding-wifi_creds-description-v2")}</CardDescription>
+                </View>
+                <Button
+                  label={t("onboarding-wifi_creds-continue")}
+                  variant="primary"
+                  class="self-start px-5 pointer-coarse:min-h-12"
+                  onPress={() => navigate("/onboarding/connect-trackers")}
+                />
+              </Card>
+              <Card class={`justify-between gap-5 p-6 ${props.router.breakpoints().settingsTwoColumn ? "flex-1" : ""}`}>
                 <View class="gap-3">
                   <View class="flex-row items-center gap-3">
                     <View class="size-11 shrink-0 items-center justify-center rounded-full bg-primary">
                       <Icon name="usb" size={22} tone="primary-foreground" />
                     </View>
-                    <CardTitle class="text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
+                    <CardTitle class="min-w-0 flex-1 text-(length:--type-xl) font-bold">{t("onboarding-wifi_creds-dongle-title")}</CardTitle>
                   </View>
                   <CardDescription class="text-(length:--type-sm)">{t("onboarding-wifi_creds-dongle-description")}</CardDescription>
-                  <View class="flex-row items-center gap-2.5 rounded-lg bg-warning px-3.5 py-2.5">
-                    <Icon name="alert-triangle" size={20} tone="primary-foreground" />
-                    <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-background">
-                      {t("onboarding-wifi_creds-dongle-wip")}
-                    </Text>
-                  </View>
                 </View>
                 <Button
+                  testID="onboarding-add-dongle"
                   label={t("onboarding-wifi_creds-dongle-continue")}
                   variant="primary"
-                  class="self-start px-5"
-                  onPress={() => {
-                    if (current === "/onboarding/add-trackers") navigate(props.alonePage ? "/" : "/onboarding/dongle");
-                    else void moreSets();
-                  }}
+                  class="self-start px-5 pointer-coarse:min-h-12"
+                  onPress={() => navigate("/onboarding/dongle")}
                 />
               </Card>
             </View>
-          </View>
+          </Scroll>
         );
       case "/onboarding/connect-trackers":
         return <WifiProvisioningStep store={props.store} router={props.router} provisionWifi={props.provisionWifi} />;
@@ -615,7 +827,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
 
   const next = (current: OnboardingRoute) => {
     switch (current) {
-      case "/onboarding/dongle":
+      case "/onboarding/dongle": return dongleReady() ? moreSets : undefined;
       case "/onboarding/connect-trackers": return moreSets;
       case "/onboarding/quiz/mocap-pos": return () => {
         if (!mocapReady()) return;

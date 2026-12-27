@@ -1,0 +1,343 @@
+import { signal } from "nsh";
+
+export type HidLogCategory = "pose" | "info" | "status" | "registration" | "command" | "commandAck"
+  | "trackerEvent" | "firmwareInfo" | "ota" | "console" | "other";
+
+export interface HidLogEntry {
+  readonly seq: number;
+  readonly elapsedUs: number;
+  readonly receiverSerial: string | null;
+  readonly connectionId: number;
+  readonly interface: "main" | "raw" | "console";
+  readonly direction: "in" | "out";
+  readonly hex: string;
+  readonly decoded?: readonly string[];
+  readonly error: string | null;
+  readonly summaries: readonly { readonly category: HidLogCategory; readonly trackerSlot: number | null }[];
+}
+
+export interface HidLogSnapshot {
+  readonly entries: readonly HidLogEntry[];
+  readonly total: number;
+  readonly dropped: number;
+  readonly recording: boolean;
+}
+
+export interface HidLogFilter {
+  readonly receiverSerial: string | null;
+  readonly trackerSlot: number | null;
+  readonly category: HidLogCategory | null;
+  readonly direction: HidLogEntry["direction"] | null;
+  readonly afterSeq: number;
+  readonly limit: number;
+}
+
+export interface HidLogStats {
+  readonly records: number;
+  readonly reports: number;
+  readonly bytes: number;
+  readonly dropped: number;
+  readonly sources: number;
+}
+
+export type RawCaptureTarget =
+  | { readonly single: number }
+  | { readonly allPaired: { readonly rateHz: number } };
+
+export interface RawCaptureSource {
+  readonly transport: "hid" | "cdc";
+  readonly serial: string;
+}
+
+type Triple = readonly [number, number, number];
+
+export interface RawPreviewPoint {
+  readonly tSec: number;
+  readonly gyro: { readonly RatesDps: Triple } | { readonly IntegratedQuat: readonly [number, number, number, number] };
+  readonly accelG: Triple | null;
+  readonly magGauss: Triple | null;
+  readonly rawAccelMagG: number | null;
+  readonly tempC: number | null;
+}
+
+export interface RawTrackPreview {
+  readonly slot: number;
+  readonly rfAddress: string;
+  readonly sampleCount: number;
+  readonly points: readonly RawPreviewPoint[];
+}
+
+export interface RawCapturePreview {
+  readonly sampleCount: number;
+  readonly tracks: readonly RawTrackPreview[];
+  readonly warnings: readonly string[];
+  readonly error: string | null;
+}
+
+export interface RawCaptureSummary {
+  readonly path: string;
+  readonly sampleCount: number;
+  readonly trackCount: number;
+  readonly warnings: readonly string[];
+}
+
+export type GyroMode = "none" | "bias" | "thermal";
+
+export interface VqfParams {
+  readonly tauAcc: number;
+  readonly tauMag: number;
+  readonly biasClip: number;
+  readonly biasSigmaInit: number;
+  readonly biasForgettingTime: number;
+  readonly biasSigmaMotion: number;
+  readonly biasSigmaRest: number;
+  readonly biasVerticalForgettingFactor: number;
+  readonly restMinT: number;
+  readonly restFilterTau: number;
+  readonly restThGyr: number;
+  readonly restThAcc: number;
+  readonly magCurrentTau: number;
+  readonly magRefTau: number;
+  readonly magNormTh: number;
+  readonly magDipTh: number;
+  readonly magNewTime: number;
+  readonly magNewFirstTime: number;
+  readonly magNewMinGyr: number;
+  readonly magMinUndisturbedTime: number;
+  readonly magMaxRejectionTime: number;
+  readonly magRejectionFactor: number;
+  readonly motionBiasEstEnabled: boolean;
+  readonly restBiasEstEnabled: boolean;
+  readonly magDistRejectionEnabled: boolean;
+}
+
+export interface VqfSettings {
+  readonly preset: { readonly name: string; readonly params: VqfParams };
+  readonly accel: boolean;
+  readonly mag: boolean;
+  readonly gyroMode: GyroMode;
+  readonly useMag: boolean;
+  readonly mode9d: boolean;
+  readonly rawRateHz: number | null;
+  readonly gyroRateHz: number | null;
+  readonly accelRateHz: number | null;
+  readonly magRateHz: number | null;
+}
+
+export interface VqfTrack {
+  readonly receiver: string;
+  readonly slot: number;
+  readonly rfAddress: string | null;
+  readonly samples: number;
+  readonly rawRateHz: number | null;
+  readonly accelRateHz: number | null;
+  readonly magRateHz: number | null;
+}
+
+export interface VqfReplaySnapshot {
+  readonly generation: number;
+  readonly loading: boolean;
+  readonly computing: boolean;
+  readonly progressPermille: number;
+  readonly error: string | null;
+  readonly settings: VqfSettings;
+  readonly tracks: readonly VqfTrack[];
+  readonly activeTrack: number | null;
+  readonly frames: number;
+  readonly segments: number;
+  readonly durationS: number;
+  readonly profile: string | null;
+  readonly warnings: readonly string[];
+  readonly effectiveGyroMode: GyroMode | null;
+  readonly effectiveAccel: boolean;
+  readonly effectiveMag: boolean;
+  readonly has9d: boolean;
+  readonly autoAbError: string | null;
+  readonly exporting: boolean;
+  readonly exportError: string | null;
+}
+
+export interface VqfChartPoint {
+  readonly frame: number;
+  readonly segment: number;
+  readonly timeS: number;
+  readonly eulerDeg: Triple | null;
+  readonly biasDegS: Triple;
+  readonly temperatureC: number | null;
+  readonly magneticNormGauss: number | null;
+  readonly headingDifferenceDeg: number | null;
+  readonly linearAccelMagnitudeG: number | null;
+  readonly rest: boolean;
+  readonly magDisturbed: boolean;
+}
+
+export interface VqfDrift {
+  readonly a: number;
+  readonly b: number;
+  readonly durationS: number;
+  readonly continuous: boolean;
+  readonly drift6Deg: number | null;
+  readonly drift9Deg: number | null;
+  readonly rate6DegMin: number | null;
+  readonly rate9DegMin: number | null;
+}
+
+export interface DevToolsBridge {
+  queryHidLog(filter: HidLogFilter): Promise<HidLogSnapshot>;
+  exportHidLogRecent(path: string): Promise<HidLogStats>;
+  startHidLogRecording(path: string): Promise<void>;
+  stopHidLogRecording(): Promise<HidLogStats>;
+  listRawCaptureSources(): Promise<readonly RawCaptureSource[]>;
+  startRawCapture(source: RawCaptureSource, target: RawCaptureTarget, path: string): Promise<RawCapturePreview>;
+  pollRawCapture(): Promise<RawCapturePreview>;
+  stopRawCapture(): Promise<RawCaptureSummary>;
+  loadVqfRecording(path: string): Promise<VqfReplaySnapshot>;
+  pollVqfReplay(): Promise<VqfReplaySnapshot>;
+  selectVqfTrack(index: number): Promise<VqfReplaySnapshot>;
+  updateVqfSettings(settings: VqfSettings): Promise<VqfReplaySnapshot>;
+  vqfChartPoints(maxPoints: number): Promise<readonly VqfChartPoint[]>;
+  vqfDrift(...interval: [] | [a: number, b: number]): Promise<VqfDrift>;
+  importVqfPreset(path: string): Promise<VqfReplaySnapshot>;
+  exportVqfPreset(path: string): Promise<void>;
+  exportVqfZip(path: string): Promise<void>;
+}
+
+export interface DevToolsController extends DevToolsBridge {
+  hidLog(): HidLogSnapshot | null;
+  rawCaptureSources(): readonly RawCaptureSource[];
+  rawCapture(): RawCapturePreview | null;
+  capturePending(): boolean;
+  rawCaptureSummary(): RawCaptureSummary | null;
+  vqfReplay(): VqfReplaySnapshot | null;
+  vqfExporting(): boolean;
+  chartPoints(): readonly VqfChartPoint[];
+  drift(): VqfDrift | null;
+  busy(): boolean;
+  error(): string | null;
+}
+
+export function createDevToolsController(bridge: DevToolsBridge): DevToolsController {
+  const hidLog = signal<HidLogSnapshot | null>(null);
+  const sources = signal<readonly RawCaptureSource[]>([]);
+  const capture = signal<RawCapturePreview | null>(null);
+  const capturePending = signal(false);
+  const exportPending = signal(false);
+  const summary = signal<RawCaptureSummary | null>(null);
+  const replay = signal<VqfReplaySnapshot | null>(null);
+  const chart = signal<readonly VqfChartPoint[]>([]);
+  const drift = signal<VqfDrift | null>(null);
+  const busy = signal(false);
+  const error = signal<string | null>(null);
+  let pending = 0;
+  const latest = { log: 0, sources: 0, capture: 0, replay: 0, chart: 0, drift: 0, file: 0 };
+
+  async function request<T>(key: keyof typeof latest, run: () => Promise<T>, apply?: (value: T) => void,
+    failed?: () => void): Promise<T> {
+    const id = ++latest[key];
+    if (pending++ === 0) busy.set(true);
+    error.set(null);
+    try {
+      const value = await run();
+      if (id === latest[key]) apply?.(value);
+      return value;
+    } catch (cause) {
+      if (id === latest[key]) {
+        failed?.();
+        error.set(cause instanceof Error ? cause.message : String(cause));
+      }
+      throw cause;
+    } finally {
+      if (--pending === 0) busy.set(false);
+    }
+  }
+
+  async function captureCommand<T>(run: () => Promise<T>, apply: (value: T) => void) {
+    if (capturePending()) throw new Error("Raw capture command in progress");
+    capturePending.set(true);
+    try {
+      const value = await request("capture", run);
+      apply(value);
+      return value;
+    } finally {
+      capturePending.set(false);
+    }
+  }
+
+  function recording(active: boolean) {
+    const log = hidLog();
+    if (log) hidLog.set({ ...log, recording: active });
+  }
+
+  function updateReplay(run: () => Promise<VqfReplaySnapshot>, opening = false) {
+    return request("replay", run, next => {
+      const prev = replay();
+      if (opening || prev?.generation !== next.generation || prev.activeTrack !== next.activeTrack
+        || prev.settings.mode9d !== next.settings.mode9d) {
+        latest.chart++;
+        latest.drift++;
+        chart.set([]);
+        drift.set(null);
+      }
+      replay.set(next);
+    });
+  }
+
+  return {
+    hidLog: () => hidLog(),
+    rawCaptureSources: () => sources(),
+    rawCapture: () => capture(),
+    capturePending: () => capturePending(),
+    rawCaptureSummary: () => summary(),
+    vqfReplay: () => replay(),
+    vqfExporting: () => exportPending() || !!replay()?.exporting,
+    chartPoints: () => chart(),
+    drift: () => drift(),
+    busy: () => busy(),
+    error: () => error(),
+    queryHidLog: filter => request("log", () => bridge.queryHidLog(filter), value => hidLog.set(value)),
+    exportHidLogRecent: path => request("file", () => bridge.exportHidLogRecent(path)),
+    startHidLogRecording: path => request("log", () => bridge.startHidLogRecording(path), () => recording(true)),
+    stopHidLogRecording: async () => {
+      try {
+        return await request("log", () => bridge.stopHidLogRecording());
+      } finally {
+        latest.log++;
+        recording(false);
+      }
+    },
+    listRawCaptureSources: () => request("sources", () => bridge.listRawCaptureSources(),
+      value => sources.set(value), () => sources.set([])),
+    startRawCapture: (source, target, path) => captureCommand(() => bridge.startRawCapture(source, target, path), value => {
+      summary.set(null);
+      capture.set(value);
+    }),
+    pollRawCapture: () => capturePending()
+      ? Promise.reject(new Error("Raw capture command in progress"))
+      : request("capture", () => bridge.pollRawCapture(), value => capture.set(value)),
+    stopRawCapture: () => captureCommand(async () => {
+      try {
+        return await bridge.stopRawCapture();
+      } finally {
+        capture.set(null);
+      }
+    }, value => summary.set(value)),
+    loadVqfRecording: path => updateReplay(() => bridge.loadVqfRecording(path), true),
+    pollVqfReplay: () => updateReplay(() => bridge.pollVqfReplay()),
+    selectVqfTrack: index => updateReplay(() => bridge.selectVqfTrack(index)),
+    updateVqfSettings: settings => updateReplay(() => bridge.updateVqfSettings(settings)),
+    vqfChartPoints: max => request("chart", () => bridge.vqfChartPoints(max), value => chart.set(value)),
+    vqfDrift: (...interval) => request("drift", () => bridge.vqfDrift(...interval), value => drift.set(value)),
+    importVqfPreset: path => updateReplay(() => bridge.importVqfPreset(path)),
+    exportVqfPreset: path => request("file", () => bridge.exportVqfPreset(path)),
+    exportVqfZip: async path => {
+      exportPending.set(true);
+      try {
+        await request("file", () => bridge.exportVqfZip(path));
+        const snapshot = replay();
+        if (snapshot) replay.set({ ...snapshot, exporting: true, exportError: null });
+      } finally {
+        exportPending.set(false);
+      }
+    },
+  };
+}

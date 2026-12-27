@@ -22,6 +22,27 @@ test("finger setup shows one controller warning across navigation and clears on 
   await app.waitUntil(() => !app.shows(banner));
 });
 
+test("the Devices rail link opens the workspace and stays selected for device setup and firmware", async () => {
+  const app = await open(fixture, { width: 1280, height: 800, platform: "linux", host: {} });
+  const devices = "id:nav-/devices";
+  await app.waitFor(devices);
+  expect(app.accessibility(devices)?.label).toBe("navbar-devices");
+  expect(app.accessibility(devices)?.selected).toBe(false);
+  await app.press(devices);
+  await app.waitUntil(() => !app.shows("id:sidebar"));
+  expect(app.accessibility(devices)?.selected).toBe(true);
+
+  for (const route of [
+    "/devices", "/devices/calibration", "/devices/firmware", "/devices/dev-tools",
+    "/onboarding/add-trackers", "/onboarding/connect-trackers", "/onboarding/dongle", "/firmware-update",
+  ]) {
+    await app.host.send("navigate", "/onboarding/trackers-assign");
+    await app.waitUntil(() => app.accessibility(devices)?.selected === false);
+    await app.host.send("navigate", route);
+    await app.waitUntil(() => app.accessibility(devices)?.selected === true);
+  }
+});
+
 test("the recordings rail link replaces the current page and keeps navigation available", async () => {
   const app = await open(fixture, { width: 1280, height: 800, platform: "linux", host: {} });
   await app.waitFor("id:sidebar-bvh");

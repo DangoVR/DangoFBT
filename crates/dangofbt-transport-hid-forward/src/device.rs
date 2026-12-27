@@ -402,6 +402,11 @@ impl HostPort {
         let (inputs, rx) = input_channel();
         let (acks, ack) = mpsc::sync_channel(MAX_UNACKED);
         let (tx, events) = mpsc::sync_channel(32);
+        let (control_routes, hid_log) = {
+            let state = service.lock();
+            let runtime = state.runtime.as_ref().expect("registered service");
+            (runtime.control_routes.clone(), runtime.hid_log.clone())
+        };
         let waker = service.waker.lock().expect("HID waker").clone();
         let lease = service.owners.spawn_remote(move |lease| {
             let transport = RemoteHidTransport {
@@ -413,12 +418,19 @@ impl HostPort {
                 seq: 0,
                 lease: lease.clone(),
             };
-            let _ = HidReceiverLoop::from_ingress(ingress)
+            let mut receiver = HidReceiverLoop::from_ingress(ingress)
+                .with_remote_forwarded(true)
                 .with_empty_read_limit(None)
                 .with_ownership(lease)
                 .with_firmware_routes(firmware)
-                .with_hid_tap(tap)
-                .run(transport, || false);
+                .with_hid_tap(tap);
+            if let Some(routes) = control_routes {
+                receiver = receiver.with_control_routes(routes);
+            }
+            if let Some(log) = hid_log {
+                receiver = receiver.with_hid_log(log);
+            }
+            let _ = receiver.run(transport, || false);
         })?;
         Ok(Self {
             lease,

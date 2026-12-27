@@ -1,0 +1,1226 @@
+import { cleanup, host, mount, nativeModule, signal, Storage, Text } from "nsh";
+import { Window } from "nsh/desktop";
+import type * as Testing from "nsh/test";
+import {
+  createDeviceManagementController, type CalibrationSessionSnapshot, type DeviceManagementBridge, type DeviceManagementSnapshot,
+  type PairedTrackerNotice, type ReceiverManagementSnapshot, type TrackerManagementSnapshot,
+} from "../../store/deviceManagement";
+import type { DongleSummary, TrackerSummary, Translate } from "../../store/types";
+import { applyDangoFbtTheme, DANGOFBT_THEMES } from "../../themes/presets";
+import { DevicesWorkspacePage, type DevicesWorkspaceTab } from "./DevicesWorkspacePage";
+import { capabilityAvailabilityReasonKey, formatActionError, formatRfAddr } from "./deviceHelpers";
+import { CalibrationProgress } from "./SensorCalibrationGuides";
+import { createDevicesWorkspaceState } from "./workspaceState";
+
+const receiver: ReceiverManagementSnapshot = {
+  serial: "RX42", online: true, firmwareVersion: "1.4.8", pairing: "idle", rssiScan: "idle",
+  channel: { currentChannel: 12, autoChannel: false, onlineTrackers: 1 },
+  capabilities: {
+    family: "slimeNrfCustom", pairing: { fullBinary: { maxSlots: 20 } },
+    channel: { coordinatedAll: { min: 2, max: 80 } }, rssiScan: "available", autoChannel: "available",
+    channels: { mainHidOut: true, hidConsole: true, cdcSerial: false, remoteForwarded: false },
+    trackerEvents: true, firmwareUpdate: "none",
+    actions: { reboot: true, enterDfu: true, clearAllPairings: true, relayDiag: true },
+    remoteTrackerCommands: {
+      identify: true, unpair: true, scanImu: true, fusionReset: true, calZro: true, calAccel: true,
+      calGyroSens: true, magToggle: true, magCal: true, magAuto: true, tcalSettings: true, tcalHeat: true,
+      resetScopes: true, enterDfuUf2: true, enterDfuBle: true, womSleep: true, womTimeout: true, shutdown: true, reboot: true,
+    },
+  },
+};
+const paired: PairedTrackerNotice = { persistentId: "hid:00010203ABCE", rfAddr: [0, 1, 2, 3, 171, 206], slot: 4 };
+const tracker: TrackerManagementSnapshot = {
+  persistentId: paired.persistentId, online: true, firmwareVersion: "1.4.3", batteryPct: 86, rssiDbm: -47,
+  target: { wireless: { ...paired, receiverSerial: receiver.serial } },
+  capabilities: {
+    family: "slimeNrfCustom", link: { wirelessViaReceiver: { receiverSerial: receiver.serial, slot: paired.slot } },
+    identify: true, forget: true, unpair: true, scanImu: true, wifiProvisioning: false,
+    power: { womSleep: true, womTimeout: true, shutdown: true, reboot: true },
+    calibrations: {
+      zro: "available", accel18pose: "available", gyroSensAuto: "available", gyroSensManual: "available",
+      magCal: "unsupported", magToggle: "unsupported", magOnline: "unsupported", tcalSettings: "unsupported",
+      tcalHeat: "requiresWiredUsb", tcalDumpChart: "requiresWiredUsb",
+    },
+    resets: { zro: true, acc: true, bat: true, mag: false, tcal: true, fusion: true, factoryReset: false },
+    firmwareUpdate: { esbApp: true, esbBootloader: true, uf2: "requiresWiredUsb", espSerial: "unsupported", espArduinoOta: "unsupported" },
+    enterDfu: { uf2: true, ble: false },
+  },
+};
+const live: TrackerSummary = {
+  key: { slot: 1, generation: 1 }, rowRevision: 1, dongleId: receiver.serial, tps: 100,
+  identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: paired.rfAddr } },
+  status: { kind: "Active", status: "Ok" },
+};
+const other: PairedTrackerNotice = { persistentId: "hid:00010203ABCF", rfAddr: [0, 1, 2, 3, 171, 207], slot: 5 };
+const second: TrackerManagementSnapshot = {
+  ...tracker, persistentId: other.persistentId, target: { wireless: { ...other, receiverSerial: receiver.serial } },
+  capabilities: { ...tracker.capabilities, link: { wirelessViaReceiver: { receiverSerial: receiver.serial, slot: other.slot } } },
+};
+const otherLive: TrackerSummary = {
+  ...live, key: { slot: 2, generation: 1 },
+  identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: other.rfAddr } },
+};
+const empty: DeviceManagementSnapshot = { receivers: [], trackers: [], untrackedDevices: [] };
+const inventory: DeviceManagementSnapshot = { ...empty, receivers: [receiver], trackers: [tracker] };
+const active: ReceiverManagementSnapshot = {
+  ...receiver, pairing: { active: { receiverSerial: receiver.serial, targetCount: null, startedAtMs: 15, newlyPaired: [paired] } },
+};
+const scan = {
+  currentChannel: 35, channelRange: [2, 80], excludedChannels: [7],
+  samples: [{ channel: 12, peakDbm: -36 }, { channel: 35, peakDbm: -94 }],
+} as const;
+
+function Fixture() {
+  applyDangoFbtTheme(host.params.light ? "hanami" : "dango-dark", { uiScalePercent: host.params.large ? 150 : 100 });
+  const tab = signal<DevicesWorkspaceTab>("overview");
+  const developer = signal(false);
+  const trackers = signal<readonly TrackerSummary[]>([live]);
+  const dongles = signal<readonly DongleSummary[]>([]);
+  cleanup(host.on<readonly DongleSummary[]>("dongles", (rows) => dongles.set(rows)));
+  cleanup(host.on<readonly TrackerSummary[]>("trackers", (rows) => trackers.set(rows)));
+  cleanup(host.on<readonly TrackerSummary[]>("nextTrackers", (rows) => setTimeout(() => trackers.set(rows), 1000)));
+  cleanup(host.on<boolean>("developer", (enabled) => developer.set(enabled)));
+  let inspections = 0;
+  const actions: unknown[] = [];
+  const record = (action: unknown) => {
+    actions.push(action);
+    return Storage.setItem("actions", JSON.stringify(actions));
+  };
+  let operationsActive = false;
+  let firmwareReads = 0;
+  const calibrationState = createDevicesWorkspaceState().calibration;
+  let session: CalibrationSessionSnapshot;
+  const bridge: Partial<DeviceManagementBridge> = {
+    async startCalibration(target, kind) {
+      session = {
+        sessionId: 42, target, kind, stage: "accepted", observing: true,
+        evidence: { writeReceipt: true, trackerAccepted: true, applied: false, storageWarning: false, details: [] },
+      };
+      return session;
+    },
+    async pollCalibration(id) {
+      await record({ poll: id });
+      const running = session.stage === "accepted" ? { phase: 7, detail: 8 } : { phase: 11, detail: 0 };
+      session = { ...session, stage: { running }, observing: operationsActive };
+      return session;
+    },
+    async firmwareJobs() { return []; },
+    async hasActiveFirmwareJobs() {
+      await record("firmware");
+      if (host.params.retryFirmware && firmwareReads++ === 0) throw new Error("device response timed out");
+      return operationsActive;
+    },
+    async inspect() {
+      if (host.params.retry && inspections++ === 0) throw new Error("device response timed out");
+      return host.params.empty ? empty : inventory;
+    },
+    onSnapshot(listener) {
+      if (host.params.cached) listener(empty);
+      return host.on<DeviceManagementSnapshot>("snapshot", listener);
+    },
+    async executeAction(action) {
+      await record(action);
+      if (host.params.failAction) throw new Error("device response timed out");
+      if ("receiver" in action) {
+        const command = action.receiver.action;
+        if (host.params.delayStop && command === "stopPairing") {
+          const stopped = await new Promise<boolean>((resolve) => {
+            const stop = host.on<boolean>("stopResult", (result) => { stop(); resolve(result); });
+          });
+          if (!stopped) throw new Error("timedOut");
+          return "complete";
+        }
+        if (typeof command === "object") {
+          const ack = host.params.delayStart && "startPairing" in command ? "ack"
+            : host.params.delayChannel && ("setChannel" in command || "clearChannel" in command) ? "channelAck" : null;
+          if (ack) await new Promise<void>((resolve) => {
+            const stop = host.on(ack, () => { stop(); resolve(); });
+          });
+        }
+      }
+      return host.params.accepted ? "accepted" : "dispatched";
+    },
+    async executeBatchActions(targets, action) {
+      await record({ targets, action });
+      return targets.map(() => ({ Ok: "dispatched" }));
+    },
+  };
+  const controller = createDeviceManagementController(bridge as DeviceManagementBridge);
+  cleanup(controller.dispose);
+  const visible = signal(true);
+  cleanup(host.on("unmount", () => visible.set(false)));
+  cleanup(host.on<boolean>("operations", (active) => {
+    operationsActive = active;
+    if (active) {
+      void controller.startCalibration(tracker.target!, "accel18Pose");
+      void controller.refreshFirmwareJobs().catch(() => undefined);
+    }
+  }));
+  const labels: Record<string, string> = {
+    "devices-channel-invalid-range": "Enter a whole number from { $min } to { $max }.",
+    ...host.params.labels as Record<string, string>,
+  };
+  const t: Translate = (key, args) => labels[key]?.replace(/\{ \$(\w+) \}/g, (_, name) => String(args?.[name]))
+    ?? [key, ...Object.values(args ?? {})].join(" ");
+  return (
+    <If when={visible()}>
+      <DevicesWorkspacePage
+        controller={controller} t={t} trackers={trackers()} dongles={dongles()} developerMode={developer()}
+        metadata={{ dongles: { RX42: { customName: "Desk receiver" } }, trackers: { [paired.persistentId]: { customName: "Left ankle" } } }}
+        activeTab={tab()} onTabChange={(value) => tab.set(value)}
+        onOpenDongle={(id) => void record({ dongle: id })} onOpenTracker={(id) => void record({ tracker: id })}
+        onOpenConsole={() => void record("console")} onOpenWifiConnect={() => void record("wifi")}
+        onOpenRemoteReceivers={() => void record("remote")} onStartCalibrationFor={(id) => void record({ calibration: id })}
+        onOpenFirmwareFor={(id) => void record({ firmware: id })}
+        calibrationState={calibrationState}
+        renderCalibration={() => (
+          <If when={controller.activeCalibration()} else={<Text>Calibration content</Text>}>
+            {(current) => <CalibrationProgress session={current()} poses={calibrationState.confirmedPoses()?.count} t={t} />}
+          </If>
+        )}
+        renderFirmware={() => <Text>Firmware content</Text>}
+        renderDevTools={() => <Text>Developer content</Text>}
+      />
+    </If>
+  );
+}
+
+// The fixture opens this same entry in an app VM, where the test runner module isn't registered.
+if (host.params.devicesFixture) {
+  mount(() => <Window id="main" title="Devices"><Fixture /></Window>);
+} else {
+  const { expect, open, test } = nativeModule<typeof Testing>("nsh/test");
+  const workspace = (params: Record<string, unknown> = {}, mobile = false, options: Testing.OpenOptions = {}) => open("./DevicesOverview.test.tsx", {
+    platform: mobile ? "android" : "linux", width: mobile ? 390 : 1024, height: 1280, ...options,
+    host: { params: { ...params, devicesFixture: true } },
+  });
+  const commands = (app: Testing.App) => JSON.parse(app.storage().actions ?? "[]");
+  const update = (app: Testing.App, rx: ReceiverManagementSnapshot) => app.host.send("snapshot", { ...inventory, receivers: [rx] });
+
+  test("Custom SlimeNRF exposes only live command targets and confirms clearing pairings", async () => {
+    const app = await workspace();
+    await app.waitFor("Desk receiver");
+    expect(app.shows("id:devices-beta-badge")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(true);
+    expect(app.shows("Left ankle")).toBe(true);
+    expect(app.shows("1.4.8")).toBe(true);
+    expect(app.shows("devices-family-custom")).toBe(true);
+    expect(app.shows("id:devices-pair-RX42")).toBe(true);
+    await app.press("id:devices-details-RX42");
+    await app.press(`id:devices-tracker-details-${paired.persistentId}`);
+    await app.press("id:devices-identify-all-RX42");
+    app.onDialog(() => "devices-sleep");
+    await app.press("id:devices-sleep-all-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-sleep-warning Left ankle");
+    expect(commands(app)).toEqual([
+      { dongle: "RX42" }, { tracker: paired.persistentId },
+      { targets: [tracker.target], action: "identify" }, { targets: [tracker.target], action: "enterWomSleep" },
+    ]);
+    await app.press("id:devices-more-RX42");
+    for (const action of ["reboot", "enterDfu", "relayDiagnostics", "clearAllPairings"]) {
+      expect(app.shows(`id:devices-${action}-RX42`)).toBe(true);
+    }
+    app.onDialog(() => "settings-profiles-cancel");
+    await app.press("id:devices-clearAllPairings-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("RX42");
+    expect(commands(app)).toHaveLength(4);
+    app.onDialog(() => "devices-clear-all");
+    await app.press("id:devices-more-RX42");
+    await app.press("id:devices-clearAllPairings-RX42");
+    expect(commands(app)[4]).toEqual({ receiver: { receiverSerial: "RX42", action: "clearAllPairings" } });
+    await app.press("id:devices-channel-RX42");
+    expect(app.shows("id:devices-scan-start")).toBe(true);
+  });
+
+  test("Sleep All confirms the eligible tracker by name or the eligible group by count", async () => {
+    const app = await workspace();
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
+    const sleeping = { ...otherLive, status: { kind: "Active", status: "Sleeping" } };
+    await app.host.send("trackers", [live, sleeping]);
+    expect(app.shows("devices-identify-all 1")).toBe(true);
+    expect(app.shows("devices-sleep-all 1")).toBe(true);
+    for (const [row, awake] of [[paired, true], [other, false]] as const) {
+      expect(app.enabled(`id:devices-paired-identify-${row.persistentId}`)).toBe(awake);
+      await app.press(`id:devices-paired-more-${row.persistentId}`);
+      expect(app.enabled(`id:devices-paired-sleep-${row.persistentId}`)).toBe(awake);
+      await app.keyboard.press("escape");
+    }
+    await app.press("id:devices-identify-all-RX42");
+    await app.press("id:devices-sleep-all-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-sleep-warning Left ankle");
+    expect(commands(app)).toEqual([{ targets: [tracker.target], action: "identify" }]);
+    for (const rows of [
+      [sleeping, { ...live, status: { kind: "Active", status: "TimedOut" } }],
+      [{ ...live, status: { kind: "Disconnected" } }], [],
+    ]) {
+      await app.host.send("trackers", rows);
+      expect(app.enabled("id:devices-identify-all-RX42")).toBe(false);
+      expect(app.enabled("id:devices-sleep-all-RX42")).toBe(false);
+      expect(app.shows("devices-online-count 0")).toBe(true);
+    }
+    await app.host.send("trackers", [live, otherLive]);
+    await app.press("id:devices-sleep-all-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-sleep-all-warning 2");
+    expect(commands(app)).toHaveLength(1);
+    app.onDialog(() => "devices-sleep");
+    await app.press("id:devices-sleep-all-RX42");
+    expect(commands(app)[1]).toEqual({ targets: [tracker.target, second.target], action: "enterWomSleep" });
+  });
+
+  test("Sleep All rejects a changed target during single and group confirmation", async () => {
+    const app = await workspace({}, false, { clock: {} });
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
+    app.onDialog(async () => {
+      await app.waitUntil(() => !app.shows(`id:devices-tracker-details-${paired.persistentId}`));
+      return "devices-sleep";
+    });
+    for (const rows of [[live], [live, otherLive]]) {
+      await app.host.send("trackers", rows);
+      await app.host.send("nextTrackers", [otherLive]);
+      await app.press("id:devices-sleep-all-RX42");
+      expect(app.shows("devices-error-changed")).toBe(true);
+      expect(commands(app)).toEqual([]);
+    }
+    expect(app.dialogs()).toHaveLength(2);
+  });
+
+  test("Details follows engine keys while wireless commands also require a matching radio target", async () => {
+    const app = await workspace();
+    const details = `id:devices-tracker-details-${paired.persistentId}`;
+    const identify = `id:devices-paired-identify-${paired.persistentId}`;
+    for (const rows of [[], [{ ...live, dongleId: "RX99" }]]) {
+      await app.host.send("trackers", rows);
+      expect(app.shows(details)).toBe(false);
+      expect(app.enabled(identify)).toBe(false);
+    }
+    await app.host.send("trackers", [live]);
+    await app.host.send("snapshot", { ...inventory, trackers: [{
+      ...tracker, target: { wireless: { ...paired, receiverSerial: receiver.serial, slot: paired.slot + 1 } },
+    }] });
+    expect(app.enabled(identify)).toBe(false);
+    expect(app.enabled("id:devices-sleep-all-RX42")).toBe(false);
+    await app.press(details);
+    expect(commands(app)).toEqual([{ tracker: paired.persistentId }]);
+    const direct = { ...tracker, capabilities: { ...tracker.capabilities, link: { directUsb: { portId: "usb" } } } };
+    await app.host.send("snapshot", { ...empty, trackers: [direct] });
+    expect(app.shows(details)).toBe(true);
+    await app.host.send("trackers", []);
+    expect(app.shows(details)).toBe(false);
+  });
+
+  test("V3 Details uses the engine dongle ID while Identify keeps the USB receiver serial", async () => {
+    const app = await workspace();
+    const dongleId = "engine-RX42";
+    const rx = { ...receiver, dongleId, capabilities: { ...receiver.capabilities, family: "slimeNrfV3", pairing: "clearOnlyV3" } };
+    const persistentId = "hid:00010203ABCE0405";
+    const target = { wireless: { ...paired, persistentId, receiverSerial: receiver.serial } };
+    await app.host.send("snapshot", { ...inventory, receivers: [rx], trackers: [{ ...tracker, persistentId, target }] });
+    await app.host.send("trackers", [{
+      ...live, dongleId, identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [...paired.rfAddr, 4, 5] } },
+    }]);
+    expect(app.shows("devices-online-count 1")).toBe(true);
+    await app.press("id:devices-details-RX42");
+    await app.press(`id:devices-tracker-details-${persistentId}`);
+    await app.press(`id:devices-paired-identify-${persistentId}`);
+    await app.press("id:devices-identify-all-RX42");
+    expect(commands(app)).toEqual([
+      { dongle: dongleId }, { tracker: persistentId }, { tracker: { target, action: "identify" } }, { targets: [target], action: "identify" },
+    ]);
+  });
+
+  test("Tracker menu shortcuts use the persistent ID and receiver firmware uses the serial", async () => {
+    const app = await workspace();
+    expect(app.shows("id:devices-firmware-RX42")).toBe(false);
+    await update(app, { ...receiver, capabilities: {
+      ...receiver.capabilities, firmwareUpdate: { selfOta: { app: true, uf2Bootloader: false } },
+    } });
+    await app.press("id:devices-firmware-RX42");
+    const menu = `id:devices-paired-more-${paired.persistentId}`;
+    expect(app.accessibility(menu)?.label).toBe("devices-row-more Left ankle");
+    for (const action of ["calibrate", "firmware"]) {
+      const item = `id:devices-${action}-${paired.persistentId}`;
+      expect(app.shows(item)).toBe(false);
+      await app.press(menu);
+      await app.press(item);
+      await app.waitUntil(() => !app.shows(item));
+    }
+    expect(commands(app)).toEqual([
+      { firmware: "RX42" }, { calibration: paired.persistentId }, { firmware: paired.persistentId },
+    ]);
+  });
+
+  test("Receiver success expires after four seconds but errors stay until dismissed", async () => {
+    const app = await workspace({ failAction: true }, false, { clock: {}, reducedMotion: true });
+    const feedback = "id:devices-feedback-RX42";
+    await app.press("id:devices-identify-all-RX42");
+    expect(app.texts(feedback)).toEqual(["devices-command-sent devices-identify"]);
+    await app.clock!.runFor(3_999);
+    expect(app.shows(feedback)).toBe(true);
+    await app.clock!.runFor(1);
+    expect(app.shows(feedback)).toBe(false);
+    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
+    expect(app.accessibility(feedback)?.role).toBe("alert");
+    await app.clock!.runFor(5_000);
+    expect(app.texts(feedback)).toEqual(["devices-error-timeout"]);
+    expect(app.shows("id:devices-error")).toBe(false);
+    await app.press("label:devices-dismiss");
+    expect(app.shows(feedback)).toBe(false);
+  });
+
+  test("Paired rows identify directly but name the tracker before sleep or unpair", async () => {
+    const app = await workspace();
+    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
+    expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }]);
+    for (const action of ["sleep", "unpair"]) {
+      const button = `id:devices-paired-${action}-${paired.persistentId}`;
+      app.onDialog(() => "settings-profiles-cancel");
+      const count = commands(app).length;
+      const menu = `id:devices-paired-more-${paired.persistentId}`;
+      expect(app.shows(button)).toBe(false);
+      await app.press(menu);
+      await app.press(button);
+      expect(app.shows(button)).toBe(false);
+      expect(app.dialogs().at(-1)?.message).toContain(`devices-${action}-warning Left ankle`);
+      expect(commands(app)).toHaveLength(count);
+      app.onDialog(() => `devices-${action}`);
+      await app.press(menu);
+      await app.press(button);
+      expect(commands(app)[count]).toEqual({ tracker: { target: tracker.target, action: action === "sleep" ? "enterWomSleep" : "unpair" } });
+    }
+  });
+
+  test("Legacy and clear-only v3 receivers explain pairing limits without unsupported controls", async () => {
+    const app = await workspace();
+    const legacy: ReceiverManagementSnapshot = {
+      ...receiver, capabilities: {
+        ...receiver.capabilities, family: "slimeNrfLegacy", pairing: "physicalButtonOnly", channel: "none",
+        rssiScan: "unsupported", autoChannel: "unsupported", actions: { reboot: false, enterDfu: false, relayDiag: false, clearAllPairings: false },
+        remoteTrackerCommands: { ...receiver.capabilities.remoteTrackerCommands, identify: false, womSleep: false },
+      },
+    };
+    await update(app, legacy);
+    expect(app.shows("devices-pair-physical")).toBe(true);
+    for (const action of ["pair", "channel", "more", "identify-all", "sleep-all"]) {
+      expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
+    }
+    await update(app, { ...legacy, capabilities: {
+      ...legacy.capabilities, family: "slimeNrfV3", pairing: "clearOnlyV3",
+      actions: { ...legacy.capabilities.actions, clearAllPairings: true },
+      channels: { ...legacy.capabilities.channels, remoteForwarded: true },
+    } });
+    expect(app.shows("devices-pair-clear-only")).toBe(true);
+    expect(app.shows("devices-remote-forwarded")).toBe(true);
+    expect(app.shows("id:devices-pair-RX42")).toBe(false);
+    await app.press("id:devices-more-RX42");
+    expect(app.shows("id:devices-clearAllPairings-RX42")).toBe(true);
+    expect(app.shows("id:devices-reboot-RX42")).toBe(false);
+  });
+
+  test("External trackers are read-only even when the source reports tracker controls", async () => {
+    const app = await workspace();
+    await app.host.send("snapshot", { ...empty, trackers: [{
+      ...tracker, persistentId: "Chest (OSC)", target: null, capabilities: {
+        ...tracker.capabilities, family: { external: "OSC" }, link: "external",
+        firmwareUpdate: { ...tracker.capabilities.firmwareUpdate, espArduinoOta: "available" },
+      },
+    }] });
+    expect(app.shows("Chest (OSC)")).toBe(true);
+    expect(app.shows("devices-external-hint")).toBe(true);
+    expect(app.shows("id:devices-tracker-details-Chest (OSC)")).toBe(false);
+    expect(app.shows("id:devices-firmware-Chest (OSC)")).toBe(false);
+    expect(app.shows("id:devices-pair-RX42")).toBe(false);
+  });
+
+  test("USB, UF2, OpenDFU and Wi-Fi shortcuts retain the device identity", async () => {
+    const app = await workspace();
+    const wifiId = "udp:192.168.0.8:0";
+    const devices: DeviceManagementSnapshot = {
+      receivers: [], trackers: [{ ...tracker, persistentId: wifiId, target: null, capabilities: {
+        ...tracker.capabilities, family: "espWifi", link: { wifiUdp: { host: "192.168.0.8" } },
+        firmwareUpdate: { ...tracker.capabilities.firmwareUpdate, esbApp: false, esbBootloader: false, espArduinoOta: "available" },
+      } }],
+      untrackedDevices: [
+        { wiredUsbTracker: { identity: "USB42", portId: "usb", portGen: 7, capabilities: {
+          ...tracker.capabilities, family: "slimeNrfUsbDirect", link: { directUsb: { portId: "usb" } },
+          firmwareUpdate: { ...tracker.capabilities.firmwareUpdate, uf2: "available" },
+        } } },
+        { uf2Volume: { volumeIdentity: "BOOT", boardId: "Chrysalis" } },
+        { openDfuBootloader: { identity: "DFU42", portId: "usb2" } },
+      ],
+    };
+    await app.host.send("snapshot", devices);
+    expect(app.shows("Chrysalis")).toBe(true);
+    await app.press("id:devices-calibrate-USB42");
+    for (const id of ["USB42", "BOOT", "DFU42"]) await app.press(`id:devices-firmware-${id}`);
+    await app.press("id:devices-wifi-setup");
+    await app.press(`id:devices-firmware-${wifiId}`);
+    expect(app.shows(`id:devices-tracker-details-${wifiId}`)).toBe(false);
+    await app.host.send("trackers", [{
+      ...live, dongleId: null, identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "192.168.0.8", sensorIndex: 0 } },
+    }]);
+    await app.press(`id:devices-tracker-details-${wifiId}`);
+    expect(commands(app)).toEqual([
+      { calibration: "USB42" }, { firmware: "USB42" }, { firmware: "BOOT" }, { firmware: "DFU42" }, "wifi",
+      { firmware: wifiId }, { tracker: wifiId },
+    ]);
+  });
+
+  test("Wi-Fi and unassigned trackers show engine status unless management reports them offline", async () => {
+    const app = await workspace();
+    const host = "192.168.0.8";
+    const wifi = {
+      ...tracker, persistentId: `udp:${host}:0`, target: null,
+      capabilities: { ...tracker.capabilities, family: "espWifi", link: { wifiUdp: { host } } },
+    };
+    await app.host.send("snapshot", { ...empty, trackers: [wifi, tracker] });
+    await app.host.send("trackers", [
+      { ...live, status: { kind: "Active", status: "Sleeping" } },
+      { ...otherLive, dongleId: null, status: { kind: "Active", status: "TimedOut" },
+        identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: host, sensorIndex: 0 } } },
+    ]);
+    expect(app.texts("id:devices-wifi")[0]).toContain("tracker-status-timed_out");
+    expect(app.texts("id:devices-unassigned")[0]).toContain("tracker-status-sleeping");
+    await app.host.send("snapshot", { ...empty, trackers: [wifi, tracker].map(row => ({ ...row, online: false })) });
+    for (const row of [wifi, tracker]) {
+      expect(app.texts(`id:devices-tracker-${row.persistentId}`)[0]).toContain("tracker-status-disconnected");
+      expect(app.shows(`id:devices-tracker-details-${row.persistentId}`)).toBe(true);
+    }
+  });
+
+  test("Overview polls active operations at their own cadence and clears both badges on completion", async () => {
+    const app = await workspace({}, false, { clock: {} });
+    const calibration = "id:devices-tab-calibration";
+    const firmware = "id:devices-tab-firmware";
+    await app.host.send("operations", true);
+    expect(app.texts(calibration)).toEqual(["devices-tab-active devices-tab-calibration"]);
+    expect(app.texts(firmware)).toEqual(["devices-tab-active devices-tab-firmware"]);
+    await app.clock!.runFor(499);
+    expect(commands(app)).toEqual(["firmware"]);
+    await app.clock!.runFor(1);
+    expect(commands(app)).toEqual(["firmware", { poll: 42 }]);
+    await app.clock!.runFor(499);
+    expect(commands(app)).toHaveLength(2);
+    await app.host.send("operations", false);
+    await app.clock!.runFor(1);
+    expect(app.texts(calibration)).toEqual(["devices-tab-calibration"]);
+    expect(app.texts(firmware)).toEqual(["devices-tab-firmware"]);
+    await app.clock!.runFor(2000);
+    expect(commands(app)).toHaveLength(4);
+  });
+
+  test("Leaving Firmware retries a stale queue and marks the tab active only after recovery", async () => {
+    const app = await workspace({ retryFirmware: true }, false, { clock: {} });
+    const firmware = "id:devices-tab-firmware";
+    await app.press(firmware);
+    await app.host.send("operations", true);
+    await app.press("id:devices-tab-calibration");
+    expect(app.texts(firmware)).toEqual(["devices-tab-firmware"]);
+    expect(commands(app)).toEqual(["firmware"]);
+    await app.clock!.runFor(1000);
+    expect(commands(app)).toEqual(["firmware", "firmware"]);
+    expect(app.texts(firmware)).toEqual(["devices-tab-active devices-tab-firmware"]);
+  });
+
+  test("Calibration retains poses confirmed off-tab after the tracker starts fitting", async () => {
+    const app = await workspace({}, false, { clock: {} });
+    const calibration = "id:devices-tab-calibration";
+    await app.press(calibration);
+    await app.host.send("operations", true);
+    await app.press("id:devices-tab-overview");
+    await app.clock!.runFor(1000);
+    await app.press(calibration);
+    expect(app.shows("devices-cal-phase-fit")).toBe(true);
+    expect(app.shows("devices-cal-poses 8")).toBe(true);
+  });
+
+  test("Workspace delegates polling to the selected tab and releases both timers on unmount", async () => {
+    const app = await workspace({}, false, { clock: {} });
+    await app.host.send("operations", true);
+    await app.press("id:devices-tab-firmware");
+    await app.clock!.runFor(1000);
+    expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }]);
+    await app.press("id:devices-tab-calibration");
+    await app.clock!.runFor(1000);
+    expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }, "firmware"]);
+    await app.press("id:devices-tab-overview");
+    await app.host.send("unmount");
+    await app.clock!.runFor(2000);
+    expect(commands(app)).toHaveLength(4);
+  });
+
+  test("Only desktop developer mode can open and retain the developer tab", async () => {
+    const app = await workspace();
+    expect(app.shows("id:devices-tab-dev-tools")).toBe(false);
+    expect(app.shows("id:devices-overview >> id:devices-beta-notice")).toBe(true);
+    await app.press("id:devices-tab-calibration");
+    expect(app.shows("Calibration content")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(false);
+    expect(app.shows("id:devices-beta-badge")).toBe(true);
+    await app.press("id:devices-tab-firmware");
+    expect(app.shows("Firmware content")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(false);
+    await app.host.send("developer", true);
+    await app.press("id:devices-tab-dev-tools");
+    expect(app.shows("Developer content")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(false);
+    expect(app.shows("id:devices-beta-badge")).toBe(true);
+    await app.host.send("developer", false);
+    expect(app.shows("Developer content")).toBe(false);
+    expect(app.shows("id:devices-overview")).toBe(true);
+    const mobile = await workspace({}, true);
+    await mobile.host.send("developer", true);
+    expect(mobile.shows("id:devices-tab-overview")).toBe(true);
+    expect(mobile.shows("id:devices-tab-dev-tools")).toBe(false);
+    expect(mobile.shows("id:devices-console")).toBe(false);
+  });
+
+  for (const fontScale of [1, 1.5]) {
+    test(`Narrow receiver and tracker controls fit at ${fontScale * 100}% text size`, async () => {
+      const app = await workspace({ labels: {
+        "overlay-details": "Details", "dongle-status-connected": "Connected",
+        "devices-identify": "Identify", "devices-sleep": "Sleep", "devices-unpair": "Unpair",
+      } }, true, { fontScale });
+      const menu = app.layout("id:devices-more-RX42")!;
+      const details = app.layout("id:devices-details-RX42")!;
+      expect(menu.x).toBeGreaterThan(details.x);
+      expect(menu.y + menu.height / 2).toBe(details.y + details.height / 2);
+      const card = app.layout("id:devices-receiver-RX42")!;
+      for (const id of ["paired-identify", "tracker-details", "paired-more"]) {
+        const button = app.layout(`id:devices-${id}-${paired.persistentId}`)!;
+        expect(button.x).toBeGreaterThanOrEqual(card.x);
+        expect(button.x + button.width).toBeLessThan(card.x + card.width);
+        expect(button.height).toBeGreaterThanOrEqual(48);
+      }
+      await app.press(`id:devices-paired-more-${paired.persistentId}`);
+      for (const id of ["sleep", "unpair"]) {
+        const button = app.layout(`id:devices-paired-${id}-${paired.persistentId}`)!;
+        expect(button.clipped).toBe(false);
+        expect(button.height).toBeGreaterThanOrEqual(48);
+      }
+    });
+  }
+
+  test("A cached empty snapshot offers setup; refresh recovers after inspection fails", async () => {
+    const app = await workspace({ cached: true });
+    await app.press("id:devices-wifi-connect");
+    await app.press("id:devices-remote");
+    expect(commands(app)).toEqual(["wifi", "remote"]);
+    await app.press("id:devices-empty-refresh");
+    expect(app.shows("Desk receiver")).toBe(true);
+    const retry = await workspace({ retry: true, empty: true });
+    await retry.waitFor("devices-error-timeout");
+    expect(retry.accessibility("id:devices-error >> role:alert")?.name).toBe("devices-error-timeout");
+    expect(retry.count("id:devices-refresh")).toBe(1);
+    await retry.press("id:devices-tab-calibration");
+    await retry.press("id:devices-refresh");
+    expect(retry.shows("id:devices-error")).toBe(false);
+    expect(retry.shows("Calibration content")).toBe(true);
+    await retry.press("id:devices-tab-overview");
+    expect(retry.shows("id:devices-empty")).toBe(true);
+  });
+
+  const stopPairing = { receiver: { receiverSerial: "RX42", action: "stopPairing" } };
+  const startUnlimited = { receiver: { receiverSerial: "RX42", action: { startPairing: { targetCount: null } } } };
+  const identifyArrival = `id:devices-identify-${paired.persistentId}`;
+  const arrivalDetails = `id:devices-pair-details-${paired.persistentId}`;
+
+  test("Binary pairing limits the target to free slots and blocks a full receiver", async () => {
+    const app = await workspace();
+    const slots = (maxSlots: number) => update(app, {
+      ...receiver, capabilities: { ...receiver.capabilities, pairing: { fullBinary: { maxSlots } } },
+    });
+    await slots(1);
+    await app.press("id:devices-pair-RX42");
+    expect(app.shows("devices-pair-full 1")).toBe(true);
+    expect(app.shows("id:devices-pair-count")).toBe(false);
+    expect(app.shows("id:devices-pair-start")).toBe(false);
+    await slots(3);
+    await app.press("id:devices-pair-count");
+    expect(app.shows("text:3")).toBe(false);
+    await app.press("text:2");
+    await slots(2);
+    await app.press("id:devices-pair-start");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: { startPairing: { targetCount: 1 } } } },
+    ]);
+  });
+
+  test("Authoritative occupancy leaves one slot free despite a full historical count", async () => {
+    const dongleId = "engine-RX42";
+    const app = await workspace();
+    await app.host.send("dongles", [{ id: dongleId, connected: true, pairedCount: 16 }]);
+    const rx = { ...receiver, dongleId, capabilities: { ...receiver.capabilities, pairing: { fullBinary: { maxSlots: 16 } } } };
+    await update(app, { ...rx, pairedSlotCount: null });
+    await app.press("id:devices-pair-RX42");
+    expect(app.shows("devices-pair-full 16")).toBe(true);
+    await update(app, { ...rx, pairedSlotCount: 0 });
+    expect(app.shows("devices-pair-slots 0 16")).toBe(true);
+    await update(app, { ...rx, pairedSlotCount: 15 });
+    expect(app.shows("devices-pair-slots 15 16")).toBe(true);
+    await app.press("id:devices-pair-count");
+    expect(app.shows("text:2")).toBe(false);
+    await app.press("text:1");
+    await app.press("id:devices-pair-start");
+    expect(commands(app)).toEqual([{ receiver: { receiverSerial: "RX42", action: { startPairing: { targetCount: 1 } } } }]);
+  });
+
+  test("Console pairing offers up to 16 new trackers regardless of occupied slots", async () => {
+    const app = await workspace();
+    await update(app, { ...receiver, capabilities: { ...receiver.capabilities, pairing: "consoleOnly" } });
+    await app.press("id:devices-pair-RX42");
+    await app.press("id:devices-pair-count");
+    await app.scroll("text:2", 1000);
+    expect(app.shows("text:17")).toBe(false);
+    await app.press("text:16");
+    await app.press("id:devices-pair-start");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: { startPairing: { targetCount: 16 } } } },
+    ]);
+  });
+
+  test("Unlimited pairing retains arrivals and enables Identify only after Stop succeeds", async () => {
+    const app = await workspace();
+    await app.press("id:devices-pair-RX42");
+    expect(app.texts("id:devices-pair-receiver")).toEqual(["Desk receiver"]);
+    expect(app.shows("devices-pair-slots 1 20")).toBe(true);
+    await app.press("id:devices-pair-start");
+    await update(app, active);
+    await app.waitFor("text:00:01:02:03:AB:CE");
+    expect(app.shows("devices-pair-slot 4")).toBe(true);
+    expect(app.shows(`text:${paired.persistentId}`)).toBe(true);
+    expect(app.enabled(identifyArrival)).toBe(false);
+    expect(app.shows("devices-pair-identify-hint")).toBe(true);
+    expect(app.shows(arrivalDetails)).toBe(false);
+    await app.press("id:devices-pair-stop");
+    expect(app.enabled(identifyArrival)).toBe(true);
+    expect(app.shows("devices-pair-identify-hint")).toBe(false);
+    await update(app, receiver);
+    await app.press(identifyArrival);
+    await app.press("id:devices-pair-close");
+    expect(commands(app)).toEqual([startUnlimited, stopPairing, { tracker: { target: tracker.target, action: "identify" } }]);
+  });
+
+  test("An accepted Stop keeps pairing open and retryable until the receiver confirms completion", async () => {
+    const app = await workspace({ accepted: true });
+    await update(app, active);
+    await app.press("id:devices-pair-RX42");
+    for (const path of ["Stop", "Close", "Escape", "Backdrop"]) {
+      if (path === "Stop") await app.press("id:devices-pair-stop");
+      if (path === "Close") await app.press("id:devices-pair-close");
+      if (path === "Escape") await app.keyboard.press("escape");
+      if (path === "Backdrop") await app.press("id:devices-pair-backdrop", { position: { x: 8, y: 8 } });
+      if (path === "Stop") await update(app, receiver);
+      expect(app.shows("id:devices-pair-close")).toBe(true);
+      expect(app.enabled("id:devices-pair-stop")).toBe(true);
+      expect(app.shows("devices-pair-identify-hint")).toBe(true);
+      expect(app.enabled(identifyArrival)).toBe(false);
+      expect(app.shows(arrivalDetails)).toBe(false);
+    }
+    await update(app, { ...receiver, pairing: "completed" });
+    expect(app.shows("devices-pair-completed")).toBe(true);
+    expect(app.enabled(identifyArrival)).toBe(true);
+    expect(app.shows(arrivalDetails)).toBe(true);
+    await app.press("id:devices-pair-close");
+    expect(app.shows("id:devices-pair-close")).toBe(false);
+    expect(commands(app)).toEqual([stopPairing, stopPairing, stopPairing, stopPairing]);
+  });
+
+  test("Completed pairing opens only a live arrival and closes without stopping again", async () => {
+    const app = await workspace();
+    await update(app, active);
+    await app.press("id:devices-pair-RX42");
+    await app.host.send("trackers", [otherLive]);
+    await update(app, { ...receiver, pairing: "completed" });
+    expect(app.shows("devices-pair-completed")).toBe(true);
+    expect(app.enabled(identifyArrival)).toBe(true);
+    expect(app.shows(arrivalDetails)).toBe(false);
+    await app.press(identifyArrival);
+    await app.host.send("trackers", [live]);
+    await app.press(arrivalDetails);
+    expect(app.shows("id:devices-pair-close")).toBe(false);
+    expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }, { tracker: paired.persistentId }]);
+  });
+
+  test("Reaching the pairing target prompts Stop and completion retains each final arrival once", async () => {
+    const app = await workspace();
+    const session = { receiverSerial: receiver.serial, startedAtMs: 15, targetCount: 1, newlyPaired: [] };
+    await update(app, { ...receiver, pairing: { active: session } });
+    await app.press("id:devices-pair-RX42");
+    expect(app.shows("devices-pair-target-reached")).toBe(false);
+    await update(app, { ...receiver, pairing: { active: { ...session, newlyPaired: [paired] } } });
+    expect(app.shows("devices-pair-target-reached")).toBe(true);
+    expect(app.shows("devices-pair-identify-hint")).toBe(false);
+    expect(app.enabled("id:devices-pair-stop")).toBe(true);
+    await app.host.send("trackers", [live, otherLive]);
+    await update(app, { ...receiver, pairing: "completed", lastPaired: [paired, other] });
+    expect(app.shows("devices-pair-target-reached")).toBe(false);
+    expect(app.count(identifyArrival)).toBe(1);
+    await app.press(`id:devices-identify-${other.persistentId}`);
+    await app.press(`id:devices-pair-details-${other.persistentId}`);
+    expect(commands(app)).toEqual([{ tracker: { target: second.target, action: "identify" } }, { tracker: other.persistentId }]);
+  });
+
+  test("Stop survives an idle snapshot, retries on timeout and merges the last arrival before acknowledgement", async () => {
+    const app = await workspace({ delayStop: true });
+    await update(app, active);
+    await app.press("id:devices-pair-RX42");
+    expect(app.shows("devices-pair-target-reached")).toBe(false);
+    await app.press("id:devices-pair-stop");
+    await update(app, receiver);
+    await app.host.send("stopResult", false);
+    expect(app.shows("devices-error-timeout")).toBe(true);
+    expect(app.enabled("id:devices-pair-stop")).toBe(true);
+    expect(app.enabled(identifyArrival)).toBe(false);
+    await app.press("id:devices-pair-stop");
+    await app.host.send("trackers", [live, otherLive]);
+    await update(app, { ...receiver, lastPaired: [other] });
+    await app.host.send("stopResult", true);
+    expect(app.enabled(identifyArrival)).toBe(true);
+    expect(app.shows("devices-error-timeout")).toBe(false);
+    await app.press(`id:devices-identify-${other.persistentId}`);
+    await app.press(`id:devices-pair-details-${other.persistentId}`);
+    expect(commands(app)).toEqual([stopPairing, stopPairing, { tracker: { target: second.target, action: "identify" } }, { tracker: other.persistentId }]);
+  });
+
+  test("A final snapshot after Stop updates retained results and a new pairing starts empty", async () => {
+    const app = await workspace();
+    await update(app, active);
+    await app.press("id:devices-pair-RX42");
+    await app.press("id:devices-pair-stop");
+    await update(app, { ...receiver, lastPaired: [other] });
+    expect(app.enabled(identifyArrival)).toBe(true);
+    expect(app.enabled(`id:devices-identify-${other.persistentId}`)).toBe(true);
+    await app.press("id:devices-pair-start");
+    expect(app.shows(identifyArrival)).toBe(false);
+    expect(app.shows(`id:devices-identify-${other.persistentId}`)).toBe(false);
+    expect(commands(app)).toEqual([stopPairing, startUnlimited]);
+  });
+
+  test("Closing during Start waits for acknowledgement and a single successful Stop", async () => {
+    const app = await workspace({ delayStart: true, delayStop: true, accepted: true });
+    await app.press("id:devices-pair-RX42");
+    await app.press("id:devices-pair-count");
+    await app.press("text:2");
+    await app.press("id:devices-pair-start");
+    await app.press("id:devices-pair-close");
+    await app.keyboard.press("escape");
+    const startTwo = { receiver: { receiverSerial: "RX42", action: { startPairing: { targetCount: 2 } } } };
+    expect(commands(app)).toEqual([startTwo]);
+    expect(app.shows("id:devices-pair-close")).toBe(true);
+    await app.host.send("ack");
+    expect(app.shows("id:devices-pair-close")).toBe(true);
+    await app.host.send("stopResult", true);
+    expect(app.shows("id:devices-pair-close")).toBe(false);
+    expect(commands(app)).toEqual([startTwo, stopPairing]);
+  });
+
+  test("Unmounting the receiver during Start stops pairing once after acknowledgement", async () => {
+    const app = await workspace({ delayStart: true, accepted: true });
+    await app.press("id:devices-pair-RX42");
+    await app.press("id:devices-pair-start");
+    await app.host.send("snapshot", empty);
+    expect(app.shows("id:devices-pair-close")).toBe(false);
+    expect(commands(app)).toEqual([startUnlimited]);
+    await app.host.send("ack");
+    expect(commands(app)).toEqual([startUnlimited, stopPairing]);
+  });
+
+  for (const path of ["Close", "Escape", "Backdrop"]) {
+    test(`${path} waits for pairing to stop and allows retry after a timeout`, async () => {
+      const app = await workspace({ delayStop: true });
+      await update(app, active);
+      await app.press("id:devices-pair-RX42");
+      if (path === "Close") await app.press("id:devices-pair-close");
+      if (path === "Escape") await app.keyboard.press("escape");
+      if (path === "Backdrop") await app.press("id:devices-pair-backdrop", { position: { x: 8, y: 8 } });
+      expect(commands(app)).toEqual([stopPairing]);
+      expect(app.shows("id:devices-pair-close")).toBe(true);
+      expect(app.enabled(identifyArrival)).toBe(false);
+      await update(app, receiver);
+      await app.host.send("stopResult", false);
+      expect(app.shows("devices-error-timeout")).toBe(true);
+      expect(app.enabled("id:devices-pair-stop")).toBe(true);
+      await app.press("id:devices-pair-stop");
+      await app.press("id:devices-pair-close");
+      await app.keyboard.press("escape");
+      expect(app.shows("id:devices-pair-close")).toBe(true);
+      await app.host.send("stopResult", true);
+      expect(app.shows("id:devices-pair-close")).toBe(false);
+      expect(commands(app)).toEqual([stopPairing, stopPairing]);
+    });
+  }
+
+  test("Going offline clears accepted pairing starts and stops and ignores stale active snapshots", async () => {
+    const app = await workspace({ accepted: true });
+    await app.press("id:devices-pair-RX42");
+    await app.press("id:devices-pair-start");
+    expect(app.shows("id:devices-pair-stop")).toBe(true);
+    await update(app, { ...receiver, online: false });
+    expect(app.shows("devices-pair-offline")).toBe(true);
+    expect(app.shows("id:devices-pair-stop")).toBe(false);
+    await update(app, receiver);
+    expect(app.enabled("id:devices-pair-start")).toBe(true);
+    await app.press("id:devices-pair-start");
+    await app.press("id:devices-pair-stop");
+    expect(app.enabled("id:devices-pair-stop")).toBe(true);
+    await update(app, { ...active, online: false });
+    expect(app.shows("id:devices-pair-stop")).toBe(false);
+    expect(app.shows("id:devices-pair-start")).toBe(false);
+    await app.press("id:devices-pair-close");
+    expect(app.shows("id:devices-pair-close")).toBe(false);
+    expect(commands(app)).toEqual([startUnlimited, startUnlimited, stopPairing]);
+  });
+
+  test("RSSI progress becomes a measured chart and the recommendation switches all online trackers", async () => {
+    const app = await workspace();
+    await app.press("id:devices-channel-RX42");
+    await app.press("id:devices-scan-start");
+    await update(app, { ...receiver, rssiScan: { scanning: scan } });
+    expect(app.shows("devices-scan-running")).toBe(true);
+    expect(app.shows("devices-scan-count 2")).toBe(true);
+    expect(app.shows("devices-channel-current 12")).toBe(true);
+    expect(app.shows("devices-scan-progress 35")).toBe(false);
+    expect(app.enabled("id:devices-scan-start")).toBe(false);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    expect(app.shows("id:devices-scan-apply")).toBe(false);
+    await update(app, { ...receiver, rssiScan: { complete: { ...scan, recommendedChannel: 35 } } });
+    expect(app.shows("devices-scan-running")).toBe(false);
+    expect(app.enabled("id:devices-scan-start")).toBe(true);
+    expect(app.shows("devices-scan-excluded 7")).toBe(true);
+    expect(app.layout("id:devices-sample-12")!.height).toBeGreaterThan(app.layout("id:devices-sample-35")!.height);
+    await app.press("id:devices-scan-apply");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: "startRssiScan" } },
+      { receiver: { receiverSerial: "RX42", action: { setChannel: { scope: "coordinatedAll", channel: 35 } } } },
+    ]);
+    await update(app, { ...receiver, rssiScan: { complete: { ...scan, recommendedChannel: 7 } } });
+    expect(app.shows("id:devices-scan-apply")).toBe(false);
+    await update(app, { ...receiver, rssiScan: { failed: { reason: "Disconnected" } } });
+    expect(app.shows("devices-scan-failed Disconnected")).toBe(true);
+    expect(app.enabled("id:devices-scan-start")).toBe(true);
+  });
+
+  test("RSSI uses the severity thresholds and a stable hover strip for measured, skipped and unsampled channels", async () => {
+    const app = await workspace();
+    const peaks: Record<number, number> = { 12: -36, 20: -85, 21: -84, 22: -65, 23: -64, 35: -94 };
+    const samples = [];
+    for (let channel = 2; channel <= 80; channel++) {
+      if (channel === 7 || channel === 8) continue;
+      samples.push({ channel, peakDbm: peaks[channel] ?? -90 + (channel % 19) });
+    }
+    await update(app, { ...receiver, rssiScan: { complete: { ...scan, samples, recommendedChannel: 35 } } });
+    await app.press("id:devices-channel-RX42");
+    const colors = DANGOFBT_THEMES["dango-dark"].colors;
+    for (const [channel, token] of [[20, "success"], [21, "warning"], [22, "warning"], [23, "destructive"]] as const) {
+      expect(app.viewStyle(`id:devices-sample-${channel}`)?.backgroundColor?.toLowerCase()).toBe(`${colors[token].toLowerCase()}ff`);
+    }
+    for (const channel of [1, 6, 11]) expect(app.shows(`devices-scan-wifi ${channel}`)).toBe(true);
+    const readout = () => app.texts("id:devices-scan-readout").join("");
+    const top = app.layout("id:devices-scan-plot")!.y;
+    expect(readout()).toContain("devices-scan-quiet-limit");
+    await app.hover("id:devices-sample-35");
+    for (const text of ["devices-scan-channel 35 2435", "devices-scan-peak -94", "devices-scan-quiet", "devices-scan-best", "devices-scan-fill"]) {
+      expect(readout()).toContain(text);
+    }
+    expect(app.viewStyle("id:devices-sample-35")?.opacity).toBe(1);
+    expect(app.viewStyle("id:devices-sample-12")?.opacity).toBe(0.75);
+    expect(app.layout("id:devices-scan-plot")!.y).toBe(top);
+    await app.hover("id:devices-bin-12");
+    expect(readout()).toContain("devices-scan-current");
+    expect(readout()).toContain("devices-scan-strong");
+    await app.hover("id:devices-bin-7");
+    expect(readout()).toContain("devices-scan-skipped");
+    await app.hover("id:devices-bin-8");
+    expect(readout()).toContain("devices-scan-unmeasured");
+    expect(readout()).not.toContain("devices-scan-fill");
+    await app.hover("id:devices-scan-start");
+    expect(readout()).toContain("devices-scan-inspect");
+    expect(app.viewStyle("id:devices-sample-12")?.opacity).toBe(1);
+    expect(app.layout("id:devices-scan-plot")!.y).toBe(top);
+  });
+
+  test("Resizing the RSSI plot remaps a stationary pointer and a click fills the displayed channel", async () => {
+    const app = await workspace({}, false, { width: 600, height: 1800 });
+    const samples = [12, 13, 14].map((channel) => ({ channel, peakDbm: -82 }));
+    await update(app, { ...receiver, rssiScan: { complete: {
+      ...scan, channelRange: [12, 14], samples, excludedChannels: [], recommendedChannel: null,
+    } } });
+    await app.press("id:devices-channel-RX42");
+    const plot = "id:devices-scan-plot";
+    const bin = app.layout("id:devices-bin-14")!;
+    const x = bin.x + bin.width / 2 - app.layout(plot)!.x;
+    await app.hover("id:devices-bin-14");
+    expect(app.texts("id:devices-scan-readout").join("")).toContain("devices-scan-channel 14 2414");
+    await app.setViewport(1024, 1800);
+    const middle = app.layout("id:devices-bin-13")!;
+    const point = app.layout(plot)!.x + x;
+    expect(point).toBeGreaterThan(middle.x);
+    expect(point).toBeLessThan(middle.x + middle.width);
+    expect(app.texts("id:devices-scan-readout").join("")).toContain("devices-scan-channel 13 2413");
+    await app.press(plot, { position: { x, y: 60 } });
+    expect(app.value("id:devices-channel-input")).toBe("13");
+  });
+
+  test("RSSI follows the latest keyboard or pointer movement and Enter fills the visible bin", async () => {
+    const app = await workspace();
+    await update(app, { ...receiver, rssiScan: { complete: {
+      ...scan, channelRange: [12, 35], excludedChannels: [], recommendedChannel: 35,
+    } } });
+    await app.press("id:devices-channel-RX42");
+    const readout = () => app.texts("id:devices-scan-readout").join("");
+    await app.hover("id:devices-bin-20");
+    await app.press("id:devices-bin-20");
+    await app.hover("id:devices-scan-start");
+    expect(readout()).toContain("devices-scan-inspect");
+    await app.keyboard.press("end");
+    expect(readout()).toContain("devices-scan-channel 35 2435");
+    await app.hover("id:devices-bin-12");
+    expect(readout()).toContain("devices-scan-channel 12 2412");
+    await app.keyboard.press("left");
+    expect(readout()).toContain("devices-scan-channel 34 2434");
+    await app.keyboard.press("right");
+    await app.hover("id:devices-bin-12");
+    expect(readout()).toContain("devices-scan-channel 35 2435");
+    await app.keyboard.press("enter");
+    expect(app.value("id:devices-channel-input")).toBe("35");
+    await app.hover("id:devices-bin-20");
+    expect(readout()).toContain("devices-scan-channel 20 2420");
+    await app.keyboard.press("home");
+    expect(readout()).toContain("devices-scan-channel 12 2412");
+    await app.keyboard.press("end");
+    expect(readout()).toContain("devices-scan-channel 35 2435");
+    await app.hover("id:devices-scan-start");
+    await app.keyboard.press("escape");
+    expect(readout()).toContain("devices-scan-inspect");
+    await app.keyboard.press("home");
+    expect(readout()).toContain("devices-scan-channel 12 2412");
+    await app.clear("id:devices-channel-input");
+    expect(readout()).toContain("devices-scan-inspect");
+  });
+
+  test("Narrow RSSI readouts at 150% keep the channel hint above the plot and select the edge bins", async () => {
+    const hint = "Click a measured channel to fill its number, then apply it to switch the receiver and online trackers.";
+    const strength = "Strong interference";
+    const app = await workspace({ large: true, light: true, labels: {
+      "devices-scan-inspect": hint, "devices-scan-strong": strength, "devices-scan-wifi": "Wi-Fi { $channel }",
+    } }, false, { width: 390, height: 2400, clock: {}, reducedMotion: true });
+    const samples = [{ channel: 1, peakDbm: -60 }, { channel: 80, peakDbm: -90 }];
+    await update(app, { ...receiver, rssiScan: { complete: {
+      ...scan, channelRange: [1, 80], samples, excludedChannels: [7, 8, 9], recommendedChannel: 80,
+    } } });
+    await app.press("id:devices-channel-RX42");
+    const text = app.layout(`text:${hint}`)!;
+    expect(text.y + text.height).toBeLessThanOrEqual(app.layout("id:devices-scan-plot")!.y);
+    await app.hover("id:devices-bin-1");
+    expect(app.texts("id:devices-scan-readout").join("")).toContain("devices-scan-channel 1 2401");
+    const readout = app.layout("id:devices-scan-readout")!;
+    const level = app.layout(`text:${strength}`)!;
+    expect(level.x + level.width).toBeLessThanOrEqual(readout.x + readout.width);
+    expect(level.y + level.height).toBeLessThanOrEqual(readout.y + readout.height);
+    await app.press("id:devices-bin-80");
+    expect(app.value("id:devices-channel-input")).toBe("80");
+    expect(app.shows("devices-channel-filled 80")).toBe(true);
+    await app.clock!.runFor(3000);
+    expect(app.shows("devices-channel-filled 80")).toBe(false);
+    expect(app.value("id:devices-channel-input")).toBe("80");
+  });
+
+  test("Picking a measured channel only fills the draft; excluded, unsampled and out-of-range bins never overwrite it", async () => {
+    const app = await workspace();
+    const rx = { ...receiver, capabilities: { ...receiver.capabilities, channel: { coordinatedAll: { min: 2, max: 40 } } } };
+    const data = { ...scan, samples: [...scan.samples, { channel: 7, peakDbm: -50 }, { channel: 80, peakDbm: -91 }] };
+    await update(app, { ...rx, rssiScan: { scanning: data } });
+    await app.press("id:devices-channel-RX42");
+    await app.press("id:devices-sample-35");
+    expect(app.value("id:devices-channel-input")).toBe("35");
+    expect(app.shows("devices-channel-filled 35")).toBe(true);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    await update(app, { ...rx, rssiScan: { complete: { ...data, recommendedChannel: 12 } } });
+    await app.clear("id:devices-channel-input");
+    expect(app.shows("devices-channel-filled 35")).toBe(false);
+    expect(app.shows("Enter a whole number from 2 to 40.")).toBe(true);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    await app.type("id:devices-channel-input", "7");
+    expect(app.shows("devices-channel-invalid-excluded 7")).toBe(true);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    await app.press("id:devices-sample-35");
+    expect(app.shows("devices-channel-invalid-excluded 7")).toBe(false);
+    expect(app.shows("devices-channel-filled 35")).toBe(true);
+    for (const channel of [7, 8, 80]) await app.press(`id:devices-bin-${channel}`);
+    expect(app.value("id:devices-channel-input")).toBe("35");
+    expect(commands(app)).toEqual([]);
+    await app.press("id:devices-channel-apply");
+    expect(app.shows("devices-channel-filled 35")).toBe(false);
+    expect(commands(app)).toEqual([{ receiver: { receiverSerial: "RX42", action: { setChannel: { scope: "coordinatedAll", channel: 35 } } } }]);
+  });
+
+  test("Collapsing channel settings preserves the draft, local scope and in-flight command", async () => {
+    const app = await workspace({ delayChannel: true });
+    const toggle = "id:devices-channel-RX42";
+    await app.press(toggle);
+    await app.press("label:devices-channel-advanced");
+    await app.press("id:devices-channel-local");
+    await app.clear("id:devices-channel-input");
+    await app.type("id:devices-channel-input", "19");
+    await app.press(toggle);
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+    await app.press(toggle);
+    expect(app.value("id:devices-channel-input")).toBe("19");
+    expect(app.shows("devices-channel-local-warning")).toBe(true);
+    await app.press("id:devices-channel-apply");
+    await app.press(toggle);
+    await app.press(toggle);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    expect(app.enabled("id:devices-channel-clear")).toBe(false);
+    await app.host.send("channelAck");
+    expect(app.enabled("id:devices-channel-apply")).toBe(true);
+    expect(app.value("id:devices-channel-input")).toBe("19");
+    expect(commands(app)).toEqual([{ receiver: { receiverSerial: "RX42", action: { setChannel: { scope: "local", channel: 19 } } } }]);
+  });
+
+  for (const accepted of [false, true]) {
+    test(`${accepted ? "Accepted" : "Dispatched"} channel changes wait for confirmation unless edited or reset`, async () => {
+      const app = await workspace({ accepted });
+      const input = "id:devices-channel-input";
+      const reset = "id:devices-channel-reset";
+      const rx: ReceiverManagementSnapshot = { ...receiver, rssiScan: { complete: { ...scan, recommendedChannel: 35 } } };
+      await update(app, rx);
+      await app.press("id:devices-channel-RX42");
+      expect(app.shows("id:devices-channel-auto-active")).toBe(false);
+      await app.clear(input);
+      await app.type(input, "22");
+      await app.press("id:devices-channel-apply");
+      await update(app, { ...rx, channel: { ...rx.channel, autoChannel: true } });
+      expect(app.shows("id:devices-channel-auto-active")).toBe(true);
+      expect(app.shows("id:devices-channel-auto")).toBe(false);
+      expect(app.value(input)).toBe("22");
+      await update(app, { ...rx, channel: { ...rx.channel, currentChannel: 22 } });
+      expect(app.shows(reset)).toBe(false);
+      await update(app, rx);
+      expect(app.value(input)).toBe("12");
+      await app.press("id:devices-scan-apply");
+      expect(app.value(input)).toBe("35");
+      await app.press(reset);
+      expect(app.value(input)).toBe("12");
+      await app.press("id:devices-scan-apply");
+      await app.clear(input);
+      await app.type(input, "24");
+      await update(app, { ...rx, channel: { ...rx.channel, currentChannel: 35 } });
+      expect(app.value(input)).toBe("24");
+      expect(app.shows(reset)).toBe(false);
+      app.onDialog(() => "devices-channel-clear");
+      await app.press("id:devices-channel-clear");
+      await update(app, { ...rx, channel: { ...rx.channel, currentChannel: 35 } });
+      expect(app.value(input)).toBe("");
+      expect(app.enabled("id:devices-channel-apply")).toBe(false);
+      expect(app.shows("Enter a whole number from 2 to 80.")).toBe(false);
+      await update(app, rx);
+      expect(app.value(input)).toBe("");
+      expect(app.shows(reset)).toBe(true);
+      await update(app, { ...rx, channel: { ...rx.channel, currentChannel: null } });
+      expect(app.shows(reset)).toBe(false);
+      expect(app.value(input)).toBe("");
+      await update(app, rx);
+      expect(app.value(input)).toBe("12");
+    });
+  }
+
+  test("Only a reported channel can reset a pending change, and clearing invalidates a completed scan", async () => {
+    const app = await workspace();
+    const channel = { ...receiver.channel, currentChannel: null };
+    const rx = { ...receiver, channel };
+    const input = "id:devices-channel-input";
+    const reset = "id:devices-channel-reset";
+    await update(app, rx);
+    await app.press("id:devices-channel-RX42");
+    await app.type(input, "19");
+    await app.press("id:devices-channel-apply");
+    expect(app.shows(reset)).toBe(false);
+    const complete = { ...scan, recommendedChannel: 35 };
+    const scanned = { ...rx, rssiScan: { complete } };
+    await update(app, scanned);
+    expect(app.shows("devices-channel-current 35")).toBe(true);
+    await app.press(reset);
+    expect(app.value(input)).toBe("35");
+    await app.clear(input);
+    await app.type(input, "22");
+    await app.press("id:devices-channel-apply");
+    await app.press(reset);
+    expect(app.value(input)).toBe("35");
+    await update(app, { ...scanned, channel: { ...channel, currentChannel: 22 } });
+    expect(app.shows("devices-channel-current 22")).toBe(true);
+    expect(app.shows("devices-channel-current 35")).toBe(false);
+    app.onDialog(() => "devices-channel-clear");
+    await app.press("id:devices-channel-clear");
+    await update(app, scanned);
+    expect(app.value(input)).toBe("");
+    expect(app.shows(reset)).toBe(false);
+    expect(app.shows("devices-channel-current 35")).toBe(false);
+    await app.hover("id:devices-bin-35");
+    expect(app.texts("id:devices-scan-readout")[0]).not.toContain("devices-scan-current");
+    await update(app, { ...rx, rssiScan: { scanning: scan } });
+    await update(app, scanned);
+    expect(app.shows("devices-channel-current 35")).toBe(true);
+  });
+
+  test("Manual channels enforce receiver limits and honor local scope and automatic mode", async () => {
+    const app = await workspace();
+    await update(app, { ...receiver, channel: { ...receiver.channel, currentChannel: null } });
+    await app.press("id:devices-channel-RX42");
+    await app.press("label:devices-channel-advanced");
+    await app.press("id:devices-channel-auto");
+    await app.press("id:devices-channel-local");
+    expect(app.shows("devices-channel-local-warning")).toBe(true);
+    await app.type("id:devices-channel-input", "1");
+    expect(app.shows("Enter a whole number from 2 to 80.")).toBe(true);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    await app.type("id:devices-channel-input", "5");
+    expect(app.shows("Enter a whole number from 2 to 80.")).toBe(false);
+    await app.press("id:devices-channel-apply");
+    expect(app.value("id:devices-channel-input")).toBe("15");
+    await app.clear("id:devices-channel-input");
+    await app.type("id:devices-channel-input", "81");
+    expect(app.shows("Enter a whole number from 2 to 80.")).toBe(true);
+    expect(app.enabled("id:devices-channel-apply")).toBe(false);
+    app.onDialog(() => "settings-profiles-cancel");
+    await app.press("id:devices-channel-clear");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-channel-clear-warning");
+    expect(app.value("id:devices-channel-input")).toBe("81");
+    expect(commands(app)).toHaveLength(2);
+    app.onDialog(() => "devices-channel-clear");
+    await app.press("id:devices-channel-clear");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: { setAutoChannel: { enabled: true } } } },
+      { receiver: { receiverSerial: "RX42", action: { setChannel: { scope: "local", channel: 15 } } } },
+      { receiver: { receiverSerial: "RX42", action: { clearChannel: { scope: "local" } } } },
+    ]);
+  });
+
+  test("Local-only receivers keep manual controls without advertising unavailable scans or automatic mode", async () => {
+    const app = await workspace();
+    await update(app, { ...receiver, capabilities: {
+      ...receiver.capabilities, channel: { localOnly: { min: 1, max: 40 } },
+      rssiScan: "requiresDesktopConsole", autoChannel: "unsupported",
+    } });
+    await app.press("id:devices-channel-RX42");
+    expect(app.shows("devices-requires-desktop")).toBe(true);
+    expect(app.shows("id:devices-scan-start")).toBe(false);
+    expect(app.shows("id:devices-channel-auto")).toBe(false);
+    expect(app.shows("devices-channel-local-warning")).toBe(true);
+    await app.press("id:devices-channel-apply");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: { setChannel: { scope: "local", channel: 12 } } } },
+    ]);
+  });
+
+  test("Action failures and capability limits use user-facing messages", () => {
+    const t: Translate = (key, args) => [key, ...Object.values(args ?? {})].join(" ");
+    expect(formatActionError({ abortCooldown: { remainingMs: 1050 } }, t)).toBe("devices-error-cooldown 2");
+    expect(formatActionError(new Error("device identity or connection changed"), t)).toBe("devices-error-changed");
+    expect(formatActionError({ busy: { operation: "pairing" } }, t)).toBe("devices-error-busy");
+    expect(formatActionError("Reconnect the receiver.", t)).toBe("Reconnect the receiver.");
+    expect(capabilityAvailabilityReasonKey("requiresDesktopConsole")).toBe("devices-requires-desktop");
+    expect(capabilityAvailabilityReasonKey("available")).toBeNull();
+    expect(formatRfAddr(paired.rfAddr)).toBe("00:01:02:03:AB:CE");
+  });
+}

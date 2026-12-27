@@ -1,4 +1,6 @@
 import { DangoFbtEngineSession } from "dangofbt-native";
+import { createDeviceManagementController, type DeviceManagementController } from "./deviceManagement";
+import { createDevToolsController, type DevToolsController } from "./devTools";
 import {
   createEngineStore as createBaseEngineStore,
   type EngineStore as BaseEngineStore,
@@ -7,6 +9,8 @@ import type { DangoFbtNativeBridge } from "./types";
 
 export * from "./types";
 export * from "./router";
+export * from "./deviceManagement";
+export * from "./devTools";
 
 export type OfficialConfigKind = "vrconfig-yml" | "v22-dir" | "v22-file";
 
@@ -59,6 +63,8 @@ export interface OfficialConfigImporter {
 }
 
 export interface EngineStore extends BaseEngineStore {
+  readonly deviceMgmt?: DeviceManagementController;
+  readonly devTools?: DevToolsController;
   readonly pickOfficialConfigFile?: (title: string) => Promise<string | null>;
   readonly discoverOfficialConfigs?: () => Promise<readonly DiscoveredOfficialConfig[]>;
   readonly importOfficialConfigPath?: (
@@ -162,9 +168,23 @@ export const nativeOfficialConfigImporter: OfficialConfigImporter = {
 export function createEngineStore(
   bridge: DangoFbtNativeBridge & Partial<OfficialConfigImporter>,
 ): EngineStore {
+  const devTools = bridge.devTools && createDevToolsController(bridge.devTools);
   const base = createBaseEngineStore(bridge);
+  let deviceMgmt: DeviceManagementController | undefined;
+  try {
+    deviceMgmt = bridge.deviceMgmt && createDeviceManagementController(bridge.deviceMgmt);
+  } catch (error) {
+    base.dispose();
+    throw error;
+  }
   return {
     ...base,
+    deviceMgmt,
+    devTools,
+    dispose() {
+      deviceMgmt?.dispose();
+      base.dispose();
+    },
     pickOfficialConfigFile:
       bridge.pickOfficialConfigFile ?? nativeOfficialConfigImporter.pickOfficialConfigFile,
     discoverOfficialConfigs:

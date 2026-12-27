@@ -138,7 +138,7 @@ test("the final VR runtime choice completes setup and the next launch opens Home
     await app.press("id:onboarding-start");
     await app.press(text("onboarding-quiz-slimeset-answer-dongle"));
     app.onDialog((dialog) => dialog.buttons[1] ?? null); // All trackers are connected
-    await next();
+    await app.press(text("onboarding-dongle-skip"));
     await app.waitFor("id:body-figure-stage");
     await next();
     await app.waitFor("id:mounting-choose-manual");

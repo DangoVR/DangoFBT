@@ -36,7 +36,22 @@ pub struct SerialPortInfo {
     pub commands: Vec<&'static str>,
 }
 
+/// Desktop console adapter for locally connected receiver control routes.
+#[cfg(feature = "slimenrf")]
+#[derive(Debug)]
+pub struct SerialReceiverConsole(pub Arc<dangofbt_transport_slimenrf::ReceiverControlRoutes>);
+
 impl SerialPortInfo {
+    #[cfg(any(feature = "slimenrf", test))]
+    pub(crate) fn matches_receiver(&self, serial: &str) -> bool {
+        self.serial_number
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(serial.trim()))
+            && self.vid.zip(self.pid).is_some_and(|(vid, pid)| {
+                SerialDeviceKind::matches_receiver(vid, pid, self.product.as_deref())
+            })
+    }
+
     fn same_usb_identity(&self, other: &Self) -> bool {
         self.vid.is_some()
             && self.vid == other.vid
@@ -335,8 +350,8 @@ fn describe_port(
 ) -> SerialPortInfo {
     let (vid, pid, serial_number, product_clean, kind, label) =
         if let Some((vid, pid, product, serial_number)) = usb {
-            let kind = SerialDeviceKind::from_usb_ids(vid, pid);
             let cleaned_product = product.and_then(|value| product_name(value, &id));
+            let kind = SerialDeviceKind::from_usb_product(vid, pid, cleaned_product);
             let name = cleaned_product.unwrap_or(match kind {
                 SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
                 SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
@@ -376,14 +391,17 @@ fn describe_port(
 
 const SLIMENRF_RAW_DATA_CDC_INTERFACE: &str = "SlimeNRF Raw Data CDC";
 
-fn is_data_collect_port(kind: SerialDeviceKind, interface_description: Option<&str>) -> bool {
-    kind == SerialDeviceKind::SlimeNrfReceiver
-        && interface_description
-            .map(str::trim)
-            .is_some_and(|desc| desc == SLIMENRF_RAW_DATA_CDC_INTERFACE)
+pub(crate) fn is_data_collect_port(
+    usb: &serialport::UsbPortInfo,
+    interface_description: Option<&str>,
+) -> bool {
+    interface_description.map(str::trim) == Some(SLIMENRF_RAW_DATA_CDC_INTERFACE)
+        && SerialDeviceKind::matches_receiver(usb.vid, usb.pid, usb.product.as_deref())
 }
 
-fn resolve_usb_interfaces(ports: &mut [serialport::SerialPortInfo]) -> Vec<Option<String>> {
+pub(crate) fn resolve_usb_interfaces(
+    ports: &mut [serialport::SerialPortInfo],
+) -> Vec<Option<String>> {
     #[cfg(windows)]
     {
         crate::windows_serial::resolve_usb_metadata(ports)
@@ -415,8 +433,7 @@ fn collect_ports(
                 .and_then(|desc| desc.as_deref());
             match port.port_type {
                 SerialPortType::UsbPort(usb) => {
-                    let kind = SerialDeviceKind::from_usb_ids(usb.vid, usb.pid);
-                    if is_data_collect_port(kind, interface_desc) {
+                    if is_data_collect_port(&usb, interface_desc) {
                         return None;
                     }
                     Some(describe_port(
@@ -470,7 +487,10 @@ fn open_lines(kind: SerialDeviceKind, baud: u32) -> Result<OpenLines, &'static s
     }
 }
 
-fn open_port(info: &SerialPortInfo, baud: u32) -> serialport::Result<Box<dyn SerialPort>> {
+pub(crate) fn open_port(
+    info: &SerialPortInfo,
+    baud: u32,
+) -> serialport::Result<Box<dyn SerialPort>> {
     let lines = open_lines(info.kind, baud)
         .map_err(|err| serialport::Error::new(serialport::ErrorKind::InvalidInput, err))?;
     let open_with_builder = || {
@@ -502,7 +522,7 @@ const WSCAN_MARKER: &str = "[WSCAN]";
 const WSCAN_ACK_MARKER: &str = "[WSCAN] Scanning for WiFi networks...";
 const WSCAN_FAILED_MARKER: &str = "[WSCAN] Scan failed!";
 
-fn strip_ansi_csi(line: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn strip_ansi_csi(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\x1b') {
         return std::borrow::Cow::Borrowed(line);
     }
@@ -2395,6 +2415,42 @@ mod tests {
             let port = describe_port("COM1".into(), unknown);
             assert_eq!(port.kind, Other);
             assert_eq!(port.commands, ["get-info", "reboot"]);
+        }
+    }
+
+    #[test]
+    fn receiver_descriptors_override_shared_pids_but_not_bootloaders() {
+        for product in [
+            "SlimeNRF Receiver nRF52840 Dongle",
+            "FoxDongle",
+            "Dawn Tracker nRF Receiver 2",
+        ] {
+            for pid in [0x7691, 0x7692, 0x7693] {
+                let port = usb_port("COM5", 0x1209, pid, Some(product), Some("RX"));
+                assert_eq!(port.kind, SlimeNrfReceiver, "{pid:04x} {product}");
+                assert!(port.commands.contains(&"exit"));
+                assert!(!port.commands.contains(&"calibrate"));
+            }
+        }
+        let tracker = usb_port(
+            "COM7",
+            0x1209,
+            0x7692,
+            Some("SlimeNRF Tracker nRF52840 Dongle"),
+            Some("RX"),
+        );
+        assert_eq!(tracker.kind, SlimeNrfTracker);
+        assert!(!tracker.matches_receiver("RX"));
+        for pid in [0x7691, 0x7693] {
+            let unknown = usb_port("COM5", 0x1209, pid, None, Some("RX"));
+            assert_eq!(unknown.kind, Other);
+            assert!(unknown.matches_receiver(" rx "));
+            assert!(!unknown.matches_receiver("different"));
+            for product in ["SlimeNRF Receiver UF2", "FoxDongle Bootloader"] {
+                let bootloader = usb_port("COM5", 0x1209, pid, Some(product), Some("RX"));
+                assert_eq!(bootloader.kind, Other);
+                assert!(!bootloader.matches_receiver("RX"));
+            }
         }
     }
 

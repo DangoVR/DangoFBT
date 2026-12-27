@@ -104,8 +104,14 @@ fn port_json(
         port.label
     };
 
+    let transport = if super::session_devices::hid_serial(&port.id).is_some() {
+        "hidConsole"
+    } else {
+        "cdc"
+    };
     wire_object([
         ("id", port.id.into()),
+        ("transport", transport.into()),
         ("label", label.into()),
         ("commands", port.commands.into()),
         ("kind", serial_device_kind_str(port.kind).into()),

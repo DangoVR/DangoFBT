@@ -1407,6 +1407,23 @@ impl SlimeHidDecoder {
         self.version
     }
 
+    /// Returns the receiver's paired address even before the tracker sends data.
+    #[must_use]
+    pub fn legacy_paired_address(&self, slot: u8) -> Option<[u8; 6]> {
+        #[cfg(feature = "hid-legacy")]
+        {
+            match self.slots[usize::from(slot)].hardware_id {
+                Some(HardwareId::Legacy(address)) => Some(address),
+                _ => None,
+            }
+        }
+        #[cfg(not(feature = "hid-legacy"))]
+        {
+            let _ = slot;
+            None
+        }
+    }
+
     #[must_use]
     pub fn legacy_tracker_address(&self, slot: u8) -> Option<[u8; 6]> {
         #[cfg(feature = "hid-legacy")]
@@ -1421,6 +1438,45 @@ impl SlimeHidDecoder {
         {
             let _ = slot;
             None
+        }
+    }
+
+    /// Record an ADD acknowledgement without treating the tracker as online.
+    #[cfg(feature = "hid-legacy")]
+    pub fn pair_legacy_slot(&mut self, slot: u8, address: [u8; 6], emit: impl FnMut(IngressEvent)) {
+        if self.legacy_paired_address(slot) != Some(address) {
+            self.invalidate_legacy_slot(slot, None, emit);
+            self.slots[usize::from(slot)].attach(HardwareId::Legacy(address));
+        }
+    }
+
+    /// Forget a legacy pairing unless another tracker has since taken its slot.
+    pub fn invalidate_legacy_slot(
+        &mut self,
+        slot: u8,
+        expected_addr: Option<[u8; 6]>,
+        mut emit: impl FnMut(IngressEvent),
+    ) {
+        let Some(address) = self.legacy_paired_address(slot) else {
+            return;
+        };
+        if expected_addr.is_some_and(|expected| expected != address) {
+            return;
+        }
+        if std::mem::take(&mut self.slots[usize::from(slot)]).registered {
+            emit(IngressEvent::TrackerUnpaired {
+                channel: LiveChannel {
+                    session: self.session,
+                    channel: ChannelIndex(u16::from(slot)),
+                },
+            });
+        }
+    }
+
+    /// Forget offline flash entries too, but only unpair trackers registered with the engine.
+    pub fn invalidate_all_legacy_slots(&mut self, mut emit: impl FnMut(IngressEvent)) {
+        for slot in 0..16 {
+            self.invalidate_legacy_slot(slot, None, &mut emit);
         }
     }
 
@@ -1683,9 +1739,9 @@ impl SlimeHidDecoder {
                 address,
                 bootloader_version,
             } => {
-                let attached = slot.attach(HardwareId::Legacy(address));
-                registration_changed =
-                    slot.seen_data && (attached || slot.bootloader_version != bootloader_version);
+                slot.attach(HardwareId::Legacy(address));
+                registration_changed = slot.seen_data
+                    && (!slot.registered || slot.bootloader_version != bootloader_version);
                 slot.bootloader_version = bootloader_version;
             }
             #[cfg(not(feature = "hid-legacy"))]
@@ -2499,6 +2555,77 @@ mod tests {
 
     #[cfg(feature = "hid-legacy")]
     #[test]
+    fn acknowledged_pairing_waits_for_registration_and_preserves_a_live_match() {
+        let mut codec = decoder();
+        let at = CaptureTime(MonoTime::ZERO);
+        let mut report = [0; 16];
+        report[..2].copy_from_slice(&[3, 2]);
+        codec.decode_report_bytes(&report, at, |_| {}).unwrap();
+
+        let address = [6, 5, 4, 3, 2, 1];
+        codec.pair_legacy_slot(2, address, |_| panic!("premature registration"));
+        assert_eq!(codec.legacy_paired_address(2), Some(address));
+        assert_eq!(codec.legacy_tracker_address(2), None);
+
+        report[..8].copy_from_slice(&[255, 2, 1, 2, 3, 4, 5, 6]);
+        let mut events = Vec::new();
+        codec
+            .decode_report_bytes(&report, at, |event| events.push(event))
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [IngressEvent::TrackerRegistered { .. }, ..]
+        ));
+        codec.pair_legacy_slot(2, address, |_| panic!("duplicate pairing"));
+        assert_eq!(codec.legacy_tracker_address(2), Some(address));
+
+        events.clear();
+        codec.pair_legacy_slot(2, [7; 6], |event| events.push(event));
+        assert!(matches!(
+            events.as_slice(),
+            [IngressEvent::TrackerUnpaired { .. }]
+        ));
+        assert_eq!(codec.legacy_tracker_address(2), None);
+        assert_eq!(codec.legacy_paired_address(2), Some([7; 6]));
+    }
+
+    #[cfg(feature = "hid-legacy")]
+    #[test]
+    fn legacy_invalidation_guards_replacements_and_discards_offline_pairings() {
+        let mut codec = decoder();
+        let at = CaptureTime(MonoTime::ZERO);
+        let mut report = [0; 64];
+        report[..8].copy_from_slice(&[255, 0, 1, 2, 3, 4, 5, 6]);
+        report[16..18].copy_from_slice(&[3, 0]);
+        report[32..40].copy_from_slice(&[255, 1, 7, 2, 3, 4, 5, 6]);
+        report[48..50].copy_from_slice(&[254, 0]);
+        codec.decode_report(&report, at, |_| {}).unwrap();
+
+        let mut events = Vec::new();
+        codec.invalidate_legacy_slot(0, Some([6, 5, 4, 3, 2, 7]), |event| events.push(event));
+        assert_eq!(codec.legacy_tracker_address(0), Some([6, 5, 4, 3, 2, 1]));
+        assert!(events.is_empty());
+        codec.invalidate_all_legacy_slots(|event| events.push(event));
+        assert_eq!(codec.legacy_paired_address(0), None);
+        assert_eq!(codec.legacy_paired_address(1), None);
+        assert!(matches!(
+            events.as_slice(),
+            [IngressEvent::TrackerUnpaired {
+                channel: LiveChannel {
+                    channel: ChannelIndex(0),
+                    ..
+                }
+            }]
+        ));
+
+        codec
+            .decode_report_bytes(&report[..16], at, |_| {})
+            .unwrap();
+        assert_eq!(codec.legacy_tracker_address(0), None);
+    }
+
+    #[cfg(feature = "hid-legacy")]
+    #[test]
     fn legacy_register_alone_does_not_register_until_data_packet_arrives() {
         let mut codec = decoder();
         let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(1)));
@@ -2512,6 +2639,9 @@ mod tests {
         codec
             .decode_report(&reg_only, at, |event| events.push(event))
             .unwrap();
+        let address = [0x3B, 0x61, 0x60, 0x3E, 0x43, 0x67];
+        assert_eq!(codec.legacy_paired_address(2), Some(address));
+        assert_eq!(codec.legacy_paired_address(3), None);
         assert_eq!(codec.legacy_tracker_address(2), None);
         assert!(
             !events
@@ -2533,12 +2663,14 @@ mod tests {
         codec
             .decode_report(&status_report, at, |event| events.push(event))
             .unwrap();
-        assert_eq!(
-            codec.legacy_tracker_address(2),
-            Some([0x3B, 0x61, 0x60, 0x3E, 0x43, 0x67])
-        );
+        assert_eq!(codec.legacy_tracker_address(2), Some(address));
+        assert_eq!(codec.legacy_paired_address(2), Some(address));
         reg_only[2] = 1;
         codec.decode_report(&reg_only, at, |_| {}).unwrap();
+        assert_eq!(
+            codec.legacy_paired_address(2),
+            Some([0x3B, 0x61, 0x60, 0x3E, 0x43, 1])
+        );
         assert_eq!(codec.legacy_tracker_address(2), None);
 
         let reg_pos = events

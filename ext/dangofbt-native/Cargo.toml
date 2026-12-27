@@ -78,6 +78,8 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "bridge-osc",
     "bridge-vmc",
     "device-ota",
+    "device-mgmt",
+    "remote-firmware",
     "bvh",
     "config-import",
 ] }
@@ -94,11 +96,15 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "bridge-solarxr-ipc",
     "hid",
     "serial",
+    "device-uf2",
+    "device-opendfu",
+    "dev-tools",
     "discord-rpc",
     "gamepad",
 ] }
 nsh-package = "=0.11.0"
 nsh-updater = "=0.11.0"
+serialport = { version = "4", default-features = false }
 sha2 = "0.11"
 ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
 

@@ -1331,6 +1331,170 @@ fn autobone_rpc_session_handles_record_cancel_and_unsupported_save() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(all(feature = "transport-hid-forward", feature = "device-mgmt"))]
+#[test]
+fn hid_forwarding_manages_and_logs_a_remote_receiver_without_local_usb() {
+    use std::io;
+    use std::net::{Ipv4Addr, UdpSocket};
+    use std::thread;
+
+    use dangofbt_protocol::hid_cmd::{
+        HidCmdStatus, HidCommand, OP_NOP, ReceiverTarget, TrackerCommand,
+    };
+    use dangofbt_protocol::hid_ota::{OtaCommand, OtaTarget};
+    use dangofbt_transport_slimenrf::{
+        HidDeviceTransport, HidLogDirection, HidLogQuery, HidRouting,
+    };
+
+    const SERIAL: &str = "quic-receiver";
+    const WAIT: Duration = Duration::from_secs(5);
+
+    #[derive(Default)]
+    struct Receiver {
+        basic_sent: bool,
+        reply: Option<[u8; 16]>,
+        received: u8,
+    }
+
+    impl HidDeviceTransport for Receiver {
+        fn serial_number(&self) -> Option<&str> {
+            Some(SERIAL)
+        }
+
+        fn usb_ids(&self) -> Option<(u16, u16)> {
+            Some((0x1209, 0x7690))
+        }
+
+        fn read_report(&mut self, buf: &mut [u8; 64], timeout: Duration) -> io::Result<usize> {
+            if !self.basic_sent {
+                self.basic_sent = true;
+                buf[..17].copy_from_slice(&[0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 2]);
+                return Ok(17);
+            }
+            if let Some(reply) = self.reply.take() {
+                buf[..16].copy_from_slice(&reply);
+                return Ok(16);
+            }
+            thread::sleep(timeout);
+            Ok(0)
+        }
+
+        fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+            assert_eq!(buf.len(), 64);
+            let mut reply = [0; 16];
+            match buf {
+                [254, seq, OP_NOP, ..] | [254, seq, 2, 0, 3, ..] => {
+                    reply[..3].copy_from_slice(&[251, *seq, buf[2]]);
+                    self.reply = Some(reply);
+                }
+                [0xf3, 0xff, 0, seq, data @ ..] => {
+                    assert_eq!(*seq, self.received);
+                    assert_eq!(data, &[42; 60]);
+                    self.received += 1;
+                    if self.received == 8 {
+                        reply[..5].copy_from_slice(&[0xf4, 3, 2, 0, self.received]);
+                        self.reply = Some(reply);
+                    }
+                }
+                _ => {}
+            }
+            Ok(buf.len())
+        }
+    }
+
+    let (host_dir, server) = routing_server();
+    let (relay_dir, relay_server) = routing_server();
+    let handle = server.handle();
+    let host = handle.hid_forwarding();
+    let relay = relay_server.handle().hid_forwarding();
+    let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    host.host(port, "Host").unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !host.status().listening {
+        assert!(Instant::now() < deadline, "{:?}", host.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let uri = host.new_pairing_uri(Ipv4Addr::LOCALHOST.into()).unwrap();
+    relay.connect("", Some(&uri), "Relay").unwrap();
+    let usb = thread::spawn(move || {
+        let deadline = Instant::now() + WAIT * 2;
+        relay.forward(&mut Receiver::default(), &mut || {
+            !relay.forwarding() || Instant::now() >= deadline
+        })
+    });
+
+    let routes = handle.hid_control_routes();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let route = routes.snapshot(SERIAL);
+        if let Some(route) = &route
+            && route.binary_cmd_supported == Some(true)
+        {
+            assert!(route.remote_forwarded);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{route:?}, {:?}", host.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let inventory = handle.device_management().inspect_all();
+    let receiver = inventory
+        .receivers
+        .iter()
+        .find(|r| &*r.serial == SERIAL)
+        .unwrap();
+    assert!(receiver.capabilities.channels.remote_forwarded);
+    assert_eq!(
+        receiver.capabilities.family,
+        crate::ProtocolFamily::SlimeNrfCustom
+    );
+
+    let command = HidCommand::Tracker {
+        target: ReceiverTarget::single(3).unwrap(),
+        command: TrackerCommand::CalibrateZro,
+    };
+    let ack = routes.send_command(SERIAL, command, WAIT).unwrap().terminal;
+    assert_eq!(ack.status, HidCmdStatus::Ok);
+    let reports = handle.hid_log_bus().query(HidLogQuery {
+        receiver_serial: Some(SERIAL),
+        ..Default::default()
+    });
+    assert!(reports.iter().any(|r| {
+        r.direction == HidLogDirection::Out && matches!(&*r.bytes, [0, 254, _, OP_NOP, ..])
+    }));
+    assert!(reports.iter().any(|r| {
+        r.direction == HidLogDirection::In && r.bytes.starts_with(&[251, ack.seq, 2, 0])
+    }));
+
+    let ota = routes.acquire_ota_lease(SERIAL).unwrap();
+    let writes = [0, 1, 2, 3, 4, 5, 6, 7].map(|seq| {
+        let data = OtaCommand::Data {
+            seq,
+            payload: &[42; 60],
+        };
+        ota.write_ota_command(OtaTarget::AllTrackers, data).unwrap()
+    });
+    for write in writes {
+        assert_eq!(write.recv_timeout(WAIT).unwrap().unwrap(), 64);
+    }
+    assert_eq!(
+        &ota.recv_ota_packet(WAIT).unwrap()[..5],
+        &[0xf4, 3, 2, 0, 8]
+    );
+    drop(ota);
+
+    relay_server.handle().hid_forwarding().disable().unwrap();
+    usb.join().unwrap().unwrap();
+    relay_server.shutdown().unwrap();
+    server.shutdown().unwrap();
+    assert!(routes.snapshot(SERIAL).is_none());
+    let _ = std::fs::remove_dir_all(relay_dir);
+    let _ = std::fs::remove_dir_all(host_dir);
+}
+
 #[cfg(feature = "bridge-solarxr-ipc")]
 mod desktop_ipc_tests {
     use std::collections::VecDeque;

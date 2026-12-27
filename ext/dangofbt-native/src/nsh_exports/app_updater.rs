@@ -443,11 +443,7 @@ impl DangoFbtEngineSession {
                     cal.autobone.phase,
                     AutoBonePhase::Recording | AutoBonePhase::Processing
                 );
-            blockers.firmware_flashing = engine
-                .firmware()
-                .jobs()
-                .iter()
-                .any(|job| job.stage.is_active());
+            blockers.firmware_flashing = engine.has_active_firmware_jobs();
             blockers.steamvr_running |= engine.is_steamvr_running() || cal.driver_connected;
             let snap = engine.overview_snapshot();
             blockers.connected_trackers = snap

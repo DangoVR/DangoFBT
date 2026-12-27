@@ -19,6 +19,7 @@ export interface SettingsSearchDestination {
   readonly titleKey: string;
   readonly descriptionKey: string;
   readonly keywordKeys?: readonly string[];
+  readonly aliases?: string;
   /** When set, navigating highlights the setting whose localized label matches this key. */
   readonly highlightKey?: string;
 }
@@ -452,6 +453,34 @@ const GAME_OFFSETS_KEYWORDS: readonly string[] = [
 const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
   { route: "/", titleKey: "navbar-home", descriptionKey: "home-no_trackers-title" },
   { route: "/checklist", titleKey: "tracking_checklist", descriptionKey: "settings-tracking_checklist-active_steps-desc" },
+  {
+    route: "/devices",
+    titleKey: "devices-title",
+    descriptionKey: "devices-tab-overview",
+    keywordKeys: ["devices-pair", "devices-receivers", "devices-channel-manage", "devices-scan-title"],
+    aliases: "pairing receiver channel RSSI scan",
+  },
+  {
+    route: "/devices/calibration",
+    titleKey: "devices-tab-calibration",
+    descriptionKey: "devices-title",
+    keywordKeys: ["devices-cal-zro", "devices-cal-accel", "devices-cal-gyro", "devices-cal-mag", "devices-cal-tcal"],
+    aliases: "ZRO accelerometer gyro sensitivity magnetometer T-Cal",
+  },
+  {
+    route: "/devices/firmware",
+    titleKey: "devices-tab-firmware",
+    descriptionKey: "devices-title",
+    keywordKeys: ["devices-fw-bootloader"],
+    aliases: "ESB OTA UF2 OpenDFU bootloader",
+  },
+  {
+    route: "/devices/dev-tools",
+    titleKey: "devices-tab-dev-tools",
+    descriptionKey: "devices-title",
+    keywordKeys: ["devices-dev-tab-hidlog", "devices-dev-tab-capture", "devices-dev-tab-vqf"],
+    aliases: ".hidlog .slimecap VQF replay",
+  },
   { route: "/recordings", titleKey: "navbar-recordings", descriptionKey: "motion-record-description" },
   { route: "/vr-mode", titleKey: "navbar-vr_mode", descriptionKey: "preview-tracking" },
   { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-sidebar-utils" },
@@ -501,13 +530,18 @@ function buildAllDestinations(caps: PlatformCapabilities): readonly SettingsSear
 
 export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = buildAllDestinations(
   getPlatformCapabilities(),
-);
+).filter((destination) => destination.route !== "/devices/dev-tools");
 
 /** Returns the quick-search destinations supported on the given platform. */
 export function getSettingsSearchDestinations(
   caps: PlatformCapabilities = getPlatformCapabilities(),
+  developerMode = false,
+  destinations?: readonly SettingsSearchDestination[],
 ): readonly SettingsSearchDestination[] {
-  return buildAllDestinations(caps).filter((destination) => isDestinationRouteSupported(destination.route, caps));
+  return (destinations ?? buildAllDestinations(caps)).filter((destination) => {
+    if (destination.route === "/devices/dev-tools") return developerMode && caps.developerRawTools;
+    return destinations !== undefined || isDestinationRouteSupported(destination.route, caps);
+  });
 }
 
 export function buildSearchDestinationsIndex(
@@ -524,7 +558,7 @@ export function buildSearchDestinationsIndex(
       title,
       description,
       highlightLabel: destination.highlightKey ? t(destination.highlightKey) : undefined,
-      searchText: `${title} ${description} ${extra}`.normalize("NFKC").toLowerCase(),
+      searchText: `${title} ${description} ${extra} ${destination.aliases ?? ""}`.normalize("NFKC").toLowerCase(),
     };
   });
 }
@@ -542,6 +576,7 @@ export function filterIndexedDestinations(
 export interface QuickSearchDialogProps {
   t: Translate;
   navigate: (route: SettingsDestinationRoute, options?: { highlight?: string }) => void;
+  developerMode?: boolean;
   /** Pass the routes available on the current platform if they differ from the default set. */
   destinations?: readonly SettingsSearchDestination[];
   /** Custom trigger element (defaults to a compact search icon button). */
@@ -563,10 +598,10 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
   let input: InputRef | undefined;
   let list: ListRef | undefined;
 
-  const defaultDestinations = computed(() => getSettingsSearchDestinations());
-  const indexed = computed(() =>
-    buildSearchDestinationsIndex(props.destinations ?? defaultDestinations(), props.t),
+  const destinations = computed(() =>
+    getSettingsSearchDestinations(getPlatformCapabilities(), props.developerMode, props.destinations),
   );
+  const indexed = computed(() => buildSearchDestinationsIndex(destinations(), props.t));
   const results = computed(() => filterIndexedDestinations(indexed(), query()));
   const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.id === selected())));
   const currentResult = computed(() => results()[selectedIndex()]);

@@ -1,0 +1,135 @@
+use serde_json::json;
+
+use super::{
+    ChannelScope, DeviceAction, DeviceActionError, FirmwareCandidateSnapshot, FrozenTrackerTarget,
+    ManagedDeviceId, PairingSessionSnapshot, ReceiverAction, ReceiverCapabilities,
+    ReceiverManagementSnapshot, TrackerAction,
+};
+
+#[test]
+fn firmware_candidates_without_build_metadata_keep_their_wire_format() {
+    let wire = json!({
+        "target": {"receiver": {"family": "slimeNrfCustom", "serial": "rx1"}},
+        "method": "esbOta",
+        "kind": "application",
+        "boardId": "promicro_uf2/nrf52840",
+        "currentVersion": "1.2.3"
+    });
+    let candidate: FirmwareCandidateSnapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(json!(candidate), wire);
+}
+
+#[test]
+fn queued_command_rejects_a_reused_radio_slot() {
+    let wire = json!({"tracker": {
+        "target": {"wireless": {
+            "receiverSerial": "rx1", "slot": 0, "rfAddr": [1, 2, 3, 4, 5, 6], "persistentId": "imu1"
+        }},
+        "action": {"setWomTimeout": {"minutes": 15}}
+    }});
+    let command: DeviceAction = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(json!(command), wire);
+    let DeviceAction::Tracker { target, action } = command else {
+        panic!("expected a tracker command");
+    };
+    assert_eq!(action, TrackerAction::SetWomTimeout { minutes: 15 });
+    let mut current = target.clone();
+    assert_eq!(target.verify(&current), Ok(()));
+    let FrozenTrackerTarget::Wireless { rf_addr, .. } = &mut current else {
+        panic!("expected a radio route");
+    };
+    rf_addr[0] = 7;
+    assert_eq!(
+        target.verify(&current),
+        Err(DeviceActionError::TargetChanged)
+    );
+}
+
+#[test]
+fn port_reenumeration_and_wifi_address_changes_invalidate_pending_writes() {
+    let usb = |port_gen| FrozenTrackerTarget::DirectSerial {
+        port_id: "COM3".into(),
+        port_gen,
+        identity: "usb-1".into(),
+    };
+    assert_eq!(
+        usb(2).verify(&usb(3)),
+        Err(DeviceActionError::TargetChanged)
+    );
+    assert_eq!(
+        json!(usb(3).device_id()),
+        json!({"wiredUsbTracker": {"identity": "usb-1", "portGen": 3}})
+    );
+
+    let wifi = |host: &str| FrozenTrackerTarget::WifiUdp {
+        device_id: "udp-1".into(),
+        host: host.into(),
+    };
+    let queued = wifi("192.0.2.1");
+    let current = wifi("192.0.2.2");
+    assert_eq!(queued.device_id(), current.device_id());
+    assert_eq!(
+        current.device_id(),
+        ManagedDeviceId::Tracker {
+            persistent_id: "udp-1".into()
+        }
+    );
+    assert_eq!(
+        queued.verify(&current),
+        Err(DeviceActionError::TargetChanged)
+    );
+}
+
+#[test]
+fn channel_zero_and_clear_are_distinct_receiver_requests() {
+    let request = |action| DeviceAction::Receiver {
+        receiver_serial: "rx1".into(),
+        action,
+    };
+    let scope = ChannelScope::CoordinatedAll;
+    let set = request(ReceiverAction::SetChannel { scope, channel: 0 });
+    assert_eq!(
+        json!(set),
+        json!({"receiver": {
+            "receiverSerial": "rx1",
+            "action": {"setChannel": {"scope": "coordinatedAll", "channel": 0}}
+        }})
+    );
+    let clear = request(ReceiverAction::ClearChannel { scope });
+    assert_eq!(
+        json!(clear)["receiver"]["action"],
+        json!({"clearChannel": {"scope": "coordinatedAll"}})
+    );
+}
+
+#[test]
+fn receiver_snapshot_distinguishes_unknown_slots_from_an_empty_table() {
+    let mut wire = json!({
+        "serial": "usb-1", "online": true, "firmwareVersion": null,
+        "capabilities": ReceiverCapabilities::slime_nrf_legacy(Default::default()),
+        "pairing": "completed", "rssiScan": "idle",
+        "channel": {"currentChannel": null, "autoChannel": null, "onlineTrackers": 0}
+    });
+    let legacy: ReceiverManagementSnapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(legacy.paired_slot_count, None);
+    assert_eq!(json!(legacy), wire);
+
+    wire["dongleId"] = json!("radio-1");
+    wire["pairedSlotCount"] = json!(0);
+    wire["lastPaired"] = json!([{"persistentId": "imu1", "slot": 0, "rfAddr": [1, 2, 3, 4, 5, 6]}]);
+    let current: ReceiverManagementSnapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(current.dongle_id.as_deref(), Some("radio-1"));
+    assert_eq!(current.paired_slot_count, Some(0));
+    assert_eq!(current.last_paired[0].rf_addr, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(json!(current), wire);
+}
+
+#[test]
+fn pairing_progress_retains_the_registered_radio_identity() {
+    let wire = json!({"active": {
+        "receiverSerial": "rx2", "startedAtMs": 1250, "targetCount": null,
+        "newlyPaired": [{"persistentId": "imu2", "slot": 1, "rfAddr": [6, 5, 4, 3, 2, 1]}]
+    }});
+    let snapshot: PairingSessionSnapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(json!(snapshot), wire);
+}

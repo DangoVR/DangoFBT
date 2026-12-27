@@ -29,7 +29,7 @@ pub(super) fn watch(
             loop {
                 let interval = {
                     let state = preview.lock().unwrap();
-                    let Some(period) = state.target.and_then(|_| state.scene.cadence()) else {
+                    let Some(period) = state.target.and_then(|_| state.scene.frame_delay()) else {
                         break;
                     };
                     period
@@ -91,7 +91,7 @@ impl GpuRenderer for Viewport {
         state.target = available.then_some(target);
         let interaction = state
             .target
-            .and_then(|target| state.scene.interaction_event(target));
+            .and_then(|target| state.scene.frame_event(target));
         drop(state);
         if let Some(event) = interaction {
             frame.emit("interaction", event);
@@ -161,7 +161,7 @@ pub(crate) struct SoftwareViewportProps {
 /// Events emitted by the projected software viewport fallback component.
 #[derive(Debug, Clone, PartialEq, Event)]
 pub(crate) enum SoftwareViewportEvent {
-    /// A selected tracker point or a change in elbow reach for either arm.
+    /// A tracker pick, elbow reach change, or calibration coverage update.
     Interaction(nsh_core::JsonValue),
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn SoftwareViewport(
                     let changed = scene.refresh(Instant::now(), target);
                     let frame =
                         (changed || settings.is_some()).then(|| scene.draw_software(target));
-                    Some((frame, target, scene.cadence()))
+                    Some((frame, target, scene.frame_delay()))
                 })
                 .await;
                 let Ok(Some((frame, target, interval))) = next else {
@@ -199,7 +199,7 @@ pub(crate) fn SoftwareViewport(
                 };
                 if let Some(frame) = frame {
                     // A cancelled raster must not consume the next frame's pick or status.
-                    let event = scene.lock().unwrap().interaction_event(target);
+                    let event = scene.lock().unwrap().frame_event(target);
                     source.set(ImageSrc::rgba(frame.width, frame.height, frame.pixels));
                     if let Some(event) = event {
                         cx.emit(SoftwareViewportEvent::Interaction(event));

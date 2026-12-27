@@ -105,6 +105,7 @@ impl FirmwareRoutes {
             serial,
             requests,
             active: None,
+            deferred: None,
             ota_until: Duration::ZERO,
             ota_owner: None,
         })
@@ -136,6 +137,7 @@ pub(super) struct Client<'a> {
     serial: Arc<str>,
     requests: mpsc::Receiver<Request>,
     active: Option<Active>,
+    deferred: Option<Request>,
     ota_until: Duration,
     ota_owner: Option<TapOwner>,
 }
@@ -158,12 +160,19 @@ impl Client<'_> {
         }
     }
 
+    /// Reissue an interrupted query after OTA, without mixing parts from different replies.
+    pub(super) fn defer(&mut self) {
+        if let Some(active) = self.active.take() {
+            self.deferred = Some(active.request);
+        }
+    }
+
     /// Determines which external raw HID output writes may run on this receiver:
     /// active `0xF0` queries defer all external writes, unowned OTA quiet
     /// periods defer all external writes, and owned OTA sessions permit only the
     /// initiating sender's writes.
     pub(super) fn write_gate(&self, now: MonoTime) -> WriteGate {
-        if self.active.is_some() {
+        if self.active.is_some() || self.deferred.is_some() {
             WriteGate::DeferAll
         } else if now.as_duration() < self.ota_until {
             match self.ota_owner {
@@ -221,7 +230,11 @@ impl Client<'_> {
             }
             self.active = None;
         }
-        if let Ok(request) = self.requests.try_recv() {
+        if let Some(request) = self
+            .deferred
+            .take()
+            .or_else(|| self.requests.try_recv().ok())
+        {
             let target = request.target;
             if now >= self.ota_until
                 && request.matches(decoder)

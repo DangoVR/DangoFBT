@@ -12,7 +12,7 @@ export interface MainLayoutProps extends Pick<
     | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
     | "defaultBvhDirectory"
   >,
-  Pick<TopBarProps, "onWizardHome" | "onLocaleChange" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner" | "availableUpdateVersion" | "onOpenUpdatePrompt" | "announcements" | "dateFormat" | "serialBackground" | "onDisconnectSerial"> {
+  Pick<TopBarProps, "onWizardHome" | "onLocaleChange" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner" | "availableUpdateVersion" | "onOpenUpdatePrompt" | "announcements" | "dateFormat" | "serialBackground" | "onDisconnectSerial" | "developerMode"> {
   store: EngineStore;
   router: AppRouter;
   motion?: MotionSession;
@@ -74,6 +74,7 @@ export function MainLayout(props: MainLayoutProps) {
         dateFormat={props.dateFormat}
         serialBackground={props.serialBackground}
         onDisconnectSerial={props.onDisconnectSerial}
+        developerMode={props.developerMode}
       />
       <If when={props.router.route() === "/recordings" ? undefined : props.motion}>
         {(session) => <MotionStrip session={session()} router={props.router} />}

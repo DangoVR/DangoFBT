@@ -9,7 +9,31 @@ export type GuideMotion =
 
 type Availability = { backend: "gpu" | "projected-fallback" };
 export type ArmStatus = "neutral" | "adjusted" | "missing" | "ambiguous" | { gapCm: number };
-type Interaction = { pick: number | null; status: readonly ArmStatus[] | null };
+
+export interface CalibrationGuideConfig {
+  readonly mode: "accel18" | "magSphere" | "gyroAxis";
+  readonly sessionKey?: string;
+  readonly axis?: "x" | "y" | "z";
+  readonly targetTurns?: number;
+  readonly firmwareCompletedCount?: number;
+  readonly active?: boolean;
+  readonly resetToken?: number;
+}
+
+export interface CalibrationCoverageEvent {
+  readonly mode: CalibrationGuideConfig["mode"];
+  readonly covered: number;
+  readonly total: number;
+  readonly turns: number;
+  readonly targetTurns: number;
+  readonly rateDps: number;
+}
+
+type Interaction = {
+  pick: number | null;
+  status: readonly ArmStatus[] | null;
+  calibrationCoverage?: CalibrationCoverageEvent;
+};
 
 interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   t: Translate;
@@ -46,6 +70,8 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
   trackerKey?: string;
   imuModel?: "Wifi" | "Generic" | "Hid" | "auto";
+  calibrationGuide?: CalibrationGuideConfig;
+  onCalibrationCoverage?: (event: CalibrationCoverageEvent) => void;
   paused?: boolean;
   throttled?: boolean;
   resetCamera?: number;
@@ -208,15 +234,17 @@ export function Viewport3D(props: ViewportProps) {
     backend();
     return undefined;
   });
-  function interaction({ pick, status }: Interaction) {
+  function interaction({ pick, status, calibrationCoverage }: Interaction) {
     if (status) props.onArmStatus?.(status);
     if (pick !== null) props.onGamePick?.(pick);
+    if (calibrationCoverage) props.onCalibrationCoverage?.(calibrationCoverage);
   }
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
     replay: props.replay, replaySide: props.replaySide, gamePoint: props.gamePoint, pick: pick(),
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
+    calibrationGuide: props.calibrationGuide,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));
 

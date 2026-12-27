@@ -274,6 +274,10 @@ pub(super) async fn sleep_or_wake(
 pub(crate) struct OverviewListeners {
     pub(super) bridge: EngineBridge,
     pub(super) firmware: FirmwareCache,
+    pub(super) device_mgmt: super::session_device_mgmt::Subscribers,
+    pub(super) remote_firmware: super::session_device_mgmt::RemoteFirmware,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) hid_console: super::session_devices::HidConsole,
     pub(super) listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
     #[cfg(not(target_os = "ios"))]
@@ -297,6 +301,10 @@ impl OverviewListeners {
         Self {
             bridge,
             firmware: FirmwareCache::load(config.directory()),
+            device_mgmt: Default::default(),
+            remote_firmware: Default::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            hid_console: Default::default(),
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
             #[cfg(not(target_os = "ios"))]

@@ -3,7 +3,7 @@ use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(feature = "bvh")]
+#[cfg(any(feature = "bvh", feature = "dev-tools"))]
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -44,6 +44,142 @@ use dangofbt_transport_slimenrf::FirmwareRoutes;
 ))]
 use dangofbt_transport_slimenrf::HidTap;
 
+#[cfg(feature = "device-mgmt")]
+use std::sync::{RwLock, RwLockReadGuard};
+
+#[cfg(feature = "device-mgmt")]
+use crate::{
+    CalibrationSessionSnapshot, DeviceAction, DeviceActionError, DeviceActionOutcome,
+    DeviceManagementProvider, DeviceManagementSnapshot, DeviceOperationCoordinator,
+    FrozenTrackerTarget, HidConsoleLogLevel, HidConsoleManager, HidConsoleTrace,
+    HidConsoleTransport, HidLogDirection, HidLogSource, SensorCalibrationKind,
+    SensorCalibrationProvider, SlimeNrfProvider,
+};
+
+#[cfg(feature = "device-mgmt")]
+#[derive(Debug)]
+struct ReceiverServices {
+    provider: Option<SlimeNrfProvider>,
+    console: Arc<HidConsoleManager>,
+}
+
+/// The provider borrows the console registry by Arc, but opening and closing require exclusive access.
+#[cfg(feature = "device-mgmt")]
+#[derive(Debug, Clone)]
+pub(super) struct ManagedSlimeNrf(Arc<RwLock<ReceiverServices>>);
+
+#[cfg(feature = "device-mgmt")]
+impl ManagedSlimeNrf {
+    pub(super) fn new(provider: SlimeNrfProvider) -> Self {
+        let console = Arc::new(HidConsoleManager::new());
+        Self(Arc::new(RwLock::new(ReceiverServices {
+            provider: Some(provider.with_hid_console(Arc::clone(&console))),
+            console,
+        })))
+    }
+
+    fn with_provider<T>(
+        &self,
+        run: impl FnOnce(&SlimeNrfProvider) -> Result<T, DeviceActionError>,
+    ) -> Result<T, DeviceActionError> {
+        let services = self.0.read().expect("receiver services");
+        run(services
+            .provider
+            .as_ref()
+            .ok_or(DeviceActionError::NotConnected)?)
+    }
+
+    fn edit_console(
+        &self,
+        edit: impl FnOnce(&mut HidConsoleManager) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut services = self.0.write().expect("receiver services");
+        let provider = services
+            .provider
+            .take()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .with_hid_console(Arc::default());
+        // A background RSSI scan retains the registry until it reads the final response.
+        let result = Arc::get_mut(&mut services.console)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "HID console in use"))
+            .and_then(edit);
+        services.provider = Some(provider.with_hid_console(Arc::clone(&services.console)));
+        result
+    }
+
+    pub(super) fn shutdown(&self) -> io::Result<()> {
+        let mut services = self.0.write().expect("receiver services");
+        services.provider.take();
+        let console = std::mem::take(&mut services.console);
+        drop(services);
+        if let Some(mut console) = Arc::into_inner(console) {
+            console.shutdown()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "device-mgmt")]
+impl DeviceManagementProvider for ManagedSlimeNrf {
+    fn name(&self) -> &str {
+        "slimenrf"
+    }
+
+    fn inspect(&self) -> Result<DeviceManagementSnapshot, DeviceActionError> {
+        self.with_provider(SlimeNrfProvider::inspect)
+    }
+
+    fn execute(
+        &self,
+        coordinator: &DeviceOperationCoordinator,
+        action: DeviceAction,
+    ) -> Result<DeviceActionOutcome, DeviceActionError> {
+        self.with_provider(|provider| provider.execute(coordinator, action))
+    }
+
+    fn calibration_provider(&self) -> Option<&dyn SensorCalibrationProvider> {
+        Some(self)
+    }
+}
+
+#[cfg(feature = "device-mgmt")]
+impl SensorCalibrationProvider for ManagedSlimeNrf {
+    fn start_calibration(
+        &self,
+        coordinator: &DeviceOperationCoordinator,
+        target: FrozenTrackerTarget,
+        kind: SensorCalibrationKind,
+    ) -> Result<CalibrationSessionSnapshot, DeviceActionError> {
+        self.with_provider(|p| p.calibration().start_calibration(coordinator, target, kind))
+    }
+
+    fn calibration_session(
+        &self,
+        session_id: u64,
+    ) -> Result<CalibrationSessionSnapshot, DeviceActionError> {
+        self.with_provider(|p| p.calibration().calibration_session(session_id))
+    }
+
+    fn stop_observation(
+        &self,
+        session_id: u64,
+    ) -> Result<CalibrationSessionSnapshot, DeviceActionError> {
+        self.with_provider(|p| p.calibration().stop_observation(session_id))
+    }
+}
+
+#[cfg(feature = "device-mgmt")]
+struct ConsoleRead<'a>(RwLockReadGuard<'a, ReceiverServices>);
+
+#[cfg(feature = "device-mgmt")]
+impl std::ops::Deref for ConsoleRead<'_> {
+    type Target = HidConsoleManager;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0.console
+    }
+}
+
 /// Feature-gated optional host service state attached to [`EngineHandle`].
 #[derive(Debug)]
 pub(super) struct HostServices {
@@ -54,7 +190,28 @@ pub(super) struct HostServices {
     #[cfg(feature = "bridge-vmc")]
     pub(super) vmc: Arc<VmcSharedState>,
     #[cfg(feature = "device-ota")]
-    pub(super) firmware: FirmwareManager,
+    pub(super) firmware: Arc<FirmwareManager>,
+    #[cfg(any(
+        feature = "device-mgmt",
+        feature = "device-uf2",
+        feature = "device-opendfu",
+        feature = "remote-firmware"
+    ))]
+    pub(super) unified_firmware: Arc<crate::UnifiedFirmwareHub>,
+    #[cfg(feature = "device-mgmt")]
+    pub(super) device_management: Arc<crate::DeviceManagementHub>,
+    #[cfg(feature = "device-mgmt")]
+    pub(super) slimenrf: ManagedSlimeNrf,
+    #[cfg(feature = "device-mgmt")]
+    pub(super) hid_control: Arc<crate::ReceiverControlRoutes>,
+    #[cfg(feature = "device-mgmt")]
+    pub(super) hid_log: Arc<crate::HidLogBus>,
+    #[cfg(feature = "dev-tools")]
+    pub(super) hid_log_service: Mutex<crate::HidLogService>,
+    #[cfg(feature = "dev-tools")]
+    pub(super) raw_capture: Mutex<Option<crate::RawCaptureSession>>,
+    #[cfg(feature = "dev-tools")]
+    pub(super) vqf_replay: Mutex<Option<crate::VqfReplaySession>>,
     #[cfg(feature = "transport-slimenrf-legacy-ext")]
     pub(super) hid_firmware: Arc<FirmwareRoutes>,
     #[cfg(any(
@@ -79,6 +236,35 @@ pub struct EngineHandle {
     pub(super) services: Arc<HostServices>,
 }
 
+#[cfg(all(feature = "device-mgmt", feature = "hid"))]
+fn selected_console<'a>(
+    consoles: &'a [crate::HidConsoleInfo],
+    serial: &str,
+) -> io::Result<&'a crate::HidConsoleInfo> {
+    let serial = serial.trim();
+    if serial.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "missing receiver USB serial",
+        ));
+    }
+    let mut matches = consoles.iter().filter(|info| {
+        info.serial
+            .as_deref()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(serial))
+    });
+    let info = matches
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "receiver console not found"))?;
+    if matches.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "multiple receiver consoles have the same USB serial",
+        ));
+    }
+    Ok(info)
+}
+
 impl EngineHandle {
     /// Per-machine forwarding is kept out of the recorded engine and profiles.
     #[cfg(feature = "transport-hid-forward")]
@@ -94,6 +280,104 @@ impl EngineHandle {
     #[must_use]
     pub fn hid_tap(&self) -> HidTap {
         self.services.hid_tap.clone()
+    }
+
+    /// The same receiver routes used by device commands, calibration and ESB updates.
+    /// With host HID disabled, pass these to `HidReceiverLoop::with_control_routes` to opt in.
+    #[cfg(feature = "device-mgmt")]
+    #[must_use]
+    pub fn hid_control_routes(&self) -> Arc<crate::ReceiverControlRoutes> {
+        Arc::clone(&self.services.hid_control)
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    #[must_use]
+    pub fn hid_log_bus(&self) -> Arc<crate::HidLogBus> {
+        Arc::clone(&self.services.hid_log)
+    }
+
+    /// Borrow for a snapshot or command; release before opening, closing or stopping the server.
+    #[cfg(feature = "device-mgmt")]
+    pub fn hid_console_manager(&self) -> impl std::ops::Deref<Target = HidConsoleManager> + '_ {
+        ConsoleRead(self.services.slimenrf.0.read().expect("receiver services"))
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    fn console_trace(&self, source: HidLogSource) -> HidConsoleTrace {
+        let bus = self.hid_log_bus();
+        Arc::new(move |out, bytes| {
+            let direction = if out {
+                HidLogDirection::Out
+            } else {
+                HidLogDirection::In
+            };
+            bus.record_report(source.clone(), direction, bytes, None);
+        })
+    }
+
+    /// Opens a physical USB console by serial, including its handshake in the host HID log.
+    #[cfg(all(feature = "device-mgmt", feature = "hid"))]
+    pub fn open_hid_console(&self, serial: &str, level: HidConsoleLogLevel) -> io::Result<()> {
+        self.services.slimenrf.edit_console(|manager| {
+            if manager
+                .snapshot(serial)
+                .is_some_and(|s| s.state == crate::HidConsoleSessionState::Active)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "receiver console is already open",
+                ));
+            }
+            let consoles = manager.list_available();
+            let info = selected_console(&consoles, serial)?;
+            let transport = crate::HidApiConsoleTransport::open(info)?;
+            let trace = self.console_trace(HidLogSource::console(
+                info.serial.as_deref(),
+                Some((info.vid, info.pid)),
+            ));
+            manager.open_transport(transport, level, Some(trace))
+        })
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    pub fn open_hid_console_transport(
+        &self,
+        transport: impl HidConsoleTransport,
+        level: HidConsoleLogLevel,
+    ) -> io::Result<()> {
+        self.services.slimenrf.edit_console(|manager| {
+            let trace = self.console_trace(HidLogSource::console(transport.serial_number(), None));
+            manager.open_transport(transport, level, Some(trace))
+        })
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    pub fn close_hid_console(&self, serial: &str) -> io::Result<()> {
+        self.services
+            .slimenrf
+            .edit_console(|manager| manager.close(serial))
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    #[must_use]
+    pub fn device_management(&self) -> &crate::DeviceManagementHub {
+        &self.services.device_management
+    }
+
+    #[cfg(feature = "dev-tools")]
+    pub fn hid_log_service(&self) -> &Mutex<crate::HidLogService> {
+        &self.services.hid_log_service
+    }
+
+    /// Use the device management coordinator when starting a capture.
+    #[cfg(feature = "dev-tools")]
+    pub fn raw_capture(&self) -> &Mutex<Option<crate::RawCaptureSession>> {
+        &self.services.raw_capture
+    }
+
+    #[cfg(feature = "dev-tools")]
+    pub fn vqf_replay(&self) -> &Mutex<Option<crate::VqfReplaySession>> {
+        &self.services.vqf_replay
     }
 
     /// Returns the underlying protocol-agnostic [`CoreHandle`].
@@ -628,6 +912,44 @@ impl EngineHandle {
         &self.services.firmware
     }
 
+    #[cfg(any(
+        feature = "device-mgmt",
+        feature = "device-uf2",
+        feature = "device-opendfu",
+        feature = "remote-firmware"
+    ))]
+    #[must_use]
+    pub fn unified_firmware(&self) -> &crate::UnifiedFirmwareHub {
+        &self.services.unified_firmware
+    }
+
+    /// Includes direct ArduinoOTA uploads as well as batches queued through the hub.
+    #[cfg(feature = "device-ota")]
+    #[must_use]
+    pub fn has_active_firmware_jobs(&self) -> bool {
+        #[cfg(any(
+            feature = "device-mgmt",
+            feature = "device-uf2",
+            feature = "device-opendfu",
+            feature = "remote-firmware"
+        ))]
+        {
+            self.unified_firmware().has_active_jobs()
+        }
+        #[cfg(not(any(
+            feature = "device-mgmt",
+            feature = "device-uf2",
+            feature = "device-opendfu",
+            feature = "remote-firmware"
+        )))]
+        {
+            self.firmware()
+                .jobs()
+                .iter()
+                .any(|job| job.stage.is_active())
+        }
+    }
+
     /// Discovers OTA-eligible UDP trackers and ESP serial ports.
     #[cfg(feature = "device-ota")]
     #[must_use]
@@ -736,4 +1058,25 @@ impl EngineHandle {
     pub(crate) fn clear_vmc_output_error(&self) {
         self.services.vmc.clear_output_error();
     }
+}
+
+#[cfg(all(test, feature = "device-mgmt", feature = "hid"))]
+#[test]
+fn console_selection_uses_the_selected_interfaces_usb_identity() {
+    let info = |serial: &str, vid, pid| crate::HidConsoleInfo {
+        serial: Some(serial.into()),
+        product: None,
+        vid,
+        pid,
+        interface_number: 1,
+        path: std::ffi::CString::new(serial).unwrap(),
+    };
+    let mut consoles = vec![info("rx0", 0x1209, 0x7692), info("Rx1", 0x4e76, 0xd201)];
+    let selected = selected_console(&consoles, " rx1 ").unwrap();
+    assert_eq!((selected.vid, selected.pid), (0x4e76, 0xd201));
+    consoles.push(info("RX1", 0x1209, 0x7693));
+    assert_eq!(
+        selected_console(&consoles, "rx1").unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
 }

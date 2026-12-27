@@ -1,0 +1,1236 @@
+use std::sync::{Arc, Mutex, mpsc};
+
+use dangofbt_domain::{
+    ActiveStatus, DongleId, HardwareTrackerId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus,
+};
+use dangofbt_host_core::{
+    BootloaderDeviceKind, CalibrationResetScope, CalibrationStage,
+    CapabilityAvailability as Availability, ChannelCapability, ChannelScope, DeviceAction,
+    DeviceActionError as Error, DeviceActionOutcome as Outcome, DeviceManagementProvider,
+    DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget, HidTapDevice,
+    PairingCapability, PairingSessionSnapshot, ProtocolFamily, ReceiverAction,
+    ReceiverUpdateSupport, RemoteTrackerCommands, SensorCalibrationKind, TcalSetting,
+    TrackerAction, TrackerDfuMode, TrackerLinkKind, UntrackedDeviceSnapshot,
+};
+use dangofbt_protocol::FirmwareInfo;
+use dangofbt_protocol::hid_cmd::{
+    AckPayload, HidCmdAck, HidCmdStatus, HidCommand, ReceiverTarget, TrackerCommand, TrackerSlot,
+};
+use dangofbt_transport_slimenrf::{
+    CommandReply, PairedSlotInfo, ReceiverControlSnapshot, TrackerEvent,
+};
+
+use super::{
+    DeviceManagementHub, EspWifiProvider, Radio, SlimeNrfProvider,
+    inventory::receiver_capabilities, overview, radio::wireless_target,
+};
+use crate::calibration::{DirectConsole, DirectTracker};
+
+const PAIR: PairedSlotInfo = PairedSlotInfo {
+    slot: 2,
+    rf_addr: [1, 2, 3, 4, 5, 6],
+};
+const SECOND: PairedSlotInfo = PairedSlotInfo {
+    slot: 4,
+    rf_addr: [7; 6],
+};
+
+fn route() -> ReceiverControlSnapshot {
+    ReceiverControlSnapshot {
+        serial: "rx".into(),
+        protocol_version: Some(2),
+        input_only: false,
+        usb_ids: Some((0x1209, 0x7690)),
+        product: None,
+        remote_forwarded: false,
+        binary_cmd_supported: Some(true),
+        tracker_events_supported: true,
+        paired_trackers: vec![PAIR],
+    }
+}
+
+type ExitReply = mpsc::Sender<Result<HidCmdStatus, Error>>;
+
+#[derive(Default)]
+struct TestRadio {
+    exit: Mutex<Option<mpsc::Sender<ExitReply>>>,
+    live: Mutex<Vec<ReceiverControlSnapshot>>,
+    writes: Mutex<Vec<[u8; 64]>>,
+    events: Mutex<Option<mpsc::Sender<TrackerEvent>>>,
+    swap_on_send: Mutex<bool>,
+}
+
+impl Radio for TestRadio {
+    fn snapshots(&self) -> Vec<ReceiverControlSnapshot> {
+        self.live.lock().unwrap().clone()
+    }
+    fn snapshot(&self, serial: &str) -> Option<ReceiverControlSnapshot> {
+        self.live
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|route| &*route.serial == serial)
+            .cloned()
+    }
+    fn send(&self, serial: &str, command: HidCommand) -> Result<CommandReply, Error> {
+        assert_eq!(serial, "rx");
+        let bytes = command.encode(1).unwrap();
+        self.writes.lock().unwrap().push(bytes);
+        if *self.swap_on_send.lock().unwrap() {
+            self.live.lock().unwrap()[0].paired_trackers[0].rf_addr = [9; 6];
+        }
+        let mut reply = CommandReply {
+            terminal: HidCmdAck {
+                seq: 1,
+                opcode: bytes[2],
+                status: HidCmdStatus::Ok,
+                payload: AckPayload::None,
+            },
+            wom_results: Vec::new(),
+        };
+        match command {
+            HidCommand::ExitPair => {
+                let exit = self.exit.lock().unwrap().take();
+                if let Some(exit) = exit {
+                    let (tx, rx) = mpsc::channel();
+                    exit.send(tx).unwrap();
+                    reply.terminal.status = rx
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()?;
+                }
+            }
+            HidCommand::Add { address } => {
+                let mut routes = self.live.lock().unwrap();
+                let paired = &mut routes[0].paired_trackers;
+                let rf_addr = address.to_be_bytes()[2..].try_into().unwrap();
+                let slot = paired.last().map_or(0, |p| p.slot + 1);
+                paired.push(PairedSlotInfo { slot, rf_addr });
+                reply.terminal.payload = AckPayload::Added(TrackerSlot::new(slot).unwrap());
+            }
+            HidCommand::Remove => {
+                self.live.lock().unwrap()[0].paired_trackers.pop().unwrap();
+            }
+            HidCommand::Clear => self.live.lock().unwrap()[0].paired_trackers.clear(),
+            _ => {}
+        }
+        if let HidCommand::Tracker {
+            target: ReceiverTarget::Single(slot),
+            command: TrackerCommand::Wom(_),
+        } = command
+        {
+            reply.terminal.payload = AckPayload::WomSummary {
+                token: 45,
+                success_mask: 1 << slot.get(),
+                failure_mask: 0,
+            };
+            reply.wom_results.push(AckPayload::WomResult {
+                tracker: slot,
+                value: 42,
+                errno: 0,
+                token: 45,
+            });
+        }
+        Ok(reply)
+    }
+    fn subscribe_tracker_events(&self) -> mpsc::Receiver<TrackerEvent> {
+        let (tx, rx) = mpsc::channel();
+        *self.events.lock().unwrap() = Some(tx);
+        rx
+    }
+}
+
+fn fixture() -> (Arc<TestRadio>, SlimeNrfProvider) {
+    let radio = Arc::new(TestRadio::default());
+    radio.live.lock().unwrap().push(route());
+    let provider = SlimeNrfProvider::from_radio(
+        radio.clone(),
+        Arc::new(|| {
+            let mut snapshot =
+                overview([TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {
+                    wireless_addr: PAIR.rf_addr,
+                })]);
+            let row = &mut snapshot.trackers[0];
+            row.hardware = Some(Arc::new(TrackerHardwareMeta {
+                pairing_id: Some(PAIR.slot),
+                has_mag: true,
+                ..Default::default()
+            }));
+            row.status = TrackerStatus::Active(ActiveStatus::Ok);
+            row.dongle_id = Some(DongleId("rx".into()));
+            row.battery_pct = Some(0.64);
+            snapshot
+        }),
+    );
+    (radio, provider)
+}
+
+fn firmware(bootloader_type: u8) -> FirmwareInfo {
+    FirmwareInfo {
+        firmware_version: "1.2.3".into(),
+        firmware_date: String::new(),
+        build_time: String::new(),
+        firmware_size: 128,
+        bootloader_type,
+        bootloader_version: None,
+        ota_protocol_version: 1,
+        board_target: "foxdongleneo_uf2/nrf52840".into(),
+        flash_base: 0x1000,
+    }
+}
+
+fn receiver(action: ReceiverAction) -> DeviceAction {
+    DeviceAction::Receiver {
+        receiver_serial: "rx".into(),
+        action,
+    }
+}
+
+fn tracker(action: TrackerAction) -> DeviceAction {
+    DeviceAction::Tracker {
+        target: wireless_target("rx", PAIR),
+        action,
+    }
+}
+
+#[test]
+fn inventory_distinguishes_absent_disabled_and_enabled_magnetometers() {
+    let (_, mut provider) = fixture();
+    let read = provider.overview.clone();
+    for (has_mag, mag_enabled, expected) in [
+        (false, true, None),
+        (true, false, Some(false)),
+        (true, true, Some(true)),
+    ] {
+        let read = read.clone();
+        provider.overview = Arc::new(move || {
+            let mut snapshot = read();
+            let hardware = Arc::make_mut(snapshot.trackers[0].hardware.as_mut().unwrap());
+            hardware.has_mag = has_mag;
+            hardware.mag_enabled = mag_enabled;
+            snapshot
+        });
+        assert_eq!(
+            provider.inspect().unwrap().trackers[0].mag_enabled,
+            expected
+        );
+    }
+}
+
+#[test]
+fn probes_and_console_access_select_controls_independently() {
+    let mut route = route();
+    let caps = |rx: &ReceiverControlSnapshot, channels| receiver_capabilities(rx, channels, None);
+    let main = caps(&route, (false, false));
+    assert!(!main.channels.remote_forwarded);
+    route.remote_forwarded = true;
+    assert!(caps(&route, (false, false)).channels.remote_forwarded);
+    route.remote_forwarded = false;
+    assert_eq!(
+        main.pairing,
+        PairingCapability::FullBinary { max_slots: 16 }
+    );
+    assert_eq!(
+        main.channel,
+        ChannelCapability::CoordinatedAll { min: 0, max: 100 }
+    );
+    assert_eq!(main.rssi_scan, Availability::RequiresDesktopConsole);
+    assert_eq!(main.auto_channel, Availability::RequiresDesktopConsole);
+    assert!(main.tracker_events && main.actions.reboot && main.actions.clear_all_pairings);
+    assert!(main.remote_tracker_commands.cal_gyro_sens && main.remote_tracker_commands.wom_timeout);
+    for channels in [(true, false), (false, true)] {
+        let desktop = caps(&route, channels);
+        assert_eq!(desktop.auto_channel, Availability::Available);
+        assert_eq!(desktop.rssi_scan, Availability::Available);
+    }
+    let open_dfu = receiver_capabilities(&route, (false, false), Some(&firmware(2)));
+    assert!(matches!(
+        open_dfu.firmware_update,
+        ReceiverUpdateSupport::WiredOnly {
+            kind: BootloaderDeviceKind::OpenDfu,
+            ..
+        }
+    ));
+    route.binary_cmd_supported = Some(false);
+    let legacy = caps(&route, (false, false));
+    assert_eq!(legacy.family, ProtocolFamily::SlimeNrfLegacy);
+    assert!(matches!(
+        receiver_capabilities(&route, (false, false), Some(&firmware(1))).firmware_update,
+        ReceiverUpdateSupport::SelfOta {
+            app: true,
+            uf2_bootloader: true
+        }
+    ));
+    assert_eq!(legacy.pairing, PairingCapability::PhysicalButtonOnly);
+    assert_eq!(
+        legacy.remote_tracker_commands,
+        RemoteTrackerCommands::default()
+    );
+    assert_eq!(
+        caps(&route, (false, true)).pairing,
+        PairingCapability::ConsoleOnly
+    );
+    route.protocol_version = Some(3);
+    let v3 = caps(&route, (false, false));
+    assert_eq!(v3.family, ProtocolFamily::SlimeNrfV3);
+    assert_eq!(v3.pairing, PairingCapability::ClearOnlyV3);
+    assert!(v3.actions.clear_all_pairings);
+    assert_eq!(
+        caps(&route, (true, false)).pairing,
+        PairingCapability::ConsoleOnly
+    );
+    assert_eq!(v3.remote_tracker_commands, RemoteTrackerCommands::default());
+    route.protocol_version = Some(2);
+    route.input_only = true;
+    route.binary_cmd_supported = Some(true);
+    let input_only = caps(&route, (false, false));
+    assert!(!input_only.channels.main_hid_out);
+    assert_eq!(
+        receiver_capabilities(&route, (false, false), Some(&firmware(1))).firmware_update,
+        ReceiverUpdateSupport::None
+    );
+    assert_eq!(input_only.pairing, PairingCapability::PhysicalButtonOnly);
+    assert_eq!(
+        input_only.remote_tracker_commands,
+        RemoteTrackerCommands::default()
+    );
+}
+
+#[test]
+fn paired_slot_count_uses_each_live_table_even_when_tracker_rows_are_deduplicated_or_stale() {
+    let (radio, provider) = fixture();
+    radio.live.lock().unwrap().push(ReceiverControlSnapshot {
+        serial: "other".into(),
+        ..route()
+    });
+    let inventory = provider.inspect().unwrap();
+    assert_eq!(inventory.trackers.len(), 1);
+    assert_eq!(inventory.receivers[0].dongle_id.as_deref(), Some("rx"));
+    assert_eq!(inventory.receivers[0].paired_slot_count, Some(1));
+    assert_eq!(inventory.receivers[1].paired_slot_count, Some(1));
+
+    {
+        let mut routes = radio.live.lock().unwrap();
+        routes[0].paired_trackers.clear();
+        routes[1].binary_cmd_supported = Some(false);
+    }
+    let inventory = provider.inspect().unwrap();
+    assert_eq!(inventory.trackers.len(), 1);
+    assert_eq!(inventory.receivers[0].paired_slot_count, Some(0));
+    assert_eq!(inventory.receivers[1].paired_slot_count, None);
+}
+
+#[test]
+fn v3_inventory_uses_negotiated_engine_id_and_routes_commands_by_usb_serial() {
+    let (radio, mut provider) = fixture();
+    radio.live.lock().unwrap()[0].protocol_version = Some(3);
+    radio.live.lock().unwrap()[0].paired_trackers.clear();
+    provider.overview = Arc::new(|| {
+        let mut snapshot = overview([TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+            hardware_id: [5; 8],
+        })]);
+        let row = &mut snapshot.trackers[0];
+        row.dongle_id = Some(DongleId("announced".into()));
+        row.hardware = Some(Arc::new(TrackerHardwareMeta {
+            pairing_id: Some(3),
+            ..Default::default()
+        }));
+        snapshot
+    });
+    assert_eq!(provider.inspect().unwrap().receivers[0].dongle_id, None);
+    let inventory = provider.inventory_with_devices(&[HidTapDevice {
+        serial: "rx".into(),
+        dongle: Some("announced".into()),
+        protocol: 3,
+        vendor_id: None,
+        product_id: None,
+    }]);
+    let rx = &inventory.receivers[0];
+    assert_eq!(&*rx.serial, "rx");
+    assert_eq!(rx.dongle_id.as_deref(), Some("announced"));
+    assert_eq!(rx.paired_slot_count, None);
+    assert_eq!(
+        inventory.trackers[0].capabilities.link,
+        TrackerLinkKind::WirelessViaReceiver {
+            receiver_serial: "rx".into(),
+            slot: 3,
+        }
+    );
+}
+
+#[test]
+fn inspection_matches_firmware_to_the_current_slot_and_keeps_wireless_identity() {
+    let (_, provider) = fixture();
+    let provider = provider.with_firmware_lookup(Arc::new(|serial, tracker| {
+        assert_eq!(serial, "rx");
+        let mut info = firmware(1);
+        if let Some(tracker) = tracker {
+            assert_eq!(tracker, (PAIR.slot, PAIR.rf_addr));
+            info.board_target = "miro_uf2/nrf52833".into();
+        }
+        Some(info)
+    }));
+    let snapshot = provider.inspect().unwrap();
+    assert_eq!(snapshot.receivers[0].channel.online_trackers, 1);
+    assert_eq!(
+        snapshot.receivers[0].capabilities.firmware_update,
+        ReceiverUpdateSupport::SelfOta {
+            app: true,
+            uf2_bootloader: true
+        }
+    );
+    let row = &snapshot.trackers[0];
+    assert_eq!(&*row.persistent_id, "hid:010203040506");
+    assert_eq!(row.target, Some(wireless_target("rx", PAIR)));
+    assert_eq!(row.battery_pct, Some(64));
+    assert_eq!(row.firmware_version.as_deref(), Some("1.2.3"));
+    assert_eq!(
+        row.capabilities.calibrations.mag_toggle,
+        Availability::Available
+    );
+    assert!(
+        row.capabilities.firmware_update.esb_app && row.capabilities.firmware_update.esb_bootloader
+    );
+}
+
+#[test]
+fn inventory_does_not_offer_esb_without_compatible_cached_firmware() {
+    let (_, provider) = fixture();
+    let initial = provider.inspect().unwrap();
+    assert_eq!(
+        initial.receivers[0].capabilities.firmware_update,
+        ReceiverUpdateSupport::None
+    );
+    for loader in [1, 2] {
+        let (_, provider) = fixture();
+        let provider = provider.with_firmware_lookup(Arc::new(move |_, tracker| {
+            let mut info = firmware(loader);
+            if tracker.is_some() {
+                info.board_target = "miro_uf2/nrf52833".into();
+            }
+            if loader == 1 {
+                info.ota_protocol_version = 2;
+            }
+            Some(info)
+        }));
+        let snapshot = provider.inspect().unwrap();
+        let support = &snapshot.receivers[0].capabilities.firmware_update;
+        if loader == 2 {
+            assert!(matches!(
+                support,
+                ReceiverUpdateSupport::WiredOnly {
+                    kind: BootloaderDeviceKind::OpenDfu,
+                    ..
+                }
+            ));
+        } else {
+            assert_eq!(*support, ReceiverUpdateSupport::None);
+        }
+        let tracker = &snapshot.trackers[0];
+        assert_eq!(tracker.firmware_version.as_deref(), Some("1.2.3"));
+        let update = &tracker.capabilities.firmware_update;
+        assert!(!update.esb_app && !update.esb_bootloader);
+    }
+}
+
+#[derive(Default)]
+struct Usb(Mutex<Vec<String>>);
+impl DirectConsole for Usb {
+    fn trackers(&self) -> Vec<DirectTracker> {
+        ["rx", "other"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, identity)| DirectTracker {
+                identity: identity.into(),
+                port_gen: 5,
+                port_id: format!("COM{i}").into(),
+                has_mag: true,
+            })
+            .collect()
+    }
+    fn send_line(
+        &self,
+        tracker: &DirectTracker,
+        line: &str,
+    ) -> Result<mpsc::Receiver<String>, Error> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{}:{line}", tracker.port_id));
+        Ok(mpsc::channel().1)
+    }
+}
+
+#[test]
+fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
+    let (radio, provider) = fixture();
+    {
+        let mut live = radio.live.lock().unwrap();
+        live[0].usb_ids = Some((0x1209, 0x7692));
+        live[0].input_only = true;
+    }
+    let hid_only = provider.inspect().unwrap();
+    assert!(hid_only.receivers.is_empty());
+    let row = &hid_only.trackers[0];
+    assert_eq!(row.capabilities.family, ProtocolFamily::SlimeNrfUsbDirect);
+    assert!(row.target.is_none() && !row.capabilities.identify && !row.capabilities.unpair);
+    assert_eq!(
+        row.capabilities.firmware_update.uf2,
+        Availability::Available
+    );
+    let usb = Arc::new(Usb::default());
+    let provider = provider.with_direct_console(usb.clone());
+    let inventory = provider.inspect().unwrap();
+    let row = &inventory.trackers[0];
+    assert_eq!(
+        row.capabilities.link,
+        TrackerLinkKind::DirectUsb {
+            port_id: "COM0".into()
+        }
+    );
+    assert_eq!(
+        row.capabilities.calibrations.accel_18pose,
+        Availability::Available
+    );
+    assert!(
+        matches!(&inventory.untracked_devices[..], [UntrackedDeviceSnapshot::WiredUsbTracker { identity, port_gen: 5, .. }] if &**identity == "other")
+    );
+    let mut hub = DeviceManagementHub::new();
+    hub.register_provider(Box::new(provider));
+    let request = |port_gen| DeviceAction::Tracker {
+        target: FrozenTrackerTarget::DirectSerial {
+            port_id: "COM1".into(),
+            identity: "other".into(),
+            port_gen,
+        },
+        action: TrackerAction::SetGyroSensitivity {
+            x_cdeg: 5,
+            y_cdeg: -273,
+            z_cdeg: 100,
+        },
+    };
+    assert_eq!(hub.execute(request(4)), Err(Error::TargetChanged));
+    assert_eq!(hub.execute(request(5)), Ok(Outcome::Dispatched));
+    assert_eq!(*usb.0.lock().unwrap(), ["COM1:sens 0.05,-2.73,1.00"]);
+    assert!(radio.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn waking_a_flash_paired_tracker_does_not_count_as_a_new_pairing() {
+    let (radio, mut provider) = fixture();
+    let awake = std::mem::replace(&mut provider.overview, Arc::new(|| overview([])));
+    let offline = provider.inspect().unwrap();
+    assert_eq!(offline.receivers[0].channel.online_trackers, 0);
+    assert_eq!(offline.trackers.len(), 1);
+    assert!(!offline.trackers[0].online);
+    assert_eq!(&*offline.trackers[0].persistent_id, "hid:010203040506");
+
+    let coordinator = DeviceOperationCoordinator::new();
+    provider
+        .execute(
+            &coordinator,
+            receiver(ReceiverAction::StartPairing {
+                target_count: Some(1),
+            }),
+        )
+        .unwrap();
+    provider.overview = awake;
+    let active = provider.inspect().unwrap();
+    assert_eq!(active.trackers.len(), 1);
+    assert!(active.trackers[0].online);
+    assert_eq!(active.receivers[0].channel.online_trackers, 1);
+    assert!(matches!(
+        &active.receivers[0].pairing,
+        PairingSessionSnapshot::Active { newly_paired, .. } if newly_paired.is_empty()
+    ));
+
+    radio.live.lock().unwrap()[0].paired_trackers.push(SECOND);
+    let added = provider.inspect().unwrap();
+    assert_eq!(added.receivers[0].channel.online_trackers, 1);
+    assert!(matches!(
+        &added.receivers[0].pairing,
+        PairingSessionSnapshot::Active { newly_paired, .. }
+            if newly_paired.len() == 1 && newly_paired[0].rf_addr == SECOND.rf_addr
+    ));
+    provider
+        .execute(&coordinator, receiver(ReceiverAction::StopPairing))
+        .unwrap();
+}
+
+#[test]
+fn pairing_counts_new_slot_address_pairs_once_and_excludes_other_operations() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    for count in [0, 17] {
+        assert!(matches!(
+            execute(ReceiverAction::StartPairing {
+                target_count: Some(count)
+            }),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    assert_eq!(
+        execute(ReceiverAction::StartPairing {
+            target_count: Some(2)
+        }),
+        Ok(Outcome::Accepted)
+    );
+    assert_eq!(
+        execute(ReceiverAction::StartRssiScan),
+        Err(Error::Busy {
+            operation: DeviceOperation::Pairing
+        })
+    );
+    assert_eq!(
+        provider.execute(&coordinator, tracker(TrackerAction::Reboot)),
+        Err(Error::Busy {
+            operation: DeviceOperation::Pairing
+        })
+    );
+    radio.live.lock().unwrap()[0].paired_trackers.push(SECOND);
+    let progress = || provider.inspect().unwrap().receivers.remove(0).pairing;
+    let first = progress();
+    assert_eq!(first, progress());
+    let PairingSessionSnapshot::Active {
+        newly_paired,
+        target_count,
+        ..
+    } = first
+    else {
+        panic!("pairing inactive")
+    };
+    assert_eq!(target_count, Some(2));
+    assert_eq!(newly_paired.len(), 1);
+    assert_eq!(newly_paired[0].slot, SECOND.slot);
+    assert_eq!(newly_paired[0].rf_addr, SECOND.rf_addr);
+    assert_eq!(&*newly_paired[0].persistent_id, "hid:070707070707");
+    radio.live.lock().unwrap()[0].paired_trackers[0].rf_addr = [8; 6];
+    assert!(
+        matches!(progress(), PairingSessionSnapshot::Active { newly_paired, .. } if newly_paired.len() == 2)
+    );
+    execute(ReceiverAction::StopPairing).unwrap();
+    assert_eq!(progress(), PairingSessionSnapshot::Completed);
+    assert!(
+        coordinator
+            .try_acquire_receiver("rx", DeviceOperation::WirelessOta)
+            .is_ok()
+    );
+    let writes = radio.writes.lock().unwrap();
+    assert_eq!(&writes[0][2..5], &[201, 0, 2]);
+    assert_eq!(writes[1][2], 202);
+}
+
+#[test]
+fn stopping_keeps_progress_and_lease_until_terminal_ack_and_records_final_arrival() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let start = || execute(ReceiverAction::StartPairing { target_count: None });
+    let stop = || execute(ReceiverAction::StopPairing);
+    let inspect = || provider.inspect().unwrap().receivers.remove(0);
+    let busy = Err(Error::Busy {
+        operation: DeviceOperation::Pairing,
+    });
+    start().unwrap();
+    radio.live.lock().unwrap()[0].paired_trackers.push(SECOND);
+    let active = inspect().pairing;
+    assert!(
+        matches!(&active, PairingSessionSnapshot::Active { newly_paired, .. } if newly_paired.len() == 1)
+    );
+
+    let rejection = Error::Rejected {
+        reason: "exit rejected".into(),
+    };
+    for (status, expected) in [
+        (Err(rejection.clone()), Err(rejection)),
+        (Err(Error::TimedOut), Err(Error::TimedOut)),
+        (Ok(HidCmdStatus::Queued), Ok(Outcome::Accepted)),
+        (Ok(HidCmdStatus::Ok), Ok(Outcome::Complete)),
+    ] {
+        let (tx, rx) = mpsc::channel();
+        *radio.exit.lock().unwrap() = Some(tx);
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(stop);
+            let reply = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert_eq!(inspect().pairing, active);
+            assert_eq!(stop(), busy);
+            assert_eq!(execute(ReceiverAction::StartRssiScan), busy);
+            if expected == Ok(Outcome::Complete) {
+                radio.live.lock().unwrap()[0].paired_trackers[0].rf_addr = [8; 6];
+            }
+            reply.send(status).unwrap();
+            assert_eq!(pending.join().unwrap(), expected);
+        });
+        if expected != Ok(Outcome::Complete) {
+            assert_eq!(inspect().pairing, active);
+            assert_eq!(execute(ReceiverAction::StartRssiScan), busy);
+        }
+    }
+    let completed = inspect();
+    assert_eq!(completed.pairing, PairingSessionSnapshot::Completed);
+    assert_eq!(completed.last_paired.len(), 2);
+    assert_eq!(completed.last_paired[0].rf_addr, SECOND.rf_addr);
+    assert_eq!(completed.last_paired[1].rf_addr, [8; 6]);
+    assert_eq!(inspect().last_paired, completed.last_paired);
+    start().unwrap();
+    assert!(inspect().last_paired.is_empty());
+    stop().unwrap();
+}
+
+#[test]
+fn stale_exit_ack_cannot_complete_the_replacement_session() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let start = || execute(ReceiverAction::StartPairing { target_count: None });
+    start().unwrap();
+    let (tx, rx) = mpsc::channel();
+    *radio.exit.lock().unwrap() = Some(tx);
+    std::thread::scope(|scope| {
+        let pending = scope.spawn(|| execute(ReceiverAction::StopPairing));
+        let reply = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        radio.live.lock().unwrap()[0] = route();
+        start().unwrap();
+        reply.send(Ok(HidCmdStatus::Ok)).unwrap();
+        assert_eq!(pending.join().unwrap(), Err(Error::TargetChanged));
+    });
+    assert!(matches!(
+        provider.inspect().unwrap().receivers[0].pairing,
+        PairingSessionSnapshot::Active { .. }
+    ));
+    execute(ReceiverAction::StopPairing).unwrap();
+}
+
+#[test]
+fn disconnect_releases_pairing_without_sending_exit_to_the_replacement() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    for reconnect in [true, false] {
+        provider
+            .execute(
+                &coordinator,
+                receiver(ReceiverAction::StartPairing { target_count: None }),
+            )
+            .unwrap();
+        if reconnect {
+            radio.live.lock().unwrap()[0] = route();
+        } else {
+            radio.live.lock().unwrap().clear();
+        }
+        let inventory = provider.inspect().unwrap();
+        assert!(
+            inventory
+                .receivers
+                .iter()
+                .all(|r| r.pairing == PairingSessionSnapshot::Idle)
+        );
+        assert!(
+            coordinator
+                .try_acquire_receiver("rx", DeviceOperation::RssiScan)
+                .is_ok()
+        );
+    }
+    assert!(
+        radio
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|report| report[2] == 201 && report[4] == 0)
+    );
+}
+
+#[test]
+fn immediate_remove_after_add_requires_the_acknowledged_slot() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let rf_addr = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab];
+    assert_eq!(
+        execute(ReceiverAction::AddPairing { rf_addr }),
+        Ok(Outcome::Complete)
+    );
+    assert!(matches!(
+        execute(ReceiverAction::RemovePairing {
+            slot: PAIR.slot,
+            rf_addr: PAIR.rf_addr
+        }),
+        Err(Error::BlockedByPolicy { .. })
+    ));
+    assert_eq!(
+        execute(ReceiverAction::RemovePairing {
+            slot: PAIR.slot + 1,
+            rf_addr
+        }),
+        Ok(Outcome::Complete)
+    );
+    assert_eq!(radio.snapshot("rx").unwrap().paired_trackers, [PAIR]);
+    assert_eq!(radio.writes.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn remove_prunes_only_the_matching_notice_and_clear_ends_completed_pairing() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let inspect = || provider.inspect().unwrap().receivers.remove(0);
+    radio.live.lock().unwrap()[0].paired_trackers.clear();
+    execute(ReceiverAction::StartPairing { target_count: None }).unwrap();
+    radio.live.lock().unwrap()[0]
+        .paired_trackers
+        .extend([PAIR, SECOND]);
+    assert!(matches!(
+        inspect().pairing,
+        PairingSessionSnapshot::Active { .. }
+    ));
+    let replaced = PairedSlotInfo {
+        rf_addr: [8; 6],
+        ..SECOND
+    };
+    radio.live.lock().unwrap()[0].paired_trackers[1] = replaced;
+    execute(ReceiverAction::StopPairing).unwrap();
+    let completed = inspect().last_paired;
+    assert_eq!(completed.len(), 3);
+    assert_eq!(
+        execute(ReceiverAction::RemovePairing {
+            slot: SECOND.slot,
+            rf_addr: SECOND.rf_addr
+        }),
+        Err(Error::TargetChanged)
+    );
+    assert_eq!(inspect().last_paired, completed);
+    execute(ReceiverAction::RemovePairing {
+        slot: replaced.slot,
+        rf_addr: replaced.rf_addr,
+    })
+    .unwrap();
+    assert_eq!(inspect().last_paired, completed[..2]);
+    execute(ReceiverAction::ClearAllPairings).unwrap();
+    let cleared = inspect();
+    assert!(cleared.last_paired.is_empty());
+    assert_eq!(cleared.pairing, PairingSessionSnapshot::Idle);
+}
+
+#[cfg(feature = "serial")]
+#[test]
+fn v3_console_pairing_counts_live_receiver_ids_once_including_the_last_arrival() {
+    struct Console;
+    impl super::ReceiverConsole for Console {
+        fn available(&self, serial: &str) -> bool {
+            serial == "rx"
+        }
+        fn send_line(
+            &self,
+            serial: &str,
+            line: &str,
+        ) -> Result<Box<dyn Iterator<Item = std::io::Result<String>> + Send>, Error> {
+            assert_eq!(serial, "rx");
+            assert!(matches!(line, "pair 2" | "exit" | "clear"));
+            Ok(Box::new(std::iter::empty()))
+        }
+    }
+    let (radio, mut provider) = fixture();
+    {
+        let mut routes = radio.live.lock().unwrap();
+        routes[0].protocol_version = Some(3);
+        routes[0].paired_trackers.clear();
+    }
+    let arrivals = Arc::new(Mutex::new(0));
+    let count = arrivals.clone();
+    provider.overview = Arc::new(move || {
+        let n = *count.lock().unwrap();
+        let mut snapshot = overview((0..=n).map(|i| {
+            TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [0xab, i, 1, 2, 3, 4, 5, 6],
+            })
+        }));
+        for (i, row) in snapshot.trackers.iter_mut().enumerate() {
+            row.status = if i == 3 {
+                TrackerStatus::Disconnected
+            } else {
+                TrackerStatus::Active(ActiveStatus::Ok)
+            };
+            row.dongle_id = Some(DongleId(if i == 2 { "other" } else { "rx" }.into()));
+            row.hardware = Some(Arc::new(TrackerHardwareMeta {
+                pairing_id: Some(i as u8),
+                ..Default::default()
+            }));
+        }
+        snapshot
+    });
+    let provider = provider.with_serial_console(Arc::new(Console));
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let inspect = || provider.inspect().unwrap().receivers.remove(0);
+    execute(ReceiverAction::StartPairing {
+        target_count: Some(2),
+    })
+    .unwrap();
+    *arrivals.lock().unwrap() = 3;
+    let active = inspect().pairing;
+    assert_eq!(inspect().pairing, active);
+    let PairingSessionSnapshot::Active { newly_paired, .. } = active else {
+        panic!("expected active console pairing");
+    };
+    assert_eq!(newly_paired.len(), 1);
+    assert_eq!(&*newly_paired[0].persistent_id, "hid:AB01010203040506");
+    assert_eq!(newly_paired[0].slot, 1);
+    assert_eq!(newly_paired[0].rf_addr, [1, 2, 3, 4, 5, 6]);
+    *arrivals.lock().unwrap() = 4;
+    assert_eq!(
+        execute(ReceiverAction::StopPairing),
+        Ok(Outcome::Dispatched)
+    );
+    let completed = inspect().last_paired;
+    assert_eq!(completed.len(), 2);
+    assert_eq!(&*completed[1].persistent_id, "hid:AB04010203040506");
+    assert_eq!(
+        execute(ReceiverAction::ClearAllPairings),
+        Ok(Outcome::Dispatched)
+    );
+    assert!(inspect().last_paired.is_empty());
+}
+
+#[test]
+fn acknowledged_remove_and_clear_change_the_next_live_slot_check() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let first = PairedSlotInfo { slot: 0, ..PAIR };
+    let last = PairedSlotInfo { slot: 1, ..SECOND };
+    radio.live.lock().unwrap()[0].paired_trackers = vec![first, last];
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    let remove = |pair: PairedSlotInfo| {
+        execute(ReceiverAction::RemovePairing {
+            slot: pair.slot,
+            rf_addr: pair.rf_addr,
+        })
+    };
+    let count = || provider.inspect().unwrap().receivers[0].paired_slot_count;
+    assert_eq!(count(), Some(2));
+    assert_eq!(remove(last), Ok(Outcome::Complete));
+    assert_eq!(count(), Some(1));
+    assert_eq!(remove(last), Err(Error::TargetChanged));
+    assert_eq!(remove(first), Ok(Outcome::Complete));
+    assert_eq!(count(), Some(0));
+    radio.live.lock().unwrap()[0].paired_trackers.push(first);
+    assert_eq!(
+        execute(ReceiverAction::ClearAllPairings),
+        Ok(Outcome::Complete)
+    );
+    assert_eq!(count(), Some(0));
+    assert_eq!(remove(first), Err(Error::TargetChanged));
+    assert_eq!(radio.writes.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn receiver_commands_keep_channel_zero_distinct_and_cannot_remove_another_slot() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+    radio.live.lock().unwrap()[0].paired_trackers.push(SECOND);
+    let remove = |pair: PairedSlotInfo| {
+        execute(ReceiverAction::RemovePairing {
+            slot: pair.slot,
+            rf_addr: pair.rf_addr,
+        })
+    };
+    let inventory = provider.inspect().unwrap();
+    assert_eq!(inventory.receivers[0].channel.online_trackers, 1);
+    assert!(
+        inventory
+            .trackers
+            .iter()
+            .any(|row| { &*row.persistent_id == "hid:070707070707" && !row.online })
+    );
+    assert!(matches!(remove(PAIR), Err(Error::BlockedByPolicy { .. })));
+    assert!(radio.writes.lock().unwrap().is_empty());
+    assert_eq!(
+        remove(PairedSlotInfo {
+            rf_addr: [8; 6],
+            ..SECOND
+        }),
+        Err(Error::TargetChanged)
+    );
+    for channel in [101, 255] {
+        assert!(matches!(
+            execute(ReceiverAction::SetChannel {
+                scope: ChannelScope::Local,
+                channel
+            }),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    for rf_addr in [[0; 6], [255; 6]] {
+        assert!(matches!(
+            execute(ReceiverAction::AddPairing { rf_addr }),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    remove(SECOND).unwrap();
+    execute(ReceiverAction::AddPairing {
+        rf_addr: [1, 2, 3, 4, 5, 7],
+    })
+    .unwrap();
+    for (scope, channel) in [
+        (ChannelScope::Local, 0),
+        (ChannelScope::CoordinatedAll, 100),
+    ] {
+        execute(ReceiverAction::SetChannel { scope, channel }).unwrap();
+        assert_eq!(
+            provider.inspect().unwrap().receivers[0]
+                .channel
+                .current_channel,
+            Some(channel)
+        );
+        execute(ReceiverAction::ClearChannel { scope }).unwrap();
+        assert_eq!(
+            provider.inspect().unwrap().receivers[0]
+                .channel
+                .current_channel,
+            None
+        );
+    }
+    for action in [
+        ReceiverAction::Reboot,
+        ReceiverAction::EnterDfu,
+        ReceiverAction::ClearAllPairings,
+    ] {
+        execute(action).unwrap();
+    }
+    let writes = radio.writes.lock().unwrap();
+    assert_eq!(
+        writes.iter().map(|p| p[2]).collect::<Vec<_>>(),
+        [205, 204, 207, 208, 218, 219, 216, 217, 203]
+    );
+    assert_eq!(&writes[1][4..10], &[7, 5, 4, 3, 2, 1]);
+    assert_eq!((writes[2][4], writes[4][4]), (0, 100));
+}
+
+#[test]
+fn batch_keeps_selection_order_and_revalidates_each_frozen_identity() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    radio.live.lock().unwrap()[0].paired_trackers.push(SECOND);
+    let first = wireless_target("rx", PAIR);
+    let second = wireless_target("rx", SECOND);
+    let mut impostor = first.clone();
+    if let FrozenTrackerTarget::Wireless { persistent_id, .. } = &mut impostor {
+        *persistent_id = "hid:000000000000".into();
+    }
+    *radio.swap_on_send.lock().unwrap() = true;
+    assert_eq!(
+        provider.execute_batch(
+            &coordinator,
+            &[impostor, second, first],
+            &TrackerAction::Identify
+        ),
+        [
+            Err(Error::TargetChanged),
+            Ok(Outcome::Dispatched),
+            Err(Error::TargetChanged)
+        ]
+    );
+    assert!(
+        provider
+            .execute_batch(&coordinator, &[], &TrackerAction::Reboot)
+            .is_empty()
+    );
+    let writes = radio.writes.lock().unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(&writes[0][2..5], &[0x11, 0, SECOND.slot]);
+}
+
+#[test]
+fn scoped_resets_validate_before_writing_and_recheck_between_commands() {
+    use CalibrationResetScope::*;
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let reset = |scopes| {
+        provider.execute(
+            &coordinator,
+            tracker(TrackerAction::ResetCalibration { scopes }),
+        )
+    };
+    assert!(matches!(reset(vec![]), Err(Error::InvalidArgument { .. })));
+    reset(vec![Zro, Acc, Bat, Mag, Tcal, Zro]).unwrap();
+    *radio.swap_on_send.lock().unwrap() = true;
+    assert_eq!(reset(vec![Acc, Bat]), Err(Error::TargetChanged));
+    let writes = radio.writes.lock().unwrap();
+    assert_eq!(
+        writes.iter().map(|p| p[2]).collect::<Vec<_>>(),
+        [0x0e, 0x0f, 0x10, 6, 0x12, 0x0f]
+    );
+    assert!(writes.iter().all(|p| p[4] == PAIR.slot));
+}
+
+#[test]
+fn tracker_actions_are_single_slot_and_wom_returns_matching_minutes() {
+    use TrackerAction::*;
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, tracker(action));
+    for minutes in [0, 35792, u16::MAX] {
+        assert!(matches!(
+            execute(SetWomTimeout { minutes }),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    for (action, opcode, payload) in [
+        (EnterWomSleep, 0x28, &[0xfe, 0xff][..]),
+        (SetWomTimeout { minutes: 30 }, 0x28, &[30, 0]),
+        (ResetWomTimeout, 0x28, &[255, 255]),
+        (Shutdown, 1, &[]),
+        (Reboot, 7, &[]),
+        (Unpair, 8, &[]),
+        (SetMagnetometer { enabled: true }, 0x19, &[]),
+        (SetMagnetometer { enabled: false }, 0x1a, &[]),
+        (SetMagnetometerAuto { enabled: true }, 0x25, &[]),
+        (SetMagnetometerAuto { enabled: false }, 0x26, &[]),
+        (ClearMagnetometerCalibration, 6, &[]),
+        (
+            SetGyroSensitivity {
+                x_cdeg: -1,
+                y_cdeg: 2,
+                z_cdeg: 3,
+            },
+            0x0c,
+            &[255, 255, 2, 0, 3, 0],
+        ),
+        (ResetGyroSensitivity, 0x0d, &[]),
+        (ScanImu, 5, &[]),
+        (FusionReset, 0x15, &[]),
+        (
+            SetTcal {
+                setting: TcalSetting::Compensation,
+                enabled: true,
+            },
+            0x1b,
+            &[],
+        ),
+        (
+            SetTcal {
+                setting: TcalSetting::Compensation,
+                enabled: false,
+            },
+            0x1c,
+            &[],
+        ),
+        (
+            SetTcal {
+                setting: TcalSetting::AutoSampling,
+                enabled: true,
+            },
+            0x13,
+            &[],
+        ),
+        (
+            SetTcal {
+                setting: TcalSetting::AutoSampling,
+                enabled: false,
+            },
+            0x14,
+            &[],
+        ),
+        (
+            SetTcal {
+                setting: TcalSetting::OnBoot,
+                enabled: true,
+            },
+            0x16,
+            &[],
+        ),
+        (
+            SetTcal {
+                setting: TcalSetting::OnBoot,
+                enabled: false,
+            },
+            0x17,
+            &[],
+        ),
+        (
+            EnterDfu {
+                mode: TrackerDfuMode::Uf2,
+            },
+            9,
+            &[],
+        ),
+        (
+            EnterDfu {
+                mode: TrackerDfuMode::Ble,
+            },
+            0x21,
+            &[],
+        ),
+    ] {
+        execute(action).unwrap();
+        let wire = radio.writes.lock().unwrap().pop().unwrap();
+        assert_eq!((wire[2], wire[4]), (opcode, PAIR.slot));
+        assert_eq!(&wire[5..5 + payload.len()], payload);
+    }
+    assert_eq!(
+        execute(QueryWomTimeout),
+        Ok(Outcome::WomTimeout { minutes: 42 })
+    );
+    assert_eq!(execute(FactoryReset), Err(Error::Unsupported));
+    assert_eq!(execute(Forget), Err(Error::Unsupported));
+    radio.live.lock().unwrap()[0].binary_cmd_supported = Some(false);
+    assert_eq!(execute(Identify), Err(Error::Unsupported));
+    assert_eq!(radio.writes.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn hub_merges_provider_inventories_and_keeps_session_routes_after_disconnect() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let mut hub = DeviceManagementHub::with_coordinator(coordinator.clone());
+    for _ in 0..2 {
+        hub.register_provider(Box::new(EspWifiProvider::new(
+            Arc::new(|| overview([TrackerIdentity::Persistent("driver:head".parse().unwrap())])),
+            Default::default,
+            |_| panic!("misrouted host command"),
+        )));
+    }
+    hub.register_provider(Box::new(
+        provider.with_direct_console(Arc::new(Usb::default())),
+    ));
+    let inventory = hub.inspect_all();
+    assert_eq!(inventory.receivers.len(), 1);
+    assert_eq!(inventory.trackers.len(), 2);
+    assert_eq!(inventory.untracked_devices.len(), 2);
+    assert_eq!(
+        hub.execute(tracker(TrackerAction::Identify)),
+        Ok(Outcome::Dispatched)
+    );
+    let start = hub
+        .start_calibration(wireless_target("rx", PAIR), SensorCalibrationKind::GyroZro)
+        .unwrap();
+    assert_eq!(
+        hub.calibration_session(start.session_id).unwrap().stage,
+        CalibrationStage::Dispatched
+    );
+    assert_eq!(
+        hub.execute(receiver(ReceiverAction::StartPairing {
+            target_count: None
+        })),
+        Err(Error::Busy {
+            operation: DeviceOperation::WirelessCalibration
+        })
+    );
+    assert_eq!(
+        hub.stop_observation(start.session_id).unwrap().stage,
+        CalibrationStage::ObservingStopped
+    );
+    assert!(
+        coordinator
+            .try_acquire_receiver("rx", DeviceOperation::Pairing)
+            .is_ok()
+    );
+    radio.live.lock().unwrap().clear();
+    assert!(
+        hub.calibration_session(start.session_id)
+            .unwrap()
+            .evidence
+            .write_receipt
+    );
+    assert!(hub.calibration_session(0).is_err());
+}

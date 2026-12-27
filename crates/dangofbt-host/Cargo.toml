@@ -38,6 +38,7 @@ default = [
     "bridge-osc",
     "bridge-vmc",
     "device-ota",
+    "device-mgmt",
     "steamvr",
     "bvh",
     "config-import",
@@ -62,7 +63,11 @@ transport-slimenrf-legacy-ext = [
     "dangofbt-transport-slimenrf/legacy-ext",
     "dangofbt-protocol/hid-legacy-ext",
 ]
-hid = ["transport-slimenrf", "dangofbt-transport-slimenrf/hid"]
+hid = [
+    "transport-slimenrf",
+    "dangofbt-transport-slimenrf/hid",
+    "dangofbt-device-tools?/slimenrf-hid",
+]
 bridge-solarxr-ipc = [
     "dep:dangofbt-bridge-solarxr",
     "dangofbt-bridge-solarxr/ipc",
@@ -77,6 +82,11 @@ bridge-solarxr-ws = [
 bridge-osc = ["dep:dangofbt-bridge-osc", "dangofbt-protocol/osc"]
 bridge-vmc = ["dep:dangofbt-bridge-vmc", "dangofbt-protocol/vmc"]
 device-ota = ["dep:dangofbt-device-tools", "dangofbt-protocol/serial-ota"]
+device-mgmt = ["device-ota", "transport-slimenrf-legacy-ext", "dangofbt-device-tools/slimenrf"]
+device-uf2 = ["device-ota", "dangofbt-device-tools/uf2"]
+device-opendfu = ["serial", "dangofbt-device-tools/opendfu"]
+remote-firmware = ["device-ota", "dangofbt-device-tools/remote-firmware"]
+dev-tools = ["device-mgmt", "dangofbt-device-tools/dev-tools"]
 serial = ["device-ota", "dangofbt-device-tools/serial"]
 steamvr = ["dep:dangofbt-steamvr"]
 bvh = ["dangofbt-protocol/bvh"]

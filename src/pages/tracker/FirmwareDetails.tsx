@@ -1,7 +1,7 @@
 import { computed, Text, View } from "nsh";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import type { DeviceFirmware, EngineStore, Translate } from "../../store";
-import { CardTitle, IconButton } from "../../ui";
+import { CardTitle, IconButton, Tooltip } from "../../ui";
 import { DetailMetric } from "./detailState";
 
 export function HardwareHeader(props: {
@@ -15,8 +15,9 @@ export function HardwareHeader(props: {
         <CardTitle class="min-w-0 shrink">{props.t("tracker-detail-hardware_radio")}</CardTitle>
         <If when={props.state}>
           <IconButton
-            testID="firmware-refresh" icon="rotate-ccw" size="sm"
+            testID="firmware-refresh" icon="rotate-ccw" size="sm" class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
             accessibilityLabel={props.t("device-firmware-refresh")}
+            tooltip={<Tooltip label={props.t("device-firmware-refresh")} />}
             busy={props.state === "pending"} onPress={props.onRefresh}
           />
         </If>

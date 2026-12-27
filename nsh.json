@@ -7,7 +7,7 @@
     "websocket"
   ],
   "extensions": {
-    "api": "1.1",
+    "api": "1.2",
     "roots": [
       "Ywmm8ejPay1Z2RWUalddeI2eU1Dd1HjmQHb16OOTh1A="
     ]

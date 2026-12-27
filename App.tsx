@@ -9,23 +9,47 @@ import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import {
   createEngineStore,
   createRouter,
+  dongleRoute,
   parseDongleRoute,
   parsePluginRoute,
   persistentTrackerId,
+  trackerRoute,
   type Bone,
+  type CalibrationSessionSnapshot,
   type ChecklistDetails,
   type CommandReceipt,
+  type DangoFbtNativeBridge,
+  type DeviceActionOutcome,
+  type DeviceActionResult,
+  type DeviceManagementSnapshot,
   type DeviceMetadata,
+  type DownloadedFirmwareFile,
   type EngineCommand,
   type EngineStore,
+  type FirmwareCandidateSnapshot,
+  type FirmwareJobState,
+  type HidLogSnapshot,
+  type HidLogStats,
+  type LocalMatchResult,
   type OverviewDelta,
   type ProfileEpoch,
+  type RawCapturePreview,
+  type RawCaptureSource,
+  type RawCaptureSummary,
+  type RemoteFirmwareArtifact,
+  type RemoteFirmwareVersion,
   type RouteId,
-  type DangoFbtNativeBridge,
+  type ThermalDumpAnalysisSnapshot,
   type TrackerKey,
   type TrackerKeyId,
+  type TrackerSummary,
+  type Uf2BatchState,
   type UiLocaleSpan,
   type UiState,
+  type UnifiedFirmwareJob,
+  type VqfChartPoint,
+  type VqfDrift,
+  type VqfReplaySnapshot,
 } from "./src/store";
 import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createExtensionRevocationsController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
@@ -59,6 +83,15 @@ import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDeta
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
 import { createNativeSettingsBackend, HomeSettings, SettingsRouter, type AppBuildInfo } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
+import {
+  CalibrationTab,
+  createDevicesWorkspaceState,
+  DevicesWorkspacePage,
+  DevToolsTab,
+  FirmwareTab,
+  trackerDisplayName as deviceTrackerDisplayName,
+  type DevicesWorkspaceTab,
+} from "./src/pages/devices";
 import { applyDangoFbtTheme } from "./src/themes/presets";
 import { activeSansStyle } from "./src/ui/styles";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon, PROPORTIONS_PREVIEW_DEFAULT_WIDTH } from "./src/ui";
@@ -103,11 +136,73 @@ function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receip
   dispose: () => void;
 } {
   const session = new DangoFbtEngineSession();
+  const caps = getPlatformCapabilities();
   const bridge: DangoFbtNativeBridge = {
     hidForward: platform.os === "ios" ? undefined : {
       subscribe: (listener) => session.onHidForward((value) => listener(value as HidForwardStatus)),
       run: (action) => session.hidForward(action),
     },
+    deviceMgmt: {
+      inspect: () => session.deviceMgmtInspect() as Promise<DeviceManagementSnapshot>,
+      onSnapshot: (listener) => session.onDeviceManagement((value) => listener(value as DeviceManagementSnapshot)),
+      executeAction: (action) => session.deviceMgmtExecuteAction(action) as Promise<DeviceActionOutcome>,
+      executeBatchActions: (targets, action) =>
+        session.deviceMgmtExecuteBatchActions(targets, action) as Promise<readonly DeviceActionResult[]>,
+      startCalibration: (target, kind) =>
+        session.deviceMgmtStartCalibration(target, kind) as Promise<CalibrationSessionSnapshot>,
+      pollCalibration: (sessionId) =>
+        session.deviceMgmtPollCalibration(sessionId) as Promise<CalibrationSessionSnapshot>,
+      stopCalibrationObservation: (sessionId) =>
+        session.deviceMgmtStopCalibrationObservation(sessionId) as Promise<CalibrationSessionSnapshot>,
+      readDirectTcalDump: (target) => session.deviceMgmtReadDirectTcalDump(target),
+      analyzeTcalDump: (text) => session.deviceMgmtAnalyzeTcalDump(text) as Promise<ThermalDumpAnalysisSnapshot>,
+      exportTcalSvg: (text, path) => session.deviceMgmtExportTcalSvg(text, path),
+      discoverFirmware: () => session.deviceMgmtDiscoverFirmware() as Promise<readonly FirmwareCandidateSnapshot[]>,
+      refreshFirmware: (receiverSerial) => session.deviceMgmtRefreshFirmware(receiverSerial ?? null) as Promise<readonly FirmwareCandidateSnapshot[]>,
+      listRemoteVersions: (channel) =>
+        session.deviceMgmtListRemoteVersions(channel) as Promise<readonly RemoteFirmwareVersion[]>,
+      listRemoteArtifacts: (version) =>
+        session.deviceMgmtListRemoteArtifacts(version) as Promise<readonly RemoteFirmwareArtifact[]>,
+      downloadRemoteFirmware: (artifact) =>
+        session.deviceMgmtDownloadRemoteFirmware(artifact) as Promise<readonly DownloadedFirmwareFile[]>,
+      stageLocalFirmware: (candidate, path) => session.deviceMgmtStageLocalFirmware(candidate, path),
+      discardFirmwareImage: (imageRef) => session.deviceMgmtDiscardFirmwareImage(imageRef),
+      matchLocalFirmwareBatch: (paths, kind) =>
+        session.deviceMgmtMatchLocalFirmwareBatch(paths, kind) as Promise<readonly LocalMatchResult[]>,
+      enqueueFirmware: (selections) => session.deviceMgmtEnqueueFirmware(selections) as Promise<readonly number[]>,
+      firmwareJobs: () => session.deviceMgmtFirmwareJobs() as Promise<readonly UnifiedFirmwareJob[]>,
+      cancelFirmwareJob: (jobId) => session.deviceMgmtCancelFirmwareJob(jobId),
+      reconcileFirmwareActivation: (jobId) =>
+        session.deviceMgmtReconcileFirmwareActivation(jobId) as Promise<FirmwareJobState>,
+      enterDfu: (target) => session.deviceMgmtEnterDfu(target) as Promise<DeviceActionOutcome>,
+      exitUf2Dfu: (volumeIdentity) => session.deviceMgmtExitUf2Dfu(volumeIdentity) as Promise<FirmwareJobState>,
+      startUf2Batch: (selection) => session.deviceMgmtStartUf2Batch(selection) as Promise<Uf2BatchState>,
+      stopUf2Batch: () => session.deviceMgmtStopUf2Batch(),
+      uf2BatchStatus: () => session.deviceMgmtUf2BatchStatus() as Promise<Uf2BatchState | null>,
+      hasActiveFirmwareJobs: () => Promise.resolve(session.deviceMgmtHasActiveFirmwareJobs()),
+    },
+    devTools: caps.developerRawTools
+      ? {
+          queryHidLog: (filter) => session.devToolsQueryHidLog(filter) as Promise<HidLogSnapshot>,
+          exportHidLogRecent: (path) => session.devToolsExportHidLogRecent(path) as Promise<HidLogStats>,
+          startHidLogRecording: (path) => session.devToolsStartHidLogRecording(path),
+          stopHidLogRecording: () => session.devToolsStopHidLogRecording() as Promise<HidLogStats>,
+          listRawCaptureSources: () => session.devToolsListRawCaptureSources() as Promise<readonly RawCaptureSource[]>,
+          startRawCapture: (source, target, path) =>
+            session.devToolsStartRawCapture(source, target, path) as Promise<RawCapturePreview>,
+          pollRawCapture: () => session.devToolsPollRawCapture() as Promise<RawCapturePreview>,
+          stopRawCapture: () => session.devToolsStopRawCapture() as Promise<RawCaptureSummary>,
+          loadVqfRecording: (path) => session.devToolsLoadVqfRecording(path) as Promise<VqfReplaySnapshot>,
+          pollVqfReplay: () => session.devToolsPollVqfReplay() as Promise<VqfReplaySnapshot>,
+          selectVqfTrack: (index) => session.devToolsSelectVqfTrack(index) as Promise<VqfReplaySnapshot>,
+          updateVqfSettings: (settings) => session.devToolsUpdateVqfSettings(settings) as Promise<VqfReplaySnapshot>,
+          vqfChartPoints: (maxPoints) => session.devToolsVqfChartPoints(maxPoints) as Promise<readonly VqfChartPoint[]>,
+          vqfDrift: (a?: number, b?: number) => session.devToolsVqfDrift(a ?? null, b ?? null) as Promise<VqfDrift>,
+          importVqfPreset: (path) => session.devToolsImportVqfPreset(path) as Promise<VqfReplaySnapshot>,
+          exportVqfPreset: (path) => session.devToolsExportVqfPreset(path),
+          exportVqfZip: (path) => session.devToolsExportVqfZip(path),
+        }
+      : undefined,
     onOverview(listener) {
       return session.onOverview((delta) => {
         listener(delta as OverviewDelta);
@@ -860,6 +955,7 @@ export function App(props: AppProps) {
         active: () =>
           windowVisible()
           && (currentRoute() === "/firmware-update"
+            || currentRoute() === "/devices/firmware"
             || currentRoute() === "/settings/firmware-tool"
             || currentRoute() === "/onboarding/firmware-tool"),
         firmwareTargets: () => nativeHandle.session.firmwareTargets(),
@@ -1111,7 +1207,7 @@ export function App(props: AppProps) {
       "/onboarding/trackers-assign",
       "/onboarding/mounting/choose",
       "/onboarding/body-proportions/scaled",
-      "/onboarding/add-trackers",
+      "/devices",
       ...(motion ? ["/recordings" as const] : []),
       "/settings",
     ];
@@ -1163,6 +1259,50 @@ export function App(props: AppProps) {
   });
 
   const isOnboarding = computed(() => currentRoute().startsWith("/onboarding"));
+  const isDevices = computed(() =>
+    currentRoute() === "/devices"
+    || currentRoute() === "/devices/calibration"
+    || currentRoute() === "/devices/firmware"
+    || currentRoute() === "/devices/dev-tools"
+    || (currentRoute() === "/firmware-update" && store.deviceMgmt !== undefined),
+  );
+  const pendingCalibrationTarget = signal<string | null>(null);
+  const pendingFirmwareTarget = signal<string | null>(null);
+  const devicesWorkspaceState = createDevicesWorkspaceState();
+  const allTrackers = computed<readonly TrackerSummary[]>(() =>
+    store.trackerKeys()
+      .map((key) => store.tracker(key))
+      .filter((row): row is TrackerSummary => row !== undefined),
+  );
+  const openTrackerByPersistentId = (persistentId: string) => {
+    const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
+    if (match) router.navigate(trackerRoute(match.key));
+  };
+  const openCalibrationFor = (persistentId: string) => {
+    pendingCalibrationTarget.set(persistentId);
+    router.navigate("/devices/calibration");
+  };
+  const openFirmwareFor = (targetId?: string) => {
+    pendingFirmwareTarget.set(targetId ?? null);
+    router.navigate("/devices/firmware");
+  };
+  const activeDevicesTab = (): DevicesWorkspaceTab => {
+    const route = currentRoute();
+    if (route === "/devices/calibration") return "calibration";
+    if (route === "/devices/firmware" || route === "/firmware-update") return "firmware";
+    if (route === "/devices/dev-tools") return "dev-tools";
+    return "overview";
+  };
+  const navigateDevicesTab = (tab: DevicesWorkspaceTab) => {
+    pendingCalibrationTarget.set(null);
+    pendingFirmwareTarget.set(null);
+    switch (tab) {
+      case "overview": router.navigate("/devices"); break;
+      case "calibration": router.navigate("/devices/calibration"); break;
+      case "firmware": router.navigate("/devices/firmware"); break;
+      case "dev-tools": router.navigate("/devices/dev-tools"); break;
+    }
+  };
   const isWizardOnboarding = computed(() => isOnboarding() && !router.alonePage());
   const isSettings = computed(() => currentRoute().startsWith("/settings"));
   const trackerTarget = computed(() => parseTrackerRoute(currentRoute()));
@@ -1629,11 +1769,82 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           alonePage={router.alonePage()}
+          deviceMgmt={store.deviceMgmt}
           provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
           renderVrmUpload={settings?.pickVmcAvatar && settings.setVmcAvatar ? renderWizardVrmUpload : undefined}
           onLocaleChange={changeLocale}
           onComplete={handleOnboardingComplete}
+        />
+      );
+    }
+    if (isDevices() && store.deviceMgmt) {
+      const controller = store.deviceMgmt;
+      const devTools = store.devTools;
+      return (
+        <DevicesWorkspacePage
+          activeTab={activeDevicesTab()}
+          onTabChange={navigateDevicesTab}
+          developerMode={settings?.values?.()?.developerMode === true}
+          controller={controller}
+          trackers={allTrackers()}
+          dongles={store.dongles()}
+          metadata={cachedDeviceMeta() ?? undefined}
+          t={store.t}
+          onOpenDongle={(id) => router.navigate(dongleRoute(id))}
+          onOpenTracker={openTrackerByPersistentId}
+          onOpenWifiConnect={() => router.navigate("/onboarding/connect-trackers", { alonePage: true })}
+          onOpenRemoteReceivers={() => router.navigate("/settings/remote-receivers")}
+          onOpenConsole={capabilities.desktopSerialAndFlash ? () => router.navigate("/settings/serial") : undefined}
+          onStartCalibrationFor={openCalibrationFor}
+          onOpenFirmwareFor={openFirmwareFor}
+          calibrationState={devicesWorkspaceState.calibration}
+          renderCalibration={() => (
+            <CalibrationTab
+              controller={controller}
+              trackers={allTrackers()}
+              metadata={cachedDeviceMeta() ?? undefined}
+              workspaceState={devicesWorkspaceState.calibration}
+              initialTargetId={pendingCalibrationTarget()}
+              onInitialTargetConsumed={() => pendingCalibrationTarget.set(null)}
+              t={store.t}
+            />
+          )}
+          renderFirmware={() => (
+            <FirmwareTab
+              controller={controller}
+              trackers={allTrackers()}
+              metadata={cachedDeviceMeta() ?? undefined}
+              workspaceState={devicesWorkspaceState.firmware}
+              initialTargetId={pendingFirmwareTarget()}
+              onInitialTargetConsumed={() => pendingFirmwareTarget.set(null)}
+              t={store.t}
+              onOpenLegacySerialTool={capabilities.desktopSerialAndFlash
+                ? () => router.navigate("/settings/firmware-tool")
+                : undefined}
+            />
+          )}
+          renderDevTools={devTools
+            ? () => (
+              <DevToolsTab
+                controller={devTools}
+                workspaceState={devicesWorkspaceState.devTools}
+                connectedReceivers={controller.snapshot()?.receivers}
+                connectedTrackers={(controller.snapshot()?.trackers ?? []).flatMap((row) => {
+                  const link = row.capabilities.link;
+                  if (link === "external" || !("wirelessViaReceiver" in link)) return [];
+                  return [{
+                    persistentId: row.persistentId,
+                    name: deviceTrackerDisplayName(row, allTrackers(), cachedDeviceMeta() ?? undefined),
+                    receiverSerial: link.wirelessViaReceiver.receiverSerial,
+                    slot: link.wirelessViaReceiver.slot,
+                    online: row.online,
+                  }];
+                })}
+                t={store.t}
+              />
+            )
+            : undefined}
         />
       );
     }
@@ -1673,6 +1884,9 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           source={trackerDetailSource}
+          deviceMgmt={store.deviceMgmt}
+          onOpenCalibration={store.deviceMgmt ? openCalibrationFor : undefined}
+          onOpenFirmware={store.deviceMgmt ? openFirmwareFor : undefined}
           charts={TrackerDiagnosticScopes}
           dateFormat={() => settings?.values?.()?.dateFormat}
           developerMode={() => settings?.values?.()?.developerMode === true}
@@ -1750,6 +1964,8 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           source={dongleDetailSource}
+          deviceMgmt={store.deviceMgmt}
+          onOpenFirmware={store.deviceMgmt ? openFirmwareFor : undefined}
           charts={DongleDiagnosticScopes}
           dateFormat={() => settings?.values?.()?.dateFormat}
           findSerialPort={settings?.findSerialPortForDongle}
@@ -1902,6 +2118,7 @@ export function App(props: AppProps) {
         dateFormat={() => settings?.values?.()?.dateFormat}
         serialBackground={settings?.serialBackgroundStatus}
         onDisconnectSerial={settings?.disconnectSerial}
+        developerMode={() => settings?.values?.()?.developerMode === true}
         bodyCheckBar={sharedBodyCheck ? (
           <If when={sharedBodyCheck.available() && sharedBodyCheck.active() && !sharedBodyCheck.panelOpen()}>
             <BodyCheckActiveBar

@@ -8,14 +8,22 @@ pub mod bvh;
 pub mod fallback;
 #[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
 pub mod hid;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub mod hid_cmd;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub mod hid_console;
 #[cfg(feature = "hid-forward")]
 pub mod hid_forward;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub mod hid_ota;
 #[cfg(feature = "ipc")]
 pub mod ipc;
 #[cfg(feature = "ipc")]
 pub mod ipc_hid;
 #[cfg(feature = "osc-wire")]
 pub mod osc;
+#[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+pub mod rssi_scan;
 #[cfg(feature = "serial-ota")]
 pub mod serial_ota;
 #[cfg(feature = "solarxr")]

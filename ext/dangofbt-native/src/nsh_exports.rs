@@ -12,6 +12,8 @@ mod media_storage;
 pub(crate) mod motion;
 mod os_dialogs;
 mod session_calibration;
+mod session_dev_tools;
+mod session_device_mgmt;
 mod session_devices;
 mod session_maintenance;
 mod session_settings;
@@ -90,6 +92,26 @@ pub struct DangoFbtEngineSession {
     pub(super) window_visible: bool,
     pub(super) window_focused: bool,
     announcements: Arc<announcements::AnnouncementsStore>,
+}
+
+fn device_input<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+fn device_json(value: impl serde::Serialize) -> Result<JsonValue, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+async fn with_device_engine<T: Send + 'static>(
+    this: Instance<DangoFbtEngineSession>,
+    run: impl FnOnce(&dangofbt_host::EngineHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let engine = this
+        .with(|session| session.overview.borrow().bridge.engine().cloned())
+        .ok_or("engine not attached")?;
+    nsh_core::element::blocking(move || run(&engine))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 impl std::fmt::Debug for DangoFbtEngineSession {
@@ -812,6 +834,346 @@ impl DangoFbtEngineSession {
     /// Throws if `scope` is unrecognized, saving fails, or the engine command fails.
     pub fn reset_settings(&mut self, scope: String) -> Result<JsonValue, String> {
         self.reset_settings_impl(scope)
+    }
+
+    /// Receives the current device inventory and subsequent changes.
+    pub fn on_device_management(
+        &mut self,
+        #[args(snapshot)] listener: Callback<JsonValue>,
+        cx: CallCx<'_>,
+    ) -> Stop {
+        self.on_device_management_impl(listener, cx)
+    }
+
+    /// Reads receivers, trackers and untracked USB devices.
+    pub async fn device_mgmt_inspect(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::device_mgmt_inspect_impl(this).await
+    }
+
+    /// Sends one receiver or tracker action.
+    pub async fn device_mgmt_execute_action(
+        this: Instance<Self>,
+        action: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_execute_action_impl(this, action).await
+    }
+
+    /// Returns one success or error per frozen target, in selection order.
+    pub async fn device_mgmt_execute_batch_actions(
+        this: Instance<Self>,
+        targets: JsonValue,
+        action: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_execute_batch_actions_impl(this, targets, action).await
+    }
+
+    /// Starts a sensor calibration and returns its observation session.
+    pub async fn device_mgmt_start_calibration(
+        this: Instance<Self>,
+        target: JsonValue,
+        kind: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_start_calibration_impl(this, target, kind).await
+    }
+
+    /// Reads calibration progress and tracker evidence.
+    pub async fn device_mgmt_poll_calibration(
+        this: Instance<Self>,
+        session_id: u64,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_poll_calibration_impl(this, session_id).await
+    }
+
+    /// Stops observing without cancelling calibration on the tracker.
+    pub async fn device_mgmt_stop_calibration_observation(
+        this: Instance<Self>,
+        session_id: u64,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_stop_calibration_observation_impl(this, session_id).await
+    }
+
+    /// Reads a T-Cal dump from a directly connected tracker.
+    pub async fn device_mgmt_read_direct_tcal_dump(
+        this: Instance<Self>,
+        target: JsonValue,
+    ) -> Result<String, String> {
+        Self::device_mgmt_read_direct_tcal_dump_impl(this, target).await
+    }
+
+    /// Fits the temperature samples and returns per-axis chart data.
+    pub async fn device_mgmt_analyze_tcal_dump(
+        this: Instance<Self>,
+        text: String,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_analyze_tcal_dump_impl(this, text).await
+    }
+
+    /// Saves the T-Cal chart as SVG.
+    pub async fn device_mgmt_export_tcal_svg(
+        this: Instance<Self>,
+        text: String,
+        path: String,
+    ) -> Result<(), String> {
+        Self::device_mgmt_export_tcal_svg_impl(this, text, path).await
+    }
+
+    /// Discovers firmware destinations and supported update methods.
+    pub async fn device_mgmt_discover_firmware(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::device_mgmt_discover_firmware_impl(this).await
+    }
+
+    /// Refreshes one receiver by serial or all receivers for `null`, returning all firmware candidates.
+    pub async fn device_mgmt_refresh_firmware(
+        this: Instance<Self>,
+        receiver_serial: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_refresh_firmware_impl(this, receiver_serial).await
+    }
+
+    /// Lists published versions on a firmware channel.
+    pub async fn device_mgmt_list_remote_versions(
+        this: Instance<Self>,
+        channel: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_list_remote_versions_impl(this, channel).await
+    }
+
+    /// Lists the images published for a firmware version.
+    pub async fn device_mgmt_list_remote_artifacts(
+        this: Instance<Self>,
+        version: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_list_remote_artifacts_impl(this, version).await
+    }
+
+    /// Downloads a previously listed firmware artifact.
+    pub async fn device_mgmt_download_remote_firmware(
+        this: Instance<Self>,
+        artifact: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_download_remote_firmware_impl(this, artifact).await
+    }
+
+    /// Validates a local image for the selected device and returns its staging ID.
+    pub async fn device_mgmt_stage_local_firmware(
+        this: Instance<Self>,
+        candidate: JsonValue,
+        path: String,
+    ) -> Result<String, String> {
+        Self::device_mgmt_stage_local_firmware_impl(this, candidate, path).await
+    }
+
+    /// Releases a staged image and returns whether the reference was still available.
+    pub async fn device_mgmt_discard_firmware_image(
+        this: Instance<Self>,
+        image_ref: String,
+    ) -> Result<bool, String> {
+        Self::device_mgmt_discard_firmware_image_impl(this, image_ref).await
+    }
+
+    /// Matches local images to discovered devices.
+    pub async fn device_mgmt_match_local_firmware_batch(
+        this: Instance<Self>,
+        paths: JsonValue,
+        kind: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_match_local_firmware_batch_impl(this, paths, kind).await
+    }
+
+    /// Queues a batch of staged firmware selections.
+    pub async fn device_mgmt_enqueue_firmware(
+        this: Instance<Self>,
+        selections: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_enqueue_firmware_impl(this, selections).await
+    }
+
+    /// Reads firmware progress and recent outcomes.
+    pub async fn device_mgmt_firmware_jobs(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::device_mgmt_firmware_jobs_impl(this).await
+    }
+
+    /// Requests cancellation of a firmware job.
+    pub async fn device_mgmt_cancel_firmware_job(
+        this: Instance<Self>,
+        job_id: u64,
+    ) -> Result<(), String> {
+        Self::device_mgmt_cancel_firmware_job_impl(this, job_id).await
+    }
+
+    /// Checks for activation after reboot without flashing again.
+    pub async fn device_mgmt_reconcile_firmware_activation(
+        this: Instance<Self>,
+        job_id: u64,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_reconcile_firmware_activation_impl(this, job_id).await
+    }
+
+    /// Requests DFU mode on a receiver or tracker.
+    pub async fn device_mgmt_enter_dfu(
+        this: Instance<Self>,
+        target: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_enter_dfu_impl(this, target).await
+    }
+
+    /// Asks a mounted UF2 bootloader to restart.
+    pub async fn device_mgmt_exit_uf2_dfu(
+        this: Instance<Self>,
+        volume_identity: String,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_exit_uf2_dfu_impl(this, volume_identity).await
+    }
+
+    /// Starts flashing a batch of matching UF2 volumes.
+    pub async fn device_mgmt_start_uf2_batch(
+        this: Instance<Self>,
+        selection: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::device_mgmt_start_uf2_batch_impl(this, selection).await
+    }
+
+    /// Stops the current UF2 batch.
+    pub async fn device_mgmt_stop_uf2_batch(this: Instance<Self>) -> Result<(), String> {
+        Self::device_mgmt_stop_uf2_batch_impl(this).await
+    }
+
+    /// Reads per-volume UF2 batch progress.
+    pub async fn device_mgmt_uf2_batch_status(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::device_mgmt_uf2_batch_status_impl(this).await
+    }
+
+    /// Whether a device update is queued or in progress.
+    pub fn device_mgmt_has_active_firmware_jobs(&self) -> bool {
+        self.device_mgmt_has_active_firmware_jobs_impl()
+    }
+
+    /// Reads the requested window of HID log entries.
+    pub async fn dev_tools_query_hid_log(
+        this: Instance<Self>,
+        filter: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_query_hid_log_impl(this, filter).await
+    }
+
+    /// Writes recent HID log entries to disk.
+    pub async fn dev_tools_export_hid_log_recent(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_export_hid_log_recent_impl(this, path).await
+    }
+
+    /// Streams the HID log directly to a file.
+    pub async fn dev_tools_start_hid_log_recording(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<(), String> {
+        Self::dev_tools_start_hid_log_recording_impl(this, path).await
+    }
+
+    /// Finishes the log file and returns recording statistics.
+    pub async fn dev_tools_stop_hid_log_recording(
+        this: Instance<Self>,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_stop_hid_log_recording_impl(this).await
+    }
+
+    /// Lists receiver interfaces for raw sensor capture.
+    pub async fn dev_tools_list_raw_capture_sources(
+        this: Instance<Self>,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_list_raw_capture_sources_impl(this).await
+    }
+
+    /// Records raw samples natively for a selected receiver and target.
+    pub async fn dev_tools_start_raw_capture(
+        this: Instance<Self>,
+        source: JsonValue,
+        target: JsonValue,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_start_raw_capture_impl(this, source, target, path).await
+    }
+
+    /// Reads raw capture statistics.
+    pub async fn dev_tools_poll_raw_capture(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::dev_tools_poll_raw_capture_impl(this).await
+    }
+
+    /// Stops capture and finalizes the recording.
+    pub async fn dev_tools_stop_raw_capture(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::dev_tools_stop_raw_capture_impl(this).await
+    }
+
+    /// Loads a recording for offline VQF replay.
+    pub async fn dev_tools_load_vqf_recording(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_load_vqf_recording_impl(this, path).await
+    }
+
+    /// Reads replay status and the selected track.
+    pub async fn dev_tools_poll_vqf_replay(this: Instance<Self>) -> Result<JsonValue, String> {
+        Self::dev_tools_poll_vqf_replay_impl(this).await
+    }
+
+    /// Selects a recorded track by index.
+    pub async fn dev_tools_select_vqf_track(
+        this: Instance<Self>,
+        index: u32,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_select_vqf_track_impl(this, index).await
+    }
+
+    /// Recomputes the selected track with the supplied filter settings.
+    pub async fn dev_tools_update_vqf_settings(
+        this: Instance<Self>,
+        settings: JsonValue,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_update_vqf_settings_impl(this, settings).await
+    }
+
+    /// Returns a bounded sample of the replay chart.
+    pub async fn dev_tools_vqf_chart_points(
+        this: Instance<Self>,
+        max_points: u32,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_vqf_chart_points_impl(this, max_points).await
+    }
+
+    /// Measures drift between optional sample indices.
+    pub async fn dev_tools_vqf_drift(
+        this: Instance<Self>,
+        a: Option<u32>,
+        b: Option<u32>,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_vqf_drift_impl(this, a, b).await
+    }
+
+    /// Imports a VQF settings preset.
+    pub async fn dev_tools_import_vqf_preset(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::dev_tools_import_vqf_preset_impl(this, path).await
+    }
+
+    /// Saves the current VQF settings.
+    pub async fn dev_tools_export_vqf_preset(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<(), String> {
+        Self::dev_tools_export_vqf_preset_impl(this, path).await
+    }
+
+    /// Exports the VQF replay as a ZIP archive.
+    pub async fn dev_tools_export_vqf_zip(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<(), String> {
+        Self::dev_tools_export_vqf_zip_impl(this, path).await
     }
 
     /// Opens a serial console. Null selects the first recognized USB device.

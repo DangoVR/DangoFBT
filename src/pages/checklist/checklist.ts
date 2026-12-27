@@ -105,12 +105,12 @@ const orderedSteps = [
     bit: 1 << 2,
     visibility: "when-invalid",
     required: true,
-    fix: { kind: "route", label: "settings-sidebar-trackers", route: "/settings/trackers" },
+    fix: { kind: "route", label: "navbar-devices", route: "/devices" },
   }],
   ["TRACKERS_REST_CALIBRATION", {
     bit: 1 << 3,
     visibility: "always",
-    fix: { kind: "route", label: "settings-sidebar-trackers", route: "/settings/trackers" },
+    fix: { kind: "route", label: "devices-tab-calibration", route: "/devices/calibration" },
   }],
   ["FULL_RESET", {
     bit: 1 << 4,

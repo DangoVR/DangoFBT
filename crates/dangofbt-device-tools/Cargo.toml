@@ -18,13 +18,76 @@ serial = [
     "windows-sys/Win32_Devices_Properties",
     "windows-sys/Win32_System_Registry",
 ]
+slimenrf = [
+    "dep:dangofbt-transport-slimenrf",
+    "dangofbt-transport-slimenrf/legacy",
+    "dangofbt-transport-slimenrf/v3",
+    "dangofbt-transport-slimenrf/legacy-ext",
+    "dangofbt-protocol/hid-legacy",
+    "dangofbt-protocol/hid-v3",
+    "dangofbt-protocol/hid-legacy-ext",
+    "dep:dangofbt-firmware-image",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:serde_yaml",
+    "dep:sha2",
+    "dep:crc32fast",
+    "dep:zip",
+]
+slimenrf-hid = [
+    "slimenrf",
+    "dangofbt-transport-slimenrf/hid",
+]
+uf2 = [
+    "dep:dangofbt-firmware-image",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:serde_yaml",
+    "dep:sha2",
+    "dep:libc",
+    "windows-sys/Win32_Storage_FileSystem",
+    "windows-sys/Win32_System_Ioctl",
+]
+opendfu = [
+    "serial",
+    "dep:dangofbt-firmware-image",
+    "dep:crc32fast",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:serde_yaml",
+    "dep:sha2",
+]
+remote-firmware = [
+    "dep:ureq",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:serde_yaml",
+    "dep:sha2",
+    "dep:zip",
+]
+dev-tools = [
+    "slimenrf",
+    "dep:dangofbt-slimenrf-recording",
+    "dep:serde",
+    "dep:serde_json",
+]
 
 [dependencies]
 dangofbt-domain.workspace = true
 dangofbt-state.workspace = true
 dangofbt-host-core = { path = "../dangofbt-host-core" }
 dangofbt-protocol = { path = "../dangofbt-protocol", default-features = false, features = ["serial-ota"] }
+dangofbt-transport-slimenrf = { workspace = true, optional = true }
+dangofbt-firmware-image = { workspace = true, optional = true }
+dangofbt-slimenrf-recording = { workspace = true, optional = true }
 serialport = { version = "4", optional = true, default-features = false }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+serde_yaml = { package = "serde_yaml_ng", version = "0.10", optional = true }
+sha2 = { version = "0.11", optional = true }
+crc32fast = { version = "1", optional = true }
+zip = { version = "9.8", default-features = false, features = ["deflate"], optional = true }
+ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation"] }
@@ -32,6 +95,10 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { version = "0.10", optional = true }
 io-kit-sys = { version = "0.4", optional = true }
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"

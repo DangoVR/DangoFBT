@@ -8,7 +8,7 @@ use std::fmt;
 pub enum SerialDeviceKind {
     /// ESP programmer or USB-to-UART bridge.
     EspBridge,
-    /// SlimeNRF USB receiver dongle (`1209:7690`, Gestures `4E76:D2xx`).
+    /// SlimeNRF USB receiver dongle or Gestures `4E76:D2xx` receiver.
     SlimeNrfReceiver,
     /// SlimeNRF USB tracker (`1209:7692`).
     SlimeNrfTracker,
@@ -19,7 +19,8 @@ pub enum SerialDeviceKind {
 }
 
 impl SerialDeviceKind {
-    /// Classifies the serial device from its USB vendor and product identifiers.
+    /// Prefilters devices for USB interface discovery. A receiver candidate may be a
+    /// direct tracker or UF2 bootloader; use [`Self::from_usb_product`] before opening.
     #[must_use]
     pub const fn from_usb_ids(vid: u16, pid: u16) -> Self {
         match (vid, pid) {
@@ -27,10 +28,52 @@ impl SerialDeviceKind {
             | (0x10c4, 0xea60)
             | (0x0403, 0x6001)
             | (0x303a, _) => Self::EspBridge,
-            (0x1209, 0x7690) | (0x4e76, 0xd200..=0xd2ff) => Self::SlimeNrfReceiver,
-            (0x1209, 0x7692) => Self::SlimeNrfTracker,
+            (0x1209, 0x7690..=0x7693) | (0x4e76, 0xd200..=0xd2ff) => Self::SlimeNrfReceiver,
             (0x1915 | 0x239a, _) => Self::NativeUsbNrf,
             _ => Self::Other,
+        }
+    }
+
+    /// Classifies a provisioning console without assuming that a HID interface exists.
+    #[must_use]
+    pub fn from_usb_product(vid: u16, pid: u16, product: Option<&str>) -> Self {
+        if !matches!((vid, pid), (0x1209, 0x7690..=0x7693)) {
+            return Self::from_usb_ids(vid, pid);
+        }
+        if is_bootloader(product) {
+            return Self::Other;
+        }
+        #[cfg(any(feature = "hid-legacy", feature = "hid-v3"))]
+        let receiver = crate::hid::is_slimenrf_hid_receiver(vid, pid, product)
+            && (!matches!(pid, 0x7691 | 0x7693)
+                || crate::hid::is_slimenrf_receiver_product(product));
+        #[cfg(not(any(feature = "hid-legacy", feature = "hid-v3")))]
+        let receiver = pid == 0x7690
+            || product.is_some_and(|name| {
+                contains_ascii_case(name, "receiver")
+                    || (contains_ascii_case(name, "dongle")
+                        && !contains_ascii_case(name, "tracker"))
+            });
+        if receiver {
+            Self::SlimeNrfReceiver
+        } else if pid == 0x7692 {
+            Self::SlimeNrfTracker
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Requires a matching live receiver serial or the native raw data CDC interface.
+    #[must_use]
+    pub fn matches_receiver(vid: u16, pid: u16, product: Option<&str>) -> bool {
+        match Self::from_usb_product(vid, pid, product) {
+            Self::SlimeNrfReceiver => true,
+            Self::Other | Self::SlimeNrfTracker => {
+                matches!((vid, pid), (0x1209, 0x7691..=0x7693))
+                    && !is_bootloader(product)
+                    && !product.is_some_and(|name| contains_ascii_case(name, "tracker"))
+            }
+            _ => false,
         }
     }
 
@@ -213,6 +256,12 @@ impl<'a> SerialResponse<'a> {
     }
 }
 
+fn is_bootloader(product: Option<&str>) -> bool {
+    product.is_some_and(|name| {
+        contains_ascii_case(name, "uf2") || contains_ascii_case(name, "bootloader")
+    })
+}
+
 fn contains_ascii_case(line: &str, needle: &str) -> bool {
     line.as_bytes()
         .windows(needle.len())
@@ -289,11 +338,11 @@ mod tests {
             ),
             (
                 SerialDeviceKind::Other,
-                &[(0x1209, 0x7691), (0x1a86, 0xffff), (0, 0)][..],
+                &[(0x1209, 0x7691), (0x1209, 0x7693), (0x1a86, 0xffff), (0, 0)][..],
             ),
         ] {
             for &(vid, pid) in ids {
-                let actual = SerialDeviceKind::from_usb_ids(vid, pid);
+                let actual = SerialDeviceKind::from_usb_product(vid, pid, None);
                 assert_eq!(actual, kind, "{vid:04x}:{pid:04x}");
                 assert_eq!(
                     actual.should_clear_dtr_rts_on_open(),

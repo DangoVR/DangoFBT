@@ -632,6 +632,7 @@ dependencies = [
  "dangofbt-solver",
  "dangofbt-state",
  "flate2",
+ "serde",
  "serde_json",
  "windows-sys 0.52.0",
 ]

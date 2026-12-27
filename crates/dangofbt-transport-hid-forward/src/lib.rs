@@ -16,7 +16,7 @@ mod streams;
 
 use dangofbt_domain::TransportOrigin;
 use dangofbt_host_core::{HostResult, IngressContext, IngressTransport};
-use dangofbt_transport_slimenrf::{FirmwareRoutes, HidTap};
+use dangofbt_transport_slimenrf::{FirmwareRoutes, HidLogBus, HidTap, ReceiverControlRoutes};
 use std::io;
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
@@ -27,6 +27,8 @@ pub struct HidForwardTransport {
     pub service: Arc<Forwarding>,
     pub firmware: Arc<FirmwareRoutes>,
     pub tap: HidTap,
+    pub control_routes: Option<Arc<ReceiverControlRoutes>>,
+    pub hid_log: Option<Arc<HidLogBus>>,
 }
 
 impl IngressTransport for HidForwardTransport {
@@ -46,6 +48,8 @@ impl IngressTransport for HidForwardTransport {
             service: Arc::downgrade(&self.service),
             firmware: self.firmware,
             tap: self.tap,
+            control_routes: self.control_routes,
+            hid_log: self.hid_log,
             worker: None,
             running: false,
         });
@@ -65,6 +69,8 @@ struct Runtime {
     service: Weak<Forwarding>,
     firmware: Arc<FirmwareRoutes>,
     tap: HidTap,
+    control_routes: Option<Arc<ReceiverControlRoutes>>,
+    hid_log: Option<Arc<HidLogBus>>,
     worker: Option<Worker>,
     running: bool,
 }

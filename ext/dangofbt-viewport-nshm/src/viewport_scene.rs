@@ -1,18 +1,24 @@
 use std::cell::RefCell;
-use std::sync::LazyLock;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneSpace, BoneState,
-    FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres, Point,
-    Rotation, SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace, game_pose,
+    ActiveStatus, ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneSpace,
+    BoneState, FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres,
+    Point, Rotation, SensorSpace, SkeletonProportions, TrackerKey, TrackerStatus, Vector,
+    WorldSpace, game_pose,
 };
-use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
+use dangofbt_host::{
+    EngineHandle, OverviewCadence, OverviewSubscription, TelemetrySample, TelemetryTopic,
+};
 use dangofbt_state::TrackerSummary;
 use dangofbt_viewport::camera::OrbitCamera;
 use dangofbt_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
 use dangofbt_viewport::imu_scene::{
-    ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
+    ACCEL_DIRECTIONS, ImuCalibrationOverlay, ImuTelemetryView, MAG_DIRECTIONS, MAX_MAG_TRAIL,
+    build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
 use dangofbt_viewport::skeleton_scene::{
     GameMarker, GameOverlay, LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into,
@@ -31,6 +37,8 @@ use dangofbt_native_core::wire_core::{WireBone, game_points_cm};
 mod picking;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(25);
+const CALIBRATION_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
+const COVERAGE_INTERVAL: Duration = Duration::from_millis(100);
 const THROTTLED_INTERVAL: Duration = Duration::from_millis(66);
 const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
 
@@ -53,12 +61,517 @@ struct Config<'a> {
     camera_preset: Option<&'a str>,
     tracker_key: Option<&'a str>,
     imu_model: Option<&'a str>,
+    calibration_guide: Option<CalibrationGuideConfig<'a>>,
     paused: bool,
     throttled: bool,
     width: f32,
     height: f32,
     reset_camera: u64,
     camera: CameraInput,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalibrationGuideConfig<'a> {
+    #[serde(default)]
+    pub session_key: Option<String>,
+    mode: &'a str,
+    axis: Option<&'a str>,
+    target_turns: Option<f32>,
+    firmware_completed_count: Option<u32>,
+    #[serde(default = "default_guide_active")]
+    active: bool,
+    #[serde(default)]
+    reset_token: u64,
+}
+
+fn default_guide_active() -> bool {
+    false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum CalibrationMode {
+    Accel18,
+    MagSphere,
+    GyroAxis,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CalibrationRun {
+    mode: CalibrationMode,
+    axis: u8,
+    reset_token: u64,
+}
+
+impl CalibrationGuideConfig<'_> {
+    fn run(&self) -> Option<CalibrationRun> {
+        Some(CalibrationRun {
+            mode: match self.mode {
+                "accel18" => CalibrationMode::Accel18,
+                "magSphere" => CalibrationMode::MagSphere,
+                "gyroAxis" => CalibrationMode::GyroAxis,
+                _ => return None,
+            },
+            axis: match self.axis {
+                None | Some("x") => 0,
+                Some("y") => 1,
+                Some("z") => 2,
+                _ => return None,
+            },
+            reset_token: self.reset_token,
+        })
+    }
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CalibrationCoverage {
+    mode: CalibrationMode,
+    covered: u32,
+    total: u32,
+    turns: f32,
+    target_turns: f32,
+    rate_dps: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Dwell {
+    direction: Vector<SensorSpace>,
+    start_ms: f64,
+    progress: f32,
+    duplicate: bool,
+}
+
+#[derive(Clone, Default)]
+struct CalibrationCoverageTracker {
+    covered_mask: u32,
+    firmware_completed_count: Option<u32>,
+    captured_poses: Vec<[f32; 3]>,
+    mag_trail: VecDeque<[f32; 3]>,
+    live_dir: Option<[f32; 3]>,
+    observed_accel: bool,
+    dwell: Option<Dwell>,
+    previous_rotation: Option<Rotation<SensorSpace, WorldSpace>>,
+    spin_axis: Option<[f32; 3]>,
+    last_sample_ms: Option<f64>,
+    primed: bool,
+    accumulated_rad: f64,
+    rate_dps: f32,
+    target_turns: f32,
+    last_event: Option<(Instant, CalibrationCoverage)>,
+    reset_event: bool,
+}
+
+struct SavedCalibrationGuide {
+    session_key: String,
+    owner: u64,
+    run: CalibrationRun,
+    reported_poses: Option<u32>,
+    coverage: CalibrationCoverageTracker,
+}
+
+const MAX_SAVED_GUIDES: usize = 16;
+static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
+static SAVED_GUIDES: Mutex<Vec<SavedCalibrationGuide>> = Mutex::new(Vec::new());
+
+impl SavedCalibrationGuide {
+    fn matches(&self, key: &str, run: CalibrationRun) -> bool {
+        self.session_key == key && self.run.mode == run.mode && self.run.axis == run.axis
+    }
+
+    fn restore(
+        key: &str,
+        owner: u64,
+        run: CalibrationRun,
+        reported: Option<u32>,
+    ) -> (CalibrationCoverageTracker, Option<u32>) {
+        let mut guides = SAVED_GUIDES
+            .lock()
+            .expect("calibration guide lock poisoned");
+        let index = guides.iter().position(|g| g.matches(key, run));
+        if let Some(i) = index {
+            // A retiring renderer may still receive config updates after its replacement mounts.
+            let saved = &guides[i];
+            if saved.owner > owner {
+                return if saved.run == run {
+                    (saved.coverage.clone(), saved.reported_poses)
+                } else {
+                    (CalibrationCoverageTracker::default(), reported)
+                };
+            }
+            let mut saved = guides.remove(i);
+            saved.owner = owner;
+            if saved.run.reset_token == run.reset_token {
+                let restored = (saved.coverage.clone(), saved.reported_poses);
+                guides.push(saved);
+                return restored;
+            }
+        }
+        if guides.len() == MAX_SAVED_GUIDES {
+            guides.remove(0);
+        }
+        let reported_poses = if index.is_some() { reported } else { None };
+        guides.push(Self {
+            session_key: key.to_owned(),
+            owner,
+            run,
+            reported_poses,
+            coverage: CalibrationCoverageTracker::default(),
+        });
+        (
+            CalibrationCoverageTracker {
+                reset_event: true,
+                ..Default::default()
+            },
+            reported_poses,
+        )
+    }
+}
+
+fn sensor_vector([x, y, z]: [f32; 3]) -> Vector<SensorSpace> {
+    Vector::new(x, y, z)
+}
+
+fn gravity_dir(accel: [f32; 3]) -> Option<Vector<SensorSpace>> {
+    let a = sensor_vector(accel);
+    let magnitude = a.length();
+    (7.0..=12.5)
+        .contains(&magnitude)
+        .then(|| a.scale(magnitude.recip()))
+}
+
+fn rotation_gravity(xyzw: [f32; 4]) -> Option<Vector<SensorSpace>> {
+    let rotation = Rotation::try_from_xyzw(xyzw).ok()?;
+    Some(rotation.inverse().rotate_vector(Vector::<WorldSpace>::Y))
+}
+
+fn nearest_patch(dir: Vector<SensorSpace>, patches: &[[f32; 3]], min_dot: f32) -> Option<u8> {
+    let mut nearest = None;
+    let mut best = min_dot;
+    for (i, &patch) in patches.iter().enumerate() {
+        let dot = dir.dot(sensor_vector(patch));
+        if dot >= best {
+            nearest = Some(i as u8);
+            best = dot;
+        }
+    }
+    nearest
+}
+
+impl CalibrationCoverageTracker {
+    const DWELL_MS: f64 = 600.0;
+    const MIN_POSE_DOT: f32 = 0.90;
+    const SAMPLE_GAP_MS: f64 = 250.0;
+    const ACCEL_GAP_MS: f64 = 2500.0;
+
+    fn stop_motion(&mut self) {
+        self.observed_accel = false;
+        self.dwell = None;
+        self.previous_rotation = None;
+        self.rate_dps = 0.0;
+    }
+
+    fn interrupt(&mut self) {
+        self.stop_motion();
+        self.live_dir = None;
+        self.last_sample_ms = None;
+    }
+
+    fn duplicate_pose(&self, dir: Vector<SensorSpace>) -> bool {
+        self.captured_poses
+            .iter()
+            .any(|&pose| sensor_vector(pose).dot(dir) > Self::MIN_POSE_DOT)
+    }
+
+    fn capture(&mut self, dir: Vector<SensorSpace>) {
+        if let Some(index) = nearest_patch(dir, &ACCEL_DIRECTIONS, 26_f32.to_radians().cos()) {
+            self.covered_mask |= 1 << index;
+        }
+        if self.captured_poses.len() < ACCEL_DIRECTIONS.len() && !self.duplicate_pose(dir) {
+            self.captured_poses.push(dir.0);
+        }
+        self.dwell = None;
+    }
+
+    fn accel(&mut self, active: bool, t_ms: f64, dir: Vector<SensorSpace>) {
+        self.live_dir = Some(dir.0);
+        if !active {
+            return;
+        }
+        let duplicate = self.duplicate_pose(dir);
+        // Compare against the start of the hold, so a slow sweep cannot earn a pose.
+        if let Some(hold) = &mut self.dwell
+            && hold.duplicate == duplicate
+            && hold.direction.dot(dir) >= 4_f32.to_radians().cos()
+        {
+            hold.progress = ((t_ms - hold.start_ms) / Self::DWELL_MS).clamp(0.0, 1.0) as f32;
+            if hold.progress >= 1.0 && !duplicate && self.firmware_completed_count.is_none() {
+                self.capture(dir);
+            }
+        } else {
+            self.dwell = Some(Dwell {
+                direction: dir,
+                start_ms: t_ms,
+                progress: 0.0,
+                duplicate,
+            });
+        }
+    }
+
+    fn mag(
+        &mut self,
+        active: bool,
+        field: Option<[f32; 3]>,
+        accel: Option<[f32; 3]>,
+        rotation_xyzw: Option<[f32; 4]>,
+    ) -> bool {
+        let dir = field
+            .map(sensor_vector)
+            .filter(|mag| {
+                let squared = mag.length_sq();
+                squared.is_finite() && squared > 4.0
+            })
+            .map(Vector::normalize_or_zero)
+            .or_else(|| accel.and_then(gravity_dir))
+            .or_else(|| rotation_xyzw.and_then(rotation_gravity));
+        let live = dir.map(|v| v.0);
+        let mut changed = self.live_dir != live;
+        self.live_dir = live;
+        if active && let Some(dir) = dir {
+            if let Some(index) = nearest_patch(dir, &*MAG_DIRECTIONS, 26_f32.to_radians().cos()) {
+                changed |= self.covered_mask & (1 << index) == 0;
+                self.covered_mask |= 1 << index;
+            }
+            if self
+                .mag_trail
+                .back()
+                .is_none_or(|&last| sensor_vector(last).dot(dir) <= 5_f32.to_radians().cos())
+            {
+                if self.mag_trail.len() == MAX_MAG_TRAIL {
+                    self.mag_trail.pop_front();
+                }
+                self.mag_trail.push_back(dir.0);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn gyro(&mut self, axis: u8, dt_ms: f64, rotation_xyzw: [f32; 4]) {
+        let Ok(rotation) = Rotation::try_from_xyzw(rotation_xyzw) else {
+            self.interrupt();
+            return;
+        };
+        let Some(previous) = self.previous_rotation.replace(rotation) else {
+            return;
+        };
+        let [x, y, z, w] = (previous.inverse() * rotation).xyzw();
+        let v = Vector::<SensorSpace>::new(x, y, z).scale(w.signum());
+        let len = v.length();
+        if len == 0.0 {
+            self.rate_dps = 0.0;
+            return;
+        }
+        let step_angle = 2.0 * len.atan2(w.abs());
+        let step_dir = v.scale(len.recip());
+        let per_second = 1000.0 / dt_ms as f32;
+        if step_angle.to_degrees() * per_second >= 15.0 {
+            // Keep the first spin's hemisphere so reversing the board unwinds turns.
+            if let Some(locked) = &mut self.spin_axis {
+                let current = sensor_vector(*locked);
+                let alignment = current.dot(step_dir);
+                if alignment.abs() > 0.5 {
+                    *locked = (current.scale(0.92) + step_dir.scale(0.08 * alignment.signum()))
+                        .normalize_or_zero()
+                        .0;
+                }
+            } else {
+                self.spin_axis = Some(step_dir.0);
+            }
+        }
+        let effective_axis = self
+            .spin_axis
+            .map(sensor_vector)
+            .unwrap_or_else(|| [Vector::X, Vector::Y, Vector::Z][usize::from(axis)]);
+        let signed_angle = step_dir.scale(step_angle).dot(effective_axis);
+        self.accumulated_rad += f64::from(signed_angle);
+        let inst_dps = signed_angle.to_degrees() * per_second;
+        self.rate_dps = if inst_dps.abs() < 1.0 {
+            0.0
+        } else {
+            0.35 * inst_dps + 0.65 * self.rate_dps
+        };
+    }
+
+    fn observe_motion(
+        &mut self,
+        run: CalibrationRun,
+        active: bool,
+        now_ms: f64,
+        samples: &[TelemetrySample],
+        overview: Option<ImuSample>,
+    ) -> bool {
+        let visible = |state: &Self| {
+            (
+                state.live_dir,
+                state.dwell,
+                state.captured_poses.len(),
+                state.spin_axis,
+                state.accumulated_rad,
+                state.rate_dps,
+            )
+        };
+        let before = visible(self);
+        let accel = run.mode == CalibrationMode::Accel18;
+        let gap = if accel {
+            Self::ACCEL_GAP_MS
+        } else {
+            Self::SAMPLE_GAP_MS
+        };
+        // A new run must not inherit motion or dwell time from the retained ring.
+        let first = !self.primed;
+        let start = if first {
+            samples.len().saturating_sub(1)
+        } else {
+            0
+        };
+        self.primed = true;
+        for sample in &samples[start..] {
+            let TelemetrySample::Imu {
+                t_ms,
+                raw_accel,
+                raw_rotation_deg,
+                ..
+            } = *sample
+            else {
+                continue;
+            };
+            let dt_ms = self.last_sample_ms.map_or(0.0, |last| t_ms - last);
+            if now_ms - t_ms > gap
+                || (!accel && dt_ms < 0.0)
+                || (first && self.dwell.is_some() && dt_ms <= 0.0)
+            {
+                continue;
+            }
+            if dt_ms > gap {
+                self.interrupt();
+            }
+            if accel {
+                // SlimeNRF reports linear acceleration, even at rest.
+                let dir = raw_accel
+                    .and_then(gravity_dir)
+                    .or_else(|| rotation_gravity(xyzw(raw_rotation_deg?)));
+                let Some(dir) = dir else { continue };
+                self.observed_accel = active;
+                self.accel(active, if first { now_ms } else { t_ms }, dir);
+            } else if active {
+                let Some(raw) = raw_rotation_deg else {
+                    continue;
+                };
+                if dt_ms == 0.0 && self.previous_rotation.is_some() {
+                    continue;
+                }
+                self.gyro(run.axis, dt_ms, xyzw(raw));
+            }
+            self.last_sample_ms = Some(t_ms);
+        }
+        if accel && let Some(dir) = overview.and_then(|s| rotation_gravity(s.rotation_xyzw)) {
+            self.last_sample_ms = Some(now_ms);
+            self.observed_accel = active;
+            self.accel(active, now_ms, dir);
+        } else if self.last_sample_ms.is_some_and(|t| now_ms - t > gap) {
+            self.interrupt();
+        } else if active
+            && accel
+            && self.last_sample_ms != Some(now_ms)
+            && let Some(dir) = self.live_dir
+        {
+            self.accel(active, now_ms, sensor_vector(dir));
+        }
+        before != visible(self)
+    }
+
+    fn turns(&self) -> f32 {
+        (self.accumulated_rad.abs() / std::f64::consts::TAU) as f32
+    }
+
+    fn overlay(&self, run: CalibrationRun) -> ImuCalibrationOverlay<'_> {
+        match run.mode {
+            CalibrationMode::Accel18 => ImuCalibrationOverlay::Accel18Poses {
+                captured_dirs: &self.captured_poses,
+                matched_mask: self.covered_mask,
+                duplicate_pose: self
+                    .dwell
+                    .is_some_and(|hold| hold.duplicate && hold.progress > 0.0),
+                dwell_progress: self
+                    .dwell
+                    .filter(|hold| !hold.duplicate)
+                    .map_or(0.0, |hold| hold.progress),
+                live_gravity_dir: self.live_dir,
+            },
+            CalibrationMode::MagSphere => ImuCalibrationOverlay::MagSphereTrail {
+                covered_mask: self.covered_mask,
+                live_mag_dir: self.live_dir,
+                trail: &self.mag_trail,
+            },
+            CalibrationMode::GyroAxis => ImuCalibrationOverlay::GyroAxisSpin {
+                axis: run.axis,
+                progress_turns: self.turns(),
+                target_turns: self.target_turns,
+                angular_rate_dps: self.rate_dps,
+                spin_axis_dir: self.spin_axis,
+            },
+        }
+    }
+
+    fn coverage(&self, mode: CalibrationMode) -> CalibrationCoverage {
+        let turns = self.turns();
+        let (covered, total) = match mode {
+            CalibrationMode::Accel18 => (
+                self.firmware_completed_count
+                    .unwrap_or(self.captured_poses.len() as u32),
+                ACCEL_DIRECTIONS.len() as u32,
+            ),
+            CalibrationMode::MagSphere => {
+                (self.covered_mask.count_ones(), MAG_DIRECTIONS.len() as u32)
+            }
+            CalibrationMode::GyroAxis => {
+                let total = self.target_turns.ceil() as u32;
+                (
+                    if turns >= self.target_turns {
+                        total
+                    } else {
+                        turns as u32
+                    },
+                    total,
+                )
+            }
+        };
+        CalibrationCoverage {
+            mode,
+            covered: covered.min(total),
+            total,
+            turns,
+            target_turns: self.target_turns,
+            rate_dps: self.rate_dps,
+        }
+    }
+
+    fn event_due(&self, mode: CalibrationMode, now: Instant) -> bool {
+        let Some((last, prev)) = self.last_event else {
+            return true;
+        };
+        if now.saturating_duration_since(last) < COVERAGE_INTERVAL {
+            return false;
+        }
+        let next = self.coverage(mode);
+        next.covered != prev.covered
+            || next.target_turns != prev.target_turns
+            || (next.turns - prev.turns).abs() >= 0.001
+            || (next.rate_dps - prev.rate_dps).abs() >= 1.0
+            || (next.rate_dps == 0.0 && prev.rate_dps != 0.0)
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -247,6 +760,7 @@ impl CameraInput {
 }
 
 pub(crate) struct Scene {
+    scene_id: u64,
     presenter: ViewportPresenter,
     generation: Option<Generation>,
     size: [f32; 2],
@@ -272,12 +786,19 @@ pub(crate) struct Scene {
     imu_cursor: u64,
     imu_batch: Vec<TelemetrySample>,
     imu_sample: Option<ImuSample>,
+    calibration_run: Option<CalibrationRun>,
+    calibration_session: Option<String>,
+    active: bool,
+    reported_poses: Option<u32>,
+    coverage: CalibrationCoverageTracker,
+    mag_subscription: Option<OverviewSubscription>,
     scratch: RefCell<FrameScratch>,
 }
 
 impl Default for Scene {
     fn default() -> Self {
         Self {
+            scene_id: NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed),
             presenter: ViewportPresenter::default(),
             generation: None,
             size: [0.0; 2],
@@ -303,12 +824,61 @@ impl Default for Scene {
             imu_cursor: 0,
             imu_batch: Vec::new(),
             imu_sample: None,
+            calibration_run: None,
+            calibration_session: None,
+            active: false,
+            reported_poses: None,
+            coverage: CalibrationCoverageTracker::default(),
+            mag_subscription: None,
             scratch: RefCell::default(),
         }
     }
 }
 
 impl Scene {
+    fn save_guide(&self) {
+        let (Some(key), Some(run)) = (&self.calibration_session, self.calibration_run) else {
+            return;
+        };
+        let mut guides = SAVED_GUIDES
+            .lock()
+            .expect("calibration guide lock poisoned");
+        let Some(saved) = guides
+            .iter_mut()
+            .find(|g| g.owner == self.scene_id && g.session_key == *key && g.run == run)
+        else {
+            return;
+        };
+        saved.reported_poses = self.reported_poses;
+        let dest = &mut saved.coverage;
+        let src = &self.coverage;
+        // The new viewport has its own event clock and must prime gyro from the newest ring sample.
+        dest.covered_mask = src.covered_mask;
+        dest.live_dir = src.live_dir;
+        match run.mode {
+            CalibrationMode::Accel18 => {
+                dest.firmware_completed_count = src.firmware_completed_count;
+                dest.dwell = src.dwell;
+                dest.last_sample_ms = src.last_sample_ms;
+                if dest.captured_poses.len() != src.captured_poses.len() {
+                    dest.captured_poses.clone_from(&src.captured_poses);
+                }
+            }
+            CalibrationMode::MagSphere => {
+                if dest.mag_trail.len() != src.mag_trail.len()
+                    || dest.mag_trail.back() != src.mag_trail.back()
+                {
+                    dest.mag_trail.clone_from(&src.mag_trail);
+                }
+            }
+            CalibrationMode::GyroAxis => {
+                dest.spin_axis = src.spin_axis;
+                dest.accumulated_rad = src.accumulated_rad;
+                dest.target_turns = src.target_turns;
+            }
+        }
+    }
+
     pub(crate) fn configure(&mut self, config: &str) {
         let Ok(next) = serde_json::from_str::<Config<'_>>(config) else {
             return;
@@ -346,6 +916,108 @@ impl Scene {
             Some("Hid") => Some(ImuModelKind::Hid),
             _ => None,
         };
+        let mut guide = next.calibration_guide.filter(|_| is_imu);
+        let run = guide.as_ref().and_then(CalibrationGuideConfig::run);
+        let session = guide
+            .as_mut()
+            .and_then(|g| g.session_key.take())
+            .filter(|s| run.is_some() && !s.is_empty());
+        let guide = guide.as_ref();
+        let guide_toggled = self.calibration_run.is_some() != run.is_some();
+        let active = run.is_some() && guide.is_some_and(|g| g.active);
+        let reported = guide.and_then(|g| g.firmware_completed_count);
+        let guide_changed = tracker != self.tracker
+            || self.calibration_run != run
+            || self.calibration_session != session;
+        if guide_changed {
+            let reset_event = self.calibration_run.is_some() && run.is_some();
+            self.calibration_run = run;
+            self.calibration_session = session;
+            if let (Some(key), Some(run)) = (&self.calibration_session, run) {
+                (self.coverage, self.reported_poses) =
+                    SavedCalibrationGuide::restore(key, self.scene_id, run, reported);
+            } else {
+                self.coverage = CalibrationCoverageTracker {
+                    reset_event,
+                    ..Default::default()
+                };
+                // A camera update can resend the same firmware step after a manual reset.
+                self.reported_poses = if reset_event { reported } else { None };
+            }
+            self.mag_subscription = None;
+            self.dirty = true;
+        }
+        let was_active = self.active;
+        let observed_accel = self.coverage.observed_accel;
+        if self.active != active || (guide_changed && self.calibration_session.is_some()) {
+            self.active = active;
+            if !active || !guide_changed {
+                self.coverage.stop_motion();
+            }
+            self.coverage.primed = false;
+            if active {
+                self.coverage.last_event = None;
+            }
+            self.dirty = true;
+        }
+        if let (Some(run), Some(guide)) = (run, guide) {
+            if self.paused != next.paused {
+                self.coverage.interrupt();
+                self.coverage.primed = false;
+                self.mag_subscription = None;
+            }
+            if run.mode == CalibrationMode::GyroAxis {
+                let target = guide
+                    .target_turns
+                    .or_else(|| {
+                        (self.calibration_session.is_some() && self.coverage.target_turns > 0.0)
+                            .then_some(self.coverage.target_turns)
+                    })
+                    .unwrap_or(10.0)
+                    .max(1.0);
+                self.dirty |= self.coverage.target_turns != target;
+                self.coverage.target_turns = target;
+            }
+            let keyed = self.calibration_session.is_some();
+            let completed_final = was_active && reported == Some(ACCEL_DIRECTIONS.len() as u32);
+            if run.mode == CalibrationMode::Accel18 && (active || completed_final || keyed) {
+                let previous = self.coverage.firmware_completed_count;
+                let completed = match reported {
+                    None if keyed => previous,
+                    None | Some(0) => reported,
+                    Some(_) if reported > self.reported_poses => reported.max(previous),
+                    Some(_) => previous.or(Some(0)),
+                };
+                if completed != previous {
+                    self.coverage.firmware_completed_count = completed;
+                    self.coverage.dwell = None;
+                    match completed {
+                        None => {}
+                        Some(0) => {
+                            self.coverage.captured_poses.clear();
+                            self.coverage.covered_mask = 0;
+                        }
+                        Some(_) => {
+                            // A batched firmware count only locates the pose we can see now.
+                            if (!keyed || observed_accel)
+                                && (active || completed_final)
+                                && let Some(dir) = self.coverage.live_dir
+                            {
+                                self.coverage.capture(sensor_vector(dir));
+                            }
+                        }
+                    }
+                    if !active {
+                        self.coverage.last_event = None;
+                    }
+                    self.dirty = true;
+                }
+                if !keyed || reported.is_some() {
+                    self.reported_poses = reported;
+                }
+            }
+            self.save_guide();
+        }
         if tracker != self.tracker {
             self.tracker = tracker;
             self.detected_imu_model = ImuModelKind::Generic;
@@ -367,6 +1039,7 @@ impl Scene {
             _ => SkeletonStyle::RigidMesh,
         };
         let mut reset = source_changed
+            || guide_toggled
             || self.reset_camera != next.reset_camera
             || prefs.camera_preset != self.presenter.preferences().camera_preset;
         let motion = if is_imu || replay || self.game_point.is_some() {
@@ -400,7 +1073,13 @@ impl Scene {
         if reset {
             self.applied = CameraInput::default();
             self.camera = if is_imu {
-                OrbitCamera::new_imu()
+                let mut camera = OrbitCamera::new_imu();
+                if run.is_some() {
+                    // The normal eye is seven units from the origin, inside the guide sphere.
+                    camera.on_pinch(7.0 / 20.0);
+                    camera.on_orbit(-0.085, 0.055, 1.0);
+                }
+                camera
             } else if self.presenter.guide_playing().is_some() {
                 self.presenter.guide_camera()
             } else {
@@ -425,15 +1104,33 @@ impl Scene {
         } else if self.throttled {
             Some(THROTTLED_INTERVAL)
         } else {
-            Some(FRAME_INTERVAL)
+            Some(self.frame_interval())
         }
+    }
+
+    fn frame_interval(&self) -> Duration {
+        if self.calibration_run.is_some() {
+            CALIBRATION_INTERVAL
+        } else {
+            FRAME_INTERVAL
+        }
+    }
+
+    pub(super) fn frame_delay(&self) -> Option<Duration> {
+        let period = self.cadence()?;
+        if self.calibration_run.is_some()
+            && let Some(last) = self.last_tick
+        {
+            return Some(period.saturating_sub(last.elapsed()));
+        }
+        Some(period)
     }
 
     pub(super) fn prepare_draw(&mut self, now: Instant, target: ViewportTargetSpec) {
         // A hidden surface can deliver the watcher's wake long after its sample.
         if !self.dirty
             && let Some(last) = self.last_tick
-            && now.duration_since(last) < FRAME_INTERVAL
+            && now.duration_since(last) < self.frame_interval()
             && let Some(id) = self.generation
             && self.presenter.target(id) == Some(&target)
         {
@@ -506,6 +1203,9 @@ impl Scene {
                     changed |= self.camera != before;
                 }
             }
+        }
+        if let Some(run) = self.calibration_run {
+            changed |= self.coverage.event_due(run.mode, now);
         }
         if changed && let Some(point) = &self.game_point {
             if self.replay {
@@ -708,7 +1408,26 @@ impl Scene {
         }
     }
 
-    pub(crate) fn imu(&self) -> Option<ImuTelemetryView> {
+    pub(super) fn frame_event(&mut self, target: ViewportTargetSpec) -> Option<serde_json::Value> {
+        let Some(run) = self.calibration_run else {
+            return self.interaction_event(target);
+        };
+        let now = self.last_tick?.max(Instant::now());
+        if !self.coverage.event_due(run.mode, now) {
+            return None;
+        }
+        let mut coverage = self.coverage.coverage(run.mode);
+        // A live magnetic sample may already have arrived on the reset frame.
+        if std::mem::take(&mut self.coverage.reset_event) {
+            coverage.covered = 0;
+            coverage.turns = 0.0;
+            coverage.rate_dps = 0.0;
+        }
+        self.coverage.last_event = Some((now, coverage));
+        Some(serde_json::json!({"pick": null, "status": null, "calibrationCoverage": coverage}))
+    }
+
+    pub(crate) fn imu(&self) -> Option<ImuTelemetryView<'_>> {
         if !self.is_imu {
             return None;
         }
@@ -718,8 +1437,9 @@ impl Scene {
             accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
             mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
             model_kind: self.imu_model_override.unwrap_or(self.detected_imu_model),
-            show_accel: sample.is_some(),
-            show_mag: sample.and_then(|s| s.mag_ut).is_some(),
+            show_accel: self.calibration_run.is_none() && sample.is_some(),
+            show_mag: self.calibration_run.is_none() && sample.and_then(|s| s.mag_ut).is_some(),
+            calibration_overlay: self.calibration_run.map(|run| self.coverage.overlay(run)),
         })
     }
 
@@ -755,7 +1475,18 @@ impl Scene {
         let detected = row.map_or(ImuModelKind::Generic, TrackerSummary::model_kind);
         let mut changed = self.imu_model_override.is_none() && self.detected_imu_model != detected;
         self.detected_imu_model = detected;
-        if let Some(sample) = row.and_then(overview_imu) {
+        if let Some(run) = self.calibration_run {
+            if self.paused {
+                return changed;
+            }
+            if run.mode == CalibrationMode::MagSphere {
+                // Only the overview carries the field. The subscription keeps its projection fast.
+                self.mag_subscription
+                    .get_or_insert_with(|| engine.subscribe_overview(OverviewCadence::Fast));
+                changed |= self.stage_mag(row);
+                return changed;
+            }
+        } else if let Some(sample) = row.and_then(overview_imu) {
             changed |= self.stage_imu(sample);
             return changed;
         }
@@ -765,7 +1496,58 @@ impl Scene {
             &mut self.imu_cursor,
             &mut self.imu_batch,
         );
-        if let Some(sample) = self.imu_batch.iter().rev().find_map(ring_imu) {
+        changed |= self.stage_motion(engine.now_ms(), row);
+        changed
+    }
+
+    fn stage_mag(&mut self, row: Option<&TrackerSummary>) -> bool {
+        let Some(row) = row.filter(|row| tracker_live(row)) else {
+            let changed = self.coverage.live_dir.take().is_some();
+            if changed {
+                self.save_guide();
+            }
+            return changed;
+        };
+        let sample = overview_imu(row);
+        let mut changed = self.coverage.mag(
+            self.active,
+            row.mag_ut,
+            row.accel_mps2,
+            sample.map(|s| s.rotation_xyzw),
+        );
+        if changed {
+            self.save_guide();
+        }
+        if let Some(sample) = sample {
+            changed |= self.stage_imu(sample);
+        }
+        changed
+    }
+
+    fn stage_motion(&mut self, now_ms: f64, row: Option<&TrackerSummary>) -> bool {
+        let mut changed = false;
+        let mut sample = self.imu_batch.iter().rev().find_map(ring_imu);
+        if let Some(run) = self.calibration_run {
+            let fallback = if self.imu_batch.is_empty() {
+                if row.is_some_and(|row| !tracker_live(row)) {
+                    let changed = self.coverage.live_dir.is_some() || self.coverage.rate_dps != 0.0;
+                    self.coverage.interrupt();
+                    self.save_guide();
+                    return changed;
+                }
+                row.and_then(overview_imu)
+            } else {
+                None
+            };
+            changed =
+                self.coverage
+                    .observe_motion(run, self.active, now_ms, &self.imu_batch, fallback);
+            if changed {
+                self.save_guide();
+            }
+            sample = sample.or(fallback);
+        }
+        if let Some(sample) = sample {
             changed |= self.stage_imu(sample);
         }
         changed
@@ -781,6 +1563,13 @@ impl Scene {
         self.imu_sample = Some(next);
         true
     }
+}
+
+fn tracker_live(row: &TrackerSummary) -> bool {
+    matches!(
+        row.status,
+        TrackerStatus::Active(ActiveStatus::Ok) | TrackerStatus::Busy
+    )
 }
 
 fn overview_imu(row: &TrackerSummary) -> Option<ImuSample> {
@@ -969,12 +1758,14 @@ impl FrameScratch {
         lens[0][0] = fixed[0][0];
         lens[1][1] = fixed[1][1];
         let projection = compose(&lens, &camera.view_matrix());
-        if self.imu_grid.is_empty() {
-            build_imu_grid_into(&mut self.imu_grid);
-        }
         build_imu_lines_into(telemetry, &mut self.imu_lines);
         let mut raster = Raster::clear(target, frame, &mut self.depth);
-        raster.lines(&projection, &self.imu_grid);
+        if telemetry.calibration_overlay.is_none() {
+            if self.imu_grid.is_empty() {
+                build_imu_grid_into(&mut self.imu_grid);
+            }
+            raster.lines(&projection, &self.imu_grid);
+        }
         draw_tracker_case(
             telemetry.model_kind,
             telemetry.model_instance().model_matrix,
@@ -2186,6 +2977,827 @@ pub(crate) mod tests {
         let sample = ring_imu(&ring(Some([0., 0., 180.]))).unwrap();
         assert_case_axes(sample, [0., -1., 0.], [0., 0., 1.]);
         assert!(ring_imu(&ring(None)).is_none());
+    }
+
+    fn imu_packet(
+        t_ms: f64,
+        raw_accel: Option<[f32; 3]>,
+        raw_rotation_deg: Option<[f32; 3]>,
+    ) -> TelemetrySample {
+        TelemetrySample::Imu {
+            t_ms,
+            accel: raw_accel.unwrap_or_default(),
+            euler_deg: raw_rotation_deg.unwrap_or_default(),
+            raw_accel,
+            raw_rotation_deg,
+            adjusted_rotation_deg: None,
+            linear_accel: None,
+        }
+    }
+
+    fn motion(scene: &mut Scene, ms: f64, packets: impl IntoIterator<Item = TelemetrySample>) {
+        scene.imu_batch.clear();
+        scene.imu_batch.extend(packets);
+        scene.stage_motion(ms, None);
+    }
+
+    fn calibration_row() -> TrackerSummary {
+        use dangofbt_domain::{HardwareTrackerId, Revision, TrackerIdentity};
+        let mut registry = dangofbt_state::TrackerRegistry::default();
+        let key = registry.register(
+            TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
+            }),
+            Revision(1),
+        );
+        let mut row = registry.remove(key).unwrap();
+        row.status = TrackerStatus::Active(ActiveStatus::Ok);
+        row
+    }
+
+    #[test]
+    fn accel_guide_requires_a_steady_hold_for_each_face_and_edge() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"scene":"imu","calibrationGuide":{"mode":"accel18","active":true}}"#);
+        let mut ms = 0.;
+        let mut sample = |scene: &mut Scene, a| {
+            motion(scene, ms, [imu_packet(ms, Some(a), None)]);
+            ms += 100.;
+        };
+        for _ in 0..8 {
+            sample(&mut scene, [15., 0., 0.]);
+        }
+        for i in 0..12 {
+            sample(&mut scene, [9.8, if i % 2 == 0 { 0. } else { 1. }, 0.]);
+        }
+        assert!(scene.coverage.captured_poses.is_empty());
+        for (i, &dir) in ACCEL_DIRECTIONS.iter().enumerate() {
+            let a = dir.map(|v| v * 9.81);
+            for _ in 0..4 {
+                sample(&mut scene, a);
+            }
+            let Some(ImuCalibrationOverlay::Accel18Poses {
+                captured_dirs,
+                dwell_progress,
+                live_gravity_dir: Some(live),
+                ..
+            }) = scene.imu().unwrap().calibration_overlay
+            else {
+                panic!("missing pose guide")
+            };
+            assert!(sensor_vector(live).dot(sensor_vector(dir)) > 0.9999);
+            assert!((dwell_progress - 0.5).abs() < 1e-5);
+            assert_eq!(captured_dirs.len(), i);
+            for _ in 0..3 {
+                sample(&mut scene, a);
+            }
+            assert_eq!(scene.coverage.covered_mask, (1 << (i + 1)) - 1);
+        }
+        assert_eq!(scene.coverage.captured_poses.len(), 18);
+        motion(&mut scene, ms + 500., []);
+        assert!(scene.coverage.live_dir.is_some());
+        motion(&mut scene, ms + 2600., []);
+        assert!(scene.coverage.live_dir.is_none());
+        assert_eq!(
+            scene.coverage.coverage(CalibrationMode::Accel18).covered,
+            18
+        );
+    }
+
+    #[test]
+    fn arbitrary_gravity_poses_use_the_firmware_separation_not_fixed_slots() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"scene":"imu","calibrationGuide":{"mode":"accel18","active":true}}"#);
+        let packet = |ms, raw| imu_packet(ms, Some(raw), Some([0.; 3]));
+        motion(&mut scene, 0., [packet(0., [5.6; 3])]);
+        motion(&mut scene, 600., []);
+        assert_eq!(scene.coverage.covered_mask, 0);
+        let corner = sensor_vector([1.; 3]).normalize_or_zero();
+        assert!(sensor_vector(scene.coverage.captured_poses[0]).dot(corner) > 0.9999);
+        let pose = |degrees: f32| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            (corner.scale(cos) + sensor_vector([1., -1., 0.]).normalize_or_zero().scale(sin))
+                .scale(9.81)
+                .0
+        };
+        motion(&mut scene, 700., [packet(700., pose(25.))]);
+        motion(&mut scene, 1300., []);
+        assert!(matches!(
+            scene.imu().unwrap().calibration_overlay,
+            Some(ImuCalibrationOverlay::Accel18Poses {
+                duplicate_pose: true,
+                dwell_progress: 0.0,
+                ..
+            })
+        ));
+        assert_eq!(scene.coverage.captured_poses.len(), 1);
+        motion(&mut scene, 1400., [packet(1400., pose(26.))]);
+        motion(&mut scene, 1999., []);
+        assert_eq!(scene.coverage.captured_poses.len(), 1);
+        motion(&mut scene, 2000., []);
+        assert_eq!(scene.coverage.coverage(CalibrationMode::Accel18).covered, 2);
+    }
+
+    #[test]
+    fn idle_accel_follows_linear_hid_attitude_without_counting_or_carrying_dwell() {
+        let mut scene = Scene::default();
+        let mut config = json!({"scene":"imu","calibrationGuide":{"mode":"accel18"}});
+        scene.configure(&config.to_string());
+        let packet = |ms, roll| imu_packet(ms, Some([0.; 3]), Some([0., 0., roll]));
+        motion(&mut scene, 0., [packet(0., 90.)]);
+        motion(&mut scene, 1000., []);
+        assert!(scene.coverage.live_dir.unwrap()[0] > 0.9999);
+        assert!(scene.coverage.dwell.is_none());
+        assert_eq!(scene.coverage.coverage(CalibrationMode::Accel18).covered, 0);
+
+        config["calibrationGuide"]["active"] = json!(true);
+        scene.configure(&config.to_string());
+        motion(&mut scene, 1100., []);
+        motion(&mut scene, 1400., []);
+        assert_eq!(scene.coverage.dwell.unwrap().progress, 0.5);
+        motion(&mut scene, 1700., []);
+        let captured = scene.coverage.captured_poses.clone();
+        assert_eq!(captured.len(), 1);
+
+        config["calibrationGuide"]["active"] = json!(false);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(9);
+        scene.configure(&config.to_string());
+        motion(&mut scene, 1800., [packet(1800., -90.)]);
+        motion(&mut scene, 2600., []);
+        assert!(scene.coverage.live_dir.unwrap()[0] < -0.9999);
+        assert!(scene.coverage.dwell.is_none());
+        assert_eq!(scene.imu().unwrap().rotation_xyzw, xyzw([0., 0., -90.]));
+        assert_eq!(scene.coverage.captured_poses, captured);
+        assert_eq!(scene.coverage.coverage(CalibrationMode::Accel18).covered, 1);
+    }
+
+    #[test]
+    fn stationary_overview_keeps_gravity_live_only_for_present_trackers() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"scene":"imu","calibrationGuide":{"mode":"accel18","active":true}}"#);
+        let mut row = calibration_row();
+        row.accel_mps2 = Some([0.; 3]);
+        row.raw_rotation_deg = Some([0., 0., 90.]);
+        assert!(scene.stage_motion(0., Some(&row)));
+        assert!(scene.coverage.live_dir.unwrap()[0] > 0.9999);
+        row.status = TrackerStatus::Busy;
+        scene.stage_motion(600., Some(&row));
+        assert_eq!(scene.coverage.captured_poses.len(), 1);
+        row.raw_rotation_deg = Some([90., 0., 0.]);
+        scene.stage_motion(3200., Some(&row));
+        assert!(scene.coverage.live_dir.unwrap()[2] < -0.9999);
+        assert_eq!(scene.imu().unwrap().rotation_xyzw, xyzw([90., 0., 0.]));
+        scene.stage_motion(3800., Some(&row));
+        assert_eq!(scene.coverage.captured_poses.len(), 2);
+        row.status = TrackerStatus::Active(ActiveStatus::Sleeping);
+        scene.stage_motion(3900., Some(&row));
+        assert!(scene.coverage.live_dir.is_none());
+        assert!(scene.coverage.dwell.is_none());
+    }
+
+    #[test]
+    fn firmware_zero_blocks_local_holds_until_the_count_is_absent() {
+        let mut scene = Scene::default();
+        let mut config = json!({"scene":"imu","calibrationGuide":{"mode":"accel18","active":true,"firmwareCompletedCount":0}});
+        scene.configure(&config.to_string());
+        motion(&mut scene, 0., [imu_packet(0., Some([9.81, 0., 0.]), None)]);
+        motion(&mut scene, 700., []);
+        let mode = CalibrationMode::Accel18;
+        assert_eq!(scene.coverage.coverage(mode).covered, 0);
+        assert!(scene.coverage.captured_poses.is_empty());
+        assert_eq!(scene.coverage.covered_mask, 0);
+
+        config["calibrationGuide"]
+            .as_object_mut()
+            .unwrap()
+            .remove("firmwareCompletedCount");
+        scene.configure(&config.to_string());
+        motion(&mut scene, 800., []);
+        assert_eq!(scene.coverage.coverage(mode).covered, 0);
+        motion(&mut scene, 1400., []);
+        assert_eq!(scene.coverage.coverage(mode).covered, 1);
+
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(0);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.coverage(mode).covered, 0);
+        assert!(scene.coverage.captured_poses.is_empty());
+        assert_eq!(scene.coverage.covered_mask, 0);
+    }
+
+    #[test]
+    fn firmware_zero_only_locates_poses_when_the_count_advances() {
+        let mut scene = Scene::default();
+        let mut config = json!({"scene":"imu","calibrationGuide":{"mode":"accel18","active":true,"firmwareCompletedCount":0}});
+        scene.configure(&config.to_string());
+        motion(&mut scene, 0., [imu_packet(0., Some([9.81, 0., 0.]), None)]);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.captured_poses.len(), 1);
+        motion(
+            &mut scene,
+            100.,
+            [imu_packet(100., Some([0., 9.81, 0.]), None)],
+        );
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(18);
+        config["calibrationGuide"]["active"] = json!(false);
+        scene.configure(&config.to_string());
+        assert_eq!(
+            scene.coverage.coverage(CalibrationMode::Accel18).covered,
+            18
+        );
+        assert_eq!(scene.coverage.captured_poses.len(), 2);
+    }
+
+    #[test]
+    fn firmware_counts_locate_only_observed_poses_and_override_local_holds() {
+        let mut scene = Scene::default();
+        let mut config = json!({"scene":"imu","calibrationGuide":{"mode":"accel18","active":true}});
+        scene.configure(&config.to_string());
+        let pose = |t, dir: [f32; 3]| imu_packet(t, Some(dir.map(|v| v * 9.81)), None);
+        for (ms, dir) in [(0., [1., 0., 0.]), (700., [0., 1., 0.])] {
+            motion(&mut scene, ms, [pose(ms, dir)]);
+            motion(&mut scene, ms + 600., []);
+        }
+        let mode = CalibrationMode::Accel18;
+        assert_eq!(scene.coverage.coverage(mode).covered, 2);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.coverage(mode).covered, 1);
+        assert_eq!(scene.coverage.captured_poses.len(), 2);
+
+        let dir = sensor_vector([0.2, 0., 1.]).normalize_or_zero();
+        motion(&mut scene, 1400., [pose(1400., dir.0)]);
+        motion(&mut scene, 2200., []);
+        assert_eq!(scene.coverage.captured_poses.len(), 2);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(16);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.coverage(mode).covered, 16);
+        assert_eq!(scene.coverage.captured_poses.len(), 3);
+        assert!(sensor_vector(scene.coverage.captured_poses[2]).dot(dir) > 0.9999);
+        assert_ne!(scene.coverage.covered_mask & (1 << 4), 0);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(21);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.coverage(mode).covered, 18);
+        assert_eq!(scene.coverage.captured_poses.len(), 3);
+
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        scene.configure(&config.to_string());
+        config["resetCamera"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.coverage(mode).covered, 0);
+        assert!(scene.coverage.captured_poses.is_empty());
+        assert!(scene.coverage.dwell.is_none());
+    }
+
+    #[test]
+    fn magnetic_guide_tracks_all_patches_and_uses_gravity_only_without_a_field() {
+        let mut tracker = CalibrationCoverageTracker::default();
+        tracker.mag(true, None, None, None);
+        assert_eq!(tracker.covered_mask, 0);
+        tracker.mag(true, Some([2., 0., 0.]), Some([0., 0., 9.81]), None);
+        assert_eq!(tracker.live_dir, Some([0., 0., 1.]));
+        tracker.mag(true, None, None, Some(xyzw([0., 0., 90.])));
+        assert!(tracker.live_dir.unwrap()[0] > 0.999);
+        tracker = CalibrationCoverageTracker::default();
+        for (i, dir) in MAG_DIRECTIONS.iter().enumerate() {
+            let field = dir.map(|v| v * 45.);
+            tracker.mag(true, Some(field), Some([0., 9.81, 0.]), None);
+            assert_eq!(tracker.covered_mask.count_ones(), i as u32 + 1);
+            assert_ne!(tracker.covered_mask & (1 << i), 0);
+        }
+        assert_eq!(tracker.covered_mask, u32::MAX);
+    }
+
+    #[test]
+    fn mag_trail_samples_five_degree_steps_and_freezes_with_coverage() {
+        let mut scene = Scene::default();
+        let mut row = calibration_row();
+        let mut config =
+            json!({"scene":"imu","calibrationGuide":{"mode":"magSphere","active":false}});
+        scene.configure(&config.to_string());
+        row.mag_ut = Some([45., 0., 0.]);
+        scene.stage_mag(Some(&row));
+        assert_eq!(scene.coverage.live_dir, Some([1., 0., 0.]));
+        assert!(scene.coverage.mag_trail.is_empty());
+        assert_eq!(scene.coverage.covered_mask, 0);
+
+        config["calibrationGuide"]["active"] = json!(true);
+        scene.configure(&config.to_string());
+        scene.stage_mag(Some(&row));
+        assert_eq!(scene.coverage.mag_trail.len(), 1);
+        for (angle, expected) in [(4.9_f32, 1), (5.1, 2)] {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            row.mag_ut = Some([45. * cos, 45. * sin, 0.]);
+            scene.stage_mag(Some(&row));
+            assert_eq!(scene.coverage.mag_trail.len(), expected);
+        }
+        for i in 0..=MAX_MAG_TRAIL {
+            row.mag_ut = Some(ACCEL_DIRECTIONS[i % 6].map(|v| v * 45.));
+            scene.stage_mag(Some(&row));
+        }
+        let trail = scene.coverage.mag_trail.clone();
+        assert_eq!(trail.len(), MAX_MAG_TRAIL);
+        assert_eq!(trail[0], ACCEL_DIRECTIONS[1]);
+        let mask = scene.coverage.covered_mask;
+        assert_ne!(mask, 0);
+        config["calibrationGuide"]["active"] = json!(false);
+        scene.configure(&config.to_string());
+        row.mag_ut = Some([36., 0., 27.]);
+        scene.stage_mag(Some(&row));
+        assert!((scene.coverage.live_dir.unwrap()[0] - 0.8).abs() < 1e-6);
+        assert_eq!(scene.coverage.mag_trail, trail);
+        assert_eq!(scene.coverage.covered_mask, mask);
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        scene.configure(&config.to_string());
+        assert!(scene.coverage.mag_trail.is_empty());
+        assert_eq!(scene.coverage.covered_mask, 0);
+    }
+
+    #[test]
+    fn gyro_guide_integrates_signed_local_turns_across_quaternion_twins() {
+        let mut scene = Scene::default();
+        let base = Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(0.6, -1.2, 0.4);
+        for (name, axis) in [
+            ("x", Vector::<SensorSpace>::X),
+            ("y", Vector::Y),
+            ("z", Vector::Z),
+        ] {
+            scene.configure(
+                &json!({"scene":"imu","calibrationGuide":{
+                    "mode":"gyroAxis", "axis":name, "targetTurns":2, "active":true
+                }})
+                .to_string(),
+            );
+            let run = scene.calibration_run.unwrap();
+            assert_eq!(scene.coverage.turns(), 0.0);
+            let packet = |n: i32, angle: f32| {
+                let q = base * Rotation::from_axis_angle(axis, angle.to_radians());
+                imu_packet(
+                    n as f64 * 50.,
+                    None,
+                    Some(q.to_euler_yxz().map(f32::to_degrees)),
+                )
+            };
+            motion(&mut scene, 0., [packet(-1, -90.), packet(0, 0.)]);
+            for step in 1..=12 {
+                let t = step * 2;
+                let batch = [
+                    packet(t - 1, (t - 1) as f32 * 30.),
+                    packet(t, t as f32 * 30.),
+                ];
+                motion(&mut scene, t as f64 * 50., batch);
+            }
+            let summary = scene.coverage.coverage(run.mode);
+            assert!((summary.turns - 2.).abs() < 1e-5);
+            assert!((summary.rate_dps - 600.).abs() < 0.05);
+            assert_eq!(summary.target_turns, 2.);
+            motion(&mut scene, 1250., [packet(25, 630.)]);
+            assert!((scene.coverage.turns() - 1.75).abs() < 1e-5);
+            assert!((scene.coverage.rate_dps + 240.).abs() < 0.05);
+            motion(&mut scene, 1550., []);
+            assert_eq!(scene.coverage.rate_dps, 0.);
+            motion(&mut scene, 1600., [packet(32, 30.)]);
+            assert!((scene.coverage.turns() - 1.75).abs() < 1e-5);
+        }
+        scene.configure(
+            r#"{"scene":"imu","calibrationGuide":{"mode":"gyroAxis","axis":"z","active":true,"resetToken":1}}"#,
+        );
+        assert_eq!(scene.coverage.turns(), 0.);
+        assert!(scene.coverage.spin_axis.is_none());
+    }
+
+    #[test]
+    fn gyro_locks_a_cross_mounted_board_and_skips_bundled_timestamps_and_gaps() {
+        let mut scene = Scene::default();
+        let mut config =
+            json!({"scene":"imu","calibrationGuide":{"mode":"gyroAxis","axis":"x","active":false}});
+        scene.configure(&config.to_string());
+        let packet = |ms, roll| imu_packet(ms, None, Some([0., 0., roll]));
+        motion(&mut scene, 0., [packet(0., 0.)]);
+        motion(&mut scene, 100., [packet(100., 90.)]);
+        assert_eq!(scene.imu().unwrap().rotation_xyzw, xyzw([0., 0., 90.]));
+        assert!(scene.coverage.spin_axis.is_none());
+        assert_eq!(scene.coverage.turns(), 0.);
+
+        config["calibrationGuide"]["active"] = json!(true);
+        scene.configure(&config.to_string());
+        motion(&mut scene, 200., [packet(200., 0.)]);
+        motion(&mut scene, 300., [packet(300., 0.5)]);
+        assert!(scene.coverage.spin_axis.is_none());
+        motion(&mut scene, 400., [packet(400., 90.5), packet(400., 160.)]);
+        motion(&mut scene, 500., [packet(500., 180.5)]);
+        let axis = scene.coverage.spin_axis.unwrap();
+        assert!(axis[2] > 0.9999);
+        assert!((scene.coverage.turns() - 0.5).abs() < 1e-5);
+        assert!((scene.coverage.rate_dps - 519.75).abs() < 0.01);
+        motion(&mut scene, 751., [packet(500., 270.)]);
+        assert!(scene.coverage.previous_rotation.is_none());
+        assert_eq!(scene.coverage.rate_dps, 0.);
+        assert_eq!(scene.coverage.spin_axis, Some(axis));
+        motion(&mut scene, 800., [packet(800., 10.)]);
+        motion(&mut scene, 900., [packet(900., -80.)]);
+        assert!((scene.coverage.turns() - 0.25).abs() < 1e-5);
+        assert!(scene.coverage.rate_dps < -300.);
+        motion(&mut scene, 1000., [packet(1000., -80.05)]);
+        assert_eq!(scene.coverage.rate_dps, 0.);
+        motion(&mut scene, 1100., [packet(1100., 10.)]);
+        let turns = scene.coverage.turns();
+        assert!(scene.coverage.rate_dps > 300.);
+
+        config["calibrationGuide"]["active"] = json!(false);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.rate_dps, 0.);
+        motion(&mut scene, 1200., [packet(1200., 100.)]);
+        assert_eq!(scene.coverage.turns(), turns);
+        assert!(scene.coverage.spin_axis.unwrap()[2] > 0.9999);
+        config["calibrationGuide"]["axis"] = json!("y");
+        scene.configure(&config.to_string());
+        assert!(scene.coverage.spin_axis.is_none());
+        assert_eq!(scene.coverage.turns(), 0.);
+    }
+
+    #[test]
+    fn gyro_axis_refines_aligned_steps_without_following_a_transverse_wobble() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"scene":"imu","calibrationGuide":{"mode":"gyroAxis","active":true}}"#);
+        let mut rotation = Rotation::<SensorSpace, WorldSpace>::IDENTITY;
+        motion(&mut scene, 0., [imu_packet(0., None, Some([0.; 3]))]);
+        let mut step = |scene: &mut Scene, ms, axis, angle| {
+            rotation = rotation * Rotation::from_axis_angle(axis, angle);
+            let raw = rotation.to_euler_yxz().map(f32::to_degrees);
+            motion(scene, ms, [imu_packet(ms, None, Some(raw))]);
+            scene.coverage.spin_axis.unwrap()
+        };
+        step(&mut scene, 50., Vector::Z, 0.5);
+        let tilted = sensor_vector([0.6, 0., 0.8]);
+        let axis = step(&mut scene, 100., tilted, -0.5);
+        assert!((0.04..0.06).contains(&axis[0]) && axis[2] > 0.99);
+        let turns = scene.coverage.turns();
+        assert!(turns < 0.02);
+        assert_eq!(step(&mut scene, 150., Vector::Y, 0.5), axis);
+        assert!((scene.coverage.turns() - turns).abs() < 1e-5);
+    }
+
+    fn guide_event(scene: &mut Scene) -> serde_json::Value {
+        let target = preview_target_spec(320., 320., 1.).unwrap();
+        scene.refresh(Instant::now(), target);
+        scene.frame_event(target).unwrap()["calibrationCoverage"].take()
+    }
+
+    #[test]
+    fn keyed_mag_guide_emits_zero_before_live_coverage_for_each_new_session() {
+        let mut scene = Scene::default();
+        let mut row = calibration_row();
+        row.mag_ut = Some([45., 0., 0.]);
+        for key in ["mag-start", "mag-switch"] {
+            let config = json!({"scene":"imu","calibrationGuide":{
+                "sessionKey":key,"mode":"magSphere","active":true
+            }});
+            scene.configure(&config.to_string());
+            scene.stage_mag(Some(&row));
+            assert_eq!(guide_event(&mut scene)["covered"], 0);
+            let mut resumed = Scene::default();
+            resumed.configure(&config.to_string());
+            assert_eq!(guide_event(&mut resumed)["covered"], 1);
+        }
+    }
+
+    #[test]
+    fn keyed_mag_guide_restores_patches_and_trail_until_reset() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"mag-remount","mode":"magSphere","active":true
+        }});
+        let mut row = calibration_row();
+        let mut scene = Scene::default();
+        scene.configure(&config.to_string());
+        for dir in MAG_DIRECTIONS.iter().take(17) {
+            row.mag_ut = Some(dir.map(|v| v * 45.0));
+            scene.stage_mag(Some(&row));
+        }
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        fresh.stage_mag(Some(&row));
+        let event = guide_event(&mut fresh);
+        assert_eq!(event["covered"], 17);
+        assert_eq!(event["total"], 32);
+        assert_eq!(fresh.coverage.mag_trail, scene.coverage.mag_trail);
+        assert_eq!(fresh.coverage.covered_mask, (1 << 17) - 1);
+
+        config["calibrationGuide"]["sessionKey"] = json!("mag-other");
+        fresh.configure(&config.to_string());
+        assert_eq!(guide_event(&mut fresh)["covered"], 0);
+        config["calibrationGuide"]["sessionKey"] = json!("mag-remount");
+        fresh.configure(&config.to_string());
+        assert_eq!(guide_event(&mut fresh)["covered"], 17);
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        fresh.configure(&config.to_string());
+        assert!(fresh.coverage.mag_trail.is_empty());
+        fresh.stage_mag(Some(&row));
+        assert_eq!(guide_event(&mut fresh)["covered"], 0);
+        assert_eq!(fresh.coverage.covered_mask.count_ones(), 1);
+        config["calibrationGuide"]["resetToken"] = json!(0);
+        fresh.configure(&config.to_string());
+        assert_eq!(fresh.coverage.covered_mask, 0);
+    }
+
+    #[test]
+    fn keyed_gyro_guide_reanchors_without_replaying_retained_turns() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"gyro-remount","mode":"gyroAxis","axis":"z","targetTurns":9,"active":true
+        }});
+        let mut scene = Scene::default();
+        scene.configure(&config.to_string());
+        let packet = |step: i32| {
+            imu_packet(
+                f64::from(step) * 10.,
+                None,
+                Some([0., 0., (step % 4) as f32 * 90.]),
+            )
+        };
+        for step in 0..=24 {
+            motion(&mut scene, f64::from(step) * 10., [packet(step)]);
+        }
+        assert!((scene.coverage.turns() - 6.).abs() < 1e-5);
+        config["calibrationGuide"]
+            .as_object_mut()
+            .unwrap()
+            .remove("targetTurns");
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        motion(&mut fresh, 250., (1..=25).map(packet));
+        let event = guide_event(&mut fresh);
+        assert!((event["turns"].as_f64().unwrap() - 6.).abs() < 1e-5);
+        assert_eq!(event["targetTurns"], 9.);
+        motion(&mut fresh, 260., [imu_packet(260., None, Some([0.; 3]))]);
+        assert!((fresh.coverage.turns() - 5.75).abs() < 1e-5);
+
+        config["calibrationGuide"]["axis"] = json!("x");
+        fresh.configure(&config.to_string());
+        assert_eq!(fresh.coverage.turns(), 0.);
+        config["calibrationGuide"]["axis"] = json!("z");
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        let mut reset = Scene::default();
+        reset.configure(&config.to_string());
+        motion(&mut reset, 260., (1..=26).map(packet));
+        assert_eq!(guide_event(&mut reset)["turns"], 0.);
+        assert_eq!(reset.coverage.turns(), 0.);
+        assert!(reset.coverage.spin_axis.is_none());
+    }
+
+    #[test]
+    fn keyed_accel_guide_does_not_grant_local_poses_when_firmware_zero_is_omitted() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"accel-zero","mode":"accel18","active":true,"firmwareCompletedCount":0
+        }});
+        let mut scene = Scene::default();
+        scene.configure(&config.to_string());
+        config["calibrationGuide"]
+            .as_object_mut()
+            .unwrap()
+            .remove("firmwareCompletedCount");
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        motion(&mut fresh, 0., [imu_packet(0., Some([9.81, 0., 0.]), None)]);
+        motion(&mut fresh, 700., []);
+        assert_eq!(guide_event(&mut fresh)["covered"], 0);
+        assert!(fresh.coverage.captured_poses.is_empty());
+    }
+
+    #[test]
+    fn keyed_accel_zero_clears_poses_and_restarts_the_firmware_count() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"accel-restart","mode":"accel18","active":true,"firmwareCompletedCount":0
+        }});
+        let mut scene = Scene::default();
+        scene.configure(&config.to_string());
+        motion(&mut scene, 0., [imu_packet(0., Some([9.81, 0., 0.]), None)]);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_ne!(scene.coverage.covered_mask, 0);
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(null);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.firmware_completed_count, Some(1));
+        assert_eq!(scene.coverage.captured_poses.len(), 1);
+
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(0);
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.firmware_completed_count, Some(0));
+        assert_eq!(scene.coverage.covered_mask, 0);
+        assert!(scene.coverage.captured_poses.is_empty());
+        motion(
+            &mut scene,
+            100.,
+            [imu_packet(100., Some([0., 9.81, 0.]), None)],
+        );
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(1);
+        scene.configure(&config.to_string());
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        assert_eq!(guide_event(&mut fresh)["covered"], 1);
+        assert_eq!(fresh.coverage.captured_poses.len(), 1);
+        assert!(fresh.coverage.captured_poses[0][1] > 0.9999);
+    }
+
+    #[test]
+    fn keyed_accel_final_count_only_locates_a_pose_in_the_observing_scene() {
+        for remount in ["none", "inactive", "active"] {
+            let mut config = json!({"scene":"imu","calibrationGuide":{
+                "sessionKey":format!("accel-final-{remount}"),"mode":"accel18",
+                "active":true,"firmwareCompletedCount":17
+            }});
+            let mut scene = Scene::default();
+            scene.configure(&config.to_string());
+            guide_event(&mut scene);
+            motion(&mut scene, 0., [imu_packet(0., Some([9.81, 0., 0.]), None)]);
+            if remount != "none" {
+                scene = Scene::default();
+                if remount == "active" {
+                    scene.configure(&config.to_string());
+                    motion(&mut scene, 100., []);
+                }
+            }
+            config["calibrationGuide"]["active"] = json!(false);
+            config["calibrationGuide"]["firmwareCompletedCount"] = json!(18);
+            scene.configure(&config.to_string());
+            assert_eq!(guide_event(&mut scene)["covered"], 18);
+            assert_eq!(
+                scene.coverage.captured_poses.len(),
+                usize::from(remount == "none")
+            );
+            assert_eq!(scene.coverage.covered_mask != 0, remount == "none");
+        }
+    }
+
+    #[test]
+    fn retiring_scene_cannot_overwrite_progress_or_reset_the_new_owner() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"mag-overlap","mode":"magSphere","active":true
+        }});
+        let mut old = Scene::default();
+        let mut current = Scene::default();
+        let mut row = calibration_row();
+        old.configure(&config.to_string());
+        current.configure(&config.to_string());
+        row.mag_ut = Some(MAG_DIRECTIONS[0].map(|v| v * 45.));
+        current.stage_mag(Some(&row));
+        row.mag_ut = Some(MAG_DIRECTIONS[1].map(|v| v * 45.));
+        old.stage_mag(Some(&row));
+        let mut resumed = Scene::default();
+        resumed.configure(&config.to_string());
+        assert_eq!(resumed.coverage.mag_trail, current.coverage.mag_trail);
+
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        resumed.configure(&config.to_string());
+        resumed.stage_mag(Some(&row));
+        old.configure(&config.to_string());
+        config["calibrationGuide"]["resetToken"] = json!(0);
+        old.configure(&config.to_string());
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        assert_eq!(guide_event(&mut fresh)["covered"], 1);
+        assert_eq!(fresh.coverage.mag_trail, resumed.coverage.mag_trail);
+    }
+
+    #[test]
+    fn keyed_accel_guide_keeps_held_direction_and_firmware_baseline() {
+        let mut config = json!({"scene":"imu","calibrationGuide":{
+            "sessionKey":"accel-remount","mode":"accel18","active":true
+        }});
+        let mut scene = Scene::default();
+        scene.configure(&config.to_string());
+        let pose = |ms, dir| imu_packet(ms, Some(dir), None);
+        let x = [9.81, 0., 0.];
+        let y = [0., 9.81, 0.];
+        motion(&mut scene, 0., [pose(0., x)]);
+        motion(&mut scene, 600., []);
+        motion(&mut scene, 700., [pose(700., y)]);
+        motion(&mut scene, 1000., [pose(1000., y)]);
+        let mut fresh = Scene::default();
+        fresh.configure(&config.to_string());
+        assert_eq!(fresh.coverage.dwell.unwrap().progress, 0.5);
+        motion(&mut fresh, 1300., [pose(600., x), pose(1300., y)]);
+        assert_eq!(guide_event(&mut fresh)["covered"], 2);
+        assert!(fresh.coverage.captured_poses[0][0] > 0.9999);
+        assert!(fresh.coverage.captured_poses[1][1] > 0.9999);
+
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(7);
+        fresh.configure(&config.to_string());
+        let mut resumed = Scene::default();
+        resumed.configure(&config.to_string());
+        assert_eq!(guide_event(&mut resumed)["covered"], 7);
+        assert_eq!(resumed.coverage.captured_poses.len(), 2);
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        resumed.configure(&config.to_string());
+        assert_eq!(guide_event(&mut resumed)["covered"], 0);
+        let mut reset = Scene::default();
+        reset.configure(&config.to_string());
+        assert_eq!(guide_event(&mut reset)["covered"], 0);
+        assert!(reset.coverage.captured_poses.is_empty());
+        assert!(reset.coverage.dwell.is_none());
+    }
+
+    #[test]
+    fn activation_and_reset_emit_immediately_and_cached_frames_release_due_events() {
+        let mut scene = Scene::default();
+        let target = preview_target_spec(320., 320., 1.).unwrap();
+        let mut config =
+            json!({"scene":"imu","calibrationGuide":{"mode":"magSphere","active":false}});
+        scene.configure(&config.to_string());
+        scene.refresh(Instant::now(), target);
+        let covered = |scene: &mut Scene| {
+            scene.frame_event(target).unwrap()["calibrationCoverage"]["covered"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(covered(&mut scene), 0);
+        config["calibrationGuide"]["active"] = json!(true);
+        scene.configure(&config.to_string());
+        assert_eq!(covered(&mut scene), 0);
+        let last = Instant::now() - COVERAGE_INTERVAL;
+        scene.last_tick = Some(last);
+        scene.coverage.last_event.as_mut().unwrap().0 = last;
+        scene
+            .coverage
+            .mag(scene.active, Some([45., 0., 0.]), None, None);
+        assert_eq!(covered(&mut scene), 1);
+        config["calibrationGuide"]["resetToken"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_eq!(covered(&mut scene), 0);
+        assert!(scene.frame_event(target).is_none());
+    }
+
+    #[test]
+    fn coverage_events_coalesce_counts_without_inventing_poses_and_reset_with_the_run() {
+        let mut scene = Scene::default();
+        let target = preview_target_spec(320., 320., 1.).unwrap();
+        let now = Instant::now();
+        let mut config = json!({"scene":"imu", "trackerKey":"1:1", "calibrationGuide":{"mode":"accel18","active":true}});
+        scene.configure(&config.to_string());
+        assert_eq!(scene.cadence(), Some(CALIBRATION_INTERVAL));
+        assert!(scene.refresh(now, target));
+        assert_eq!(
+            scene.frame_event(target).unwrap(),
+            json!({
+                "pick":null, "status":null, "calibrationCoverage":{
+                    "mode":"accel18","covered":0,"total":18,"turns":0.,"targetTurns":0.,"rateDps":0.
+                }
+            })
+        );
+        let now = scene.coverage.last_event.unwrap().0;
+        config["calibrationGuide"]["firmwareCompletedCount"] = json!(5);
+        scene.configure(&config.to_string());
+        scene.refresh(now + Duration::from_millis(99), target);
+        assert!(scene.frame_event(target).is_none());
+        assert!(scene.refresh(now + COVERAGE_INTERVAL, target));
+        assert_eq!(
+            scene.frame_event(target).unwrap()["calibrationCoverage"]["covered"],
+            5
+        );
+        assert_eq!(scene.coverage.covered_mask, 0);
+        assert!(!scene.refresh(now + COVERAGE_INTERVAL * 2, target));
+        assert!(scene.frame_event(target).is_none());
+        config["calibrationGuide"] = json!({"mode":"magSphere","active":true});
+        scene.configure(&config.to_string());
+        scene
+            .coverage
+            .mag(scene.active, Some([40., 0., 0.]), None, None);
+        scene.refresh(now + COVERAGE_INTERVAL * 2, target);
+        assert_eq!(
+            scene.frame_event(target).unwrap()["calibrationCoverage"]["covered"],
+            0
+        );
+        assert!(scene.refresh(now + COVERAGE_INTERVAL * 3, target));
+        let mag = &scene.frame_event(target).unwrap()["calibrationCoverage"];
+        assert_eq!(mag["mode"], "magSphere");
+        assert_eq!(mag["covered"], 1);
+        assert_eq!(mag["total"], 32);
+        config["resetCamera"] = json!(1);
+        scene.configure(&config.to_string());
+        assert_ne!(scene.coverage.covered_mask, 0);
+        config["trackerKey"] = json!("1:2");
+        scene.configure(&config.to_string());
+        assert_eq!(scene.coverage.covered_mask, 0);
+        scene.configure(r#"{"scene":"imu"}"#);
+        assert!(scene.imu().unwrap().calibration_overlay.is_none());
+        assert_eq!(scene.camera(), &OrbitCamera::new_imu());
+        assert_eq!(scene.cadence(), Some(FRAME_INTERVAL));
+    }
+
+    #[test]
+    fn software_guide_keeps_the_cage_in_frame_and_draws_the_live_field() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"scene":"imu","calibrationGuide":{"mode":"magSphere","active":true}}"#);
+        scene
+            .coverage
+            .mag(scene.active, Some([40., 0., 0.]), None, None);
+        let target = preview_target_spec(320., 320., 1.).unwrap();
+        let frame = scene.draw_software(target);
+        let rows = frame.pixels.as_chunks::<4>().0.as_chunks::<320>().0;
+        let cyan = [srgb(0.2).round() as u8, srgb(0.9).round() as u8, 255, 255];
+        assert!(rows.iter().flatten().filter(|&&p| p == cyan).count() > 40);
+        assert!(rows.iter().all(|r| r[0][3] == 0 && r[319][3] == 0));
+        assert!(rows[0].iter().chain(&rows[319]).all(|p| p[3] == 0));
     }
 
     #[test]

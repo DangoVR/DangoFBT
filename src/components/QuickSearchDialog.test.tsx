@@ -47,6 +47,52 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
   expect(destinations.some((entry) => (entry.route as string) === "/settings/game-offsets")).toBe(false);
 });
 
+test("QuickSearch matches device aliases independently of the display language", () => {
+  const destinations = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
+  const cases = [
+    ["/devices", "pairing", "receiver", "channel", "RSSI scan"],
+    ["/devices/calibration", "ZRO", "accel", "gyro sensitivity", "magnetometer", "T-Cal"],
+    ["/devices/firmware", "ESB OTA", "UF2", "OpenDFU", "bootloader"],
+    ["/devices/dev-tools", ".hidlog", ".slimecap", "VQF replay"],
+  ] as const;
+
+  for (const locale of ["en", "zh-Hans"]) {
+    const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format(locale, key));
+    for (const [route, ...queries] of cases) {
+      for (const query of queries) {
+        expect(filterIndexedDestinations(indexed, query).some((hit) => hit.route === route)).toBe(true);
+      }
+    }
+  }
+});
+
+test("QuickSearch gates device tools by mode and platform even for custom destinations", () => {
+  const overrides = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
+  expect(SETTINGS_SEARCH_DESTINATIONS.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+  const platforms = [
+    getPlatformCapabilities("windows", "desktop"),
+    getPlatformCapabilities("linux", "desktop"),
+    getPlatformCapabilities("macos", "desktop"),
+    getPlatformCapabilities("android", "phone"),
+    getPlatformCapabilities("ios", "pad"),
+  ];
+  for (const caps of platforms) {
+    const desktop = !caps.isMobile;
+    const defaults = getSettingsSearchDestinations(caps);
+    for (const route of ["/devices", "/devices/calibration", "/devices/firmware", "/firmware-update"]) {
+      expect(defaults.filter((entry) => entry.route === route).length).toBe(1);
+    }
+    expect(defaults.filter((entry) => entry.route === "/settings/firmware-tool").length).toBe(desktop ? 1 : 0);
+    for (const source of [undefined, overrides]) {
+      const disabled = getSettingsSearchDestinations(caps, undefined, source);
+      const enabled = getSettingsSearchDestinations(caps, true, source);
+      expect(disabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+      expect(enabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(desktop);
+      expect(enabled.some((entry) => entry.route === "/settings/firmware-tool")).toBe(desktop || source !== undefined);
+    }
+  }
+});
+
 test("getSettingsSearchDestinations filters platform-specific routes and keywords", () => {
   const desktop = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"));
   const android = getSettingsSearchDestinations(getPlatformCapabilities("android", "phone"));
@@ -80,7 +126,7 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
 test("every FTL key referenced by QuickSearch destinations resolves cleanly in en catalog", () => {
   const allDestinations = [
     ...SETTINGS_SEARCH_DESTINATIONS,
-    ...getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop")),
+    ...getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true),
     ...getSettingsSearchDestinations(getPlatformCapabilities("android", "phone")),
     ...getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad")),
   ];

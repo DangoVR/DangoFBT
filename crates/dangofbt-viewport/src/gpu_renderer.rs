@@ -791,7 +791,7 @@ impl GpuViewportRenderer {
         let projection = self
             .scene
             .imu(&self.shared.geometry, telemetry, model, camera, target);
-        self.submit_readback(projection, target, Floor::Imu, generation)?;
+        self.submit_readback(projection, target, telemetry.floor(), generation)?;
         Ok(true)
     }
 
@@ -814,7 +814,7 @@ impl GpuViewportRenderer {
         let projection = self
             .scene
             .imu(&self.shared.geometry, telemetry, model, camera, target);
-        self.render(projection, target, Floor::Imu, frame)
+        self.render(projection, target, telemetry.floor(), frame)
     }
 
     /// Encodes the IMU into the host's single-sample output. The host submits and polls.
@@ -836,7 +836,7 @@ impl GpuViewportRenderer {
         let projection = self
             .scene
             .imu(&self.shared.geometry, telemetry, model, camera, target);
-        self.encode_view(projection, target, Floor::Imu, output, encoder);
+        self.encode_view(projection, target, telemetry.floor(), output, encoder);
         Ok(())
     }
 
@@ -2008,6 +2008,7 @@ mod tests {
             model_kind: ImuModelKind::Wifi,
             show_accel: true,
             show_mag: true,
+            calibration_overlay: None,
         };
         let camera = OrbitCamera::new_imu();
         let mut last_model = Vec::new();
@@ -2088,6 +2089,50 @@ mod tests {
                         .any(|row| row[..156].iter().chain(&row[164..]).any(led));
                     assert_eq!(visible, face_up, "{name} LED");
                 }
+
+                use crate::imu_scene::{ImuCalibrationOverlay, MAG_DIRECTIONS};
+                let mut guide = OrbitCamera::new_imu();
+                guide.on_pinch(7.0 / 20.0);
+                guide.on_orbit(-0.085, 0.055, 1.0);
+                for (name, overlay) in [
+                    (
+                        "imu-Hid-accel18",
+                        ImuCalibrationOverlay::Accel18 {
+                            covered_mask: 0x15585,
+                            active_index: Some(4),
+                            dwell_progress: 0.63,
+                            live_gravity_dir: Some([0.04, 0.03, 1.0]),
+                        },
+                    ),
+                    (
+                        "imu-Hid-mag-sphere",
+                        ImuCalibrationOverlay::MagSphere {
+                            covered_mask: 0x965a_ac53,
+                            live_mag_dir: Some(MAG_DIRECTIONS[11]),
+                        },
+                    ),
+                    (
+                        "imu-Hid-gyro-axis",
+                        ImuCalibrationOverlay::GyroAxis {
+                            axis: 2,
+                            progress_turns: 1.25,
+                            target_turns: 2.0,
+                            angular_rate_dps: 81.0,
+                        },
+                    ),
+                ] {
+                    let case = ImuTelemetryView {
+                        model_kind: model,
+                        calibration_overlay: Some(overlay),
+                        ..detail
+                    };
+                    renderer
+                        .render_imu_rgba_into(&case, model, &guide, target, &mut frame)
+                        .unwrap();
+                    if let Some(dir) = &export {
+                        export_preview(dir, name, &frame);
+                    }
+                }
             }
         }
     }
@@ -2118,6 +2163,7 @@ mod tests {
             model_kind: ImuModelKind::Hid,
             show_accel: true,
             show_mag: true,
+            calibration_overlay: None,
         };
         let draw = |renderer: &mut GpuViewportRenderer, target: ViewportTargetSpec| {
             let output = texture(
@@ -2514,6 +2560,7 @@ mod tests {
             model_kind: ImuModelKind::Wifi,
             show_accel: true,
             show_mag: true,
+            calibration_overlay: None,
         };
         assert!(
             renderer

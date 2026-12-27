@@ -16,6 +16,7 @@ discovery = ["mdns", "dep:mdns-sd"]
 socket2 = { version = "0.6", features = ["all"], optional = true }
 bincode.workspace = true
 flate2 = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dangofbt-domain.workspace = true
 dangofbt-state.workspace = true

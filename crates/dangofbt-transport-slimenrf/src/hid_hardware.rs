@@ -11,25 +11,25 @@ use std::time::Duration;
 use dangofbt_domain::TransportOrigin;
 #[cfg(feature = "legacy-ext")]
 use dangofbt_host_core::HidFirmwareBridge;
-use dangofbt_host_core::{
-    Control, HidTapBridge, HostResult, IngressContext, IngressPort, IngressTransport,
-};
+use dangofbt_host_core::{Control, HidTapBridge, HostResult, IngressContext, IngressTransport};
 use dangofbt_protocol::hid::{
     GESTURES_D2XX_PID_BASE, GESTURES_D2XX_PID_MASK, GESTURES_D2XX_VID, HID_REPORT_SIZE,
     SLIMENRF_DIRECT_TRACKER_PID, SLIMENRF_RECEIVER_BOOTLOADER_PID, SLIMENRF_RECEIVER_PID,
     SLIMENRF_TRACKER_BOOTLOADER_PID, SLIMENRF_VID, SlimeNrfHidRole, classify_slimenrf_hid_device,
+    is_slimenrf_hid_receiver,
 };
+use dangofbt_protocol::hid_console::{HID_CONSOLE_USAGE, HID_CONSOLE_USAGE_PAGE};
 use hidapi::{DeviceInfo, HidApi, HidDevice, HidError, MAX_REPORT_DESCRIPTOR_SIZE};
 
+use crate::hid_log::HidLogBus;
 #[cfg(feature = "legacy-ext")]
 use crate::hid_receiver::FirmwareRoutes;
 use crate::hid_receiver::{
     HidDeviceTransport, HidReceiverError, HidReceiverExit, HidReceiverLoop, HidTap,
+    ReceiverControlRoutes,
 };
 
 const SLIMENRF_MAIN_USAGE_PAGE: u16 = 0x0001;
-const SLIMENRF_DATA_COLLECT_USAGE_PAGE: u16 = 0xFF00;
-const SLIMENRF_CONSOLE_USAGE_PAGE: u16 = 0xFF01;
 const HIDAPI_REPORT_SIZE: usize = HID_REPORT_SIZE + 1;
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 const WIN32_ERROR_INVALID_FUNCTION: u32 = 0x0000_0001;
@@ -58,10 +58,29 @@ pub struct HidReceiverInfo {
     pub path: CString,
 }
 
+/// Metadata for one SlimeNRF receiver HID console interface (`usage_page == 0xFF01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HidConsoleInfo {
+    /// USB serial number, if available.
+    pub serial: Option<String>,
+    /// USB product string, if available.
+    pub product: Option<String>,
+    /// USB vendor ID.
+    pub vid: u16,
+    /// USB product ID.
+    pub pid: u16,
+    /// USB interface number reported by HIDAPI (`-1` when unavailable).
+    pub interface_number: i32,
+    /// Opaque OS device path returned by HIDAPI.
+    pub path: CString,
+}
+
 /// Pluggable [`IngressTransport`] that discovers and runs SlimeNRF HID receivers.
 #[derive(Debug, Default, Clone)]
 pub struct SlimeNrfHidTransport {
     tap: Option<HidTap>,
+    control_routes: Option<Arc<ReceiverControlRoutes>>,
+    hid_log: Option<Arc<HidLogBus>>,
     routing: Option<Arc<dyn crate::HidRouting>>,
     #[cfg(feature = "legacy-ext")]
     firmware_routes: Option<Arc<FirmwareRoutes>>,
@@ -73,6 +92,8 @@ impl SlimeNrfHidTransport {
     pub const fn new() -> Self {
         Self {
             tap: None,
+            control_routes: None,
+            hid_log: None,
             #[cfg(feature = "legacy-ext")]
             firmware_routes: None,
             routing: None,
@@ -83,6 +104,20 @@ impl SlimeNrfHidTransport {
     #[must_use]
     pub fn with_hid_tap(mut self, tap: HidTap) -> Self {
         self.tap = Some(tap);
+        self
+    }
+
+    /// Use the existing receiver handles for binary commands, events and OTA.
+    #[must_use]
+    pub fn with_control_routes(mut self, routes: Arc<ReceiverControlRoutes>) -> Self {
+        self.control_routes = Some(routes);
+        self
+    }
+
+    /// Record main-interface reports from every opened device.
+    #[must_use]
+    pub fn with_hid_log(mut self, log: Arc<HidLogBus>) -> Self {
+        self.hid_log = Some(log);
         self
     }
 
@@ -123,25 +158,24 @@ impl IngressTransport for SlimeNrfHidTransport {
             .core()
             .set_hid_tap_hook(Arc::new(tap.clone()) as Arc<dyn HidTapBridge>);
         let routing = self.routing;
+        let mut receiver = HidReceiverLoop::from_ingress(ingress).with_hid_tap(tap);
         #[cfg(feature = "legacy-ext")]
-        let firmware_routes = self.firmware_routes;
-        #[cfg(feature = "legacy-ext")]
-        if let Some(routes) = &firmware_routes {
+        if let Some(routes) = self.firmware_routes {
             let _ = ctx
                 .core()
-                .set_hid_firmware_hook(Arc::clone(routes) as Arc<dyn HidFirmwareBridge>);
+                .set_hid_firmware_hook(Arc::clone(&routes) as Arc<dyn HidFirmwareBridge>);
+            receiver = receiver.with_firmware_routes(routes);
+        }
+        if let Some(routes) = self.control_routes {
+            receiver = receiver.with_control_routes(routes);
+        }
+        if let Some(log) = self.hid_log {
+            receiver = receiver.with_hid_log(log);
         }
         let worker = thread::Builder::new()
             .name("dangofbt-hid-watcher".into())
             .spawn(move || {
-                run_hid_watcher(
-                    routing,
-                    ingress,
-                    control,
-                    tap,
-                    #[cfg(feature = "legacy-ext")]
-                    firmware_routes,
-                );
+                run_hid_watcher(routing, receiver, control);
                 Ok(())
             })?;
         Ok(Some(worker))
@@ -155,23 +189,36 @@ pub fn enumerate_slimenrf_receivers() -> Vec<HidReceiverInfo> {
     let Ok(api) = HidApi::new() else {
         return Vec::new();
     };
-    let mut receivers: Vec<HidReceiverInfo> = Vec::new();
-    for info in receiver_devices(&api, false) {
-        if receivers
-            .iter()
-            .any(|entry| entry.path.as_c_str() == info.path())
-        {
-            continue;
-        }
-        receivers.push(HidReceiverInfo {
+    receiver_devices(&api, false)
+        .into_iter()
+        .map(|info| HidReceiverInfo {
             serial: info.serial_number().map(str::to_owned),
             product: info.product_string().map(str::to_owned),
             vid: info.vendor_id(),
             pid: info.product_id(),
             path: info.path().to_owned(),
-        });
-    }
-    receivers
+        })
+        .collect()
+}
+
+/// Lists connected SlimeNRF receiver HID console interfaces (`0xFF01 / 0x01`).
+/// Returns an empty list if HIDAPI initialization fails.
+#[must_use]
+pub fn enumerate_slimenrf_hid_consoles() -> Vec<HidConsoleInfo> {
+    let Ok(api) = HidApi::new() else {
+        return Vec::new();
+    };
+    console_devices(&api)
+        .into_iter()
+        .map(|info| HidConsoleInfo {
+            serial: info.serial_number().map(str::to_owned),
+            product: info.product_string().map(str::to_owned),
+            vid: info.vendor_id(),
+            pid: info.product_id(),
+            interface_number: info.interface_number(),
+            path: info.path().to_owned(),
+        })
+        .collect()
 }
 
 /// Returns whether a USB HID VID/PID pair is a supported SlimeVR receiver or direct tracker.
@@ -207,103 +254,234 @@ fn is_slimenrf_pid_range(vid: u16, pid: u16) -> bool {
     vid == SLIMENRF_VID && matches!(pid, SLIMENRF_RECEIVER_PID..=SLIMENRF_TRACKER_BOOTLOADER_PID)
 }
 
-fn is_slimenrf_aux_usage_page(usage_page: u16) -> bool {
-    matches!(
-        usage_page,
-        SLIMENRF_DATA_COLLECT_USAGE_PAGE | SLIMENRF_CONSOLE_USAGE_PAGE
-    )
-}
-
-struct HidDeviceCandidate<'a> {
-    path: &'a CStr,
+#[derive(Clone, Copy)]
+struct HidCandidate<'a> {
     vid: u16,
     pid: u16,
     usage_page: u16,
+    usage: u16,
+    interface_number: i32,
     serial: Option<&'a str>,
     product: Option<&'a str>,
+    path: &'a [u8],
 }
 
-fn select_receiver_device_indices(
-    devices: &[HidDeviceCandidate<'_>],
-    trackers_over_hid: bool,
-) -> Vec<usize> {
-    let mut excluded_paths: HashSet<&CStr> = HashSet::new();
-    let mut serials_with_main_usage_page: HashSet<&str> = HashSet::new();
-
-    for candidate in devices {
-        if !is_slimenrf_pid_range(candidate.vid, candidate.pid) {
-            continue;
-        }
-        if is_slimenrf_aux_usage_page(candidate.usage_page) {
-            excluded_paths.insert(candidate.path);
+impl<'a> From<&'a DeviceInfo> for HidCandidate<'a> {
+    fn from(info: &'a DeviceInfo) -> Self {
+        Self {
+            vid: info.vendor_id(),
+            pid: info.product_id(),
+            usage_page: info.usage_page(),
+            usage: info.usage(),
+            interface_number: info.interface_number(),
+            serial: info.serial_number(),
+            product: info.product_string(),
+            path: info.path().to_bytes(),
         }
     }
+}
 
-    for candidate in devices {
-        if !is_slimenrf_pid_range(candidate.vid, candidate.pid)
-            || excluded_paths.contains(candidate.path)
-            || candidate.usage_page != SLIMENRF_MAIN_USAGE_PAGE
+fn normalized_serial(serial: Option<&str>) -> Option<&str> {
+    serial.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn interface_sort_key(interface_number: i32, path: &[u8]) -> (bool, i32, &[u8]) {
+    // Prefer valid non-negative USB interface numbers over HIDAPI's unknown sentinel (-1).
+    (interface_number < 0, interface_number, path)
+}
+
+fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: bool) -> Vec<usize> {
+    let mut tainted_paths: HashSet<&[u8]> = HashSet::new();
+    let mut main_paths: HashMap<&[u8], usize> = HashMap::new();
+    let mut path_has_serial: HashSet<&[u8]> = HashSet::new();
+    let mut serial_has_nonzero_page: HashSet<&str> = HashSet::new();
+    let mut zero_page_by_serial: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut unserialized_zero_page: Vec<usize> = Vec::new();
+
+    for (idx, item) in candidates.iter().enumerate() {
+        if !is_slimenrf_pid_range(item.vid, item.pid) {
+            continue;
+        }
+        let serial = normalized_serial(item.serial);
+        if serial.is_some() {
+            path_has_serial.insert(item.path);
+        }
+        if item.usage_page != 0
+            && let Some(serial) = serial
         {
-            continue;
+            serial_has_nonzero_page.insert(serial);
         }
-        if let Some(serial) = candidate.serial.filter(|s| !s.is_empty()) {
-            serials_with_main_usage_page.insert(serial);
+        if item.usage_page == SLIMENRF_MAIN_USAGE_PAGE {
+            main_paths
+                .entry(item.path)
+                .and_modify(|existing| {
+                    if normalized_serial(candidates[*existing].serial).is_none() && serial.is_some()
+                    {
+                        *existing = idx;
+                    }
+                })
+                .or_insert(idx);
+        } else if item.usage_page != 0 {
+            // A duplicate row with usage_page == 0 cannot promote a vendor interface path.
+            tainted_paths.insert(item.path);
+        } else if let Some(serial) = serial {
+            zero_page_by_serial.entry(serial).or_default().push(idx);
+        } else {
+            unserialized_zero_page.push(idx);
         }
     }
 
-    let mut seen_paths: HashSet<&CStr> = HashSet::new();
+    let has_unserialized_main = main_paths
+        .keys()
+        .any(|&path| !tainted_paths.contains(path) && !path_has_serial.contains(path));
+
+    let mut fallback_indices: HashSet<usize> = HashSet::new();
+    for (serial, group) in zero_page_by_serial {
+        if group.iter().any(|&idx| {
+            let path = candidates[idx].path;
+            tainted_paths.contains(path) || main_paths.contains_key(path)
+        }) {
+            serial_has_nonzero_page.insert(serial);
+        }
+        if serial_has_nonzero_page.contains(serial) {
+            continue;
+        }
+        if let Some(&best_idx) = group.iter().min_by(|&&a, &&b| {
+            interface_sort_key(candidates[a].interface_number, candidates[a].path).cmp(
+                &interface_sort_key(candidates[b].interface_number, candidates[b].path),
+            )
+        }) {
+            fallback_indices.insert(best_idx);
+        }
+    }
+
+    if !has_unserialized_main {
+        unserialized_zero_page.retain(|&idx| {
+            let item = candidates[idx];
+            item.interface_number >= 0
+                && !tainted_paths.contains(item.path)
+                && !main_paths.contains_key(item.path)
+                && !path_has_serial.contains(item.path)
+        });
+        if let Some(min_iface) = unserialized_zero_page
+            .iter()
+            .map(|&idx| candidates[idx].interface_number)
+            .min()
+        {
+            fallback_indices.extend(
+                unserialized_zero_page
+                    .into_iter()
+                    .filter(|&idx| candidates[idx].interface_number == min_iface),
+            );
+        }
+    }
+
     let mut selected = Vec::new();
-    for (idx, candidate) in devices.iter().enumerate() {
-        let Some(role) =
-            classify_slimenrf_hid_device(candidate.vid, candidate.pid, candidate.product)
-        else {
+    let mut seen_paths: HashSet<&[u8]> = HashSet::new();
+    for (idx, item) in candidates.iter().enumerate() {
+        let Some(role) = classify_slimenrf_hid_device(item.vid, item.pid, item.product) else {
             continue;
         };
         if role == SlimeNrfHidRole::DirectTracker && !trackers_over_hid {
             continue;
         }
-        if is_slimenrf_pid_range(candidate.vid, candidate.pid) {
-            if excluded_paths.contains(candidate.path) {
+        if is_slimenrf_pid_range(item.vid, item.pid) {
+            if tainted_paths.contains(item.path) {
                 continue;
             }
-            if candidate.usage_page == 0
-                && candidate
-                    .serial
-                    .filter(|s| !s.is_empty())
-                    .is_some_and(|s| serials_with_main_usage_page.contains(s))
-            {
+            let is_main = main_paths.get(item.path).copied() == Some(idx);
+            let is_fallback =
+                !main_paths.contains_key(item.path) && fallback_indices.contains(&idx);
+            if !is_main && !is_fallback {
                 continue;
             }
         }
-        if seen_paths.insert(candidate.path) {
+        if seen_paths.insert(item.path) {
             selected.push(idx);
         }
     }
     selected
 }
 
-fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> Vec<&DeviceInfo> {
-    let raw: Vec<&DeviceInfo> = api
-        .device_list()
-        .filter(|info| {
-            classify_slimenrf_hid_device(info.vendor_id(), info.product_id(), info.product_string())
-                .is_some()
-        })
-        .collect();
-    let candidates: Vec<HidDeviceCandidate<'_>> = raw
-        .iter()
-        .map(|info| HidDeviceCandidate {
-            path: info.path(),
-            vid: info.vendor_id(),
-            pid: info.product_id(),
-            usage_page: info.usage_page(),
-            serial: info.serial_number(),
-            product: info.product_string(),
-        })
-        .collect();
-    select_receiver_device_indices(&candidates, trackers_over_hid)
+fn select_console_indices(candidates: &[HidCandidate<'_>]) -> Vec<usize> {
+    let mut tainted_paths: HashSet<&[u8]> = HashSet::new();
+    let mut best_by_path: HashMap<&[u8], usize> = HashMap::new();
+    let mut paths_by_serial: HashMap<&str, HashSet<&[u8]>> = HashMap::new();
+
+    for (idx, item) in candidates.iter().enumerate() {
+        if !is_slimenrf_hid_receiver(item.vid, item.pid, item.product)
+            || item.usage_page != HID_CONSOLE_USAGE_PAGE
+        {
+            continue;
+        }
+        let serial = normalized_serial(item.serial);
+        if let Some(serial) = serial {
+            paths_by_serial.entry(serial).or_default().insert(item.path);
+        }
+        if item.usage != 0 && item.usage != HID_CONSOLE_USAGE {
+            tainted_paths.insert(item.path);
+            continue;
+        }
+        best_by_path
+            .entry(item.path)
+            .and_modify(|existing| {
+                let prev = candidates[*existing];
+                let item_is_exact = item.usage == HID_CONSOLE_USAGE;
+                let prev_is_exact = prev.usage == HID_CONSOLE_USAGE;
+                if (!prev_is_exact && item_is_exact)
+                    || (prev_is_exact == item_is_exact
+                        && normalized_serial(prev.serial).is_none()
+                        && serial.is_some())
+                {
+                    *existing = idx;
+                }
+            })
+            .or_insert(idx);
+    }
+
+    let mut selected: Vec<usize> = best_by_path
         .into_iter()
-        .map(|idx| raw[idx])
+        .filter_map(|(path, idx)| {
+            if tainted_paths.contains(path) {
+                return None;
+            }
+            let item = candidates[idx];
+            if item.usage == HID_CONSOLE_USAGE {
+                return Some(idx);
+            }
+            if item.usage == 0 {
+                return match normalized_serial(item.serial) {
+                    Some(serial) => paths_by_serial
+                        .get(serial)
+                        .is_some_and(|paths| paths.len() == 1)
+                        .then_some(idx),
+                    None => Some(idx),
+                };
+            }
+            None
+        })
+        .collect();
+    selected.sort_unstable();
+    selected
+}
+
+fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> Vec<&DeviceInfo> {
+    let devices: Vec<&DeviceInfo> = api.device_list().collect();
+    let candidates: Vec<HidCandidate<'_>> =
+        devices.iter().copied().map(HidCandidate::from).collect();
+    select_receiver_indices(&candidates, trackers_over_hid)
+        .into_iter()
+        .map(|idx| devices[idx])
+        .collect()
+}
+
+fn console_devices(api: &HidApi) -> Vec<&DeviceInfo> {
+    let devices: Vec<&DeviceInfo> = api.device_list().collect();
+    let candidates: Vec<HidCandidate<'_>> =
+        devices.iter().copied().map(HidCandidate::from).collect();
+    select_console_indices(&candidates)
+        .into_iter()
+        .map(|idx| devices[idx])
         .collect()
 }
 
@@ -565,12 +743,10 @@ fn extract_hidapi_error_code(message: &str) -> Option<u32> {
 
 type ReceiverWorker = JoinHandle<Result<HidReceiverExit, HidReceiverError>>;
 
-pub(crate) fn run_hid_watcher(
+fn run_hid_watcher(
     routing: Option<Arc<dyn crate::HidRouting>>,
-    ingress: IngressPort,
+    receiver: HidReceiverLoop,
     control: Arc<Control>,
-    tap: HidTap,
-    #[cfg(feature = "legacy-ext")] firmware_routes: Option<Arc<FirmwareRoutes>>,
 ) {
     let mut api = None;
     let mut active: HashMap<CString, ReceiverEntry> = HashMap::new();
@@ -624,17 +800,7 @@ pub(crate) fn run_hid_watcher(
                     info.product_string(),
                 );
                 let label = format_hid_label(info, is_direct_tracker);
-                match spawn_receiver(
-                    routing.clone(),
-                    api,
-                    info,
-                    &ingress,
-                    &control,
-                    &tap,
-                    &stop,
-                    #[cfg(feature = "legacy-ext")]
-                    firmware_routes.as_ref(),
-                ) {
+                match spawn_receiver(routing.clone(), api, info, &receiver, &control, &stop) {
                     Ok(worker) => {
                         if !known_devices.contains_key(path) {
                             control.logs().info("hid", format!("Connected {label}"));
@@ -678,19 +844,13 @@ pub(crate) fn run_hid_watcher(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "receiver setup bundles device, ingress, routing, tap, and stop state"
-)]
 fn spawn_receiver(
     routing: Option<Arc<dyn crate::HidRouting>>,
     api: &HidApi,
     info: &DeviceInfo,
-    ingress: &IngressPort,
+    receiver: &HidReceiverLoop,
     control: &Arc<Control>,
-    tap: &HidTap,
     stop: &Arc<AtomicBool>,
-    #[cfg(feature = "legacy-ext")] firmware_routes: Option<&Arc<FirmwareRoutes>>,
 ) -> io::Result<ReceiverWorker> {
     let device = api.open_path(info.path()).map_err(io::Error::other)?;
     let output_capability = initial_output_capability(&device);
@@ -705,11 +865,7 @@ fn spawn_receiver(
         manufacturer: info.manufacturer_string().map(Box::from),
         input: [0; HIDAPI_REPORT_SIZE],
     };
-    let mut receiver = HidReceiverLoop::from_ingress(ingress.clone()).with_hid_tap(tap.clone());
-    #[cfg(feature = "legacy-ext")]
-    if let Some(routes) = firmware_routes {
-        receiver = receiver.with_firmware_routes(Arc::clone(routes));
-    }
+    let mut receiver = receiver.clone();
     if is_direct_tracker_device(info.vendor_id(), info.product_id(), info.product_string()) {
         receiver = receiver.with_empty_read_limit(None);
     }
@@ -879,124 +1035,156 @@ mod tests {
         assert!(is_supported_hid_device(0x1209, 0x7692, true));
     }
 
+    fn candidate<'a>(
+        vid: u16,
+        pid: u16,
+        usage_page: u16,
+        usage: u16,
+        interface_number: i32,
+        serial: Option<&'a str>,
+        path: &'a [u8],
+    ) -> HidCandidate<'a> {
+        HidCandidate {
+            vid,
+            pid,
+            usage_page,
+            usage,
+            interface_number,
+            serial,
+            product: None,
+            path,
+        }
+    }
+
     #[test]
     fn receiver_selection_excludes_aux_paths_and_respects_tracker_dongle_names() {
-        let p_main = CString::new("/dev/hidraw0").unwrap();
-        let p_console = CString::new("/dev/hidraw1").unwrap();
-        let p_untyped_aux = CString::new("/dev/hidraw2").unwrap();
-        let p_legacy_zero = CString::new("/dev/hidraw3").unwrap();
-        let p_tracker_dongle = CString::new("/dev/hidraw4").unwrap();
-        let p_receiver_dongle = CString::new("/dev/hidraw5").unwrap();
-        let p_dawn_receiver = CString::new("/dev/hidraw6").unwrap();
-        let p_fox_dongle = CString::new("/dev/hidraw7").unwrap();
-        let p_wrong_pid = CString::new("/dev/hidraw8").unwrap();
-        let p_d2xx = CString::new("/dev/hidraw9").unwrap();
-
         let candidates = [
             // Console path reported twice (0xFF01 + untyped 0x0000): must stay excluded.
-            HidDeviceCandidate {
-                path: &p_console,
+            HidCandidate {
+                path: b"/dev/hidraw1",
                 vid: 0x1209,
                 pid: 0x7690,
                 usage_page: 0xFF01,
+                usage: 0x01,
+                interface_number: 1,
                 serial: Some("SN1"),
                 product: Some("SlimeNRF Receiver ProMicro"),
             },
-            HidDeviceCandidate {
-                path: &p_console,
+            HidCandidate {
+                path: b"/dev/hidraw1",
                 vid: 0x1209,
                 pid: 0x7690,
                 usage_page: 0x0000,
+                usage: 0x00,
+                interface_number: 1,
                 serial: Some("SN1"),
                 product: Some("SlimeNRF Receiver ProMicro"),
             },
             // Untyped sibling for same serial when explicit 0x0001 main exists: excluded.
-            HidDeviceCandidate {
-                path: &p_untyped_aux,
+            HidCandidate {
+                path: b"/dev/hidraw2",
                 vid: 0x1209,
                 pid: 0x7690,
                 usage_page: 0x0000,
+                usage: 0x00,
+                interface_number: 2,
                 serial: Some("SN1"),
                 product: Some("SlimeNRF Receiver ProMicro"),
             },
             // Explicit main tracking interface for SN1.
-            HidDeviceCandidate {
-                path: &p_main,
+            HidCandidate {
+                path: b"/dev/hidraw0",
                 vid: 0x1209,
                 pid: 0x7690,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("SN1"),
                 product: Some("SlimeNRF Receiver ProMicro"),
             },
             // Legacy/libusb receiver whose only row has usage_page == 0: kept.
-            HidDeviceCandidate {
-                path: &p_legacy_zero,
+            HidCandidate {
+                path: b"/dev/hidraw3",
                 vid: 0x1209,
                 pid: 0x7691,
                 usage_page: 0x0000,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("SN2"),
                 product: Some("SlimeNRF Receiver"),
             },
             // Real nRF52840 Dongle tracker on 0x7692: MUST stay gated behind trackers_over_hid.
-            HidDeviceCandidate {
-                path: &p_tracker_dongle,
+            HidCandidate {
+                path: b"/dev/hidraw4",
                 vid: 0x1209,
                 pid: 0x7692,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("TRK1"),
                 product: Some("SlimeNRF Tracker nRF52840 Dongle"),
             },
             // Receiver nRF52840 Dongle misconfigured on 0x7692: allowed even when opt-in off.
-            HidDeviceCandidate {
-                path: &p_receiver_dongle,
+            HidCandidate {
+                path: b"/dev/hidraw5",
                 vid: 0x1209,
                 pid: 0x7692,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("RCV1"),
                 product: Some("SlimeNRF Receiver nRF52840 Dongle"),
             },
             // Receiver containing both "Tracker" and "Receiver" on 0x7692: Receiver wins.
-            HidDeviceCandidate {
-                path: &p_dawn_receiver,
+            HidCandidate {
+                path: b"/dev/hidraw6",
                 vid: 0x1209,
                 pid: 0x7692,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("RCV2"),
                 product: Some("Dawn Tracker nRF Receiver 2"),
             },
             // FoxDongle without "Tracker" on 0x7692: Receiver.
-            HidDeviceCandidate {
-                path: &p_fox_dongle,
+            HidCandidate {
+                path: b"/dev/hidraw7",
                 vid: 0x1209,
                 pid: 0x7692,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("RCV3"),
                 product: Some("FoxDongle"),
             },
             // Misconfigured 0x7693 receiver.
-            HidDeviceCandidate {
-                path: &p_wrong_pid,
+            HidCandidate {
+                path: b"/dev/hidraw8",
                 vid: 0x1209,
                 pid: 0x7693,
                 usage_page: 0x0001,
+                usage: 0x00,
+                interface_number: 0,
                 serial: Some("RCV4"),
                 product: None,
             },
             // Gestures D2xx with 0xFF00 must NOT be excluded by SlimeNRF aux filter.
-            HidDeviceCandidate {
-                path: &p_d2xx,
+            HidCandidate {
+                path: b"/dev/hidraw9",
                 vid: 0x4E76,
                 pid: 0xD200,
                 usage_page: 0xFF00,
+                usage: 0x01,
+                interface_number: 0,
                 serial: Some("D2XX"),
                 product: None,
             },
         ];
 
-        let without_direct = select_receiver_device_indices(&candidates, false);
+        let without_direct = select_receiver_indices(&candidates, false);
         assert_eq!(without_direct, vec![3, 4, 6, 7, 8, 9, 10]);
 
-        let with_direct = select_receiver_device_indices(&candidates, true);
+        let with_direct = select_receiver_indices(&candidates, true);
         assert_eq!(with_direct, vec![3, 4, 5, 6, 7, 8, 9, 10]);
 
         assert!(is_direct_tracker_device(
@@ -1163,5 +1351,249 @@ mod tests {
                 "disconnect error must remain fatal for {message:?}"
             );
         }
+    }
+
+    #[test]
+    fn selects_only_main_interface_for_multi_interface_receiver() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 3, Some("SER1"), b"/hid/data"),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x01,
+                4,
+                Some("SER1"),
+                b"/hid/console",
+            ),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 2, Some("SER1"), b"/hid/main"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(select_console_indices(&items), vec![1]);
+    }
+
+    #[test]
+    fn selects_each_receiver_and_console_across_multiple_dongles() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("A"), b"/hid/a0"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("A"), b"/hid/a1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("B"), b"/hid/b1"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("B"), b"/hid/b0"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 2, Some("B"), b"/hid/b2"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0, 3]);
+        assert_eq!(select_console_indices(&items), vec![1, 2]);
+    }
+
+    #[test]
+    fn falls_back_to_lowest_interface_when_all_sibling_usage_pages_are_zero() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 4, Some("S0"), b"/hid/if4"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, Some("S0"), b"/hid/if2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 3, Some("S0"), b"/hid/if3"),
+            candidate(
+                0x1209,
+                0x7690,
+                0x0000,
+                0x00,
+                -1,
+                Some("S0"),
+                b"/hid/unknown",
+            ),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![1]);
+        assert!(select_console_indices(&items).is_empty());
+    }
+
+    #[test]
+    fn does_not_use_zero_page_fallback_when_sibling_reports_vendor_page() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+        ];
+
+        assert!(select_receiver_indices(&items, false).is_empty());
+        assert_eq!(select_console_indices(&items), vec![0]);
+    }
+
+    #[test]
+    fn retains_all_unserialized_zero_page_receivers_at_lowest_non_negative_interface() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/a1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/a0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, None, b"/hid/b2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some(""), b"/hid/b0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/unknown"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![1, 3]);
+        assert!(select_console_indices(&items).is_empty());
+
+        let negative_only = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg1"),
+        ];
+        assert!(select_receiver_indices(&negative_only, false).is_empty());
+    }
+
+    #[test]
+    fn unserialized_vendor_page_does_not_suppress_other_unserialized_zero_page_receiver() {
+        let items = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 0, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, None, b"/hid/other-if2"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 3, None, b"/hid/other-if3"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(select_console_indices(&items), vec![0]);
+    }
+
+    #[test]
+    fn keeps_gestures_d2xx_and_direct_tracker_selection_working() {
+        let items = [
+            candidate(0x4E76, 0xD205, 0xFF00, 0x01, 0, Some("G1"), b"/hid/d2xx"),
+            candidate(0x1209, 0x7692, 0x0001, 0x00, 0, Some("T1"), b"/hid/trk"),
+            candidate(0x1209, 0x7692, 0xFF01, 0x01, 1, Some("T1"), b"/hid/trk-c"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("R1"), b"/hid/rcv-c"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("R1"), b"/hid/rcv-m"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0, 4]);
+        assert_eq!(select_receiver_indices(&items, true), vec![0, 1, 4]);
+        assert_eq!(select_console_indices(&items), vec![3]);
+    }
+
+    #[test]
+    fn console_enumeration_supports_unique_zero_usage_fallback_only() {
+        let unique = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("U1"), b"/hid/u1-c"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, Some("U1"), b"/hid/u1-m"),
+        ];
+        assert_eq!(select_console_indices(&unique), vec![0]);
+
+        let ambiguous = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("A1"), b"/hid/a1-c1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 2, Some("A1"), b"/hid/a1-c2"),
+        ];
+        assert!(select_console_indices(&ambiguous).is_empty());
+
+        let exact_beats_zero = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("E1"), b"/hid/e1-c1"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 2, Some("E1"), b"/hid/e1-c2"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 3, Some("E1"), b"/hid/e1-c3"),
+        ];
+        assert_eq!(select_console_indices(&exact_beats_zero), vec![1]);
+    }
+
+    #[test]
+    fn unserialized_main_interface_suppresses_unserialized_zero_page_fallback() {
+        let items = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/if0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/if1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, Some("  "), b"/hid/if2"),
+        ];
+
+        assert_eq!(select_receiver_indices(&items, false), vec![0]);
+    }
+
+    #[test]
+    fn tainted_duplicate_path_serial_suppresses_zero_page_sibling_regardless_of_order() {
+        let vendor_first = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+        ];
+        assert!(select_receiver_indices(&vendor_first, false).is_empty());
+
+        let zero_first = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/console"),
+        ];
+        assert!(select_receiver_indices(&zero_first, false).is_empty());
+    }
+
+    #[test]
+    fn console_enumeration_retains_unserialized_zero_usage_paths_independently() {
+        let two_zero_usage = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, None, b"/hid/u0"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some(""), b"/hid/u1"),
+        ];
+        assert_eq!(select_console_indices(&two_zero_usage), vec![0, 1]);
+
+        let exact_and_zero_usage = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/exact"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, None, b"/hid/zero"),
+        ];
+        assert_eq!(select_console_indices(&exact_and_zero_usage), vec![0, 1]);
+    }
+
+    #[test]
+    fn console_enumeration_rejects_tainted_duplicate_path_in_both_orders() {
+        let zero_then_non_console = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("T1"), b"/hid/tainted"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 1, Some("T1"), b"/hid/tainted"),
+        ];
+        assert!(select_console_indices(&zero_then_non_console).is_empty());
+
+        let non_console_then_zero = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x02, 1, Some("T1"), b"/hid/tainted"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x00, 1, Some("T1"), b"/hid/tainted"),
+        ];
+        assert!(select_console_indices(&non_console_then_zero).is_empty());
+
+        let exact_then_non_console = [
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x01,
+                1,
+                Some("T2"),
+                b"/hid/tainted2",
+            ),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x02,
+                1,
+                Some("T2"),
+                b"/hid/tainted2",
+            ),
+        ];
+        assert!(select_console_indices(&exact_then_non_console).is_empty());
+    }
+
+    #[test]
+    fn duplicate_path_serial_propagates_to_unserialized_zero_page_and_main_check() {
+        let vendor_sibling = [
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("S1"), b"/hid/c"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/o"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/o"),
+        ];
+        assert!(select_receiver_indices(&vendor_sibling, false).is_empty());
+
+        let secondary_if = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/if0"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/if1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/if1"),
+        ];
+        assert_eq!(select_receiver_indices(&secondary_if, false), vec![0]);
+
+        let serialized_main_duplicate = [
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/a"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/a"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/b"),
+        ];
+        assert_eq!(
+            select_receiver_indices(&serialized_main_duplicate, false),
+            vec![0, 2]
+        );
     }
 }

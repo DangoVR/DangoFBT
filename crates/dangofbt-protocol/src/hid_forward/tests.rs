@@ -126,6 +126,53 @@ fn mode_is_host_authoritative_and_registrations_change_epoch_only_on_change() {
 }
 
 #[test]
+fn legacy_remove_and_clear_acks_fence_delayed_registrations() {
+    use crate::hid::RCV_HID_TYPE_CMD_ACK;
+    use crate::hid_cmd::{OP_CLEAR, OP_LIST, OP_REMOVE};
+
+    let changed = Delivery::Reliable {
+        changes_state: true,
+    };
+    let unchanged = Delivery::Reliable {
+        changes_state: false,
+    };
+    for opcode in [OP_REMOVE, OP_CLEAR] {
+        let mut c = Classifier::default();
+        c.set_mode(LegacyV2);
+        let mut report = [0; 32];
+        report[0] = 1;
+        report[16..19].copy_from_slice(&[255, 5, 7]);
+        assert_eq!(c.classify(&report), changed);
+
+        let mut ack = [0; 16];
+        ack[0] = RCV_HID_TYPE_CMD_ACK;
+        for header in [[1, opcode, 4], [1, OP_LIST, 0], [0, opcode, 0]] {
+            ack[1..4].copy_from_slice(&header);
+            assert_eq!(c.classify(&ack), unchanged);
+            assert_eq!(c.classify(&report), Delivery::Motion);
+        }
+
+        let delayed = Batch {
+            seq: 0,
+            epoch: 1,
+            reports: vec![Report::new(1000, &report).unwrap()],
+        };
+        ack[1..4].copy_from_slice(&[2, opcode, 0]);
+        let Delivery::Reliable { changes_state } = c.classify(&ack) else {
+            panic!("ACK must be reliable");
+        };
+        let mut rx = MotionReceiver::default();
+        rx.apply(1 + u32::from(changes_state), 2000);
+        rx.receive(delayed, None, 3000, |_, _| panic!("stale registration"));
+
+        ack[1] = 3;
+        assert_eq!(c.classify(&ack), changed);
+        assert_eq!(c.classify(&report), changed);
+        assert_eq!(c.classify(&report), Delivery::Motion);
+    }
+}
+
+#[test]
 fn v3_requires_complete_motion_coverage_even_for_legacy_sized_bundles() {
     let mut c = Classifier::default();
     c.set_mode(V3);

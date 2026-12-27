@@ -425,6 +425,10 @@ pub struct ServerBuilder {
     forwarding: Option<Arc<crate::hid_forward::Forwarding>>,
     #[cfg(feature = "bridge-osc")]
     trial: Option<Arc<vrchat_trial::Trial>>,
+    #[cfg(feature = "device-mgmt")]
+    device_providers: Vec<Box<dyn crate::DeviceManagementProvider>>,
+    #[cfg(feature = "device-mgmt")]
+    firmware_lookup: Option<crate::FirmwareLookup>,
     ingress: Vec<Box<dyn IngressTransport>>,
     egress: Vec<Box<dyn EgressBridge>>,
 }
@@ -435,6 +439,8 @@ impl fmt::Debug for ServerBuilder {
         let egress: Vec<&'static str> = self.egress.iter().map(|b| b.name()).collect();
         let mut s = f.debug_struct("ServerBuilder");
         s.field("options", &self.options);
+        #[cfg(feature = "device-mgmt")]
+        s.field("device_providers", &self.device_providers.len());
         #[cfg(feature = "bridge-osc")]
         s.field("has_binding_trial", &self.trial.is_some());
         s.field("ingress", &ingress)
@@ -451,6 +457,10 @@ impl ServerBuilder {
             forwarding: None,
             #[cfg(feature = "bridge-osc")]
             trial: None,
+            #[cfg(feature = "device-mgmt")]
+            device_providers: Vec::new(),
+            #[cfg(feature = "device-mgmt")]
+            firmware_lookup: None,
             ingress: Vec::new(),
             egress: Vec::new(),
         }
@@ -491,6 +501,25 @@ impl ServerBuilder {
         Ok(self)
     }
 
+    /// Adds devices to the same inventory and operation coordinator as built-in transports.
+    #[cfg(feature = "device-mgmt")]
+    #[must_use]
+    pub fn with_device_provider(
+        mut self,
+        provider: Box<dyn crate::DeviceManagementProvider>,
+    ) -> Self {
+        self.device_providers.push(provider);
+        self
+    }
+
+    /// Supplies cached SlimeNRF metadata without issuing USB requests during inspection.
+    #[cfg(feature = "device-mgmt")]
+    #[must_use]
+    pub fn with_firmware_lookup(mut self, lookup: crate::FirmwareLookup) -> Self {
+        self.firmware_lookup = Some(lookup);
+        self
+    }
+
     /// Registers an additional ingress transport to spawn during startup.
     #[must_use]
     pub fn with_ingress(mut self, transport: impl IngressTransport) -> Self {
@@ -516,6 +545,10 @@ impl ServerBuilder {
             forwarding,
             #[cfg(feature = "bridge-osc")]
             trial,
+            #[cfg(feature = "device-mgmt")]
+            device_providers,
+            #[cfg(feature = "device-mgmt")]
+            firmware_lookup,
             ingress: custom_ingress,
             egress: custom_egress,
         } = self;
@@ -525,6 +558,13 @@ impl ServerBuilder {
         let hid_relay_only = false;
 
         let (store, snapshot, mut core) = load_tracking_core(&options.config_dir)?;
+        #[cfg(any(
+            feature = "device-mgmt",
+            feature = "device-uf2",
+            feature = "device-opendfu",
+            feature = "remote-firmware"
+        ))]
+        let unified_firmware = crate::UnifiedFirmwareHub::new()?;
         let endpoints = bind_network_endpoints(&options, &snapshot, !hid_relay_only)?;
 
         let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
@@ -661,6 +701,47 @@ impl ServerBuilder {
         ))]
         let _ = core_handle.set_hid_tap_hook(Arc::new(hid_tap.clone()) as Arc<dyn HidTapBridge>);
 
+        #[cfg(feature = "device-ota")]
+        let firmware = Arc::new(FirmwareManager::default());
+        #[cfg(feature = "device-mgmt")]
+        let hid_control = Arc::new(crate::ReceiverControlRoutes::new());
+        #[cfg(feature = "device-mgmt")]
+        let hid_log = Arc::new(crate::HidLogBus::new());
+        #[cfg(feature = "device-mgmt")]
+        let unified_firmware = unified_firmware.with_receivers(Arc::clone(&hid_control));
+        #[cfg(feature = "device-mgmt")]
+        let (device_management, slimenrf) = {
+            let mut hub = crate::DeviceManagementHub::new();
+            let reader = core_handle.clone();
+            let overview: crate::OverviewReader = Arc::new(move || reader.latest_overview());
+            let provider =
+                crate::SlimeNrfProvider::new(Arc::clone(&hid_control), Arc::clone(&overview))
+                    .with_hid_tap(hid_tap.clone())
+                    .with_firmware_lookup(
+                        firmware_lookup
+                            .unwrap_or_else(|| unified_firmware.cached_firmware_lookup()),
+                    );
+            #[cfg(feature = "serial")]
+            let provider = provider.with_serial_console(Arc::new(
+                dangofbt_device_tools::serial_console::SerialReceiverConsole(Arc::clone(
+                    &hid_control,
+                )),
+            ));
+            let slimenrf = super::handle::ManagedSlimeNrf::new(provider);
+            hub.register_provider(Box::new(slimenrf.clone()));
+            let peers = core_handle.clone();
+            let commands = core_handle.clone();
+            hub.register_provider(Box::new(crate::EspWifiProvider::new(
+                overview,
+                move || peers.udp_peer_addrs(),
+                move |command| commands.submit_command(command)?.wait_blocking(),
+            )));
+            for provider in device_providers {
+                hub.register_provider(provider);
+            }
+            (Arc::new(hub), slimenrf)
+        };
+
         let services = Arc::new(HostServices {
             #[cfg(feature = "transport-hid-forward")]
             forwarding: forwarding.unwrap_or_else(|| {
@@ -670,8 +751,31 @@ impl ServerBuilder {
             vrc_osc,
             #[cfg(feature = "bridge-vmc")]
             vmc,
+            #[cfg(any(
+                feature = "device-mgmt",
+                feature = "device-uf2",
+                feature = "device-opendfu",
+                feature = "remote-firmware"
+            ))]
+            unified_firmware: Arc::new(
+                unified_firmware.with_esp(Arc::clone(&firmware), &core_handle),
+            ),
             #[cfg(feature = "device-ota")]
-            firmware: FirmwareManager::default(),
+            firmware,
+            #[cfg(feature = "device-mgmt")]
+            device_management,
+            #[cfg(feature = "device-mgmt")]
+            slimenrf,
+            #[cfg(feature = "device-mgmt")]
+            hid_control,
+            #[cfg(feature = "dev-tools")]
+            hid_log_service: Mutex::new(crate::HidLogService::new(Arc::clone(&hid_log))),
+            #[cfg(feature = "dev-tools")]
+            raw_capture: Mutex::new(None),
+            #[cfg(feature = "dev-tools")]
+            vqf_replay: Mutex::new(None),
+            #[cfg(feature = "device-mgmt")]
+            hid_log,
             #[cfg(feature = "transport-slimenrf-legacy-ext")]
             hid_firmware,
             #[cfg(any(
@@ -713,6 +817,8 @@ impl ServerBuilder {
 
         let mut server = RunningServer {
             handle,
+            #[cfg(feature = "device-mgmt")]
+            enable_hid: options.enable_hid,
             udp_addr: endpoints.udp_addr,
             solarxr_ws_addr: endpoints.solarxr_ws_addr,
             solarxr_ws_compat_addr: endpoints.solarxr_ws_compat_addr,
@@ -748,6 +854,8 @@ impl ServerBuilder {
 #[derive(Debug)]
 pub struct RunningServer {
     pub(super) handle: EngineHandle,
+    #[cfg(feature = "device-mgmt")]
+    enable_hid: bool,
     udp_addr: SocketAddr,
     solarxr_ws_addr: Option<SocketAddr>,
     solarxr_ws_compat_addr: Option<SocketAddr>,
@@ -903,6 +1011,10 @@ impl RunningServer {
             #[cfg(feature = "transport-slimenrf-legacy-ext")]
             let transport =
                 transport.with_firmware_routes(Arc::clone(&self.handle.services.hid_firmware));
+            #[cfg(feature = "device-mgmt")]
+            let transport = transport
+                .with_control_routes(self.handle.hid_control_routes())
+                .with_hid_log(self.handle.hid_log_bus());
             #[cfg(feature = "transport-hid-forward")]
             let transport = transport.with_routing(self.handle.hid_forwarding());
             self.spawn_ingress(Box::new(transport))?;
@@ -921,6 +1033,14 @@ impl RunningServer {
             service: self.handle.hid_forwarding(),
             firmware: Arc::clone(&self.handle.services.hid_firmware),
             tap: self.handle.services.hid_tap.clone(),
+            #[cfg(feature = "device-mgmt")]
+            control_routes: Some(self.handle.hid_control_routes()),
+            #[cfg(not(feature = "device-mgmt"))]
+            control_routes: None,
+            #[cfg(feature = "device-mgmt")]
+            hid_log: Some(self.handle.hid_log_bus()),
+            #[cfg(not(feature = "device-mgmt"))]
+            hid_log: None,
         }))?;
 
         if run_host_checklist {
@@ -1110,15 +1230,61 @@ impl RunningServer {
         Ok(())
     }
 
-    fn signal_shutdown(&self) {
+    fn signal_shutdown(&self) -> HostResult<()> {
         self.handle
             .core
             .log_buffer()
             .info("runtime", format!("{} server stopping", brand::APP_NAME));
         #[cfg(feature = "device-ota")]
         self.handle.services.firmware.mark_stopping();
+        #[cfg(any(
+            feature = "device-mgmt",
+            feature = "device-uf2",
+            feature = "device-opendfu",
+            feature = "remote-firmware"
+        ))]
+        self.handle.unified_firmware().shutdown();
+        #[cfg(feature = "device-ota")]
+        self.handle.firmware().shutdown();
+
+        // Capture STOP and console unsubscribe still need live receiver transports.
+        let result = Ok(());
+        #[cfg(feature = "dev-tools")]
+        let result = {
+            let replay = self.handle.vqf_replay().lock().expect("VQF replay").take();
+            if let Some(replay) = replay {
+                replay.shutdown();
+            }
+            let capture = self
+                .handle
+                .raw_capture()
+                .lock()
+                .expect("raw capture")
+                .take();
+            result.and(capture.map_or(Ok(()), |capture| {
+                capture.stop().map(|_| ()).map_err(Into::into)
+            }))
+        };
+        #[cfg(feature = "device-mgmt")]
+        let result = {
+            let console = self.handle.services.slimenrf.shutdown();
+            #[cfg(feature = "dev-tools")]
+            let log = self
+                .handle
+                .hid_log_service()
+                .lock()
+                .expect("HID log")
+                .stop_recording();
+            #[cfg(not(feature = "dev-tools"))]
+            let log = self.handle.services.hid_log.stop_recording();
+            result.and(console.map_err(Into::into)).and(match log {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
+                _ => Ok(()),
+            })
+        };
         self.handle.core.control().signal_stop();
         self.handle.core.autobone_shutdown();
+        result
     }
 
     fn join_workers(&mut self) -> HostResult<()> {
@@ -1143,15 +1309,12 @@ impl RunningServer {
         if self.workers.is_empty() {
             return Ok(());
         }
-        self.signal_shutdown();
+        let result = self.signal_shutdown();
         #[cfg(feature = "transport-hid-forward")]
         if let Some(worker) = self.handle.services.forwarding.take_shutdown_worker() {
             self.workers.push(worker);
         }
-        let result = self.join_workers();
-        #[cfg(feature = "device-ota")]
-        self.handle.services.firmware.shutdown();
-        result
+        result.and(self.join_workers())
     }
 }
 
@@ -1176,6 +1339,17 @@ impl dangofbt_transport_slimenrf::HidServerSource for RunningServer {
 
     fn hid_tap(&self) -> dangofbt_transport_slimenrf::hid_receiver::HidTap {
         self.handle.services.hid_tap.clone()
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    fn hid_control_routes(&self) -> Option<Arc<crate::ReceiverControlRoutes>> {
+        // Registering a route actively probes the device and defers tap writes during negotiation.
+        self.enable_hid.then(|| self.handle.hid_control_routes())
+    }
+
+    #[cfg(feature = "device-mgmt")]
+    fn hid_log(&self) -> Option<Arc<crate::HidLogBus>> {
+        Some(self.handle.hid_log_bus())
     }
 
     #[cfg(feature = "transport-slimenrf-legacy-ext")]

@@ -20,7 +20,7 @@ const setup: readonly Destination[] = [
   { route: "/onboarding/trackers-assign", label: "navbar-trackers_assign", icon: "tracker" },
   { route: "/onboarding/mounting/choose", label: "navbar-mounting", icon: "reset", match: "/onboarding/mounting/" },
   { route: "/onboarding/body-proportions/scaled", label: "navbar-body_proportions", icon: "ruler", match: "/onboarding/body-proportions/" },
-  { route: "/onboarding/add-trackers", label: "navbar-connect_trackers", icon: "wifi", match: "/onboarding/connect-trackers" },
+  { route: "/devices", label: "navbar-devices", icon: "radio", match: "/devices" },
 ];
 const desktopLinks = [home, ...setup];
 const setupWithRecordings = [...setup, recordings];
@@ -28,7 +28,10 @@ const compactLinks = [home, checklist, vrMode, settings];
 
 function isActive(route: RouteId, item: Destination) {
   return route === item.route || (item.match !== undefined && route.startsWith(item.match))
-    || (item.route === "/onboarding/add-trackers" && route === "/onboarding/dongle")
+    || (item.route === "/devices" && (
+      route === "/onboarding/add-trackers" || route === "/onboarding/connect-trackers"
+      || route === "/onboarding/dongle" || route === "/firmware-update"
+    ))
     || (item === home && (route.startsWith("/tracker/") || route.startsWith("/dongle/")));
 }
 

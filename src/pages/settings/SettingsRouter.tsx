@@ -397,6 +397,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
       router={props.router}
       route={route()}
       t={props.store.t}
+      developerMode={props.settings?.values?.()?.developerMode === true}
       sidebarWidth={props.settings?.values?.()?.settingsSidebarWidth ?? SETTINGS_SIDEBAR_DEFAULT_WIDTH}
       onSidebarWidthChange={props.settings?.set
         ? (width) => { void props.settings!.set!("settingsSidebarWidth", width, props.store.profileEpoch()); }

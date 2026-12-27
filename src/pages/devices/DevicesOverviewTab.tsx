@@ -1,0 +1,635 @@
+import { cleanup, computed, effect, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { TrackerStatusBadge } from "../../components";
+import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
+import type {
+  DeviceManagementController, ReceiverManagementSnapshot,
+  TrackerManagementSnapshot, UntrackedDeviceSnapshot,
+} from "../../store/deviceManagement";
+import { persistentTrackerId, type DeviceMetadata, type DongleSummary, type TrackerSummary, type Translate } from "../../store/types";
+import {
+  AlertDialog, Badge, batteryLevelIcon, batteryLevelTone, Button, Card, CardDescription, CardHeader, CardTitle,
+  Icon, IconButton, Popover, signalLevelIcon, signalLevelTone, Tooltip,
+} from "../../ui";
+import { ChannelPanel } from "./ChannelPanel";
+import {
+  canStartPairing, formatActionError, hasChannelControl, protocolFamilyLabelKey, receiverDisplayName,
+  receiverMatchesDongleId, supportsWirelessCommand, trackerDisplayName, wirelessCommandTarget,
+} from "./deviceHelpers";
+import { PairingDialog } from "./PairingDialog";
+import { sameTarget } from "./SensorCalibrationGuides";
+
+export interface DevicesOverviewTabProps {
+  controller: DeviceManagementController;
+  trackers: readonly TrackerSummary[];
+  dongles: readonly DongleSummary[];
+  metadata?: DeviceMetadata;
+  t: Translate;
+  onOpenDongle: (id: string) => void;
+  onOpenTracker: (persistentId: string) => void;
+  onOpenWifiConnect: () => void;
+  onOpenRemoteReceivers: () => void;
+  onStartCalibrationFor?: (persistentId: string) => void;
+  onOpenFirmwareFor?: (targetId?: string) => void;
+}
+
+const touch = "pointer-coarse:min-h-12";
+const touchIcon = "pointer-coarse:min-h-12 pointer-coarse:min-w-12";
+const menuItem = `w-full justify-start ${touch}`;
+const actions = "flex-row flex-wrap items-center gap-2";
+const metric = "text-(length:--type-sm) tabular-nums text-muted-foreground";
+
+type WiredDevice = UntrackedDeviceSnapshot | TrackerManagementSnapshot;
+
+function wiredId(device: WiredDevice) {
+  if ("persistentId" in device) return device.persistentId;
+  if ("wiredUsbTracker" in device) return device.wiredUsbTracker.identity;
+  if ("uf2Volume" in device) return device.uf2Volume.volumeIdentity;
+  return device.openDfuBootloader.identity;
+}
+
+export function DevicesOverviewTab(props: DevicesOverviewTabProps) {
+  const snapshot = () => props.controller.snapshot();
+  const summaries = computed(() => {
+    const byId = new Map<string, TrackerSummary>();
+    for (const row of props.trackers) {
+      const id = persistentTrackerId(row);
+      if (id) byId.set(id, row);
+    }
+    return byId;
+  });
+  const groups = computed(() => {
+    const data = snapshot();
+    const paired = new Map<string, TrackerManagementSnapshot[]>();
+    const wifi: TrackerManagementSnapshot[] = [];
+    const external: TrackerManagementSnapshot[] = [];
+    const unassigned: TrackerManagementSnapshot[] = [];
+    const wired: WiredDevice[] = [];
+    const identities = new Set<string>();
+    for (const receiver of data?.receivers ?? []) paired.set(receiver.serial, []);
+    for (const tracker of data?.trackers ?? []) {
+      const link = tracker.capabilities.link;
+      if (link === "external") external.push(tracker);
+      else if ("wifiUdp" in link) wifi.push(tracker);
+      else if ("wirelessViaReceiver" in link) {
+        const group = paired.get(link.wirelessViaReceiver.receiverSerial) ?? unassigned;
+        group.push(tracker);
+      } else {
+        wired.push(tracker);
+        identities.add(tracker.persistentId.toLowerCase());
+        if (tracker.target && "directSerial" in tracker.target) identities.add(tracker.target.directSerial.identity.toLowerCase());
+      }
+    }
+    for (const device of data?.untrackedDevices ?? []) {
+      if ("wiredUsbTracker" in device && identities.has(device.wiredUsbTracker.identity.toLowerCase())) continue;
+      wired.push(device);
+    }
+    return { paired, wifi, wired, external, unassigned };
+  });
+  const refreshing = signal(false);
+  async function refresh() {
+    refreshing.set(true);
+    try {
+      await props.controller.inspect().catch(() => undefined);
+    } finally {
+      refreshing.set(false);
+    }
+  }
+
+  return (
+    <Scroll class="min-h-0 flex-1" testID="devices-overview">
+      <View class="w-full max-w-6xl self-center gap-4 p-4">
+        <View testID="devices-beta-notice" class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+          <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
+          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
+            {props.t("devices-beta-notice")}
+          </Text>
+        </View>
+        <If when={snapshot()} else={(
+          <If when={!props.controller.error()}>
+            <CardDescription testID="devices-loading">{props.t("devices-loading")}</CardDescription>
+          </If>
+        )}>
+          {(data) => (
+            <View class="gap-4">
+              <If when={!data().receivers.length && !data().trackers.length && !data().untrackedDevices.length}>
+                <Card testID="devices-empty">
+                  <CardHeader>
+                    <CardTitle>{props.t("devices-empty")}</CardTitle>
+                    <CardDescription>{props.t("devices-empty-hint")}</CardDescription>
+                  </CardHeader>
+                  <View class={actions}>
+                    <Button class={touch} icon="refresh-cw" testID="devices-empty-refresh" label={props.t("devices-refresh")} busy={refreshing()} onPress={() => void refresh()} />
+                    <Button class={touch} icon="wifi" testID="devices-wifi-connect" label={props.t("devices-wifi-connect")} onPress={() => props.onOpenWifiConnect()} />
+                    <If when={isSettingsRouteSupported("/settings/remote-receivers")}>
+                      <Button class={touch} icon="router" testID="devices-remote" label={props.t("devices-remote")} onPress={() => props.onOpenRemoteReceivers()} />
+                    </If>
+                  </View>
+                </Card>
+              </If>
+              <If when={data().receivers.length > 0}>
+                <Text role="header" class="font-semibold text-foreground" testID="devices-receivers">{props.t("devices-receivers")}</Text>
+              </If>
+              <Each of={data().receivers} key={(receiver) => receiver.serial}>
+                {(receiver) => <ReceiverCard overview={props} receiver={receiver()} summaries={summaries()}
+                  paired={groups().paired.get(receiver().serial) ?? []} />}
+              </Each>
+              <If when={groups().unassigned.length > 0}>
+                <Card testID="devices-unassigned">
+                  <CardTitle>{props.t("devices-missing-receiver")}</CardTitle>
+                  <Each of={groups().unassigned} key={(tracker) => tracker.persistentId}>
+                    {(tracker) => <TrackerRow overview={props} tracker={tracker()} summary={summaries().get(tracker().persistentId)} />}
+                  </Each>
+                </Card>
+              </If>
+              <If when={groups().wired.length > 0}>
+                <Card testID="devices-wired">
+                  <CardTitle>{props.t("devices-wired")}</CardTitle>
+                  <Each of={groups().wired} key={wiredId}>
+                    {(device) => <WiredRow overview={props} device={device()} hasDetails={summaries().has(wiredId(device()))} />}
+                  </Each>
+                </Card>
+              </If>
+              <If when={groups().wifi.length > 0}>
+                <Card testID="devices-wifi">
+                  <View class={actions}>
+                    <CardTitle class="min-w-32 flex-1">{props.t("devices-wifi")}</CardTitle>
+                    <Button class={touch} icon="wifi" testID="devices-wifi-setup" label={props.t("devices-wifi-connect")} onPress={() => props.onOpenWifiConnect()} />
+                  </View>
+                  <Each of={groups().wifi} key={(tracker) => tracker.persistentId}>
+                    {(tracker) => <TrackerRow overview={props} tracker={tracker()} summary={summaries().get(tracker().persistentId)} />}
+                  </Each>
+                </Card>
+              </If>
+              <If when={groups().external.length > 0}>
+                <Card testID="devices-external" class="gap-2">
+                  <CardHeader>
+                    <CardTitle>{props.t("devices-external")}</CardTitle>
+                    <CardDescription>{props.t("devices-external-hint")}</CardDescription>
+                  </CardHeader>
+                  <Each of={groups().external} key={(tracker) => tracker.persistentId}>
+                    {(tracker) => <TrackerRow overview={props} tracker={tracker()} />}
+                  </Each>
+                </Card>
+              </If>
+            </View>
+          )}
+        </If>
+      </View>
+    </Scroll>
+  );
+}
+
+interface WiredRowProps {
+  overview: DevicesOverviewTabProps;
+  device: WiredDevice;
+  hasDetails: boolean;
+}
+
+function WiredRow(props: WiredRowProps) {
+  const id = () => wiredId(props.device);
+  const platform = getPlatformCapabilities();
+  const direct = () => {
+    const device = props.device;
+    if ("persistentId" in device) return device;
+    if ("wiredUsbTracker" in device) return device.wiredUsbTracker;
+  };
+  const label = () => {
+    const device = props.device;
+    if ("persistentId" in device) return trackerDisplayName(device, props.overview.trackers, props.overview.metadata);
+    if ("uf2Volume" in device) return props.overview.t(protocolFamilyLabelKey("uf2Bootloader"));
+    if ("openDfuBootloader" in device) return props.overview.t(protocolFamilyLabelKey("openDfuBootloader"));
+    return device.wiredUsbTracker.identity;
+  };
+  const canUpdate = () => {
+    const update = direct()?.capabilities.firmwareUpdate;
+    return (platform.wiredUf2AndOpenDfu && (!update || update.uf2 === "available"))
+      || (platform.desktopSerialAndFlash && update?.espSerial === "available");
+  };
+  const canCalibrate = () => {
+    const tracker = direct();
+    return platform.desktopSerialAndFlash && tracker && Object.values(tracker.capabilities.calibrations).includes("available");
+  };
+  return (
+    <View class={actions} testID={`devices-wired-${id()}`}>
+      <View class="min-w-36 flex-1 gap-1">
+        <View class={actions}>
+          <Text class="min-w-0 shrink font-medium">{label()}</Text>
+          <If when={direct()}><Badge label={props.overview.t("devices-direct-usb")} /></If>
+        </View>
+        <If when={"uf2Volume" in props.device && props.device.uf2Volume.boardId}>
+          {(board) => <CardDescription>{board()}</CardDescription>}
+        </If>
+        <If when={label() !== id()}><CardDescription>{id()}</CardDescription></If>
+      </View>
+      <If when={"persistentId" in props.device && props.hasDetails}>
+        <Button class={touch} variant="ghost" testID={`devices-tracker-details-${id()}`} label={props.overview.t("overlay-details")} onPress={() => props.overview.onOpenTracker(id())} />
+      </If>
+      <If when={props.overview.onStartCalibrationFor && canCalibrate()}>
+        <Button class={touch} testID={`devices-calibrate-${id()}`} label={props.overview.t("settings-serial-calibrate")} onPress={() => props.overview.onStartCalibrationFor?.(id())} />
+      </If>
+      <If when={props.overview.onOpenFirmwareFor && canUpdate()}>
+        <Button class={touch} testID={`devices-firmware-${id()}`} label={props.overview.t("firmware-update-title")} onPress={() => props.overview.onOpenFirmwareFor?.(id())} />
+      </If>
+    </View>
+  );
+}
+
+interface TrackerRowProps {
+  overview: DevicesOverviewTabProps;
+  tracker: TrackerManagementSnapshot;
+  summary?: TrackerSummary | null;
+  receiverOnline?: boolean;
+  controls?: (name: () => string) => JSX.Element;
+}
+
+function TrackerRow(props: TrackerRowProps) {
+  const tracker = () => props.tracker;
+  const id = () => tracker().persistentId;
+  const name = computed(() => trackerDisplayName(tracker(), props.overview.trackers, props.overview.metadata));
+  const external = () => tracker().capabilities.link === "external";
+  const online = () => tracker().online && props.receiverOnline !== false;
+  const battery = () => tracker().batteryPct! / 100;
+  const charging = () => (props.summary?.batteryVolts ?? 0) > 4.3;
+  const detailsLabel = computed(() => props.overview.t("devices-details", { name: name() }));
+  const status = computed(() => {
+    if (!online()) return { tone: "disconnected", key: "tracker-status-disconnected" } as const;
+    if (props.summary === null) return { tone: undefined, key: "tracker-status-none" };
+    return { tone: "ok", key: "dongle-status-connected" } as const;
+  });
+  return (
+    <View class={`${actions} border-t border-border pt-2`} testID={`devices-tracker-${id()}`}>
+      <View class="min-w-36 flex-1 gap-1">
+        <Text class="font-medium">{name()}</Text>
+        <View class={actions}>
+          <If when={online() ? props.summary : null} else={
+            <Badge status={status().tone} label={props.overview.t(status().key)} />
+          }>
+            {(entry) => <TrackerStatusBadge tracker={entry()} t={props.overview.t} showTelemetry={false} />}
+          </If>
+          <If when={!external()}>
+            <If when={tracker().batteryPct != null}>
+              <View class="flex-row items-center gap-1">
+                <Icon name={batteryLevelIcon(battery(), charging())} tone={batteryLevelTone(battery(), charging())} />
+                <Text class={metric}>{props.overview.t("devices-battery-value", { value: Math.round(tracker().batteryPct!) })}</Text>
+              </View>
+            </If>
+            <If when={tracker().rssiDbm != null}>
+              <View class="flex-row items-center gap-1">
+                <Icon name={signalLevelIcon(tracker().rssiDbm)} tone={signalLevelTone(tracker().rssiDbm)} />
+                <Text class={metric}>{props.overview.t("devices-rssi-value", { value: tracker().rssiDbm! })}</Text>
+              </View>
+            </If>
+          </If>
+        </View>
+      </View>
+      <If when={!external()}>
+        <View class={`max-w-full ${actions}`}>
+          {props.controls?.(name)}
+          <If when={!props.controls && props.overview.onOpenFirmwareFor && online() && tracker().capabilities.firmwareUpdate.espArduinoOta === "available"}>
+            <Button class={touch} testID={`devices-firmware-${id()}`} label={props.overview.t("firmware-update-title")} onPress={() => props.overview.onOpenFirmwareFor?.(id())} />
+          </If>
+          <If when={props.summary}>
+            <IconButton class={touchIcon} icon="chevron-right" testID={`devices-tracker-details-${id()}`}
+              accessibilityLabel={detailsLabel()} tooltip={<Tooltip label={detailsLabel()} />} onPress={() => props.overview.onOpenTracker(id())} />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+const rowCommands = {
+  identify: { id: "identify", icon: "zap", tone: undefined },
+  enterWomSleep: { id: "sleep", icon: "moon", tone: "warning-text" },
+  unpair: { id: "unpair", icon: "wifi-off", tone: "destructive" },
+} as const;
+type TrackerCommand = keyof typeof rowCommands;
+const maintenance = [
+  { action: "reboot", icon: "rotate-ccw", tone: "warning-text" },
+  { action: "enterDfu", icon: "usb", tone: "warning-text" },
+  { action: "relayDiagnostics", icon: "activity", tone: "foreground" },
+  { action: "clearAllPairings", icon: "trash", tone: "destructive" },
+] as const;
+type Maintenance = typeof maintenance[number]["action"];
+type Batch = Exclude<TrackerCommand, "unpair">;
+const labels = {
+  identify: "devices-identify",
+  enterWomSleep: "devices-sleep",
+  unpair: "devices-unpair",
+  reboot: "devices-reboot",
+  enterDfu: "devices-update-mode",
+  relayDiagnostics: "devices-relay-diagnostics",
+  clearAllPairings: "devices-clear-all",
+};
+
+interface ReceiverCardProps {
+  receiver: ReceiverManagementSnapshot;
+  summaries: ReadonlyMap<string, TrackerSummary>;
+  paired: readonly TrackerManagementSnapshot[];
+  overview: DevicesOverviewTabProps;
+}
+
+function ReceiverCard(props: ReceiverCardProps) {
+  const rx = () => props.receiver;
+  const serial = () => rx().serial;
+  const caps = () => rx().capabilities;
+  const name = () => receiverDisplayName(rx(), props.overview.metadata);
+  const t: Translate = (key, args) => props.overview.t(key, args);
+  const pairing = signal(false);
+  const channel = signal<boolean | null>(null);
+  const more = signal(false);
+  const pending = signal<string | null>(null);
+  const feedback = signal<{ kind: "error" | "ok"; text: string } | null>(null);
+  const supported = computed(() => maintenance.filter(({ action }) => caps().actions[action === "relayDiagnostics" ? "relayDiag" : action]));
+  const hasChannel = () => hasChannelControl(caps()) || caps().rssiScan === "available" || caps().autoChannel === "available";
+  const canUpdate = () => props.overview.onOpenFirmwareFor && caps().firmwareUpdate !== "none";
+
+  effect(() => {
+    if (feedback()?.kind !== "ok") return;
+    const timer = setTimeout(() => feedback.set(null), 4000);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  function sent(action: Maintenance | TrackerCommand, errors?: string[]) {
+    feedback.set(errors?.length
+      ? { kind: "error", text: errors.join("\n") }
+      : { kind: "ok", text: t("devices-command-sent", { action: t(labels[action]) }) });
+  }
+
+  function toggleChannel() {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    channel.set(!channel());
+  }
+
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+
+  function summary(id: string) {
+    const row = props.summaries.get(id);
+    return row && (row.dongleId == null || receiverMatchesDongleId(rx(), row.dongleId)) ? row : null;
+  }
+  function awake(tracker: TrackerManagementSnapshot) {
+    const status = summary(tracker.persistentId)?.status;
+    return rx().online && tracker.online && status?.kind === "Active" && status.status === "Ok";
+  }
+  function supports(tracker: TrackerManagementSnapshot, action: TrackerCommand) {
+    return supportsWirelessCommand(rx(), tracker, action);
+  }
+  function commandTarget(tracker: TrackerManagementSnapshot, action: TrackerCommand) {
+    return wirelessCommandTarget(rx(), tracker, summary(tracker.persistentId), action);
+  }
+  function targets(action: Batch) {
+    const result = [];
+    for (const tracker of props.paired) {
+      const target = commandTarget(tracker, action);
+      if (target) result.push(target);
+    }
+    return result;
+  }
+  const identify = computed(() => targets("identify"));
+  const sleep = computed(() => targets("enterWomSleep"));
+
+  async function run(id: string, execute: (controller: DeviceManagementController) => Promise<void>) {
+    if (pending()) return;
+    pending.set(id);
+    feedback.set(null);
+    try {
+      await execute(props.overview.controller);
+    } catch (error) {
+      feedback.set({ kind: "error", text: formatActionError(error, t) });
+    } finally {
+      pending.set(null);
+    }
+  }
+
+  async function confirm(action: Maintenance | "enterWomSleep" | "unpair", description: string) {
+    const label = t(labels[action]);
+    const choice = await AlertDialog.show({
+      title: label, description,
+      actions: [
+        { id: "cancel", label: t("settings-profiles-cancel"), role: "cancel" },
+        { id: action, label, role: action === "unpair" || action === "clearAllPairings" ? "destructive" : "default" },
+      ],
+      closeOnEscape: true,
+    });
+    return mounted && choice.action === action;
+  }
+
+  function batch(action: Batch) {
+    const frozen = action === "identify" ? identify() : sleep();
+    if (!frozen.length) return;
+    void run(action, async (controller) => {
+      if (action === "enterWomSleep") {
+        const single = frozen.length === 1 && props.paired.find((row) => row.persistentId === frozen[0].wireless.persistentId);
+        const warning = single
+          ? t("devices-sleep-warning", { name: trackerDisplayName(single, props.overview.trackers, props.overview.metadata) })
+          : t("devices-sleep-all-warning", { count: frozen.length });
+        if (!await confirm(action, warning)) return;
+        const current = sleep();
+        if (controller !== props.overview.controller || !frozen.every((target) => current.some((live) => sameTarget(target, live)))) {
+          throw new Error("targetChanged");
+        }
+      }
+      const results = await controller.executeBatchActions(frozen, action);
+      const errors: string[] = [];
+      results.forEach((result, index) => {
+        const target = frozen[index];
+        if ("Err" in result && target) {
+          errors.push(`${target.wireless.persistentId}: ${formatActionError(result.Err, t)}`);
+        }
+      });
+      sent(action, errors);
+    });
+  }
+
+  function send(action: TrackerCommand, tracker: TrackerManagementSnapshot, name: string) {
+    const target = commandTarget(tracker, action);
+    if (!target) return;
+    void run(`${action}:${tracker.persistentId}`, async (controller) => {
+      if (action !== "identify") {
+        if (!await confirm(action, t(action === "unpair" ? "devices-unpair-warning" : "devices-sleep-warning", { name }))) return;
+        const current = props.paired.find((row) => row.persistentId === tracker.persistentId);
+        const live = current && commandTarget(current, action);
+        if (controller !== props.overview.controller || !live || !sameTarget(target, live)) throw new Error("targetChanged");
+      }
+      await controller.executeAction({ tracker: { target, action } });
+      sent(action);
+    });
+  }
+
+  function maintain(action: Maintenance) {
+    more.set(false);
+    const receiverSerial = serial();
+    void run(action, async (controller) => {
+      if (action !== "relayDiagnostics" && !await confirm(action, t(`${labels[action]}-warning`, { serial: receiverSerial }))) return;
+      if (controller !== props.overview.controller || !rx().online || !supported().some((item) => item.action === action)) throw new Error("targetChanged");
+      await controller.executeAction({ receiver: { receiverSerial, action } });
+      sent(action);
+    });
+  }
+
+  function PairedActions(row: { tracker: TrackerManagementSnapshot; name: string }) {
+    const open = signal(false);
+    const id = () => row.tracker.persistentId;
+    const menuLabel = computed(() => t("devices-row-more", { name: row.name }));
+    const calibrate = computed(() => !!props.overview.onStartCalibrationFor
+      && Object.values(row.tracker.capabilities.calibrations).includes("available"));
+    const update = computed(() => {
+      const fw = row.tracker.capabilities.firmwareUpdate;
+      return !!props.overview.onOpenFirmwareFor && (fw.esbApp || fw.esbBootloader || fw.espArduinoOta === "available");
+    });
+    const sleep = () => supports(row.tracker, "enterWomSleep");
+    const unpair = () => supports(row.tracker, "unpair");
+    const toolsDisabled = () => !!pending() || !rx().online || !row.tracker.online;
+
+    function command(action: TrackerCommand) {
+      const item = rowCommands[action];
+      return (
+        <Button class={action === "identify" ? touch : `${menuItem}${item.tone === "destructive" ? " text-destructive hover:text-destructive" : ""}`}
+          size="sm" variant={action === "identify" ? "secondary" : "ghost"}
+          icon={item.icon} iconTone={item.tone} testID={`devices-paired-${item.id}-${id()}`}
+          label={t(labels[action])} accessibilityLabel={`${t(labels[action])}: ${row.name}`}
+          disabled={!!pending() || !commandTarget(row.tracker, action)} busy={pending() === `${action}:${id()}`}
+          onPress={() => { open.set(false); send(action, row.tracker, row.name); }} />
+      );
+    }
+
+    return (
+      <>
+        <If when={supports(row.tracker, "identify")}>{command("identify")}</If>
+        <If when={calibrate() || update() || sleep() || unpair()}>
+          <Popover open={open()} align="end" onOpenChange={(event) => open.set(event.open)} popupClass="w-60 gap-0 p-1"
+            trigger={<IconButton class={touchIcon} testID={`devices-paired-more-${id()}`} icon="more" hasPopup expanded={open()}
+              accessibilityLabel={menuLabel()} tooltip={<Tooltip label={menuLabel()} />} disabled={!!pending()} />}>
+            <If when={calibrate()}>
+              <Button class={menuItem} variant="ghost" size="sm" icon="sliders" testID={`devices-calibrate-${id()}`}
+                label={t("settings-serial-calibrate")} disabled={toolsDisabled()}
+                onPress={() => { open.set(false); props.overview.onStartCalibrationFor?.(id()); }} />
+            </If>
+            <If when={update()}>
+              <Button class={menuItem} variant="ghost" size="sm" icon="download" testID={`devices-firmware-${id()}`}
+                label={t("firmware-update-title")} disabled={toolsDisabled()}
+                onPress={() => { open.set(false); props.overview.onOpenFirmwareFor?.(id()); }} />
+            </If>
+            <If when={sleep()}>{command("enterWomSleep")}</If>
+            <If when={unpair()}>
+              <View class={calibrate() || update() || sleep() ? "border-t border-border mt-1 pt-1" : undefined}>
+                {command("unpair")}
+              </View>
+            </If>
+          </Popover>
+        </If>
+      </>
+    );
+  }
+
+  return (
+    <Card testID={`devices-receiver-${serial()}`} class="min-w-0 gap-3">
+      <CardHeader>
+        <View class="flex-row items-center gap-2">
+          <View class={`min-w-0 flex-1 ${actions}`}>
+            <CardTitle class="min-w-24 flex-1">{name()}</CardTitle>
+            <Badge status={rx().online ? "ok" : "disconnected"} label={t(rx().online ? "dongle-status-connected" : "dongle-status-disconnected")} />
+            <If when={caps().channels.remoteForwarded}><Badge label={t("devices-remote-forwarded")} /></If>
+          </View>
+          <Button class={touch} variant="ghost" testID={`devices-details-${serial()}`} label={t("overlay-details")}
+            onPress={() => props.overview.onOpenDongle(rx().dongleId ?? serial())} />
+          <If when={rx().online && supported().length > 0}>
+            <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-60 gap-0 p-1"
+              trigger={<IconButton class={touchIcon} testID={`devices-more-${serial()}`} icon="more" hasPopup expanded={more()}
+                accessibilityLabel={t("navbar-more")} tooltip={<Tooltip label={t("navbar-more")} />} disabled={!!pending()} />}>
+              <Each of={supported()} key={(item) => item.action}>
+                {(item, index) => (
+                  <View class={index() > 0 && item().action === "clearAllPairings" ? "border-t border-border mt-1 pt-1" : undefined}>
+                    <Button class={`${menuItem}${item().tone === "destructive" ? " text-destructive hover:text-destructive" : ""}`}
+                      variant="ghost" icon={item().icon} iconTone={item().tone}
+                      testID={`devices-${item().action}-${serial()}`} label={t(labels[item().action])}
+                      disabled={!!pending()} onPress={() => maintain(item().action)} />
+                  </View>
+                )}
+              </Each>
+            </Popover>
+          </If>
+        </View>
+        <View class={actions}>
+          <If when={name() !== serial()}><CardDescription>{serial()}</CardDescription></If>
+          <Badge label={t(protocolFamilyLabelKey(caps().family))} />
+          <If when={rx().firmwareVersion}><CardDescription>{rx().firmwareVersion}</CardDescription></If>
+          <CardDescription>{t("devices-online-count", { count: props.paired.filter(awake).length })}</CardDescription>
+          <If when={!channel() && rx().channel.currentChannel != null}>
+            <Badge label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
+          </If>
+        </View>
+      </CardHeader>
+      <If when={(rx().online && (canStartPairing(caps()) || hasChannel())) || canUpdate()}>
+        <View class={actions}>
+          <If when={rx().online && canStartPairing(caps())}>
+            <Button class={touch} variant="primary" icon="plus" testID={`devices-pair-${serial()}`} label={t("devices-pair")} onPress={() => pairing.set(true)} />
+          </If>
+          <If when={rx().online && hasChannel()}>
+            <Button class={touch} icon="radio" testID={`devices-channel-${serial()}`} label={t("devices-channel-manage")} expanded={channel() === true} onPress={toggleChannel} />
+          </If>
+          <If when={canUpdate()}>
+            <Button class={touch} icon="download" testID={`devices-firmware-${serial()}`} label={t("firmware-update-title")}
+              onPress={() => props.overview.onOpenFirmwareFor?.(serial())} />
+          </If>
+        </View>
+      </If>
+      <If when={feedback()}>
+        {(notice) => (
+          <View class="flex-row items-center gap-2">
+            <Icon name={notice().kind === "error" ? "alert-circle" : "check"} tone={notice().kind === "error" ? "destructive" : "success"} />
+            <Text testID={`devices-feedback-${serial()}`} role={notice().kind === "error" ? "alert" : undefined}
+              class={`min-w-0 flex-1 text-(length:--type-sm) ${notice().kind === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+              {notice().text}
+            </Text>
+            <If when={notice().kind === "error"}>
+              <IconButton class={touchIcon} size="sm" icon="close" accessibilityLabel={t("devices-dismiss")}
+                tooltip={<Tooltip label={t("devices-dismiss")} />} onPress={() => feedback.set(null)} />
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={rx().online}>
+        <If when={caps().pairing === "physicalButtonOnly"}><CardDescription>{t("devices-pair-physical")}</CardDescription></If>
+        <If when={caps().pairing === "clearOnlyV3"}><CardDescription>{t("devices-pair-clear-only")}</CardDescription></If>
+        <If when={channel() !== null && hasChannel()}>
+          <View class={channel() ? undefined : "hidden"}>
+            <ChannelPanel receiver={rx()} controller={props.overview.controller} t={t} />
+          </View>
+        </If>
+      </If>
+      <If when={pairing()}>
+        <PairingDialog receiver={rx()} controller={props.overview.controller} t={t} metadata={props.overview.metadata}
+          pairedCount={rx().pairedSlotCount ?? Math.max(props.paired.length,
+            props.overview.dongles.find((entry) => receiverMatchesDongleId(rx(), entry.id))?.pairedCount ?? 0)}
+          canOpenTracker={(id) => !!summary(id)} onOpenTracker={props.overview.onOpenTracker}
+          onClose={() => pairing.set(false)} />
+      </If>
+      <If when={props.paired.length > 0}>
+        <View class="gap-2 border-t border-border pt-3">
+          <View class="flex-wrap gap-2 sm:flex-row sm:items-center">
+            <Text class="font-medium sm:min-w-32 sm:flex-1">{t("dongle-settings-paired_trackers")}</Text>
+            <If when={props.paired.some((tracker) => supports(tracker, "identify"))}>
+              <Button class={touch} size="sm" variant="secondary" testID={`devices-identify-all-${serial()}`} icon="zap"
+                label={t("devices-identify-all", { count: identify().length })}
+                busy={pending() === "identify"} disabled={!!pending() || !identify().length} onPress={() => batch("identify")} />
+            </If>
+            <If when={props.paired.some((tracker) => supports(tracker, "enterWomSleep"))}>
+              <Button class={touch} size="sm" variant="warning" testID={`devices-sleep-all-${serial()}`} icon="moon"
+                label={t("devices-sleep-all", { count: sleep().length })}
+                busy={pending() === "enterWomSleep"} disabled={!!pending() || !sleep().length} onPress={() => batch("enterWomSleep")} />
+            </If>
+          </View>
+          <Each of={props.paired} key={(tracker) => tracker.persistentId}>
+            {(tracker) => (
+              <TrackerRow overview={props.overview} tracker={tracker()} receiverOnline={rx().online}
+                summary={summary(tracker().persistentId)}
+                controls={(displayName) => <PairedActions tracker={tracker()} name={displayName()} />} />
+            )}
+          </Each>
+        </View>
+      </If>
+    </Card>
+  );
+}
