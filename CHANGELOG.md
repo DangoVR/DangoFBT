@@ -21,6 +21,42 @@ suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.7] - 2026-12-27
+
+### Added
+
+- **Settings → SteamVR / Monado** now shows the active virtual tracker count, sent bone list,
+  and a **Not sending** status (distinguishing input-only headset and controller mode from having
+  no active trackers). Added a note in **SteamVR / Monado** and **Bone Routing → Legs**
+  explaining that ankle (lower leg) and foot trackers combine into one virtual foot tracker per
+  leg (while VMC still sends lower leg and foot bones separately).
+
+### Fixed
+
+- Aligned SteamVR controller wrist orientation with each controller render model's OpenXR palm
+  pose (falling back to OpenXR grip orientation, then the controller preset) without moving the
+  default wrist target, controller rays, or floor measurement axes. Repeat **Glove calibration**
+  if you previously calibrated finger sensors against a controller as the wrist reference.
+- Input-only SlimeNRF v2 USB receivers now fall back cleanly to passive reads when HID output
+  probes are rejected (such as Windows `ERROR_INVALID_FUNCTION`) without downgrading writable
+  handles on transient stalls. Desktop and Android USB OTG also ignore SlimeNRF auxiliary HID
+  usage pages (`0xFF00` data collection and `0xFF01` HID console) and require a real HID
+  interface on Android so UF2 bootloaders are never claimed.
+- Supported SlimeNRF wireless receivers using non-standard `1209:7690`–`7693` PIDs across
+  desktop, Android USB OTG, Linux udev rules, and remote receivers (normalizing forwarded
+  receiver PIDs to `7690` for older hosts while keeping direct USB trackers gated behind
+  **Trackers over USB**).
+- Included stationary telemetry-alive and WoM-sleeping SlimeNRF HID trackers in **Full Reset**
+  baseline seeding and **Step Mounting** (**Guided**, **Quick Step**, and **Classic**) instead of
+  dropping them after 1.5 s without rotation updates. Left/right swap suggestions and undo now
+  survive WoM sleep, rebooted trackers clear pre-reboot rotation history so stale poses cannot be
+  reused, and **Classic** rejects mid-motion dropouts whose trailing acceleration did not settle.
+- Kept tracker motion highlights visible as a crisp static outline when OS reduced motion is
+  enabled (including Windows **Animation effects** off / performance mode). Motion detection now
+  uses a 500 ms sliding window combining 100 ms lookback and per-step deltas for consistent
+  feedback across 10/30/90 Hz rates and rapid shakes, and finger and toe assignment buttons now
+  show motion outlines too.
+
 ## [26.12.0-beta.6] - 2026-12-26
 
 ### Added
