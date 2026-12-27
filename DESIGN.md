@@ -44,7 +44,7 @@ Every state transition uses native NSH transitions or springs and honors system 
 | Surface or trigger | Native NSH motion tool | Duration or curve | Reduced-motion fallback |
 |---|---|---|---|
 | Button and tracker card press and hover | Style transition (`opacity`, background wash, `0.98` scale) | `120ms` ease-out | Opacity and wash only, zero scale |
-| Motion on tracker rows, cards, and assignment slots | Discrete 8-level glow from latest motion sample; never interpolate shadows | Immediate | No glow |
+| Motion on tracker rows, cards, and assignment slots | Discrete 8-level glow from latest motion sample; never interpolate shadows | Immediate | Static crisp highlight outline (`borderColor` and unblurred ring, no multi-step blur halo) |
 | Settings sidebar link hover and selection | Background fill only; no press scale or opacity change | Instant | Unchanged |
 | Sidebar `Checklist` and `3D skeleton` swap | `LayoutAnimation` (`opacity`) | `160ms` ease-in-out | Instant swap |
 | Desktop pane resize handles (Home sidebar, Settings menu, Body Proportions 3D preview) and Home sidebar toggle | `LayoutAnimation` on Home hide or show; handle pill color transition (`120ms` ease-out); immediate width tracking during drag | `160ms` ease-in-out on hide or show; immediate drag and double-click or `Home` reset (`320px` Home, `224px` Settings, `384px` 3D preview) | Skip `LayoutAnimation`; instant hide or show, handle state, and drag |

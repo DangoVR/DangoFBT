@@ -575,7 +575,7 @@ function DigitGroupCard(props: BodyFigureSelectorProps & {
                 variant={isSelected() ? "primary" : "ghost"}
                 disabled={props.disabled}
                 tooltip={warning() ? <Tooltip label={warning()!} /> : undefined}
-                class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"} ${trackerGlowMotion}`}
+                class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md border border-transparent px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"} ${trackerGlowMotion}`}
                 style={glow()}
                 onPress={() => props.onSelect({ bone: item().bone })}
               >
@@ -809,7 +809,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
                     size="sm"
                     variant={isSelected() ? "primary" : "ghost"}
                     disabled={props.disabled}
-                    class={`h-auto w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 ${trackerGlowMotion}`}
+                    class={`h-auto w-full flex-col items-start gap-0.5 rounded-md border border-transparent px-2 py-1.5 ${trackerGlowMotion}`}
                     style={glow()}
                     onPress={() => props.onSelect({ bone: item().bone })}
                   >
