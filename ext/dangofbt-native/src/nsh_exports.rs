@@ -745,22 +745,6 @@ impl DangoFbtEngineSession {
         self.select_vrc_osc_target_impl(target_id)
     }
 
-    /// Opens a native folder picker dialog and returns the selected directory path, or `null` when cancelled.
-    pub async fn pick_directory(
-        this: Instance<Self>,
-        title: String,
-    ) -> Result<Option<String>, String> {
-        Self::pick_path_impl(this, title, os_dialogs::Picker::Directory).await
-    }
-
-    /// Picks a recording by path without copying the file through QuickJS.
-    pub async fn pick_motion_path(
-        this: Instance<Self>,
-        title: String,
-    ) -> Result<Option<String>, String> {
-        Self::pick_path_impl(this, title, os_dialogs::Picker::Recording).await
-    }
-
     /// Opens the recording's containing directory in the system file manager.
     pub async fn open_recording_directory(path: String) -> Result<(), String> {
         os_dialogs::open_recording_directory(path).await
@@ -1290,11 +1274,6 @@ impl DangoFbtEngineSession {
             profile_name,
         )
         .await
-    }
-
-    /// Chooses a SlimeVR configuration file, preserving its path to load sibling v22 profiles.
-    pub async fn pick_official_config_file_auto(title: String) -> Result<Option<String>, String> {
-        Self::pick_official_config_file_auto_impl(title).await
     }
 
     /// Static helper scanning standard OS locations for SlimeVR configurations.

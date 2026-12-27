@@ -86,32 +86,6 @@ pub(super) async fn open_recording_directory(path: String) -> Result<(), String>
         .map_err(|err| err.to_string())?
 }
 
-pub(super) enum Picker {
-    Directory,
-    Recording,
-}
-
-pub(super) async fn pick_path_in_os(
-    title: String,
-    picker: Picker,
-) -> Result<Option<String>, String> {
-    use nsh_core::file_dialog::FileFilter;
-    use nsh_core::prelude::file_dialog;
-
-    let mut dialog = file_dialog();
-    if !title.trim().is_empty() {
-        dialog = dialog.title(title);
-    }
-    let picked = match picker {
-        Picker::Directory => dialog.open_folder(),
-        Picker::Recording => dialog
-            .filter(FileFilter::new("DangoFBT", ["dangofbt_rec"]))
-            .open_file(),
-    }
-    .await?;
-    Ok(picked.map(|path| path.to_string_lossy().into_owned()))
-}
-
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "used on Linux and in unit tests")

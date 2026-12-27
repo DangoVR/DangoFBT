@@ -8,7 +8,7 @@ import { Button, Card, Icon, IconButton, Select, Slider, Tooltip } from "../../u
 import type { GameProportions, SettingsBackend } from "../settings";
 import { MotionMarkers, type MotionMarker } from "./MotionMarkers";
 
-const RECORDING_EXTENSION = "dangofbt_rec";
+export const RECORDING_EXTENSION = "dangofbt_rec";
 
 type Snapshot = {
   capture: {

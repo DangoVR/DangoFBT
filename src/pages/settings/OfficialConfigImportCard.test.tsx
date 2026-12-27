@@ -60,6 +60,8 @@ test("detected and manual directory imports both show completion", async () => {
 
 test("Android retains the content picker for standalone YAML", async () => {
   const app = await open(fixture, { ...options, platform: "android" });
+  await app.press("id:official-import-pick");
+  expect(app.shows("text:Imports applied: 0")).toBe(true);
   app.onPick(() => [{ name: "vrconfig.yml", data: new TextEncoder().encode("modelVersion: 15\n") }]);
   await app.press("id:official-import-pick");
   await app.waitFor("id:official-import-result");

@@ -2,13 +2,37 @@ import { computed } from "nsh";
 import type { EngineStore } from "../store";
 import { Select, type SelectProps } from "../ui";
 
-const localeNames: Readonly<Record<string, string>> = {
-  ar: "العربية", cs: "Čeština", da: "Dansk", de: "Deutsch", el: "Ελληνικά",
-  en: "English", "en-x-owo": "OwO English", "es-419": "Español (Latinoamérica)", "es-ES": "Español (España)",
-  et: "Eesti", fi: "Suomi", fr: "Français", he: "עברית", "hr-HR": "Hrvatski", it: "Italiano",
-  ja: "日本語", ko: "한국어", lt: "Lietuvių", "nb-NO": "Norsk bokmål", nl: "Nederlands", pl: "Polski",
-  "pt-BR": "Português (Brasil)", ru: "Русский", "sv-SE": "Svenska", th: "ไทย", tr: "Türkçe",
-  uk: "Українська", vi: "Tiếng Việt", "zh-Hans": "简体中文", "zh-Hant": "繁體中文",
+const localeNames: Readonly<Record<string, readonly [title: string, ...aliases: string[]]>> = {
+  ar: ["العربية", "Arabic"],
+  cs: ["Čeština", "Czech"],
+  da: ["Dansk", "Danish"],
+  de: ["Deutsch", "German"],
+  el: ["Ελληνικά", "Greek"],
+  en: ["English"],
+  "en-x-owo": ["OwO English"],
+  "es-419": ["Español (Latinoamérica)", "Latin American Spanish"],
+  "es-ES": ["Español (España)", "Spanish (Spain)"],
+  et: ["Eesti", "Estonian"],
+  fi: ["Suomi", "Finnish"],
+  fr: ["Français", "French"],
+  he: ["עברית", "Hebrew"],
+  "hr-HR": ["Hrvatski", "Croatian"],
+  it: ["Italiano", "Italian"],
+  ja: ["日本語", "Japanese"],
+  ko: ["한국어", "Korean"],
+  lt: ["Lietuvių", "Lithuanian"],
+  "nb-NO": ["Norsk bokmål", "Norwegian Bokmål"],
+  nl: ["Nederlands", "Dutch"],
+  pl: ["Polski", "Polish"],
+  "pt-BR": ["Português (Brasil)", "Brazilian Portuguese"],
+  ru: ["Русский", "Russian"],
+  "sv-SE": ["Svenska", "Swedish"],
+  th: ["ไทย", "Thai"],
+  tr: ["Türkçe", "Turkish"],
+  uk: ["Українська", "Ukrainian"],
+  vi: ["Tiếng Việt", "Vietnamese"],
+  "zh-Hans": ["简体中文", "Simplified Chinese", "zh-CN"],
+  "zh-Hant": ["繁體中文", "Traditional Chinese", "zh-TW"],
 };
 
 const localePriority: Readonly<Record<string, number>> = { "zh-Hans": 0, en: 1, "zh-Hant": 2 };
@@ -20,7 +44,11 @@ export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "o
   onSelect: (locale: string) => void;
 }) {
   const items = computed(() => props.store.availableLocales()
-    .map((value) => ({ value, title: localeNames[value] ?? value }))
+    .map((value) => {
+      const [title, ...keywords] = localeNames[value] ?? [value];
+      keywords.push(value);
+      return { value, title, keywords };
+    })
     .sort((a, b) => (localePriority[a.value] ?? 3) - (localePriority[b.value] ?? 3)));
   return (
     <Select

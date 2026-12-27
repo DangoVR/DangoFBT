@@ -1,3 +1,4 @@
+import { NativeI18n } from "dangofbt-native";
 import { expect, open, test } from "nsh/test";
 import {
   buildSearchDestinationsIndex,
@@ -145,6 +146,48 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
   expect(backend.vrcOscStatus?.()?.outputPort).toBe(9002);
   expect(backend.vrcOscStatus?.()?.discoveredTargets?.find((t) => t.id === "vrc-2")?.selected).toBe(true);
   store.dispose();
+});
+
+test("Desktop pickers keep localized titles and file filters, and cancel without changing the selection", async () => {
+  const files: unknown[] = [];
+  const folders: unknown[] = [];
+  const t = (key: string) => NativeI18n.format("zh-Hans", key);
+  const app = await open("../test/fixtures/configuredApp.tsx", {
+    platform: "linux", width: 1280, height: 1600, host: { params: { uiLocale: "zh-Hans" } },
+    modules: {
+      "nsh/desktop": {
+        "FileDialog.openFile": (options: unknown) => { files.push(options); return null; },
+        "FileDialog.openFolder": (options: unknown) => {
+          folders.push(options);
+          return folders.length === 1 ? "/tmp/captures" : null;
+        },
+      },
+    },
+  });
+  await app.press("id:nav-/recordings");
+  await app.press("id:motion-open");
+  await app.waitUntil(() => app.enabled("id:motion-open"));
+  expect(app.shows("id:motion-viewport")).toBe(false);
+
+  await app.press("id:nav-/settings");
+  await app.press("id:settings-nav--settings-behavior");
+  await app.press("id:behavior-bvh-directory-browse");
+  await app.waitUntil(() => app.value("id:behavior-bvh-directory-input") === "/tmp/captures");
+  await app.press("id:behavior-bvh-directory-browse");
+  await app.waitUntil(() => app.enabled("id:behavior-bvh-directory-browse"));
+  expect(app.value("id:behavior-bvh-directory-input")).toBe("/tmp/captures");
+  const title = t("settings-interface-behavior-bvh_directory-label");
+  expect(folders).toEqual([{ title }, { title }]);
+
+  await app.press("id:settings-nav--settings-profiles");
+  await app.waitUntil(() => app.enabled("id:official-import-pick"));
+  await app.press("id:official-import-pick");
+  await app.waitUntil(() => app.enabled("id:official-import-pick"));
+  expect(app.shows("id:official-import-result")).toBe(false);
+  expect(files).toEqual([
+    { title: t("motion-open"), filters: [{ name: "DangoFBT", extensions: ["dangofbt_rec"] }] },
+    { title: t("official-import-choose_file"), filters: [{ name: "SlimeVR", extensions: ["yml", "yaml", "json"] }] },
+  ]);
 });
 
 test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated Developer Mode sub-toggles", async () => {

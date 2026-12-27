@@ -3,20 +3,16 @@ import {
   Dialog as BaseDialog,
   Popover as BasePopover,
   Sheet as BaseSheet,
-  Toast as BaseToast,
-  ToastStack as BaseToastStack,
   Tooltip as BaseTooltip,
   type DialogProps as BaseDialogProps,
   type PopoverProps as BasePopoverProps,
   type SheetProps as BaseSheetProps,
-  type ToastProps as BaseToastProps,
-  type ToastStackProps as BaseToastStackProps,
   type TooltipProps as BaseTooltipProps,
 } from "nsh/base";
 import { activeSansStyle, backdrop, popupEnter, popupExit, popupMotion, popupSurface } from "./styles";
 
 // Alerts deliberately keep the platform's confirmation UI and action roles.
-export { AlertDialog, ToastManager } from "nsh/base";
+export { AlertDialog } from "nsh/base";
 export type { AlertDialogAction, AlertDialogOptions, AlertDialogResult } from "nsh/base";
 
 export type DialogProps = Omit<BaseDialogProps, "backdropClass" | "backdropStyle">;
@@ -98,46 +94,5 @@ export function Tooltip(props: TooltipProps) {
       <If when={own.label !== undefined}><Text class="text-(length:--type-xs) text-popover-foreground">{own.label}</Text></If>
       {own.children}
     </BaseTooltip>
-  );
-}
-
-export type ToastStackProps = BaseToastStackProps;
-
-/** Arranges caller-managed toasts, keeping the native stack's swipe and focus behavior. */
-export function ToastStack(props: ToastStackProps) {
-  const [own, rest] = split(props, ["class", "placement", "children"]);
-  return (
-    <BaseToastStack
-      {...rest}
-      placement={own.placement ?? "bottomRight"}
-      class={`w-full max-w-xs ${own.class ?? ""}`}
-    >
-      {own.children}
-    </BaseToastStack>
-  );
-}
-
-export type ToastProps = Omit<BaseToastProps, "startingClass" | "endingClass" | "swipingClass"> & {
-  title: string;
-  description?: string;
-};
-
-/** One announcement for a ToastStack, with an optional action in its children. */
-export function Toast(props: ToastProps) {
-  const [own, rest] = split(props, ["class", "style", "title", "description", "accessibilityLabel", "children"]);
-  return (
-    <BaseToast
-      {...rest}
-      accessibilityLabel={own.accessibilityLabel ?? (own.description ? `${own.title}. ${own.description}` : own.title)}
-      class={`${popupSurface} ${popupMotion} gap-1 px-4 py-3 ${own.class ?? ""}`}
-      style={[activeSansStyle(), own.style]}
-      startingClass="opacity-0 motion-safe:translate-y-2"
-      endingClass={popupExit}
-      swipingClass="transition-none"
-    >
-      <Text class="text-(length:--type-sm) font-semibold text-popover-foreground">{own.title}</Text>
-      <If when={own.description !== undefined}><Text class="text-(length:--type-sm) text-muted-foreground">{own.description}</Text></If>
-      {own.children}
-    </BaseToast>
   );
 }

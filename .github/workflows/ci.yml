@@ -413,6 +413,8 @@ jobs:
             cargo.exe clippy --locked --manifest-path $manifest --all-targets -- -D warnings
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          cargo.exe clippy --locked --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $origTemp = $env:TEMP
           $cargoTmp = Join-Path $origTemp ('dft-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
           New-Item -ItemType Directory -Force -Path $cargoTmp | Out-Null
@@ -428,6 +430,8 @@ jobs:
               cargo.exe test --locked --manifest-path $manifest
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
+            cargo.exe test --locked --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             $env:TEMP = $origTemp
             $env:TMP = $origTemp

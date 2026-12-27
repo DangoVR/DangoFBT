@@ -10,6 +10,29 @@ test("Title bar lists Simplified Chinese, English and Traditional Chinese first"
   expect(app.texts().filter((text) => languages.includes(text))).toEqual(languages);
 });
 
+test("Language search matches locale tags and English names while keeping native titles", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:topbar-language");
+  for (const [query, title, locale] of [
+    ["ja", "日本語", "ja"],
+    ["ko", "한국어", "ko"],
+    ["ru", "Русский", "ru"],
+    ["zh", "繁體中文", "zh-Hant"],
+    ["chinese", "简体中文", "zh-Hans"],
+    ["japanese", "日本語", "ja"],
+    ["korean", "한국어", "ko"],
+    ["russian", "Русский", "ru"],
+    ["pt-BR", "Português (Brasil)", "pt-BR"],
+  ] as const) {
+    await app.press("id:topbar-language");
+    await app.type("id:topbar-language-search", query);
+    await app.waitFor(`text:${title}`);
+    expect(app.shows("text:العربية")).toBe(false);
+    await app.press(`text:${title}`);
+    await app.waitFor(`role:button[${NativeI18n.format(locale, "settings-sidebar-search")}]`);
+  }
+});
+
 test("Compact title bar accepts a keyboard selection after searching by native name", async () => {
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 360, height: 680, platform: "linux" });
   await app.waitFor("id:topbar-language");

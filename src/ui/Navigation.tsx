@@ -17,7 +17,7 @@ import {
   type SelectProps as BaseSelectProps,
   type TabsProps as BaseTabsProps,
 } from "nsh/base";
-import { forwardRef, notifyBlurredRef, notifyFocusedRef, registerFocusable } from "../lib/gamepadNav";
+import { notifyBlurredRef, notifyFocusedRef, registerFocusable } from "../lib/gamepadNav";
 import { IconButton } from "./Button";
 import { Tooltip } from "./Overlays";
 import { Icon, type IconName } from "./Icon";

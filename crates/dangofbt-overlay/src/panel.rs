@@ -75,7 +75,7 @@ impl PanelView {
                 let _ = send.send(action);
             }
         });
-        let mut registry = nsh_base::registry();
+        let mut registry = nsh_base::registry_of([nsh_base::parts::core as nsh_base::parts::Part]);
         let guide = Guide::install(&mut registry);
         config.ui_sets.push(registry);
         let mut surface = Surface::with_font_files(config, [WIDTH, HEIGHT], fonts)?;

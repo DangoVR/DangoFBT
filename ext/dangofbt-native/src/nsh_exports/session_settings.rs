@@ -1903,20 +1903,6 @@ impl DangoFbtEngineSession {
         Ok(official_import_result_json(result))
     }
 
-    pub(super) async fn pick_official_config_file_auto_impl(
-        title: String,
-    ) -> Result<Option<String>, String> {
-        use nsh_core::file_dialog::FileFilter;
-        use nsh_core::prelude::file_dialog;
-
-        let picked = file_dialog()
-            .title(title)
-            .filter(FileFilter::new("SlimeVR", ["yml", "yaml", "json"]))
-            .open_file()
-            .await?;
-        Ok(picked.map(|path| path.to_string_lossy().into_owned()))
-    }
-
     pub(super) async fn discover_official_configs_auto_impl() -> Result<JsonValue, String> {
         let own_dir = config_dir();
         let found = blocking(move || discover_official_configs(Some(&own_dir)))

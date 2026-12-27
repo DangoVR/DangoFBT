@@ -22,8 +22,8 @@ use crate::engine_bridge::{EngineBridge, OverviewDelta};
 
 use super::DangoFbtEngineSession;
 use super::os_dialogs::{
-    Picker, discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
-    open_file_in_os, pick_path_in_os,
+    discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
+    open_file_in_os,
 };
 use super::ui_state::{CHECKLIST_NAMES, UiCommand, overview_rate, sleep_or_wake};
 use super::wire::{WireTrackerKey, overview_json, parse_command, receipt_json, wire_object};
@@ -650,14 +650,6 @@ impl DangoFbtEngineSession {
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let _ = (enabled, activity);
-    }
-
-    pub(super) async fn pick_path_impl(
-        _this: Instance<Self>,
-        title: String,
-        picker: Picker,
-    ) -> Result<Option<String>, String> {
-        pick_path_in_os(title, picker).await
     }
 
     pub(super) fn poll_gamepad_actions_impl(&self) -> Vec<String> {

@@ -54,7 +54,7 @@ import {
 import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createExtensionRevocationsController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout, SIDEBAR_DEFAULT_WIDTH } from "./src/pages/shell";
-import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
+import { createMotionSession, RECORDING_EXTENSION, RecordingsPage } from "./src/pages/shell/MotionSession";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "./src/pages/checklist";
@@ -388,7 +388,10 @@ export function App(props: AppProps) {
     ? createMotionSession(
         store.t,
         (action, path, value, end) => nativeHandle.session.motionSession(action, path, value, end),
-        (title) => nativeHandle.session.pickMotionPath(title),
+        (title) => FileDialog.openFile({
+          title,
+          filters: [{ name: "DangoFBT", extensions: [RECORDING_EXTENSION] }],
+        }),
       )
     : undefined;
   const setupWizardHandled = () =>
@@ -605,7 +608,7 @@ export function App(props: AppProps) {
           if (!props.audio) audioRef?.preload();
         },
         pickDirectory: capabilities.desktopFileDialogs
-          ? (title) => nativeHandle.session.pickDirectory(title)
+          ? (title) => FileDialog.openFolder({ title })
           : undefined,
         selectVrcOscTarget: (targetId) => nativeHandle.session.selectVrcOscTarget(targetId),
         getVrcWarnings: () => nativeHandle.session.getVrcWarnings(),

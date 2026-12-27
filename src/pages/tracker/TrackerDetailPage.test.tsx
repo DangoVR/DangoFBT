@@ -78,6 +78,9 @@ function DetailFixture(props: { router: AppRouter }) {
   applyDangoFbtTheme("dango-dark", { locale: "en" });
   const fixture = createTestStore();
   cleanup(fixture.store.dispose);
+  cleanup(host.on("readCommands", () => {
+    void Storage.setItem("commands", JSON.stringify(fixture.dispatched));
+  }));
   const labels = host.params.labels as Record<string, string> | undefined;
   const t: Translate = (key, args) => labels?.[key]?.replace(/\{ \$(\w+) \}/g, (_, name) => String(args?.[name]))
     ?? [key, ...Object.values(args ?? {})].join(" ");
@@ -211,6 +214,24 @@ if (host.params.detailFixture) {
       }
     });
   }
+
+  test("Assignment search matches canonical bones and selects their localized labels", async () => {
+    const app = await launch({ labels: {
+      "body_part-LEFT_UPPER_ARM": "左大臂", "body_part-LEFT_FOOT": "左脚",
+      "body_part-RIGHT_FOOT": "右脚", "body_part-HIP": "髋部",
+    } });
+    for (const [query, label] of [["LeftUpperArm", "左大臂"], ["foot", "右脚"], ["hip", "髋部"]] as const) {
+      await app.press("id:tracker-assignment");
+      await app.type("id:tracker-assignment-search", query);
+      await app.waitFor(`text:${label}`);
+      expect(app.shows("text:左脚")).toBe(query === "foot");
+      await app.press(`text:${label}`);
+    }
+    await app.host.send("readCommands", null);
+    expect(JSON.parse(app.storage().commands ?? "[]")).toEqual(["LeftUpperArm", "RightFoot", "Hip"].map((bone) => ({
+      kind: "AssignTracker", tracker: { slot: 1, generation: 1 }, epoch: 1, bone,
+    })));
+  });
 
   test("SlimeNRF controls use the selected radio target and open calibration and firmware for its persistent ID", async () => {
     const app = await launch();

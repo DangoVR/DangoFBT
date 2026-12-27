@@ -304,7 +304,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   };
   const items = computed(() => [
     { value: "unassigned", title: boneLabel(t, null) },
-    ...BONES.map((bone) => ({ value: bone, title: boneLabel(t, bone) })),
+    ...BONES.map((bone) => ({ value: bone, title: boneLabel(t, bone), keywords: [bone] })),
   ]);
   const savedOffset = () => normalizeTrackerOffset(details.value()?.offset);
   const offsetValues = computed(() => {
@@ -724,6 +724,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
                       <Select
                         items={items()} value={entry().assignedBone ?? "unassigned"} searchable
+                        testID="tracker-assignment" searchTestID="tracker-assignment-search"
                         accessibilityLabel={t("tracker-settings-assignment_section")}
                         disabled={action.busy() || props.store.profileEpoch() === null}
                         onChange={(event) => assign(event.value)}

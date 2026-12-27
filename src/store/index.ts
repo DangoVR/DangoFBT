@@ -1,4 +1,5 @@
 import { DangoFbtEngineSession } from "dangofbt-native";
+import { FileDialog } from "nsh/desktop";
 import { createDeviceManagementController, type DeviceManagementController } from "./deviceManagement";
 import { createDevToolsController, type DevToolsController } from "./devTools";
 import {
@@ -141,7 +142,10 @@ function parseOfficialImportResult(raw: unknown): OfficialImportResult {
 
 /** Discovers and imports SlimeVR configurations through the native bridge. */
 export const nativeOfficialConfigImporter: OfficialConfigImporter = {
-  pickOfficialConfigFile: (title) => DangoFbtEngineSession.pickOfficialConfigFileAuto(title),
+  pickOfficialConfigFile: (title) => FileDialog.openFile({
+    title,
+    filters: [{ name: "SlimeVR", extensions: ["yml", "yaml", "json"] }],
+  }),
   async discoverOfficialConfigs() {
     const raw = await DangoFbtEngineSession.discoverOfficialConfigsAuto();
     return parseDiscoveredConfigs(raw);
