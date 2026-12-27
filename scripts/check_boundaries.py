@@ -34,17 +34,33 @@ def is_test_ts_file(path: Path) -> bool:
     return ".test." in name or ".spec." in name
 
 
-def strip_line_comment(line: str) -> str:
+def strip_ts_comments(line: str, in_block_comment: bool) -> tuple[str, bool]:
+    out: list[str] = []
     in_single = False
     in_double = False
     in_tick = False
     escaped = False
-    for idx, ch in enumerate(line):
-        if escaped:
-            escaped = False
+    idx = 0
+    length = len(line)
+    while idx < length:
+        if in_block_comment:
+            end = line.find("*/", idx)
+            if end == -1:
+                break
+            in_block_comment = False
+            out.append(" ")
+            idx = end + 2
             continue
-        if ch == "\\":
+        ch = line[idx]
+        if escaped:
+            out.append(ch)
+            escaped = False
+            idx += 1
+            continue
+        if ch == "\\" and (in_single or in_double or in_tick):
+            out.append(ch)
             escaped = True
+            idx += 1
             continue
         if ch == "'" and not in_double and not in_tick:
             in_single = not in_single
@@ -53,9 +69,15 @@ def strip_line_comment(line: str) -> str:
         elif ch == "`" and not in_single and not in_double:
             in_tick = not in_tick
         elif ch == "/" and not in_single and not in_double and not in_tick:
-            if idx + 1 < len(line) and line[idx + 1] == "/":
-                return line[:idx]
-    return line
+            if idx + 1 < length and line[idx + 1] == "/":
+                break
+            if idx + 1 < length and line[idx + 1] == "*":
+                in_block_comment = True
+                idx += 2
+                continue
+        out.append(ch)
+        idx += 1
+    return "".join(out), in_block_comment
 
 
 def check_ts_file(path: Path, rel: Path, page_dirs: set[str]) -> list[str]:
@@ -67,8 +89,9 @@ def check_ts_file(path: Path, rel: Path, page_dirs: set[str]) -> list[str]:
     in_ui = len(parts) >= 2 and parts[0] == "src" and parts[1] == "ui"
     own_page = parts[2] if in_pages and len(parts) >= 4 else None
 
+    in_block_comment = False
     for lineno, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        code = strip_line_comment(raw_line)
+        code, in_block_comment = strip_ts_comments(raw_line, in_block_comment)
         loc = f"{rel.as_posix()}:{lineno}"
 
         if (in_pages or in_ui) and RAW_HEX_RE.search(code):

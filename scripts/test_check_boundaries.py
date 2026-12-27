@@ -64,6 +64,22 @@ class CheckBoundariesTests(unittest.TestCase):
         tags = {v.split("]", 1)[0].split("[", 1)[1] for v in violations}
         self.assertEqual(tags, {"no-prop-destructure", "no-react-hooks", "no-browser-dom"})
 
+    def test_ignores_block_and_jsdoc_comments_but_catches_code_after_comment(self) -> None:
+        violations = self._run_on_tree({
+            "src/lib/sample.ts": (
+                "/**\n"
+                " * Tracks velocity over a 500 ms sliding window. Combines deltas.\n"
+                " * Also ignores document.title and useState() inside JSDoc.\n"
+                " */\n"
+                "export const ok = 1;\n"
+                "/* inline */ export const bad = window.innerWidth;\n"
+                "return/* glued */document.body;\n"
+            ),
+        })
+        self.assertEqual(len(violations), 2)
+        self.assertIn("src/lib/sample.ts:6: [no-browser-dom]", violations[0])
+        self.assertIn("src/lib/sample.ts:7: [no-browser-dom]", violations[1])
+
     def test_catches_rust_glob_reexport(self) -> None:
         violations = self._run_on_tree({
             "crates/dangofbt-domain/src/lib.rs": "pub use sub::*;\n",
