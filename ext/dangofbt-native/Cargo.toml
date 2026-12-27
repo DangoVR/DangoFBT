@@ -84,7 +84,7 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "config-import",
 ] }
 # Match the registry crates linked by the release CLI's generated runner.
-nsh-core = "=0.11.0"
+nsh-core = "=0.11.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -102,8 +102,8 @@ dangofbt-host = { path = "../../crates/dangofbt-host", default-features = false,
     "discord-rpc",
     "gamepad",
 ] }
-nsh-package = "=0.11.0"
-nsh-updater = "=0.11.0"
+nsh-package = "=0.11.1"
+nsh-updater = "=0.11.1"
 serialport = { version = "4", default-features = false }
 sha2 = "0.11"
 ureq = { version = "~3.5.2", features = ["platform-verifier", "socks-proxy"] }
@@ -119,15 +119,15 @@ x11 = { version = "2.21", features = ["xlib"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 dangofbt-viewport-nshm = { path = "../dangofbt-viewport-nshm", optional = true }
 dangofbt-steamvr-nshm = { path = "../dangofbt-steamvr-nshm", optional = true }
-nsh-base = { version = "=0.11.0", default-features = false, optional = true }
+nsh-base = { version = "=0.11.1", default-features = false, optional = true }
 # `updater` + `net`: without both, `UpdaterOverNetwork::host` returns `None`
 # (`network?` in nsh-engine) and installing an extension fails with
 # "this build runs no extension packages". `websocket`: the `websocket` module
 # extensions use to reach a companion app on loopback (`docs/PLUGINS.md`).
-nsh-windows-app = { version = "=0.11.0", default-features = false, optional = true, features = [
+nsh-windows-app = { version = "=0.11.1", default-features = false, optional = true, features = [
     "js", "svg", "media", "webp", "updater", "net", "websocket",
 ] }
-nsh-platform-windows = { version = "=0.11.0", default-features = false, optional = true }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, optional = true }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -139,10 +139,10 @@ windows = { version = "0.62", default-features = false, features = [
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
 ndk-context = "0.1"
-nsh_platform_android = { package = "nsh-platform-android", version = "=0.11.0", default-features = false }
+nsh_platform_android = { package = "nsh-platform-android", version = "=0.11.1", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 wuff = "0.2.10"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
-nsh-engine = "=0.11.0"
+nsh-engine = "=0.11.1"

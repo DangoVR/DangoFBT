@@ -1,3 +1,0 @@
-include = [
-    { path = "../target/nsh-gpu.toml", optional = true },
-]

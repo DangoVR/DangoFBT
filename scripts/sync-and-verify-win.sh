@@ -60,7 +60,7 @@ fi
 
 step "rsync -> $win_mirror"
 sha="$(git -C "$repo_root" rev-parse --short HEAD)"
-# Only remove paths from prior syncs, never Windows-only files.
+# Only remove previously synced sources and the retired NSH packaging overrides.
 manifest="$win_mirror/.dangofbt-mirror-files"
 files="$(mktemp)"
 trap 'rm -f "$files"' EXIT
@@ -79,6 +79,8 @@ rsync -a --from0 --files-from="$files" --delete-missing-args \
   --exclude=.git --exclude=.codegraph --exclude=.dangofbt-mirror-files \
   --exclude=target --exclude=.nsh --exclude=node_modules \
   "$repo_root/" "$win_mirror/"
+rm -rf -- "$win_mirror/target/nsh-gpu"
+rm -f -- "$win_mirror/target/nsh-gpu.toml"
 cp "$files" "$manifest"
 echo "$sha" > "$stamp"
 echo "Stamped .dangofbt-git-sha: $sha"

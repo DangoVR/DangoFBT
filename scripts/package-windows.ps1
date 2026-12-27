@@ -693,16 +693,12 @@ $stagedFont = Join-Path $native.target_directory 'NotoSansSC-UI[wght].ttf'
 $runtime = Join-Path $native.target_directory 'release\dangofbt_native.dll'
 
 Write-Host "`n== build Windows desktop runtime" -ForegroundColor Cyan
-& "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
 try {
     $env:DANGOFBT_PACKAGE_TTF = $stagedFont
     & $CargoExe rustc --locked --release --manifest-path $nativeManifest --lib --crate-type cdylib --features windows-desktop
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Remove-Item Env:DANGOFBT_PACKAGE_TTF -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath "target\nsh-gpu.toml") {
-        Remove-Item -LiteralPath "target\nsh-gpu.toml" -Force
-    }
 }
 
 $updaterHelperStaged = $null

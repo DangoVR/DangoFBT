@@ -293,12 +293,17 @@ fn main() {
     let repo_root = repo_root_from(&dir);
     emit_build_metadata(&repo_root);
 
+    let font_path = repo_root.join("assets/fonts/NotoSansSC-UI[wght].woff2");
+    println!("cargo:rerun-if-changed={}", font_path.display());
+    println!(
+        "cargo:rustc-env=DANGOFBT_NOTO_WOFF2={}",
+        font_path.display()
+    );
+
     #[cfg(windows)]
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
         println!("cargo:rerun-if-env-changed=DANGOFBT_PACKAGE_TTF");
         if let Some(path) = env::var_os("DANGOFBT_PACKAGE_TTF") {
-            let font_path = repo_root.join("assets/fonts/NotoSansSC-UI[wght].woff2");
-            println!("cargo:rerun-if-changed={}", font_path.display());
             let font = fs::read(&font_path).expect("read Noto Sans SC");
             let ttf = wuff::decompress_woff2(&font).expect("decode Noto Sans SC");
             fs::write(path, ttf).expect("stage Noto Sans SC for DirectWrite");

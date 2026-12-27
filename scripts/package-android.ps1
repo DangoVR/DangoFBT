@@ -285,7 +285,7 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
 Write-Host "ANDROID_HOME=$($env:ANDROID_HOME)" -ForegroundColor DarkGray
 Write-Host "ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME)" -ForegroundColor DarkGray
 
-# NSH 0.11.0 skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
+# NSH 0.11.x skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
 # packaging when a native dependency is filtered out via `targets` in nsh.json.
 if (-not (Test-Path -LiteralPath ".nsh\tsconfig.json" -PathType Leaf) -or
     -not (Test-Path -LiteralPath ".nsh\types\nsh\globals.d.ts" -PathType Leaf) -or

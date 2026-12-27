@@ -222,8 +222,8 @@ pub(crate) fn enforce_before_launch(fallback_app_id: &str) {
         }
     }
 
-    // Primary still holds the lock after waiting: exit cleanly without entering
-    // `updates::launch()` and corrupting pending extension trials.
+    // The primary still holds the lock. Leave package selection and GTK
+    // activation to that process even if its D-Bus name isn't ready yet.
     std::process::exit(0);
 }
 

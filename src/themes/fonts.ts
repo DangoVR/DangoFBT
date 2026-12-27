@@ -1,6 +1,5 @@
 import { platform, type OS } from "nsh";
 import lexend from "../../assets/fonts/Lexend[HEXP,wght].woff2";
-import notoSansScUi from "../../assets/fonts/NotoSansSC-UI[wght].woff2";
 import openDyslexic from "../../assets/fonts/OpenDyslexic-Regular.woff";
 import "../../assets/fonts/OpenDyslexic-Bold.woff";
 import "../../assets/fonts/OpenDyslexic-Italic.woff";
@@ -11,6 +10,8 @@ function quoteFamily(name: string): string {
   return /\s/.test(name) && !/^["'].*["']$/.test(name) ? `"${name}"` : name;
 }
 
+// The native registry loads the TTF on Windows desktop and the WOFF2 elsewhere.
+const notoSansScUi = "Noto Sans SC UI";
 const scAlternatives = '"Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
 export const DANGOFBT_SANS_FALLBACK = `${quoteFamily(notoSansScUi)}, ${scAlternatives}`;
 
@@ -19,7 +20,6 @@ export const WINDOWS_MONO_STACK = '"Cascadia Mono", "Consolas", "Noto Sans Mono 
 const customPrimaries = { OpenDyslexic: openDyslexic, Lexend: lexend, Ubuntu: ubuntu };
 const withFallback = (primary: string): string => `${quoteFamily(primary)}, ${DANGOFBT_SANS_FALLBACK}`;
 
-/** Importing this module registers the bundled faces before the first frame. */
 export const DANGOFBT_FONTS = {
   poppins: DANGOFBT_SANS_FALLBACK,
   OpenDyslexic: withFallback(customPrimaries.OpenDyslexic),
