@@ -307,6 +307,7 @@ public final class TrackingForegroundService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void stopForegroundCompat() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -370,6 +371,7 @@ public final class TrackingForegroundService extends Service {
         manager.createNotificationChannel(channel);
     }
 
+    @SuppressWarnings("deprecation")
     private static Notification buildNotificationFor(Context context) {
         ensureNotificationChannel(context);
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O

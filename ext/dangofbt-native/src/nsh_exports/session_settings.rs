@@ -319,6 +319,7 @@ impl DangoFbtEngineSession {
         Ok(self.get_preferences_impl())
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn set_pending_app_update_impl(
         &mut self,
         pending: Option<(&str, &str)>,

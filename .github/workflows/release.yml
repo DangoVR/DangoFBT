@@ -110,7 +110,7 @@ jobs:
       archive_public_key: ${{ steps.meta.outputs.archive_public_key }}
     steps:
       - name: Checkout reviewed revision
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
           fetch-depth: 1
@@ -198,7 +198,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload extracted release notes
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: dist/notes/
@@ -211,7 +211,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout exact validated commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
@@ -336,7 +336,7 @@ jobs:
           }
 
       - name: Upload unsigned Windows staging outputs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows-unsigned
           path: dist/windows-unsigned/
@@ -349,7 +349,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout exact validated commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
@@ -513,7 +513,7 @@ jobs:
           cp .nsh/out/DangoFBT.flatpak "dist/linux/DangoFBT-${VERSION}-linux-x86_64.flatpak"
 
       - name: Upload Linux release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux
           path: dist/linux/
@@ -527,7 +527,7 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - name: Checkout exact validated commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
@@ -635,7 +635,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf dist/macos-unsigned/DangoFBT-unsigned.app.tar.gz -C .nsh/out DangoFBT.app
 
       - name: Upload unsigned macOS .app bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos-unsigned
           path: dist/macos-unsigned/
@@ -649,7 +649,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout exact validated commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
@@ -809,7 +809,7 @@ jobs:
           Copy-Item -LiteralPath $apk.FullName -Destination "dist\android-unsigned\DangoFBT-unsigned.apk" -Force
 
       - name: Upload unsigned Android APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-android-unsigned
           path: dist/android-unsigned/
@@ -823,7 +823,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout exact validated commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
@@ -896,7 +896,7 @@ jobs:
         run: scripts/package-server.sh --out dist/server
 
       - name: Upload headless server artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-server
           path: dist/server/
@@ -914,7 +914,7 @@ jobs:
     environment: release-sign
     steps:
       - name: Checkout trusted workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -929,7 +929,7 @@ jobs:
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
 
       - name: Download unsigned Windows staging data
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-windows-unsigned
           path: staging/win
@@ -1187,7 +1187,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload verified Windows release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
           path: dist/windows/
@@ -1202,7 +1202,7 @@ jobs:
     environment: release-sign
     steps:
       - name: Checkout trusted workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -1216,7 +1216,7 @@ jobs:
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
 
       - name: Download unsigned macOS .app bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-macos-unsigned
           path: staging/macos
@@ -1314,7 +1314,7 @@ jobs:
           rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/DangoFBT-notarize.zip"
 
       - name: Upload signed macOS release artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos
           path: dist/macos/
@@ -1329,7 +1329,7 @@ jobs:
     environment: release-sign
     steps:
       - name: Download unsigned Android APK
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-android-unsigned
           path: staging/android
@@ -1366,7 +1366,7 @@ jobs:
           "$build_tools/apksigner" verify --verbose "$final_apk"
 
       - name: Upload signed Android release artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-android
           path: dist/android/
@@ -1397,7 +1397,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout trusted workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -1411,40 +1411,40 @@ jobs:
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
 
       - name: Download release notes (isolated)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: artifacts/notes
 
       - name: Download signed Windows artifacts (isolated)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-windows
           path: artifacts/windows-signed
 
       - name: Download Linux artifacts (isolated)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-linux
           path: artifacts/linux
 
       - name: Download optional signed macOS artifacts (isolated)
         if: needs.sign-macos.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-macos
           path: artifacts/macos-signed
 
       - name: Download optional signed Android artifacts (isolated)
         if: needs.sign-android.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-android
           path: artifacts/android-signed
 
       - name: Download optional server artifacts (isolated)
         if: needs.build-server.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-server
           path: artifacts/server
@@ -1565,7 +1565,7 @@ jobs:
           PY
 
       - name: Upload staged release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staged-release-candidate
           path: staging/bundle/
@@ -1640,7 +1640,7 @@ jobs:
       actions: read
     steps:
       - name: Checkout trusted workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -1705,14 +1705,14 @@ jobs:
 
       - name: Download staged release candidate (current run)
         if: inputs.promote_run_id == ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: staged-release-candidate
           path: candidate
 
       - name: Download staged release candidate (prior run, zero rebuild)
         if: inputs.promote_run_id != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: staged-release-candidate
           run-id: ${{ inputs.promote_run_id }}

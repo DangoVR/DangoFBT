@@ -638,6 +638,13 @@ main() {
     _PACKAGE_WORK_DIR="$work"
     trap cleanup_work_dir EXIT
 
+    # NSH 0.11.0 skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
+    # packaging when a native dependency is filtered out via `targets` in nsh.json.
+    if [ ! -f .nsh/tsconfig.json ] || [ ! -f .nsh/types/nsh/globals.d.ts ] || [ ! -f .nsh/types/dangofbt-native.d.ts ]; then
+      step "nsh build . --release (generate .nsh/tsconfig.json and .nsh/types)"
+      nsh build . --release --out "$work/nsh-types-warmup"
+    fi
+
     step "nsh package ${pkg_args[*]}"
     nsh package "${pkg_args[@]}"
 
