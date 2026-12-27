@@ -180,7 +180,7 @@ If a game binds a tracker to the wrong spot, open the **Game offsets** tab in **
 
 1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons beside it. Turn on **Close-up** to isolate one point.
 2. Move the solid preview dot up to 15 cm in either direction on each axis. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh.
-3. Use the quick **Full Reset**, **Yaw Reset**, and **Mounting Calibration** buttons in the preview header or top card in Settings at any time without discarding your unsaved draft.
+3. Use the quick **Full Reset**, **Yaw Reset**, and **Mounting Calibration** buttons in the editor header at any time without discarding your unsaved draft.
 4. Turn on **Use game offsets** to try changes in the game as you drag, and switch it off to compare with the original positions. Select **Save offsets** to keep the values for this user profile, or **Cancel** to discard unsaved changes. Navigating away with unsaved edits prompts you to **Save & switch**, **Discard & switch**, or **Cancel**. You can switch back to the game or close the SteamVR dashboard without leaving the editor.
 5. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
@@ -190,10 +190,10 @@ Game offsets leave your physical skeleton, VMC output, and motion recordings unc
 
 ### Adjust game proportions
 
-In VRChat's **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. **Knee height**, **Chest length**, and **Elbow position** each allow adjustments from -10 to +10 cm. Start with small changes and check **Live** before you save.
+In VRChat's **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. **Knee height**, **Ankle height**, **Ankle forward / back**, **Chest length**, and **Elbow position** each allow adjustments from -10 to +10 cm. Start with small changes and check **Live** before you save.
 
-- **Leg proportions.** Adjust **Total leg length** (75% to 125%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm moves 3 cm from the thigh to the shin without changing the total.
-- **Torso proportions.** Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
+- **Leg proportions.** Adjust **Total leg length** (75% to 125%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm moves 3 cm from the thigh to the shin without changing the total. **Ankle height** shifts the ankle along the shin and **Ankle forward / back** moves it toward or away from the toes without moving the hip or knee.
+- **Torso proportions.** Adjust **Torso length** (75% to 125%) independently of leg length to shift the hip, knees, and ankles together without forcing knee bend. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
 - **Arm proportions.** Adjust **Total arm length** if the avatar's reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. When the wrist is beyond reach, the game arm extends toward it and the editor shows the gap while the controller stays in place. If wrist tracking drops out, that elbow moves back to the physical pose over a short transition, and moves back when tracking returns.
 
 Try shifting your weight, taking a step, and kneeling. DangoFBT prioritizes a planted foot or a supporting knee and reduces the adjustment if the contacts conflict.
@@ -208,7 +208,7 @@ Turn **Binding point offsets** back on to move each tracker relative to its adju
 
 Enable **Receive avatar information** under **Settings → VRChat OSC**. When DangoFBT recognizes the avatar, choose **Save for this avatar** to keep a separate set of proportions. This works even if you send trackers through SteamVR. The switches and all eight binding offsets remain shared across avatars in your user profile.
 
-- **Save for this avatar.** Saves the seven proportions. Changes to shared switches and binding offsets stay in the draft until you save those too.
+- **Save for this avatar.** Saves the ten proportions. Changes to shared switches and binding offsets stay in the draft until you save those too.
 - **Edit general proportions.** Lets you change the default without deleting the current avatar's settings. After saving, an avatar with its own proportions still uses them.
 - **Saved avatar profiles.** Copies proportions into the draft or deletes a saved set. Deleting the active set restores the general proportions.
 - **Switching avatars.** Save before switching avatars because a switch discards unsaved edits. An unknown avatar uses the general proportions. **Clear recognition** returns to those proportions without deleting any saved set or turning off reception. Use it if you disconnect a manually configured client.
