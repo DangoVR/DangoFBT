@@ -593,6 +593,7 @@ settings-routing-hands-question = 要將這隻手的資料傳送至 SteamVR 嗎�
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部追蹤器
 settings-routing-skeletal_hands = 將這隻手的資料傳送至 SteamVR 以追蹤手指。相容的控制器仍可正常操作，並為未追蹤的關節提供資料。
+settings-routing-legs-foot_merge_note = 對於虛擬追蹤器輸出，每條腿的小腿（腳踝）與腳部追蹤器會融合為一個腳部追蹤器輸出，因此輸出的虛擬追蹤器數量可能少於實際佩戴數量。VMC 仍會分別輸出小腿與腳部骨骼。
 settings-routing-virtual_hand_suppressed-note = 控制器追蹤回退時，手指追蹤仍可用。控制器中斷連線後，需要同側的手腕 IMU 和至少一個手指感測器才能啟用虛擬手。
 
 ## SteamVR / Monado output settings
@@ -609,10 +610,19 @@ settings-driver-status-badge-connected = 已連接
 settings-driver-status-badge-waiting = 等待中
 settings-driver-status-badge-disabled = 關閉
 settings-driver-status-badge-unavailable = 無法使用
+settings-driver-status-badge-not_sending = 未傳送
 settings-driver-status-connection-connected = 驅動程式已連接並接收追蹤器資訊。
+settings-driver-status-connection-input_only = 虛擬追蹤器輸出已關閉，頭顯與控制器輸入仍可使用。
+settings-driver-status-connection-no_trackers = 驅動程式已連接，但目前未輸出任何虛擬追蹤器。
 settings-driver-status-connection-waiting = 等待 SteamVR/Monado 透過 SlimeVR 驅動程式連接追蹤器。
 settings-driver-status-connection-disabled = 已關閉，不使用此方法連接。
 settings-driver-status-connection-unavailable = 輸出方法在此平台上無法使用。
+settings-driver-status-trackers = 輸出追蹤器
+settings-driver-status-trackers-count = { $count } 個虛擬追蹤器
+settings-driver-status-trackers-off = 已關閉向 SteamVR 傳送追蹤器，頭顯與控制器輸入仍可使用。
+settings-driver-status-trackers-empty-auto = 目前沒有可自動輸出的虛擬追蹤器，請檢查追蹤器部位分配與「骨骼路由」。
+settings-driver-status-trackers-empty-manual = 目前沒有可輸出的虛擬追蹤器，請檢查「骨骼路由」中已選骨骼與手部追蹤設定。
+settings-driver-foot_merge_note = 每條腿的小腿（腳踝）與腳部追蹤器會融合為一個腳部追蹤器輸出，因此 SteamVR / Monado 顯示的追蹤器數量可能少於實際佩戴數量。
 settings-driver-bones = 傳送的骨骼
 settings-driver-bones-description = 在骨骼路由中，哪些骨骼會以此方法輸出。
 settings-driver-bones-link = 開啟骨骼路由

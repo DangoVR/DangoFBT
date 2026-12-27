@@ -596,6 +596,7 @@ settings-routing-hands-question = Να σταλούν τα δεδομένα αυ
 settings-routing-hands-warning-cancel = Ακύρωση
 settings-routing-hands-warning-done = Δρομολόγηση χεριών
 settings-routing-skeletal_hands = Για παρακολούθηση των δαχτύλων, στείλτε τα δεδομένα του χεριού στο SteamVR. Τα συμβατά χειριστήρια διατηρούν τις λειτουργίες τους και παρέχουν δεδομένα για τις αρθρώσεις που δεν παρακολουθούνται.
+settings-routing-legs-foot_merge_note = Για εξόδους εικονικών ανιχνευτών, οι ανιχνευτές αστραγάλου (κνήμης) και ποδιού συνδυάζονται σε έναν ανιχνευτή ποδιού ανά πόδι, οπότε ενδέχεται να στέλνονται λιγότεροι από όσους φοράτε. Το VMC εξακολουθεί να στέλνει κνήμη και πόδι ξεχωριστά.
 settings-routing-virtual_hand_suppressed-note = Η παρακολούθηση δακτύλων συνεχίζεται κατά την εφεδρική παρακολούθηση χειριστηρίου. Χωρίς χειριστήριο, το εικονικό χέρι χρειάζεται IMU στον καρπό και αισθητήρα σε δάκτυλο του ίδιου χεριού.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,23 @@ settings-driver-status-badge-connected = Συνδεδεμένο
 settings-driver-status-badge-waiting = Αναμονή
 settings-driver-status-badge-disabled = Ανενεργό
 settings-driver-status-badge-unavailable = Μη διαθέσιμο
+settings-driver-status-badge-not_sending = Δεν στέλνει
 settings-driver-status-connection-connected = Ένα πρόγραμμα οδήγησης είναι συνδεδεμένο και λαμβάνει τους ανιχνευτές σας.
+settings-driver-status-connection-input_only = Η έξοδος εικονικών ανιχνευτών είναι απενεργοποιημένη· η είσοδος headset και χειριστηρίων παραμένει ενεργή.
+settings-driver-status-connection-no_trackers = Ένα πρόγραμμα οδήγησης είναι συνδεδεμένο, αλλά δεν αποστέλλονται εικονικοί ανιχνευτές.
 settings-driver-status-connection-waiting = Αναμονή για σύνδεση του SteamVR ή του Monado μέσω του προγράμματος οδήγησης SlimeVR.
 settings-driver-status-connection-disabled = Είναι απενεργοποιημένο, οπότε τίποτα δεν μπορεί να συνδεθεί.
 settings-driver-status-connection-unavailable = Αυτή η έξοδος δεν υπάρχει σε αυτή την πλατφόρμα.
+settings-driver-status-trackers = Εικονικοί ανιχνευτές
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 εικονικός ανιχνευτής
+    *[other] { $count } εικονικοί ανιχνευτές
+    }
+settings-driver-status-trackers-off = Η έξοδος ανιχνευτών προς το SteamVR είναι απενεργοποιημένη. Η είσοδος headset και χειριστηρίων παραμένει ενεργή.
+settings-driver-status-trackers-empty-auto = Δεν υπάρχουν διαθέσιμοι εικονικοί ανιχνευτές για αυτόματη αποστολή. Ελέγξτε τις αντιστοιχίσεις ανιχνευτών και τη «Δρομολόγηση οστών».
+settings-driver-status-trackers-empty-manual = Δεν αποστέλλονται εικονικοί ανιχνευτές αυτή τη στιγμή. Ελέγξτε τα επιλεγμένα οστά στη «Δρομολόγηση οστών» και τις ρυθμίσεις παρακολούθησης χεριών.
+settings-driver-foot_merge_note = Οι ανιχνευτές αστραγάλου (κνήμης) και ποδιού συνδυάζονται σε έναν ανιχνευτή ποδιού ανά πόδι, οπότε το SteamVR / Monado μπορεί να εμφανίζει λιγότερους ανιχνευτές από όσους φοράτε.
 settings-driver-bones = Απεσταλμένα οστά
 settings-driver-bones-description = Τα οστά που στέλνει αυτή η έξοδος ρυθμίζονται στη Δρομολόγηση οστών.
 settings-driver-bones-link = Άνοιγμα Δρομολόγησης οστών

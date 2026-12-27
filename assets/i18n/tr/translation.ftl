@@ -595,6 +595,7 @@ settings-routing-hands-question = Bu el SteamVR'a yönlendirilsin mi?
 settings-routing-hands-warning-cancel = İptal
 settings-routing-hands-warning-done = Elleri yönlendir
 settings-routing-skeletal_hands = Parmak takibi için eli SteamVR'a yönlendirin. Uyumlu kontrolcülerin işlevleri korunur ve bu kontrolcüler takip edilmeyen eklemlerin verilerini sağlar.
+settings-routing-legs-foot_merge_note = Sanal takipçi çıkışlarında her bacak için ayak bileği (alt bacak) ve ayak takipçileri tek bir ayak takipçisinde birleştirilir; bu nedenle taktığınızdan daha az sanal takipçi gönderilebilir. VMC alt bacak ve ayak kemiklerini ayrı göndermeye devam eder.
 settings-routing-virtual_hand_suppressed-note = Kontrolcü takip yedeği devredeyken parmak takibi devam eder. Kontrolcü yoksa sanal el için aynı elde bir bilek IMU’su ve bir parmak sensörü gerekir.
 
 ## SteamVR / Monado output settings
@@ -611,10 +612,19 @@ settings-driver-status-badge-connected = Bağlı
 settings-driver-status-badge-waiting = Bekleniyor
 settings-driver-status-badge-disabled = Kapalı
 settings-driver-status-badge-unavailable = Kullanılamıyor
+settings-driver-status-badge-not_sending = Gönderilmiyor
 settings-driver-status-connection-connected = Bir sürücü bağlı ve takipçilerinizi alıyor.
+settings-driver-status-connection-input_only = Sanal takipçi çıkışı kapalı; başlık ve kontrolcü girişi aktif kalır.
+settings-driver-status-connection-no_trackers = Sürücü bağlı ancak sanal takipçi gönderilmiyor.
 settings-driver-status-connection-waiting = SteamVR veya Monado'nun SlimeVR sürücüsü üzerinden bağlanması bekleniyor.
 settings-driver-status-connection-disabled = Kapalı olduğu için hiçbir şey bağlanamıyor.
 settings-driver-status-connection-unavailable = Bu çıkış bu platformda mevcut değil.
+settings-driver-status-trackers = Sanal takipçiler
+settings-driver-status-trackers-count = { $count } sanal takipçi
+settings-driver-status-trackers-off = SteamVR'a takipçi çıkışı kapalı. Başlık ve kontrolcü girişi aktif kalır.
+settings-driver-status-trackers-empty-auto = Otomatik gönderilebilecek sanal takipçi yok. Takipçi atamalarını ve «Kemik Yönlendirme» ayarlarını kontrol edin.
+settings-driver-status-trackers-empty-manual = Şu anda gönderilen sanal takipçi yok. «Kemik Yönlendirme» içindeki seçili kemikleri ve el takibi ayarlarını kontrol edin.
+settings-driver-foot_merge_note = Her bacak için ayak bileği (alt bacak) ve ayak takipçileri tek bir ayak takipçisinde birleştirilir; bu nedenle SteamVR / Monado taktığınızdan daha az takipçi gösterebilir.
 settings-driver-bones = Gönderilen kemikler
 settings-driver-bones-description = Bu çıkışın hangi kemikleri göndereceği Kemik Yönlendirme bölümünde yapılandırılır.
 settings-driver-bones-link = Kemik Yönlendirme'yi Aç

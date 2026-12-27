@@ -593,6 +593,7 @@ settings-routing-hands-question = 이 손을 SteamVR로 라우팅할까요?
 settings-routing-hands-warning-cancel = 취소
 settings-routing-hands-warning-done = 손 라우팅
 settings-routing-skeletal_hands = 손가락을 트래킹하려면 해당 손을 SteamVR로 라우팅하세요. 호환 컨트롤러는 기존 조작 기능을 유지하고 트래킹되지 않는 관절의 데이터를 제공합니다.
+settings-routing-legs-foot_merge_note = 가상 트래커 출력에서는 각 다리의 종아리(발목)와 발 트래커가 하나의 발 트래커로 통합되므로 착용한 수보다 적은 가상 트래커가 출력될 수 있습니다. VMC는 종아리와 발 본을 계속 따로 전송합니다.
 settings-routing-virtual_hand_suppressed-note = 컨트롤러 트래킹 폴백 중에도 손가락 트래킹은 계속됩니다. 컨트롤러 없이 가상 손을 사용하려면 같은 손에 손목 IMU와 손가락 센서가 필요합니다.
 
 ## SteamVR / Monado output settings
@@ -609,10 +610,19 @@ settings-driver-status-badge-connected = 연결됨
 settings-driver-status-badge-waiting = 대기 중
 settings-driver-status-badge-disabled = 꺼짐
 settings-driver-status-badge-unavailable = 사용 불가
+settings-driver-status-badge-not_sending = 전송 안 함
 settings-driver-status-connection-connected = 드라이버가 연결되어 트래커 데이터를 수신하고 있습니다.
+settings-driver-status-connection-input_only = 가상 트래커 출력은 꺼져 있으며 헤드셋과 컨트롤러 입력은 유지됩니다.
+settings-driver-status-connection-no_trackers = 드라이버가 연결되었지만 전송 중인 가상 트래커가 없습니다.
 settings-driver-status-connection-waiting = SlimeVR 드라이버를 통해 SteamVR 또는 Monado가 연결되기를 기다리는 중입니다.
 settings-driver-status-connection-disabled = 꺼져 있으므로 연결할 수 없습니다.
 settings-driver-status-connection-unavailable = 이 플랫폼에는 해당 출력이 없습니다.
+settings-driver-status-trackers = 가상 트래커
+settings-driver-status-trackers-count = 가상 트래커 { $count }개
+settings-driver-status-trackers-off = SteamVR로의 트래커 출력이 꺼져 있습니다. 헤드셋과 컨트롤러 입력은 유지됩니다.
+settings-driver-status-trackers-empty-auto = 자동으로 전송할 가상 트래커가 없습니다. 트래커 부위 할당과 본 라우팅을 확인하세요.
+settings-driver-status-trackers-empty-manual = 현재 전송 중인 가상 트래커가 없습니다. 본 라우팅의 선택된 본과 손 추적 설정을 확인하세요.
+settings-driver-foot_merge_note = 각 다리의 종아리(발목)와 발 트래커는 하나의 발 트래커로 통합되므로 SteamVR / Monado에 표시되는 트래커 수가 착용한 수보다 적을 수 있습니다.
 settings-driver-bones = 전송할 본
 settings-driver-bones-description = 이 출력에서 전송할 본은 본 라우팅에서 설정합니다.
 settings-driver-bones-link = 본 라우팅 열기

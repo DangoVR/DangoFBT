@@ -597,6 +597,7 @@ settings-routing-hands-question = Usmjeriti podatke ove šake u SteamVR?
 settings-routing-hands-warning-cancel = Odustani
 settings-routing-hands-warning-done = Usmjeri šake
 settings-routing-skeletal_hands = Za praćenje prstiju usmjerite podatke šake u SteamVR. Kompatibilni kontroleri zadržavaju svoje funkcije i šalju podatke o zglobovima koji se ne prate.
+settings-routing-legs-foot_merge_note = Za izlaze virtualnih trakera trakeri gležnja (potkoljenice) i stopala spajaju se u jedan traker stopala po nozi, pa se može slati manje virtualnih trakera nego što ih nosite. VMC i dalje šalje kosti potkoljenice i stopala odvojeno.
 settings-routing-virtual_hand_suppressed-note = Praćenje prstiju nastavlja se tijekom zamjenskog praćenja kontrolera. Bez kontrolera virtualna šaka treba IMU na zapešću i senzor na prstu iste ruke.
 
 ## SteamVR / Monado output settings
@@ -613,10 +614,23 @@ settings-driver-status-badge-connected = Povezano
 settings-driver-status-badge-waiting = Čekanje
 settings-driver-status-badge-disabled = Isključeno
 settings-driver-status-badge-unavailable = Nedostupno
+settings-driver-status-badge-not_sending = Ne šalje se
 settings-driver-status-connection-connected = Upravljački program je povezan i prima vaše trackere.
+settings-driver-status-connection-input_only = Izlaz virtualnih trakera je isključen; unos naglavnika i kontrolera ostaje aktivan.
+settings-driver-status-connection-no_trackers = Upravljački program je povezan, ali se ne šalju virtualni trakeri.
 settings-driver-status-connection-waiting = Čeka se povezivanje SteamVR-a ili Monada putem SlimeVR upravljačkog programa.
 settings-driver-status-connection-disabled = Isključeno je, pa se ništa ne može povezati.
 settings-driver-status-connection-unavailable = Ovaj izlaz ne postoji na ovoj platformi.
+settings-driver-status-trackers = Virtualni trakeri
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtualni traker
+    *[other] { $count } virtualnih trakera
+    }
+settings-driver-status-trackers-off = Slanje trakera u SteamVR je isključeno. Unos naglavnika i kontrolera ostaje aktivan.
+settings-driver-status-trackers-empty-auto = Trenutačno nema dostupnih virtualnih trakera za automatsko slanje. Provjerite dodjelu trakera i «Usmjeravanje kosti».
+settings-driver-status-trackers-empty-manual = Trenutačno se ne šalju virtualni trakeri. Provjerite odabrane kosti u «Usmjeravanje kosti» i postavke praćenja ruku.
+settings-driver-foot_merge_note = Trakeri gležnja (potkoljenice) i stopala spajaju se u jedan traker stopala po nozi, pa SteamVR / Monado može prikazivati manje trakera nego što ih nosite.
 settings-driver-bones = Poslane kosti
 settings-driver-bones-description = Koje kosti ovaj izlaz šalje podešava se u Usmjeravanju kosti.
 settings-driver-bones-link = Otvori Usmjeravanje kosti

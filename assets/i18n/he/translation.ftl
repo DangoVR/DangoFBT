@@ -596,6 +596,7 @@ settings-routing-hands-question = לנתב את נתוני היד הזו ל-Stea
 settings-routing-hands-warning-cancel = ביטול
 settings-routing-hands-warning-done = נתב ידיים
 settings-routing-skeletal_hands = למעקב אחר האצבעות, נתבו את נתוני היד ל-SteamVR. אמצעי השליטה בבקר תואם ממשיכים לפעול, והבקר מספק נתונים על המפרקים שאינם במעקב.
+settings-routing-legs-foot_merge_note = בפלטים של גששים וירטואליים, גששי הקרסול (שוק) וכף הרגל משולבים לגשש רגל אחד לכל רגל, כך שייתכן שיישלחו פחות גששים וירטואליים ממספר הגששים שעליך. VMC ממשיך לשלוח את עצמות השוק והרגל בנפרד.
 settings-routing-virtual_hand_suppressed-note = מעקב האצבעות נמשך גם במצב גיבוי למעקב אחר הבקר. ללא בקר, יד וירטואלית דורשת IMU על פרק כף היד וחיישן על אצבע של אותה יד.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,24 @@ settings-driver-status-badge-connected = מחובר
 settings-driver-status-badge-waiting = ממתין
 settings-driver-status-badge-disabled = כבוי
 settings-driver-status-badge-unavailable = לא זמין
+settings-driver-status-badge-not_sending = לא נשלח
 settings-driver-status-connection-connected = מנהל התקן מחובר ומקבל את הגששים שלכם.
+settings-driver-status-connection-input_only = פלט הגששים הווירטואליים כבוי; קלט המשקפת והבקרים נשאר פעיל.
+settings-driver-status-connection-no_trackers = מנהל התקן מחובר, אך לא נשלחים גששים וירטואליים.
 settings-driver-status-connection-waiting = ממתין לחיבור של SteamVR או Monado דרך מנהל ההתקן של SlimeVR.
 settings-driver-status-connection-disabled = כבוי, ולכן דבר לא יכול להתחבר.
 settings-driver-status-connection-unavailable = פלט זה אינו קיים בפלטפורמה זו.
+settings-driver-status-trackers = גששים וירטואליים
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] גשש וירטואלי אחד
+    [two] שני גששים וירטואליים
+    *[other] { $count } גששים וירטואליים
+    }
+settings-driver-status-trackers-off = שליחת גששים אל SteamVR כבויה. קלט המשקפת והבקרים נשאר פעיל.
+settings-driver-status-trackers-empty-auto = אין כרגע גששים וירטואליים זמינים לשליחה אוטומטית. בדוק את שיוך הגששים ואת «ניתוב עצמות».
+settings-driver-status-trackers-empty-manual = לא נשלחים כרגע גששים וירטואליים. בדוק את העצמות שנבחרו ב-«ניתוב עצמות» ואת הגדרות מעקב הידיים.
+settings-driver-foot_merge_note = גששי הקרסול (שוק) וכף הרגל משולבים לגשש רגל אחד לכל רגל, כך ש-SteamVR / Monado עשויים להציג פחות גששים ממה שעליך.
 settings-driver-bones = עצמות שנשלחות
 settings-driver-bones-description = אילו עצמות פלט זה שולח מוגדר תחת ניתוב עצמות.
 settings-driver-bones-link = פתח ניתוב עצמות

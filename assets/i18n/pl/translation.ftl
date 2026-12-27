@@ -598,6 +598,7 @@ settings-routing-hands-question = Przesyłać dane tej dłoni do SteamVR?
 settings-routing-hands-warning-cancel = Anuluj
 settings-routing-hands-warning-done = Przekieruj dłonie
 settings-routing-skeletal_hands = Aby śledzić palce, prześlij dane dłoni do SteamVR. Zgodne kontrolery zachowują swoje funkcje i dostarczają dane o stawach, które nie są śledzone.
+settings-routing-legs-foot_merge_note = Dla wyjść wirtualnych trackerów trackery podudzia i stopy są łączone w jeden tracker stopy na każdą nogę, dlatego liczba wysyłanych trackerów może być mniejsza niż liczba noszonych. VMC nadal wysyła te kości osobno.
 settings-routing-virtual_hand_suppressed-note = Śledzenie palców działa również podczas zastępczego śledzenia kontrolera. Bez kontrolera wirtualna dłoń wymaga IMU na nadgarstku i czujnika na palcu tej samej ręki.
 
 ## SteamVR / Monado output settings
@@ -614,10 +615,24 @@ settings-driver-status-badge-connected = Połączono
 settings-driver-status-badge-waiting = Oczekiwanie
 settings-driver-status-badge-disabled = Od
 settings-driver-status-badge-unavailable = Niedostępne
+settings-driver-status-badge-not_sending = Brak wysyłania
 settings-driver-status-connection-connected = Sterownik jest połączony i odbiera Twoje trackery.
+settings-driver-status-connection-input_only = Wysyłanie wirtualnych trackerów jest wyłączone; odbiór danych gogli i kontrolerów pozostaje aktywny.
+settings-driver-status-connection-no_trackers = Sterownik jest połączony, ale żadne wirtualne trackery nie są wysyłane.
 settings-driver-status-connection-waiting = Oczekiwanie na połączenie SteamVR lub Monado przez sterownik SlimeVR.
 settings-driver-status-connection-disabled = Wyłączone, więc nic nie może się połączyć.
 settings-driver-status-connection-unavailable = To wyjście nie jest obsługiwane na tej platformie.
+settings-driver-status-trackers = Wirtualne trackery
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 wirtualny tracker
+    [few] { $count } wirtualne trackery
+    *[other] { $count } wirtualnych trackerów
+    }
+settings-driver-status-trackers-off = Wysyłanie trackerów do SteamVR jest wyłączone. Dane gogli i kontrolerów nadal są odbierane.
+settings-driver-status-trackers-empty-auto = Obecnie brak wirtualnych trackerów do automatycznego wysłania. Sprawdź przypisanie trackerów oraz «Routing kości».
+settings-driver-status-trackers-empty-manual = Obecnie żadne wirtualne trackery nie są wysyłane. Sprawdź wybrane kości w «Routing kości» oraz ustawienia śledzenia dłoni.
+settings-driver-foot_merge_note = Trackery podudzia i stopy są łączone w jeden tracker stopy na każdą nogę, dlatego SteamVR / Monado może pokazywać mniej trackerów niż nosisz.
 settings-driver-bones = Wysyłane kości
 settings-driver-bones-description = Lista kości wysyłanych przez to wyjście jest konfigurowana w Przekierowaniu kości.
 settings-driver-bones-link = Otwórz Przekierowanie kości

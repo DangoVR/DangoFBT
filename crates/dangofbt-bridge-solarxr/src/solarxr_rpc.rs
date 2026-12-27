@@ -1363,7 +1363,14 @@ impl DriverPeer {
         self.set_native_hand_missing(0);
     }
 
+    fn skeletal_hand_sides(&self) -> u8 {
+        self.skeletal_hands.map_or(0, |coverage| {
+            u8::from(coverage[0] != 0) | (u8::from(coverage[1] != 0) << 1)
+        })
+    }
+
     fn publish_fallback_status(&self, engine: &CoreHandle) {
+        let skeletal_sides = self.skeletal_hand_sides();
         let make_hand = |side: usize| DriverFallbackHandStatus {
             availability: self.last_engine_availability[side],
             active_mode: self.driver_reported_hands[side].active_mode,
@@ -1376,6 +1383,7 @@ impl DriverPeer {
                 .as_deref()
                 .map(str::to_owned),
             virtual_hand_suppressed: self.driver_reported_hands[side].virtual_hand_suppressed,
+            skeletal_hand_active: (skeletal_sides & (1 << side)) != 0,
             divergence_m: self.driver_reported_hands[side].divergence_m,
         };
         engine.update_driver_fallback_status(DriverFallbackStatusSnapshot {
@@ -1761,9 +1769,13 @@ impl DriverPeer {
                 &routing.route_masks,
                 tracker_output && !overview.tracking_paused,
             );
+            let prev_sides = self.skeletal_hand_sides();
             let sides = u8::from(coverage[0] != 0) | (u8::from(coverage[1] != 0) << 1);
             if self.skeletal_hands != Some(coverage) {
                 self.skeletal_hands = Some(coverage);
+                if prev_sides != sides {
+                    self.publish_fallback_status(engine);
+                }
                 hands_update = Some(DriverOutgoing {
                     reply_to: None,
                     message: DriverMessage::SkeletalHands { sides, coverage },

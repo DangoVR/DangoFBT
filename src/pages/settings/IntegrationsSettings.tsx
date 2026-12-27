@@ -38,7 +38,8 @@ const sides = ["Left", "Right"] as const;
 const fingerNames = ["Index", "Middle", "Ring", "Little"] as const;
 const fingerJoints = ["Proximal", "Intermediate", "Distal"] as const;
 const toeNames = ["Big", ...fingerNames] as const;
-const boneRow = (bone: Bone): BoneRow => ({ id: bone, labelKey: `body_part-${bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`, bones: [bone] });
+const boneLabelKey = (bone: Bone) => `body_part-${bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`;
+const boneRow = (bone: Bone): BoneRow => ({ id: bone, labelKey: boneLabelKey(bone), bones: [bone] });
 
 const BONE_GROUPS: readonly { id: string; icon: IconName; rows: readonly BoneRow[] }[] = [
   { id: "spine", icon: "bone", rows: (["Head", "Neck", "UpperChest", "LowerChest", "UpperWaist", "LowerWaist", "Hip"] as const).map(boneRow) },
@@ -512,6 +513,11 @@ export function RoutingSettings(props: IntegrationProps) {
                           <Icon name={isOpen() ? "chevron-up" : "chevron-down"} size={16} tone="muted-foreground" />
                         </Button>
                         <If when={isOpen()}>
+                          <If when={group().id === "legs"}>
+                            <Text testID="routing-legs-foot-merge-note" class="px-4 py-2 text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                              {t("settings-routing-legs-foot_merge_note")}
+                            </Text>
+                          </If>
                           <If when={capabilities.steamvr && group().id === "fingers"}>
                             <Text class="px-4 py-2 text-(length:--type-sm) text-muted-foreground">
                               {t("settings-routing-skeletal_hands")}
@@ -791,11 +797,54 @@ export function DriverSettings(props: IntegrationProps) {
   const binding = () => props.settings?.driverBindings?.() ?? "unavailable";
   const fallbackStatus = () => props.settings?.driverFallbackStatus?.() ?? null;
   const driverEnabled = () => form.value("driverEnabled") !== false;
+  const trackerOutput = () => form.value("driverTrackerOutput") !== false;
+  const automaticRouting = () => form.value("automaticRouting") !== false;
   const fallbackEnabled = () => form.value("driverControllerTrackingFallback") === true;
   const fallbackInterpolation = () => form.value("driverControllerTrackingFallbackInterpolation") !== false;
   const deadzone = () => form.value("driverControllerTrackingFallbackPoseDeadzone") ?? FALLBACK_DEADZONE_DEFAULT;
   const range = () => form.value("driverControllerTrackingFallbackInterpolationRange") ?? FALLBACK_RANGE_DEFAULT;
   const t = props.store.t;
+  const outputBones = computed(() => {
+    const matrix = props.settings?.routing?.();
+    if (!matrix) return null;
+    const fallback = fallbackStatus();
+    const negotiatedFallback = fallback?.negotiated === true;
+    const leftHandSuppressed =
+      (negotiatedFallback && (fallbackEnabled() || fallback.left.virtualHandSuppressed))
+      || fallback?.left.skeletalHandActive === true;
+    const rightHandSuppressed =
+      (negotiatedFallback && (fallbackEnabled() || fallback.right.virtualHandSuppressed))
+      || fallback?.right.skeletalHandActive === true;
+    const active: Bone[] = [];
+    for (const bone of ALL_ROUTING_BONES) {
+      const cell = matrix[bone]?.driver;
+      if (cell !== "on" && cell !== "required") continue;
+      if (bone === "LeftHand" && leftHandSuppressed) continue;
+      if (bone === "RightHand" && rightHandSuppressed) continue;
+      active.push(bone);
+    }
+    return active;
+  });
+  const hasFootOutput = computed(() =>
+    outputBones()?.some((bone) => bone === "LeftFoot" || bone === "RightFoot") ?? false,
+  );
+  const connectionDescriptionKey = () => {
+    const state = binding();
+    if (state !== "connected") return `settings-driver-status-connection-${state}`;
+    if (!trackerOutput()) return "settings-driver-status-connection-input_only";
+    const bones = outputBones();
+    if (bones !== null && bones.length === 0) return "settings-driver-status-connection-no_trackers";
+    return "settings-driver-status-connection-connected";
+  };
+  const outputSummary = (): "off" | "empty" | "sending" => {
+    if (!trackerOutput()) return "off";
+    return (outputBones()?.length ?? 0) === 0 ? "empty" : "sending";
+  };
+  const outputBoneNames = computed(() => {
+    const bones = outputBones();
+    if (!bones || bones.length === 0) return "";
+    return bones.map((bone) => t(boneLabelKey(bone))).join(" · ");
+  });
 
   function applyFallbackPatch(patch: DriverFallbackPatch) {
     const saveAtomic = props.settings?.setDriverFallbackSettings;
@@ -873,15 +922,62 @@ export function DriverSettings(props: IntegrationProps) {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings-driver-status-title")}>
-        <View class="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-          <View class="min-w-44 flex-1 gap-0.5">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-driver-status-connection")}</Text>
-            <Text class="text-(length:--type-xs) text-muted-foreground">{t(`settings-driver-status-connection-${binding()}`)}</Text>
+        <View testID="driver-status-card" class="gap-0">
+          <View testID="driver-connection-status" class="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <View class="min-w-44 flex-1 gap-0.5">
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-driver-status-connection")}</Text>
+              <Text testID="driver-connection-description" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t(connectionDescriptionKey())}
+              </Text>
+            </View>
+            <SettingsStatusPill
+              label={t(`settings-driver-status-badge-${binding()}`)}
+              tone={DRIVER_PILL_TONES[binding()] ?? "neutral"}
+            />
           </View>
-          <SettingsStatusPill
-            label={t(`settings-driver-status-badge-${binding()}`)}
-            tone={DRIVER_PILL_TONES[binding()] ?? "neutral"}
-          />
+
+          <If when={binding() === "connected" && (!trackerOutput() || outputBones() !== null)}>
+            <View testID="driver-output-status" class="gap-1.5 border-t border-border/60 px-4 py-3">
+              <View class="flex-row flex-wrap items-center justify-between gap-3">
+                <View class="min-w-44 flex-1 gap-0.5">
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-driver-status-trackers")}</Text>
+                  <Text testID="driver-output-description" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                    {!trackerOutput()
+                      ? t("settings-driver-status-trackers-off")
+                      : (outputBones()?.length ?? 0) === 0
+                        ? t(automaticRouting() ? "settings-driver-status-trackers-empty-auto" : "settings-driver-status-trackers-empty-manual")
+                        : outputBoneNames()}
+                  </Text>
+                </View>
+                <View class="shrink-0 items-end gap-1">
+                  <SettingsStatusPill
+                    label={t(
+                      outputSummary() === "off"
+                        ? "settings-driver-status-badge-disabled"
+                        : outputSummary() === "empty"
+                          ? "settings-driver-status-badge-not_sending"
+                          : "settings-routing-output-badge-sending",
+                    )}
+                    tone={OUTPUT_TONES[outputSummary()]}
+                  />
+                  <If when={trackerOutput()}>
+                    <Text
+                      testID="driver-output-tracker-count"
+                      style={{ numberOfLines: 1 }}
+                      class="text-(length:--type-xs) font-medium tabular-nums text-foreground"
+                    >
+                      {t("settings-driver-status-trackers-count", { count: outputBones()?.length ?? 0 })}
+                    </Text>
+                  </If>
+                </View>
+              </View>
+              <If when={trackerOutput() && hasFootOutput()}>
+                <Text testID="driver-foot-merge-note" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                  {t("settings-driver-foot_merge_note")}
+                </Text>
+              </If>
+            </View>
+          </If>
         </View>
       </SettingsGroup>
 

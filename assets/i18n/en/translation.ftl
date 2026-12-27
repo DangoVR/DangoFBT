@@ -626,6 +626,7 @@ settings-routing-hands-question = Route this hand to SteamVR?
 settings-routing-hands-warning-cancel = Cancel
 settings-routing-hands-warning-done = Route hands
 settings-routing-skeletal_hands = Route a hand to SteamVR for finger tracking. Compatible controllers keep their controls and supply data for untracked joints.
+settings-routing-legs-foot_merge_note = For virtual tracker outputs, ankle (lower leg) and foot trackers combine into one foot tracker per leg, so fewer virtual trackers may be output than you wear. VMC still sends lower leg and foot bones separately.
 settings-routing-virtual_hand_suppressed-note = Finger tracking continues during controller fallback. Without a controller, a virtual hand needs a wrist IMU and a finger sensor on the same hand.
 
 ## SteamVR / Monado output settings
@@ -642,10 +643,22 @@ settings-driver-status-badge-connected = Connected
 settings-driver-status-badge-waiting = Waiting
 settings-driver-status-badge-disabled = Off
 settings-driver-status-badge-unavailable = Unavailable
+settings-driver-status-badge-not_sending = Not sending
 settings-driver-status-connection-connected = A driver is connected and receiving your trackers.
+settings-driver-status-connection-input_only = Virtual tracker output is off; headset and controller input remain active.
+settings-driver-status-connection-no_trackers = A driver is connected, but no virtual trackers are being sent.
 settings-driver-status-connection-waiting = Waiting for SteamVR or Monado to connect through the SlimeVR driver.
 settings-driver-status-connection-disabled = Turned off, so nothing can connect.
 settings-driver-status-connection-unavailable = This output does not exist on this platform.
+settings-driver-status-trackers = Virtual trackers
+settings-driver-status-trackers-count = { $count ->
+    [one] 1 virtual tracker
+   *[other] { $count } virtual trackers
+}
+settings-driver-status-trackers-off = Tracker output to SteamVR is turned off. Headset and controller input remain active.
+settings-driver-status-trackers-empty-auto = No virtual trackers are currently available to send automatically. Check tracker assignments and Bone Routing.
+settings-driver-status-trackers-empty-manual = No virtual trackers are currently being sent. Check selected bones in Bone Routing and hand tracking settings.
+settings-driver-foot_merge_note = Ankle (lower leg) and foot trackers combine into one foot tracker per leg, so SteamVR / Monado may show fewer trackers than you wear.
 settings-driver-bones = Bones sent
 settings-driver-bones-description = Which bones this output sends is configured in Bone Routing.
 settings-driver-bones-link = Open Bone Routing

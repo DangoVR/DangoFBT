@@ -596,6 +596,7 @@ settings-routing-hands-question = Vill du skicka data för den här handen till 
 settings-routing-hands-warning-cancel = Avbryt
 settings-routing-hands-warning-done = Dirigera händer
 settings-routing-skeletal_hands = Skicka handens data till SteamVR för att spåra fingrarna. Kompatibla handkontroller behåller sina funktioner och skickar data för leder som inte spåras.
+settings-routing-legs-foot_merge_note = För utdata med virtuella trackers slås vrist- (underben-) och fottrackers ihop till en fottracker per ben, så färre virtuella trackers kan skickas än du bär. VMC skickar fortfarande underbens- och fotben separat.
 settings-routing-virtual_hand_suppressed-note = Fingerspårning fortsätter under reservspårning av handkontrollen. Utan handkontroll behöver en virtuell hand en IMU på handleden och en fingersensor på samma hand.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,23 @@ settings-driver-status-badge-connected = Ansluten
 settings-driver-status-badge-waiting = Väntar
 settings-driver-status-badge-disabled = Av
 settings-driver-status-badge-unavailable = Otillgänglig
+settings-driver-status-badge-not_sending = Skickar inte
 settings-driver-status-connection-connected = En drivrutin är ansluten och tar emot dina spårare.
+settings-driver-status-connection-input_only = Utdata för virtuella trackers är avstängd; indata från headset och handkontroller förblir aktiva.
+settings-driver-status-connection-no_trackers = En drivrutin är ansluten, men inga virtuella trackers skickas.
 settings-driver-status-connection-waiting = Väntar på att SteamVR eller Monado ska ansluta via SlimeVR-drivrutinen.
 settings-driver-status-connection-disabled = Avstängd, så inget kan ansluta.
 settings-driver-status-connection-unavailable = Den här utgången finns inte på den här plattformen.
+settings-driver-status-trackers = Virtuella trackers
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuell tracker
+    *[other] { $count } virtuella trackers
+    }
+settings-driver-status-trackers-off = Utdata för trackers till SteamVR är avstängd. Indata från headset och handkontroller förblir aktiva.
+settings-driver-status-trackers-empty-auto = Inga virtuella trackers är tillgängliga för automatisk sändning just nu. Kontrollera trackertilldelningar och «Benroutning».
+settings-driver-status-trackers-empty-manual = Inga virtuella trackers skickas just nu. Kontrollera valda ben i «Benroutning» och inställningar för handspårning.
+settings-driver-foot_merge_note = Vrist- (underben-) och fottrackers slås ihop till en fottracker per ben, så SteamVR / Monado kan visa färre trackers än du bär.
 settings-driver-bones = Ben som skickas
 settings-driver-bones-description = Vilka ben den här utgången skickar konfigureras i Bendirigering.
 settings-driver-bones-link = Öppna Bendirigering

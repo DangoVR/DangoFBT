@@ -604,6 +604,7 @@ settings-routing-hands-question = Směrovat data této ruky do SteamVR?
 settings-routing-hands-warning-cancel = Zrušit
 settings-routing-hands-warning-done = Směrovat ruce
 settings-routing-skeletal_hands = Pro sledování prstů směrujte data ruky do SteamVR. Ovládací prvky kompatibilního ovladače zůstanou funkční a ovladač dodá data o nesledovaných kloubech.
+settings-routing-legs-foot_merge_note = U výstupů virtuálních trackerů se trackery kotníku (lýtka) a nohy pro každou nohu sloučí do jednoho trackeru nohy, takže se může odesílat méně trackerů, než nosíte. VMC stále posílá kosti lýtka a nohy odděleně.
 settings-routing-virtual_hand_suppressed-note = Při záložním sledování ovladače dál funguje sledování prstů. Bez ovladače potřebuje virtuální ruka IMU na zápěstí a snímač na prstu téže ruky.
 
 ## SteamVR / Monado output settings
@@ -620,10 +621,24 @@ settings-driver-status-badge-connected = Připojeno
 settings-driver-status-badge-waiting = Čekání
 settings-driver-status-badge-disabled = Vypnuto
 settings-driver-status-badge-unavailable = Nedostupné
+settings-driver-status-badge-not_sending = Neodesílá se
 settings-driver-status-connection-connected = Ovladač je připojen a přijímá vaše trackery.
+settings-driver-status-connection-input_only = Výstup virtuálních trackerů je vypnutý; vstup headsetu a ovladačů zůstává aktivní.
+settings-driver-status-connection-no_trackers = Ovladač je připojen, ale neodesílají se žádné virtuální trackery.
 settings-driver-status-connection-waiting = Čeká se na připojení SteamVR nebo Monado přes ovladač SlimeVR.
 settings-driver-status-connection-disabled = Vypnuto, takže se nic nemůže připojit.
 settings-driver-status-connection-unavailable = Tento výstup na této platformě neexistuje.
+settings-driver-status-trackers = Virtuální trackery
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuální tracker
+    [few] { $count } virtuální trackery
+    *[other] { $count } virtuálních trackerů
+    }
+settings-driver-status-trackers-off = Odesílání trackerů do SteamVR je vypnuté. Vstup headsetu a ovladačů zůstává aktivní.
+settings-driver-status-trackers-empty-auto = Momentálně nejsou k dispozici žádné virtuální trackery pro automatické odesílání. Zkontrolujte přiřazení trackerů a «Směrování kostí».
+settings-driver-status-trackers-empty-manual = Momentálně se neodesílají žádné virtuální trackery. Zkontrolujte vybrané kosti ve «Směrování kostí» a nastavení sledování rukou.
+settings-driver-foot_merge_note = Trackery kotníku (lýtka) a nohy se pro každou nohu sloučí do jednoho trackeru nohy, takže SteamVR / Monado může zobrazovat méně trackerů, než nosíte.
 settings-driver-bones = Odesílané kosti
 settings-driver-bones-description = Které kosti tento výstup odesílá, se nastavuje v sekci Směrování kostí.
 settings-driver-bones-link = Otevřít Směrování kostí

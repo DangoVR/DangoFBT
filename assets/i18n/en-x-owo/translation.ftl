@@ -598,6 +598,7 @@ settings-routing-hands-question = Woute this pawb to SteamVR?
 settings-routing-hands-warning-cancel = cancew
 settings-routing-hands-warning-done = Woute hands
 settings-routing-skeletal_hands = Woute a pawb to SteamVR fow fingew twacking. Compatibwe contwowwews keep theiw contwows and suppwy data fow untwacked joints uwu.
+settings-routing-legs-foot_merge_note = Fow viwtuaw twackew outputs, wowwe weg and pawb twackews combine into one pawb twackew pew weg, so fewew viwtuaw twackews may be output than you weaw. VMC stiww sends wowwe weg and pawb bones sepawatewy.
 settings-routing-virtual_hand_suppressed-note = Fingew twacking keeps wowking duwing contwowwew fawwback. Without a contwowwew, a viwtuaw pawb needs a wwist IMU and a fingew sensow on the same pawb.
 
 ## SteamVR / Monado output settings
@@ -614,10 +615,23 @@ settings-driver-status-badge-connected = Connected
 settings-driver-status-badge-waiting = Waiting
 settings-driver-status-badge-disabled = Off
 settings-driver-status-badge-unavailable = Unavaiwabwe
+settings-driver-status-badge-not_sending = Not sending
 settings-driver-status-connection-connected = A dwivew is connected and weceiving youw twackews~
+settings-driver-status-connection-input_only = Viwtuaw twackew output is off; headset and contwowwew input wemain active.
+settings-driver-status-connection-no_trackers = A dwivew is connected, but no viwtuaw twackews awe being sent.
 settings-driver-status-connection-waiting = Waiting fow SteamVR ow Monado to connect thwough the SlimeVR dwivew~
 settings-driver-status-connection-disabled = Tuwned off, so nothing can connect.
 settings-driver-status-connection-unavailable = This output does not exist on this pwatfowm.
+settings-driver-status-trackers = Viwtuaw twackews
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 viwtuaw twackew
+    *[other] { $count } viwtuaw twackews
+    }
+settings-driver-status-trackers-off = Twackew output to SteamVR is tuwned off. Headset and contwowwew input wemain active.
+settings-driver-status-trackers-empty-auto = No viwtuaw twackews awe cuwwentwy avaiwabwe to send automaticawwy. Check twackew assignments and Bone Wouting.
+settings-driver-status-trackers-empty-manual = No viwtuaw twackews awe cuwwentwy being sent. Check sewected bones in Bone Wouting and hand twacking settings.
+settings-driver-foot_merge_note = Wowwe weg and pawb twackews combine into one pawb twackew pew weg, so SteamVR / Monado may show fewew twackews than you weaw.
 settings-driver-bones = Bones sent
 settings-driver-bones-description = Which bones this output sends is configuwed in Bone Wouting.
 settings-driver-bones-link = Open Bone Wouting

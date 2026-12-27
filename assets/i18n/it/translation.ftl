@@ -594,6 +594,7 @@ settings-routing-hands-question = Inviare i dati di questa mano a SteamVR?
 settings-routing-hands-warning-cancel = Annulla
 settings-routing-hands-warning-done = Instrada mani
 settings-routing-skeletal_hands = Per tracciare le dita, invia i dati della mano a SteamVR. I controller compatibili mantengono i propri comandi e forniscono i dati delle articolazioni non tracciate.
+settings-routing-legs-foot_merge_note = Per le uscite con tracker virtuali, i tracker di caviglia (polpaccio) e piede vengono combinati in un unico tracker del piede per gamba, quindi potrebbero essere inviati meno tracker virtuali di quelli indossati. VMC continua a inviare queste ossa separatamente.
 settings-routing-virtual_hand_suppressed-note = Il tracciamento delle dita continua durante il tracciamento di riserva del controller. Senza controller, la mano virtuale richiede una IMU sul polso e un sensore su un dito della stessa mano.
 
 ## SteamVR / Monado output settings
@@ -610,10 +611,23 @@ settings-driver-status-badge-connected = Connesso
 settings-driver-status-badge-waiting = In attesa
 settings-driver-status-badge-disabled = Spento
 settings-driver-status-badge-unavailable = Non disponibile
+settings-driver-status-badge-not_sending = Non in invio
 settings-driver-status-connection-connected = Un driver è connesso e sta ricevendo i tuoi tracker.
+settings-driver-status-connection-input_only = L'uscita dei tracker virtuali è disattivata; l'input del visore e dei controller rimane attivo.
+settings-driver-status-connection-no_trackers = Un driver è connesso, ma non viene inviato alcun tracker virtuale.
 settings-driver-status-connection-waiting = In attesa che SteamVR o Monado si connettano tramite il driver SlimeVR.
 settings-driver-status-connection-disabled = Disattivato, quindi non è possibile alcuna connessione.
 settings-driver-status-connection-unavailable = Questa uscita non esiste su questa piattaforma.
+settings-driver-status-trackers = Tracker virtuali
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 tracker virtuale
+    *[other] { $count } tracker virtuali
+    }
+settings-driver-status-trackers-off = L'invio dei tracker a SteamVR è disattivato. L'input del visore e dei controller rimane attivo.
+settings-driver-status-trackers-empty-auto = Nessun tracker virtuale è attualmente disponibile per l'invio automatico. Controlla le assegnazioni dei tracker e «Instradamento ossa».
+settings-driver-status-trackers-empty-manual = Nessun tracker virtuale viene inviato al momento. Controlla le ossa selezionate in «Instradamento ossa» e le impostazioni di tracciamento delle mani.
+settings-driver-foot_merge_note = I tracker di caviglia (polpaccio) e piede vengono combinati in un unico tracker del piede per gamba, quindi SteamVR / Monado può mostrare meno tracker di quelli indossati.
 settings-driver-bones = Ossa inviate
 settings-driver-bones-description = Le ossa inviate da questa uscita vengono configurate in Instradamento ossa.
 settings-driver-bones-link = Apri Instradamento ossa

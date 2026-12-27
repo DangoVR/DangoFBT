@@ -415,6 +415,7 @@ export interface DriverFallbackHandStatus {
   readonly reason: DriverFallbackHandReason;
   readonly controllerHardwareId: string | null;
   readonly virtualHandSuppressed: boolean;
+  readonly skeletalHandActive?: boolean;
   readonly divergenceM: number | null;
 }
 

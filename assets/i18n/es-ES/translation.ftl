@@ -597,6 +597,7 @@ settings-routing-hands-question = ¿Enviar los datos de esta mano a SteamVR?
 settings-routing-hands-warning-cancel = Cancelar
 settings-routing-hands-warning-done = Enrutar manos
 settings-routing-skeletal_hands = Para seguir los dedos, envía los datos de la mano a SteamVR. Los mandos compatibles conservan sus funciones y aportan datos de las articulaciones sin seguimiento.
+settings-routing-legs-foot_merge_note = Para las salidas de rastreadores virtuales, los rastreadores de tobillo (pantorrilla) y pie se combinan en un solo rastreador de pie por pierna, por lo que pueden enviarse menos de los que llevas puestos. VMC sigue enviando esos huesos por separado.
 settings-routing-virtual_hand_suppressed-note = El seguimiento de los dedos continúa cuando se activa el seguimiento de respaldo del mando. Sin mando, la mano virtual necesita una IMU en la muñeca y un sensor en un dedo de la misma mano.
 
 ## SteamVR / Monado output settings
@@ -613,10 +614,23 @@ settings-driver-status-badge-connected = Conectado
 settings-driver-status-badge-waiting = Esperando
 settings-driver-status-badge-disabled = Apagado
 settings-driver-status-badge-unavailable = No disponible
+settings-driver-status-badge-not_sending = Sin envío
 settings-driver-status-connection-connected = Hay un controlador conectado recibiendo tus rastreadores.
+settings-driver-status-connection-input_only = La salida de rastreadores virtuales está desactivada; la entrada del visor y los mandos sigue activa.
+settings-driver-status-connection-no_trackers = Hay un controlador conectado, pero no se está enviando ningún rastreador virtual.
 settings-driver-status-connection-waiting = Esperando a que SteamVR o Monado se conecten mediante el controlador de SlimeVR.
 settings-driver-status-connection-disabled = Desactivado, por lo que nada puede conectarse.
 settings-driver-status-connection-unavailable = Esta salida no existe en esta plataforma.
+settings-driver-status-trackers = Rastreadores virtuales
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 rastreador virtual
+    *[other] { $count } rastreadores virtuales
+    }
+settings-driver-status-trackers-off = El envío de rastreadores a SteamVR está desactivado. La entrada del visor y los mandos sigue activa.
+settings-driver-status-trackers-empty-auto = Ahora mismo no hay rastreadores virtuales disponibles para envío automático. Revisa la asignación de rastreadores y «Enrutamiento de huesos».
+settings-driver-status-trackers-empty-manual = No se está enviando ningún rastreador virtual. Revisa los huesos seleccionados en «Enrutamiento de huesos» y los ajustes de seguimiento de manos.
+settings-driver-foot_merge_note = Los rastreadores de tobillo (pantorrilla) y pie se combinan en un solo rastreador de pie por pierna, por lo que SteamVR / Monado puede mostrar menos rastreadores de los que llevas puestos.
 settings-driver-bones = Huesos enviados
 settings-driver-bones-description = Los huesos que envía esta salida se configuran en Enrutamiento de huesos.
 settings-driver-bones-link = Abrir Enrutamiento de huesos

@@ -596,6 +596,7 @@ settings-routing-hands-question = Vil du sende denne hånds data til SteamVR?
 settings-routing-hands-warning-cancel = Annuller
 settings-routing-hands-warning-done = Rout hænder
 settings-routing-skeletal_hands = Send håndens data til SteamVR for at spore fingrene. På kompatible controllere virker knapperne som før, og controlleren leverer data for de led, der ikke spores.
+settings-routing-legs-foot_merge_note = Ved output af virtuelle trackere samles ankel- (underben-) og fodtrackere til én fodtracker pr. ben, så der kan sendes færre virtuelle trackere, end du har på. VMC sender stadig underben og fod hver for sig.
 settings-routing-virtual_hand_suppressed-note = Fingersporing fortsætter under reservesporing af controlleren. Uden controller kræver en virtuel hånd en IMU på håndleddet og en fingersensor på samme hånd.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,23 @@ settings-driver-status-badge-connected = Forbundet
 settings-driver-status-badge-waiting = Venter
 settings-driver-status-badge-disabled = Fra
 settings-driver-status-badge-unavailable = Ikke tilgængelig
+settings-driver-status-badge-not_sending = Sender ikke
 settings-driver-status-connection-connected = En driver er forbundet og modtager dine trackere.
+settings-driver-status-connection-input_only = Output af virtuelle trackere er slået fra; headset- og controller-input forbliver aktivt.
+settings-driver-status-connection-no_trackers = En driver er forbundet, men ingen virtuelle trackere bliver sendt.
 settings-driver-status-connection-waiting = Venter på, at SteamVR eller Monado opretter forbindelse via SlimeVR-driveren.
 settings-driver-status-connection-disabled = Slået fra, så intet kan oprette forbindelse.
 settings-driver-status-connection-unavailable = Dette output findes ikke på denne platform.
+settings-driver-status-trackers = Virtuelle trackere
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuel tracker
+    *[other] { $count } virtuelle trackere
+    }
+settings-driver-status-trackers-off = Tracker-output til SteamVR er slået fra. Headset- og controller-input forbliver aktivt.
+settings-driver-status-trackers-empty-auto = Ingen virtuelle trackere er klar til automatisk afsendelse endnu. Tjek trackertildelinger og «Knoglerouting».
+settings-driver-status-trackers-empty-manual = Ingen virtuelle trackere sendes i øjeblikket. Tjek valgte knogler i «Knoglerouting» og indstillinger for håndsporing.
+settings-driver-foot_merge_note = Ankel- (underben-) og fodtrackere samles til én fodtracker pr. ben, så SteamVR / Monado viser muligvis færre trackere, end du har på.
 settings-driver-bones = Sendte knogler
 settings-driver-bones-description = Hvilke knogler dette output sender, konfigureres under Knoglerouting.
 settings-driver-bones-link = Åbn Knoglerouting

@@ -574,6 +574,7 @@ settings-routing-hands-question = この手を SteamVR にルーティングし�
 settings-routing-hands-warning-cancel = キャンセル
 settings-routing-hands-warning-done = 手をルーティング
 settings-routing-skeletal_hands = 指をトラッキングするには、対象の手を SteamVR にルーティングしてください。対応コントローラーは引き続き操作でき、トラッキングしていない関節のデータを補います。
+settings-routing-legs-foot_merge_note = 仮想トラッカー出力では、各脚の足首（すね）と足先のトラッカーが1つの足トラッカーに統合されるため、出力数が装着数より少なくなることがあります。VMC は引き続きそれぞれ個別に送信します。
 settings-routing-virtual_hand_suppressed-note = コントローラーのトラッキングがフォールバックに切り替わっても、指のトラッキングは続きます。コントローラーがない場合、仮想ハンドには同じ手の手首の IMU と指のセンサーが必要です。
 
 ## SteamVR / Monado output settings
@@ -590,10 +591,19 @@ settings-driver-status-badge-connected = 接続済み
 settings-driver-status-badge-waiting = 待機中
 settings-driver-status-badge-disabled = オフ
 settings-driver-status-badge-unavailable = 利用不可
+settings-driver-status-badge-not_sending = 未送信
 settings-driver-status-connection-connected = ドライバーが接続され、トラッカーを受信しています。
+settings-driver-status-connection-input_only = 仮想トラッカー出力はオフですが、ヘッドセットとコントローラーの入力は引き続き有効です。
+settings-driver-status-connection-no_trackers = ドライバーは接続されていますが、仮想トラッカーは送信されていません。
 settings-driver-status-connection-waiting = SteamVR または Monado が SlimeVR ドライバー経由で接続するのを待っています。
 settings-driver-status-connection-disabled = オフになっているため、接続できません。
 settings-driver-status-connection-unavailable = このプラットフォームではこの出力を利用できません。
+settings-driver-status-trackers = 仮想トラッカー
+settings-driver-status-trackers-count = 仮想トラッカー { $count } 個
+settings-driver-status-trackers-off = SteamVR へのトラッカー送信がオフです。ヘッドセットとコントローラーの入力のみ有効です。
+settings-driver-status-trackers-empty-auto = 自動送信できる仮想トラッカーがありません。トラッカーの部位割り当てとボーンルーティングを確認してください。
+settings-driver-status-trackers-empty-manual = 現在送信中の仮想トラッカーはありません。ボーンルーティングの選択ボーンとハンドトラッキング設定を確認してください。
+settings-driver-foot_merge_note = 各脚の足首（すね）と足先のトラッカーは1つの足トラッカーに統合されるため、SteamVR / Monado に表示される数が装着数より少なくなることがあります。
 settings-driver-bones = 送信するボーン
 settings-driver-bones-description = この出力が送信するボーンは「ボーンルーティング」で設定します。
 settings-driver-bones-link = ボーンルーティングを開く

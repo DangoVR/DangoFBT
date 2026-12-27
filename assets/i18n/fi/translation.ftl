@@ -596,6 +596,7 @@ settings-routing-hands-question = Reititetäänkö tämä käsi SteamVR:ään?
 settings-routing-hands-warning-cancel = Peruuta
 settings-routing-hands-warning-done = Reititä kädet
 settings-routing-skeletal_hands = Reititä käsi SteamVR:ään sormien seurantaa varten. Yhteensopivan ohjaimen toiminnot säilyvät, ja ohjain välittää tiedot nivelistä, joita ei seurata.
+settings-routing-legs-foot_merge_note = Virtuaalisissa seurainlähdöissä nilkka- (sääri-) ja jalkateräseuraimet yhdistetään yhdeksi jalkaseuraimeksi jalkaa kohden, joten virtuaalisia seuraimia voi lähteä vähemmän kuin sinulla on puettuna. VMC lähettää säären ja jalkaterän luut edelleen erikseen.
 settings-routing-virtual_hand_suppressed-note = Sormien seuranta jatkuu ohjainseurannan varatilassa. Ilman ohjainta virtuaalikäsi tarvitsee IMU-anturin ranteeseen ja sormianturin samaan käteen.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,23 @@ settings-driver-status-badge-connected = Yhdistetty
 settings-driver-status-badge-waiting = Odottaa
 settings-driver-status-badge-disabled = Pois
 settings-driver-status-badge-unavailable = Ei saatavilla
+settings-driver-status-badge-not_sending = Ei lähetä
 settings-driver-status-connection-connected = Ajuri on yhdistetty ja vastaanottaa jäljittimiäsi.
+settings-driver-status-connection-input_only = Virtuaalisten seurainten lähtö on pois päältä; lasien ja ohjainten syöte pysyy aktiivisena.
+settings-driver-status-connection-no_trackers = Ajuri on yhdistetty, mutta virtuaalisia seuraimia ei lähetetä.
 settings-driver-status-connection-waiting = Odotetaan SteamVR:n tai Monadon yhdistävän SlimeVR-ajurin kautta.
 settings-driver-status-connection-disabled = Pois päältä, joten mikään ei voi yhdistää.
 settings-driver-status-connection-unavailable = Tätä ulostuloa ei ole tällä alustalla.
+settings-driver-status-trackers = Virtuaaliset seuraimet
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuaalinen seurain
+    *[other] { $count } virtuaalista seurainta
+    }
+settings-driver-status-trackers-off = Seurainten lähetys SteamVR:ään on pois päältä. Lasien ja ohjainten syöte pysyy aktiivisena.
+settings-driver-status-trackers-empty-auto = Automaattisesti lähetettäviä virtuaalisia seuraimia ei ole juuri nyt. Tarkista seurainten määritykset ja «Luiden reititys».
+settings-driver-status-trackers-empty-manual = Virtuaalisia seuraimia ei lähetetä juuri nyt. Tarkista «Luiden reititys» -näkymän valitut luut ja kädenseuranta-asetukset.
+settings-driver-foot_merge_note = Nilkka- (sääri-) ja jalkateräseuraimet yhdistetään yhdeksi jalkaseuraimeksi jalkaa kohden, joten SteamVR / Monado voi näyttää vähemmän seuraimia kuin sinulla on puettuna.
 settings-driver-bones = Lähetettävät luut
 settings-driver-bones-description = Tämän ulostulon lähettämät luut määritetään Luiden reititys -sivulla.
 settings-driver-bones-link = Avaa Luiden reititys

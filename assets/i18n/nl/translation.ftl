@@ -594,6 +594,7 @@ settings-routing-hands-question = De gegevens van deze hand naar SteamVR sturen?
 settings-routing-hands-warning-cancel = Annuleren
 settings-routing-hands-warning-done = Handen routeren
 settings-routing-skeletal_hands = Stuur de handgegevens naar SteamVR om de vingers te volgen. Compatibele controllers blijven bedienbaar en leveren gegevens voor gewrichten die niet worden gevolgd.
+settings-routing-legs-foot_merge_note = Voor uitvoer van virtuele trackers worden enkel- (onderbeen-) en voettrackers per been samengevoegd tot één voettracker, waardoor er mogelijk minder virtuele trackers worden verzonden dan je draagt. VMC verzendt deze botten nog steeds afzonderlijk.
 settings-routing-virtual_hand_suppressed-note = Vingertracking blijft werken als de reservetracking van de controller het overneemt. Zonder controller heeft een virtuele hand een pols-IMU en een vingersensor aan dezelfde hand nodig.
 
 ## SteamVR / Monado output settings
@@ -610,10 +611,23 @@ settings-driver-status-badge-connected = Verbonden
 settings-driver-status-badge-waiting = Wachten
 settings-driver-status-badge-disabled = Uit
 settings-driver-status-badge-unavailable = Niet beschikbaar
+settings-driver-status-badge-not_sending = Niet aan het verzenden
 settings-driver-status-connection-connected = Er is een stuurprogramma verbonden dat je trackers ontvangt.
+settings-driver-status-connection-input_only = Uitvoer van virtuele trackers staat uit; headset- en controllerinvoer blijven actief.
+settings-driver-status-connection-no_trackers = Er is een stuurprogramma verbonden, maar er worden geen virtuele trackers verzonden.
 settings-driver-status-connection-waiting = Wachten tot SteamVR of Monado verbinding maakt via het SlimeVR-stuurprogramma.
 settings-driver-status-connection-disabled = Uitgeschakeld, dus er kan niets verbinding maken.
 settings-driver-status-connection-unavailable = Deze uitvoer bestaat niet op dit platform.
+settings-driver-status-trackers = Virtuele trackers
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuele tracker
+    *[other] { $count } virtuele trackers
+    }
+settings-driver-status-trackers-off = Trackeruitvoer naar SteamVR is uitgeschakeld. Headset- en controllerinvoer blijven actief.
+settings-driver-status-trackers-empty-auto = Er zijn momenteel geen virtuele trackers beschikbaar voor automatische uitvoer. Controleer trackertoewijzingen en «Botroutering».
+settings-driver-status-trackers-empty-manual = Er worden momenteel geen virtuele trackers verzonden. Controleer de geselecteerde botten in «Botroutering» en de instellingen voor handtracking.
+settings-driver-foot_merge_note = Enkel- (onderbeen-) en voettrackers worden per been samengevoegd tot één voettracker, waardoor SteamVR / Monado mogelijk minder trackers toont dan je draagt.
 settings-driver-bones = Verzonden botten
 settings-driver-bones-description = Welke botten deze uitvoer verzendt, wordt geconfigureerd in Botroutering.
 settings-driver-bones-link = Botroutering openen

@@ -684,6 +684,7 @@ impl DangoFbtEngineSession {
                 "reason": reason_str(hand.reason),
                 "controllerHardwareId": hand.controller_hardware_id,
                 "virtualHandSuppressed": hand.virtual_hand_suppressed,
+                "skeletalHandActive": hand.skeletal_hand_active,
                 "divergenceM": hand.divergence_m,
             })
         };
@@ -2025,9 +2026,12 @@ mod tests {
             ..Default::default()
         };
         status.left.active_mode = FallbackActiveMode::TwoImuAnchored;
+        status.left.skeletal_hand_active = true;
         status.right.reason = FallbackHandReason::BudgetExhausted;
         let json = DangoFbtEngineSession::driver_fallback_json(status, Default::default);
         assert_eq!(json["left"]["activeMode"], "two_imu_anchored");
+        assert_eq!(json["left"]["skeletalHandActive"], true);
+        assert_eq!(json["right"]["skeletalHandActive"], false);
         assert_eq!(json["right"]["reason"], "budget_exhausted");
     }
 }

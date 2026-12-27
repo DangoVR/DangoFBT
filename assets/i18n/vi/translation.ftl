@@ -592,6 +592,7 @@ settings-routing-hands-question = Gửi dữ liệu bàn tay này đến SteamVR
 settings-routing-hands-warning-cancel = Hủy
 settings-routing-hands-warning-done = Định tuyến bàn tay
 settings-routing-skeletal_hands = Để theo dõi ngón tay, hãy gửi dữ liệu bàn tay đến SteamVR. Tay cầm tương thích vẫn giữ các chức năng điều khiển và cung cấp dữ liệu cho các khớp không được theo dõi.
+settings-routing-legs-foot_merge_note = Với các đầu ra tracker ảo, tracker cẳng chân và bàn chân được gộp thành một tracker bàn chân cho mỗi chân, nên số tracker ảo xuất ra có thể ít hơn số tracker bạn đeo. VMC vẫn gửi riêng xương cẳng chân và bàn chân.
 settings-routing-virtual_hand_suppressed-note = Tính năng theo dõi ngón tay vẫn hoạt động khi bật chế độ theo dõi tay cầm dự phòng. Khi không có tay cầm, bàn tay ảo cần một IMU ở cổ tay và một cảm biến ngón tay trên cùng bàn tay.
 
 ## SteamVR / Monado output settings
@@ -608,10 +609,19 @@ settings-driver-status-badge-connected = Đã kết nối
 settings-driver-status-badge-waiting = Đang chờ
 settings-driver-status-badge-disabled = Tắt
 settings-driver-status-badge-unavailable = Không khả dụng
+settings-driver-status-badge-not_sending = Không gửi
 settings-driver-status-connection-connected = Trình điều khiển đã kết nối và đang nhận dữ liệu bộ theo dõi của bạn.
+settings-driver-status-connection-input_only = Đầu ra tracker ảo đang tắt; dữ liệu kính VR và tay cầm vẫn hoạt động.
+settings-driver-status-connection-no_trackers = Trình điều khiển đã kết nối, nhưng chưa có tracker ảo nào được gửi.
 settings-driver-status-connection-waiting = Đang chờ SteamVR hoặc Monado kết nối thông qua trình điều khiển SlimeVR.
 settings-driver-status-connection-disabled = Đã tắt nên không thể thiết lập kết nối nào.
 settings-driver-status-connection-unavailable = Đầu ra này không tồn tại trên nền tảng này.
+settings-driver-status-trackers = Tracker ảo
+settings-driver-status-trackers-count = { $count } tracker ảo
+settings-driver-status-trackers-off = Đã tắt gửi tracker sang SteamVR. Dữ liệu kính VR và tay cầm vẫn hoạt động.
+settings-driver-status-trackers-empty-auto = Hiện chưa có tracker ảo nào sẵn sàng gửi tự động. Hãy kiểm tra phần gán tracker và «Định tuyến xương».
+settings-driver-status-trackers-empty-manual = Hiện chưa có tracker ảo nào được gửi. Hãy kiểm tra các xương đã chọn trong «Định tuyến xương» và cài đặt theo dõi tay.
+settings-driver-foot_merge_note = Tracker cẳng chân và bàn chân được gộp thành một tracker bàn chân cho mỗi chân, nên SteamVR / Monado có thể hiển thị ít tracker hơn số bạn đeo.
 settings-driver-bones = Các xương được gửi
 settings-driver-bones-description = Những xương mà đầu ra này gửi được cấu hình trong mục Định tuyến xương.
 settings-driver-bones-link = Mở Định tuyến xương

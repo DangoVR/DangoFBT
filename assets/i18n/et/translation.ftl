@@ -596,6 +596,7 @@ settings-routing-hands-question = Kas suunata selle käe andmed SteamVR-i?
 settings-routing-hands-warning-cancel = Tühista
 settings-routing-hands-warning-done = Suuna käed
 settings-routing-skeletal_hands = Sõrmede jälgimiseks suuna käe andmed SteamVR-i. Ühilduva kontrolleri juhtnupud töötavad edasi ja kontroller edastab andmed nende liigeste kohta, mida ei jälgita.
+settings-routing-legs-foot_merge_note = Virtuaalsete jälgijate väljundites ühendatakse sääre ja jala jälgijad kummagi jala kohta üheks jala jälgijaks, seega võib virtuaalseid jälgijaid väljastada vähem, kui neid kannad. VMC saadab sääre ja jala luud siiski eraldi.
 settings-routing-virtual_hand_suppressed-note = Sõrmede jälgimine jätkub ka kontrolleri jälgimise varurežiimis. Ilma kontrollerita vajab virtuaalne käsi samal käel randme IMU-d ja sõrmeandurit.
 
 ## SteamVR / Monado output settings
@@ -612,10 +613,23 @@ settings-driver-status-badge-connected = Ühendatud
 settings-driver-status-badge-waiting = Ootel
 settings-driver-status-badge-disabled = Väljas
 settings-driver-status-badge-unavailable = Pole saadaval
+settings-driver-status-badge-not_sending = Ei saada
 settings-driver-status-connection-connected = Draiver on ühendatud ja võtab sinu jälgijaid vastu.
+settings-driver-status-connection-input_only = Virtuaalsete jälgijate väljund on väljas; peakomplekti ja kontrollerite sisend jääb aktiivseks.
+settings-driver-status-connection-no_trackers = Draiver on ühendatud, kuid ühtegi virtuaalset jälgijat ei saadeta.
 settings-driver-status-connection-waiting = Ootab, kuni SteamVR või Monado ühendub SlimeVR-i draiveri kaudu.
 settings-driver-status-connection-disabled = Välja lülitatud, seega ei saa miski ühenduda.
 settings-driver-status-connection-unavailable = Seda väljundit sellel platvormil ei eksisteeri.
+settings-driver-status-trackers = Virtuaalsed jälgijad
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] 1 virtuaalne jälgija
+    *[other] { $count } virtuaalset jälgijat
+    }
+settings-driver-status-trackers-off = Jälgijate väljund SteamVR-i on välja lülitatud. Peakomplekti ja kontrollerite sisend jääb aktiivseks.
+settings-driver-status-trackers-empty-auto = Automaatseks saatmiseks pole praegu ühtegi virtuaalset jälgijat. Kontrolli jälgijate määramisi ja jaotist «Luude suunamine».
+settings-driver-status-trackers-empty-manual = Praegu ei saadeta ühtegi virtuaalset jälgijat. Kontrolli jaotises «Luude suunamine» valitud luid ja käte jälgimise sätteid.
+settings-driver-foot_merge_note = Sääre ja jala jälgijad ühendatakse kummagi jala kohta üheks jala jälgijaks, seega võib SteamVR / Monado näidata vähem jälgijaid, kui neid kannad.
 settings-driver-bones = Saadetavad luud
 settings-driver-bones-description = Selle väljundi saadetavad luud seadistatakse jaotises Luude suunamine.
 settings-driver-bones-link = Ava Luude suunamine

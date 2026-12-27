@@ -599,6 +599,7 @@ settings-routing-hands-question = هل تريد توجيه بيانات هذه �
 settings-routing-hands-warning-cancel = إلغاء
 settings-routing-hands-warning-done = توجيه اليدين
 settings-routing-skeletal_hands = لتتبّع الأصابع، وجّه بيانات اليد إلى SteamVR. تظل عناصر التحكم في وحدة التحكم المتوافقة فعّالة، وتوفّر الوحدة بيانات المفاصل غير المتتبّعة.
+settings-routing-legs-foot_merge_note = لمخرجات المتتبعات الافتراضية، يُدمج متتبعا الكاحل (أسفل الساق) والقدم في متتبع قدم واحد لكل ساق، لذا قد يكون عدد المتتبعات المرسلة أقل مما ترتديه. يستمر VMC في إرسال عظام أسفل الساق والقدم بشكل منفصل.
 settings-routing-virtual_hand_suppressed-note = يستمر تتبّع الأصابع أثناء التتبّع الاحتياطي لوحدة التحكم. عند فصلها، تحتاج اليد الافتراضية إلى وحدة IMU على المعصم ومستشعر إصبع في اليد نفسها.
 
 ## SteamVR / Monado output settings
@@ -615,10 +616,27 @@ settings-driver-status-badge-connected = متصل
 settings-driver-status-badge-waiting = في الانتظار
 settings-driver-status-badge-disabled = متوقف
 settings-driver-status-badge-unavailable = غير متوفر
+settings-driver-status-badge-not_sending = لا يتم الإرسال
 settings-driver-status-connection-connected = برنامج التشغيل متصل ويستقبل أجهزة التتبع الخاصة بك.
+settings-driver-status-connection-input_only = إخراج المتتبعات الافتراضية متوقف؛ يظل إدخال النظارة ووحدات التحكم نشطاً.
+settings-driver-status-connection-no_trackers = برنامج التشغيل متصل، لكن لا يتم إرسال أي متتبعات افتراضية.
 settings-driver-status-connection-waiting = في انتظار اتصال SteamVR أو Monado عبر برنامج تشغيل SlimeVR.
 settings-driver-status-connection-disabled = متوقف عن التشغيل، لذا لا يمكن لأي شيء الاتصال.
 settings-driver-status-connection-unavailable = هذا المخرج غير موجود على هذه المنصة.
+settings-driver-status-trackers = المتتبعات الافتراضية
+settings-driver-status-trackers-count =
+    { $count ->
+    [zero] { $count } متتبع افتراضي
+    [one] متتبع افتراضي واحد
+    [two] متتبعان افتراضيان
+    [few] { $count } متتبعات افتراضية
+    [many] { $count } متتبعاً افتراضياً
+    *[other] { $count } متتبع افتراضي
+    }
+settings-driver-status-trackers-off = تم إيقاف إرسال المتتبعات إلى SteamVR. يظل إدخال النظارة ووحدات التحكم نشطاً.
+settings-driver-status-trackers-empty-auto = لا تتوفر متتبعات افتراضية للإرسال التلقائي حالياً. تحقق من تعيين المتتبعات ومن «توجيه العظام».
+settings-driver-status-trackers-empty-manual = لا يتم إرسال أي متتبعات افتراضية حالياً. تحقق من العظام المحددة في «توجيه العظام» ومن إعدادات تتبع اليدين.
+settings-driver-foot_merge_note = يُدمج متتبعا الكاحل (أسفل الساق) والقدم في متتبع قدم واحد لكل ساق، لذا قد يعرض SteamVR / Monado عدداً أقل من المتتبعات مما ترتديه.
 settings-driver-bones = العظام المُرسَلة
 settings-driver-bones-description = يتم ضبط العظام التي يرسلها هذا المخرج من قسم توجيه العظام.
 settings-driver-bones-link = فتح توجيه العظام

@@ -599,6 +599,7 @@ settings-routing-hands-question = Nukreipti šios rankos duomenis į „SteamVR�
 settings-routing-hands-warning-cancel = Atšaukti
 settings-routing-hands-warning-done = Nukreipti rankas
 settings-routing-skeletal_hands = Norėdami sekti pirštus, nukreipkite rankos duomenis į „SteamVR“. Suderinamo valdiklio valdymo elementai veikia kaip įprastai, o valdiklis teikia nesekamų sąnarių duomenis.
+settings-routing-legs-foot_merge_note = Virtualių sekiklių išvestyse blauzdos ir pėdos sekikliai kiekvienai kojai sujungiami į vieną pėdos sekiklį, todėl gali būti siunčiama mažiau virtualių sekiklių, nei dėvite. VMC ir toliau siunčia blauzdos ir pėdos kaulus atskirai.
 settings-routing-virtual_hand_suppressed-note = Atsarginio valdiklio sekimo metu pirštai sekami toliau. Be valdiklio virtualiajai rankai reikia IMU ant riešo ir jutiklio ant tos pačios rankos piršto.
 
 ## SteamVR / Monado output settings
@@ -615,10 +616,24 @@ settings-driver-status-badge-connected = Prisijungta
 settings-driver-status-badge-waiting = Laukiama
 settings-driver-status-badge-disabled = Išjungta
 settings-driver-status-badge-unavailable = Nepasiekiama
+settings-driver-status-badge-not_sending = Nesiunčiama
 settings-driver-status-connection-connected = Tvarkyklė prisijungusi ir gauna jūsų sekiklių duomenis.
+settings-driver-status-connection-input_only = Virtualių sekiklių išvestis išjungta; akinių ir valdiklių įvestis lieka aktyvi.
+settings-driver-status-connection-no_trackers = Tvarkyklė prijungta, bet nesiunčiami jokie virtualūs sekikliai.
 settings-driver-status-connection-waiting = Laukiama, kol SteamVR arba Monado prisijungs per SlimeVR tvarkyklę.
 settings-driver-status-connection-disabled = Išjungta, todėl niekas negali prisijungti.
 settings-driver-status-connection-unavailable = Šioje platformoje ši išvestis neegzistuoja.
+settings-driver-status-trackers = Virtualūs sekikliai
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] { $count } virtualus sekiklis
+    [few] { $count } virtualūs sekikliai
+    *[other] { $count } virtualių sekiklių
+    }
+settings-driver-status-trackers-off = Sekiklių siuntimas į SteamVR išjungtas. Akinių ir valdiklių įvestis lieka aktyvi.
+settings-driver-status-trackers-empty-auto = Šiuo metu nėra virtualių sekiklių automatiniam siuntimui. Patikrinkite sekiklių priskyrimą ir «Kaulų maršrutizavimas».
+settings-driver-status-trackers-empty-manual = Šiuo metu nesiunčiami jokie virtualūs sekikliai. Patikrinkite pasirinktus kaulus skiltyje «Kaulų maršrutizavimas» ir rankų sekimo nustatymus.
+settings-driver-foot_merge_note = Blauzdos ir pėdos sekikliai kiekvienai kojai sujungiami į vieną pėdos sekiklį, todėl SteamVR / Monado gali rodyti mažiau sekiklių, nei dėvite.
 settings-driver-bones = Siunčiami kaulai
 settings-driver-bones-description = Kurie kaulai siunčiami šia išvestimi, konfigūruojama skiltyje „Kaulų nukreipimas“.
 settings-driver-bones-link = Atidaryti kaulų nukreipimą

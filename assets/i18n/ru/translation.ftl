@@ -605,6 +605,7 @@ settings-routing-hands-question = Передавать данные этой к�
 settings-routing-hands-warning-cancel = Отмена
 settings-routing-hands-warning-done = Маршрутизировать руки
 settings-routing-skeletal_hands = Чтобы отслеживать пальцы, включите передачу данных кисти в SteamVR. Совместимые контроллеры сохраняют функции управления и передают данные о суставах, которые не отслеживаются.
+settings-routing-legs-foot_merge_note = Для выводов виртуальных трекеров трекеры голени и ступни объединяются в один трекер ступни на каждую ногу, поэтому виртуальных трекеров может выводиться меньше, чем надето на вас. VMC по-прежнему отправляет кости голени и ступни раздельно.
 settings-routing-virtual_hand_suppressed-note = При резервном отслеживании контроллера пальцы по-прежнему отслеживаются. Без контроллера для виртуальной кисти нужны IMU на запястье и датчик на пальце той же руки.
 
 ## SteamVR / Monado output settings
@@ -621,10 +622,24 @@ settings-driver-status-badge-connected = Подключено
 settings-driver-status-badge-waiting = Ожидание
 settings-driver-status-badge-disabled = Отключено
 settings-driver-status-badge-unavailable = Недоступно
+settings-driver-status-badge-not_sending = Не отправляется
 settings-driver-status-connection-connected = Драйвер подключён и получает данные ваших трекеров.
+settings-driver-status-connection-input_only = Вывод виртуальных трекеров отключён; приём данных шлема и контроллеров остаётся активным.
+settings-driver-status-connection-no_trackers = Драйвер подключён, но виртуальные трекеры не отправляются.
 settings-driver-status-connection-waiting = Ожидание подключения SteamVR или Monado через драйвер SlimeVR.
 settings-driver-status-connection-disabled = Отключено, поэтому ничего не может подключиться.
 settings-driver-status-connection-unavailable = На данной платформе этот выход отсутствует.
+settings-driver-status-trackers = Виртуальные трекеры
+settings-driver-status-trackers-count =
+    { $count ->
+    [one] { $count } виртуальный трекер
+    [few] { $count } виртуальных трекера
+    *[other] { $count } виртуальных трекеров
+    }
+settings-driver-status-trackers-off = Отправка трекеров в SteamVR отключена. Приём данных шлема и контроллеров остаётся активным.
+settings-driver-status-trackers-empty-auto = Сейчас нет виртуальных трекеров для автоматической отправки. Проверьте назначение трекеров и раздел «Маршрутизация костей».
+settings-driver-status-trackers-empty-manual = Сейчас виртуальные трекеры не отправляются. Проверьте выбранные кости в разделе «Маршрутизация костей» и настройки отслеживания рук.
+settings-driver-foot_merge_note = Трекеры голени и ступни объединяются в один трекер ступни на каждую ногу, поэтому в SteamVR / Monado может отображаться меньше трекеров, чем надето на вас.
 settings-driver-bones = Отправляемые кости
 settings-driver-bones-description = Какие кости отправляет этот выход, настраивается в разделе «Маршрутизация костей».
 settings-driver-bones-link = Открыть маршрутизацию костей

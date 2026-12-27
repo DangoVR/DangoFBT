@@ -247,6 +247,7 @@ pub struct DriverFallbackHandStatus {
     pub reason: FallbackHandReason,
     pub controller_hardware_id: Option<String>,
     pub virtual_hand_suppressed: bool,
+    pub skeletal_hand_active: bool,
     pub divergence_m: Option<f32>,
 }
 

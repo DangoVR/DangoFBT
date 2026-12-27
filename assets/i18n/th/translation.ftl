@@ -591,6 +591,7 @@ settings-routing-hands-question = ต้องการส่งข้อมู�
 settings-routing-hands-warning-cancel = ยกเลิก
 settings-routing-hands-warning-done = กำหนดเส้นทางมือ
 settings-routing-skeletal_hands = หากต้องการติดตามนิ้วมือ ให้ส่งข้อมูลมือข้างนั้นไปยัง SteamVR คอนโทรลเลอร์ที่รองรับยังใช้ควบคุมได้ตามปกติและส่งข้อมูลข้อต่อที่ไม่ได้ติดตาม
+settings-routing-legs-foot_merge_note = สำหรับเอาต์พุตตัวติดตามเสมือน ตัวติดตามข้อเท้า (หน้าแข้ง) และเท้าจะถูกรวมเป็นตัวติดตามเท้าหนึ่งตัวต่อข้าง จึงอาจส่งออกน้อยกว่าจำนวนที่คุณสวมใส่ ส่วน VMC ยังคงส่งกระดูกหน้าแข้งและเท้าแยกกัน
 settings-routing-virtual_hand_suppressed-note = การติดตามนิ้วยังทำงานเมื่อระบบสำรองการติดตามคอนโทรลเลอร์ทำงาน หากไม่มีคอนโทรลเลอร์ มือเสมือนต้องใช้ IMU ที่ข้อมือและเซ็นเซอร์ที่นิ้วของมือข้างเดียวกัน
 
 ## SteamVR / Monado output settings
@@ -607,10 +608,19 @@ settings-driver-status-badge-connected = เชื่อมต่อแล้ว
 settings-driver-status-badge-waiting = รอการเชื่อมต่อ
 settings-driver-status-badge-disabled = ปิด
 settings-driver-status-badge-unavailable = ไม่พร้อมใช้งาน
+settings-driver-status-badge-not_sending = ไม่ได้ส่ง
 settings-driver-status-connection-connected = ไดรเวอร์เชื่อมต่อแล้วและกำลังรับข้อมูลแทร็กเกอร์ของคุณ
+settings-driver-status-connection-input_only = ปิดการส่งตัวติดตามเสมือนแล้ว แต่การรับข้อมูลเฮดเซตและคอนโทรลเลอร์ยังคงทำงานอยู่
+settings-driver-status-connection-no_trackers = ไดรเวอร์เชื่อมต่ออยู่ แต่ยังไม่มีการส่งตัวติดตามเสมือน
 settings-driver-status-connection-waiting = กำลังรอให้ SteamVR หรือ Monado เชื่อมต่อผ่านไดรเวอร์ SlimeVR
 settings-driver-status-connection-disabled = ปิดใช้งานอยู่ จึงไม่สามารถเชื่อมต่อได้
 settings-driver-status-connection-unavailable = เอาต์พุตนี้ไม่มีให้ใช้งานบนแพลตฟอร์มนี้
+settings-driver-status-trackers = ตัวติดตามเสมือน
+settings-driver-status-trackers-count = ตัวติดตามเสมือน { $count } ตัว
+settings-driver-status-trackers-off = ปิดการส่งตัวติดตามไปยัง SteamVR แล้ว การรับข้อมูลเฮดเซตและคอนโทรลเลอร์ยังคงทำงานอยู่
+settings-driver-status-trackers-empty-auto = ยังไม่มีตัวติดตามเสมือนที่พร้อมส่งอัตโนมัติ โปรดตรวจสอบการกำหนดตำแหน่งตัวติดตามและ «การกำหนดเส้นทางกระดูก»
+settings-driver-status-trackers-empty-manual = ยังไม่มีการส่งตัวติดตามเสมือนในขณะนี้ โปรดตรวจสอบกระดูกที่เลือกใน «การกำหนดเส้นทางกระดูก» และการตั้งค่าการติดตามมือ
+settings-driver-foot_merge_note = ตัวติดตามข้อเท้า (หน้าแข้ง) และเท้าจะถูกรวมเป็นตัวติดตามเท้าหนึ่งตัวต่อข้าง SteamVR / Monado จึงอาจแสดงจำนวนตัวติดตามน้อยกว่าที่คุณสวมใส่
 settings-driver-bones = กระดูกที่ส่ง
 settings-driver-bones-description = สามารถตั้งค่ากระดูกที่เอาต์พุตนี้ส่งได้ในการกำหนดเส้นทางกระดูก
 settings-driver-bones-link = เปิดการกำหนดเส้นทางกระดูก
