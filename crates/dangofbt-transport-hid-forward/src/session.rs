@@ -421,7 +421,7 @@ impl Peer {
             let mut stream = Stream::default();
             stream.queue(Frame::Attach {
                 generation,
-                descriptor: device.descriptor.clone(),
+                descriptor: device.descriptor.normalized_for_wire(),
             })?;
             self.streams.insert(id, stream);
             self.devices.insert(id, Device::relay(generation, device));

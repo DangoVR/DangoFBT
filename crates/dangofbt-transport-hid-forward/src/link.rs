@@ -55,7 +55,7 @@ impl Device {
             product: d.product.clone().unwrap_or_default(),
             ..Default::default()
         };
-        let direct = d.direct();
+        let direct = d.is_direct_tracker();
         Self {
             generation,
             status,
@@ -86,7 +86,7 @@ impl Device {
         Self {
             generation,
             status,
-            direct: d.direct(),
+            direct: d.is_direct_tracker(),
             side: Side::Relay(Box::new(Sending {
                 usb,
                 classifier: Classifier::default(),

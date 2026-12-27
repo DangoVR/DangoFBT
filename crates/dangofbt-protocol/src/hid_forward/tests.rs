@@ -480,3 +480,88 @@ fn replaceable_motion_classifier_excludes_stateful_and_detecting_reports() {
         &v3_state
     ));
 }
+
+#[test]
+fn descriptor_supports_misconfigured_slimenrf_receiver_pids() {
+    fn legacy_host_accepts(d: &Descriptor, direct_enabled: bool) -> bool {
+        matches!((d.vid, d.pid), (0x1209, 0x7690) | (0x4e76, 0xd200..=0xd2ff))
+            || (direct_enabled && (d.vid, d.pid) == (0x1209, 0x7692))
+    }
+
+    for pid in [0x7690, 0x7691, 0x7693] {
+        let d = Descriptor {
+            vid: 0x1209,
+            pid,
+            serial: Some("SN".into()),
+            product: None,
+            manufacturer: None,
+        };
+        assert!(d.supported(false));
+        assert!(!d.direct());
+        assert!(!d.is_direct_tracker());
+        let wire = d.normalized_for_wire();
+        assert_eq!(wire.pid, 0x7690);
+        assert!(!wire.direct());
+        assert!(legacy_host_accepts(&wire, false));
+        let encoded = Frame::Attach {
+            generation: 1,
+            descriptor: wire.clone(),
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(
+            Frame::decode(&encoded).unwrap(),
+            Some((
+                Frame::Attach {
+                    generation: 1,
+                    descriptor: wire,
+                },
+                encoded.len()
+            ))
+        );
+    }
+
+    for tracker_name in [
+        "SlimeNRF Tracker ProMicro",
+        "SlimeNRF Tracker nRF52840 Dongle",
+    ] {
+        let tracker = Descriptor {
+            vid: 0x1209,
+            pid: 0x7692,
+            serial: None,
+            product: Some(tracker_name.into()),
+            manufacturer: None,
+        };
+        assert!(tracker.direct());
+        assert!(tracker.is_direct_tracker());
+        assert!(!tracker.supported(false));
+        assert!(tracker.supported(true));
+        let wire = tracker.normalized_for_wire();
+        assert_eq!(wire.pid, 0x7692);
+        assert!(wire.direct());
+        assert!(!legacy_host_accepts(&wire, false));
+        assert!(legacy_host_accepts(&wire, true));
+    }
+
+    for receiver_name in [
+        "SlimeNRF Receiver Custom",
+        "SlimeNRF Receiver nRF52840 Dongle",
+        "Dawn Tracker nRF Receiver 2",
+        "FoxDongle",
+    ] {
+        let receiver_on_7692 = Descriptor {
+            vid: 0x1209,
+            pid: 0x7692,
+            serial: None,
+            product: Some(receiver_name.into()),
+            manufacturer: None,
+        };
+        assert!(receiver_on_7692.direct());
+        assert!(!receiver_on_7692.is_direct_tracker());
+        assert!(receiver_on_7692.supported(false));
+        let wire = receiver_on_7692.normalized_for_wire();
+        assert_eq!(wire.pid, 0x7690);
+        assert!(!wire.direct());
+        assert!(legacy_host_accepts(&wire, false));
+    }
+}

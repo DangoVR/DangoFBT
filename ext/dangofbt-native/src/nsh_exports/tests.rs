@@ -2217,6 +2217,14 @@ fn linux_udev_rule_detection_checks_filename_and_slimenrf_vid_pid() {
     .unwrap();
     assert!(has_tracker_udev_rules_in_dirs(&[dir.0.as_path()]));
 
+    let dir_glob = TestConfigDir::new();
+    fs::write(
+        dir_glob.0.join("99-custom.rules"),
+        r#"KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="769[0-3]", MODE="0666""#,
+    )
+    .unwrap();
+    assert!(has_tracker_udev_rules_in_dirs(&[dir_glob.0.as_path()]));
+
     let dir_by_name = TestConfigDir::new();
     fs::write(dir_by_name.0.join("60-slimevr.rules"), "# slimevr").unwrap();
     assert!(has_tracker_udev_rules_in_dirs(&[dir_by_name.0.as_path()]));

@@ -167,7 +167,13 @@ pub(super) fn has_tracker_udev_rules_in_dirs(dirs: &[&std::path::Path]) -> bool 
                 continue;
             };
             let lower = content.to_ascii_lowercase();
-            if lower.contains("1209") && (lower.contains("7690") || lower.contains("7692")) {
+            if lower.contains("1209")
+                && (lower.contains("7690")
+                    || lower.contains("7691")
+                    || lower.contains("7692")
+                    || lower.contains("7693")
+                    || lower.contains("769[0-3]"))
+            {
                 return true;
             }
         }

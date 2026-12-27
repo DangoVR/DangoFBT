@@ -32,7 +32,12 @@ public final class UsbOtgBridge {
 
     private static final int SLIMENRF_VID = 0x1209;
     private static final int SLIMENRF_RECEIVER_PID = 0x7690;
+    private static final int SLIMENRF_RECEIVER_BOOTLOADER_PID = 0x7691;
     private static final int SLIMENRF_DIRECT_TRACKER_PID = 0x7692;
+    private static final int SLIMENRF_TRACKER_BOOTLOADER_PID = 0x7693;
+    private static final int SLIMENRF_MAIN_USAGE_PAGE = 0x0001;
+    private static final int SLIMENRF_DATA_COLLECT_USAGE_PAGE = 0xFF00;
+    private static final int SLIMENRF_CONSOLE_USAGE_PAGE = 0xFF01;
     private static final int GESTURES_D2XX_VID = 0x4E76;
     private static final int GESTURES_D2XX_PID_BASE = 0xD200;
     private static final int GESTURES_D2XX_PID_MASK = 0xFF00;
@@ -73,11 +78,88 @@ public final class UsbOtgBridge {
 
     private UsbOtgBridge() {}
 
+    static boolean isReceiverProductName(String product) {
+        if (product == null || product.isEmpty()) {
+            return false;
+        }
+        String lower = product.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("receiver")) {
+            return true;
+        }
+        return lower.contains("dongle") && !lower.contains("tracker");
+    }
+
+    static boolean isAuxiliaryUsagePage(int usagePage) {
+        return usagePage == SLIMENRF_DATA_COLLECT_USAGE_PAGE
+            || usagePage == SLIMENRF_CONSOLE_USAGE_PAGE;
+    }
+
+    static int parseTopLevelUsagePage(byte[] desc, int len) {
+        if (desc == null || len <= 0 || len > desc.length) {
+            return -1;
+        }
+        int offset = 0;
+        while (offset < len) {
+            int prefix = desc[offset] & 0xFF;
+            if (prefix == 0xFE) {
+                if (offset + 2 >= len) {
+                    return -1;
+                }
+                int dataLen = desc[offset + 1] & 0xFF;
+                int next = offset + 3 + dataLen;
+                if (next > len) {
+                    return -1;
+                }
+                offset = next;
+            } else {
+                int itemType = (prefix >> 2) & 0x03;
+                int itemTag = (prefix >> 4) & 0x0F;
+                if (itemType == 0x03) {
+                    return -1;
+                }
+                int sizeCode = prefix & 0x03;
+                int dataLen = sizeCode == 3 ? 4 : sizeCode;
+                int next = offset + 1 + dataLen;
+                if (next > len) {
+                    return -1;
+                }
+                if (itemType == 0x01 && itemTag == 0x00) {
+                    if (dataLen == 1) {
+                        return desc[offset + 1] & 0xFF;
+                    }
+                    if (dataLen >= 2) {
+                        return (desc[offset + 1] & 0xFF) | ((desc[offset + 2] & 0xFF) << 8);
+                    }
+                    return 0;
+                }
+                offset = next;
+            }
+        }
+        return -1;
+    }
+
     public static boolean isSupportedHid(int vid, int pid, boolean trackersOverHid) {
-        boolean isReceiver = (vid == SLIMENRF_VID && pid == SLIMENRF_RECEIVER_PID)
+        boolean isReceiver = (vid == SLIMENRF_VID
+            && (pid == SLIMENRF_RECEIVER_PID
+                || pid == SLIMENRF_RECEIVER_BOOTLOADER_PID
+                || pid == SLIMENRF_TRACKER_BOOTLOADER_PID))
             || (vid == GESTURES_D2XX_VID && (pid & GESTURES_D2XX_PID_MASK) == GESTURES_D2XX_PID_BASE);
         boolean isDirectTracker = trackersOverHid && vid == SLIMENRF_VID && pid == SLIMENRF_DIRECT_TRACKER_PID;
         return isReceiver || isDirectTracker;
+    }
+
+    private static boolean isSupportedDevice(int vid, int pid, String product, boolean trackersOverHid) {
+        return isSupportedHid(vid, pid, trackersOverHid)
+            || (vid == SLIMENRF_VID && pid == SLIMENRF_DIRECT_TRACKER_PID && isReceiverProductName(product));
+    }
+
+    private static boolean hasHidInterface(UsbDevice device) {
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            if (device.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_HID) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -112,7 +194,12 @@ public final class UsbOtgBridge {
         for (UsbDevice device : devices.values()) {
             int vid = device.getVendorId();
             int pid = device.getProductId();
-            if (!isSupportedHid(vid, pid, trackersOverHid)) {
+            String rawProduct = device.getProductName();
+            if (!isSupportedDevice(vid, pid, rawProduct, trackersOverHid)) {
+                continue;
+            }
+            // SlimeNRF UF2 bootloaders share 0x7691/0x7693 but expose only CDC/MSC, never HID.
+            if (vid == SLIMENRF_VID && !hasHidInterface(device)) {
                 continue;
             }
             boolean permitted = manager.hasPermission(device);
@@ -126,7 +213,7 @@ public final class UsbOtgBridge {
                 } catch (SecurityException ignored) {
                 }
             }
-            String product = sanitizeField(device.getProductName());
+            String product = sanitizeField(rawProduct);
             String manufacturer = sanitizeField(device.getManufacturerName());
             rows.add(
                 sanitizeField(device.getDeviceName()) + "\t"
@@ -187,32 +274,26 @@ public final class UsbOtgBridge {
         if (device == null || !manager.hasPermission(device)) {
             return -1;
         }
-        UsbInterface chosen = selectHidInterface(device);
-        if (chosen == null) {
-            return -1;
-        }
-        UsbEndpoint inEp = null;
-        UsbEndpoint outEp = null;
-        for (int i = 0; i < chosen.getEndpointCount(); i++) {
-            UsbEndpoint ep = chosen.getEndpoint(i);
-            int type = ep.getType();
-            if (type != UsbConstants.USB_ENDPOINT_XFER_INT && type != UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                continue;
-            }
-            if (ep.getDirection() == UsbConstants.USB_DIR_IN && inEp == null) {
-                inEp = ep;
-            } else if (ep.getDirection() == UsbConstants.USB_DIR_OUT && outEp == null) {
-                outEp = ep;
-            }
-        }
-        if (inEp == null) {
+        List<UsbInterface> candidates = collectCandidateInterfaces(device);
+        if (candidates.isEmpty()) {
             return -1;
         }
         UsbDeviceConnection connection = manager.openDevice(device);
         if (connection == null) {
             return -1;
         }
-        if (!connection.claimInterface(chosen, true)) {
+        UsbInterface chosen = claimTrackingInterface(device, connection, candidates);
+        if (chosen == null) {
+            connection.close();
+            return -1;
+        }
+        UsbEndpoint inEp = findEndpoint(chosen, UsbConstants.USB_DIR_IN);
+        UsbEndpoint outEp = findEndpoint(chosen, UsbConstants.USB_DIR_OUT);
+        if (inEp == null) {
+            try {
+                connection.releaseInterface(chosen);
+            } catch (Throwable ignored) {
+            }
             connection.close();
             return -1;
         }
@@ -298,14 +379,89 @@ public final class UsbOtgBridge {
         }
     }
 
-    private static UsbInterface selectHidInterface(UsbDevice device) {
-        for (int i = 0; i < device.getInterfaceCount(); i++) {
-            UsbInterface iface = device.getInterface(i);
-            if (iface.getInterfaceClass() == UsbConstants.USB_CLASS_HID) {
-                return iface;
+    private static UsbEndpoint findEndpoint(UsbInterface iface, int direction) {
+        for (int i = 0; i < iface.getEndpointCount(); i++) {
+            UsbEndpoint ep = iface.getEndpoint(i);
+            int type = ep.getType();
+            if (type != UsbConstants.USB_ENDPOINT_XFER_INT && type != UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                continue;
+            }
+            if (ep.getDirection() == direction) {
+                return ep;
             }
         }
-        return device.getInterfaceCount() > 0 ? device.getInterface(0) : null;
+        return null;
+    }
+
+    private static List<UsbInterface> collectCandidateInterfaces(UsbDevice device) {
+        List<UsbInterface> hidInterfaces = new ArrayList<>();
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            UsbInterface iface = device.getInterface(i);
+            if (iface.getInterfaceClass() == UsbConstants.USB_CLASS_HID
+                && findEndpoint(iface, UsbConstants.USB_DIR_IN) != null) {
+                hidInterfaces.add(iface);
+            }
+        }
+        if (!hidInterfaces.isEmpty()) {
+            return hidInterfaces;
+        }
+        // Never fall back to CDC/MSC interface 0 on SlimeNRF devices (e.g. UF2 bootloaders).
+        if (device.getVendorId() != SLIMENRF_VID && device.getInterfaceCount() > 0) {
+            UsbInterface iface0 = device.getInterface(0);
+            if (findEndpoint(iface0, UsbConstants.USB_DIR_IN) != null) {
+                hidInterfaces.add(iface0);
+            }
+        }
+        return hidInterfaces;
+    }
+
+    private static UsbInterface claimTrackingInterface(
+        UsbDevice device,
+        UsbDeviceConnection connection,
+        List<UsbInterface> candidates
+    ) {
+        if (device.getVendorId() != SLIMENRF_VID) {
+            UsbInterface first = candidates.get(0);
+            return connection.claimInterface(first, true) ? first : null;
+        }
+        byte[] descBuf = new byte[256];
+        UsbInterface fallback = null;
+        for (UsbInterface iface : candidates) {
+            if (!connection.claimInterface(iface, true)) {
+                continue;
+            }
+            int descLen = connection.controlTransfer(
+                0x81,
+                0x06,
+                0x2200,
+                iface.getId(),
+                descBuf,
+                descBuf.length,
+                250
+            );
+            int usagePage = descLen > 0 ? parseTopLevelUsagePage(descBuf, descLen) : -1;
+            if (isAuxiliaryUsagePage(usagePage)) {
+                try {
+                    connection.releaseInterface(iface);
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (usagePage == SLIMENRF_MAIN_USAGE_PAGE) {
+                return iface;
+            }
+            if (fallback == null) {
+                fallback = iface;
+            }
+            try {
+                connection.releaseInterface(iface);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (fallback != null && connection.claimInterface(fallback, true)) {
+            return fallback;
+        }
+        return null;
     }
 
     private static void ensurePermissionReceiver(Context app) {

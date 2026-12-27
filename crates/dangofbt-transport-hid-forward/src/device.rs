@@ -268,7 +268,8 @@ impl HidRouting for Forwarding {
         if !descriptor.supported(true) {
             return Err(io::Error::other("unsupported HID device"));
         }
-        let direct = descriptor.direct();
+        let descriptor = descriptor.normalized_for_wire();
+        let direct = descriptor.is_direct_tracker();
         let (tx, events) = relay_channel();
         let (writes, rx) = mpsc::sync_channel(MAX_UNACKED);
         let stopped = Arc::new(AtomicBool::new(false));

@@ -1084,7 +1084,7 @@ export function App(props: AppProps) {
     if (udevCopyTimer !== null) clearTimeout(udevCopyTimer);
   });
   const UDEV_INSTALL_COMMAND =
-    `echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666"\nKERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0666"' | sudo tee /etc/udev/rules.d/99-dangofbt.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
+    `echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="769[0-3]", MODE="0666"' | sudo tee /etc/udev/rules.d/99-dangofbt.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
 
   async function copyUdevInstallCommand() {
     await Clipboard.writeText(UDEV_INSTALL_COMMAND);

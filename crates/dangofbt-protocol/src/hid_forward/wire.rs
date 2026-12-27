@@ -1,5 +1,8 @@
 use crate::DecodeError;
-use crate::hid::{HID_REPORT_SIZE, HidProtocolVersion};
+use crate::hid::{
+    HID_REPORT_SIZE, HidProtocolVersion, SLIMENRF_DIRECT_TRACKER_PID, SLIMENRF_RECEIVER_PID,
+    SLIMENRF_VID, SlimeNrfHidRole, classify_slimenrf_hid_device, is_slimenrf_hid_receiver,
+};
 
 pub const MAX_FRAME: usize = 1024;
 pub const MAX_DATAGRAM: usize = 1150;
@@ -17,15 +20,39 @@ pub struct Descriptor {
 }
 
 impl Descriptor {
+    /// Wire-level direct flag derived strictly from VID/PID (`0x1209:0x7692`).
     pub fn direct(&self) -> bool {
-        (self.vid, self.pid) == (0x1209, 0x7692)
+        (self.vid, self.pid) == (SLIMENRF_VID, SLIMENRF_DIRECT_TRACKER_PID)
+    }
+
+    /// True when this descriptor represents a direct USB tracker (requires the
+    /// trackers-over-HID setting) rather than a receiver flashed with `0x7692`.
+    pub fn is_direct_tracker(&self) -> bool {
+        matches!(
+            classify_slimenrf_hid_device(self.vid, self.pid, self.product.as_deref()),
+            Some(SlimeNrfHidRole::DirectTracker)
+        )
+    }
+
+    /// Maps confirmed `0x1209` receivers carrying a non-standard PID
+    /// (`0x7691`–`0x7693`) to canonical `0x7690` for `dangofbt-hid/1` wire
+    /// compatibility with older hosts that only whitelist `0x7690`, `0x7692`,
+    /// and `0x4E76:0xD2xx`.
+    #[must_use]
+    pub fn normalized_for_wire(&self) -> Self {
+        let mut out = self.clone();
+        if is_slimenrf_hid_receiver(out.vid, out.pid, out.product.as_deref()) {
+            out.pid = SLIMENRF_RECEIVER_PID;
+        }
+        out
     }
 
     pub fn supported(&self, direct_enabled: bool) -> bool {
-        matches!(
-            (self.vid, self.pid),
-            (0x1209, 0x7690) | (0x4e76, 0xd200..=0xd2ff)
-        ) || (direct_enabled && self.direct())
+        match classify_slimenrf_hid_device(self.vid, self.pid, self.product.as_deref()) {
+            Some(SlimeNrfHidRole::Receiver) => true,
+            Some(SlimeNrfHidRole::DirectTracker) => direct_enabled,
+            None => false,
+        }
     }
 }
 

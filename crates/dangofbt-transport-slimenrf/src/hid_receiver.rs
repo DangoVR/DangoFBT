@@ -842,7 +842,15 @@ impl HidReceiverLoop {
             Self::record_dongle(tap, serial);
             device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
-            if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
+            if !input_only
+                && device.usb_ids().is_some_and(|(vid, pid)| {
+                    dangofbt_protocol::hid::is_slimenrf_hid_receiver(
+                        vid,
+                        pid,
+                        device.product_string(),
+                    )
+                })
+            {
                 *firmware = self
                     .firmware_routes
                     .as_deref()
@@ -1166,7 +1174,15 @@ impl HidReceiverLoop {
             Self::record_dongle(&tap, serial);
             device.dongle_identified(serial);
             #[cfg(feature = "legacy-ext")]
-            if !input_only && device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
+            if !input_only
+                && device.usb_ids().is_some_and(|(vid, pid)| {
+                    dangofbt_protocol::hid::is_slimenrf_hid_receiver(
+                        vid,
+                        pid,
+                        device.product_string(),
+                    )
+                })
+            {
                 firmware = self
                     .firmware_routes
                     .as_deref()
@@ -2776,5 +2792,103 @@ mod tests {
         assert!(writes.iter().any(|w| w.as_slice() == [0xaa, 2]));
         assert!(!writes.iter().any(|w| w.as_slice() == [0xbb, 1]));
         assert!(!writes.iter().any(|w| w.first() == Some(&0xf0)));
+    }
+
+    #[cfg(feature = "legacy-ext")]
+    #[test]
+    fn firmware_routes_register_only_for_writable_slimenrf_receivers() {
+        struct RoleDevice<'a> {
+            ids: (u16, u16),
+            serial: &'a str,
+            product: Option<&'a str>,
+            input_only: bool,
+            reads: u8,
+            engine: &'a CoreHandle,
+            observed_support: &'a std::cell::Cell<Option<bool>>,
+        }
+
+        impl HidDeviceTransport for RoleDevice<'_> {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                self.reads += 1;
+                if self.reads == 1 {
+                    buf.fill(254);
+                    buf[..8].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6]);
+                    return Ok(buf.len());
+                }
+                self.observed_support
+                    .set(Some(self.engine.supports_hid_firmware(self.serial)));
+                Ok(0)
+            }
+
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.input_only {
+                    Err(io::ErrorKind::Unsupported.into())
+                } else {
+                    Ok(buf.len())
+                }
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some(self.ids)
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some(self.serial)
+            }
+
+            fn product_string(&self) -> Option<&str> {
+                self.product
+            }
+        }
+
+        let cases = [
+            ((0x1209, 0x7690), None, false, true),
+            ((0x1209, 0x7691), None, false, true),
+            ((0x1209, 0x7693), None, false, true),
+            (
+                (0x1209, 0x7692),
+                Some("SlimeNRF Receiver Custom"),
+                false,
+                true,
+            ),
+            (
+                (0x1209, 0x7692),
+                Some("SlimeNRF Tracker nRF52840 Dongle"),
+                false,
+                false,
+            ),
+            ((0x1209, 0x7692), None, false, false),
+            ((0x1209, 0x7690), None, true, false),
+            ((0x4E76, 0xD200), None, false, false),
+        ];
+
+        for (index, (ids, product, input_only, expected)) in cases.into_iter().enumerate() {
+            let server = TestServer::new();
+            let engine = server.handle();
+            let runtime = HidReceiverLoop::new(&server);
+            #[cfg(all(feature = "legacy", feature = "v3"))]
+            let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
+            let serial = format!("fw-role-{index}");
+            let observed = std::cell::Cell::new(None);
+            let device = RoleDevice {
+                ids,
+                serial: &serial,
+                product,
+                input_only,
+                reads: 0,
+                engine,
+                observed_support: &observed,
+            };
+            runtime.run(device, || observed.get().is_some()).unwrap();
+            assert_eq!(
+                observed.get(),
+                Some(expected),
+                "unexpected firmware route registration for ids={ids:04X?} product={product:?} input_only={input_only}"
+            );
+        }
     }
 }

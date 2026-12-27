@@ -407,7 +407,14 @@ struct UsbDeviceEntry {
 
 impl UsbDeviceEntry {
     fn is_direct_tracker(&self) -> bool {
-        self.vid == 0x1209 && self.pid == 0x7692
+        matches!(
+            dangofbt_protocol::hid::classify_slimenrf_hid_device(
+                self.vid,
+                self.pid,
+                self.product.as_deref()
+            ),
+            Some(dangofbt_protocol::hid::SlimeNrfHidRole::DirectTracker)
+        )
     }
 }
 

@@ -29,6 +29,14 @@ pub use firmware_info::FirmwareInfoAssembler;
 
 pub const RECEIVER_OTA_ID: u8 = 0xFE;
 pub const HID_REPORT_SIZE: usize = 64;
+pub const SLIMENRF_VID: u16 = 0x1209;
+pub const SLIMENRF_RECEIVER_PID: u16 = 0x7690;
+pub const SLIMENRF_RECEIVER_BOOTLOADER_PID: u16 = 0x7691;
+pub const SLIMENRF_DIRECT_TRACKER_PID: u16 = 0x7692;
+pub const SLIMENRF_TRACKER_BOOTLOADER_PID: u16 = 0x7693;
+pub const GESTURES_D2XX_VID: u16 = 0x4E76;
+pub const GESTURES_D2XX_PID_BASE: u16 = 0xD200;
+pub const GESTURES_D2XX_PID_MASK: u16 = 0xFF00;
 pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
 pub const RCV_HID_TYPE_CMD: u8 = 254;
 pub const RCV_HID_TYPE_CMD_ACK: u8 = 251;
@@ -76,6 +84,86 @@ pub enum HidProtocolVersion {
     DetectingFirstReport,
     LegacyV2,
     V3,
+}
+
+/// Role of a supported SlimeNRF or compatible USB HID device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlimeNrfHidRole {
+    /// Wireless receiver dongle (always enabled).
+    Receiver,
+    /// Direct USB tracker (gated behind the trackers-over-HID setting).
+    DirectTracker,
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Returns whether a USB product descriptor identifies a SlimeNRF receiver
+/// rather than a direct USB tracker.
+///
+/// `"receiver"` takes precedence (e.g. `Dawn Tracker nRF Receiver 2`), while
+/// `"dongle"` only matches when `"tracker"` is absent so direct trackers such
+/// as `SlimeNRF Tracker nRF52840 Dongle` remain gated behind `trackersOverHid`.
+#[must_use]
+pub fn is_slimenrf_receiver_product(product: Option<&str>) -> bool {
+    product.is_some_and(|name| {
+        if contains_ascii_ignore_case(name, "receiver") {
+            true
+        } else {
+            contains_ascii_ignore_case(name, "dongle")
+                && !contains_ascii_ignore_case(name, "tracker")
+        }
+    })
+}
+
+/// Classifies a USB HID device as a receiver or an opt-in direct tracker.
+///
+/// Under VID `0x1209`, `0x7690` is the standard receiver PID; `0x7691` and
+/// `0x7693` are UF2 bootloader PIDs (which expose no HID interface) and are
+/// accepted as receivers when misconfigured receiver firmware enumerates HID.
+/// `0x7692` is classified as a receiver only when `product` identifies a
+/// receiver/dongle without `"tracker"`.
+#[must_use]
+pub fn classify_slimenrf_hid_device(
+    vid: u16,
+    pid: u16,
+    product: Option<&str>,
+) -> Option<SlimeNrfHidRole> {
+    match (vid, pid) {
+        (
+            SLIMENRF_VID,
+            SLIMENRF_RECEIVER_PID
+            | SLIMENRF_RECEIVER_BOOTLOADER_PID
+            | SLIMENRF_TRACKER_BOOTLOADER_PID,
+        ) => Some(SlimeNrfHidRole::Receiver),
+        (SLIMENRF_VID, SLIMENRF_DIRECT_TRACKER_PID) => {
+            if is_slimenrf_receiver_product(product) {
+                Some(SlimeNrfHidRole::Receiver)
+            } else {
+                Some(SlimeNrfHidRole::DirectTracker)
+            }
+        }
+        (GESTURES_D2XX_VID, p) if (p & GESTURES_D2XX_PID_MASK) == GESTURES_D2XX_PID_BASE => {
+            Some(SlimeNrfHidRole::Receiver)
+        }
+        _ => None,
+    }
+}
+
+/// Returns whether `(vid, pid, product)` identifies a `0x1209` SlimeNRF receiver
+/// (including misconfigured `0x7691`–`0x7693` receivers, excluding direct trackers).
+#[must_use]
+pub fn is_slimenrf_hid_receiver(vid: u16, pid: u16, product: Option<&str>) -> bool {
+    vid == SLIMENRF_VID
+        && matches!(
+            classify_slimenrf_hid_device(vid, pid, product),
+            Some(SlimeNrfHidRole::Receiver)
+        )
 }
 
 /// Server-to-dongle HID commands encoded as a pure 64-byte USB output payload.
@@ -3450,5 +3538,60 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn slimenrf_hid_role_classification_distinguishes_dongle_trackers_from_receivers() {
+        for pid in [0x7690, 0x7691, 0x7693] {
+            assert_eq!(
+                classify_slimenrf_hid_device(0x1209, pid, None),
+                Some(SlimeNrfHidRole::Receiver)
+            );
+            assert!(is_slimenrf_hid_receiver(0x1209, pid, None));
+        }
+
+        // Real firmware product strings on 0x7692.
+        assert_eq!(
+            classify_slimenrf_hid_device(0x1209, 0x7692, Some("SlimeNRF Tracker nRF52840 Dongle")),
+            Some(SlimeNrfHidRole::DirectTracker)
+        );
+        assert!(!is_slimenrf_hid_receiver(
+            0x1209,
+            0x7692,
+            Some("SlimeNRF Tracker nRF52840 Dongle")
+        ));
+        assert_eq!(
+            classify_slimenrf_hid_device(0x1209, 0x7692, Some("SlimeNRF Tracker ProMicro")),
+            Some(SlimeNrfHidRole::DirectTracker)
+        );
+        assert_eq!(
+            classify_slimenrf_hid_device(0x1209, 0x7692, None),
+            Some(SlimeNrfHidRole::DirectTracker)
+        );
+
+        for receiver_name in [
+            "SlimeNRF Receiver nRF52840 Dongle",
+            "Dawn Tracker nRF Receiver 2",
+            "FoxDongle",
+            "SlimeNRF Receiver Custom",
+        ] {
+            assert_eq!(
+                classify_slimenrf_hid_device(0x1209, 0x7692, Some(receiver_name)),
+                Some(SlimeNrfHidRole::Receiver),
+                "expected Receiver for {receiver_name:?}"
+            );
+            assert!(is_slimenrf_hid_receiver(
+                0x1209,
+                0x7692,
+                Some(receiver_name)
+            ));
+        }
+
+        assert_eq!(
+            classify_slimenrf_hid_device(0x4E76, 0xD200, None),
+            Some(SlimeNrfHidRole::Receiver)
+        );
+        assert!(!is_slimenrf_hid_receiver(0x4E76, 0xD200, None));
+        assert_eq!(classify_slimenrf_hid_device(0x1209, 0x7694, None), None);
     }
 }

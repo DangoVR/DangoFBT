@@ -2,9 +2,11 @@
 # Install to /etc/udev/rules.d/99-dangofbt.rules and run:
 #   sudo udevadm control --reload-rules && sudo udevadm trigger
 
-# SlimeNRF nRF52/nRF54 HID receivers and direct trackers (pid.codes 1209:7690, 1209:7692)
+# SlimeNRF nRF52/nRF54 HID receivers (including misconfigured 7691/7693 PIDs) and direct trackers
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7691", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7693", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0660", TAG+="uaccess"
 
