@@ -845,6 +845,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
   let autoScrollLockUntil = 0;
   let deferredFollowTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const isLiveStreaming = () => activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null;
   const files = () => props.settings?.logFiles?.() ?? emptyLogFiles;
   const tabs = computed(() => [
     { value: "live" as const, label: t("settings-logs-tab-live") },
@@ -917,57 +918,163 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
     }
   }
 
-  function handleScroll(e: ScrollEvent) {
-    const order = sortOrder();
-    const maxY = Math.max(0, e.contentSize.height - e.size.height);
-    const atTop = e.offset.y <= 4;
-    const atBottom = maxY <= 2 || e.offset.y >= maxY - 6;
-    props.onScrollEdge?.({ atTop, atBottom });
-    const atLatest = order === "asc"
-      ? Math.max(0, maxY - e.offset.y) <= FOLLOW_EDGE_THRESHOLD
-      : e.offset.y <= FOLLOW_EDGE_THRESHOLD;
-    if (atLatest) {
-      followLatest.set(true);
-    } else if (Date.now() >= autoScrollLockUntil) {
-      followLatest.set(false);
+  function renderLogList(order: LogSortOrder) {
+    let viewportHeight = 0;
+    let contentHeight = 0;
+    let scrollY: number | undefined;
+    let lastAtBottom = false;
+    let disposed = false;
+    const startsAtEnd = () => order === "asc" && activeTab() === "live";
+    if (untracked(isLiveStreaming)) followLatest.set(true);
+
+    // Queued layout and scroll events can outlive the list that sent them.
+    cleanup(() => {
+      disposed = true;
+      listRef = undefined;
+    });
+
+    function reportEdges(endExtended = false) {
+      if (disposed || viewportHeight <= 0 || contentHeight <= 0) return;
+      const maxY = Math.max(0, contentHeight - viewportHeight);
+      // NSH measures the new end before it sends the automatic scroll to it.
+      if (endExtended && lastAtBottom && order === "asc" && isLiveStreaming() && untracked(followLatest)) {
+        scrollY = maxY;
+      }
+      scrollY = Math.min(scrollY ?? (startsAtEnd() ? maxY : 0), maxY);
+      lastAtBottom = maxY <= 2 || scrollY >= maxY - 6;
+      props.onScrollEdge?.({ atTop: scrollY <= 4, atBottom: lastAtBottom });
     }
+
+    function handleScroll(e: ScrollEvent) {
+      if (disposed) return;
+      // Throttled events can carry dimensions from before the latest layout.
+      viewportHeight ||= e.size.height;
+      contentHeight ||= e.contentSize.height;
+      scrollY = e.offset.y;
+      reportEdges();
+      const distance = order === "asc" ? contentHeight - viewportHeight - scrollY : scrollY;
+      if (distance <= FOLLOW_EDGE_THRESHOLD) {
+        followLatest.set(true);
+      } else if (Date.now() >= autoScrollLockUntil) {
+        followLatest.set(false);
+      }
+    }
+
+    return (
+      <List
+        testID="logs-list"
+        ref={(node) => { listRef = node; }}
+        each={entries()}
+        keyExtractor={(entry) => entry.id}
+        estimatedItemSize={58}
+        class="min-h-0 flex-1 border border-border"
+        contentClass="px-2"
+        initialScrollAtEnd={startsAtEnd()}
+        maintainVisibleContentPosition={startsAtEnd() ? { autoscrollToBottomThreshold: FOLLOW_EDGE_THRESHOLD } : undefined}
+        scrollEventThrottle={50}
+        onLayout={({ bounds }) => {
+          const shrank = bounds.size.height < viewportHeight;
+          viewportHeight = bounds.size.height;
+          reportEdges(shrank);
+        }}
+        onContentSizeChange={({ size }) => {
+          const grew = size.height > contentHeight;
+          contentHeight = size.height;
+          reportEdges(grew);
+        }}
+        onScroll={handleScroll}
+      >
+        {(entry) => renderLogRow(entry)}
+      </List>
+    );
   }
 
-  let filesScrollY = 0;
-  let filesViewportHeight = 0;
-  let filesContentHeight = 0;
+  function renderFilesList() {
+    let scrollY = 0;
+    let viewportHeight = 0;
+    let contentHeight = 0;
 
-  function reportFilesEdges() {
-    if (filesViewportHeight <= 0 || filesContentHeight <= 0) {
-      props.onScrollEdge?.({ atTop: true, atBottom: true });
-      return;
+    let disposed = false;
+    cleanup(() => { disposed = true; });
+
+    function reportFilesEdges() {
+      if (disposed || viewportHeight <= 0 || contentHeight <= 0) return;
+      const maxY = Math.max(0, contentHeight - viewportHeight);
+      scrollY = Math.min(scrollY, maxY);
+      props.onScrollEdge?.({ atTop: scrollY <= 4, atBottom: maxY <= 2 || scrollY >= maxY - 6 });
     }
-    const maxY = Math.max(0, filesContentHeight - filesViewportHeight);
-    props.onScrollEdge?.({ atTop: filesScrollY <= 4, atBottom: maxY <= 2 || filesScrollY >= maxY - 6 });
+
+    return (
+      <Scroll
+        testID="logs-files-list"
+        class="min-h-0 flex-1"
+        onLayout={({ bounds }) => {
+          viewportHeight = bounds.size.height;
+          reportFilesEdges();
+        }}
+        onScroll={(e) => {
+          scrollY = e.offset.y;
+          viewportHeight ||= e.size.height;
+          contentHeight ||= e.contentSize.height;
+          reportFilesEdges();
+        }}
+      >
+        <View
+          class="gap-2 pb-2"
+          onLayout={({ bounds }) => {
+            contentHeight = bounds.size.height;
+            reportFilesEdges();
+          }}
+        >
+          <Each of={files()} key={(file) => file.id}>
+            {(file) => (
+              <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="truncate font-mono text-(length:--type-sm) font-medium text-foreground">{file().name}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">
+                    {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
+                  </Text>
+                </View>
+                <View class="flex-row items-center gap-2">
+                  <Button
+                    testID={`logs-file-view-${file().id}`}
+                    size="sm"
+                    variant="secondary"
+                    label={t("settings-logs-files-view")}
+                    disabled={!props.settings?.readLogFile || action.pending()}
+                    onPress={() => openLogFile(file())}
+                  />
+                  <If when={props.settings?.exportLogs !== undefined}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label={t("settings-logs-export-title")}
+                      disabled={action.pending()}
+                      onPress={() => {
+                        const command = props.settings?.exportLogs;
+                        const targetId = file().id;
+                        if (command) {
+                          void action.run(async () => {
+                            const saved = await command(null, { fileId: targetId });
+                            if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
+                          });
+                        }
+                      }}
+                    />
+                  </If>
+                </View>
+              </Card>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+    );
   }
 
   effect(() => {
-    const tab = activeTab();
-    const opened = viewingFile();
-    const listCount = entries().length;
-    const order = sortOrder();
-    if (tab === "files" && opened === null) {
-      if (files().length === 0) {
-        props.onScrollEdge?.({ atTop: true, atBottom: true });
-      } else {
-        reportFilesEdges();
-      }
-      return;
-    }
-    if (listCount === 0) {
+    const showingFiles = activeTab() === "files" && viewingFile() === null;
+    if (showingFiles ? files().length === 0 : entries().length === 0) {
       props.onScrollEdge?.({ atTop: true, atBottom: true });
-      return;
-    }
-    const fitsLikely = listCount <= 6;
-    if (order === "asc" && tab === "live") {
-      props.onScrollEdge?.({ atTop: fitsLikely, atBottom: true });
-    } else {
-      props.onScrollEdge?.({ atTop: true, atBottom: fitsLikely });
     }
   });
 
@@ -982,19 +1089,18 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
   effect(() => {
     const list = entries();
     const order = sortOrder();
-    const isLiveStreaming = activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null;
     const latestId = list.length === 0 ? null : (order === "asc" ? list[list.length - 1]!.id : list[0]!.id);
     const changed = latestId !== lastLatestId || list.length !== lastLength;
     lastLatestId = latestId;
     lastLength = list.length;
 
-    if (isLiveStreaming && changed && list.length > 0 && untracked(() => followLatest())) {
+    if (isLiveStreaming() && changed && list.length > 0 && untracked(followLatest)) {
       autoScrollLockUntil = Date.now() + 100;
       scrollToLatest(order);
       if (deferredFollowTimer !== null) clearTimeout(deferredFollowTimer);
       deferredFollowTimer = setTimeout(() => {
         deferredFollowTimer = null;
-        if (followLatest() && activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null) {
+        if (followLatest() && isLiveStreaming()) {
           scrollToLatest(sortOrder());
         }
       }, 0);
@@ -1197,7 +1303,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
                 : t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
               status={pausedSnapshot() !== null ? "warning" : "ok"}
             />
-            <If when={activeTab() === "live" && viewingFile() === null && pausedSnapshot() === null && !followLatest() && entries().length > 0}>
+            <If when={isLiveStreaming() && !followLatest() && entries().length > 0}>
               <Button
                 testID="logs-jump-latest"
                 size="sm"
@@ -1221,36 +1327,8 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
         <If when={entries().length > 0} else={(
           <Text class="text-(length:--type-sm) text-muted-foreground">{t(props.settings?.logs ? "settings-logs-matches_empty" : "settings-logs-unavailable")}</Text>
         )}>
-          <If when={sortOrder() === "asc"} else={(
-            <List
-              testID="logs-list"
-              ref={(node) => { listRef = node; }}
-              each={entries()}
-              keyExtractor={(entry) => entry.id}
-              estimatedItemSize={58}
-              class="min-h-0 flex-1 border border-border"
-              contentClass="px-2"
-              scrollEventThrottle={50}
-              onScroll={handleScroll}
-            >
-              {(entry) => renderLogRow(entry)}
-            </List>
-          )}>
-            <List
-              testID="logs-list"
-              ref={(node) => { listRef = node; }}
-              each={entries()}
-              keyExtractor={(entry) => entry.id}
-              estimatedItemSize={58}
-              class="min-h-0 flex-1 border border-border"
-              contentClass="px-2"
-              initialScrollAtEnd={activeTab() === "live"}
-              maintainVisibleContentPosition={activeTab() === "live" ? { autoscrollToBottomThreshold: FOLLOW_EDGE_THRESHOLD } : undefined}
-              scrollEventThrottle={50}
-              onScroll={handleScroll}
-            >
-              {(entry) => renderLogRow(entry)}
-            </List>
+          <If when={sortOrder() === "asc"} else={renderLogList("desc")}>
+            {renderLogList("asc")}
           </If>
         </If>
       </If>
@@ -1259,68 +1337,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
         <If when={files().length > 0} else={(
           <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-logs-files-empty")}</Text>
         )}>
-          <Scroll
-            class="min-h-0 flex-1"
-            contentClass="gap-2 pb-2"
-            onLayout={({ bounds }) => {
-              filesViewportHeight = bounds.size.height;
-              reportFilesEdges();
-            }}
-            onScroll={(e) => {
-              filesScrollY = e.offset.y;
-              filesViewportHeight = e.size.height;
-              filesContentHeight = e.contentSize.height;
-              reportFilesEdges();
-            }}
-          >
-            <View
-              class="gap-2"
-              onLayout={({ bounds }) => {
-                filesContentHeight = bounds.size.height;
-                reportFilesEdges();
-              }}
-            >
-              <Each of={files()} key={(file) => file.id}>
-                {(file) => (
-                  <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="truncate font-mono text-(length:--type-sm) font-medium text-foreground">{file().name}</Text>
-                      <Text class="text-(length:--type-xs) text-muted-foreground">
-                        {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
-                      </Text>
-                    </View>
-                    <View class="flex-row items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={t("settings-logs-files-view")}
-                        disabled={!props.settings?.readLogFile || action.pending()}
-                        onPress={() => openLogFile(file())}
-                      />
-                      <If when={props.settings?.exportLogs !== undefined}>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          label={t("settings-logs-export-title")}
-                          disabled={action.pending()}
-                          onPress={() => {
-                            const command = props.settings?.exportLogs;
-                            const targetId = file().id;
-                            if (command) {
-                              void action.run(async () => {
-                                const saved = await command(null, { fileId: targetId });
-                                if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
-                              });
-                            }
-                          }}
-                        />
-                      </If>
-                    </View>
-                  </Card>
-                )}
-              </Each>
-            </View>
-          </Scroll>
+          {renderFilesList()}
         </If>
       </If>
 

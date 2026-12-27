@@ -1,8 +1,9 @@
 import { signal } from "nsh";
-import { expect, open, test } from "nsh/test";
+import { type App, expect, open, test } from "nsh/test";
 import { NativeI18n } from "dangofbt-native";
 import type { EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { createNativeSettingsBackend } from "./liveSettingsBackend";
+import type { ScrollEdgeState } from "./SettingsControls";
 
 function mockStore(): EngineStore {
   const trackers = new Map<TrackerKeyId, TrackerSummary>();
@@ -87,6 +88,154 @@ test("LogsSettings toggles asc/desc time order, persists preference, and reports
   await app.press("text:Live");
   await app.waitFor("text:view:live");
   expect(app.shows("text:Pause")).toBe(true);
+});
+
+function edgeReports(app: App): ScrollEdgeState[] {
+  return JSON.parse(app.storage().edges ?? "[]");
+}
+
+async function expectEdges(app: App, atTop: boolean, atBottom: boolean) {
+  // Advance past the throttled scroll event and the follow-latest lock.
+  await app.wait(150);
+  expect(edgeReports(app).at(-1)).toEqual({ atTop, atBottom });
+}
+
+test("LogsSettings keeps the measured bottom pinned through appends and viewport shrink until the user scrolls up", async () => {
+  const app = await open("./fixtures/logsViewer.tsx", { width: 1400, height: 900, clock: {} });
+  await app.host.send("append", { count: 18, lines: 1 });
+  await expectEdges(app, false, true);
+  await app.scroll("id:logs-list", -200);
+  await expectEdges(app, false, false);
+  await app.scroll("id:logs-list", 10000);
+  await expectEdges(app, false, true);
+
+  let start = edgeReports(app).length;
+  await app.host.send("append", { count: 4, lines: 1 });
+  await expectEdges(app, false, true);
+  const appended = edgeReports(app).slice(start);
+  expect(appended.length).toBeGreaterThan(0);
+  expect(appended.filter((edge) => !edge.atBottom)).toEqual([]);
+
+  start = edgeReports(app).length;
+  await app.setViewport(1400, 600);
+  await expectEdges(app, false, true);
+  const resized = edgeReports(app).slice(start);
+  expect(resized.length).toBeGreaterThan(0);
+  expect(resized.filter((edge) => !edge.atBottom)).toEqual([]);
+
+  await app.scroll("id:logs-list", -40);
+  await expectEdges(app, false, false);
+});
+
+test("LogsSettings uses the resized viewport when a throttled descending scroll reaches the old bottom", async () => {
+  const app = await open("./fixtures/logsViewer.tsx", { width: 1400, height: 900, clock: {} });
+  await app.host.send("append", { count: 18, lines: 1 });
+  await app.press("id:logs-sort-order");
+  await expectEdges(app, true, false);
+  await app.scroll("id:logs-list", 250);
+  await expectEdges(app, false, false);
+  await app.scroll("id:logs-list", 10000);
+  await expectEdges(app, false, true);
+
+  await app.scroll("id:logs-list", -20);
+  await expectEdges(app, false, false);
+  await app.scroll("id:logs-list", 20);
+  const pending = edgeReports(app);
+  expect(pending.at(-1)).toEqual({ atTop: false, atBottom: false });
+  await app.setViewport(1400, 600);
+  await expectEdges(app, false, false);
+  const resized = edgeReports(app).slice(pending.length);
+  expect(resized.length).toBeGreaterThan(0);
+  expect(resized.filter((edge) => edge.atBottom)).toEqual([]);
+  await app.setViewport(1400, 900);
+  await expectEdges(app, false, true);
+});
+
+test("LogsSettings returns to the top of Files after viewing a file at the bottom", async () => {
+  const app = await open("./fixtures/logsViewer.tsx", {
+    width: 1400, height: 800, clock: {}, host: { params: { fileCount: 24 } },
+  });
+  await app.press("text:/Files \\(24\\)/");
+  await expectEdges(app, true, false);
+  await app.scroll("id:logs-files-list", 10000);
+  await expectEdges(app, false, true);
+  await app.press("id:logs-file-view-openvr_driver:driver-23.log");
+  await app.waitFor("text:file-entry");
+  await expectEdges(app, true, true);
+  await app.press("text:Back to files");
+  await app.waitFor("id:logs-files-list");
+  await expectEdges(app, true, false);
+});
+
+for (const order of ["asc", "desc"]) {
+  test(`LogsSettings resumes following after clearing a filter with no matches (${order})`, async () => {
+    const app = await open("./fixtures/logsViewer.tsx", { width: 1400, height: 800, clock: {} });
+    await app.host.send("append", { count: 18, lines: 1 });
+    const ascending = order === "asc";
+    if (!ascending) await app.press("id:logs-sort-order");
+    await expectEdges(app, !ascending, ascending);
+    await app.scroll("id:logs-list", ascending ? -250 : 250);
+    await expectEdges(app, false, false);
+    expect(app.shows("id:logs-jump-latest")).toBe(true);
+    await app.type("label:Search messages", "unmatched");
+    await app.waitFor("id:logs-list", { state: "gone" });
+    await expectEdges(app, true, true);
+    await app.clear("label:Search messages");
+    await app.waitFor("id:logs-list");
+    await expectEdges(app, !ascending, ascending);
+    expect(app.shows("id:logs-jump-latest")).toBe(false);
+  });
+}
+
+test("LogsSettings reports measured edges while following, reading older entries and pausing", async () => {
+  const app = await open("./fixtures/logsViewer.tsx", { width: 1400, height: 1100, clock: {} });
+  const short = { count: 4, lines: 1 };
+  const tall = { count: 2, lines: 50 };
+
+  await app.host.send("append", short);
+  await expectEdges(app, true, true);
+  await app.setViewport(1400, 510);
+  await expectEdges(app, false, true);
+  await app.setViewport(1400, 1100);
+  await expectEdges(app, true, true);
+
+  await app.press("text:Clear view");
+  await app.host.send("append", tall);
+  await expectEdges(app, false, true);
+  await app.scroll("id:logs-list", -250);
+  await app.waitFor("id:logs-jump-latest");
+  await expectEdges(app, false, false);
+  await app.host.send("append", short);
+  await expectEdges(app, false, false);
+
+  await app.press("text:Pause");
+  await app.host.send("append", tall);
+  await expectEdges(app, false, false);
+  await app.scroll("id:logs-list", -10000);
+  await expectEdges(app, true, false);
+  await app.press("text:Resume");
+  await expectEdges(app, true, false);
+  await app.press("id:logs-jump-latest");
+  await expectEdges(app, false, true);
+  await app.host.send("append", short);
+  await expectEdges(app, false, true);
+
+  await app.press("id:logs-sort-order");
+  await expectEdges(app, true, false);
+  await app.scroll("id:logs-list", 300);
+  await expectEdges(app, false, false);
+  await app.scroll("id:logs-list", 10000);
+  await expectEdges(app, false, true);
+  await app.press("text:/Files \\(1\\)/");
+  await expectEdges(app, true, true);
+  await app.press("text:View");
+  await app.waitFor("text:file-entry");
+  await expectEdges(app, true, true);
+  await app.press("text:Live");
+  await expectEdges(app, true, false);
+  await app.press("text:Clear view");
+  await app.waitFor("id:logs-list", { state: "gone" });
+  await expectEdges(app, true, true);
 });
 
 test("createNativeSettingsBackend skips inactive log polling, gates by revision, and clears heap on tab/page exit", async () => {
