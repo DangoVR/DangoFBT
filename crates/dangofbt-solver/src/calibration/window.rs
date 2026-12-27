@@ -177,6 +177,17 @@ impl Movement {
             || (recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
     }
 
+    pub(super) fn accel_settled(&self, at: MonoTime) -> bool {
+        let Some(last) = self.last else {
+            return false;
+        };
+        if recent(at, Some(last), MAX_GAP) {
+            !recent(at, self.accel_motion, HOLD)
+        } else {
+            !recent(last, self.accel_motion, HOLD)
+        }
+    }
+
     pub(super) fn attempted(&self, motion: super::StepMotion) -> bool {
         // Repositioning a foot after the countdown must not consume the heel raise.
         let threshold = if motion == super::StepMotion::Heels {

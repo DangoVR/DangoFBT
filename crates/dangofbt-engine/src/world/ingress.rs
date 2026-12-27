@@ -842,6 +842,9 @@ impl World {
             .clear_step_baseline(super::tracker_key_id(key));
         solver.clear_supine_foot_reset();
         if let Some(input) = self.inputs.get_mut(&key) {
+            input.raw_rot_history.clear();
+            input.accel_history.clear();
+            input.firmware_rest = None;
             input.clear_accel_anomaly();
             input.calibration.heading_correction = Rotation::IDENTITY;
             input.yaw_smoothing = None;

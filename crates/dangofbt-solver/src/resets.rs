@@ -296,9 +296,7 @@ impl ResetsManager {
             }
             if trackers
                 .iter()
-                .filter(|t| {
-                    t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
-                })
+                .filter(|t| t.position.is_none() && step_wearable_status(t.status))
                 .any(|tracker| {
                     tracker.tracker_id.is_some()
                         && !self.full_baselines.iter().any(|baseline| {
@@ -399,15 +397,17 @@ impl ResetsManager {
         match self.step_mounting.status() {
             StepMountingStatus::Done | StepMountingStatus::Partial => {
                 let by_tracker = self.step_mounting.has_selected_trackers();
-                for tracker in trackers.iter_mut().filter(|t| {
-                    t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
-                }) {
+                for tracker in trackers
+                    .iter_mut()
+                    .filter(|t| t.position.is_none() && step_wearable_status(t.status))
+                {
                     let result = if by_tracker {
                         tracker.bone.and_then(|bone| {
                             tracker
                                 .tracker_id
                                 .filter(|id| {
                                     self.step_mounting.selected_tracker(bone) == Some(*id)
+                                        && self.has_step_baseline(*id, bone, tracker.calibration)
                                         && self.step_bases.iter().any(|base| {
                                             base.tracker_id == Some(*id)
                                                 && base.bone == Some(bone)
@@ -470,9 +470,7 @@ impl ResetsManager {
             ResetKind::MountingStep => {
                 let selected: Vec<(Bone, u64)> = trackers
                     .iter()
-                    .filter(|t| {
-                        t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
-                    })
+                    .filter(|t| t.position.is_none() && step_wearable_status(t.status))
                     .filter_map(|t| Some((t.bone?, t.tracker_id?)))
                     .collect();
                 if selected.is_empty() {
@@ -491,8 +489,9 @@ impl ResetsManager {
                         .iter()
                         .filter(|t| {
                             t.tracker_id.is_some()
-                                && t.status == TrackerStatus::Active(ActiveStatus::Ok)
-                                && (t.position.is_none() || t.bone == Some(Bone::Head))
+                                && ((t.position.is_none() && step_wearable_status(t.status))
+                                    || (t.bone == Some(Bone::Head)
+                                        && t.status == TrackerStatus::Active(ActiveStatus::Ok)))
                         })
                         .copied(),
                 );
@@ -508,15 +507,7 @@ impl ResetsManager {
                     self.full_baselines.extend(
                         trackers
                             .iter()
-                            .filter(|t| {
-                                t.position.is_none()
-                                    && matches!(
-                                        t.status,
-                                        TrackerStatus::Active(
-                                            ActiveStatus::Ok | ActiveStatus::Sleeping
-                                        )
-                                    )
-                            })
+                            .filter(|t| t.position.is_none() && step_wearable_status(t.status))
                             .copied(),
                     );
                 }
@@ -1520,6 +1511,13 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw
 
 fn yaw(radians: f32) -> Basis {
     Basis::from_euler_yxz(0.0, radians, 0.0)
+}
+
+const fn step_wearable_status(status: TrackerStatus) -> bool {
+    matches!(
+        status,
+        TrackerStatus::Active(ActiveStatus::Ok | ActiveStatus::Sleeping)
+    )
 }
 
 fn step_baseline_matches(

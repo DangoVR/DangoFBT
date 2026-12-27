@@ -1,8 +1,10 @@
-use dangofbt_domain::{Bone, CommandError, MonoTime, ProfileEpoch, TrackerKey};
+use dangofbt_domain::{
+    ActiveStatus, Bone, CommandError, MonoTime, ProfileEpoch, TrackerKey, TrackerStatus,
+};
 use dangofbt_solver::{SkeletonSolver, StepIssue};
 
 use super::Change;
-use crate::world::{OK, World, tracker_key_id};
+use crate::world::{World, tracker_key_id};
 use crate::{EngineSink, StepSwapStatus};
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
@@ -20,7 +22,12 @@ impl World {
             && check.epoch == self.profiles.epoch
             && check.pairs.iter().flatten().all(|&(key, bone)| {
                 self.trackers.get(key).is_some_and(|row| {
-                    row.assigned_bone == Some(bone) && row.status == OK && !row.mounting_fixed
+                    row.assigned_bone == Some(bone)
+                        && matches!(
+                            row.status,
+                            TrackerStatus::Active(ActiveStatus::Ok | ActiveStatus::Sleeping)
+                        )
+                        && !row.mounting_fixed
                 })
             }))
         .then_some(check.status)

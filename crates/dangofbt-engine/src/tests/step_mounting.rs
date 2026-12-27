@@ -1464,17 +1464,40 @@ fn guided_step_requires_uncontested_hid_rest_to_hold_a_rotation_without_a_baseli
     assert!(status.step_has_trackers);
     assert!(!status.step_has_positional_head);
     rig.advance(1502, [rig.head(1502, 0.0)]);
+    assert!(rig.core.calibration_status().step_has_trackers);
+    assert!(rig.core.calibration_status().step_mounting_needs_full);
+    // Once the 2 s radio watchdog times out the silent tracker, it is no longer eligible.
+    rig.advance(2001, [rig.head(2001, 0.0)]);
     assert!(!rig.core.calibration_status().step_has_trackers);
-    rig.advance(1503, [sample(channel(2, 0), 1503, 0.0)]);
+    rig.advance(2002, [sample(channel(2, 0), 2002, 0.0)]);
     rig.advance(
         2200,
-        [WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
-            channel: channel(2, 0),
-            status: TrackerStatus::Active(ActiveStatus::Sleeping),
-            completed_rest_calibration: None,
-        })],
+        [
+            rig.head(2200, 0.0),
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: channel(2, 0),
+                status: TrackerStatus::Active(ActiveStatus::Sleeping),
+                completed_rest_calibration: None,
+            }),
+        ],
     );
-    assert!(!rig.core.calibration_status().step_has_trackers);
+    let sleeping_unbaselined = rig.core.calibration_status();
+    assert!(sleeping_unbaselined.step_has_trackers);
+    assert!(sleeping_unbaselined.step_mounting_needs_full);
+    let blocked = rig.advance(
+        2201,
+        [
+            rig.head(2201, 0.0),
+            command(43, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(blocked.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Err(CommandError::Precondition("full reset required"))
+        } if ticket_id.get() == 43
+    )));
 }
 
 #[test]
@@ -2312,4 +2335,1247 @@ fn full_reset_seeds_step_baseline_for_sleeping_resting_and_post_yaw_wearables() 
         ResetLifecycle::Running,
         "settling active yaw_smoothing and detaching an unrelated tracker must keep Step Mounting running"
     );
+}
+
+#[test]
+fn step_selects_resting_and_legacy_quiet_hid_trackers_past_stationary_hold_in_enhanced_and_quick() {
+    for algorithm in ["enhanced", "quick"] {
+        let mut rig = Rig::new(0.4, 0.0, 0.2);
+        let legacy = channel(4, 0);
+        let legacy_id = HardwareTrackerId::HidRadio {
+            wireless_addr: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66],
+        };
+        rig.advance(
+            3,
+            [
+                command(40, Command::CancelStepMounting),
+                command(
+                    41,
+                    Command::SetEngineSetting {
+                        key: "stepMountingAlgorithm".into(),
+                        json: format!("\"{algorithm}\"").into(),
+                    },
+                ),
+                open(legacy, TransportOrigin::HidLegacy),
+                registered(legacy, legacy_id.clone(), None),
+            ],
+        );
+        let legacy_key = rig
+            .core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.identity == TrackerIdentity::Persistent(legacy_id.clone()))
+            .unwrap()
+            .key;
+        rig.advance(
+            4,
+            [command(
+                42,
+                Command::AssignTracker {
+                    tracker: legacy_key,
+                    bone: Some(Bone::RightFoot),
+                    epoch: ProfileEpoch(0),
+                },
+            )],
+        );
+
+        let telemetry = |ch, t| {
+            WorldInput::Ingress(IngressEvent::Telemetry {
+                channel: ch,
+                captured_at: CaptureTime(ms(t)),
+                battery_pct: Some(0.8),
+                volts: Some(3.9),
+                temp_c: Some(30.0),
+                rssi_dbm: Some(-50),
+            })
+        };
+
+        // Establish quiet poses on both the resting V3 tracker and a standard legacy HID tracker
+        // without firmware rest events, then keep both alive via telemetry for > 3 s before Full Reset.
+        let pose = Basis::IDENTITY;
+        for t in [100, 350] {
+            rig.advance(
+                t,
+                [
+                    rig.head(t, 0.0),
+                    input(channel(2, 0), t, t, Some(pose), None, None),
+                    input(legacy, t, t, Some(pose), None, None),
+                ],
+            );
+        }
+        rig.advance(360, [rest(360, TrackerRestState::Rest)]);
+        for t in [1300, 2300, 3300] {
+            rig.advance(
+                t,
+                [
+                    rig.head(t, 0.0),
+                    telemetry(channel(2, 0), t),
+                    telemetry(legacy, t),
+                ],
+            );
+        }
+        rig.advance(
+            3500,
+            [
+                rig.head(3500, 0.0),
+                command(43, Command::Reset(ResetKind::Full)),
+            ],
+        );
+
+        // Keep both trackers quiet with telemetry past 1.5 s again before starting Step Mounting.
+        for t in [4500, 5500, 6500] {
+            rig.advance(
+                t,
+                [
+                    rig.head(t, 0.0),
+                    telemetry(channel(2, 0), t),
+                    telemetry(legacy, t),
+                ],
+            );
+        }
+        let before_start = rig.core.calibration_status();
+        assert!(before_start.step_has_trackers, "{algorithm}");
+        assert!(!before_start.step_mounting_needs_full, "{algorithm}");
+
+        let start = rig.advance(
+            6700,
+            [
+                rig.head(6700, 0.0),
+                command(44, Command::Reset(ResetKind::MountingStep)),
+            ],
+        );
+        assert!(
+            start.effects.iter().any(|effect| matches!(
+                effect,
+                EngineEffect::CommandReply {
+                    ticket_id,
+                    result: Ok(_)
+                } if ticket_id.get() == 44
+            )),
+            "{algorithm}: MountingStep should start with quiet/resting HID trackers past 1.5 s"
+        );
+        let started = rig.core.calibration_status();
+        assert_eq!(
+            started.step_progress.bones[Bone::UpperChest.index()],
+            Some(StepIssue::Pending),
+            "{algorithm}: resting V3 tracker must appear in pre-step checklist"
+        );
+        assert_eq!(
+            started.step_progress.bones[Bone::RightFoot.index()],
+            Some(StepIssue::Pending),
+            "{algorithm}: quiet legacy HID tracker without rest events must appear in pre-step checklist"
+        );
+
+        // Step once with chest moving while right foot stays quiet; verify chest still commits
+        // even in Quick mode when its final rotation settles past 200 ms.
+        for dt in (20..=4500).step_by(20) {
+            let t = 6700 + dt;
+            let (s, a) = smooth_step((dt as f32 - 1500.0) / 1000.0);
+            let mut events = vec![rig.head(t, s)];
+            if dt % 1000 == 0 {
+                events.push(telemetry(legacy, t));
+            }
+            if dt <= 2800 || algorithm == "enhanced" {
+                events.push(input(
+                    channel(2, 0),
+                    t,
+                    t,
+                    Some(pose),
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ));
+            } else if dt % 500 == 0 {
+                events.push(telemetry(channel(2, 0), t));
+            }
+            rig.advance(t, events);
+            if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+                break;
+            }
+        }
+        let finished = rig.core.calibration_status();
+        assert_eq!(
+            finished.step_mounting_lifecycle,
+            ResetLifecycle::Done,
+            "{algorithm}: {finished:?}"
+        );
+        assert!(
+            matches!(
+                finished.step_progress.bones[Bone::UpperChest.index()],
+                Some(StepIssue::Applied | StepIssue::AppliedEstimate)
+            ),
+            "{algorithm}: solved HID tracker must still commit when quiet at completion: {finished:?}"
+        );
+    }
+}
+
+#[test]
+fn step_selects_baselined_sleeping_hid_tracker_and_applies_after_wake() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let chest = channel(2, 0);
+    rig.advance(3, [command(50, Command::CancelStepMounting)]);
+    rig.advance(
+        100,
+        [
+            rig.head(100, 0.0),
+            input(chest, 100, 100, Some(Basis::IDENTITY), None, None),
+        ],
+    );
+    rig.advance(
+        2500,
+        [
+            rig.head(2500, 0.0),
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: chest,
+                status: TrackerStatus::Active(ActiveStatus::Sleeping),
+                completed_rest_calibration: None,
+            }),
+        ],
+    );
+    rig.advance(
+        2600,
+        [
+            rig.head(2600, 0.0),
+            command(51, Command::Reset(ResetKind::Full)),
+        ],
+    );
+
+    // Start Step Mounting while the baselined HID tracker is still in WoM sleep.
+    let status = rig.core.calibration_status();
+    assert!(status.step_has_trackers);
+    assert!(!status.step_mounting_needs_full);
+    let start = rig.advance(
+        5000,
+        [
+            rig.head(5000, 0.0),
+            command(52, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(start.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 52
+    )));
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Pending),
+        "baselined sleeping HID tracker must appear in pre-step checklist"
+    );
+
+    // Hold still briefly while still sleeping, then wake up on movement and complete calibration.
+    for t in (5020..=5500).step_by(20) {
+        rig.advance(t, [rig.head(t, 0.0)]);
+    }
+    for dt in (20..=5000).step_by(20) {
+        let t = 5500 + dt;
+        let (s, a) = smooth_step((dt as f32 - 1000.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, s),
+                input(
+                    chest,
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let finished = rig.core.calibration_status();
+    assert_eq!(
+        finished.step_mounting_lifecycle,
+        ResetLifecycle::Done,
+        "{finished:?}"
+    );
+    assert_eq!(finished.step_mounting_status, StepMountingStatus::Done);
+    assert_eq!(
+        finished.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Applied)
+    );
+}
+
+#[test]
+fn step_single_sample_telemetry_quiet_legacy_hid_seeds_baseline_and_enters_checklist() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let legacy = channel(4, 0);
+    let legacy_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x21, 0x22, 0x23, 0x24, 0x25, 0x26],
+    };
+    rig.advance(
+        3,
+        [
+            command(60, Command::CancelStepMounting),
+            open(legacy, TransportOrigin::HidLegacy),
+            registered(legacy, legacy_id.clone(), None),
+        ],
+    );
+    let legacy_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(legacy_id.clone()))
+        .unwrap()
+        .key;
+    rig.advance(
+        4,
+        [command(
+            61,
+            Command::AssignTracker {
+                tracker: legacy_key,
+                bone: Some(Bone::RightFoot),
+                epoch: ProfileEpoch(0),
+            },
+        )],
+    );
+
+    let telemetry = |ch, t| {
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: ch,
+            captured_at: CaptureTime(ms(t)),
+            battery_pct: Some(0.8),
+            volts: Some(3.9),
+            temp_c: Some(30.0),
+            rssi_dbm: Some(-50),
+        })
+    };
+
+    // Standard SlimeNRF sends a single rotation sample at startup, then only 1 Hz telemetry.
+    rig.advance(
+        100,
+        [
+            rig.head(100, 0.0),
+            input(channel(2, 0), 100, 100, Some(Basis::IDENTITY), None, None),
+            input(legacy, 100, 100, Some(Basis::IDENTITY), None, None),
+        ],
+    );
+    for t in [1100, 2100, 3100] {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                telemetry(channel(2, 0), t),
+                telemetry(legacy, t),
+            ],
+        );
+    }
+    rig.advance(
+        3200,
+        [
+            rig.head(3200, 0.0),
+            command(62, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    for t in [4200, 5200] {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                telemetry(channel(2, 0), t),
+                telemetry(legacy, t),
+            ],
+        );
+    }
+    let start = rig.advance(
+        5400,
+        [
+            rig.head(5400, 0.0),
+            command(63, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(start.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 63
+    )));
+    let started = rig.core.calibration_status();
+    assert_eq!(
+        started.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Pending)
+    );
+    assert_eq!(
+        started.step_progress.bones[Bone::RightFoot.index()],
+        Some(StepIssue::Pending),
+        "single-sample telemetry-quiet legacy HID tracker must enter pre-step checklist"
+    );
+}
+
+#[test]
+fn step_rebooted_hid_tracker_cannot_reuse_pre_reboot_rotation_or_commit_stale_result() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let chest = channel(2, 0);
+    let hip = channel(2, 1);
+    let hip_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [85; 8],
+    };
+    rig.advance(
+        3,
+        [
+            command(70, Command::CancelStepMounting),
+            registered(hip, hip_id.clone(), None),
+        ],
+    );
+    let hip_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    rig.advance(
+        4,
+        [command(
+            71,
+            Command::AssignTracker {
+                tracker: hip_key,
+                bone: Some(Bone::Hip),
+                epoch: ProfileEpoch(0),
+            },
+        )],
+    );
+
+    let telemetry = |ch, t| {
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: ch,
+            captured_at: CaptureTime(ms(t)),
+            battery_pct: Some(0.8),
+            volts: Some(3.9),
+            temp_c: Some(30.0),
+            rssi_dbm: Some(-50),
+        })
+    };
+    let boot = |ch, t, nonce| {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(t)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: nonce,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
+            },
+        })
+    };
+
+    // Part A: pre-reboot rotation history cannot seed a Full baseline after Power(Boot) until a
+    // post-boot rotation sample arrives.
+    for t in [100, 350] {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                input(chest, t, t, Some(Basis::IDENTITY), None, None),
+                input(hip, t, t, Some(Basis::IDENTITY), None, None),
+            ],
+        );
+    }
+    rig.advance(2500, [rig.head(2500, 0.0), boot(chest, 2500, 0xBEEF)]);
+    rig.advance(
+        3000,
+        [
+            rig.head(3000, 0.0),
+            telemetry(chest, 3000),
+            telemetry(hip, 3000),
+        ],
+    );
+    rig.advance(
+        3100,
+        [
+            rig.head(3100, 0.0),
+            command(72, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    // Chest never sent a post-boot rotation, so Full must NOT have seeded its baseline.
+    let after_boot_full = rig.advance(
+        3200,
+        [
+            rig.head(3200, 0.0),
+            command(73, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(after_boot_full.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 73
+    )));
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::UpperChest.index()],
+        None,
+        "rebooted tracker without a post-boot rotation must not reuse pre-reboot history for Full"
+    );
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Pending)
+    );
+    rig.advance(3210, [command(74, Command::CancelStepMounting)]);
+
+    // Part B: once chest sends a post-boot rotation and gets a Full baseline, if it reboots
+    // mid-session after solving while hip is still in Enhanced recovery, hip must commit cleanly
+    // while chest's pre-reboot result is refused.
+    rig.advance(
+        3300,
+        [
+            rig.head(3300, 0.0),
+            input(chest, 3300, 3300, Some(Basis::IDENTITY), None, None),
+            input(hip, 3300, 3300, Some(Basis::IDENTITY), None, None),
+            command(75, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        3320,
+        [
+            rig.head(3320, 0.0),
+            input(chest, 3320, 3320, Some(Basis::IDENTITY), None, None),
+            input(hip, 3320, 3320, Some(Basis::IDENTITY), None, None),
+            command(76, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    // Step forward with chest accelerating cleanly while hip stays stationary, transitioning to
+    // NeedMoreMovement (Bend) with chest already Ready.
+    let mut t = 3320;
+    for dt in (20..=5000).step_by(20) {
+        t = 3320 + dt;
+        let (s, a) = smooth_step((dt as f32 - 1500.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, s),
+                input(
+                    chest,
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ),
+                input(
+                    hip,
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, 0.0)),
+                    None,
+                ),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_status
+            == StepMountingStatus::NeedMoreMovement
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_status,
+        StepMountingStatus::NeedMoreMovement
+    );
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Ready)
+    );
+
+    // Chest reboots mid-session and even resumes streaming fresh rotations.
+    t += 20;
+    rig.advance(t, [rig.head(t, 0.6), boot(chest, t, 0xCAFE)]);
+    let bend_start = t;
+    let hip_before = rig
+        .saved
+        .as_ref()
+        .and_then(|s| s.devices().tracker(&hip_id))
+        .and_then(|c| c.mounting_reset_orientation);
+    let chest_before = rig
+        .saved
+        .as_ref()
+        .and_then(|s| s.devices().tracker(&chest_id()))
+        .and_then(|c| c.mounting_reset_orientation);
+
+    // Complete the Bend cue on Hip while chest streams fresh post-reboot rotations.
+    for dt in (20..=12000).step_by(20) {
+        t = bend_start + dt;
+        let phase = ((dt as f32 - 2200.0) / 1800.0).clamp(0.0, 1.0);
+        let pitch = -0.55 * (std::f32::consts::PI * phase).sin();
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.6),
+                input(chest, t, t, Some(Basis::IDENTITY), None, None),
+                input(
+                    hip,
+                    t,
+                    t,
+                    Some(Basis::from_axis_angle(Vector::X, pitch)),
+                    None,
+                    None,
+                ),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let finished = rig.core.calibration_status();
+    assert_eq!(finished.step_mounting_lifecycle, ResetLifecycle::Done);
+    assert_eq!(
+        finished.step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Applied),
+        "healthy hip tracker must still commit after sibling tracker reboots: {finished:?}"
+    );
+    assert_eq!(
+        finished.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Unavailable),
+        "rebooted chest tracker must not commit its pre-reboot result: {finished:?}"
+    );
+    let chest_after = rig
+        .saved
+        .as_ref()
+        .and_then(|s| s.devices().tracker(&chest_id()))
+        .and_then(|c| c.mounting_reset_orientation);
+    assert_eq!(chest_after, chest_before);
+    let hip_after = rig
+        .saved
+        .as_ref()
+        .and_then(|s| s.devices().tracker(&hip_id))
+        .and_then(|c| c.mounting_reset_orientation);
+    assert!(hip_after.is_some() && hip_after != hip_before);
+}
+
+#[test]
+fn classic_step_rejects_mid_motion_dropout_but_accepts_settled_quiet_hid() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let chest = channel(2, 0);
+    let hip = channel(2, 1);
+    let hip_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [86; 8],
+    };
+    rig.advance(
+        3,
+        [
+            command(80, Command::CancelStepMounting),
+            command(
+                81,
+                Command::SetEngineSetting {
+                    key: "stepMountingAlgorithm".into(),
+                    json: "\"classic\"".into(),
+                },
+            ),
+            registered(hip, hip_id.clone(), None),
+        ],
+    );
+    let hip_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    rig.advance(
+        4,
+        [
+            command(
+                82,
+                Command::AssignTracker {
+                    tracker: hip_key,
+                    bone: Some(Bone::Hip),
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+            rig.head(4, 0.0),
+            input(chest, 4, 4, Some(Basis::IDENTITY), None, None),
+            input(hip, 4, 4, Some(Basis::IDENTITY), None, None),
+            command(83, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(
+        20,
+        [
+            rig.head(20, 0.0),
+            input(chest, 20, 20, Some(Basis::IDENTITY), None, None),
+            input(hip, 20, 20, Some(Basis::IDENTITY), None, None),
+            command(84, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+
+    let telemetry = |ch, t| {
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: ch,
+            captured_at: CaptureTime(ms(t)),
+            battery_pct: Some(0.8),
+            volts: Some(3.9),
+            temp_c: Some(30.0),
+            rssi_dbm: Some(-50),
+        })
+    };
+
+    for dt in (20..=5500).step_by(20) {
+        let t = 20 + dt;
+        let (s, a) = smooth_step((dt as f32 - 1500.0) / 1000.0);
+        let mut events = vec![rig.head(t, s)];
+        // Chest drops out mid-acceleration (dt = 1800) while telemetry keeps it OK.
+        if dt <= 1800 {
+            events.push(input(
+                chest,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                Some(Vector::new(0.0, 9.81, -a)),
+                None,
+            ));
+        } else if dt % 1000 == 0 {
+            events.push(telemetry(chest, t));
+        }
+        // Hip finishes the full stride, settles quietly past HOLD (> 300 ms after dt = 2700),
+        // then stops sending samples while telemetry keeps it OK until Classic finishes.
+        if dt <= 3200 {
+            events.push(input(
+                hip,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                Some(Vector::new(0.0, 9.81, -a)),
+                None,
+            ));
+        } else if dt % 1000 == 0 {
+            events.push(telemetry(hip, t));
+        }
+        rig.advance(t, events);
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let finished = rig.core.calibration_status();
+    assert_eq!(finished.step_mounting_lifecycle, ResetLifecycle::Done);
+    assert_eq!(finished.step_mounting_status, StepMountingStatus::Partial);
+    assert_eq!(
+        finished.step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Applied),
+        "settled quiet HID tracker in Classic mode must commit: {finished:?}"
+    );
+    assert_eq!(
+        finished.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Gap),
+        "mid-motion dropout in Classic mode must be rejected as Gap: {finished:?}"
+    );
+}
+
+#[test]
+fn step_wom_watchdog_sleep_supports_selection_and_preserves_swap_undo() {
+    use crate::StepSwapStatus::{Armed, Suggested, Swapped};
+
+    let mut rig = Rig::new(0.0, 0.0, 0.1);
+    let left_ch = channel(2, 0);
+    let right_ch = channel(2, 1);
+    let right_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [87; 8],
+    };
+    rig.advance(
+        3,
+        [
+            command(90, Command::CancelStepMounting),
+            command(
+                91,
+                Command::SetEngineSetting {
+                    key: "stepMountingAlgorithm".into(),
+                    json: "\"quick\"".into(),
+                },
+            ),
+            registered(right_ch, right_id.clone(), None),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let right_key = overview
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(right_id.clone()))
+        .unwrap()
+        .key;
+    let roles = [Bone::LeftLowerLeg, Bone::RightLowerLeg];
+    rig.advance(
+        4,
+        [
+            command(
+                92,
+                Command::AssignTracker {
+                    tracker: rig.chest,
+                    epoch: overview.profile_epoch,
+                    bone: Some(roles[0]),
+                },
+            ),
+            command(
+                93,
+                Command::AssignTracker {
+                    tracker: right_key,
+                    epoch: overview.profile_epoch,
+                    bone: Some(roles[1]),
+                },
+            ),
+            sample(left_ch, 4, 0.0),
+            sample(right_ch, 4, 0.0),
+            rig.head(4, 0.0),
+        ],
+    );
+
+    // Put target trackers into real WoM sleep via WakeOnMotion + 2 s radio watchdog expiration,
+    // while keeping any other channels alive with 1 Hz telemetry.
+    let sleep_via_watchdog =
+        |rig: &mut Rig, t: &mut u64, sleeping: &[LiveChannel], awake: &[LiveChannel]| {
+            let mut events = vec![rig.head(*t, 0.0)];
+            for &ch in sleeping {
+                events.push(WorldInput::Ingress(IngressEvent::WakeOnMotion {
+                    channel: ch,
+                    captured_at: CaptureTime(ms(*t)),
+                    deadline: Some(ms(*t)),
+                }));
+            }
+            rig.advance(*t, events);
+            for step in [1000, 1100] {
+                *t += step;
+                let mut tick = vec![rig.head(*t, 0.0)];
+                for &ch in awake {
+                    tick.push(WorldInput::Ingress(IngressEvent::Telemetry {
+                        channel: ch,
+                        captured_at: CaptureTime(ms(*t)),
+                        battery_pct: Some(0.8),
+                        volts: Some(3.9),
+                        temp_c: Some(30.0),
+                        rssi_dbm: Some(-50),
+                    }));
+                }
+                rig.advance(*t, tick);
+            }
+        };
+
+    let mut t = 100;
+    sleep_via_watchdog(&mut rig, &mut t, &[left_ch, right_ch], &[]);
+    for &key in &[rig.chest, right_key] {
+        let row = rig
+            .core
+            .project_overview()
+            .trackers
+            .into_iter()
+            .find(|r| r.key == key)
+            .unwrap();
+        assert_eq!(row.status, TrackerStatus::Active(ActiveStatus::Sleeping));
+    }
+    // While both trackers are sleeping without a Full baseline, readiness exposes NeedsFullReset
+    // instead of NoTrackers so the user can Full Reset directly from the calibration page.
+    let pre_full = rig.core.calibration_status();
+    assert!(pre_full.step_has_trackers);
+    assert!(pre_full.step_mounting_needs_full);
+
+    // Full Reset while sleeping seeds both baselines cleanly.
+    t += 10;
+    rig.advance(
+        t,
+        [
+            rig.head(t, 0.0),
+            command(94, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    assert!(!rig.core.calibration_status().step_mounting_needs_full);
+
+    let saved_roles = |rig: &Rig| {
+        let devices = rig.saved.as_ref().unwrap().devices();
+        [&chest_id(), &right_id].map(|id| devices.tracker(id).unwrap().body_part.unwrap())
+    };
+    let run_reversed = |rig: &mut Rig, t: &mut u64| {
+        *t += 10;
+        let ticket = *t;
+        rig.advance(
+            *t,
+            [
+                rig.head(*t, 0.0),
+                command(ticket, Command::Reset(ResetKind::MountingStep)),
+            ],
+        );
+        let start = *t;
+        for elapsed in (20..=5000).step_by(20) {
+            *t = start + elapsed;
+            let time = (elapsed as f32 - 1000.0) / 1000.0;
+            let (distance, _) = smooth_step(time);
+            let swing = |onset: f32| {
+                let phase = ((time / 1.2 - onset) / 0.46).clamp(0.0, 1.0);
+                (std::f32::consts::PI * phase).sin().powi(2)
+            };
+            let (a, b) = (swing(0.02), swing(0.52));
+            let leg = |side, ch| {
+                let pitch = if side == 1 {
+                    0.53 * a - 0.17 * b
+                } else {
+                    -0.2 * a + 0.46 * b
+                };
+                input(
+                    ch,
+                    *t,
+                    *t,
+                    Some(Basis::from_axis_angle(Vector::X, pitch)),
+                    None,
+                    None,
+                )
+            };
+            rig.advance(
+                *t,
+                [rig.head(*t, distance), leg(0, left_ch), leg(1, right_ch)],
+            );
+            if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+                break;
+            }
+        }
+        assert_eq!(
+            rig.core.calibration_status().step_mounting_lifecycle,
+            ResetLifecycle::Done
+        );
+    };
+
+    run_reversed(&mut rig, &mut t);
+    let first = rig.core.calibration_status();
+    assert_eq!(first.step_swap, Some(Suggested));
+
+    // One leg falling into WoM sleep must preserve Suggested, Arming, Swapped, and Undo.
+    t += 20;
+    sleep_via_watchdog(&mut rig, &mut t, &[right_ch], &[left_ch]);
+    assert_eq!(rig.core.calibration_status().step_swap, Some(Suggested));
+    t += 10;
+    rig.advance(
+        t,
+        [
+            rig.head(t, 0.0),
+            command(
+                95,
+                Command::SetStepSwap {
+                    attempt_id: first.step_attempt_id,
+                    enabled: true,
+                },
+            ),
+        ],
+    );
+    assert_eq!(rig.core.calibration_status().step_swap, Some(Armed));
+
+    run_reversed(&mut rig, &mut t);
+    let swapped = rig.core.calibration_status();
+    assert_eq!(swapped.step_swap, Some(Swapped));
+    assert_eq!(saved_roles(&rig), [roles[1], roles[0]]);
+
+    t += 20;
+    sleep_via_watchdog(&mut rig, &mut t, &[left_ch], &[right_ch]);
+    assert_eq!(rig.core.calibration_status().step_swap, Some(Swapped));
+    t += 10;
+    let undo = rig.advance(
+        t,
+        [
+            rig.head(t, 0.0),
+            command(
+                96,
+                Command::UndoStepSwap {
+                    attempt_id: swapped.step_attempt_id,
+                },
+            ),
+        ],
+    );
+    assert!(undo.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 96
+    )));
+    assert_eq!(saved_roles(&rig), roles);
+    assert_eq!(rig.core.calibration_status().step_swap, None);
+}
+
+#[test]
+fn step_ten_mixed_state_receiver_trackers_all_appear_in_pre_step_checklist() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    rig.advance(3, [command(100, Command::CancelStepMounting)]);
+
+    // Mirror a 13-tracker setup: HMD + 2 positional controllers + 10 dongle trackers.
+    let ctrl_l = channel(1, 1);
+    let ctrl_r = channel(1, 2);
+    let bones = [
+        Bone::UpperChest,
+        Bone::LowerChest,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+        Bone::LeftUpperArm,
+    ];
+    let mut setup = vec![
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ctrl_l,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "ctrl-l".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::LeftHand),
+                ..Default::default()
+            },
+        }),
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ctrl_r,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "ctrl-r".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::RightHand),
+                ..Default::default()
+            },
+        }),
+        open(channel(3, 0), TransportOrigin::HidLegacy),
+    ];
+    let mut wearable_channels = vec![channel(2, 0)];
+    let mut wearable_ids = vec![chest_id()];
+    for idx in 1..bones.len() {
+        let (ch, id) = if idx == 6 || idx == 7 {
+            let slot = (idx - 6) as u16;
+            (
+                channel(3, slot),
+                HardwareTrackerId::HidRadio {
+                    wireless_addr: [0x40, 0x41, 0x42, 0x43, 0x44, idx as u8],
+                },
+            )
+        } else {
+            (
+                channel(2, idx as u16),
+                HardwareTrackerId::HidRadioV3 {
+                    hardware_id: [100 + idx as u8; 8],
+                },
+            )
+        };
+        setup.push(registered(ch, id.clone(), None));
+        wearable_channels.push(ch);
+        wearable_ids.push(id);
+    }
+    rig.advance(4, setup);
+
+    let overview = rig.core.project_overview();
+    let mut assigns = Vec::new();
+    for (idx, (&bone, id)) in bones.iter().zip(&wearable_ids).enumerate().skip(1) {
+        let key = overview
+            .trackers
+            .iter()
+            .find(|r| r.identity == TrackerIdentity::Persistent(id.clone()))
+            .unwrap()
+            .key;
+        assigns.push(command(
+            110 + idx as u64,
+            Command::AssignTracker {
+                tracker: key,
+                bone: Some(bone),
+                epoch: overview.profile_epoch,
+            },
+        ));
+    }
+    rig.advance(5, assigns);
+
+    let telemetry = |ch, t| {
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: ch,
+            captured_at: CaptureTime(ms(t)),
+            battery_pct: Some(0.8),
+            volts: Some(3.9),
+            temp_c: Some(30.0),
+            rssi_dbm: Some(-50),
+        })
+    };
+
+    // Initial pose across all 13 devices.
+    let mut initial = vec![
+        rig.head(100, 0.0),
+        input(
+            ctrl_l,
+            100,
+            100,
+            Some(Basis::IDENTITY),
+            None,
+            Some([-0.3, 1.0, -0.2]),
+        ),
+        input(
+            ctrl_r,
+            100,
+            100,
+            Some(Basis::IDENTITY),
+            None,
+            Some([0.3, 1.0, -0.2]),
+        ),
+    ];
+    for &ch in &wearable_channels {
+        initial.push(input(ch, 100, 100, Some(Basis::IDENTITY), None, None));
+    }
+    rig.advance(100, initial);
+
+    // 3..6 enter firmware rest; 8..10 announce WakeOnMotion and enter Sleeping via watchdog.
+    let mut state_events = Vec::new();
+    for &ch in &wearable_channels[3..6] {
+        state_events.push(WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(120)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 1,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::Rest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }));
+    }
+    for &ch in &wearable_channels[8..10] {
+        state_events.push(WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: ch,
+            captured_at: CaptureTime(ms(120)),
+            deadline: Some(ms(120)),
+        }));
+    }
+    rig.advance(120, state_events);
+
+    // Advance > 3 s: 0..3 stream rotations, 3..8 keep alive via 1 Hz telemetry only (3..6 resting
+    // V3, 6..8 single-sample HidLegacy), 8..10 fall into Sleeping via the 2 s radio watchdog.
+    for t in [1100, 2200, 3200] {
+        let mut tick = vec![
+            rig.head(t, 0.0),
+            input(
+                ctrl_l,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                None,
+                Some([-0.3, 1.0, -0.2]),
+            ),
+            input(
+                ctrl_r,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.3, 1.0, -0.2]),
+            ),
+        ];
+        for &ch in &wearable_channels[0..3] {
+            tick.push(input(ch, t, t, Some(Basis::IDENTITY), None, None));
+        }
+        for &ch in &wearable_channels[3..8] {
+            tick.push(telemetry(ch, t));
+        }
+        rig.advance(t, tick);
+    }
+
+    // Full Reset while devices are in all four mixed states, then keep quiet past 1.5 s again.
+    rig.advance(
+        3300,
+        [
+            rig.head(3300, 0.0),
+            input(
+                ctrl_l,
+                3300,
+                3300,
+                Some(Basis::IDENTITY),
+                None,
+                Some([-0.3, 1.0, -0.2]),
+            ),
+            input(
+                ctrl_r,
+                3300,
+                3300,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.3, 1.0, -0.2]),
+            ),
+            command(150, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    for t in [4300, 5300] {
+        let mut tick = vec![
+            rig.head(t, 0.0),
+            input(
+                ctrl_l,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                None,
+                Some([-0.3, 1.0, -0.2]),
+            ),
+            input(
+                ctrl_r,
+                t,
+                t,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.3, 1.0, -0.2]),
+            ),
+        ];
+        for &ch in &wearable_channels[0..3] {
+            tick.push(input(ch, t, t, Some(Basis::IDENTITY), None, None));
+        }
+        for &ch in &wearable_channels[3..8] {
+            tick.push(telemetry(ch, t));
+        }
+        rig.advance(t, tick);
+    }
+
+    let start = rig.advance(
+        5400,
+        [
+            rig.head(5400, 0.0),
+            input(
+                ctrl_l,
+                5400,
+                5400,
+                Some(Basis::IDENTITY),
+                None,
+                Some([-0.3, 1.0, -0.2]),
+            ),
+            input(
+                ctrl_r,
+                5400,
+                5400,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.3, 1.0, -0.2]),
+            ),
+            command(151, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    assert!(start.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            ticket_id,
+            result: Ok(_)
+        } if ticket_id.get() == 151
+    )));
+    let started = rig.core.calibration_status();
+    let pending: Vec<Bone> = Bone::ALL
+        .into_iter()
+        .filter(|bone| started.step_progress.bones[bone.index()] == Some(StepIssue::Pending))
+        .collect();
+    assert_eq!(
+        pending.len(),
+        10,
+        "all 10 assigned receiver wearables must appear in pre-step checklist, got: {pending:?}"
+    );
+    for bone in bones {
+        assert_eq!(
+            started.step_progress.bones[bone.index()],
+            Some(StepIssue::Pending),
+            "missing {bone:?} from pre-step checklist"
+        );
+    }
+    assert_eq!(started.step_progress.bones[Bone::LeftHand.index()], None);
+    assert_eq!(started.step_progress.bones[Bone::RightHand.index()], None);
 }

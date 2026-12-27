@@ -439,7 +439,7 @@ impl StepMounting {
             if total >= CLASSIC_RECORD_TIMEOUT {
                 self.status = ErrorTimeout;
             } else if total >= CLASSIC_MIN_DURATION && !self.movement.iter().any(|m| m.active(at)) {
-                self.finish_classic();
+                self.finish_classic(at);
             }
             return;
         }
@@ -1236,7 +1236,7 @@ impl StepMounting {
         }
     }
 
-    fn finish_classic(&mut self) {
+    fn finish_classic(&mut self, at: MonoTime) {
         let (Some(first), Some(last)) = (self.head_samples.first(), self.head_samples.last())
         else {
             self.status = StepMountingStatus::ErrorNoData;
@@ -1254,6 +1254,7 @@ impl StepMounting {
                         .checked_since(s[0].at)
                         .is_none_or(|dt| dt > Duration::from_millis(120))
                 })
+                || (!samples.is_empty() && !self.movement[i].accel_settled(at))
             {
                 self.progress.bones[i] = Some(StepIssue::Gap);
             } else if let Some(candidate) = estimate_step_mounting(samples, head)

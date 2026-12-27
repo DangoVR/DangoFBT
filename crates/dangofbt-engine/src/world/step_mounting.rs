@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    ActiveStatus, BONE_COUNT, Bone, BoneSpace, FusionRestState, MonoTime, Point, PoseTime,
-    RawRotation, RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackerStatus,
+    ActiveStatus, BONE_COUNT, Bone, BoneSpace, CaptureTime, FusionRestState, MonoTime, Point,
+    PoseTime, RawRotation, RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackerStatus,
     TrackingSpace, Vector, WorldSpace,
 };
 use dangofbt_solver::{
@@ -116,26 +116,29 @@ pub(super) fn fresh_rotation(input: &TrackerInput, at: MonoTime) -> bool {
     rotation_within(input, at, MAX_SENSOR_AGE)
 }
 
-pub(super) fn held_hid_rotation(input: &TrackerInput, bone: Bone, at: MonoTime) -> bool {
+fn hid_wearable_has_rotation(input: &TrackerInput, bone: Bone) -> bool {
     bone != Bone::Head
         && input.position.is_none()
         && input.origin.policy().supports_wom_sleep()
-        && rotation_within(input, at, MAX_STATIONARY_HOLD)
+        && input.raw_rot_history.latest().is_some()
+        && input
+            .raw
+            .is_some_and(|(_, raw)| raw.attitude().xyzw().iter().all(|v| v.is_finite()))
+}
+
+pub(super) fn held_hid_rotation(input: &TrackerInput, bone: Bone, at: MonoTime) -> bool {
+    hid_wearable_has_rotation(input, bone) && rotation_within(input, at, MAX_STATIONARY_HOLD)
 }
 
 pub(super) fn full_reset_stationary_hid_rotation(
     row: &dangofbt_state::TrackerSummary,
     input: &TrackerInput,
     bone: Bone,
+    stamp: PoseTime,
 ) -> bool {
-    bone != Bone::Head
-        && input.position.is_none()
-        && input.origin.policy().supports_wom_sleep()
-        && input
-            .raw
-            .is_some_and(|(_, raw)| raw.attitude().xyzw().iter().all(|v| v.is_finite()))
+    hid_wearable_has_rotation(input, bone)
         && (row.status == TrackerStatus::Active(ActiveStatus::Sleeping)
-            || (row.status == OK && hid_resting(row, input)))
+            || (row.status == OK && held_step_baseline(row, input, stamp)))
 }
 
 fn hid_resting(row: &dangofbt_state::TrackerSummary, input: &TrackerInput) -> bool {
@@ -147,7 +150,7 @@ fn hid_resting(row: &dangofbt_state::TrackerSummary, input: &TrackerInput) -> bo
     }
 }
 
-pub(super) fn held_step_baseline(
+fn held_step_baseline(
     row: &dangofbt_state::TrackerSummary,
     input: &TrackerInput,
     stamp: PoseTime,
@@ -155,13 +158,32 @@ pub(super) fn held_step_baseline(
     if hid_resting(row, input) {
         return true;
     }
+    if matches!(
+        row.firmware_state.fusion_rest,
+        Some((FusionRestState::NotRestDetected, _))
+    ) {
+        return false;
+    }
+    let silent_past = |t: CaptureTime| {
+        input
+            .last_seen
+            .checked_since(t.0)
+            .is_some_and(|quiet| quiet > MAX_SENSOR_AGE)
+    };
     if let Some((t, accel)) = input.accel_history.latest()
         && accel.length() > 0.35
         && (t > stamp || fresh(stamp.0, t.0))
+        && !input.last_accel_at.is_some_and(silent_past)
     {
         return false;
     }
-    neutral_raw(input, stamp.0).is_some() || quiet_held_raw(input, stamp.0)
+    let telemetry_quiet = !input.firmware_moving()
+        && input.last_rotation_at.is_some_and(silent_past)
+        && input.last_accel_at.is_none_or(silent_past);
+    input.heading_locked
+        || telemetry_quiet
+        || neutral_raw(input, stamp.0).is_some()
+        || quiet_held_raw(input, stamp.0)
 }
 
 fn quiet_held_raw(input: &TrackerInput, at: MonoTime) -> bool {
@@ -277,6 +299,23 @@ impl World {
         })
     }
 
+    fn has_valid_step_baseline(
+        &self,
+        row: &dangofbt_state::TrackerSummary,
+        input: &TrackerInput,
+        bone: Bone,
+    ) -> bool {
+        !self
+            .trackers
+            .calibration(row.key)
+            .is_some_and(|cal| cal.needs_full_reset)
+            && self.calibration.resets.has_step_baseline(
+                tracker_key_id(row.key),
+                bone,
+                input.calibration,
+            )
+    }
+
     pub(super) fn step_rotation_available(
         &self,
         row: &dangofbt_state::TrackerSummary,
@@ -284,38 +323,52 @@ impl World {
         at: MonoTime,
         request: Option<&ResetKind>,
     ) -> bool {
-        if fresh_rotation(input, at) {
-            return true;
-        }
         let Some(bone) = row.assigned_bone else {
             return false;
         };
+        if request.is_none()
+            && input.position.is_none()
+            && !self.has_valid_step_baseline(row, input, bone)
+        {
+            return false;
+        }
+        if row.status == OK && fresh_rotation(input, at) {
+            return true;
+        }
         let resets = &self.calibration.resets;
         if request.is_none()
+            && row.status == OK
             && input.position.is_none()
             && resets.step_mounting.accepts_held_pose(bone, at)
         {
             return true;
         }
-        if !held_hid_rotation(input, bone, at) {
+        if !hid_wearable_has_rotation(input, bone) {
             return false;
         }
-        let resting = hid_resting(row, input);
         match request {
-            Some(ResetKind::MountingStep) => {
-                // Guided selects identities here. Only later packets enter the fit.
-                resets.options.step_mounting_algorithm == StepMountingAlgorithm::Enhanced
-                    && (resting
-                        || resets.has_step_baseline(
-                            tracker_key_id(row.key),
-                            bone,
-                            input.calibration,
-                        ))
-            }
-            None => {
-                resting
-                    && resets.step_mounting.progress().algorithm == StepMountingAlgorithm::Enhanced
-            }
+            Some(ResetKind::MountingStep) => match row.status {
+                // Step Mounting only selects identities here; only later packets enter the fit.
+                OK => {
+                    self.has_valid_step_baseline(row, input, bone)
+                        || input
+                            .raw
+                            .is_some_and(|(stamp, _)| held_step_baseline(row, input, stamp))
+                }
+                TrackerStatus::Active(ActiveStatus::Sleeping) => true,
+                _ => false,
+            },
+            None => match row.status {
+                OK => {
+                    hid_resting(row, input)
+                        || resets.step_mounting.selected_tracker(bone)
+                            == Some(tracker_key_id(row.key))
+                }
+                TrackerStatus::Active(ActiveStatus::Sleeping) => {
+                    resets.step_mounting.selected_tracker(bone) == Some(tracker_key_id(row.key))
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -324,7 +377,6 @@ impl World {
         self.trackers.iter().any(|row| {
             row.assigned_bone.is_some()
                 && !row.mounting_fixed
-                && row.status == OK
                 && !row.fallback_active
                 && self.inputs.get(&row.key).is_some_and(|input| {
                     input.position.is_none()
@@ -351,17 +403,9 @@ impl World {
             };
             row.mounting_fixed
                 || input.position.is_some()
-                || row.status != OK
+                || row.fallback_active
                 || !self.step_rotation_available(row, input, at, Some(&ResetKind::MountingStep))
-                || (!self
-                    .trackers
-                    .calibration(row.key)
-                    .is_some_and(|cal| cal.needs_full_reset)
-                    && self.calibration.resets.has_step_baseline(
-                        tracker_key_id(row.key),
-                        bone,
-                        input.calibration,
-                    ))
+                || self.has_valid_step_baseline(row, input, bone)
         })
     }
 

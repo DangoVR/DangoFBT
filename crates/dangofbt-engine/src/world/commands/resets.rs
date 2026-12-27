@@ -508,7 +508,7 @@ impl World {
                 }
                 if matches!(kind, ResetKind::Full) {
                     let stationary_hid =
-                        step_mounting::full_reset_stationary_hid_rotation(row, input, bone);
+                        step_mounting::full_reset_stationary_hid_rotation(row, input, bone, stamp);
                     if row.status != super::super::OK && !stationary_hid {
                         continue;
                     }
@@ -518,13 +518,9 @@ impl World {
                         if !step_mounting::held_hid_rotation(input, bone, at) {
                             continue;
                         }
-                        if !step_mounting::held_step_baseline(row, input, stamp) {
-                            step_id = None;
-                        }
+                        step_id = None;
                     }
-                } else if row.status != super::super::OK
-                    || !self.step_rotation_available(row, input, at, request)
-                {
+                } else if !self.step_rotation_available(row, input, at, request) {
                     continue;
                 }
             }
