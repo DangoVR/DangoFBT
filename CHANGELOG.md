@@ -21,6 +21,48 @@ suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.8] - 2026-12-28
+
+### Added
+
+- Added a **Devices** workspace (Beta) for SlimeNRF receivers and trackers with a unified
+  overview, live pairing, RF channel control and RSSI scan, guided sensor calibration with 3D
+  guides, wireless ESB OTA and wired firmware updates (UF2, OpenDFU, ESP serial), HID console
+  support, developer tools (`.hidlog`, `.slimecap`, VQF replay), and plugin API 1.2 device
+  panels.
+- Added per-port command history in **Device Console** (up to 100 entries per port) with
+  Up/Down arrow recall, mouse-wheel recall over the input, unsent draft preservation, and a
+  clickable recent-commands menu.
+- Added keyword filtering to dropdown `Select` pickers.
+
+### Changed
+
+- Renamed USB Serial Console to **Device Console** across Settings, Devices, Receiver Details,
+  and the top bar to reflect both USB serial (CDC) and HID consoles, and kept keyboard focus in
+  the command input across consecutive sends.
+- Home, Tracker Assignment, and Receiver Detail views now display each receiver's hardware
+  model alongside its ID (for example `SlimeNRF Receiver ProMicro #...`) when no custom name is
+  set. Sorting Home by body part now keeps a **Receivers** section visible below the tracker
+  list with connection status, detail links, remote HID indicators, and live radio metrics
+  charts.
+- Upgraded to NSH 0.11.1 and `vr-overlay-rs` v0.2.1, and subsetted the bundled `NotoSansSC-UI`
+  font to standard CJK and non-Han character sets to reduce package size.
+- Bumped the `.dango` recording checkpoint format to v4 for updated solver and reset state.
+
+### Fixed
+
+- Improved low-TPS SlimeNRF HID tap detection across sparse quiet gaps and added a 40 ms
+  simultaneous shock veto window to reduce false triggers from body impacts.
+- Stabilized bilateral and half-kneeling hip height under game proportions, removed mid-load
+  dips under combined leg scaling and knee shift, and smoothed knee contact support
+  transitions.
+- Anchored locked feet through deep squats and stand-up cycles without floating ankles, and
+  scaled skating-correction release smoothing with foot velocity to reduce landing whip.
+- Eliminated supine and seated foot toe-out after a lying yaw reset while keeping standing
+  posture straight.
+- Fixed Settings log and file list scroll-edge measurement so pull-to-switch between settings
+  sections follows actual scroll bounds.
+
 ## [26.12.0-beta.7] - 2026-12-27
 
 ### Added
