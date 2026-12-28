@@ -39,7 +39,7 @@ Copyright © 2020 Eiren Rain and SlimeVR Contributors. The following files come 
 The following fonts use the [SIL Open Font License 1.1](../packaging/linux/fonts/LICENSE.txt):
 
 - [Lexend](https://github.com/googlefonts/lexend), `assets/fonts/Lexend[HEXP,wght].woff2`. Copyright 2019 The Lexend Project Authors.
-- Noto Sans SC UI, `assets/fonts/NotoSansSC-UI[wght].woff2`, and the Linux overlay's Noto Sans CJK KR Hangul subset, `packaging/linux/fonts/NotoSansCJKkr-Hangul.woff2`. Copyright © 2014–2021 Adobe. Reserved Font Name: Source.
+- Noto Sans SC UI, `assets/fonts/NotoSansSC-UI[wght].woff2` (variable `wght 400..700` subset built with `scripts/subset-noto-sc-ui.py`: all non-Han glyphs, all bundled UI translations, GB2312, Unihan `kTGHZ2013` 8,105 standard Hanzi, Big5 Level 1, and JIS X 0208 Level 1), and the Linux overlay's Noto Sans CJK KR Hangul subset, `packaging/linux/fonts/NotoSansCJKkr-Hangul.woff2`. Copyright © 2014–2021 Adobe. Reserved Font Name: Source.
 - [OpenDyslexic](https://github.com/antijingoist/opendyslexic/blob/master/OFL.txt), `assets/fonts/OpenDyslexic-{Regular,Bold,Italic,Bold-Italic}.woff`. Copyright © 2019 Abbie Gonzalez. Reserved Font Name: OpenDyslexic.
 
 Ubuntu, `assets/fonts/Ubuntu-R.woff2`, is distributed under the [Ubuntu Font Licence 1.0](https://canonical.com/legal/font-licence). Copyright 2011 Canonical Ltd.

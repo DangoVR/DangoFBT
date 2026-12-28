@@ -1,5 +1,6 @@
 NotoSansSC-UI[wght].ttf
 © 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Subset with scripts/subset-noto-sc-ui.py (preserving wght 400..700, all non-Han glyphs, all UI translations, GB2312, kTGHZ2013 8,105 standard Hanzi, Big5 Level 1, and JIS X 0208 Level 1).
 
 NotoSansCJKkr-Hangul.ttf
 © 2014-2021 Adobe (http://www.adobe.com/).
