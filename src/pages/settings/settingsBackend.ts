@@ -251,6 +251,7 @@ export interface SerialBackgroundStatus {
 }
 export interface SerialUiSessionState {
   commandHistory: readonly string[];
+  commandHistoryByPort?: Record<string, readonly string[]>;
   minLevel: "all" | "trace" | "debug" | "info" | "warn" | "error" | "fatal";
   autoScroll: boolean;
   searchQuery: string;

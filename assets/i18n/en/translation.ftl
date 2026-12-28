@@ -462,7 +462,7 @@ dongle-infos-model = Model
 dongle-infos-hardware_revision = Hardware Revision
 dongle-status-connected = Connected
 dongle-status-disconnected = Disconnected
-dongle-detail-open_serial_console = Serial Console ({ $port })
+dongle-detail-open_serial_console = Device Console ({ $port })
 dongle-settings-back = Go back to trackers list
 dongle-settings-title = Dongle settings
 dongle-settings-name_section = Dongle name
@@ -563,7 +563,7 @@ settings-sidebar-interface = Interface
 settings-sidebar-vrchat_osc = VRChat OSC
 settings-sidebar-osc_vmc = VMC
 settings-sidebar-utils = Utilities
-settings-sidebar-serial = USB Serial Console
+settings-sidebar-serial = Device Console
 settings-sidebar-logs = Logs
 settings-sidebar-appearance = Appearance
 settings-sidebar-home = Home Screen
@@ -1092,16 +1092,16 @@ settings-interface-behavior-controller_nav = Game controller navigation
 settings-interface-behavior-controller_nav-description = Move focus around the interface with a game controller: the D-pad or left stick move between controls, A activates, B goes back, only while a controller is connected. Holding Ctrl or Alt with the arrow keys always moves focus the same way.
 
 ## Serial settings
-settings-serial = USB Serial Console
+settings-serial = Device Console
 # This cares about multilines
 settings-serial-description =
-    This is a live information feed for serial communication via USB.
+    This is a live information feed for USB serial and HID device consoles.
     May be useful to debug firmware or hardware issues.
-settings-serial-connection_lost = Connection to serial lost. Reconnecting...
-settings-serial-busy = The port is in use by a firmware update, the console will resume afterwards
-settings-serial-opening = Opening the serial port...
-settings-serial-open_failed = Could not open the serial port. Check that no other program is using it and that you have permission to access it.
-settings-serial-no_port = No serial device selected
+settings-serial-connection_lost = Connection to device lost. Reconnecting...
+settings-serial-busy = The device is in use by a firmware update, the console will resume afterwards
+settings-serial-opening = Connecting to device...
+settings-serial-open_failed = Could not open the device console. Check that no other program is using it and that you have permission to access it.
+settings-serial-no_port = No device selected
 settings-serial-reboot = Reboot
 settings-serial-factory_reset = Factory Reset
 # This cares about multilines
@@ -1111,7 +1111,7 @@ settings-serial-factory_reset-warning =
     Which means Wi-Fi and calibration settings <b>will all be lost!</b>
 settings-serial-factory_reset-warning-ok = I know what I'm doing
 settings-serial-factory_reset-warning-cancel = Cancel
-settings-serial-serial_select = Select a serial port
+settings-serial-serial_select = Select a device
 settings-serial-get_wifi_scan = Get Wi-Fi Scan
 settings-serial-enter_pairing = Enter Pairing
 settings-serial-exit_pairing = Exit Pairing
@@ -1122,12 +1122,13 @@ settings-serial-meow = Meow!
 settings-serial-save_logs = Save To File
 settings-serial-send_command = Send
 settings-serial-send_command-placeholder = Command...
+settings-serial-history = Command history
 settings-serial-disconnect = Disconnect
 settings-serial-connect = Connect
 settings-serial-transport-hid = HID console
 settings-serial-transport-cdc = USB serial (CDC)
 settings-serial-send_command-warning =
-    <b>Warning:</b> Running serial commands can lead to data loss or brick the trackers.
+    <b>Warning:</b> Running console commands can lead to data loss or brick the trackers.
 settings-serial-send_command-warning-ok = I know what I'm doing
 settings-serial-send_command-warning-cancel = Cancel
 settings-serial-search = Search output
@@ -1135,19 +1136,19 @@ settings-serial-commands = Commands
 settings-serial-module = Module
 settings-serial-module-all = All modules
 settings-serial-keep_open = Keep open
-settings-serial-keep_open-tooltip = Keep the serial connection open and recording logs when switching pages.
+settings-serial-keep_open-tooltip = Keep the device console open and recording logs when switching pages.
 settings-serial-port-offline_history = offline · { $count } lines
-settings-serial-topbar-active = Serial: { $port }
-settings-serial-topbar-reconnecting = Serial: { $port } (reconnecting…)
-settings-serial-topbar-disconnect = Disconnect serial console
+settings-serial-topbar-active = Console: { $port }
+settings-serial-topbar-reconnecting = Console: { $port } (reconnecting…)
+settings-serial-topbar-disconnect = Disconnect device console
 settings-serial-event-connected = Connected to { $port } ({ $baud } baud)
 settings-serial-event-reconnected = Reconnected to { $port } ({ $baud } baud)
 settings-serial-event-disconnected = Disconnected
 settings-serial-event-connection_lost = Connection lost ({ $reason }); reconnecting…
 settings-serial-event-reconnect_failed = Reconnect failed for { $port }: { $reason }
 settings-serial-event-open_failed = Could not open { $port }: { $reason }
-settings-serial-event-scan_failed = Could not list serial ports: { $reason }
-settings-serial-event-paused_for_tool = Paused while another tool uses the serial port
+settings-serial-event-scan_failed = Could not list console devices: { $reason }
+settings-serial-event-paused_for_tool = Paused while another tool uses the device
 settings-serial-event-resumed_after_tool = Resumed connection to { $port } ({ $baud } baud)
 
 ## Logs settings
@@ -2345,14 +2346,14 @@ vrc_config-badge-review = Review
 vrc_config-empty = No settings to check.
 settings-serial-auto = Auto
 settings-serial-baud = { $baud } baud
-settings-serial-connect_tracker = Connect a tracker by USB and select its serial port.
-settings-serial-connection_failed = Serial connection failed
+settings-serial-connect_tracker = Connect a device by USB and select it in the console.
+settings-serial-connection_failed = Console connection failed
 settings-serial-device_disconnected = The selected tracker disconnected.
 settings-serial-device_info = Device info
 settings-serial-factory_reset-confirm = Factory reset { $tracker }?
 settings-serial-factory_reset-loss = The tracker's Wi-Fi credentials and calibration will be erased.
-settings-serial-unavailable = This host does not provide a serial console.
-settings-serial-waiting_output = Waiting for serial output.
+settings-serial-unavailable = This host does not provide a device console.
+settings-serial-waiting_output = Waiting for console output.
 settings-logs-level-all = All levels
 settings-logs-level-trace = Trace
 settings-logs-matches_empty = No log entries match the selected level.
@@ -3443,7 +3444,7 @@ devices-tab-overview = Overview
 devices-refresh = Refresh
 devices-wifi-connect = Set up Wi-Fi
 devices-remote = Remote receivers
-devices-console = Serial console
+devices-console = Device console
 devices-loading = Looking for devices…
 devices-empty = No devices found
 devices-empty-hint = Connect a receiver or tracker via USB, or set up a Wi-Fi tracker.
@@ -3467,7 +3468,7 @@ devices-family-opendfu = OpenDFU bootloader
 devices-family-external = External
 
 devices-requires-usb = Requires a wired USB connection
-devices-requires-desktop = Requires the desktop serial console
+devices-requires-desktop = Requires the desktop device console
 devices-unsupported = Device doesn't support this action
 devices-blocked = Blocked by policy
 devices-error-busy = The device is busy. Try again when the current task finishes.

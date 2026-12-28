@@ -114,6 +114,7 @@ export function createSerialConsoleSession(
   const latest = signal<SerialState | null>(null);
   const uiState: SerialUiSessionState = {
     commandHistory: [],
+    commandHistoryByPort: {},
     minLevel: "debug",
     autoScroll: true,
     searchQuery: "",

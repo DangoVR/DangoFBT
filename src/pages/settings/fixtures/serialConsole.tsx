@@ -59,6 +59,7 @@ function SerialConsoleFixture() {
   let viewedPort: string | null = platform.os === "macos" ? receiver.id : null;
   const uiState: SerialUiSessionState = {
     commandHistory: [],
+    commandHistoryByPort: {},
     minLevel: "debug",
     autoScroll: true,
     searchQuery: "",
@@ -218,39 +219,50 @@ function SerialConsoleFixture() {
       publish();
     },
     async sendSerialRawCommand(port, command) {
-      if (port !== tracker.id) throw new Error("Unexpected port");
+      if (port !== tracker.id && port !== receiver.id) throw new Error("Unexpected port");
+      if (command === "fail" || command.startsWith("fail ")) {
+        throw new Error("Command failed");
+      }
       appendLine(port, { text: `> ${command}`, timeMs: 1700, kind: "command" });
       if (command === "info") {
-        appendLine(port, { text: "<inf> main: Tracker ready", timeMs: 1710, kind: "device" });
+        appendLine(port, {
+          text: port === receiver.id ? "<inf> main: Receiver ready" : "<inf> main: Tracker ready",
+          timeMs: 1710,
+          kind: "device",
+        });
         publish();
         return;
       }
-      if (command !== "reboot") throw new Error("Unexpected command");
-      appendLine(port, { text: "Rebooting nRF", timeMs: 1720, kind: "device" });
-      appendLine(port, {
-        text: "Connection lost (port disappeared); reconnecting...",
-        timeMs: 1730,
-        kind: "system",
-        systemEvent: { code: "connection_lost", reason: "port disappeared" },
-      });
-      publish({ ports: [receiver], openedPort: null, reconnecting: true });
-      setTimeout(() => {
-        if (!stateSig().reconnecting) {
-          publish({ ports: [receiver, tracker] });
-          return;
-        }
-        appendLine(tracker.id, {
-          text: "Reconnected to COM4 (115200 baud)",
-          timeMs: 3730,
+      if (port === tracker.id && command === "reboot") {
+        appendLine(port, { text: "Rebooting nRF", timeMs: 1720, kind: "device" });
+        appendLine(port, {
+          text: "Connection lost (port disappeared); reconnecting...",
+          timeMs: 1730,
           kind: "system",
-          systemEvent: { code: "reconnected", portId: tracker.id, baud: 115200 },
+          systemEvent: { code: "connection_lost", reason: "port disappeared" },
         });
-        publish({
-          ports: [receiver, tracker],
-          openedPort: tracker,
-          reconnecting: false,
-        });
-      }, 2000);
+        publish({ ports: [receiver], openedPort: null, reconnecting: true });
+        setTimeout(() => {
+          if (!stateSig().reconnecting) {
+            publish({ ports: [receiver, tracker] });
+            return;
+          }
+          appendLine(tracker.id, {
+            text: "Reconnected to COM4 (115200 baud)",
+            timeMs: 3730,
+            kind: "system",
+            systemEvent: { code: "reconnected", portId: tracker.id, baud: 115200 },
+          });
+          publish({
+            ports: [receiver, tracker],
+            openedPort: tracker,
+            reconnecting: false,
+          });
+        }, 2000);
+        return;
+      }
+      appendLine(port, { text: `<inf> main: ok (${command})`, timeMs: 1715, kind: "device" });
+      publish();
     },
   };
 
@@ -266,7 +278,7 @@ function SerialConsoleFixture() {
           <Text>Fixture Home</Text>
           <Button
             testID="fixture-back-to-serial"
-            label="Open Serial Console"
+            label="Open Device Console"
             onPress={() => router.navigate("/settings/serial")}
           />
         </View>

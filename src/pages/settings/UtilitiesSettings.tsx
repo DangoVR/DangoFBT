@@ -1,11 +1,16 @@
-import { Clipboard, cleanup, computed, effect, linkedSignal, Scroll, signal, Text, token, untracked, View, type ScrollRef, type ViewRef } from "nsh";
-import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch, Tooltip } from "../../ui";
+import { Clipboard, cleanup, computed, effect, keymap, linkedSignal, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef, type WheelEvent } from "nsh";
+import { AlertDialog, Badge, Button, Card, Dialog, IconButton, Input, Popover, Select, Switch, Tooltip } from "../../ui";
 import {
   parseAnsiSpans,
   resolveAnsiSpanStyle,
   stripAnsi,
   type AnsiPaletteOptions,
 } from "../../lib/ansi";
+import {
+  ConsoleCommandHistory,
+  recentUniqueCommands,
+  WheelStepAccumulator,
+} from "../../lib/consoleCommandHistory";
 import {
   formatSerialTimestamp,
   parseSerialLogLine,
@@ -33,7 +38,7 @@ const serialLabels: Record<SerialCommand, string> = {
 };
 
 const ALL_MODULES = "*";
-const MAX_COMMAND_HISTORY = 50;
+const DEFAULT_HISTORY_PORT = "__default__";
 
 type LevelFilterValue = SerialLogLevel | "all";
 
@@ -184,7 +189,7 @@ function InlineSerialLogRow(props: {
   );
 }
 
-/** USB Serial Console settings page with structured log parsing, level/module filters, command menu, and Wi-Fi provisioning. */
+/** Device Console settings page with structured log parsing, level/module filters, command history, command menu, and Wi-Fi provisioning. */
 export function SerialSettings(props: ScrollableSettingsFormProps) {
   const action = createAction();
   const wifiAction = createAction();
@@ -199,7 +204,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return null;
   });
   const uiState = props.settings?.serialUiState;
-  const viewedPortId = computed(() => state()?.openedPort?.id ?? state()?.viewedPort ?? null);
+  const openedPortId = computed(() => state()?.openedPort?.id ?? null);
+  const viewedPortId = computed(() => openedPortId() ?? state()?.viewedPort ?? null);
+  const activeHistoryPortId = computed(() => viewedPortId() ?? DEFAULT_HISTORY_PORT);
   function consoleSource() {
     session();
     viewedPortId();
@@ -212,9 +219,20 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return (id && uiState?.moduleByPort[id]) ? uiState.moduleByPort[id]! : ALL_MODULES;
   });
   const commandDraft = signal("");
-  const commandHistory = signal<readonly string[]>(uiState?.commandHistory ?? []);
-  const historyIndex = signal<number | null>(null);
+  const commandInputFocused = signal(false);
+  const commandComposing = signal(false);
+  const historyRevision = signal(0);
+  const historiesByPort = new Map<string, ConsoleCommandHistory>();
+  let historySession = props.settings;
+  const wheelAccumulator = new WheelStepAccumulator();
+  let commandInputRef: InputRef | undefined;
+  let pendingHistoryCaret: number | null = null;
   const commandsOpen = signal(false);
+  const historyOpen = linkedSignal(() => {
+    openedPortId();
+    activeHistoryPortId();
+    return false;
+  });
   const lastSelection = signal<{ value: string; title: string } | null>(uiState?.lastSelection ?? null);
   const autoScroll = signal(uiState?.autoScroll ?? true);
   const pausedSnapshot = linkedSignal<readonly SerialLine[] | null>(() => {
@@ -226,12 +244,53 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return null;
   });
 
+  function ensureUiHistoryMap(): Record<string, readonly string[]> | null {
+    const currentUi = session()?.serialUiState;
+    if (!currentUi) return null;
+    if (!currentUi.commandHistoryByPort) {
+      currentUi.commandHistoryByPort = {};
+    }
+    return currentUi.commandHistoryByPort;
+  }
+
+  function getPortHistory(portId: string): ConsoleCommandHistory {
+    const currentSettings = session();
+    if (currentSettings !== historySession) {
+      historySession = currentSettings;
+      historiesByPort.clear();
+    }
+    let history = historiesByPort.get(portId);
+    if (!history) {
+      const currentUi = currentSettings?.serialUiState;
+      const byPort = currentUi?.commandHistoryByPort;
+      const persisted = byPort?.[portId];
+      const hasPerPortEntries = Boolean(byPort && Object.keys(byPort).length > 0);
+      const seed = persisted ?? (!hasPerPortEntries ? currentUi?.commandHistory : undefined);
+      history = new ConsoleCommandHistory(seed);
+      historiesByPort.set(portId, history);
+    }
+    return history;
+  }
+
+  const activeHistoryEntries = computed<readonly string[]>(() => {
+    historyRevision();
+    return getPortHistory(activeHistoryPortId()).entries();
+  });
+  const recentHistoryEntries = computed<readonly string[]>(() => recentUniqueCommands(activeHistoryEntries()));
+
+  effect(() => {
+    const portId = activeHistoryPortId();
+    wheelAccumulator.reset();
+    untracked(() => {
+      historiesByPort.get(portId)?.resetNavigation();
+    });
+  });
+
   effect(() => {
     if (!uiState) return;
     uiState.searchQuery = searchQuery();
     uiState.minLevel = minLevel();
     uiState.autoScroll = autoScroll();
-    uiState.commandHistory = commandHistory();
     uiState.lastSelection = lastSelection();
     const id = viewedPortId();
     if (id) uiState.moduleByPort[id] = selectedModule();
@@ -517,45 +576,95 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return snapshot.selection ? t("settings-driver-status-badge-connected") : snapshot.openedPort.label;
   }
 
+  function recordCommandForPort(portId: string, command: string) {
+    const history = getPortHistory(portId);
+    const changed = history.recordSubmission(command);
+    const entries = history.entries();
+    const currentUi = session()?.serialUiState;
+    if (currentUi) {
+      ensureUiHistoryMap()![portId] = entries;
+      currentUi.commandHistory = entries;
+    }
+    if (changed) {
+      historyRevision.update((n) => n + 1);
+    }
+  }
+
+  function refocusCommandInput(portId: string) {
+    if (state()?.openedPort?.id === portId) {
+      commandInputRef?.focus();
+    }
+  }
+
+  function recallHistory(older: boolean) {
+    const portId = openedPortId();
+    if (!portId || action.pending()) return;
+    const next = getPortHistory(portId).navigate(older, commandDraft());
+    if (next === null) return;
+    commandDraft.set(next);
+    commandInputRef?.setSelection(next.length);
+  }
+
+  function selectHistoryCommand(cmd: string) {
+    const portId = openedPortId();
+    if (portId) {
+      getPortHistory(portId).resetNavigation();
+    }
+    pendingHistoryCaret = cmd.length;
+    commandDraft.set(cmd);
+    historyOpen.set(false);
+    commandInputRef?.focus();
+    commandInputRef?.setSelection(cmd.length);
+  }
+
+  function handleCommandWheel(event: WheelEvent) {
+    if (!openedPortId() || action.pending() || commandComposing() || commandsOpen() || historyOpen() || wifiDialogOpen()) {
+      return;
+    }
+    const { control, alt, shift, platform } = event.modifiers;
+    if (control || alt || shift || platform) return;
+    const step = wheelAccumulator.push(event.delta.x, event.delta.y, event.deltaMode);
+    if (step !== null) {
+      recallHistory(step === "older");
+    }
+  }
+
+  effect(() => {
+    if (!commandInputFocused() || commandComposing() || !openedPortId() || commandsOpen() || historyOpen() || wifiDialogOpen()) {
+      return;
+    }
+    cleanup(keymap.bind(
+      {
+        up: () => recallHistory(true),
+        down: () => recallHistory(false),
+      },
+      { when: "always", overFocused: true, repeat: true },
+    ));
+  });
+
   function submitCustomCommand() {
+    commandInputRef?.commitComposition();
     const port = state()?.openedPort;
     const sendRaw = props.settings?.sendSerialRawCommand;
     const cmd = commandDraft().trim();
-    if (!port || !sendRaw || cmd.length === 0) return;
+    if (!port || !sendRaw || cmd.length === 0 || action.pending()) return;
     if (cmd.toLowerCase() === "clear" && port.commands.includes("clear-pairing")) {
-      runCommand("clear-pairing");
+      void runCommand("clear-pairing").then((sent) => {
+        if (sent) {
+          recordCommandForPort(port.id, cmd);
+          commandDraft.set("");
+        }
+        refocusCommandInput(port.id);
+      });
       return;
     }
     void action.run(async () => {
       await sendRaw(port.id, cmd);
-      commandHistory.update((prev) =>
-        [...prev.filter((entry) => entry !== cmd), cmd].slice(-MAX_COMMAND_HISTORY),
-      );
-      historyIndex.set(null);
+      recordCommandForPort(port.id, cmd);
       commandDraft.set("");
+    }).then(() => {
+      refocusCommandInput(port.id);
     });
-  }
-
-  function browseCommandHistory(key: string) {
-    const history = commandHistory();
-    if (history.length === 0) return;
-    if (key === "ArrowUp") {
-      const idx = historyIndex();
-      const next = idx === null ? history.length - 1 : Math.max(0, idx - 1);
-      historyIndex.set(next);
-      commandDraft.set(history[next] ?? "");
-    } else if (key === "ArrowDown") {
-      const idx = historyIndex();
-      if (idx === null) return;
-      const next = idx + 1;
-      if (next >= history.length) {
-        historyIndex.set(null);
-        commandDraft.set("");
-      } else {
-        historyIndex.set(next);
-        commandDraft.set(history[next] ?? "");
-      }
-    }
   }
 
   async function saveLogsToFile() {
@@ -574,11 +683,12 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     });
   }
 
-  function runCommand(kind: SerialCommand) {
+  async function runCommand(kind: SerialCommand): Promise<boolean> {
     const port = state()?.openedPort;
     const send = props.settings?.sendSerialCommand;
-    if (!port?.commands.includes(kind) || !send) return;
-    void action.run(async () => {
+    if (!port?.commands.includes(kind) || !send) return false;
+    let sent = false;
+    await action.run(async () => {
       if (kind === "factory-reset" || kind === "clear-pairing") {
         const isClearPairing = kind === "clear-pairing";
         const choice = await AlertDialog.show({
@@ -602,7 +712,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
         }
       }
       await send(port.id, kind);
+      sent = true;
     });
+    return sent;
   }
 
   function clearConsole() {
@@ -823,29 +935,79 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
             <If when={props.settings?.sendSerialRawCommand}>
               <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
                 <Text class="shrink-0 font-mono text-(length:--type-xs) text-muted-foreground">{">"}</Text>
-                <Input
-                  testID="serial-console-command-input"
-                  size="sm"
-                  class="min-w-0 flex-1 font-mono"
-                  value={commandDraft()}
-                  placeholder={t("settings-serial-send_command-placeholder")}
-                  accessibilityLabel={t("settings-serial-send_command-placeholder")}
-                  autoCorrect={false}
-                  autoComplete="off"
-                  disabled={!state()?.openedPort || action.pending()}
-                  onChange={({ value }) => {
-                    commandDraft.set(value);
-                    historyIndex.set(null);
+                <View class="min-w-0 flex-1" onWheel={handleCommandWheel}>
+                  <Input
+                    testID="serial-console-command-input"
+                    ref={(el) => { commandInputRef = el; }}
+                    size="sm"
+                    class="w-full font-mono"
+                    value={commandDraft()}
+                    placeholder={t("settings-serial-send_command-placeholder")}
+                    accessibilityLabel={t("settings-serial-send_command-placeholder")}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="off"
+                    returnKeyType="send"
+                    submitBehavior="submit"
+                    disabled={!openedPortId()}
+                    readonly={action.pending()}
+                    onFocus={() => commandInputFocused.set(true)}
+                    onBlur={() => commandInputFocused.set(false)}
+                    onCompositionChange={(event) => commandComposing.set(event.composing)}
+                    onChange={({ value }) => {
+                      commandDraft.set(value);
+                    }}
+                    onSubmit={() => {
+                      if (commandComposing() || action.pending()) return;
+                      submitCustomCommand();
+                    }}
+                  />
+                </View>
+                <Popover
+                  open={historyOpen()}
+                  onOpenChange={({ open }) => historyOpen.set(open)}
+                  onClose={() => {
+                    if (pendingHistoryCaret === null) return;
+                    const caret = pendingHistoryCaret;
+                    pendingHistoryCaret = null;
+                    if (openedPortId()) {
+                      commandInputRef?.focus();
+                      commandInputRef?.setSelection(caret);
+                    }
                   }}
-                  onKeyDown={(event) => browseCommandHistory(event.key)}
-                  onSubmit={submitCustomCommand}
-                />
+                  trigger={
+                    <IconButton
+                      testID="serial-console-command-history"
+                      size="sm"
+                      icon="clock"
+                      hasPopup
+                      expanded={historyOpen()}
+                      accessibilityLabel={t("settings-serial-history")}
+                      tooltip={<Tooltip label={t("settings-serial-history")} />}
+                      disabled={!openedPortId() || action.pending() || activeHistoryEntries().length === 0}
+                    />
+                  }
+                >
+                  <Scroll class="max-h-60 min-w-56" contentClass="gap-0.5">
+                    <Each of={recentHistoryEntries()} key={(cmd) => cmd}>
+                      {(cmd) => (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          class="w-full justify-start font-mono"
+                          label={cmd()}
+                          onPress={() => selectHistoryCommand(cmd())}
+                        />
+                      )}
+                    </Each>
+                  </Scroll>
+                </Popover>
                 <Button
                   testID="serial-console-command-send"
                   size="sm"
                   variant="secondary"
                   label={t("settings-serial-send_command")}
-                  disabled={!state()?.openedPort || commandDraft().trim().length === 0 || action.pending()}
+                  disabled={!openedPortId() || commandDraft().trim().length === 0 || action.pending()}
                   onPress={submitCustomCommand}
                 />
               </View>
