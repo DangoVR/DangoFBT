@@ -199,6 +199,8 @@ pub struct SkeletonSolver {
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
     supine_foot_twists: [Option<crate::resets::SupineFootTwist>; 2],
+    supine_foot_blend: [f32; 2],
+    supine_foot_ramp_elapsed_s: [f32; 2],
     hand_imu_inputs: [Input; 2],
     hand_controller_active: [bool; 2],
     glove: Vec<GloveSegment>,
@@ -260,6 +262,8 @@ impl SkeletonSolver {
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
             supine_foot_twists: [None; 2],
+            supine_foot_blend: [0.0; 2],
+            supine_foot_ramp_elapsed_s: [0.0; 2],
             hand_imu_inputs: [Input::default(), Input::default()],
             hand_controller_active: [false; 2],
             glove: Vec::new(),
@@ -325,21 +329,41 @@ impl SkeletonSolver {
             self.clear_supine_foot_reset();
         } else if let Some(side) = LEGS.iter().position(|leg| leg.contains(&bone)) {
             self.supine_foot_twists[side] = None;
+            self.supine_foot_blend[side] = 0.0;
+            self.supine_foot_ramp_elapsed_s[side] = 0.0;
             self.knee_contacts[side] = leg_tweaks::KneeContact::default();
         }
     }
 
     /// Replaces the previous local foot offsets without changing tracker calibration.
     pub fn apply_supine_foot_reset(&mut self, resets: &crate::ResetsManager) {
+        let prev = self.supine_foot_twists;
         self.supine_foot_twists = resets.supine_foot_twists;
+        for side in 0..2 {
+            if let Some(twist) = self.supine_foot_twists[side] {
+                if twist.smooth_duration_s > 0.0 && prev[side].is_none() {
+                    self.supine_foot_blend[side] = 0.0;
+                    self.supine_foot_ramp_elapsed_s[side] = 0.0;
+                } else {
+                    self.supine_foot_blend[side] = 1.0;
+                    self.supine_foot_ramp_elapsed_s[side] = twist.smooth_duration_s;
+                }
+            } else {
+                self.supine_foot_blend[side] = 0.0;
+                self.supine_foot_ramp_elapsed_s[side] = 0.0;
+            }
+        }
     }
 
     /// Discards the offsets when the pose or the calibrated sources change.
     pub fn clear_supine_foot_reset(&mut self) {
         self.supine_foot_twists = [None; 2];
+        self.supine_foot_blend = [0.0; 2];
+        self.supine_foot_ramp_elapsed_s = [0.0; 2];
     }
 
-    fn apply_supine_foot_twists(&mut self, samples: &mut [InputSample; BONE_COUNT]) {
+    fn apply_supine_foot_twists(&mut self, samples: &mut [InputSample; BONE_COUNT], dt: f32) {
+        const EXIT_FADE_S: f32 = 0.20;
         if self.supine_foot_twists == [None; 2] {
             return;
         }
@@ -350,6 +374,7 @@ impl SkeletonSolver {
             .find(|sample| sample.rotation_active);
         let supine =
             torso.is_some_and(|sample| sample.rotation.rotate_vector(Vector::Z).0[1] <= -0.55);
+        let torso_up_y = torso.map_or(0.0, |sample| sample.rotation.rotate_vector(Vector::Y).0[1]);
         for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
             let Some(twist) = self.supine_foot_twists[side] else {
                 continue;
@@ -360,32 +385,67 @@ impl SkeletonSolver {
                 shin
             };
             let sample = &samples[source.index()];
-            // A supine leg can lift or fold. Seated offsets last only while the leg is extended.
-            let extended = || {
-                let upper = &samples[thigh.index()];
-                let lower = &samples[shin.index()];
-                let a = upper.rotation.rotate_vector(Vector::Y);
-                let b = lower.rotation.rotate_vector(Vector::Y);
-                upper.rotation_active
-                    && lower.rotation_active
-                    && samples[Bone::Head.index()].position.is_some()
-                    && a.0[1].abs() < 0.68
-                    && b.0[1].abs() < 0.68
-                    && a.dot(b) > 0.0
-            };
+            // Hard-clear immediately on source/tracker topology changes.
             if source != twist.source
                 || !sample.rotation_active
                 || [thigh, shin, foot]
                     .iter()
                     .any(|b| samples[b.index()].position.is_some())
-                || (!supine && !extended())
             {
                 self.supine_foot_twists[side] = None;
-            } else {
-                // The offset is local to the source, so it follows the foot through leg raises.
-                samples[foot.index()].rotation = sample.rotation * twist.rotation;
-                samples[foot.index()].rotation_active = true;
+                self.supine_foot_blend[side] = 0.0;
+                self.supine_foot_ramp_elapsed_s[side] = 0.0;
+                continue;
             }
+            // A supine leg can lift or fold. Seated offsets last only while torso is seated/upright
+            // and both leg segments stay forward-extended face-up (excluding side-lying and prone).
+            let extended = || {
+                let upper = &samples[thigh.index()];
+                let lower = &samples[shin.index()];
+                let a = upper.rotation.rotate_vector(Vector::Y);
+                let b = lower.rotation.rotate_vector(Vector::Y);
+                let a_back_y = upper.rotation.rotate_vector(Vector::Z).0[1];
+                let b_back_y = lower.rotation.rotate_vector(Vector::Z).0[1];
+                torso_up_y >= 0.35
+                    && upper.rotation_active
+                    && lower.rotation_active
+                    && samples[Bone::Head.index()].position.is_some()
+                    && a.0[1].abs() < 0.68
+                    && b.0[1].abs() < 0.68
+                    && a_back_y < -0.25
+                    && b_back_y < -0.25
+                    && a.dot(b) > 0.0
+            };
+            let active = supine || extended();
+            if active {
+                if twist.smooth_duration_s > 0.0 && self.supine_foot_blend[side] < 1.0 {
+                    self.supine_foot_ramp_elapsed_s[side] = (self.supine_foot_ramp_elapsed_s[side]
+                        + dt.max(0.0))
+                    .min(twist.smooth_duration_s);
+                    let u = (self.supine_foot_ramp_elapsed_s[side] / twist.smooth_duration_s)
+                        .clamp(0.0, 1.0);
+                    self.supine_foot_blend[side] = u * u;
+                } else {
+                    self.supine_foot_blend[side] = 1.0;
+                }
+            } else {
+                let next = if dt > 0.0 {
+                    (self.supine_foot_blend[side] - dt / EXIT_FADE_S).max(0.0)
+                } else {
+                    0.0
+                };
+                self.supine_foot_blend[side] = next;
+                if next <= 0.0 {
+                    self.supine_foot_twists[side] = None;
+                    self.supine_foot_ramp_elapsed_s[side] = 0.0;
+                    continue;
+                }
+            }
+            let shin_rot = (source == foot && samples[shin.index()].rotation_active)
+                .then_some(samples[shin.index()].rotation);
+            samples[foot.index()].rotation =
+                twist.apply_weighted(sample.rotation, shin_rot, self.supine_foot_blend[side]);
+            samples[foot.index()].rotation_active = true;
         }
     }
 
@@ -648,7 +708,7 @@ impl SkeletonSolver {
                 .rotation_active
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
-        self.apply_supine_foot_twists(&mut samples);
+        self.apply_supine_foot_twists(&mut samples, dt);
         let post_ik_feet = (self.options.enforce_constraints
             && self.options.constraint_mode == JointConstraintMode::Anatomical)
             .then(|| {
@@ -1582,7 +1642,10 @@ mod tests {
         for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
             resets.supine_foot_twists[side] = Some(crate::resets::SupineFootTwist {
                 source: foot,
+                world_yaw_rad: 0.0,
+                phi_rad: 0.0,
                 rotation: twist([-0.30, 0.30][side]),
+                smooth_duration_s: 0.0,
             });
         }
         s.apply_supine_foot_reset(&resets);

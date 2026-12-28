@@ -2716,6 +2716,192 @@ fn supine_yaw_reset_centres_inherited_feet_without_turning_the_shins() {
 }
 
 #[test]
+fn supine_yaw_reset_plantarflexed_and_mismounted_feet_stand_straight_end_to_end() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones);
+    let mut sink = LastPoseSink::default();
+    let rad = f32::to_radians;
+    let bed = yaw_rot(0.6);
+    let supine = bed * Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+
+    // Simulate 12 deg outward mounting residual on each foot by pre/post conjugating raw foot rotations.
+    let foot_raw = |true_rot: Rotation<WorldSpace, WorldSpace>, sign: f32| {
+        let eps = yaw_rot(sign * rad(12.0));
+        eps.inverse() * true_rot * eps
+    };
+
+    for tick in 2..=100 {
+        let at = tick * 20;
+        let standing = tick >= 60;
+        let body = if standing { bed } else { supine };
+        let height = if standing { 1.65 } else { 0.8 };
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head.unwrap(), at, body, Point::new(0.0, height, 0.0)),
+        );
+        for &(bone, ch, _) in &imus {
+            let rotation = match bone {
+                Bone::LeftFoot => {
+                    let true_rot = if standing {
+                        bed
+                    } else {
+                        supine
+                            * yaw_rot(rad(22.0))
+                            * Rotation::from_axis_angle(Vector::X, -rad(35.0))
+                    };
+                    foot_raw(true_rot, 1.0)
+                }
+                Bone::RightFoot => {
+                    let true_rot = if standing {
+                        bed
+                    } else {
+                        supine
+                            * yaw_rot(-rad(22.0))
+                            * Rotation::from_axis_angle(Vector::X, -rad(35.0))
+                    };
+                    foot_raw(true_rot, -1.0)
+                }
+                _ => body,
+            };
+            admit(&mut ring, at, sample_rot(ch, at, rotation, None));
+        }
+        if tick == 15 {
+            admit(&mut ring, at, command(315, Command::Reset(ResetKind::Yaw)));
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        if tick == 40 {
+            for bone in [Bone::LeftFoot, Bone::RightFoot] {
+                let foot = sink.last.as_ref().unwrap().bones[bone.index()];
+                let right_y = foot.rotation.rotate_vector(Vector::X).0[1];
+                assert!(
+                    right_y.abs() < 0.08,
+                    "supine {bone:?} stayed rolled outward after yaw reset: right_y={right_y:.3}"
+                );
+            }
+        } else if tick == 90 {
+            let expected = bed.rotate_vector(Vector::Z.scale(-1.0));
+            for bone in [Bone::LeftFoot, Bone::RightFoot] {
+                let foot = sink.last.as_ref().unwrap().bones[bone.index()];
+                let toe = foot.output_orientation.rotate_vector(Vector::Y.scale(-1.0));
+                let err_deg = toe.dot(expected).clamp(-1.0, 1.0).acos().to_degrees();
+                assert!(
+                    err_deg < 2.0,
+                    "standing {bone:?} kept toe-out after lying yaw reset: err={err_deg:.2} deg"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn supine_foot_twist_clears_on_rolling_to_side_or_prone_and_tracks_live_plantarflexion() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let rad = f32::to_radians;
+    let bed = yaw_rot(0.4);
+    let supine = bed * Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+
+    // 1. P2-2: Reset supine at beta=0, phi=30 deg -> then plantarflex to beta=45 deg.
+    // Live shin-axis unrolling must keep right_y near 0 (no 22.7 deg coupling).
+    let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones);
+    let mut sink = LastPoseSink::default();
+    for tick in 2..=60 {
+        let at = tick * 20;
+        let beta = if tick >= 30 { rad(45.0) } else { 0.0 };
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head.unwrap(), at, supine, Point::new(0.0, 0.8, 0.0)),
+        );
+        for &(bone, ch, _) in &imus {
+            let rotation = match bone {
+                Bone::LeftFoot => {
+                    supine * yaw_rot(rad(30.0)) * Rotation::from_axis_angle(Vector::X, -beta)
+                }
+                Bone::RightFoot => {
+                    supine * yaw_rot(-rad(30.0)) * Rotation::from_axis_angle(Vector::X, -beta)
+                }
+                _ => supine,
+            };
+            admit(&mut ring, at, sample_rot(ch, at, rotation, None));
+        }
+        if tick == 10 {
+            admit(&mut ring, at, command(410, Command::Reset(ResetKind::Yaw)));
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        if tick == 55 {
+            for bone in [Bone::LeftFoot, Bone::RightFoot] {
+                let foot = sink.last.as_ref().unwrap().bones[bone.index()];
+                let right_y = foot.rotation.rotate_vector(Vector::X).0[1];
+                assert!(
+                    right_y.abs() < 0.03,
+                    "post-reset plantarflexion coupled lateral roll on {bone:?}: right_y={right_y:.3}"
+                );
+            }
+        }
+    }
+
+    // 2. P1-3: Rolling from supine -> side-lying (90 deg) or prone (180 deg) with straight legs
+    // must clear SupineFootTwist so neutral rolled feet are not twisted by the stale 20 deg offset.
+    for roll_deg in [90.0_f32, 180.0_f32] {
+        let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones);
+        let mut sink = LastPoseSink::default();
+        let rolled = supine * yaw_rot(rad(roll_deg));
+        for tick in 2..=70 {
+            let at = tick * 20;
+            let on_back = tick < 30;
+            let body = if on_back { supine } else { rolled };
+            admit(
+                &mut ring,
+                at,
+                sample_hmd(head.unwrap(), at, body, Point::new(0.0, 0.8, 0.0)),
+            );
+            for &(bone, ch, _) in &imus {
+                let rotation = match bone {
+                    Bone::LeftFoot if on_back => supine * yaw_rot(rad(20.0)),
+                    Bone::RightFoot if on_back => supine * yaw_rot(-rad(20.0)),
+                    _ => body,
+                };
+                admit(&mut ring, at, sample_rot(ch, at, rotation, None));
+            }
+            if tick == 10 {
+                admit(&mut ring, at, command(510, Command::Reset(ResetKind::Yaw)));
+            }
+            core.advance(ring.seal(ms(at)), &mut sink);
+            if tick == 65 {
+                for bone in [Bone::LeftFoot, Bone::RightFoot] {
+                    let foot = sink.last.as_ref().unwrap().bones[bone.index()];
+                    let err_deg = foot
+                        .rotation
+                        .angle_between(rolled.into_space())
+                        .to_degrees();
+                    assert!(
+                        err_deg < 2.0,
+                        "roll={roll_deg} deg {bone:?}: stale SupineFootTwist remained (err={err_deg:.2} deg)"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
     let bones = [
         Bone::Hip,

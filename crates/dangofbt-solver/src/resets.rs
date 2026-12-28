@@ -201,7 +201,47 @@ pub enum ResetLifecycle {
 #[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub(crate) struct SupineFootTwist {
     pub source: Bone,
+    pub world_yaw_rad: f32,
+    pub phi_rad: f32,
     pub rotation: Rotation<BoneSpace, BoneSpace>,
+    pub smooth_duration_s: f32,
+}
+
+impl SupineFootTwist {
+    #[cfg(test)]
+    pub(crate) fn apply_to(self, sample: Orientation) -> Orientation {
+        self.apply_weighted(sample, None, 1.0)
+    }
+
+    pub(crate) fn apply_weighted(
+        self,
+        sample: Orientation,
+        shin_rot: Option<Orientation>,
+        weight: f32,
+    ) -> Orientation {
+        let w = weight.clamp(0.0, 1.0);
+        if w <= 0.0 {
+            return sample;
+        }
+        let world: Basis = if self.world_yaw_rad != 0.0 {
+            yaw(w * self.world_yaw_rad) * sample.into_space::<WorldSpace, WorldSpace>()
+        } else {
+            sample.into_space()
+        };
+        if self.phi_rad != 0.0
+            && let Some(shin) = shin_rot
+        {
+            // Rotate around the live parent shin's longitudinal axis so post-reset ankle
+            // plantarflexion changes do not couple into lateral foot roll.
+            let shin_axis = shin.rotate_vector(Vector::Y).normalize_or_zero();
+            if shin_axis.length_sq() > 1e-4 {
+                let unroll = Basis::from_axis_angle(shin_axis, -w * self.phi_rad);
+                return (unroll * world).into_space();
+            }
+        }
+        let local = Rotation::IDENTITY.slerp(self.rotation, w);
+        world.into_space::<BoneSpace, WorldSpace>() * local
+    }
 }
 
 /// Deterministic reset availability, countdown, and per-tracker calibration.
@@ -590,6 +630,7 @@ impl ResetsManager {
                 seated_leg_deltas(
                     trackers,
                     reference_upright_yaw(rotation).to_euler_yxz()[1],
+                    self.options.yaw_reset_smooth_time.as_secs_f32(),
                     &mut self.supine_foot_twists,
                 )
             } else {
@@ -815,7 +856,17 @@ fn leg_slot(bone: Bone) -> Option<(usize, usize)> {
     Some((side, segment))
 }
 
-fn toes_up_twist(source: Bone, right_y: f32, back_y: f32) -> Option<SupineFootTwist> {
+const SUPINE_FOOT_MAX_OUTWARD_ROLL: f32 = 38.0_f32.to_radians();
+// Strictly wider than `sin(SUPINE_FOOT_MAX_OUTWARD_ROLL)` (~0.616) so naturally rolled supine
+// and seated feet never fall back to the plantarflexion-polluted `bone_up` yaw estimate.
+const SUPINE_FOOT_RIGHT_MAX_Y: f32 = 0.70;
+
+fn toes_up_twist(
+    source: Bone,
+    right_y: f32,
+    back_y: f32,
+    smooth_duration_s: f32,
+) -> Option<SupineFootTwist> {
     // World yaw cannot change the vertical component of the foot's right axis.
     let turn = right_y.atan2(-back_y);
     let outward = if source.side() == BoneSide::Right {
@@ -823,15 +874,106 @@ fn toes_up_twist(source: Bone, right_y: f32, back_y: f32) -> Option<SupineFootTw
     } else {
         turn
     };
-    (outward > 0.0 && outward <= 25.0_f32.to_radians()).then(|| SupineFootTwist {
+    (outward > 0.0 && outward <= SUPINE_FOOT_MAX_OUTWARD_ROLL).then(|| SupineFootTwist {
         source,
+        world_yaw_rad: 0.0,
+        phi_rad: 0.0,
         rotation: Rotation::from_axis_angle(Vector::Y, -turn),
+        smooth_duration_s,
     })
+}
+
+/// Recovers world-yaw reset delta and outward axial roll `phi` around the leg's
+/// longitudinal axis independently of ankle plantarflexion (`R_x(-beta)`).
+fn supine_foot_yaw_and_roll(foot: Orientation, shin_up_y: f32, facing: f32) -> Option<(f32, f32)> {
+    let right = foot.rotate_vector(Vector::X);
+    if right.0[0].hypot(right.0[2]) < LYING_MIN_BONE_XZ {
+        return None;
+    }
+    let s_leg = (1.0 - shin_up_y * shin_up_y).max(0.0).sqrt();
+    if s_leg < LYING_MIN_BONE_XZ {
+        return None;
+    }
+    let sin_phi = (right.0[1] / s_leg).clamp(-1.0, 1.0);
+    let cos_phi = (1.0 - sin_phi * sin_phi).max(0.0).sqrt();
+    let world_yaw =
+        wrap_signed_pi((-right.0[2]).atan2(right.0[0]) - (shin_up_y * sin_phi).atan2(cos_phi));
+    Some((wrap_signed_pi(facing - world_yaw), sin_phi.asin()))
+}
+
+/// Splits a supine/extended foot yaw reset into permanent `heading_correction` delta
+/// plus an optional temporary `SupineFootTwist` holding outward axial roll and any
+/// foot-specific outward world-yaw excess (e.g. mounting residual or ankle roll) relative
+/// to the tracked shin so standing back up does not retain permanent toe-out.
+fn solve_supine_foot_with_shin(
+    bone: Bone,
+    foot: Orientation,
+    shin_up_y: f32,
+    shin_delta: Option<f32>,
+    facing: f32,
+    allow_twist: bool,
+    smooth_duration_s: f32,
+) -> Option<(f32, Option<SupineFootTwist>)> {
+    let (foot_delta, phi) = supine_foot_yaw_and_roll(foot, shin_up_y, facing)?;
+    let side_sign = if bone.side() == BoneSide::Right {
+        -1.0
+    } else {
+        1.0
+    };
+    let outward_phi = side_sign * phi;
+    let in_twist_range =
+        allow_twist && outward_phi > 0.0 && outward_phi <= SUPINE_FOOT_MAX_OUTWARD_ROLL;
+    // Only withhold an outward `foot_delta` that exceeds `shin_delta`; never amplify an inward
+    // `foot_delta` with independent shin drift.
+    let outward_foot = side_sign * foot_delta;
+    let temp_world_yaw = if in_twist_range
+        && outward_foot > 0.0
+        && let Some(sd) = shin_delta
+    {
+        let outward_excess = side_sign * wrap_signed_pi(foot_delta - sd);
+        if outward_excess > 0.0 {
+            side_sign
+                * outward_foot
+                    .min(outward_excess)
+                    .min(outward_phi)
+                    .min(SUPINE_FOOT_MAX_OUTWARD_ROLL)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let perm_delta = wrap_signed_pi(foot_delta - temp_world_yaw);
+    let twist = in_twist_range.then(|| {
+        let base: Basis = foot.into_space();
+        let after_world: Orientation = (yaw(foot_delta) * base).into_space();
+        let s_leg = (1.0 - shin_up_y * shin_up_y).max(0.0).sqrt();
+        let (bed_sin, bed_cos) = facing.sin_cos();
+        let leg_up_world = Vector::new(bed_sin * s_leg, shin_up_y, bed_cos * s_leg);
+        let axis_local = after_world
+            .inverse()
+            .rotate_vector(leg_up_world)
+            .normalize_or_zero();
+        let axis = if axis_local.length_sq() > 1e-4 {
+            axis_local
+        } else {
+            Vector::Y
+        };
+        SupineFootTwist {
+            source: bone,
+            world_yaw_rad: temp_world_yaw,
+            phi_rad: phi,
+            rotation: Rotation::from_axis_angle(axis, -phi),
+            smooth_duration_s,
+        }
+    });
+    Some((perm_delta, twist))
 }
 
 fn seated_leg_deltas(
     trackers: &[ResetTracker],
     facing: f32,
+    smooth_duration_s: f32,
     foot_twists: &mut [Option<SupineFootTwist>; 2],
 ) -> [[Option<f32>; 3]; 2] {
     let mut axes = [[None; 3]; 2];
@@ -861,15 +1003,15 @@ fn seated_leg_deltas(
         }
         // Gravity-referenced `back_y < -0.50` is world-yaw invariant: it admits forward-extended
         // chair/couch legs (~50..110 deg pitch, up to ~35 deg natural outward roll) and relaxed
-        // plantarflexed feet (~40..163 deg) while rejecting folded shins (`back_y > 0`).
+        // plantarflexed feet while rejecting folded shins (`back_y > 0`) and flat footrest feet.
         let forward_extended = if segment == 2 {
-            up.0[1] > -0.96 && up.0[1] < 0.77 && back_y < -0.25
+            up.0[1] > -0.96 && up.0[1] < 0.98 && back_y < -0.10
         } else {
             up.0[1] >= -0.35 && up.0[1] <= 0.65 && back_y < -0.50
         };
         if forward_extended {
             axes[side][segment] = Some(up);
-            if (segment == 2 && back_y < -0.45) || (segment == 1 && foot_sources[side].is_none()) {
+            if segment == 2 || (segment == 1 && foot_sources[side].is_none()) {
                 foot_sources[side] = Some((segment, rotation, back_y));
             }
         }
@@ -897,18 +1039,38 @@ fn seated_leg_deltas(
         if !(-15.0_f32.to_radians()..=45.0_f32.to_radians()).contains(&knee_bend) {
             return [None; 3];
         }
-        if knee_bend.abs() <= elev_limit
-            && let Some((segment, rotation, back_y)) = foot_sources[side]
-            && (segment == 2 || foot_up[side].is_none())
-        {
-            let source = crate::skeleton::LEGS[side][segment];
-            foot_twists[side] =
-                toes_up_twist(source, rotation.rotate_vector(Vector::X).0[1], back_y);
-        }
         let thigh_delta = longitudinal_yaw_delta(thigh, facing);
         let shin_delta = longitudinal_yaw_delta(shin, facing);
-        let foot_delta = foot
-            .and_then(|up| longitudinal_yaw_delta(up, facing))
+        let mut foot_delta = None;
+        if let Some((segment, rotation, back_y)) = foot_sources[side] {
+            let source = crate::skeleton::LEGS[side][segment];
+            let right_y = rotation.rotate_vector(Vector::X).0[1];
+            let allow_twist = knee_bend.abs() <= elev_limit && back_y < -0.20;
+            if segment == 2 {
+                if right_y.abs() <= SUPINE_FOOT_RIGHT_MAX_Y
+                    && let Some((perm, twist)) = solve_supine_foot_with_shin(
+                        source,
+                        rotation,
+                        shin.0[1],
+                        shin_delta,
+                        facing,
+                        allow_twist,
+                        smooth_duration_s,
+                    )
+                {
+                    foot_delta = Some(perm);
+                    foot_twists[side] = twist;
+                } else {
+                    // Rolled sideways past the right-axis window: inherit shin delta rather than
+                    // falling back to the plantarflexion-polluted `bone_up` projection.
+                    foot_delta = shin_delta;
+                }
+            } else if allow_twist && foot_up[side].is_none() {
+                foot_twists[side] = toes_up_twist(source, right_y, back_y, smooth_duration_s);
+            }
+        }
+        let foot_delta = foot_delta
+            .or_else(|| foot.and_then(|up| longitudinal_yaw_delta(up, facing)))
             .or_else(|| {
                 // Only fall back to shin delta if the foot is plantarflexed past 90 deg, where
                 // `euler_heading` flips 180 deg; upright feet on a footrest align independently.
@@ -1231,13 +1393,10 @@ fn apply_lying_yaw_reset(
         let back_y = foot.rotate_vector(Vector::Z).0[1];
         let right_y = foot.rotate_vector(Vector::X).0[1];
         let is_side_lying = right_y.abs() > LYING_SIDE_MIN_RIGHT_Y;
-        if foot_source
-            && ref_back_y.is_some_and(|y| y < -0.8)
-            && back_y < -0.85
-            && [pre_thigh_up[side], pre_shin_up[side]]
-                .into_iter()
-                .flatten()
-                .all(|up| up.0[1].abs() < 15.0_f32.to_radians().sin())
+        let leg_straight = [pre_thigh_up[side], pre_shin_up[side]]
+            .into_iter()
+            .flatten()
+            .all(|up| up.0[1].abs() < 25.0_f32.to_radians().sin())
             && pre_thigh_up[side]
                 .zip(pre_shin_up[side])
                 .is_none_or(|(thigh, shin)| {
@@ -1245,9 +1404,42 @@ fn apply_lying_yaw_reset(
                     let relative = thigh_delta[side].unwrap_or_default()
                         - shin_delta[side].unwrap_or_default();
                     yaw(relative).rotate_vector(thigh).dot(shin) >= knee_flex_cos
-                })
+                });
+        let smooth_duration_s = options.yaw_reset_smooth_time.as_secs_f32();
+        let supine_for_yaw = ref_back_y.is_some_and(|y| y < -0.35) && back_y < 0.15;
+        let allow_twist = ref_back_y.is_some_and(|y| y < -0.8) && back_y < -0.20 && leg_straight;
+        if !inherited
+            && foot_source
+            && supine_for_yaw
+            && let Some(shin_up) = pre_shin_up[side]
+            && shin_up.0[1].abs() < 0.70
         {
-            foot_twists[side] = toes_up_twist(bone, right_y, back_y);
+            if right_y.abs() <= SUPINE_FOOT_RIGHT_MAX_Y
+                && let Some((perm_delta, twist)) = solve_supine_foot_with_shin(
+                    bone,
+                    foot,
+                    shin_up.0[1],
+                    shin_delta[side],
+                    yaw_bed,
+                    allow_twist,
+                    smooth_duration_s,
+                )
+            {
+                foot_twists[side] = twist;
+                apply_yaw_delta(tracker, yaw(perm_delta), options, at);
+                continue;
+            }
+            if let Some(delta_rad) = shin_delta[side]
+                .or(thigh_delta[side])
+                .or(hip_delta)
+                .or(torso_delta)
+            {
+                apply_yaw_delta(tracker, yaw(delta_rad), options, at);
+                continue;
+            }
+        }
+        if foot_source && allow_twist {
+            foot_twists[side] = toes_up_twist(bone, right_y, back_y, smooth_duration_s);
         }
         if inherited {
             // The shin already received its world heading in pass 3.
@@ -3165,5 +3357,237 @@ mod tests {
                 "{bone:?} under {arms_pose:?}: expected {expected}, got {actual}"
             );
         }
+    }
+
+    #[test]
+    fn supine_and_seated_yaw_reset_with_plantarflexed_outward_feet_leaves_standing_straight() {
+        let rad = f32::to_radians;
+        let bed = rad(35.0);
+        let drift = yaw(rad(18.0));
+        let beta = rad(35.0);
+        let phi = rad(25.0);
+        for (label, pitch_deg, head_pitch_deg) in [
+            ("supine", 90.0_f32, 90.0_f32),
+            ("seated", 60.0_f32, 0.0_f32),
+        ] {
+            let mut manager = ResetsManager::default();
+            manager.mark_restored_full_reset();
+            let leg_pitch = Basis::from_axis_angle(Vector::X, rad(pitch_deg));
+            let torso_rot = if head_pitch_deg > 45.0 {
+                yaw(bed) * Basis::from_axis_angle(Vector::X, rad(head_pitch_deg))
+            } else {
+                yaw(bed)
+            };
+            let mut hmd = tracker(Bone::Head, torso_rot);
+            hmd.position = Some(Point::new(0.0, 1.2, 0.0));
+            hmd.is_hmd = true;
+            hmd.calibration.reliable_reference = true;
+
+            let left_leg = drift * yaw(bed) * leg_pitch * yaw(phi);
+            let right_leg = drift * yaw(bed) * leg_pitch * yaw(-phi);
+            let left_foot = left_leg * Basis::from_axis_angle(Vector::X, -beta);
+            let right_foot = right_leg * Basis::from_axis_angle(Vector::X, -beta);
+            let mut trackers = [
+                hmd,
+                tracker(Bone::Hip, drift * torso_rot),
+                tracker(Bone::LeftUpperLeg, left_leg),
+                tracker(Bone::RightUpperLeg, right_leg),
+                tracker(Bone::LeftLowerLeg, left_leg),
+                tracker(Bone::RightLowerLeg, right_leg),
+                tracker(Bone::LeftFoot, left_foot),
+                tracker(Bone::RightFoot, right_foot),
+            ];
+            assert_eq!(
+                manager.apply(at(1), &ResetKind::Yaw, &mut trackers),
+                ResetAvailability::Available
+            );
+            for (side, idx) in [(0usize, 6usize), (1usize, 7usize)] {
+                let cal = trackers[idx].calibration;
+                // Standing back up at attention (raw = drift * yaw(bed)): must point along `bed`!
+                let stand_raw = RawRotation::from_wire_xyzw((drift * yaw(bed)).xyzw());
+                let stand_rot = cal.calibrated(stand_raw, 0.0);
+                let stand_toes = stand_rot.rotate_vector(Vector::Z.scale(-1.0));
+                let expected_toes = yaw(bed).rotate_vector(Vector::Z.scale(-1.0));
+                let stand_err_deg = stand_toes
+                    .dot(expected_toes)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
+                assert!(
+                    stand_err_deg < 1.0,
+                    "{label} side {side}: standing toe-out error {stand_err_deg:.2} deg"
+                );
+                assert!(
+                    manager.supine_foot_twists[side].is_some(),
+                    "{label} side {side}: expected temporary supine foot twist for relaxed plantarflexed foot"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supine_yaw_reset_with_foot_mounting_residual_and_z_roll_does_not_bake_standing_toe_out() {
+        let rad = f32::to_radians;
+        let bed = rad(40.0);
+        let supine = yaw(bed) * Basis::from_axis_angle(Vector::X, FRAC_PI_2);
+
+        for (label, eps_deg, beta_deg, phi_deg, z_roll_deg) in [
+            ("mount_flat", 15.0_f32, 0.0_f32, 0.0_f32, 0.0_f32),
+            ("mount_plantarflex", 15.0, 35.0, 20.0, 0.0),
+            ("z_roll_eversion", 0.0, 35.0, 20.0, 10.0),
+        ] {
+            let mut manager = ResetsManager::default();
+            manager.mark_restored_full_reset();
+            let mut trackers = [
+                lying_head(bed, FRAC_PI_2, 0.0),
+                tracker(Bone::Hip, supine),
+                tracker(Bone::LeftUpperLeg, supine),
+                tracker(Bone::RightUpperLeg, supine),
+                tracker(Bone::LeftLowerLeg, supine),
+                tracker(Bone::RightLowerLeg, supine),
+                tracker(Bone::LeftFoot, Basis::IDENTITY),
+                tracker(Bone::RightFoot, Basis::IDENTITY),
+            ];
+            for (side, idx, sign) in [(0usize, 6usize, 1.0_f32), (1usize, 7usize, -1.0_f32)] {
+                let eps = yaw(sign * rad(eps_deg));
+                let true_pose = supine
+                    * yaw(sign * rad(phi_deg))
+                    * Basis::from_axis_angle(Vector::X, -rad(beta_deg))
+                    * Basis::from_axis_angle(Vector::Z, sign * rad(z_roll_deg));
+                // Calibration with mounting residual `eps`: calibrated(raw) = Y(-eps) * true_pose * Y(+eps).
+                trackers[idx].raw = RawRotation::from_wire_xyzw(true_pose.xyzw());
+                trackers[idx].calibration.heading_alignment = eps;
+                trackers[idx].calibration.heading_correction = Basis::IDENTITY;
+                let _ = side;
+            }
+
+            // Apply twice to verify repeated supine yaw resets stay idempotent.
+            for pass in 1..=2 {
+                assert_eq!(
+                    manager.apply(at(pass), &ResetKind::Yaw, &mut trackers),
+                    ResetAvailability::Available
+                );
+            }
+
+            for (side, idx) in [(0usize, 6usize), (1usize, 7usize)] {
+                let cal = trackers[idx].calibration;
+                // Standing back up at attention: raw = yaw(bed) -> calibrated = Y(-eps)*Y(bed)*Y(eps) = Y(bed)!
+                let stand_raw = RawRotation::from_wire_xyzw(yaw(bed).xyzw());
+                let stand_toes = cal
+                    .calibrated(stand_raw, 0.0)
+                    .rotate_vector(Vector::Z.scale(-1.0));
+                let expected_toes = yaw(bed).rotate_vector(Vector::Z.scale(-1.0));
+                let stand_err_deg = stand_toes
+                    .dot(expected_toes)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
+                assert!(
+                    stand_err_deg < 1.0,
+                    "{label} side {side}: standing toe-out error {stand_err_deg:.2} deg"
+                );
+                // While still supine, applying SupineFootTwist must center toes (right.y ~ 0).
+                let twist = manager.supine_foot_twists[side]
+                    .unwrap_or_else(|| panic!("{label} side {side}: expected supine foot twist"));
+                let base = cal.calibrated(trackers[idx].raw, 0.0);
+                let solved = twist.apply_to(base);
+                let right_y = solved.rotate_vector(Vector::X).0[1];
+                assert!(
+                    right_y.abs() < 0.05,
+                    "{label} side {side}: lying foot still rolled outward right_y={right_y:.3}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supine_foot_reset_handles_deep_plantarflexion_wide_roll_and_independent_shin_drift() {
+        let rad = f32::to_radians;
+        let bed = rad(20.0);
+
+        // P1-1a: Elevated leg (70 deg) + deep plantarflexion (45 deg) + outward roll (30 deg)
+        // has back_y = -0.334 > -0.40; must NOT fall back to polluted bone_up (+37.85 deg).
+        // P1-1b: Flat supine (90 deg) + 30 deg plantarflexion + 34 deg outward roll has
+        // right_y = 0.559 > 0.55; must NOT fall back to polluted bone_up (+17.89 deg).
+        for (label, alpha_deg, beta_deg, phi_deg) in [
+            ("elevated_deep_pf", 70.0_f32, 45.0_f32, 30.0_f32),
+            ("wide_roll_34", 90.0, 30.0, 34.0),
+        ] {
+            let mut manager = ResetsManager::default();
+            manager.mark_restored_full_reset();
+            let leg_rot = yaw(bed) * Basis::from_axis_angle(Vector::X, rad(alpha_deg));
+            let l_shin = leg_rot * yaw(rad(phi_deg));
+            let r_shin = leg_rot * yaw(-rad(phi_deg));
+            let l_foot = l_shin * Basis::from_axis_angle(Vector::X, -rad(beta_deg));
+            let r_foot = r_shin * Basis::from_axis_angle(Vector::X, -rad(beta_deg));
+            let mut trackers = [
+                lying_head(bed, FRAC_PI_2, 0.0),
+                tracker(
+                    Bone::Hip,
+                    yaw(bed) * Basis::from_axis_angle(Vector::X, FRAC_PI_2),
+                ),
+                tracker(Bone::LeftUpperLeg, l_shin),
+                tracker(Bone::RightUpperLeg, r_shin),
+                tracker(Bone::LeftLowerLeg, l_shin),
+                tracker(Bone::RightLowerLeg, r_shin),
+                tracker(Bone::LeftFoot, l_foot),
+                tracker(Bone::RightFoot, r_foot),
+            ];
+            assert_eq!(
+                manager.apply(at(1), &ResetKind::Yaw, &mut trackers),
+                ResetAvailability::Available
+            );
+            let stand_raw = RawRotation::from_wire_xyzw(yaw(bed).xyzw());
+            let expected = yaw(bed).rotate_vector(Vector::Z.scale(-1.0));
+            for (side, idx) in [(0usize, 6usize), (1usize, 7usize)] {
+                let stand_toes = trackers[idx]
+                    .calibration
+                    .calibrated(stand_raw, 0.0)
+                    .rotate_vector(Vector::Z.scale(-1.0));
+                let err_deg = stand_toes
+                    .dot(expected)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
+                assert!(
+                    err_deg < 1.0,
+                    "{label} side {side}: standing toe error {err_deg:.2} deg"
+                );
+            }
+        }
+
+        // P1-2: Independent shin drift (+20 deg) must NOT contaminate a less-drifted foot (+8 deg)
+        // when the foot has natural outward roll (+20 deg).
+        let mut manager = ResetsManager::default();
+        manager.mark_restored_full_reset();
+        let supine = yaw(bed) * Basis::from_axis_angle(Vector::X, FRAC_PI_2);
+        let l_shin_drifted = yaw(rad(20.0)) * supine;
+        let l_foot_drifted = yaw(rad(8.0)) * supine * yaw(rad(20.0));
+        let mut trackers = [
+            lying_head(bed, FRAC_PI_2, 0.0),
+            tracker(Bone::Hip, supine),
+            tracker(Bone::LeftUpperLeg, supine),
+            tracker(Bone::LeftLowerLeg, l_shin_drifted),
+            tracker(Bone::LeftFoot, l_foot_drifted),
+        ];
+        assert_eq!(
+            manager.apply(at(1), &ResetKind::Yaw, &mut trackers),
+            ResetAvailability::Available
+        );
+        let stand_foot_raw = RawRotation::from_wire_xyzw((yaw(rad(8.0)) * yaw(bed)).xyzw());
+        let stand_toes = trackers[4]
+            .calibration
+            .calibrated(stand_foot_raw, 0.0)
+            .rotate_vector(Vector::Z.scale(-1.0));
+        let expected = yaw(bed).rotate_vector(Vector::Z.scale(-1.0));
+        let err_deg = stand_toes
+            .dot(expected)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!(
+            err_deg < 1.0,
+            "independent shin drift contaminated foot permanent yaw: {err_deg:.2} deg"
+        );
     }
 }
