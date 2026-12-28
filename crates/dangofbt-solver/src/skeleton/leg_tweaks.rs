@@ -963,6 +963,8 @@ struct SkateContact {
     locking_since: Option<(MonoTime, Position, Vector<BoneSpace>)>,
     unlocking_since: Option<MonoTime>,
     drift_since: Option<MonoTime>,
+    release_started: Option<MonoTime>,
+    drag_limit: f32,
     offset: Displacement,
     release_gain: f32,
     motion_origin: Option<(MonoTime, Position, Orientation)>,
@@ -980,6 +982,8 @@ impl Default for SkateContact {
             locking_since: None,
             unlocking_since: None,
             drift_since: None,
+            release_started: None,
+            drag_limit: MAX_DRAG,
             offset: Vector::ZERO,
             release_gain: 1.0,
             motion_origin: None,
@@ -1007,6 +1011,8 @@ impl SkateContact {
         self.locking_since = None;
         self.unlocking_since = None;
         self.drift_since = None;
+        self.release_started = None;
+        self.drag_limit = MAX_DRAG;
         self.offset = Vector::ZERO;
         self.release_gain = 1.0;
         self.sliding = false;
@@ -1044,33 +1050,52 @@ impl SkateContact {
 
     fn update_offset(
         &mut self,
-        now: MonoTime,
-        dt: f32,
+        frame: &SkatingFrame,
         error: Displacement,
-        strength: f32,
         weight_shift: bool,
+        drag_limit: f32,
+        horiz_speed: f32,
     ) -> f32 {
+        let now = frame.at.0;
+        let dt = frame.dt;
+        let strength = frame.strength;
         let Some(lock) = &mut self.locked else {
             if self.offset != Vector::ZERO {
-                let decay = if self.locking_since.is_some() {
-                    0.018
+                let length = self.offset.length();
+                let elapsed_s = self
+                    .release_started
+                    .map_or(0.0, |started| elapsed(now, started));
+                let duration_rate = remap(elapsed_s, 0.0, 0.20, 14.0, 22.0);
+                let dist_mult = remap(length, 0.010, 0.100, 0.25, 1.0);
+                let small_fade = remap(length, 0.0015, 0.004, 0.0, 1.0);
+                let velocity_rate = if small_fade > 0.0 {
+                    ((horiz_speed * 2.0 * dist_mult) / length.max(0.010)).min(40.0) * small_fade
                 } else {
-                    0.055
+                    0.0
                 };
-                self.offset = self.offset.scale((-dt / decay).exp());
+                let base_rate = duration_rate + velocity_rate;
+                let rate = if self.locking_since.is_some() {
+                    base_rate.max(32.0)
+                } else {
+                    base_rate
+                };
+                self.offset = self.offset.scale((-rate * dt).exp());
                 if self.offset.length_sq() < ANKLE_TOLERANCE * ANKLE_TOLERANCE {
                     self.offset = Vector::ZERO;
+                    self.release_started = None;
                 }
             }
             return 0.0;
         };
+        self.release_started = None;
         let distance = error.length();
         let prev_offset = self.offset;
         self.offset = error;
         if weight_shift {
             self.drift_since = None;
-            if distance > MAX_DRAG {
-                self.offset = error.scale(MAX_DRAG / distance);
+            if distance > drag_limit {
+                self.offset = error.scale(drag_limit / distance);
+                lock.world_anchor = lock.world_anchor + (self.offset - error);
             }
             return distance;
         }
@@ -1087,7 +1112,7 @@ impl SkateContact {
             return distance;
         }
 
-        let mut remaining = distance.min(MAX_DRAG);
+        let mut remaining = distance.min(drag_limit);
         if elapsed(now, *self.drift_since.get_or_insert(now)) >= 0.040 {
             let rate =
                 remap(distance, HOLD_RADIUS, 0.040, 4.0, 7.0) * remap(strength, 0.0, 1.0, 1.2, 0.8);
@@ -1118,6 +1143,10 @@ pub(super) struct SkatingFrame {
 impl SkatingCorrection {
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn is_locked(&self, side: usize) -> bool {
+        self.0[side].locked.is_some()
     }
 
     pub(super) fn apply(
@@ -1166,10 +1195,16 @@ impl SkatingCorrection {
                 shin
             };
             let input = &inputs[source.index()];
+            let ang_sq = if inputs[foot.index()].rotation_active {
+                bones[foot.index()].angular_velocity.length_sq()
+            } else {
+                let yaw_rate = bones[shin.index()].angular_velocity.0[1];
+                yaw_rate * yaw_rate
+            };
             input.rotation_active
                 && input.acceleration_active
                 && input.acceleration.length_sq() <= accel_threshold * accel_threshold
-                && bones[source.index()].angular_velocity.length_sq() < 1.0
+                && ang_sq < 1.0
         });
         // Both FK ankles inherit headset translation. Only their difference measures
         // a change in stance, even when the legs stay vertical during a lean.
@@ -1220,8 +1255,41 @@ impl SkatingCorrection {
         let distances = positions.map(|position| (position - com).project_xz().length() * 1.5);
         let average = (distances[0] + distances[1]) * 0.5;
         let locked_before = self.0.each_ref().map(|c| c.locked.is_some());
+        let leg_squat = LEGS.map(|[thigh, shin, _]| {
+            let upper = &bones[thigh.index()];
+            let lower = &bones[shin.index()];
+            let thigh_dir = (upper.tail - upper.head).normalize_or_zero();
+            let shin_dir = (lower.tail - lower.head).normalize_or_zero();
+            let knee_flex = remap(thigh_dir.dot(shin_dir), 0.985, 0.86, 0.0, 1.0);
+            let shin_down = remap(shin_dir.0[1], -0.45, -0.65, 0.0, 1.0);
+            let upright_squat = remap(torso_up_y, 0.52, 0.65, 0.0, 1.0);
+            let not_extending = remap(
+                thigh_dir.project_xz().dot(shin_dir.project_xz()),
+                0.08,
+                -0.02,
+                0.0,
+                1.0,
+            );
+            let heel_lift = super::kinematics::heel_lift_weight(upper, lower);
+            knee_flex * shin_down * upright_squat * not_extending * (1.0 - heel_lift)
+        });
+        let bilateral_squat_weight = if locked_before == [true, true] {
+            leg_squat[0].min(leg_squat[1])
+        } else {
+            0.0
+        };
+        let squat_drag = remap(strength, 0.0, 1.0, 0.12, 0.18);
+        let target_drag_limit = MAX_DRAG + (squat_drag - MAX_DRAG) * bilateral_squat_weight;
         for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
             let contact = &mut self.0[side];
+            // Ramp drag_limit down smoothly if the opposite foot unlocks during a deep squat so
+            // the remaining planted foot never suffers a single-frame offset clamp snap.
+            if target_drag_limit >= contact.drag_limit {
+                contact.drag_limit = target_drag_limit;
+            } else {
+                contact.drag_limit = (contact.drag_limit - 0.25 * dt).max(target_drag_limit);
+            }
+            let drag_limit = contact.drag_limit;
             let position = positions[side];
             let tracked =
                 inputs[thigh.index()].rotation_active && inputs[shin.index()].rotation_active;
@@ -1298,72 +1366,114 @@ impl SkatingCorrection {
                     .0[1]
                 - floor;
 
-            let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0);
+            let thigh_dir = (thigh.tail - thigh.head).normalize_or_zero();
+            let shin_dir = (shin_bone.tail - shin_bone.head).normalize_or_zero();
+            let not_extending = remap(
+                thigh_dir.project_xz().dot(shin_dir.project_xz()),
+                0.08,
+                -0.02,
+                0.0,
+                1.0,
+            );
+            let shin_supporting = remap(shin_y, -0.45, -0.75, 0.0, 1.0)
+                * not_extending
+                * (1.0 - heel_lift)
+                * (1.0 - seated_hug);
+            let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0).max(0.75 * shin_supporting);
             let pressure = (average + HOLD_RADIUS) / (distances[side] + HOLD_RADIUS);
             let distance_multiplier = ((1.0 + average) * pressure).clamp(1.0, 2.0);
             let ankle_multiplier = if inputs[foot_index].acceleration_active {
                 1.0
             } else {
-                ANKLE_MULTIPLIER
+                // Without a foot IMU, shin-mounted trackers see tangential acceleration as the
+                // knee pivots forward/back over the stationary ankle during squats and stand-ups.
+                ANKLE_MULTIPLIER + 1.85 * bilateral_squat_weight
             };
             let threshold = accel_threshold * distance_multiplier * lift * ankle_multiplier;
             let hysteresis = if contact.locked.is_some() { 1.1 } else { 1.0 };
             let ang_speed = if inputs[foot_index].rotation_active {
                 foot_bone.angular_velocity.length()
+            } else if not_extending > 0.5 && seated_hug < 0.5 {
+                shin_bone.angular_velocity.0[1].abs()
             } else {
                 shin_bone.angular_velocity.length()
             };
+            let acceleration = inputs[foot_index].acceleration.length();
+            let motion_ok = threshold > 0.0
+                && acceleration <= threshold * hysteresis
+                && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
             let other_lifted = !locked_before[1 - side];
+            let velocity = contact.velocity();
             let independent_slide =
                 contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
-            let velocity = contact.velocity();
-            let single_stance =
-                other_lifted && quiet[side] && errors[side].length_sq() <= MAX_DRAG * MAX_DRAG;
+            // Catch deliberate slow (< SLIDE_SPEED) single-foot pulls while sitting/squatting
+            // once one foot moves steadily away from a stationary planted opposite foot.
+            let slow_one_foot_slide = stationary[1 - side]
+                && mismatch > HOLD_RADIUS * HOLD_RADIUS
+                && ((velocity.length_sq() > 0.020 * 0.020 && velocity.dot(errors[side]) < 0.0)
+                    || contact.drift_since.is_some());
+            let single_stance = other_lifted
+                && quiet[side]
+                && errors[side].length_sq() <= (drag_limit + 0.005).powi(2);
+            let bilateral_squat = bilateral_squat_weight > 0.15
+                && !independent_slide
+                && !slow_one_foot_slide
+                && motion_ok;
             let weight_shift = contact.locked.as_mut().is_some_and(|lock| {
                 let returning = velocity.dot(errors[side]) > 0.0;
                 // One FK ankle can pause or stay inside the hold radius during a lean.
                 // Keep the pair planted until an independent slide survives release debounce.
                 let continuing_lean = aligned && quiet[1 - side];
                 let distance_sq = errors[side].length_sq();
+                let in_drag = distance_sq <= drag_limit * drag_limit;
                 lock.supporting = shared_shift
                     || single_stance
                     || bilateral_quiet
+                    || bilateral_squat
                     || (lock.supporting
-                        && quiet[side]
-                        && distance_sq <= MAX_DRAG * MAX_DRAG
-                        && (continuing_lean
-                            || (distance_sq > HOLD_RADIUS * HOLD_RADIUS
-                                && (!contact.sliding || returning))));
+                        && !(slow_one_foot_slide && bilateral_squat_weight > 0.15)
+                        && in_drag
+                        && ((quiet[side]
+                            && (continuing_lean
+                                || (distance_sq > HOLD_RADIUS * HOLD_RADIUS
+                                    && (!contact.sliding || returning))))
+                            || (!independent_slide && returning && motion_ok)));
                 lock.supporting
             });
-            let distance = contact.update_offset(time, dt, errors[side], strength, weight_shift);
+            let horiz_speed = velocity
+                .length()
+                .max(foot_bone.linear_velocity.project_xz().length());
+            let distance =
+                contact.update_offset(&frame, errors[side], weight_shift, drag_limit, horiz_speed);
             let sliding_distance = if contact.sliding && (!weight_shift || independent_slide) {
                 distance
             } else {
                 0.0
             };
-            let quiet_vertical_margin = if quiet[side] && thigh_y < -0.85 && shin_y < -0.85 {
-                0.020
+            let quiet_vertical_margin = if quiet[side] {
+                remap(thigh_y.max(shin_y), -0.65, -0.85, 0.0, 0.020)
+                    .max(0.020 * bilateral_squat_weight)
+            } else {
+                0.015 * bilateral_squat_weight
+            };
+            let shortening = if let Some(lock) = contact.locked
+                && (weight_shift || quiet[side] || bilateral_squat_weight > 0.0)
+            {
+                let cap = 0.020 + 0.015 * bilateral_squat_weight;
+                (lock.torso.0[1] - torso.0[1]).clamp(0.0, cap)
             } else {
                 0.0
             };
-            let grounded = if let Some(lock) = contact.locked {
-                // Bending shortens the vertical head-to-hip span, raising both FK ankles.
-                let shortening = if weight_shift || quiet[side] {
-                    (lock.torso.0[1] - torso.0[1]).clamp(0.0, 0.020)
-                } else {
-                    0.0
-                };
-                sole_height <= SOLE_UNLOCK_HEIGHT + shortening + quiet_vertical_margin
-                    && sliding_distance < HOLD_RADIUS
+            // Keep total vertical unlock ceiling <= 72 mm (matching upstream v22's 71.5 mm) so
+            // genuinely lifted feet release promptly instead of staying locked while airborne.
+            let unlock_height =
+                SOLE_UNLOCK_HEIGHT + (shortening + quiet_vertical_margin).min(0.032);
+            let grounded = if contact.locked.is_some() {
+                sole_height <= unlock_height && sliding_distance < HOLD_RADIUS
             } else {
                 sole_height <= SOLE_LOCK_HEIGHT + quiet_vertical_margin && !contact.sliding
             };
-            let acceleration = inputs[foot_index].acceleration.length();
-            let should_lock = grounded
-                && threshold > 0.0
-                && acceleration <= threshold * hysteresis
-                && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
+            let should_lock = grounded && motion_ok;
 
             if should_lock != contact.locked.is_some() {
                 if should_lock {
@@ -1374,13 +1484,17 @@ impl SkatingCorrection {
                     ));
                     contact.unlocking_since = None;
                     let span = elapsed(time, started);
-                    if span > lock_warmup {
+                    // Wait for any large residual release offset (> 3 mm) to settle before locking
+                    // so re-acquisition never drops a visible offset in one frame.
+                    if span > lock_warmup && contact.offset.length_sq() <= 0.003 * 0.003 {
                         // A vibrating sole can exceed slide speed for one sample and return.
                         let current = position + foot_bone.rotation.rotate_vector(local);
                         let travel = (current - origin).project_xz();
                         let limit = SLIDE_SPEED * span;
                         if travel.length_sq() <= limit * limit {
                             contact.offset = Vector::ZERO;
+                            contact.release_started = None;
+                            contact.drag_limit = target_drag_limit;
                             contact.release_gain = target_gain;
                             contact.locked = Some(LockedFootContact {
                                 local_contact: foot_contact.local_contact,
@@ -1395,8 +1509,8 @@ impl SkatingCorrection {
                 } else {
                     let started = *contact.unlocking_since.get_or_insert(time);
                     contact.locking_since = None;
-                    let fast_release = sole_height > 0.060
-                        || sliding_distance >= MAX_DRAG
+                    let fast_release = sole_height > unlock_height + 0.020
+                        || sliding_distance >= drag_limit
                         || acceleration > threshold * 2.5
                         || ang_speed > ANGULAR_VEL_FAST_RELEASE;
                     let effective_warmup = if fast_release {
@@ -1410,6 +1524,7 @@ impl SkatingCorrection {
                         contact.locked = None;
                         contact.drift_since = None;
                         contact.unlocking_since = None;
+                        contact.release_started = Some(time);
                     }
                 }
             } else {
@@ -2959,6 +3074,225 @@ mod tests {
             "60 deg torso bend must not snap skating offset, max_step={max_step_mm:.2} mm"
         );
         assert!(skating.0[0].locked.is_none());
+    }
+
+    #[test]
+    fn skating_release_scales_catchup_with_foot_velocity_without_landing_whip() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let run = |swing_speed_mps: f32| -> f32 {
+            let mut skating = SkatingCorrection::default();
+            for ms in (0_u64..=160).step_by(2) {
+                let pose = stance(0.0, [0.0; 2]);
+                let mut targets = [None; BONE_COUNT];
+                skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            }
+            assert!(skating.0[0].locked.is_some());
+            // Build a 5 cm offset smoothly and pause so pre-lift velocity settles to zero.
+            for ms in (162_u64..=300).step_by(2) {
+                let shift = 0.05 * ((ms - 160) as f32 / 80.0).min(1.0);
+                let pose = stance(shift, [shift, shift]);
+                let mut targets = [None; BONE_COUNT];
+                skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            }
+            assert!(skating.0[0].locked.is_some());
+
+            let mut ratio_after_40ms = None::<f32>;
+            let mut unlocked_at = None::<(u64, f32)>;
+            for ms in (302_u64..=460).step_by(2) {
+                let t = (ms - 302) as f32 / 1000.0;
+                let x = 0.05 + swing_speed_mps * t;
+                let mut pose = stance(x, [x, 0.05]);
+                pose[Bone::LeftLowerLeg.index()].tail.0[1] += 0.12;
+                pose[Bone::LeftFoot.index()].head.0[1] += 0.12;
+                pose[Bone::LeftFoot.index()].linear_velocity = Vector::X.scale(swing_speed_mps);
+                let mut targets = [None; BONE_COUNT];
+                skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+                if skating.0[0].locked.is_none() {
+                    let (start, initial) =
+                        *unlocked_at.get_or_insert((ms, skating.0[0].offset.length().max(1e-4)));
+                    if ms == start + 40 {
+                        ratio_after_40ms = Some(skating.0[0].offset.length() / initial);
+                        break;
+                    }
+                }
+            }
+            ratio_after_40ms.expect("foot must unlock and sample residual at +40 ms")
+        };
+
+        let slow_remaining = run(0.02);
+        let fast_remaining = run(0.90);
+        assert!(
+            fast_remaining < slow_remaining * 0.65,
+            "fast step should release faster than stationary lift: fast={:.1} mm slow={:.1} mm",
+            fast_remaining * 1000.0,
+            slow_remaining * 1000.0
+        );
+
+        // Landing while a large residual offset remains must finish smoothing without a snap on relock.
+        let mut land = SkatingCorrection::default();
+        for ms in (0_u64..=160).step_by(2) {
+            let mut targets = [None; BONE_COUNT];
+            land.apply(
+                &mut targets,
+                &geometry,
+                &inputs,
+                &stance(0.0, [0.0; 2]),
+                frame(ms),
+            );
+        }
+        let mut prev_x = -0.1_f32;
+        let mut max_step_mm = 0.0_f32;
+        for ms in (162_u64..=420).step_by(2) {
+            let mut pose = stance(0.08, [0.08, 0.0]);
+            if (162..=204).contains(&ms) {
+                pose[Bone::LeftLowerLeg.index()].tail.0[1] += 0.10;
+                pose[Bone::LeftFoot.index()].head.0[1] += 0.10;
+            }
+            let mut targets = [None; BONE_COUNT];
+            land.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            let cur_x = targets[Bone::LeftLowerLeg.index()]
+                .unwrap_or(pose[Bone::LeftLowerLeg.index()].tail)
+                .0[0];
+            if ms > 206 {
+                max_step_mm = max_step_mm.max((cur_x - prev_x).abs() * 1000.0);
+            }
+            prev_x = cur_x;
+        }
+        assert!(
+            land.0[0].locked.is_some(),
+            "foot should relock after landing"
+        );
+        assert!(
+            max_step_mm < 5.5,
+            "landing relock snapped by {max_step_mm:.2} mm in one 2 ms frame"
+        );
+    }
+
+    #[test]
+    fn squat_single_foot_unlock_asian_squat_and_seated_slow_slide_behave_cleanly() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let rad = f32::to_radians;
+        let make_squat_pose =
+            |ankles_z: [f32; 2], left_lift: f32, thigh_deg: f32, shin_deg: f32| {
+                let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+                pose[Bone::UpperChest.index()].rotation = Orientation::IDENTITY;
+                pose[Bone::Head.index()].head = Point::new(0.0, 1.05, 0.0);
+                pose[Bone::Hip.index()].tail = Point::new(0.0, 0.50, 0.0);
+                let t_rot = Orientation::from_axis_angle(Vector::X, rad(thigh_deg));
+                let s_rot = Orientation::from_axis_angle(Vector::X, rad(shin_deg));
+                for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+                    let x = [-0.1, 0.1][side];
+                    let lift = if side == 0 { left_lift } else { 0.0 };
+                    let ankle = Point::new(
+                        x,
+                        SkeletonProportions::DEFAULT.foot_distance + lift,
+                        ankles_z[side],
+                    );
+                    let knee = ankle + s_rot.rotate_vector(Vector::new(0.0, 0.43, 0.0));
+                    let hip = knee + t_rot.rotate_vector(Vector::new(0.0, 0.42, 0.0));
+                    pose[thigh.index()] = BoneState::new(hip, knee, t_rot);
+                    pose[shin.index()] = BoneState::new(knee, ankle, s_rot);
+                    pose[foot.index()] = BoneState::new(
+                        ankle,
+                        ankle + Orientation::IDENTITY.rotate_vector(geometry[foot.index()].tail),
+                        Orientation::IDENTITY,
+                    );
+                }
+                pose
+            };
+
+        // P1-1: 114-deg Asian squat stays locked and does not trigger seated_hug or collapse lift.
+        let mut asian = SkatingCorrection::default();
+        let mut asian_inputs = [InputSample::default(); BONE_COUNT];
+        for [thigh, shin, _] in LEGS {
+            asian_inputs[thigh.index()].rotation_active = true;
+            asian_inputs[shin.index()].rotation_active = true;
+            asian_inputs[shin.index()].acceleration_active = true;
+        }
+        for ms in (0_u64..=360).step_by(4) {
+            let tick = SkatingFrame {
+                dt: 0.004,
+                ..frame(ms)
+            };
+            let u = (ms.saturating_sub(140) as f32 / 140.0).min(1.0);
+            let pose = make_squat_pose([-0.05 * u, -0.05 * u], 0.0, 114.0 * u, -35.0 * u);
+            // P1-5: 3.0 m/s^2 brisk shin acceleration without foot trackers stays locked in squat.
+            let accel = if (220..=320).contains(&ms) { 3.0 } else { 0.0 };
+            for [_, _, foot] in LEGS {
+                asian_inputs[foot.index()].acceleration = Vector::Z.scale(accel);
+            }
+            let mut targets = [None; BONE_COUNT];
+            asian.apply(&mut targets, &geometry, &asian_inputs, &pose, tick);
+        }
+        assert!(
+            asian.0[0].locked.is_some() && asian.0[1].locked.is_some(),
+            "114-deg Asian squat with 3.0 m/s^2 untracked shin accel must stay anchored"
+        );
+
+        // P1-2: deep squat with 120 mm offset -> lifting left foot must NOT snap right foot by 40 mm.
+        let mut skating = SkatingCorrection::default();
+        let mut prev_right_z = 0.0_f32;
+        let mut max_right_step_mm = 0.0_f32;
+        for ms in (0_u64..=520).step_by(4) {
+            let tick = SkatingFrame {
+                dt: 0.004,
+                ..frame(ms)
+            };
+            let (z, lift) = if ms < 160 {
+                ([0.0, 0.0], 0.0)
+            } else if ms < 320 {
+                let u = ((ms - 160) as f32 / 120.0).min(1.0);
+                ([-0.12 * u, -0.12 * u], 0.0)
+            } else {
+                ([-0.12, -0.12], 0.12)
+            };
+            let pose = make_squat_pose(z, lift, 100.0, -35.0);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, tick);
+            let rz = targets[Bone::RightLowerLeg.index()]
+                .unwrap_or(pose[Bone::RightLowerLeg.index()].tail)
+                .0[2];
+            if ms > 320 {
+                max_right_step_mm = max_right_step_mm.max((rz - prev_right_z).abs() * 1000.0);
+            }
+            prev_right_z = rz;
+        }
+        assert!(
+            skating.0[0].locked.is_none() && skating.0[1].locked.is_some(),
+            "left should unlock while right remains planted"
+        );
+        assert!(
+            max_right_step_mm < 3.0,
+            "lifting left foot snapped planted right foot by {max_right_step_mm:.2} mm in one frame"
+        );
+
+        // P1-4: seated in a chair (90 deg thighs, vertical shins), pulling left foot slowly back at
+        // 4 cm/s for 1.5 s (60 mm) must release instead of sticking permanently at the old anchor.
+        let mut chair = SkatingCorrection::default();
+        for ms in (0_u64..=2000).step_by(4) {
+            let tick = SkatingFrame {
+                dt: 0.004,
+                ..frame(ms)
+            };
+            let pull = if ms < 200 {
+                0.0
+            } else {
+                (((ms - 200) as f32 / 1000.0) * 0.04).min(0.06)
+            };
+            let pose = make_squat_pose([pull, 0.0], 0.0, 90.0, 0.0);
+            let mut targets = [None; BONE_COUNT];
+            chair.apply(&mut targets, &geometry, &inputs, &pose, tick);
+            if ms == 2000 {
+                let left_raw = pose[Bone::LeftLowerLeg.index()].tail.0[2];
+                let left_out = targets[Bone::LeftLowerLeg.index()].map_or(left_raw, |p| p.0[2]);
+                assert!(
+                    (left_out - left_raw).abs() < 0.025,
+                    "slow seated foot pull stayed stuck: out={left_out:.4} raw={left_raw:.4}"
+                );
+            }
+        }
     }
 }
 

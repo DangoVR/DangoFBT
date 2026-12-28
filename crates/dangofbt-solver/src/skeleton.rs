@@ -867,7 +867,9 @@ impl SkeletonSolver {
                         &post_targets,
                         root,
                         kinematics::IkState {
-                            floor_only: positional_legs.map(|fixed| !fixed),
+                            floor_only: std::array::from_fn(|side| {
+                                !positional_legs[side] && !self.skating.is_locked(side)
+                            }),
                             knee_bends: &mut knee_bends,
                             constrained: true,
                             constraint_mode,
@@ -3329,5 +3331,249 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn squat_and_stand_up_keeps_tracked_and_untracked_feet_anchored_without_floating() {
+        let rad = f32::to_radians;
+        let dt = Duration::from_millis(4);
+        for tracked_feet in [true, false] {
+            let mut s = solver();
+            s.set_floor_level(Metres(0.0));
+            s.options.floor_clip = true;
+            s.options.skating_correction = true;
+            s.options.foot_plant = true;
+            s.options.toe_snap = true;
+            let eye_h = s.eye_height;
+
+            // Stand upright for 240 ms so both feet lock cleanly.
+            let mut initial_ankles = [Point::ORIGIN; 2];
+            let mut prev_ankles = [Point::ORIGIN; 2];
+            let mut max_xz_drift = 0.0_f32;
+            let mut max_drift_info = String::new();
+            let mut max_step_jump = 0.0_f32;
+            let mut max_sole_lift = 0.0_f32;
+            let mut min_squat_support = 1.0_f32;
+
+            for step in 0..560_u64 {
+                let ms = step * 4;
+                let at = pose_time(ms);
+                // Smooth squat profile: 0..240 ms stand, 240..840 ms descend, 840..1240 ms hold,
+                // 1240..1840 ms stand up, 1840..2240 ms settle.
+                let phase = if ms < 240 {
+                    0.0
+                } else if ms < 840 {
+                    let u = (ms - 240) as f32 / 600.0;
+                    u * u * (3.0 - 2.0 * u)
+                } else if ms < 1240 {
+                    1.0
+                } else if ms < 1840 {
+                    let u = 1.0 - (ms - 1240) as f32 / 600.0;
+                    u * u * (3.0 - 2.0 * u)
+                } else {
+                    0.0
+                };
+
+                // Deep squat: torso leans 32 deg forward, thighs rotate 100 deg forward
+                // (past parallel, thigh.y ~ +0.17) with slight outward bow asymmetry,
+                // shins dorsiflex 36 deg forward, feet remain flat on the floor.
+                let chest_rot = Orientation::from_axis_angle(Vector::X, rad(-32.0 * phase));
+                let hip_rot = Orientation::from_axis_angle(Vector::X, rad(-20.0 * phase));
+                let left_thigh = Orientation::from_euler_yxz(
+                    rad(100.0 * phase),
+                    rad(12.0 * phase),
+                    rad(-6.0 * phase),
+                );
+                let right_thigh = Orientation::from_euler_yxz(
+                    rad(100.0 * phase),
+                    rad(-8.0 * phase),
+                    rad(4.0 * phase),
+                );
+                let left_shin =
+                    Orientation::from_euler_yxz(rad(-36.0 * phase), rad(6.0 * phase), rad(0.0));
+                let right_shin =
+                    Orientation::from_euler_yxz(rad(-36.0 * phase), rad(-4.0 * phase), rad(0.0));
+
+                // Build a physically consistent HMD position up from the midpoint of both
+                // planted real feet whose thigh/shin/spine proportions differ slightly from
+                // the solver's model (producing ~9 cm XZ and ~2.5 cm Y FK drift in a squat).
+                let real_shin = 0.41_f32;
+                let real_thigh = 0.45_f32;
+                let real_torso =
+                    eye_h - SkeletonProportions::DEFAULT.foot_distance - real_shin - real_thigh;
+                let foot_y = SkeletonProportions::DEFAULT.foot_distance;
+                let l_hip = Point::new(-0.115, foot_y, 0.0)
+                    + left_shin.rotate_vector(Vector::new(0.0, real_shin, 0.0))
+                    + left_thigh.rotate_vector(Vector::new(0.0, real_thigh, 0.0));
+                let r_hip = Point::new(0.115, foot_y, 0.0)
+                    + right_shin.rotate_vector(Vector::new(0.0, real_shin, 0.0))
+                    + right_thigh.rotate_vector(Vector::new(0.0, real_thigh, 0.0));
+                let hip_pos = l_hip.lerp(r_hip, 0.5);
+                let torso_rot = chest_rot.slerp(hip_rot, 0.4);
+                let head_pos = hip_pos
+                    + torso_rot.rotate_vector(Vector::new(0.0, real_torso, 0.0))
+                    + Vector::new(0.01 * phase, 0.0, -0.05 * phase);
+                s.set_position(Bone::Head, head_pos);
+                s.set_rotation(Bone::Head, at, Orientation::IDENTITY);
+                s.set_rotation(Bone::UpperChest, at, chest_rot);
+                s.set_rotation(Bone::Hip, at, hip_rot);
+                s.set_rotation(Bone::LeftUpperLeg, at, left_thigh);
+                s.set_rotation(Bone::RightUpperLeg, at, right_thigh);
+                s.set_rotation(Bone::LeftLowerLeg, at, left_shin);
+                s.set_rotation(Bone::RightLowerLeg, at, right_shin);
+                // Realistic shin linear accel during squat descent/ascent.
+                let move_accel = if (240..840).contains(&ms) || (1240..1840).contains(&ms) {
+                    Vector::Z.scale(-0.75)
+                } else {
+                    Vector::ZERO
+                };
+                s.set_acceleration(Bone::LeftLowerLeg, move_accel);
+                s.set_acceleration(Bone::RightLowerLeg, move_accel);
+                if tracked_feet {
+                    s.set_rotation(Bone::LeftFoot, at, Orientation::IDENTITY);
+                    s.set_rotation(Bone::RightFoot, at, Orientation::IDENTITY);
+                    s.set_acceleration(Bone::LeftFoot, Vector::Z.scale(0.25 * phase));
+                    s.set_acceleration(Bone::RightFoot, Vector::Z.scale(0.25 * phase));
+                }
+
+                s.step(at, dt);
+                let bones = s.latest();
+                let ankles = [
+                    bones[Bone::LeftLowerLeg.index()].tail,
+                    bones[Bone::RightLowerLeg.index()].tail,
+                ];
+                if ms == 236 {
+                    initial_ankles = ankles;
+                    prev_ankles = ankles;
+                } else if ms >= 240 {
+                    for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
+                        let drift = (ankles[side] - initial_ankles[side]).project_xz().length();
+                        if drift > max_xz_drift {
+                            max_xz_drift = drift;
+                            max_drift_info = format!(
+                                "ms={ms} phase={phase:.2} side={side} locked={} ankle={:.4?} init={:.4?}",
+                                s.skating.is_locked(side),
+                                ankles[side].0,
+                                initial_ankles[side].0
+                            );
+                        }
+                        let jump = ankles[side].distance(prev_ankles[side]);
+                        max_step_jump = max_step_jump.max(jump);
+                        let foot_geo = &s.geometry[foot.index()];
+                        let sole_y = foot_geo
+                            .collider
+                            .lowest_contact(&bones[foot.index()], foot_geo.tail)
+                            .min_y;
+                        max_sole_lift = max_sole_lift.max(sole_y);
+                    }
+                    if (840..1240).contains(&ms) {
+                        for sup in s.game_support() {
+                            min_squat_support = min_squat_support.min(sup.foot);
+                        }
+                    }
+                    prev_ankles = ankles;
+                }
+            }
+
+            assert!(
+                max_xz_drift < 0.020,
+                "tracked_feet={tracked_feet}: feet drifted {:.1} mm during squat/stand-up ({max_drift_info})",
+                max_xz_drift * 1000.0
+            );
+            assert!(
+                max_step_jump < 0.012,
+                "tracked_feet={tracked_feet}: ankle jumped {:.1} mm in one 4 ms frame",
+                max_step_jump * 1000.0
+            );
+            assert!(
+                max_sole_lift < 0.045,
+                "tracked_feet={tracked_feet}: foot floated {:.1} mm off floor during squat",
+                max_sole_lift * 1000.0
+            );
+            assert!(
+                min_squat_support > 0.5,
+                "tracked_feet={tracked_feet}: foot support collapsed to {min_squat_support:.2} in deep squat"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_squat_with_sunk_fk_ankles_pins_soles_without_seated_hug_lift() {
+        let rad = f32::to_radians;
+        let dt = Duration::from_millis(4);
+        let mut s = solver();
+        s.set_floor_level(Metres(0.0));
+        s.options.floor_clip = true;
+        s.options.skating_correction = true;
+        let eye_h = s.eye_height;
+
+        // First stand to lock feet.
+        for step in 0..60_u64 {
+            let at = pose_time(step * 4);
+            s.set_position(Bone::Head, Point::new(0.0, eye_h, 0.0));
+            for bone in [
+                Bone::Head,
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::RightUpperLeg,
+                Bone::LeftLowerLeg,
+                Bone::RightLowerLeg,
+                Bone::LeftFoot,
+                Bone::RightFoot,
+            ] {
+                s.set_rotation(bone, at, Orientation::IDENTITY);
+                s.set_acceleration(bone, Vector::ZERO);
+            }
+            s.step(at, dt);
+        }
+        let locked_l = s.latest()[Bone::LeftLowerLeg.index()].tail;
+
+        // Deep squat where HMD drops low enough that FK ankles sink 4 cm below floor.
+        let thigh = Orientation::from_axis_angle(Vector::X, rad(102.0));
+        let shin = Orientation::from_axis_angle(Vector::X, rad(-38.0));
+        let chest = Orientation::from_axis_angle(Vector::X, rad(-28.0));
+        for step in 60..160_u64 {
+            let at = pose_time(step * 4);
+            let u = ((step - 60) as f32 / 60.0).min(1.0);
+            s.set_position(Bone::Head, Point::new(0.0, eye_h - 0.68 * u, -0.08 * u));
+            s.set_rotation(Bone::UpperChest, at, Orientation::IDENTITY.slerp(chest, u));
+            s.set_rotation(
+                Bone::LeftUpperLeg,
+                at,
+                Orientation::IDENTITY.slerp(thigh, u),
+            );
+            s.set_rotation(
+                Bone::RightUpperLeg,
+                at,
+                Orientation::IDENTITY.slerp(thigh, u),
+            );
+            s.set_rotation(Bone::LeftLowerLeg, at, Orientation::IDENTITY.slerp(shin, u));
+            s.set_rotation(
+                Bone::RightLowerLeg,
+                at,
+                Orientation::IDENTITY.slerp(shin, u),
+            );
+            s.step(at, dt);
+        }
+        let bones = s.latest();
+        let foot_geo = &s.geometry[Bone::LeftFoot.index()];
+        let sole_y = foot_geo
+            .collider
+            .lowest_contact(&bones[Bone::LeftFoot.index()], foot_geo.tail)
+            .min_y;
+        let xz_drift = (bones[Bone::LeftLowerLeg.index()].tail - locked_l)
+            .project_xz()
+            .length();
+        assert!(
+            sole_y.abs() < 0.006,
+            "sunk deep squat sole should stay pinned to floor, got sole_y={:.1} mm",
+            sole_y * 1000.0
+        );
+        assert!(
+            xz_drift < 0.030,
+            "sunk deep squat lost XZ anchor (likely lift_seated_hug), drift={:.1} mm",
+            xz_drift * 1000.0
+        );
     }
 }

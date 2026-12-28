@@ -107,6 +107,19 @@ fn fold_weight(thigh: Span, shin: Span) -> f32 {
     smoothstep(-0.45, -0.75, alignment)
 }
 
+fn seated_hug_weight(upper: &BoneState, lower: &BoneState) -> f32 {
+    let thigh = (upper.tail - upper.head).normalize_or_zero();
+    let shin = (lower.tail - lower.head).normalize_or_zero();
+    let leg_len = upper.length.0 + lower.length.0;
+    if thigh.length_sq() < 1e-6 || shin.length_sq() < 1e-6 || leg_len <= 1e-4 {
+        return 0.0;
+    }
+    let fold = smoothstep(0.70, 0.89, -thigh.dot(shin));
+    let lift = smoothstep(0.32, 0.44, thigh.0[1]);
+    let low_pelvis = smoothstep(0.20, 0.165, (upper.head.0[1] - lower.tail.0[1]) / leg_len);
+    fold * lift * low_pelvis
+}
+
 struct Leg {
     socket: Span,
     kneecap: Span,
@@ -118,6 +131,7 @@ struct Leg {
     knee: Position,
     ankle: Position,
     support: GameSupport,
+    seated_hug: f32,
 }
 
 struct Placement {
@@ -207,6 +221,7 @@ impl GamePose {
                 knee: upper.tail + torso_delta,
                 ankle: lower.tail + torso_delta + shin_offset,
                 support: support[i],
+                seated_hug: seated_hug_weight(upper, lower),
             }
         });
         // Exclude folded-back shin standing height only when neither leg is straight-standing
@@ -545,10 +560,7 @@ impl Leg {
         // Sitting with knees pulled up and folded tightly (hugging knees) bears weight on the
         // pelvis rather than the tucked feet; pinning the ankle across a tiny hip-ankle chord
         // would flip or cross the knees.
-        let thigh_dir = self.thigh.normalize_or_zero();
-        let seated_hug =
-            fold_weight(self.thigh, self.shin) * smoothstep(-0.08, 0.15, thigh_dir.0[1]);
-        self.support.foot * (1.0 - seated_hug)
+        self.support.foot * (1.0 - self.seated_hug)
     }
 
     fn place(&self, pelvis: Position, pair: Span) -> Placement {

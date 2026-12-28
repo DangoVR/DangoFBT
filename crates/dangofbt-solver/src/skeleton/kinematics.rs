@@ -380,12 +380,20 @@ pub(super) fn folded_leg_weight(upper: &BoneState, lower: &BoneState) -> f32 {
 pub(super) fn seated_hug_weight(upper: &BoneState, lower: &BoneState) -> f32 {
     let thigh = (upper.tail - upper.head).normalize_or_zero();
     let shin = (lower.tail - lower.head).normalize_or_zero();
-    if thigh.length_sq() < 1e-6 || shin.length_sq() < 1e-6 {
+    let leg_len = upper.length.0 + lower.length.0;
+    if thigh.length_sq() < 1e-6 || shin.length_sq() < 1e-6 || leg_len <= 1e-4 {
         return 0.0;
     }
-    let fold = super::remap(-thigh.dot(shin), 0.45, 0.75, 0.0, 1.0);
-    let lift = super::remap(thigh.0[1], -0.08, 0.15, 0.0, 1.0);
-    let weight = fold * lift;
+    let fold = super::remap(-thigh.dot(shin), 0.70, 0.89, 0.0, 1.0);
+    let lift = super::remap(thigh.0[1], 0.32, 0.44, 0.0, 1.0);
+    let low_pelvis = super::remap(
+        (upper.head.0[1] - lower.tail.0[1]) / leg_len,
+        0.20,
+        0.165,
+        0.0,
+        1.0,
+    );
+    let weight = fold * lift * low_pelvis;
     weight * weight * (3.0 - 2.0 * weight)
 }
 

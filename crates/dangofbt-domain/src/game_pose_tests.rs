@@ -1664,4 +1664,28 @@ fn single_leg_bend_half_kneeling_combined_shift_and_torso_boundary_stay_continuo
             "deg={deg}: invalid torso proportions snapped active"
         );
     }
+
+    // 5. Deep 102-deg squat keeps full game foot support (not zeroed by seated_hug).
+    let squat_bones = rig(
+        [0.0; 4],
+        [[102.0_f32.to_radians(), (-38.0_f32).to_radians()]; 2],
+        0.0,
+    );
+    let squat_pose = game_pose(
+        &squat_bones,
+        [None; 2],
+        [PLANTED; 2],
+        GameProportions {
+            leg_percent: 110,
+            ..Default::default()
+        },
+    );
+    let [_, _, game_ankle] = squat_pose.limbs[2].unwrap().unwrap();
+    let phys_ankle = squat_bones[LeftLowerLeg.index()].tail;
+    assert!(
+        (game_ankle.0[1] - phys_ankle.0[1]).abs() < 0.005,
+        "deep squat game ankle floated: game={:.4} phys={:.4}",
+        game_ankle.0[1],
+        phys_ankle.0[1]
+    );
 }
