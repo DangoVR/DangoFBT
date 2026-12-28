@@ -355,3 +355,39 @@ test("TrackerTable renders flat body-order sorting across groups and reverses cl
   await app.press("id:sort-clear");
   expect(app.layout("text:90%")!.y).toBeLessThan(app.layout("text:20%")!.y);
 });
+
+test("Home shows readable receiver model with ID and keeps Receivers section visible in bodyPart sort", async () => {
+  const app = await open("./TrackerTableSort.harness.tsx", { width: 1280, height: 800, platform: "linux" });
+  const dongleLabel = "SlimeNRF Receiver ProMicro #2EEA292D0E56F7D4";
+  const receiverRow = "id:home-receiver-row-2EEA292D0E56F7D4";
+
+  // Default grouped view displays the readable receiver model + ID and hides the bodyPart Receivers section.
+  await app.waitFor(`text:${dongleLabel}`);
+  expect(app.shows("id:home-body-part-receivers")).toBe(false);
+
+  // Switching to bodyPart sort keeps body-ordered trackers at the top and renders Receivers below them.
+  await app.press("id:sort-body-asc");
+  await app.waitFor("id:home-body-part-receivers");
+  await app.waitFor("id:home-body-part-receivers >> text:devices-receivers");
+  await app.waitFor(`${receiverRow} >> text:${dongleLabel}`);
+  expect(app.layout("text:20%")!.y).toBeLessThan(app.layout("text:75%")!.y);
+  expect(app.layout("text:75%")!.y).toBeLessThan(app.layout("text:90%")!.y);
+  expect(app.layout("text:90%")!.y).toBeLessThan(app.layout("id:home-body-part-receivers")!.y);
+  expect(app.shows(`${receiverRow} >> label:tracker-connection-collapse`)).toBe(false);
+  expect(app.shows(`${receiverRow} >> label:tracker-connection-expand`)).toBe(false);
+
+  // Opening the receiver's live radio metrics chart from the Receivers section works.
+  await app.press(`${receiverRow} >> label:tracker-connection-metrics`);
+  await app.waitFor("label:home-settings-close");
+  await app.press("label:home-settings-close");
+  await app.waitUntil(() => !app.shows("label:home-settings-close"));
+
+  // Pressing the receiver row navigates to the receiver detail route.
+  await app.press(`${receiverRow} >> label:tracker-connection-dongle_settings`);
+  await app.waitFor("text:route:/dongle/2EEA292D0E56F7D4");
+
+  // Clearing sort hides the bodyPart Receivers section and restores grouped view.
+  await app.press("id:sort-clear");
+  await app.waitUntil(() => !app.shows("id:home-body-part-receivers"));
+  expect(app.shows(`text:${dongleLabel}`)).toBe(true);
+});

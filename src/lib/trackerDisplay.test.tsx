@@ -8,6 +8,8 @@ import {
   conflictsOnBone,
   defaultTrackerName,
   formatBatteryRuntime,
+  formatDongleDefaultName,
+  formatDongleDisplayName,
   formatPacketLossSummary,
   formatTrackerVector,
   handSlotClass,
@@ -184,4 +186,49 @@ test("vector formatting clamps negative zero and glow styles reuse quantized cac
   // Both map to bucket 2 of 8 and reuse the exact same style object without CSS shadow transitions.
   expect(glowA).toBe(glowB);
   expect(glowA?.transitionDuration).toBeUndefined();
+});
+
+test("dongle name formatters honor custom names, hardware fallbacks, deduplication, and empty metadata", () => {
+  const id = "2EEA292D0E56F7D4";
+  expect(formatDongleDefaultName(id, {
+    model: "SlimeNRF Receiver ProMicro",
+    board: "BOARD_PROMICRO",
+    boardTarget: "promicro_uf2",
+  })).toBe("SlimeNRF Receiver ProMicro #2EEA292D0E56F7D4");
+
+  expect(formatDongleDefaultName(` ${id} `, {
+    model: "   ",
+    board: "  ProMicro nRF52840  ",
+    boardTarget: "promicro_uf2",
+  })).toBe("ProMicro nRF52840 #2EEA292D0E56F7D4");
+
+  expect(formatDongleDefaultName(id, {
+    model: null,
+    board: "",
+    boardTarget: "promicro_uf2",
+  })).toBe("promicro_uf2 #2EEA292D0E56F7D4");
+
+  // Deduplicates when hardware label already includes the receiver ID (case-insensitive) or ID is blank.
+  expect(formatDongleDefaultName(id, {
+    model: "SlimeNRF Receiver 2eea292d0e56f7d4",
+  })).toBe("SlimeNRF Receiver 2eea292d0e56f7d4");
+  expect(formatDongleDefaultName("   ", {
+    model: "SlimeNRF Receiver ProMicro",
+  })).toBe("SlimeNRF Receiver ProMicro");
+
+  expect(formatDongleDefaultName(id, {})).toBeUndefined();
+  expect(formatDongleDefaultName(id, null)).toBeUndefined();
+  expect(formatDongleDefaultName(id, undefined)).toBeUndefined();
+
+  // Custom name takes precedence over hardware metadata; blank custom name falls back.
+  expect(formatDongleDisplayName(id, {
+    customName: "  Desk Receiver  ",
+    model: "SlimeNRF Receiver ProMicro",
+  })).toBe("Desk Receiver");
+  expect(formatDongleDisplayName(id, {
+    customName: "   ",
+    model: "SlimeNRF Receiver ProMicro",
+  })).toBe("SlimeNRF Receiver ProMicro #2EEA292D0E56F7D4");
+  expect(formatDongleDisplayName(id, {})).toBeUndefined();
+  expect(formatDongleDisplayName(id, null)).toBeUndefined();
 });

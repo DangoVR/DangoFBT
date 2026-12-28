@@ -846,28 +846,31 @@ function TrackerRows(
   );
 }
 
-function TrackerGroupSection(props: GroupProps) {
+interface TrackerGroupHeaderProps {
+  testID?: string;
+  store: EngineStore;
+  router: AppRouter;
+  group: TrackerGroup;
+  trackerDetails?: TrackerDetailsLookup;
+  active?: () => boolean;
+  compact: boolean;
+  sticky?: boolean;
+  viewportWidth?: number;
+  collapsed?: boolean;
+  onToggle?: () => void;
+  children?: JSX.Element;
+}
+
+function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
   const chartOpen = signal(false);
-  const sections = computed(() => {
-    const assigned: TrackerKeyId[] = [];
-    const unassigned: TrackerKeyId[] = [];
-    for (const key of props.group.trackerKeys) {
-      const tracker = props.store.tracker(key);
-      if (tracker) (tracker.assignedBone == null ? unassigned : assigned).push(key);
-    }
-    return {
-      assigned: sortKeys(assigned, props.sort, props.store, props.trackerDetails),
-      unassigned: sortKeys(unassigned, props.sort, props.store, props.trackerDetails),
-    };
-  });
   const collapseLabel = () => props.store.t(props.collapsed ? "tracker-connection-expand" : "tracker-connection-collapse");
+  const stickyStyle = (): ViewStyle | undefined => (
+    props.sticky ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined
+  );
 
   return (
-    <View class="gap-1">
-      <View
-        class="flex-row items-center gap-2 bg-background"
-        style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined}
-      >
+    <View testID={props.testID} class="gap-1">
+      <View class="flex-row items-center gap-2 bg-background" style={stickyStyle()}>
         <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
           <Icon name={props.group.icon} tone={props.group.connected === false ? "muted-foreground" : "primary"} />
         </View>
@@ -905,20 +908,109 @@ function TrackerGroupSection(props: GroupProps) {
               />
             )}
           </If>
-          <IconButton
-            size="sm" icon={props.collapsed ? "chevron-down" : "chevron-up"} accessibilityLabel={collapseLabel()}
-            tooltip={<Tooltip label={collapseLabel()} />}
-            onPress={() => props.onToggle()}
-          />
+          <If when={Boolean(props.onToggle)}>
+            <IconButton
+              size="sm" icon={props.collapsed ? "chevron-down" : "chevron-up"} accessibilityLabel={collapseLabel()}
+              tooltip={<Tooltip label={collapseLabel()} />}
+              onPress={() => props.onToggle?.()}
+            />
+          </If>
         </View>
       </View>
       <If when={remoteReceiver(props.store.hidForward?.status(), props.group.dongleId)}>
         {(device) => (
-          <View class="min-w-0 pl-1" style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined}>
+          <View class="min-w-0 pl-1" style={stickyStyle()}>
             <RemoteHidLink device={device()} t={props.store.t} />
           </View>
         )}
       </If>
+      {props.children}
+      <Dialog
+        class="h-[88%] max-h-[88%] w-[95%] max-w-7xl overflow-hidden"
+        open={chartOpen()} onOpenChange={({ open }) => chartOpen.set(open)}
+        accessibilityLabel={`${props.group.label}: ${props.store.t("tracker-connection-metrics")}`}
+      >
+        <View class="shrink-0 flex-row items-center gap-2">
+          <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
+            <Icon name={props.group.icon} tone="primary" />
+          </View>
+          <Text role="header" class="min-w-0 flex-1 text-(length:--type-base) font-semibold text-foreground">{props.group.label}</Text>
+          <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
+        </View>
+        <If when={chartOpen()}>
+          <Scroll class="min-h-0 flex-1">
+            <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} active={props.active} />
+          </Scroll>
+        </If>
+      </Dialog>
+    </View>
+  );
+}
+
+export interface ReceiverSummarySectionProps {
+  store: EngineStore;
+  router: AppRouter;
+  receivers: readonly TrackerGroup[];
+  trackerDetails?: TrackerDetailsLookup;
+  active?: () => boolean;
+}
+
+export function ReceiverSummarySection(props: ReceiverSummarySectionProps) {
+  const compact = () => props.router.breakpoints().compactShell;
+  return (
+    <View testID="home-body-part-receivers" class="gap-2 pt-1">
+      <View class="flex-row items-center gap-2">
+        <Text role="header" class="shrink-0 text-(length:--type-xs) sm:text-(length:--type-sm) font-medium text-muted-foreground">
+          {props.store.t("devices-receivers")}
+        </Text>
+        <View class="h-px flex-1 bg-border" />
+      </View>
+      <View class="gap-1.5">
+        <Each of={props.receivers} key={(group) => group.id}>
+          {(group) => (
+            <TrackerGroupHeader
+              testID={`home-receiver-row-${group().dongleId ?? group().id}`}
+              store={props.store}
+              router={props.router}
+              group={group()}
+              trackerDetails={props.trackerDetails}
+              active={props.active}
+              compact={compact()}
+            />
+          )}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+function TrackerGroupSection(props: GroupProps) {
+  const sections = computed(() => {
+    const assigned: TrackerKeyId[] = [];
+    const unassigned: TrackerKeyId[] = [];
+    for (const key of props.group.trackerKeys) {
+      const tracker = props.store.tracker(key);
+      if (tracker) (tracker.assignedBone == null ? unassigned : assigned).push(key);
+    }
+    return {
+      assigned: sortKeys(assigned, props.sort, props.store, props.trackerDetails),
+      unassigned: sortKeys(unassigned, props.sort, props.store, props.trackerDetails),
+    };
+  });
+
+  return (
+    <TrackerGroupHeader
+      store={props.store}
+      router={props.router}
+      group={props.group}
+      trackerDetails={props.trackerDetails}
+      active={props.active}
+      compact={props.compact}
+      sticky={props.table}
+      viewportWidth={props.viewportWidth}
+      collapsed={props.collapsed}
+      onToggle={props.onToggle}
+    >
       <If when={!props.collapsed && props.group.trackerKeys.length > 0}>
         <View class={`${props.compact ? compactGroupInset : groupInset} gap-1.5 border-dashed border-border py-1`}>
           <If when={sections().assigned.length > 0}>
@@ -955,25 +1047,7 @@ function TrackerGroupSection(props: GroupProps) {
           </If>
         </View>
       </If>
-      <Dialog
-        class="h-[88%] max-h-[88%] w-[95%] max-w-7xl overflow-hidden"
-        open={chartOpen()} onOpenChange={({ open }) => chartOpen.set(open)}
-        accessibilityLabel={`${props.group.label}: ${props.store.t("tracker-connection-metrics")}`}
-      >
-        <View class="shrink-0 flex-row items-center gap-2">
-          <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
-            <Icon name={props.group.icon} tone="primary" />
-          </View>
-          <Text role="header" class="min-w-0 flex-1 text-(length:--type-base) font-semibold text-foreground">{props.group.label}</Text>
-          <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
-        </View>
-        <If when={chartOpen()}>
-          <Scroll class="min-h-0 flex-1">
-            <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} active={props.active} />
-          </Scroll>
-        </If>
-      </Dialog>
-    </View>
+    </TrackerGroupHeader>
   );
 }
 

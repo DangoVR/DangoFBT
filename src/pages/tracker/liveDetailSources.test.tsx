@@ -107,11 +107,58 @@ test("home table honors column preferences and device details expose hardware an
   let dongleSnap: unknown = null;
   const stopD = dongleSource.onDetails?.("rx-1", (snap) => { dongleSnap = snap; });
   stopD?.();
+  expect((dongleSnap as Record<string, unknown>)?.displayName).toBe("BOARD_GENERIC_NRF #rx-1");
   expect((dongleSnap as Record<string, unknown>)?.board).toBe("BOARD_GENERIC_NRF");
   expect((dongleSnap as Record<string, unknown>)?.hardwareRevision).toBe("rev-c");
   expect((dongleSnap as Record<string, unknown>)?.packetsLost).toBe(3);
   expect((dongleSnap as Record<string, unknown>)?.packetsReceived).toBe(57);
 
+  store.dispose();
+});
+
+test("createLiveDongleDetailSource formats displayName from model or board and falls back to bare id", () => {
+  const { store, pushOverview } = createTestStore();
+  pushOverview({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [],
+    removedTrackers: [],
+    dongles: [
+      { id: "2EEA292D0E56F7D4", connected: true, pairedCount: 0 },
+      { id: "RX-BOARD", connected: true, pairedCount: 0 },
+      { id: "RX-BARE", connected: true, pairedCount: 0 },
+    ],
+  });
+
+  const dongleSource = createLiveDongleDetailSource({
+    store,
+    getDeviceMetadata: () => ({
+      trackers: {},
+      dongles: {
+        "2EEA292D0E56F7D4": {
+          model: "SlimeNRF Receiver ProMicro",
+          board: "PROMICRO",
+        },
+        "RX-BOARD": {
+          board: "BOARD_GENERIC_NRF",
+        },
+        "RX-BARE": {},
+      },
+    }),
+    renameDongle: () => {},
+    setTrackerMagnetometer: () => {},
+  });
+
+  const readDisplayName = (id: string) => {
+    let displayName: string | undefined;
+    const stop = dongleSource.onDetails?.(id, (snap) => { displayName = snap.displayName; });
+    stop?.();
+    return displayName;
+  };
+
+  expect(readDisplayName("2EEA292D0E56F7D4")).toBe("SlimeNRF Receiver ProMicro #2EEA292D0E56F7D4");
+  expect(readDisplayName("RX-BOARD")).toBe("BOARD_GENERIC_NRF #RX-BOARD");
+  expect(readDisplayName("RX-BARE")).toBe("RX-BARE");
   store.dispose();
 });
 

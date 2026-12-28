@@ -1,4 +1,5 @@
 import { untracked } from "nsh";
+import { formatDongleDefaultName } from "../../lib/trackerDisplay";
 import { persistentTrackerId, trackerKeyId, type Bone, type DeviceFirmware, type DeviceMetadata, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, GapEvent, GapLane, TrackerTelemetry } from "../../store/telemetry";
 import type { DongleDetailSnapshot, DongleDetailSource } from "./DongleDetailPage";
@@ -460,7 +461,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
     const { rows, rssiDbm, packetLoss, packetsLost, packetsReceived } = receiverLinks(adapter.store, id);
     const device = metadata.dongles[id];
     return {
-      displayName: id,
+      displayName: formatDongleDefaultName(id, device) ?? id,
       customName: device?.customName,
       board: device?.board?.trim() || undefined,
       manufacturer: device?.manufacturer?.trim() || undefined,

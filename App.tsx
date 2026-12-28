@@ -105,6 +105,7 @@ import {
   type AndroidNotificationPermission,
 } from "./src/lib/androidNotifications";
 import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs } from "./src/lib/platformCapabilities";
+import { formatDongleDisplayName } from "./src/lib/trackerDisplay";
 import { activateHostExtensions, navPluginPages, type PluginNavPage } from "./src/lib/plugins";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
@@ -1048,9 +1049,10 @@ export function App(props: AppProps) {
 
   const cachedDeviceMeta = computed<DeviceMetadata | null>(() => {
     if (!nativeHandle) return null;
-    // Re-read metadata when revisions or tracker roster change.
+    // Re-read metadata when revisions, tracker roster, or dongles change.
     store.acceptedRevision();
     store.trackerKeys();
+    store.dongles();
     return nativeHandle.session.getDeviceMetadata() as DeviceMetadata;
   });
 
@@ -1059,7 +1061,8 @@ export function App(props: AppProps) {
     if (!meta) return {};
     const names: Record<string, string | null | undefined> = {};
     for (const [id, info] of Object.entries(meta.dongles)) {
-      if (info.customName) names[id] = info.customName;
+      const displayName = formatDongleDisplayName(id, info);
+      if (displayName) names[id] = displayName;
     }
     return names;
   });

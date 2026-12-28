@@ -233,6 +233,37 @@ export function trackerName(
   return details?.name || defaultTrackerName(tracker, details, t);
 }
 
+export interface DongleLabelMeta {
+  readonly customName?: string | null;
+  readonly model?: string | null;
+  readonly board?: string | null;
+  readonly boardTarget?: string | null;
+}
+
+export function formatDongleDefaultName(
+  id: string,
+  meta?: DongleLabelMeta | null,
+): string | undefined {
+  const hardware = [meta?.model, meta?.board, meta?.boardTarget]
+    .map((value) => value?.trim())
+    .find((value): value is string => Boolean(value));
+  if (!hardware) return undefined;
+  const trimmedId = id.trim();
+  if (!trimmedId || hardware.toLowerCase().includes(trimmedId.toLowerCase())) {
+    return hardware;
+  }
+  return `${hardware} #${trimmedId}`;
+}
+
+export function formatDongleDisplayName(
+  id: string,
+  meta?: DongleLabelMeta | null,
+): string | undefined {
+  const custom = meta?.customName?.trim();
+  if (custom) return custom;
+  return formatDongleDefaultName(id, meta);
+}
+
 export function trackerBoneLabel(t: Translate, bone: Bone | null | undefined) {
   const name = bone?.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase() ?? "NONE";
   return t(`body_part-${name}`);

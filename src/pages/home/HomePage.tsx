@@ -6,7 +6,7 @@ import { GloveCalibration, MOUNTING_METHOD_CARDS, StepAlgorithmSelector, type Mo
 import { CalibrationError, createCalibrationAction } from "../calibration";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
-import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
+import { ReceiverSummarySection, TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
 import { createResetCountdown, formatResetError, FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "../../lib/resetCountdown";
 
@@ -596,6 +596,44 @@ export function HomePage(props: HomePageProps) {
     // A new sample should update its row without rebuilding the group list.
     return next ?? (previous?.length === index ? previous : previous?.slice(0, index) ?? []);
   });
+  const dongleGroups = computed<readonly TrackerGroup[]>(() => {
+    const customNames = readProp(props.dongleNames);
+    const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
+    const customLabel = (id: string) => {
+      const custom = customNames?.[id]?.trim();
+      return custom || props.store.t("home-connection_group-dongle", { id });
+    };
+    for (const dongle of props.store.dongles()) {
+      dongles.set(dongle.id, {
+        id: `dongle:${dongle.id}`,
+        dongleId: dongle.id,
+        label: customLabel(dongle.id),
+        icon: "usb",
+        connected: dongle.connected,
+        trackerKeys: [],
+      });
+    }
+    for (const { key, dongleId } of placements()) {
+      if (dongleId === undefined) continue;
+      let group = dongles.get(dongleId);
+      if (!group) {
+        group = {
+          id: `dongle:${dongleId}`,
+          dongleId,
+          label: customLabel(dongleId),
+          icon: "usb",
+          trackerKeys: [],
+        };
+        dongles.set(dongleId, group);
+      }
+      group.trackerKeys.push(key);
+    }
+    return Array.from(dongles.values());
+  });
+  const bodyPartReceivers = computed<readonly TrackerGroup[]>(() => {
+    if (activeSort()?.key !== "bodyPart") return [];
+    return dongleGroups().filter((group) => !assignedOnly() || group.trackerKeys.length > 0 || group.connected === true);
+  });
   const groups = computed(() => {
     const currentSort = activeSort();
     if (currentSort?.key === "bodyPart") {
@@ -608,17 +646,6 @@ export function HomePage(props: HomePageProps) {
         trackerKeys,
       }];
     }
-    const customNames = readProp(props.dongleNames);
-    const dongles = new Map<string, TrackerGroup & { trackerKeys: TrackerKeyId[] }>();
-    const customLabel = (id: string) => {
-      const custom = customNames?.[id]?.trim();
-      return custom || props.store.t("home-connection_group-dongle", { id });
-    };
-    for (const dongle of props.store.dongles()) {
-      dongles.set(dongle.id, { id: `dongle:${dongle.id}`, dongleId: dongle.id,
-        label: customLabel(dongle.id),
-        icon: "usb", connected: dongle.connected, trackerKeys: [] });
-    }
     const byTransport: Record<Transport, TrackerKeyId[]> = {
       hid: [],
       wifi: [],
@@ -628,20 +655,10 @@ export function HomePage(props: HomePageProps) {
       vmc: [],
     };
     for (const { key, dongleId, transport } of placements()) {
-      if (dongleId !== undefined) {
-        let group = dongles.get(dongleId);
-        if (!group) {
-          group = { id: `dongle:${dongleId}`, dongleId,
-            label: customLabel(dongleId), icon: "usb", trackerKeys: [] };
-          dongles.set(dongleId, group);
-        }
-        group.trackerKeys.push(key);
-      } else {
-        byTransport[transport].push(key);
-      }
+      if (dongleId === undefined) byTransport[transport].push(key);
     }
     const result: TrackerGroup[] = [];
-    for (const group of dongles.values()) {
+    for (const group of dongleGroups()) {
       if (!assignedOnly() || group.trackerKeys.length > 0) result.push(group);
     }
     for (const transport of transports) {
@@ -784,6 +801,15 @@ export function HomePage(props: HomePageProps) {
             active={props.motionActive}
           />
         </If>
+        <If when={bodyPartReceivers().length > 0}>
+          <ReceiverSummarySection
+            store={props.store}
+            router={props.router}
+            receivers={bodyPartReceivers()}
+            trackerDetails={props.trackerDetails}
+            active={props.motionActive}
+          />
+        </If>
         <If when={(readProp(props.pendingWifiDevices)?.length ?? 0) > 0}>
           <Card testID="pending-wifi" class="gap-2">
             <View class="flex-row items-center gap-2">
@@ -795,7 +821,7 @@ export function HomePage(props: HomePageProps) {
             </Each>
           </Card>
         </If>
-        <If when={groups().length === 0 && !readProp(props.pendingWifiDevices)?.length}>
+        <If when={groups().length === 0 && bodyPartReceivers().length === 0 && !readProp(props.pendingWifiDevices)?.length}>
           <View class="items-center gap-3 px-4 py-8">
             <Icon name="tracker" size={48} tone="muted-foreground" />
             <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">
