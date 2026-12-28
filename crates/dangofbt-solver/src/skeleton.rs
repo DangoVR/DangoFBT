@@ -216,6 +216,7 @@ pub struct SkeletonSolver {
     last_fallback_hands: [Option<BoneState>; 2],
     localizer: Localizer,
     skating: SkatingCorrection,
+    knee_contacts: [leg_tweaks::KneeContact; 2],
     last_poles: [Option<Vector<WorldSpace>>; 4],
     paused: bool,
     frozen_body: Option<[InputSample; BONE_COUNT - PAUSED_BODY_START]>,
@@ -276,6 +277,7 @@ impl SkeletonSolver {
             last_fallback_hands: [None; 2],
             localizer: Localizer::default(),
             skating: SkatingCorrection::default(),
+            knee_contacts: [leg_tweaks::KneeContact::default(); 2],
             last_poles: [None; 4],
             paused: false,
             frozen_body: None,
@@ -323,6 +325,7 @@ impl SkeletonSolver {
             self.clear_supine_foot_reset();
         } else if let Some(side) = LEGS.iter().position(|leg| leg.contains(&bone)) {
             self.supine_foot_twists[side] = None;
+            self.knee_contacts[side] = leg_tweaks::KneeContact::default();
         }
     }
 
@@ -495,6 +498,7 @@ impl SkeletonSolver {
         self.floor_source = FloorSource::Absolute;
         self.skating = SkatingCorrection::default();
         self.localizer.clear_raised_knees();
+        self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
     }
 
     /// Restores a headset-derived floor even if proportions changed before the tracker reconnected.
@@ -503,6 +507,7 @@ impl SkeletonSolver {
         self.floor_source = FloorSource::Inferred;
         self.skating = SkatingCorrection::default();
         self.localizer.clear_raised_knees();
+        self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
     }
 
     /// Recomputes floor height from the latest positional headset and current eye height.
@@ -559,6 +564,7 @@ impl SkeletonSolver {
         self.fallback_hand_velocity = HandVelocityHistory::default();
         self.localizer = Localizer::default();
         self.skating = SkatingCorrection::default();
+        self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
         self.last_poles = [None; 4];
     }
 
@@ -593,6 +599,9 @@ impl SkeletonSolver {
     /// Recenters mocap self-localization back to XZ origin while preserving current head height.
     pub fn recenter_mocap(&mut self) {
         let current_y = self.localizer.root.map(|root| root.0[1]);
+        if self.localizer.raised_knees().is_some() {
+            self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+        }
         self.localizer = Localizer::default();
         self.skating.clear();
         if let Some(y) = current_y {
@@ -665,6 +674,9 @@ impl SkeletonSolver {
         self.fk_velocity.update(&mut self.published, dt);
 
         if self.options.mocap_mode && explicit_head.is_none() {
+            if self.localizer.raised_knees().is_some() {
+                self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+            }
             self.localizer.clear_raised_knees();
             let travel = self.localizer.travel(
                 at,
@@ -710,6 +722,9 @@ impl SkeletonSolver {
                 if free && self.floor_level_calibrated() && !self.paused && lying == 0.0 {
                     self.update_raised_knees(&samples, dt);
                 } else {
+                    if self.localizer.raised_knees().is_some() {
+                        self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+                    }
                     self.localizer.clear_raised_knees();
                 }
                 if free {
@@ -731,6 +746,9 @@ impl SkeletonSolver {
                     &targets,
                 );
             } else {
+                if self.localizer.raised_knees().is_some() {
+                    self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+                }
                 self.localizer.clear_raised_knees();
             }
             if !self.leg_tweaks_suppressed && self.options.skating_correction {
@@ -898,6 +916,7 @@ impl SkeletonSolver {
         );
         self.ik_velocity.update(&mut self.published, dt);
         self.update_foot_contacts(dt);
+        self.update_knee_contacts(dt);
         self.update_fallback_hands(root, dt);
         &self.published
     }

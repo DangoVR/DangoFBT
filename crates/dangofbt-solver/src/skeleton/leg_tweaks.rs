@@ -194,6 +194,13 @@ fn horizontal_travel(motions: &[Option<Motion>], dt: f32) -> Displacement {
     mean(Some(mean(None)))
 }
 
+#[derive(Debug, Default, Clone, Copy, bincode::Encode, bincode::Decode)]
+pub(super) struct KneeContact {
+    loaded: f32,
+    grounded: bool,
+    initialized: bool,
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Localizer {
     pub(super) root: Option<Position>,
@@ -249,6 +256,9 @@ impl super::SkeletonSolver {
                 !inputs[thigh.index()].rotation_active || !inputs[shin.index()].rotation_active
             })
         {
+            if self.localizer.raised_knees().is_some() {
+                self.knee_contacts = [KneeContact::default(); 2];
+            }
             self.localizer.clear_raised_knees();
             return;
         }
@@ -309,7 +319,9 @@ impl super::SkeletonSolver {
                 && contacts[1].world_contact.distance(b.world_anchor) < 0.035;
             if loaded || stable {
                 // Keep the unloaded surface fixed as the user sits back onto their heels.
-                let higher = high && dy[0] + dy[1] > 0.030;
+                // Require a wider average rise once loaded so minor knee jitter does not flicker bearing.
+                let higher_threshold = if a.weight >= 0.5 { 0.050 } else { 0.030 };
+                let higher = high && dy[0] + dy[1] > higher_threshold;
                 let bearing = kneeling && !higher && dy.iter().all(|d| (-0.14..0.045).contains(d));
                 let age = (a.age + dt).min(SETTLE_S);
                 let weight = if age < SETTLE_S {
@@ -441,6 +453,75 @@ impl super::SkeletonSolver {
         }
     }
 
+    pub(super) fn update_knee_contacts(&mut self, dt: f32) {
+        if self.paused {
+            return;
+        }
+        if self.leg_tweaks_suppressed || dt <= 0.0 || dt > SUPPORT_MAX_GAP_S {
+            self.knee_contacts = [KneeContact::default(); 2];
+            return;
+        }
+        let bones = &self.published;
+        let chest_height = bones[Bone::UpperChest.index()].head.0[1] - self.floor;
+        let upright = fade(chest_height / self.eye_height, 0.25, 0.13);
+        let raised_surface = self.localizer.raised_knees();
+        for (side, [thigh, shin, _]) in LEGS.into_iter().enumerate() {
+            if self.options.use_tracker_positions
+                && (self.inputs[thigh.index()].position().is_some()
+                    || self.inputs[shin.index()].position().is_some()
+                    || self.inputs[LEGS[side][2].index()].position().is_some())
+            {
+                self.knee_contacts[side] = KneeContact::default();
+                continue;
+            }
+            let upper = &bones[thigh.index()];
+            let lower = &bones[shin.index()];
+            let thigh_dir = (upper.tail - upper.head).normalize_or_zero();
+            let shin_dir = (lower.tail - lower.head).normalize_or_zero();
+            let BoneCollider::Capsule { radius } = self.geometry[thigh.index()].collider else {
+                unreachable!()
+            };
+            let knee_height = upper.tail.0[1] - self.floor - knee_radius(radius, upper, lower);
+            let raised = raised_surface.map_or(0.0, |(height, load)| {
+                let gap = knee_height + self.floor - height;
+                load * fade(gap, 0.020, 0.060) * fade(-gap, 0.10, 0.14)
+            });
+            let contact = &mut self.knee_contacts[side];
+            if knee_height <= 0.020 {
+                contact.grounded = true;
+            } else if knee_height > SUPPORT_EXIT_M {
+                contact.grounded = false;
+            }
+            let floor_load = if contact.grounded {
+                fade(knee_height, 0.015, SUPPORT_EXIT_M)
+            } else {
+                fade(knee_height, 0.010, 0.025)
+            };
+            let bent = fade(thigh_dir.dot(shin_dir), 0.4, 0.9);
+            let target = upright * bent * floor_load.max(raised);
+            if !contact.initialized {
+                contact.loaded = target;
+                contact.initialized = true;
+            } else {
+                let change = target - contact.loaded;
+                let unload_s = if target == 0.0
+                    && raised == 0.0
+                    && (knee_height > 0.055 || thigh_dir.dot(shin_dir) > 0.85)
+                {
+                    0.020
+                } else {
+                    0.100
+                };
+                let step = if change >= 0.0 {
+                    change.min(dt / SUPPORT_LOAD_S)
+                } else {
+                    change.max(-dt / unload_s)
+                };
+                contact.loaded = (contact.loaded + step).clamp(0.0, 1.0);
+            }
+        }
+    }
+
     /// Left and right load-bearing contacts in the published pose, including inferred limbs.
     #[must_use]
     pub fn game_support(&self) -> [GameSupport; 2] {
@@ -460,11 +541,15 @@ impl super::SkeletonSolver {
             // The game knee follows the physical knee even as it slides along the floor.
             let raised = self.localizer.raised_knees().map_or(0.0, |(height, load)| {
                 let gap = knee_height + self.floor - height;
-                load * fade(gap, 0.010, SUPPORT_EXIT_M) * fade(-gap, 0.055, 0.095)
+                load * fade(gap, 0.020, 0.060) * fade(-gap, 0.10, 0.14)
             });
-            let knee = upright
-                * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
-                * fade(knee_height, 0.010, SUPPORT_EXIT_M).max(raised);
+            let knee = if !self.leg_tweaks_suppressed && self.knee_contacts[side].initialized {
+                self.knee_contacts[side].loaded
+            } else {
+                upright
+                    * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
+                    * fade(knee_height, 0.010, SUPPORT_EXIT_M).max(raised)
+            };
 
             let mut plant = if self.tracks_contact(side) {
                 1.0 - self.skating.0[side].unloaded

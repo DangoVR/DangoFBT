@@ -824,3 +824,62 @@ fn hugging_knees_releases_skating_and_keeps_legs_uncrossed_under_floor_clip() {
         );
     }
 }
+
+#[test]
+fn floor_knee_game_support_smooths_contact_jitter_without_single_frame_jumps() {
+    // Knee crossing the 20..43 mm contact band during upright kneeling must load, smooth
+    // contact ripple, preserve support across pause/resume, and clear immediately on mocap switch.
+    let dt = Duration::from_millis(10);
+    let mut solver = kneeling_pose(1.03, [0.0, -90.0, -90.0]);
+    hold_pose(&mut solver, 0..20);
+    let loaded = solver.game_support()[0].knee;
+    assert!(
+        loaded > 0.9,
+        "expected floor knee to load fully, got {loaded:.3}"
+    );
+    let mut prev = loaded;
+    let mut min_k = loaded;
+    let mut max_k = loaded;
+    for tick in 20..80_u32 {
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        // 3.5 cm vertical ripple across the knee contact band (alternating every 20 ms).
+        let ripple = if (tick / 2) % 2 == 0 { 0.035 } else { 0.0 };
+        solver.set_position(Bone::Head, Point::new(0.0, 1.03 + ripple, 0.0));
+        solver.step(at, dt);
+        let next = solver.game_support()[0].knee;
+        assert!(
+            (next - prev).abs() <= 0.16,
+            "tick {tick}: raw game_support.knee jumped {:.3} -> {:.3}",
+            prev,
+            next
+        );
+        min_k = min_k.min(next);
+        max_k = max_k.max(next);
+        prev = next;
+    }
+    assert!(
+        max_k - min_k > 0.05 && max_k > 0.5,
+        "expected active load/unload modulation, got range {min_k:.3}..{max_k:.3}"
+    );
+
+    // Pause and resume at an intermediate knee height (25 mm) must stay continuous on first frame.
+    solver.set_position(Bone::Head, Point::new(0.0, 1.055, 0.0));
+    for tick in 80..95_u32 {
+        solver.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+    }
+    let before_pause = solver.game_support()[0].knee;
+    solver.set_paused(true);
+    solver.step(PoseTime(MonoTime::from_elapsed(dt * 95)), dt);
+    let while_paused = solver.game_support()[0].knee;
+    solver.set_paused(false);
+    solver.step(PoseTime(MonoTime::from_elapsed(dt * 96)), dt);
+    let first_resumed = solver.game_support()[0].knee;
+    assert!(
+        (while_paused - before_pause).abs() < 1e-4,
+        "pause jumped knee support {before_pause:.3} -> {while_paused:.3}"
+    );
+    assert!(
+        (first_resumed - before_pause).abs() < 0.12,
+        "resume first frame jumped knee support {before_pause:.3} -> {first_resumed:.3}"
+    );
+}

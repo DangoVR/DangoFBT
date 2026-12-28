@@ -111,6 +111,7 @@ struct Leg {
     socket: Span,
     kneecap: Span,
     thigh: Span,
+    unshifted_thigh_len: f32,
     shin: Span,
     phys_knee: Position,
     phys_ankle: Position,
@@ -158,8 +159,11 @@ impl GamePose {
             .fold(hip.tail - hip.head, |acc, span| acc + span)
             .scale(torso_scale - 1.0);
         let scale = (f32::from(p.leg_percent) - 100.0) / 100.0;
-        let mut gain = 0.0;
         let mut leg_valid = [false; 2];
+        let mut a_len = [0.0_f32; 2];
+        let mut b_len = [0.0_f32; 2];
+        let mut knee_bent = [0.0_f32; 2];
+        let mut shin_folded_out = [0.0_f32; 2];
         let legs: [Leg; 2] = std::array::from_fn(|i| {
             let [upper, lower] = LEGS[i].map(|bone| &bones[bone.index()]);
             let thigh = upper.tail - upper.head;
@@ -169,14 +173,21 @@ impl GamePose {
             let shin_up = lower.rotation.rotate_vector(Vector::Y);
             let a = -thigh_up.dot(thigh);
             let b = -shin_up.dot(shin);
+            a_len[i] = a;
+            b_len[i] = b;
             let shift = p.knee_shift.0;
             let ankle_up = p.ankle_height.0;
             leg_valid[i] = a > 0.0
                 && b > 0.0
                 && a * (1.0 + scale) > shift
                 && b * (1.0 + scale) - ankle_up > -shift;
-            gain += (a + b) * scale * 0.5;
+            let thigh_dir = thigh.normalize_or_zero();
+            let shin_dir = shin.normalize_or_zero();
+            knee_bent[i] = smoothstep(0.65, 0.25, thigh_dir.dot(shin_dir));
+            let shin_horiz = smoothstep(0.65, 0.25, -shin_dir.0[1]);
+            shin_folded_out[i] = (knee_bent[i] * shin_horiz).max(support[i].knee.clamp(0.0, 1.0));
             let thigh = thigh - thigh_up.scale(a * scale);
+            let unshifted_thigh_len = thigh.length();
             let shin_offset =
                 lower
                     .rotation
@@ -189,6 +200,7 @@ impl GamePose {
                 socket: socket + lateral_change(hip, socket, p.hip_percent),
                 kneecap: upper.rotation.rotate_vector(Vector::new(0.0, 0.0, -1.0)),
                 thigh: thigh + thigh_up.scale(effective_shift),
+                unshifted_thigh_len,
                 shin: shin - shin_up.scale(effective_shift),
                 phys_knee: upper.tail,
                 phys_ankle: lower.tail,
@@ -197,6 +209,13 @@ impl GamePose {
                 support: support[i],
             }
         });
+        // Exclude folded-back shin standing height only when neither leg is straight-standing
+        // (covers bilateral kneeling and half-kneeling without collapsing single-leg stance).
+        let shin_excluded =
+            shin_folded_out[0].max(shin_folded_out[1]) * knee_bent[0].min(knee_bent[1]);
+        let standing_gain = 0.5 * ((a_len[0] + b_len[0]) + (a_len[1] + b_len[1])) * scale;
+        let kneeling_gain = 0.5 * (a_len[0] + a_len[1]) * scale;
+        let gain = standing_gain + (kneeling_gain - standing_gain) * shin_excluded;
         if !torso_changed {
             let pair = if leg_valid[0] && leg_valid[1] {
                 sole_pair_adjustment(&legs, &self.points[1], &self.points[2])
@@ -239,10 +258,15 @@ impl GamePose {
         let ratio = torso_scale - gain / (chest + waist);
         let chest_ratio = ratio + p.chest_shift.0 / chest;
         let waist_ratio = ratio - p.chest_shift.0 / waist;
+        // Validate torso segment positivity against posture-independent worst-case gain so
+        // dynamic shin folding cannot cross the validity boundary and snap to physical pose.
+        let min_ratio = torso_scale - standing_gain.max(kneeling_gain) / (chest + waist);
         if !(leg_valid[0]
             && leg_valid[1]
             && chest > 0.0
             && waist > 0.0
+            && min_ratio + p.chest_shift.0 / chest > 0.0
+            && min_ratio - p.chest_shift.0 / waist > 0.0
             && chest_ratio > 0.0
             && waist_ratio > 0.0)
         {
@@ -552,7 +576,16 @@ impl Leg {
                 .normalize_or_zero()
                 .scale(length + knee * (pinned.length() - length));
         }
-        let knee_error = knee_target - thigh;
+        // Measure spine/knee conflict against the unshifted scaled thigh length so an
+        // attenuating knee_shift `(1 - knee)` does not induce a spurious `k * (1 - k)` hip dip.
+        let knee_error = if knee > 0.0 {
+            let reach_target = knee_target
+                .normalize_or_zero()
+                .scale(self.unshifted_thigh_len);
+            ((self.knee - root) - reach_target).scale(knee)
+        } else {
+            Span::ZERO
+        };
         let foot_error = shin_target - shin;
         // Blend the gain, not the tolerance: a small load change affects the whole spine.
         let fraction = |error: Span, weight: f32| {

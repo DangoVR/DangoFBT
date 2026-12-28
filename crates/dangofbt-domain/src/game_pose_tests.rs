@@ -1518,3 +1518,150 @@ fn lifted_side_by_side_legs_stay_uncrossed_at_ankles_while_crossed_and_kicks_rem
     let expected_x = lh.0[0] + (0.09 + 0.03) * 1.20;
     near(la.0[0], expected_x);
 }
+
+#[test]
+fn upright_kneeling_with_longer_game_legs_keeps_hip_steady_as_knee_support_loads() {
+    // Reproduces kneeling hip twitch: upright kneeling with leg_percent=110%..120%
+    // must not collapse the game hip back onto the physical hip as knee support varies 0..1.
+    let bones = rig([0.0; 4], [[0.0, -FRAC_PI_2]; 2], 0.0);
+    let phys_hip_y = bones[Hip.index()].tail.0[1];
+    let phys_knee = bones[LeftUpperLeg.index()].tail;
+    for percent in [110_u8, 120] {
+        let p = length(percent);
+        let expected_thigh_gain = 0.40 * (f32::from(percent) - 100.0) / 100.0;
+        let mut prev_hip_y = None::<f32>;
+        for step in 0..=20 {
+            let knee = step as f32 / 20.0;
+            let support = [GameSupport { knee, foot: 0.0 }; 2];
+            let pose = game_pose(&bones, [None; 2], support, p);
+            let hip_y = pose.points[0].tail.0[1];
+            let lift = hip_y - phys_hip_y;
+            assert!(
+                (lift - expected_thigh_gain).abs() < 0.005,
+                "leg={percent}% knee={knee:.2}: expected steady thigh lift {expected_thigh_gain:.4}, got {lift:.4}"
+            );
+            if let Some(prev) = prev_hip_y {
+                assert!(
+                    (hip_y - prev).abs() < 0.003,
+                    "leg={percent}% knee={knee:.2}: hip jumped {:.4} m",
+                    (hip_y - prev).abs()
+                );
+            }
+            if step == 20 {
+                let [_, game_knee, _] = pose.limbs[2].unwrap().unwrap();
+                assert!(
+                    game_knee.distance(phys_knee) < CONTACT_TOLERANCE,
+                    "leg={percent}% loaded knee drifted {:.4} m",
+                    game_knee.distance(phys_knee)
+                );
+            }
+            prev_hip_y = Some(hip_y);
+        }
+    }
+}
+
+#[test]
+fn single_leg_bend_half_kneeling_combined_shift_and_torso_boundary_stay_continuous() {
+    // 1. Single-leg standing with the lifted knee bending 0..90 deg must not collapse the hip.
+    let p_120 = GameProportions {
+        leg_percent: 120,
+        ..Default::default()
+    };
+    let single_support = [
+        GameSupport {
+            foot: 0.0,
+            knee: 0.0,
+        },
+        PLANTED,
+    ];
+    let straight_bones = rig([0.0; 4], [[0.0, 0.0], [0.0, 0.0]], 0.0);
+    let base_lift = game_pose(&straight_bones, [None; 2], single_support, p_120).points[0]
+        .tail
+        .0[1]
+        - straight_bones[Hip.index()].tail.0[1];
+    for deg in (0..=90).step_by(5) {
+        let bones = rig(
+            [0.0; 4],
+            [[0.0, -(deg as f32).to_radians()], [0.0, 0.0]],
+            0.0,
+        );
+        let lift = game_pose(&bones, [None; 2], single_support, p_120).points[0]
+            .tail
+            .0[1]
+            - bones[Hip.index()].tail.0[1];
+        assert!(
+            (lift - base_lift).abs() < 0.002,
+            "single-leg bend {deg} deg collapsed hip lift: {lift:.4} vs {base_lift:.4}"
+        );
+    }
+
+    // 2. Half-kneeling (left knee down, right front foot planted) stays steady as knee loads 0..1.
+    let half_kneel = rig([0.0; 4], [[0.0, -FRAC_PI_2], [FRAC_PI_2, 0.0]], 0.0);
+    let mut prev_hk = None::<f32>;
+    for step in 0..=20 {
+        let k = step as f32 / 20.0;
+        let support = [
+            GameSupport { foot: 0.0, knee: k },
+            GameSupport {
+                foot: 1.0,
+                knee: 0.0,
+            },
+        ];
+        let lift = game_pose(&half_kneel, [None; 2], support, p_120).points[0]
+            .tail
+            .0[1]
+            - half_kneel[Hip.index()].tail.0[1];
+        if let Some(prev) = prev_hk {
+            assert!(
+                (lift - prev).abs() < 0.003,
+                "half-kneeling k={k:.2}: hip jumped {prev:.4} -> {lift:.4}"
+            );
+        }
+        assert!(
+            (lift - 0.08).abs() < 0.005,
+            "half-kneeling k={k:.2}: unexpected hip lift {lift:.4}"
+        );
+        prev_hk = Some(lift);
+    }
+
+    // 3. Combined leg_percent=120% + knee_shift=+40 mm in upright kneeling has no mid-load dip.
+    let kneel_bones = rig([0.0; 4], [[0.0, -FRAC_PI_2]; 2], 0.0);
+    let p_combo = GameProportions {
+        leg_percent: 120,
+        knee_shift: Metres(0.04),
+        ..Default::default()
+    };
+    let mut min_lift = f32::INFINITY;
+    let mut max_lift = f32::NEG_INFINITY;
+    for step in 0..=20 {
+        let k = step as f32 / 20.0;
+        let support = [GameSupport { foot: 0.0, knee: k }; 2];
+        let lift = game_pose(&kneel_bones, [None; 2], support, p_combo).points[0]
+            .tail
+            .0[1]
+            - kneel_bones[Hip.index()].tail.0[1];
+        min_lift = min_lift.min(lift);
+        max_lift = max_lift.max(lift);
+    }
+    assert!(
+        max_lift - min_lift < 0.004,
+        "combined leg+knee_shift kneeling dipped {:.1} mm ({min_lift:.4}..{max_lift:.4})",
+        (max_lift - min_lift) * 1000.0
+    );
+
+    // 4. Invalid standing torso proportions stay invalid across knee flexion (no 1-deg snap).
+    let p_edge = GameProportions {
+        leg_percent: 125,
+        torso_percent: 80,
+        chest_shift: Metres(0.09),
+        ..Default::default()
+    };
+    for deg in [0_u32, 58, 59, 60, 90] {
+        let bones = rig([0.0; 4], [[FRAC_PI_2, -(deg as f32).to_radians()]; 2], 0.0);
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p_edge);
+        assert!(
+            pose.limbs[2].is_err() && pose.limbs[3].is_err(),
+            "deg={deg}: invalid torso proportions snapped active"
+        );
+    }
+}
