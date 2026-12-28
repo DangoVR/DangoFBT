@@ -456,6 +456,11 @@ impl World {
         let prev_step_status = self.calibration.resets.step_mounting.status();
         let prev_step_progress = self.calibration.resets.step_mounting.progress();
         let prev_height_status = self.calibration.height.status();
+        let prev_setup_tap = self.calibration.tap_detector.last_setup_tap();
+        self.calibration.tap_detector.advance(at);
+        if self.calibration.tap_detector.last_setup_tap() != prev_setup_tap {
+            self.bump_calibration_status();
+        }
         if let Some(kind) = self.calibration.tap_detector.take_due_reset(at) {
             let reset = match kind {
                 super::tap_detection::TapResetKind::Yaw => ResetKind::Yaw,
