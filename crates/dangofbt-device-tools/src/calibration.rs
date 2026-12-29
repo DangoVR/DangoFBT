@@ -24,7 +24,7 @@ use crate::device_mgmt::Radio;
 pub use direct::{DirectConsole, DirectTracker};
 
 const EXECUTION: Duration = Duration::from_secs(180);
-const TAIL: Duration = Duration::from_secs(20);
+const STORAGE_TAIL: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(50);
 
 pub struct SlimeNrfCalibrationEngine {
@@ -91,8 +91,13 @@ impl State {
             Observation::Radio(event) => wireless::observe(self, event),
             Observation::Console(line) => direct::observe(self, &line),
         }
-        if !terminal && self.terminal() {
-            self.deadline = now + TAIL;
+        if matches!(
+            self.snapshot.stage,
+            Stage::Failed { .. } | Stage::Rejected { .. } | Stage::AppliedWithStorageWarning
+        ) {
+            self.done = true;
+        } else if !terminal && matches!(self.snapshot.stage, Stage::Applied) {
+            self.deadline = now + STORAGE_TAIL;
         }
     }
 

@@ -196,6 +196,8 @@ pub(super) fn observe(state: &mut State, raw: TrackerEvent) {
         return;
     }
     let accepted = state.snapshot.evidence.tracker_accepted;
+    let storage_warning =
+        phase == 18 && detail == 18 && matches!(action, Action::Begin | Action::Step);
     if let Some(cursor) = &state.cursor {
         if accepted && cursor.boot != event.boot_nonce {
             state.uncertain("Tracker restarted");
@@ -203,6 +205,15 @@ pub(super) fn observe(state: &mut State, raw: TrackerEvent) {
         }
         if cursor.boot == event.boot_nonce {
             let same_operation = cursor.operation == operation_id;
+            if accepted && storage_warning {
+                if same_operation && (!state.terminal() || state.snapshot.evidence.applied) {
+                    state.snapshot.evidence.storage_warning = true;
+                    if state.snapshot.evidence.applied {
+                        state.applied();
+                    }
+                }
+                return;
+            }
             if !cursor.newer(event) || (accepted && !same_operation) {
                 return;
             }
@@ -242,12 +253,6 @@ pub(super) fn observe(state: &mut State, raw: TrackerEvent) {
     {
         state.uncertain("Tracker requested another axis");
         return;
-    }
-    if phase == 18 && detail == 18 {
-        state.snapshot.evidence.storage_warning = true;
-        if state.snapshot.evidence.applied {
-            state.applied();
-        }
     }
     if state.terminal() {
         return;

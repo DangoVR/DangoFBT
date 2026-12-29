@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dangofbt_host_core::{
     DeviceOperation, DeviceOperationCoordinator, SensorAxis, SensorCalibrationProvider,
@@ -159,15 +159,136 @@ fn requires_fresh_acceptance_and_matching_operation_through_storage_tail() {
     let end = s.deadline - std::time::Duration::from_secs(1);
     s.record(super::Observation::Radio(event(1, 0x14, 16, 0)), end);
     assert_eq!(s.snapshot.stage, Stage::Applied);
-    let late = end + std::time::Duration::from_secs(19);
+    let late = end + std::time::Duration::from_secs(2);
     assert!(s.wait_time(late).is_some());
     s.record(super::Observation::Radio(event(2, 3, 18, 18)), late);
-    assert!(
-        s.wait_time(end + std::time::Duration::from_secs(20))
-            .is_none()
-    );
+    assert!(s.wait_time(late).is_none());
     assert_eq!(s.snapshot.stage, Stage::AppliedWithStorageWarning);
     assert!(s.snapshot.evidence.applied && s.snapshot.evidence.storage_warning);
+
+    let mut clean = state(Kind::GyroZro);
+    let at = Instant::now();
+    clean.record(super::Observation::Radio(event(1, 1, 1, 0)), at);
+    clean.record(super::Observation::Radio(event(2, 0x14, 16, 0)), at);
+    assert_eq!(clean.snapshot.stage, Stage::Applied);
+    assert!(
+        clean
+            .wait_time(at + std::time::Duration::from_secs(2))
+            .is_some()
+    );
+    assert!(
+        clean
+            .wait_time(at + std::time::Duration::from_secs(3))
+            .is_none()
+    );
+    assert_eq!(clean.snapshot.stage, Stage::Applied);
+}
+
+#[test]
+fn out_of_order_storage_warning_does_not_drop_delayed_outcome() {
+    let at = Instant::now();
+
+    let mut applied_after_warning = state(Kind::GyroZro);
+    applied_after_warning.record(super::Observation::Radio(event(1, 1, 1, 0)), at);
+    let mut wrong_op_warning = event(3, 3, 18, 18);
+    wrong_op_warning.record[11] = 4;
+    applied_after_warning.record(super::Observation::Radio(wrong_op_warning), at);
+    assert!(!applied_after_warning.snapshot.evidence.storage_warning);
+    applied_after_warning.record(super::Observation::Radio(event(3, 3, 18, 18)), at);
+    assert!(applied_after_warning.snapshot.evidence.storage_warning);
+    assert_eq!(applied_after_warning.snapshot.stage, Stage::Accepted);
+    assert!(applied_after_warning.wait_time(at).is_some());
+    applied_after_warning.record(super::Observation::Radio(event(2, 0x14, 16, 0)), at);
+    assert_eq!(
+        applied_after_warning.snapshot.stage,
+        Stage::AppliedWithStorageWarning
+    );
+    assert!(
+        applied_after_warning.snapshot.evidence.applied
+            && applied_after_warning.snapshot.evidence.storage_warning
+    );
+    assert_eq!(applied_after_warning.wait_time(at), None);
+
+    let mut failed_after_warning = state(Kind::GyroZro);
+    failed_after_warning.record(super::Observation::Radio(event(1, 1, 1, 0)), at);
+    failed_after_warning.record(super::Observation::Radio(event(3, 3, 18, 18)), at);
+    failed_after_warning.record(super::Observation::Radio(event(2, 0x24, 15, 5)), at);
+    assert!(matches!(
+        failed_after_warning.snapshot.stage,
+        Stage::Failed { .. }
+    ));
+    assert_eq!(failed_after_warning.wait_time(at), None);
+
+    let mut delayed_warning = state(Kind::GyroZro);
+    delayed_warning.record(super::Observation::Radio(event(1, 1, 1, 0)), at);
+    delayed_warning.record(super::Observation::Radio(event(3, 0x14, 16, 0)), at);
+    assert_eq!(delayed_warning.snapshot.stage, Stage::Applied);
+    delayed_warning.record(super::Observation::Radio(event(2, 3, 18, 18)), at);
+    assert_eq!(
+        delayed_warning.snapshot.stage,
+        Stage::AppliedWithStorageWarning
+    );
+    assert_eq!(delayed_warning.wait_time(at), None);
+
+    let radio = TestRadio::new();
+    let engine = Engine::from_radio(radio.clone());
+    let coordinator = DeviceOperationCoordinator::new();
+    let start = engine
+        .start_calibration(&coordinator, target(), Kind::GyroZro)
+        .unwrap();
+    radio.publish(event(1, 1, 1, 0));
+    radio.publish(event(3, 3, 18, 18));
+    radio.publish(event(2, 0x14, 16, 0));
+    engine.sessions.lock().unwrap()[0]
+        .worker
+        .take()
+        .unwrap()
+        .join()
+        .unwrap();
+    let done = engine.calibration_session(start.session_id).unwrap();
+    assert!(!done.observing);
+    assert_eq!(done.stage, Stage::AppliedWithStorageWarning);
+    assert!(done.evidence.applied && done.evidence.storage_warning);
+    assert!(
+        coordinator
+            .try_acquire_receiver("rx", DeviceOperation::Pairing)
+            .is_ok()
+    );
+}
+
+#[test]
+fn terminal_stages_release_immediately_except_clean_applied_storage_tail() {
+    let now = Instant::now();
+
+    let mut rejected = state(Kind::GyroZro);
+    rejected.record(super::Observation::Radio(event(1, 0x25, 0, 1)), now);
+    assert!(matches!(rejected.snapshot.stage, Stage::Rejected { .. }));
+    assert_eq!(rejected.wait_time(now), None);
+
+    let mut failed = state(Kind::GyroZro);
+    failed.record(super::Observation::Radio(event(1, 1, 1, 0)), now);
+    failed.record(super::Observation::Radio(event(2, 0x24, 15, 5)), now);
+    assert!(matches!(failed.snapshot.stage, Stage::Failed { .. }));
+    assert_eq!(failed.wait_time(now), None);
+
+    let mut warned = state(Kind::GyroZro);
+    warned.record(super::Observation::Radio(event(1, 1, 1, 0)), now);
+    warned.record(super::Observation::Radio(event(2, 0x14, 16, 0)), now);
+    warned.record(super::Observation::Radio(event(3, 3, 18, 18)), now);
+    assert_eq!(warned.snapshot.stage, Stage::AppliedWithStorageWarning);
+    assert_eq!(warned.wait_time(now), None);
+
+    let mut applied = state(Kind::GyroZro);
+    applied.record(super::Observation::Radio(event(1, 1, 1, 0)), now);
+    applied.record(super::Observation::Radio(event(2, 0x14, 16, 0)), now);
+    assert_eq!(applied.snapshot.stage, Stage::Applied);
+    assert_eq!(applied.wait_time(now), Some(Duration::from_millis(50)));
+    assert_eq!(
+        applied.wait_time(now + Duration::from_millis(2999)),
+        Some(Duration::from_millis(1))
+    );
+    assert_eq!(applied.wait_time(now + Duration::from_secs(3)), None);
+    assert_eq!(applied.snapshot.stage, Stage::Applied);
 }
 
 #[test]
@@ -320,24 +441,34 @@ fn lost_receiver_ack_does_not_hide_later_tracker_evidence() {
     let radio = TestRadio::new();
     *radio.timeout.lock().unwrap() = true;
     let engine = Engine::from_radio(radio.clone());
+    let coordinator = DeviceOperationCoordinator::new();
     let start = engine
-        .start_calibration(&DeviceOperationCoordinator::new(), target(), Kind::GyroZro)
+        .start_calibration(&coordinator, target(), Kind::GyroZro)
         .unwrap();
     assert!(matches!(start.stage, Stage::Uncertain { .. }));
     assert!(start.observing);
     radio.publish(event(1, 1, 1, 0));
     radio.publish(event(2, 0x14, 16, 0));
     radio.publish(event(3, 3, 18, 18));
-    radio.flush();
-    let tail = engine.calibration_session(start.session_id).unwrap();
-    assert!(tail.observing);
-    assert_eq!(tail.stage, Stage::AppliedWithStorageWarning);
-    let stopped = engine.stop_observation(start.session_id).unwrap();
-    assert_eq!(stopped.stage, tail.stage);
-    assert_eq!(stopped.evidence, tail.evidence);
-    assert!(!stopped.observing);
-    assert!(!stopped.evidence.write_receipt);
-    assert!(stopped.evidence.tracker_accepted && stopped.evidence.applied);
+    engine.sessions.lock().unwrap()[0]
+        .worker
+        .take()
+        .unwrap()
+        .join()
+        .unwrap();
+    let done = engine.calibration_session(start.session_id).unwrap();
+    assert!(!done.observing);
+    assert_eq!(done.stage, Stage::AppliedWithStorageWarning);
+    assert!(!done.evidence.write_receipt);
+    assert!(
+        done.evidence.tracker_accepted && done.evidence.applied && done.evidence.storage_warning
+    );
+    assert!(
+        coordinator
+            .try_acquire_receiver("rx", DeviceOperation::Pairing)
+            .is_ok()
+    );
+    assert_eq!(engine.stop_observation(start.session_id).unwrap(), done);
 }
 
 #[test]
@@ -403,7 +534,7 @@ fn stopping_applied_tail_or_ack_timeout_frees_receiver_for_another_tracker() {
 }
 
 #[test]
-fn stopping_a_rejection_or_failure_tail_preserves_the_reason() {
+fn rejection_or_failure_stops_observing_automatically_and_preserves_the_reason() {
     for rejected in [false, true] {
         let radio = TestRadio::new();
         let engine = Engine::from_radio(radio.clone());
@@ -417,20 +548,24 @@ fn stopping_a_rejection_or_failure_tail_preserves_the_reason() {
             radio.publish(event(1, 1, 1, 0));
             radio.publish(event(2, 0x24, 15, 5));
         }
-        radio.flush();
-        let mut tail = engine.calibration_session(start.session_id).unwrap();
-        assert!(tail.observing);
+        engine.sessions.lock().unwrap()[0]
+            .worker
+            .take()
+            .unwrap()
+            .join()
+            .unwrap();
+        let end = engine.calibration_session(start.session_id).unwrap();
+        assert!(!end.observing);
         assert!(matches!(
-            (&tail.stage, rejected),
+            (&end.stage, rejected),
             (Stage::Rejected { .. }, true) | (Stage::Failed { .. }, false)
         ));
-        tail.observing = false;
-        assert_eq!(engine.stop_observation(start.session_id).unwrap(), tail);
         assert!(
             coordinator
                 .try_acquire_receiver("rx", DeviceOperation::Pairing)
                 .is_ok()
         );
+        assert_eq!(engine.stop_observation(start.session_id).unwrap(), end);
     }
 }
 
