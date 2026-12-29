@@ -71,7 +71,7 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "label" | "icon" | 
 
 /** A square action with a required accessible name. */
 export function IconButton(props: IconButtonProps) {
-  const [own, rest] = split(props, ["variant", "size", "class", "icon", "disabled", "busy", "ref"]);
+  const [own, rest] = split(props, ["variant", "size", "class", "icon", "iconTone", "disabled", "busy", "ref"]);
   let viewRef: ViewRef | undefined;
   cleanup(registerFocusable({
     getRef: () => viewRef,
@@ -94,7 +94,7 @@ export function IconButton(props: IconButtonProps) {
       <Icon
         name={own.busy ? "loader" : own.icon}
         size={iconSize[own.size ?? "md"]}
-        tone={variants[own.variant ?? "ghost"].tone}
+        tone={own.iconTone ?? variants[own.variant ?? "ghost"].tone}
         class={own.busy ? "motion-safe:animate-spin" : undefined}
       />
     </BaseButton>

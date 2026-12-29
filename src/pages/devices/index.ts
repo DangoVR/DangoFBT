@@ -1,6 +1,10 @@
 export { DevicesWorkspacePage, type DevicesWorkspacePageProps, type DevicesWorkspaceTab } from "./DevicesWorkspacePage";
 export { DevicesOverviewTab, type DevicesOverviewTabProps } from "./DevicesOverviewTab";
 export { PairingDialog, type PairingDialogProps } from "./PairingDialog";
+export {
+  ReceiverBatchCommandsDialog,
+  type ReceiverBatchCommandsDialogProps,
+} from "./ReceiverBatchCommandsDialog";
 export { ChannelPanel, type ChannelPanelProps } from "./ChannelPanel";
 export { RssiScanChart, type RssiScanChartProps } from "./RssiScanChart";
 export {

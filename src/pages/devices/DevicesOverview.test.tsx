@@ -22,9 +22,10 @@ const receiver: ReceiverManagementSnapshot = {
     trackerEvents: true, firmwareUpdate: "none",
     actions: { reboot: true, enterDfu: true, clearAllPairings: true, relayDiag: true },
     remoteTrackerCommands: {
-      identify: true, unpair: true, scanImu: true, fusionReset: true, calZro: true, calAccel: true,
+      identify: true, unpair: false, scanImu: true, fusionReset: true, calZro: true, calAccel: true,
       calGyroSens: true, magToggle: true, magCal: true, magAuto: true, tcalSettings: true, tcalHeat: true,
       resetScopes: true, enterDfuUf2: true, enterDfuBle: true, womSleep: true, womTimeout: true, shutdown: true, reboot: true,
+      testMode: true, tdma: true, meow: true,
     },
   },
 };
@@ -34,7 +35,7 @@ const tracker: TrackerManagementSnapshot = {
   target: { wireless: { ...paired, receiverSerial: receiver.serial } },
   capabilities: {
     family: "slimeNrfCustom", link: { wirelessViaReceiver: { receiverSerial: receiver.serial, slot: paired.slot } },
-    identify: true, forget: true, unpair: true, scanImu: true, wifiProvisioning: false,
+    identify: true, forget: true, unpair: false, scanImu: true, wifiProvisioning: false,
     power: { womSleep: true, womTimeout: true, shutdown: true, reboot: true },
     calibrations: {
       zro: "available", accel18pose: "available", gyroSensAuto: "available", gyroSensManual: "available",
@@ -44,6 +45,7 @@ const tracker: TrackerManagementSnapshot = {
     resets: { zro: true, acc: true, bat: true, mag: false, tcal: true, fusion: true, factoryReset: false },
     firmwareUpdate: { esbApp: true, esbBootloader: true, uf2: "requiresWiredUsb", espSerial: "unsupported", espArduinoOta: "unsupported" },
     enterDfu: { uf2: true, ble: false },
+    debug: { testMode: true, tdma: true, meow: true },
   },
 };
 const live: TrackerSummary = {
@@ -76,10 +78,12 @@ function Fixture() {
   const developer = signal(false);
   const trackers = signal<readonly TrackerSummary[]>([live]);
   const dongles = signal<readonly DongleSummary[]>([]);
+  const velocities = signal<Record<string, number>>({});
   cleanup(host.on<readonly DongleSummary[]>("dongles", (rows) => dongles.set(rows)));
   cleanup(host.on<readonly TrackerSummary[]>("trackers", (rows) => trackers.set(rows)));
   cleanup(host.on<readonly TrackerSummary[]>("nextTrackers", (rows) => setTimeout(() => trackers.set(rows), 1000)));
   cleanup(host.on<boolean>("developer", (enabled) => developer.set(enabled)));
+  cleanup(host.on<Record<string, number>>("velocities", (next) => velocities.set(next)));
   let inspections = 0;
   const actions: unknown[] = [];
   const record = (action: unknown) => {
@@ -166,6 +170,7 @@ function Fixture() {
     <If when={visible()}>
       <DevicesWorkspacePage
         controller={controller} t={t} trackers={trackers()} dongles={dongles()} developerMode={developer()}
+        velocityFor={(id) => velocities()[id] ?? 0}
         metadata={{ dongles: { RX42: { customName: "Desk receiver" } }, trackers: { [paired.persistentId]: { customName: "Left ankle" } } }}
         activeTab={tab()} onTabChange={(value) => tab.set(value)}
         onOpenDongle={(id) => void record({ dongle: id })} onOpenTracker={(id) => void record({ tracker: id })}
@@ -367,26 +372,178 @@ if (host.params.devicesFixture) {
     expect(app.shows(feedback)).toBe(false);
   });
 
-  test("Paired rows identify directly but name the tracker before sleep or unpair", async () => {
+  test("Paired rows identify directly, hide single-tracker unpair, and confirm sleep or shutdown by name", async () => {
     const app = await workspace();
     await app.press(`id:devices-paired-identify-${paired.persistentId}`);
     expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }]);
-    for (const action of ["sleep", "unpair"]) {
+    const menu = `id:devices-paired-more-${paired.persistentId}`;
+    await app.press(menu);
+    expect(app.shows(`id:devices-paired-unpair-${paired.persistentId}`)).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows(`id:devices-paired-sleep-${paired.persistentId}`));
+    for (const [action, warning, cmd] of [
+      ["sleep", "devices-sleep-warning Left ankle", "enterWomSleep"],
+      ["shutdown", "devices-shutdown-tracker-warning Left ankle", "shutdown"],
+    ] as const) {
       const button = `id:devices-paired-${action}-${paired.persistentId}`;
       app.onDialog(() => "settings-profiles-cancel");
       const count = commands(app).length;
-      const menu = `id:devices-paired-more-${paired.persistentId}`;
       expect(app.shows(button)).toBe(false);
       await app.press(menu);
       await app.press(button);
       expect(app.shows(button)).toBe(false);
-      expect(app.dialogs().at(-1)?.message).toContain(`devices-${action}-warning Left ankle`);
+      expect(app.dialogs().at(-1)?.message).toContain(warning);
       expect(commands(app)).toHaveLength(count);
       app.onDialog(() => `devices-${action}`);
       await app.press(menu);
       await app.press(button);
-      expect(commands(app)[count]).toEqual({ tracker: { target: tracker.target, action: action === "sleep" ? "enterWomSleep" : "unpair" } });
+      expect(commands(app)[count]).toEqual({ tracker: { target: tracker.target, action: cmd } });
     }
+  });
+
+  test("Shut down all confirms active-only deep sleep for single and multiple trackers", async () => {
+    const app = await workspace();
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
+    const sleeping = { ...otherLive, status: { kind: "Active", status: "Sleeping" } };
+    await app.host.send("trackers", [live, sleeping]);
+    expect(app.shows("devices-shutdown-all 1")).toBe(true);
+    app.onDialog(() => "settings-profiles-cancel");
+    await app.press("id:devices-shutdown-all-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-shutdown-tracker-warning Left ankle");
+    expect(commands(app)).toEqual([]);
+    await app.host.send("trackers", [live, otherLive]);
+    expect(app.shows("devices-shutdown-all 2")).toBe(true);
+    app.onDialog(() => "devices-shutdown");
+    await app.press("id:devices-shutdown-all-RX42");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-shutdown-all-warning 2");
+    expect(commands(app)).toEqual([{ targets: [tracker.target, second.target], action: "shutdown" }]);
+    await app.host.send("trackers", [sleeping]);
+    expect(app.enabled("id:devices-shutdown-all-RX42")).toBe(false);
+  });
+
+  test("ReceiverBatchCommandsDialog runs sticky-all test mode with zero online trackers and subset debug/shutdown commands", async () => {
+    const app = await workspace();
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
+    await app.host.send("trackers", []);
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+    expect(app.shows("id:batch-no-online")).toBe(true);
+    expect(app.shows("id:batch-test-mode-all-note")).toBe(true);
+    expect(app.enabled("id:batch-test-mode-enable")).toBe(true);
+    expect(app.enabled("id:batch-test-mode-disable")).toBe(true);
+    await app.press("id:batch-test-mode-tps-200");
+    await app.press("id:batch-test-mode-enable");
+    expect(app.texts("id:batch-feedback")[0]).toContain("devices-batch-test-all-sent");
+    await app.press("id:batch-test-mode-disable");
+    expect(commands(app)).toEqual([
+      { receiver: { receiverSerial: "RX42", action: { setAllTestMode: { enabled: true, tps: 200 } } } },
+      { receiver: { receiverSerial: "RX42", action: { setAllTestMode: { enabled: false, tps: null } } } },
+    ]);
+
+    await app.host.send("trackers", [live, otherLive]);
+    expect(app.shows("id:batch-no-online")).toBe(false);
+    expect(app.texts("id:batch-target-summary")[0]).toBe("devices-batch-target-all 2");
+    await app.press(`id:batch-target-${other.persistentId}`);
+    expect(app.shows("id:batch-test-mode-all-note")).toBe(false);
+    expect(app.texts("id:batch-target-summary")[0]).toBe("devices-batch-target-selected 1 2");
+    await app.press("id:batch-test-mode-tps-100");
+    await app.press("id:batch-test-mode-enable");
+    await app.press("id:batch-meow");
+    await app.press("id:batch-tdma-on");
+    app.onDialog(() => "settings-profiles-cancel");
+    await app.press("id:batch-tdma-off");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-tdma-off-warning");
+    app.onDialog(() => "devices-tdma");
+    await app.press("id:batch-tdma-off");
+    app.onDialog(() => "devices-shutdown");
+    await app.press("id:batch-shutdown");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-receiver-shutdown-one-warning Desk receiver Left ankle");
+    expect(commands(app).slice(2)).toEqual([
+      { targets: [tracker.target], action: { setTestMode: { enabled: true, tps: 100 } } },
+      { targets: [tracker.target], action: "meow" },
+      { targets: [tracker.target], action: { setTdma: { enabled: true } } },
+      { targets: [tracker.target], action: { setTdma: { enabled: false } } },
+      { targets: [tracker.target], action: "shutdown" },
+    ]);
+    await app.press("id:batch-close");
+    expect(app.shows("id:receiver-batch-dialog")).toBe(false);
+  });
+
+  test("ReceiverBatchCommandsDialog filters calibration reset targets by every selected scope", async () => {
+    const app = await workspace();
+    const magTracker: TrackerManagementSnapshot = {
+      ...second,
+      capabilities: {
+        ...second.capabilities,
+        resets: { ...second.capabilities.resets, mag: true },
+      },
+    };
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, magTracker] });
+    await app.host.send("trackers", [live, otherLive]);
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+
+    await app.press("id:batch-reset-zro");
+    expect(app.shows("id:batch-reset-mag-eligible")).toBe(false);
+    expect(app.enabled("id:batch-reset-cal")).toBe(true);
+
+    await app.press("id:batch-reset-mag");
+    expect(app.texts("id:batch-reset-mag-eligible")[0]).toBe("devices-batch-mag-eligible 1");
+    expect(app.enabled("id:batch-reset-cal")).toBe(true);
+
+    app.onDialog(() => "devices-cal-reset-confirm");
+    await app.press("id:batch-reset-cal");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-cal-reset-warning");
+    expect(app.dialogs().at(-1)?.message).not.toContain("devices-batch-reset-cal-warning");
+    expect(commands(app)).toEqual([
+      { targets: [magTracker.target], action: { resetCalibration: { scopes: ["zro", "mag"] } } },
+    ]);
+
+    // Selecting only the non-mag tracker disables reset and shows 0 eligible.
+    await app.press(`id:batch-target-${other.persistentId}`);
+    expect(app.texts("id:batch-reset-mag-eligible")[0]).toBe("devices-batch-mag-eligible 0");
+    expect(app.enabled("id:batch-reset-cal")).toBe(false);
+  });
+
+  test("ReceiverBatchCommandsDialog prunes offline custom selections so reconnecting trackers do not resurrect", async () => {
+    const app = await workspace();
+    await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
+    await app.host.send("trackers", [live, otherLive]);
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+
+    // Deselect second tracker so custom selection contains only the first tracker.
+    await app.press(`id:batch-target-${other.persistentId}`);
+    expect(app.texts("id:batch-target-summary")[0]).toBe("devices-batch-target-selected 1 2");
+    expect(app.accessibility(`id:batch-target-${paired.persistentId}`)?.checked).toBe("true");
+
+    // Take the first tracker offline; custom selection prunes it.
+    await app.host.send("trackers", [otherLive]);
+    expect(app.texts("id:batch-target-summary")[0]).toBe("devices-batch-target-selected 0 1");
+    expect(app.enabled("id:batch-target-clear")).toBe(false);
+    expect(app.enabled("id:batch-identify")).toBe(false);
+
+    // Reconnecting the first tracker keeps it unchecked instead of resurrecting selection.
+    await app.host.send("trackers", [live, otherLive]);
+    expect(app.texts("id:batch-target-summary")[0]).toBe("devices-batch-target-selected 0 2");
+    expect(app.accessibility(`id:batch-target-${paired.persistentId}`)?.checked).toBe("false");
+    expect(app.enabled("id:batch-identify")).toBe(false);
+  });
+
+  test("DevicesOverviewTab applies movement glow style when velocityFor reports motion", async () => {
+    const app = await workspace();
+    const rowId = `id:devices-tracker-${paired.persistentId}`;
+    await app.waitFor(rowId);
+    const ringColor = `${DANGOFBT_THEMES["dango-dark"].colors.ring.toLowerCase()}ff`;
+    expect(app.viewStyle(rowId)?.boxShadow).toBeFalsy();
+    expect(app.viewStyle(rowId)?.borderColors?.[0]?.toLowerCase()).not.toBe(ringColor);
+    await app.host.send("velocities", { [paired.persistentId]: 0.75 });
+    const moving = app.viewStyle(rowId);
+    expect(moving?.borderColors?.[0]?.toLowerCase()).toBe(ringColor);
+    expect(moving?.boxShadow?.length).toBe(1);
+    await app.host.send("velocities", { [paired.persistentId]: 0 });
+    expect(app.viewStyle(rowId)?.boxShadow).toBeFalsy();
+    expect(app.viewStyle(rowId)?.borderColors?.[0]?.toLowerCase()).not.toBe(ringColor);
   });
 
   test("Legacy and clear-only v3 receivers explain pairing limits without unsupported controls", async () => {
@@ -395,12 +552,15 @@ if (host.params.devicesFixture) {
       ...receiver, capabilities: {
         ...receiver.capabilities, family: "slimeNrfLegacy", pairing: "physicalButtonOnly", channel: "none",
         rssiScan: "unsupported", autoChannel: "unsupported", actions: { reboot: false, enterDfu: false, relayDiag: false, clearAllPairings: false },
-        remoteTrackerCommands: { ...receiver.capabilities.remoteTrackerCommands, identify: false, womSleep: false },
+        remoteTrackerCommands: {
+          ...receiver.capabilities.remoteTrackerCommands,
+          identify: false, womSleep: false, shutdown: false,
+        },
       },
     };
     await update(app, legacy);
     expect(app.shows("devices-pair-physical")).toBe(true);
-    for (const action of ["pair", "channel", "more", "identify-all", "sleep-all"]) {
+    for (const action of ["pair", "channel", "more", "identify-all", "sleep-all", "shutdown-all"]) {
       expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
     }
     await update(app, { ...legacy, capabilities: {
@@ -578,7 +738,7 @@ if (host.params.devicesFixture) {
     test(`Narrow receiver and tracker controls fit at ${fontScale * 100}% text size`, async () => {
       const app = await workspace({ labels: {
         "overlay-details": "Details", "dongle-status-connected": "Connected",
-        "devices-identify": "Identify", "devices-sleep": "Sleep", "devices-unpair": "Unpair",
+        "devices-identify": "Identify", "devices-sleep": "Sleep", "devices-shutdown": "Shut down",
       } }, true, { fontScale });
       const menu = app.layout("id:devices-more-RX42")!;
       const details = app.layout("id:devices-details-RX42")!;
@@ -592,7 +752,7 @@ if (host.params.devicesFixture) {
         expect(button.height).toBeGreaterThanOrEqual(48);
       }
       await app.press(`id:devices-paired-more-${paired.persistentId}`);
-      for (const id of ["sleep", "unpair"]) {
+      for (const id of ["sleep", "shutdown"]) {
         const button = app.layout(`id:devices-paired-${id}-${paired.persistentId}`)!;
         expect(button.clipped).toBe(false);
         expect(button.height).toBeGreaterThanOrEqual(48);

@@ -59,6 +59,9 @@ export interface RemoteTrackerCommands extends TrackerPower {
   readonly resetScopes: boolean;
   readonly enterDfuUf2: boolean;
   readonly enterDfuBle: boolean;
+  readonly testMode: boolean;
+  readonly tdma: boolean;
+  readonly meow: boolean;
 }
 
 export type ReceiverUpdateSupport =
@@ -135,6 +138,12 @@ export interface DfuSupport {
   readonly ble: boolean;
 }
 
+export interface TrackerDebugSupport {
+  readonly testMode: boolean;
+  readonly tdma: boolean;
+  readonly meow: boolean;
+}
+
 export interface TrackerCapabilities {
   readonly family: ProtocolFamily;
   readonly link: TrackerLinkKind;
@@ -147,6 +156,7 @@ export interface TrackerCapabilities {
   readonly resets: TrackerResets;
   readonly firmwareUpdate: TrackerUpdateSupport;
   readonly enterDfu: DfuSupport;
+  readonly debug: TrackerDebugSupport;
   readonly wifiProvisioning: boolean;
 }
 
@@ -241,6 +251,7 @@ export type ReceiverAction =
   | { readonly clearChannel: { readonly scope: ChannelScope } }
   | "startRssiScan"
   | { readonly setAutoChannel: Toggle }
+  | { readonly setAllTestMode: { readonly enabled: boolean; readonly tps?: number | null } }
   | "reboot" | "enterDfu" | "relayDiagnostics";
 
 export type CalibrationResetScope = "zro" | "acc" | "bat" | "mag" | "tcal";
@@ -259,7 +270,10 @@ export type TrackerAction =
   | { readonly resetCalibration: { readonly scopes: readonly CalibrationResetScope[] } }
   | "factoryReset"
   | { readonly setTcal: { readonly setting: TcalSetting; readonly enabled: boolean } }
-  | { readonly enterDfu: { readonly mode: TrackerDfuMode } };
+  | { readonly enterDfu: { readonly mode: TrackerDfuMode } }
+  | { readonly setTestMode: { readonly enabled: boolean; readonly tps?: number | null } }
+  | { readonly setTdma: Toggle }
+  | "meow";
 
 export type DeviceActionOutcome = "dispatched" | "accepted" | "complete" | { readonly womTimeout: WomTimeout };
 

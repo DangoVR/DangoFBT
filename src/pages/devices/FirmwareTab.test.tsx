@@ -95,6 +95,8 @@ function Fixture() {
     batteryPct: batteryFraction,
   });
   const trackers = signal(rows);
+  const velocities = signal<Record<string, number>>({});
+  cleanup(host.on<Record<string, number>>("velocities", (next) => velocities.set(next)));
   let awake = false;
   let receiverOnline = !host.params.reconnect;
   let rightDevice: FirmwareCandidateSnapshot | null = right;
@@ -304,7 +306,9 @@ function Fixture() {
   return (
     <View class="flex-1 bg-background">
       <If when={visible()}>
-        <FirmwareTab controller={controller} trackers={trackers()} t={t} metadata={{
+        <FirmwareTab controller={controller} trackers={trackers()} t={t}
+          velocityFor={(id) => velocities()[id] ?? 0}
+          metadata={{
           trackers: {
             [paired.persistentId]: { customName: "Right knee" },
             left: { customName: "Left foot", firmwareDate: "2026-12-20", buildTime: "09:10", bootloaderVersion: "0.10.0", firmwareSize: 410 * 1024 },
@@ -1409,5 +1413,43 @@ if (host.params.fixture) {
     const count = sent(app, "refresh").length;
     await app.clock!.runFor(1100);
     expect(sent(app, "refresh").length).toBe(count);
+  });
+
+  test("wireless tracker cards highlight on movement while idle trackers and receivers stay unhighlighted", async () => {
+    const app = await launch({ wifi: true });
+    await app.waitFor("id:fw-target-left");
+    await app.waitFor("id:fw-target-ESP1");
+
+    for (const id of ["id:fw-target-left", "id:fw-target-right", "id:fw-target-RX1", "id:fw-target-ESP1"]) {
+      expect(app.viewStyle(id)?.boxShadow).toBeFalsy();
+    }
+
+    await app.host.send("velocities", { left: 0.8, RX1: 0.9, "udp:ESP1:0": 0.7 });
+    const leftStyle = app.viewStyle("id:fw-target-left");
+    expect(leftStyle?.boxShadow?.length).toBe(1);
+    expect(leftStyle?.boxShadow?.[0]?.blur).toBe(0);
+    expect(leftStyle?.boxShadow?.[0]?.spread).toBe(2);
+
+    const wifiStyle = app.viewStyle("id:fw-target-ESP1");
+    expect(wifiStyle?.boxShadow?.length).toBe(1);
+    expect(wifiStyle?.boxShadow?.[0]?.blur).toBe(0);
+    expect(wifiStyle?.boxShadow?.[0]?.spread).toBe(2);
+
+    expect(app.viewStyle("id:fw-target-right")?.boxShadow).toBeFalsy();
+    expect(app.viewStyle("id:fw-target-RX1")?.boxShadow).toBeFalsy();
+
+    await app.host.send("velocities", {});
+    expect(app.viewStyle("id:fw-target-left")?.boxShadow).toBeFalsy();
+    expect(app.viewStyle("id:fw-target-ESP1")?.boxShadow).toBeFalsy();
+
+    // Multi-sensor Wi-Fi hosts aggregate movement under udp:<deviceId> when secondary sensors move.
+    await app.host.send("velocities", { "udp:ESP1": 0.65 });
+    const hostWifiStyle = app.viewStyle("id:fw-target-ESP1");
+    expect(hostWifiStyle?.boxShadow?.length).toBe(1);
+    expect(hostWifiStyle?.boxShadow?.[0]?.blur).toBe(0);
+    expect(hostWifiStyle?.boxShadow?.[0]?.spread).toBe(2);
+
+    await app.host.send("velocities", {});
+    expect(app.viewStyle("id:fw-target-ESP1")?.boxShadow).toBeFalsy();
   });
 }

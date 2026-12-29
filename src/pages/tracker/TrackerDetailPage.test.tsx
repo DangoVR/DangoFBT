@@ -21,9 +21,10 @@ const receiver: ReceiverManagementSnapshot = {
     trackerEvents: true, firmwareUpdate: { selfOta: { app: true, uf2Bootloader: false } },
     actions: { reboot: true, enterDfu: true, clearAllPairings: true, relayDiag: true },
     remoteTrackerCommands: {
-      identify: true, unpair: true, scanImu: true, fusionReset: true, calZro: true, calAccel: true,
+      identify: true, unpair: false, scanImu: true, fusionReset: true, calZro: true, calAccel: true,
       calGyroSens: true, magToggle: true, magCal: true, magAuto: true, tcalSettings: true, tcalHeat: true,
       resetScopes: true, enterDfuUf2: true, enterDfuBle: true, womSleep: true, womTimeout: true, shutdown: true, reboot: true,
+      testMode: true, tdma: true, meow: true,
     },
   },
 };
@@ -37,7 +38,7 @@ const tracker: TrackerManagementSnapshot = {
   persistentId: wireless.persistentId, online: true, firmwareVersion: "1.4.3", batteryPct: 86, rssiDbm: -47, target: { wireless },
   capabilities: {
     family: "slimeNrfCustom", link: { wirelessViaReceiver: { receiverSerial: receiver.serial, slot: wireless.slot } },
-    identify: true, forget: false, unpair: true, scanImu: true, wifiProvisioning: false,
+    identify: true, forget: false, unpair: false, scanImu: true, wifiProvisioning: false,
     power: { womSleep: true, womTimeout: true, shutdown: true, reboot: true },
     calibrations: {
       zro: "available", accel18pose: "available", gyroSensAuto: "available", gyroSensManual: "available",
@@ -47,6 +48,7 @@ const tracker: TrackerManagementSnapshot = {
     resets: { zro: true, acc: true, bat: true, mag: false, tcal: true, fusion: true, factoryReset: true },
     firmwareUpdate: { esbApp: true, esbBootloader: true, uf2: "requiresWiredUsb", espSerial: "unsupported", espArduinoOta: "unsupported" },
     enterDfu: { uf2: true, ble: true },
+    debug: { testMode: true, tdma: true, meow: true },
   },
 };
 
@@ -63,6 +65,7 @@ const external: TrackerManagementSnapshot = {
     resets: { zro: false, acc: false, bat: false, mag: false, tcal: false, fusion: false, factoryReset: false },
     firmwareUpdate: { esbApp: false, esbBootloader: false, uf2: "unsupported", espSerial: "unsupported", espArduinoOta: "unsupported" },
     enterDfu: { uf2: false, ble: false },
+    debug: { testMode: false, tdma: false, meow: false },
   },
 };
 
@@ -118,6 +121,12 @@ function DetailFixture(props: { router: AppRouter }) {
   }
   cleanup(host.on("statuses", setStatuses));
   cleanup(host.on<TrackerSummary["status"][]>("nextStatuses", (statuses) => setTimeout(() => setStatuses(statuses), 1000)));
+  cleanup(host.on<readonly [number, number, number]>("movePrimary", (rotationDeg) => {
+    fixture.pushOverview({
+      initial: false, removedTrackers: [],
+      updatedTrackers: [{ ...row, rowRevision: ++revision, rotationDeg }],
+    });
+  }));
   const actions: unknown[] = [];
   const record = (action: unknown) => {
     actions.push(action);
@@ -203,6 +212,7 @@ if (host.params.detailFixture) {
   const rowMore = `id:dongle-row-more-${tracker.persistentId}`;
   const rowIdentify = `id:dongle-identify-${tracker.persistentId}`;
   const rowSleep = `id:dongle-sleep-${tracker.persistentId}`;
+  const rowShutdown = `id:dongle-shutdown-${tracker.persistentId}`;
   const rowUnpair = `id:dongle-unpair-${tracker.persistentId}`;
 
   for (const kind of ["tracker", "dongle"]) {
@@ -319,7 +329,7 @@ if (host.params.detailFixture) {
     const remoteTrackerCommands = {
       ...receiver.capabilities.remoteTrackerCommands, identify: false, shutdown: false, womTimeout: false, unpair: false,
       magToggle: false, magAuto: false, tcalSettings: false, resetScopes: false, reboot: false, scanImu: false,
-      fusionReset: false, magCal: false, enterDfuUf2: false,
+      fusionReset: false, magCal: false, enterDfuUf2: false, testMode: false, tdma: false, meow: false,
     };
     const rx = { ...receiver, capabilities: { ...receiver.capabilities, remoteTrackerCommands } };
     await app.host.send("details", { magnetometer: { control: "firmware", enabled: false } });
@@ -330,7 +340,7 @@ if (host.params.detailFixture) {
     }
     await app.press("id:tracker-maintenance-menu");
     expect(app.shows("id:tracker-dfu-ble")).toBe(true);
-    for (const id of ["unpair", "dfu-uf2", "resetCalibration", "clearMagnetometerCalibration", "fusionReset", "scanImu", "reboot", "factoryReset"]) {
+    for (const id of ["unpair", "dfu-uf2", "resetCalibration", "clearMagnetometerCalibration", "fusionReset", "scanImu", "meow", "reboot", "factoryReset"]) {
       expect(app.shows(`id:tracker-${id}`)).toBe(false);
     }
     await app.keyboard.press("escape");
@@ -531,28 +541,75 @@ if (host.params.detailFixture) {
     expectClosed();
   });
 
-  test("tracker maintenance confirms disruptive actions and sends only selected calibration scopes", async () => {
+  test("tracker maintenance hides SlimeNRF unpair, confirms disruptive actions, runs meow directly, and resets selected scopes", async () => {
     const app = await launch();
     const maintain = async (name: string) => {
       await app.press("id:tracker-maintenance-menu");
       await app.press(`id:tracker-${name}`);
     };
+    await app.press("id:tracker-maintenance-menu");
+    expect(app.shows("id:tracker-unpair")).toBe(false);
+    expect(app.shows("id:tracker-meow")).toBe(true);
+    await app.keyboard.press("escape");
     await app.press("id:tracker-shutdown");
-    for (const action of ["reboot", "fusionReset", "dfu-uf2", "dfu-ble", "unpair"]) await maintain(action);
-    expect(app.dialogs()).toHaveLength(6);
+    for (const action of ["reboot", "fusionReset", "dfu-uf2", "dfu-ble"]) await maintain(action);
+    expect(app.dialogs()).toHaveLength(5);
     expect(sent(app)).toEqual([]);
     app.onDialog(confirm);
     await app.press("id:tracker-shutdown");
-    for (const action of ["reboot", "scanImu", "fusionReset", "clearMagnetometerCalibration"]) await maintain(action);
+    for (const action of ["reboot", "scanImu", "meow", "fusionReset", "clearMagnetometerCalibration"]) await maintain(action);
     await maintain("resetCalibration");
     expect(app.shows("id:tracker-reset-mag")).toBe(false);
     await app.press("id:tracker-reset-acc");
     await app.press("id:tracker-reset-confirm");
-    for (const action of ["dfu-uf2", "dfu-ble", "unpair"]) await maintain(action);
+    for (const action of ["dfu-uf2", "dfu-ble"]) await maintain(action);
     expect(sent(app)).toEqual([
-      "shutdown", "reboot", "scanImu", "fusionReset", "clearMagnetometerCalibration", { resetCalibration: { scopes: ["acc"] } },
-      { enterDfu: { mode: "uf2" } }, { enterDfu: { mode: "ble" } }, "unpair",
+      "shutdown", "reboot", "scanImu", "meow", "fusionReset", "clearMagnetometerCalibration", { resetCalibration: { scopes: ["acc"] } },
+      { enterDfu: { mode: "uf2" } }, { enterDfu: { mode: "ble" } },
     ].map(toTracker));
+  });
+
+  test("tracker debug controls run wireless and direct USB test mode and confirm turning off TDMA", async () => {
+    const app = await launch();
+    await app.press("label:devices-tracker-write-only-settings");
+    await app.waitFor("id:tracker-test-mode-enable");
+    expect(app.shows("id:tracker-test-mode-tps")).toBe(true);
+    expect(app.shows("devices-test-mode-hint")).toBe(true);
+    await app.press("id:tracker-test-mode-tps-200");
+    await app.press("id:tracker-test-mode-enable");
+    await app.press("id:tracker-test-mode-disable");
+    await app.press("id:tracker-tdma-on");
+    await app.press("id:tracker-tdma-off");
+    expect(app.dialogs().at(-1)?.message).toContain("devices-tdma-off-warning");
+    expect(sent(app)).toEqual([
+      { setTestMode: { enabled: true, tps: 200 } },
+      { setTestMode: { enabled: false, tps: null } },
+      { setTdma: { enabled: true } },
+    ].map(toTracker));
+    app.onDialog(confirm);
+    await app.press("id:tracker-tdma-off");
+    expect(sent(app).at(-1)).toEqual(toTracker({ setTdma: { enabled: false } }));
+
+    const directTarget = { directSerial: { portId: "ttyACM0", portGen: 1, identity: tracker.persistentId } };
+    const directTracker: TrackerManagementSnapshot = {
+      ...tracker,
+      target: directTarget,
+      capabilities: {
+        ...tracker.capabilities,
+        link: { directUsb: { portId: "ttyACM0" } },
+        calibrations: { ...tracker.capabilities.calibrations, magOnline: "unsupported", tcalSettings: "unsupported" },
+        debug: { testMode: true, tdma: false, meow: true },
+      },
+    };
+    await app.host.send("snapshot", { receivers: [], trackers: [directTracker], untrackedDevices: [] });
+    await app.waitFor("id:tracker-write-only-settings");
+    await app.press("label:devices-tracker-write-only-settings");
+    await app.waitFor("id:tracker-test-mode-enable");
+    expect(app.shows("id:tracker-test-mode-tps")).toBe(false);
+    expect(app.shows("devices-test-mode-hint")).toBe(false);
+    expect(app.shows("id:tracker-tdma-on")).toBe(false);
+    await app.press("id:tracker-test-mode-enable");
+    expect(sent(app).at(-1)).toEqual({ tracker: { target: directTarget, action: { setTestMode: { enabled: true, tps: null } } } });
   });
 
   test("an external OSC tracker's detail stays free of hardware controls", async () => {
@@ -660,33 +717,58 @@ if (host.params.detailFixture) {
     expect(app.shows("id:dongle-settings-pair")).toBe(false);
   });
 
-  test("receiver quick actions skip unavailable trackers and confirm unpairing before dispatch", async () => {
+  test("receiver quick actions hide single-tracker unpair and confirm sleep or shutdown before dispatch", async () => {
     const app = await launch({ dongle: true });
     expect(app.shows("label:dongle-detail-tracker_details: Foot")).toBe(true);
     expect(app.shows(rowIdentify)).toBe(true);
     expect(app.accessibility(rowMore)?.label).toBe("devices-row-more Foot");
     expect(app.shows(rowSleep)).toBe(false);
+    expect(app.shows(rowShutdown)).toBe(false);
+    await app.press(rowMore);
     expect(app.shows(rowUnpair)).toBe(false);
+    await app.keyboard.press("escape");
     const select = async (selector: string) => {
       await app.press(rowMore);
       await app.press(selector);
       expect(app.shows(rowSleep)).toBe(false);
-      expect(app.shows(rowUnpair)).toBe(false);
+      expect(app.shows(rowShutdown)).toBe(false);
     };
     await app.press("id:dongle-identify-all");
     await app.press(rowIdentify);
     expect(app.dialogs()).toHaveLength(0);
     await select(rowSleep);
-    await select(rowUnpair);
+    await select(rowShutdown);
     expect(app.dialogs()[0]?.message).toContain("devices-sleep-warning Foot");
-    expect(app.dialogs()[1]?.message).toContain("devices-unpair-warning Foot");
+    expect(app.dialogs()[1]?.message).toContain("devices-shutdown-tracker-warning Foot");
     expect(sent(app)).toEqual([{ targets: [tracker.target], action: "identify" }, toTracker("identify")]);
     app.onDialog(confirm);
     await select(rowSleep);
-    await select(rowUnpair);
+    await select(rowShutdown);
     expect(sent(app)).toEqual([
-      { targets: [tracker.target], action: "identify" }, toTracker("identify"), toTracker("enterWomSleep"), toTracker("unpair"),
+      { targets: [tracker.target], action: "identify" }, toTracker("identify"), toTracker("enterWomSleep"), toTracker("shutdown"),
     ]);
+  });
+
+  test("receiver detail opens batch commands dialog for sticky-all test mode and highlights moving paired trackers", async () => {
+    const app = await launch({ dongle: true });
+    const rowId = `id:dongle-paired-row-${tracker.persistentId}`;
+    await app.waitFor(rowId);
+    expect(app.viewStyle(rowId)?.boxShadow).toBeFalsy();
+    await app.host.send("movePrimary", [0, 0, 0]);
+    await app.host.send("movePrimary", [0, 45, 0]);
+    const active = app.viewStyle(rowId);
+    expect(active?.borderColors?.[0]?.endsWith("00")).toBe(false);
+    expect(active?.boxShadow?.length).toBe(1);
+    await app.clock!.runFor(500);
+    expect(app.viewStyle(rowId)?.boxShadow).toBeFalsy();
+
+    await app.press("id:dongle-batch-commands");
+    await app.waitFor("id:receiver-batch-dialog");
+    await app.press("id:batch-test-mode-tps-50");
+    await app.press("id:batch-test-mode-enable");
+    expect(sent(app)).toEqual([toReceiver({ setAllTestMode: { enabled: true, tps: 50 } })]);
+    await app.press("id:batch-close");
+    expect(app.shows("id:receiver-batch-dialog")).toBe(false);
   });
 
   test("receiver errors persist until dismissed and successful commands clear after four seconds", async () => {
@@ -714,7 +796,7 @@ if (host.params.detailFixture) {
     expect(app.shows(feedback)).toBe(false);
   });
 
-  test("receiver batch confirms one named tracker or the count of active sleep targets", async () => {
+  test("receiver batch confirms one named tracker or the count of active sleep and shutdown targets", async () => {
     const app = await launch({ dongle: true });
     const ok = { kind: "Active", status: "Ok" };
     const sleeping = { kind: "Active", status: "Sleeping" };
@@ -722,26 +804,32 @@ if (host.params.detailFixture) {
     await app.host.send("statuses", [ok, sleeping]);
     await app.press("id:dongle-identify-all");
     await app.press("id:dongle-sleep-all");
+    await app.press("id:dongle-shutdown-all");
     expect(app.dialogs()[0]?.message).toContain("devices-sleep-warning Foot");
+    expect(app.dialogs()[1]?.message).toContain("devices-shutdown-tracker-warning Foot");
     expect(sent(app)).toEqual([{ targets: [tracker.target], action: "identify" }]);
     await app.host.send("statuses", [ok, ok]);
     await app.press("id:dongle-sleep-all");
-    expect(app.dialogs()[1]?.message).toContain("devices-sleep-all-warning 2");
+    await app.press("id:dongle-shutdown-all");
+    expect(app.dialogs()[2]?.message).toContain("devices-sleep-all-warning 2");
+    expect(app.dialogs()[3]?.message).toContain("devices-shutdown-all-warning 2");
     expect(sent(app)).toHaveLength(1);
     app.onDialog(confirm);
     await app.press("id:dongle-sleep-all");
+    await app.press("id:dongle-shutdown-all");
     expect(sent(app)[1]).toEqual({ targets: [tracker.target, second.target], action: "enterWomSleep" });
+    expect(sent(app)[2]).toEqual({ targets: [tracker.target, second.target], action: "shutdown" });
     await app.host.send("statuses", [ok, sleeping]);
     await app.press("id:dongle-sleep-all");
-    expect(sent(app)[2]).toEqual({ targets: [tracker.target], action: "enterWomSleep" });
+    expect(sent(app)[3]).toEqual({ targets: [tracker.target], action: "enterWomSleep" });
     await app.host.send("statuses", [sleeping, { kind: "Disconnected" }]);
-    for (const op of ["identify", "sleep"]) {
+    for (const op of ["identify", "sleep", "shutdown"]) {
       expect(app.shows(`id:dongle-${op}-all`)).toBe(true);
       expect(app.enabled(`id:dongle-${op}-all`)).toBe(false);
     }
   });
 
-  test("receiver sleep never substitutes a newly awake tracker during confirmation or allows unpair while sleeping", async () => {
+  test("receiver sleep never substitutes a newly awake tracker during confirmation and disables power actions while sleeping", async () => {
     const app = await launch({ dongle: true });
     const ok = { kind: "Active", status: "Ok" };
     const sleeping = { kind: "Active", status: "Sleeping" };
@@ -760,13 +848,14 @@ if (host.params.detailFixture) {
     await app.press(rowMore);
     expect(app.shows(rowUnpair)).toBe(false);
     expect(app.enabled(rowSleep)).toBe(false);
+    expect(app.enabled(rowShutdown)).toBe(false);
   });
 
   test("offline receiver actions stay disabled while unsupported actions are hidden", async () => {
     const app = await launch({ dongle: true });
     for (const device of [{ ...tracker, target: null }, { ...tracker, online: false }]) {
       await app.host.send("snapshot", { receivers: [receiver], trackers: [device], untrackedDevices: [] });
-      for (const selector of ["id:dongle-identify-all", "id:dongle-sleep-all", rowIdentify]) {
+      for (const selector of ["id:dongle-identify-all", "id:dongle-sleep-all", "id:dongle-shutdown-all", rowIdentify]) {
         expect(app.shows(selector)).toBe(true);
         expect(app.enabled(selector)).toBe(false);
       }
@@ -774,13 +863,20 @@ if (host.params.detailFixture) {
       await app.press(rowMore);
       expect(app.shows(rowSleep)).toBe(true);
       expect(app.enabled(rowSleep)).toBe(false);
+      expect(app.shows(rowShutdown)).toBe(true);
+      expect(app.enabled(rowShutdown)).toBe(false);
       expect(app.shows(rowUnpair)).toBe(false);
       await app.keyboard.press("escape");
     }
-    const capabilities = { ...tracker.capabilities, identify: false, unpair: false, power: { ...tracker.capabilities.power, womSleep: false } };
+    const capabilities = {
+      ...tracker.capabilities,
+      identify: false,
+      unpair: false,
+      power: { ...tracker.capabilities.power, womSleep: false, shutdown: false },
+    };
     await app.host.send("snapshot", { receivers: [receiver], trackers: [{ ...tracker, capabilities }], untrackedDevices: [] });
     expect(app.shows(rowMore)).toBe(false);
-    for (const op of ["identify", "sleep", "unpair"]) {
+    for (const op of ["identify", "sleep", "shutdown", "unpair"]) {
       expect(app.shows(`id:dongle-${op}-${tracker.persistentId}`)).toBe(false);
       if (op !== "unpair") expect(app.shows(`id:dongle-${op}-all`)).toBe(false);
     }

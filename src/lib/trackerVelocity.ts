@@ -1,5 +1,5 @@
-import { computed, effect, reduceMotion, signal, token, type ViewStyle } from "nsh";
-import type { EngineStore, TrackerKeyId, TrackerSummary } from "../store";
+import { computed, effect, reduceMotion, signal, token, untracked, type ViewStyle } from "nsh";
+import { persistentTrackerId, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../store";
 
 export type QuatXyzw = readonly [number, number, number, number];
 export type Vec3 = readonly [number, number, number];
@@ -306,4 +306,44 @@ export function createTrackerVelocityTracker(
   });
 
   return { velocity: (key) => tracks().get(key)?.value() ?? 0 };
+}
+
+/**
+ * Tracks per-tracker movement velocity keyed by canonical persistent tracker ID
+ * (e.g. `hid:...`, `udp:...`) rather than ephemeral `slot:generation` keys.
+ */
+export function createPersistentTrackerVelocity(
+  store: EngineStore,
+  active?: () => boolean,
+): (persistentId: string) => number {
+  const tracker = createTrackerVelocityTracker(store, active);
+  const keysByPersistentId = computed<ReadonlyMap<string, readonly TrackerKeyId[]>>(() => {
+    const map = new Map<string, TrackerKeyId[]>();
+    const add = (id: string, key: TrackerKeyId) => {
+      const existing = map.get(id);
+      if (existing) existing.push(key);
+      else map.set(id, [key]);
+    };
+    for (const key of store.trackerKeys()) {
+      const row = untracked(() => store.tracker(key));
+      if (!row) continue;
+      const id = persistentTrackerId(row);
+      if (id) add(id, key);
+      if (row.identity.kind === "Persistent" && row.identity.hardwareId.kind === "Udp") {
+        add(`udp:${row.identity.hardwareId.deviceMacOrHost}`, key);
+      }
+    }
+    return map;
+  });
+  return (persistentId: string) => {
+    const keys = keysByPersistentId().get(persistentId);
+    if (!keys || keys.length === 0) return 0;
+    if (keys.length === 1) return tracker.velocity(keys[0]);
+    let max = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const value = tracker.velocity(keys[i]);
+      if (value > max) max = value;
+    }
+    return max;
+  };
 }

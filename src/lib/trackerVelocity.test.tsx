@@ -1,7 +1,10 @@
 import { expect, open, test, type App } from "nsh/test";
 import { type TrackerSummary } from "../store";
 import { createTestStore } from "../test/fixtures/engineStore";
-import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "./trackerVelocity";
+import {
+  computeMotionDelta, createPersistentTrackerVelocity, createTrackerVelocityTracker,
+  quatFromEulerDeg, trackerGlowStyle,
+} from "./trackerVelocity";
 
 function readVelocity(app: App, slot: 0 | 1 = 0): number {
   const prefix = `v${slot}:`;
@@ -117,6 +120,105 @@ test("tracker velocity tracker accumulates movement, ignores jitter/metadata, an
   expect(tracker.velocity("0:1")).toBeGreaterThan(0.5);
   await new Promise((resolve) => setTimeout(resolve, 650));
   expect(tracker.velocity("0:1")).toBe(0);
+  store.dispose();
+});
+
+test("persistent tracker velocity resolves canonical hardware IDs across generations", () => {
+  const { store, pushOverview } = createTestStore();
+  const base: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [1, 2, 3, 4, 5, 6] } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rotationXyzw: [0, 0, 0, 1],
+    accelMps2: [0, 0, 0],
+  };
+  pushOverview({ initial: true, updatedTrackers: [base], removedTrackers: [] });
+
+  let enabled = true;
+  const velocity = createPersistentTrackerVelocity(store, () => enabled);
+  expect(velocity("hid:010203040506")).toBe(0);
+  expect(velocity("hid:FFFFFFFFFFFF")).toBe(0);
+
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      ...base,
+      rowRevision: 2,
+      rotationXyzw: [0, Math.sin(0.35), 0, Math.cos(0.35)],
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity("hid:010203040506")).toBeGreaterThan(0.5);
+
+  enabled = false;
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...base, rowRevision: 3, rotationXyzw: [0, 0, 0, 1] }],
+    removedTrackers: [],
+  });
+  expect(velocity("hid:010203040506")).toBe(0);
+
+  // Re-registering the same hardware ID on a new key generation still resolves cleanly.
+  enabled = true;
+  const nextGen: TrackerSummary = {
+    ...base,
+    key: { slot: 0, generation: 2 },
+    rowRevision: 1,
+    rotationXyzw: [0, 0, 0, 1],
+  };
+  pushOverview({ initial: false, updatedTrackers: [nextGen], removedTrackers: [base.key] });
+  expect(velocity("hid:010203040506")).toBe(0);
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...nextGen, rowRevision: 2, rotationXyzw: [0, Math.sin(0.35), 0, Math.cos(0.35)] }],
+    removedTrackers: [],
+  });
+  expect(velocity("hid:010203040506")).toBeGreaterThan(0.5);
+  store.dispose();
+});
+
+test("persistent tracker velocity groups multi-sensor UDP hosts under udp:<deviceMacOrHost>", () => {
+  const { store, pushOverview } = createTestStore();
+  const sensor0: TrackerSummary = {
+    key: { slot: 0, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "ESP1", sensorIndex: 0 } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rotationXyzw: [0, 0, 0, 1],
+    accelMps2: [0, 0, 0],
+  };
+  const sensor1: TrackerSummary = {
+    key: { slot: 1, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "ESP1", sensorIndex: 1 } },
+    status: { kind: "Active", status: "Ok" },
+    tps: 100,
+    rotationXyzw: [0, 0, 0, 1],
+    accelMps2: [0, 0, 0],
+  };
+  pushOverview({ initial: true, updatedTrackers: [sensor0, sensor1], removedTrackers: [] });
+
+  const velocity = createPersistentTrackerVelocity(store);
+  expect(velocity("udp:ESP1")).toBe(0);
+  expect(velocity("udp:ESP1:0")).toBe(0);
+  expect(velocity("udp:ESP1:1")).toBe(0);
+
+  // Move only secondary sensor (sensorIndex: 1); host group key udp:ESP1 must report its velocity.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{
+      ...sensor1,
+      rowRevision: 2,
+      rotationXyzw: [0, Math.sin(0.35), 0, Math.cos(0.35)],
+    }],
+    removedTrackers: [],
+  });
+  expect(velocity("udp:ESP1:0")).toBe(0);
+  expect(velocity("udp:ESP1:1")).toBeGreaterThan(0.5);
+  expect(velocity("udp:ESP1")).toBe(velocity("udp:ESP1:1"));
   store.dispose();
 });
 

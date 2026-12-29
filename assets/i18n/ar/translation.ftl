@@ -3555,7 +3555,7 @@ devices-tracker-controls = Tracker controls
 devices-tracker-write-only-settings = أوامر متقدمة للمتتبّع
 devices-sleep = Sleep
 devices-shutdown = Shut down
-devices-shutdown-warning = The tracker will stop sending data until you turn it back on.
+devices-shutdown-warning = The tracker will power off into deep sleep and stop sending data until you turn it back on manually. This only affects an active tracker, not one already in Wake-on-Motion sleep; wake it and wait briefly before sending if needed.
 devices-wom-minutes = Sleep after inactivity (minutes)
 devices-wom-query = Read from tracker
 devices-wom-set = Set timeout
@@ -3947,12 +3947,12 @@ devices-fw-clear-finished = مسح التحديثات المكتملة
 devices-fw-active-title = تحديثات البرنامج الثابت الجارية
 devices-fw-group-trackers =
     { $count ->
-        [zero] لا توجد أجهزة تعقب
-        [one] جهاز تعقب واحد
-        [two] جهازا تعقب
-        [few] { $count } أجهزة تعقب
-        [many] { $count } جهاز تعقب
-       *[other] { $count } جهاز تعقب
+    [zero] لا توجد أجهزة تعقب
+    [one] جهاز تعقب واحد
+    [two] جهازا تعقب
+    [few] { $count } أجهزة تعقب
+    [many] { $count } جهاز تعقب
+    *[other] { $count } جهاز تعقب
     }
 devices-cal-batch-select-all = تحديد الكل
 devices-cal-batch-clear = إلغاء التحديد
@@ -4016,3 +4016,41 @@ devices-dev-vqf-discard-load = تجاهل وتحميل
 devices-fw-cancel-batch = إلغاء الدفعة
 devices-pair-target-reached = تم بلوغ العدد المستهدف. اختر «إيقاف الاقتران» للإنهاء.
 devices-wifi-forget-warning = سيؤدي نسيان جهاز Wi-Fi هذا إلى إزالة جميع مستشعراته وحذف تعيينات الجسم واتجاهات التثبيت والأسماء المحفوظة لها.
+devices-shutdown-all = Shut down all ({ $count } online)
+devices-shutdown-tracker-warning = { $name } will power off into deep sleep until you turn it back on manually. This only affects active trackers, not trackers already in Wake-on-Motion sleep; wake them and wait briefly to reconnect before sending.
+devices-shutdown-all-warning = { $count } active trackers will power off into deep sleep until you turn them back on manually. Trackers already in Wake-on-Motion sleep will not be affected; wake them and wait briefly to reconnect before sending.
+devices-receiver-sleep-all-warning = { $receiver }: { $count } online trackers will enter Wake-on-Motion sleep and resume when moved.
+devices-receiver-sleep-one-warning = { $receiver }: { $name } will enter Wake-on-Motion sleep and resume when moved.
+devices-receiver-shutdown-all-warning = { $receiver }: { $count } active trackers will power off into deep sleep until you turn them back on manually. Trackers already in Wake-on-Motion sleep will not be affected; wake them and wait briefly to reconnect before sending.
+devices-receiver-shutdown-one-warning = { $receiver }: { $name } will power off into deep sleep until you turn it back on manually. Only active trackers are affected; trackers already in Wake-on-Motion sleep must be woken and reconnected first.
+home-receiver-sleep-all-tooltip = Sleep all · Wake on Motion ({ $count } online)
+home-receiver-shutdown-all-tooltip = Shut down all · Deep sleep ({ $count } online)
+devices-test-mode = Test mode (fixed rate, no sleep)
+devices-test-mode-hint = Keeps trackers transmitting at a fixed packet rate and suppresses sleep until disabled, rebooted, or powered off. Use 0 for the built-in 100 TPS default.
+devices-test-mode-tps = Target packet rate (TPS, 0 = default)
+devices-test-mode-tps-default = Default (100)
+devices-test-mode-tps-preset = { $tps } TPS
+devices-test-mode-enable = Enable test mode
+devices-test-mode-disable = Disable test mode
+devices-test-mode-all-policy-note = Targeting all trackers engages the receiver's sticky test-mode policy so reconnecting trackers also stay in test mode until you turn it off.
+devices-tdma = TDMA radio scheduling
+devices-tdma-off-warning = Turning off TDMA scheduling can increase wireless packet collisions and latency.
+devices-meow = Meow
+devices-batch-commands = Batch & debug commands
+devices-batch-targets = Target trackers
+devices-batch-target-all = All online ({ $count })
+devices-batch-target-selected = Selected: { $selected } of { $online } online
+devices-batch-no-online = No online trackers are ready to receive commands on this receiver.
+devices-batch-section-power = Power & Wake on Motion
+devices-batch-section-debug = Diagnostics & debug
+devices-batch-section-settings = Sensor & T-Cal settings (write-only)
+devices-batch-section-maintenance = Maintenance & resets
+devices-batch-reboot-warning = Tracking will pause while { $count } trackers restart.
+devices-batch-fusion-warning = { $count } trackers will recalculate their orientation. Tracking may shift briefly.
+devices-batch-dfu-warning = { $count } trackers will stop tracking and enter firmware update mode.
+devices-batch-wom-reset-warning = { $count } trackers will restore their default Wake-on-Motion sleep timeout.
+devices-batch-reset-cal-warning = This clears { $scopes } calibration data on { $count } trackers. You can't undo this.
+devices-batch-mag-eligible = Magnetometer commands apply only to selected trackers with a magnetometer ({ $count } eligible).
+devices-batch-sent-count = Sent "{ $action }" to { $count } trackers.
+devices-batch-partial-failure = Sent "{ $action }" to { $ok } of { $total } trackers.
+devices-batch-test-all-sent = Receiver sticky test mode updated: { $action }.

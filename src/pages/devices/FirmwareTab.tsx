@@ -14,6 +14,7 @@ export interface FirmwareTabProps {
   controller: DeviceManagementController;
   trackers: readonly TrackerSummary[];
   metadata?: DeviceMetadata;
+  velocityFor?: (persistentId: string) => number;
   workspaceState?: FirmwareWorkspaceState;
   initialTargetId?: string | null;
   onInitialTargetConsumed?: () => void;
@@ -482,6 +483,7 @@ export function FirmwareTab(props: FirmwareTabProps) {
         </>}>
           <FirmwareEnqueueBatches.Provider value={workspaceState.enqueueBatches}>
             <WirelessOtaPanel controller={controller} t={props.t} labelFor={labelFor} metadata={props.metadata}
+              velocityFor={props.velocityFor}
               wirelessTrackers={wirelessTrackers()} labelForTracker={labelForTracker}
               refreshing={refreshing()} onRefreshReceiver={manualRefresh}
               onShowOpenDfu={capabilities.wiredUf2AndOpenDfu ? () => wired?.reveal({ animated: false }) : undefined}

@@ -30,6 +30,7 @@ function capabilities(link: TrackerCapabilities["link"]): TrackerCapabilities {
     resets: { zro: true, acc: true, bat: false, mag: true, tcal: true, fusion: false, factoryReset: false },
     firmwareUpdate: { esbApp: false, esbBootloader: false, uf2: "unsupported", espArduinoOta: "unsupported", espSerial: "unsupported" },
     enterDfu: { uf2: false, ble: false },
+    debug: { testMode: false, tdma: false, meow: false },
   };
 }
 
@@ -109,6 +110,7 @@ function Fixture() {
   cleanup(host.on<boolean>("observing", (value) => { observing = value; }));
   cleanup(host.on<string>("curveText", (value) => { curveText = value; }));
   const trackers = signal<readonly TrackerSummary[]>([liveTracker(hip, 17), liveTracker(chest, 42)]);
+  const velocities = signal<Record<string, number>>({});
   const magEnabled = signal<boolean | null>(null);
   const workspace = createDevicesWorkspaceState().calibration;
   const initialTarget = signal<string | null>(chest.persistentId);
@@ -116,6 +118,7 @@ function Fixture() {
   cleanup(host.on<string>("target", id => initialTarget.set(id)));
   cleanup(host.on<boolean>("visible", value => visible.set(value)));
   cleanup(host.on<TrackerSummary[]>("trackers", (rows) => trackers.set(rows)));
+  cleanup(host.on<Record<string, number>>("velocities", (next) => velocities.set(next)));
   cleanup(host.on<boolean>("magEnabled", (enabled) => magEnabled.set(enabled)));
   cleanup(host.on<CalibrationStage>("stage", (next) => { stage = next; }));
   cleanup(host.on<boolean>("storageWarning", (next) => { warning = next; }));
@@ -206,6 +209,7 @@ function Fixture() {
   return (
     <If when={visible()}>
       <CalibrationTab controller={controller} trackers={trackers()} initialTargetId={initialTarget()} t={t}
+        velocityFor={(id) => velocities()[id] ?? 0}
         workspaceState={workspace} onInitialTargetConsumed={() => {
           void record("consumed", initialTarget());
           initialTarget.set(null);
@@ -1162,5 +1166,150 @@ if (host.params.fixture) {
     expect(sent(app, "action")).toEqual([
       { tracker: { target: chest.target, action: { resetCalibration: { scopes: ["zro"] } } } },
     ]);
+  });
+
+  test("terminal stages hide the session progress bar immediately even while observation stays active", async () => {
+    const app = await launch();
+    for (const [terminalStage, label] of [
+      ["applied", "devices-cal-applied"],
+      ["appliedWithStorageWarning", "devices-cal-storage-warning"],
+      [{ failed: { reason: "movement" } }, "devices-cal-failed"],
+      [{ rejected: { reason: "busy" } }, "devices-cal-rejected"],
+    ] as const) {
+      await app.press("id:cal-zro-start");
+      await app.waitFor("id:cal-session-progress");
+      await app.host.send("observing", true);
+      await app.host.send("stage", terminalStage);
+      await app.waitFor(label);
+      expect(app.shows("id:cal-stop")).toBe(true);
+      expect(app.shows("id:cal-session-progress")).toBe(false);
+      await app.press("id:cal-stop");
+      await app.waitFor("id:cal-stop", { state: "gone" });
+    }
+  });
+
+  test("finished single-tracker banners auto-dismiss after observation stops, while active or non-terminal banners stay", async () => {
+    const app = await launch();
+    await app.press("id:cal-zro-start");
+    await app.host.send("observing", true);
+    await app.host.send("stage", "applied");
+    await app.waitFor("devices-cal-applied");
+    await app.clock!.runFor(5000);
+    expect(app.shows("id:cal-session")).toBe(true);
+
+    await app.host.send("observing", false);
+    await app.waitFor("id:cal-stop", { state: "gone" });
+    expect(app.shows("id:cal-dismiss")).toBe(true);
+    await app.clock!.runFor(3900);
+    expect(app.shows("id:cal-session")).toBe(true);
+    await app.clock!.runFor(200);
+    expect(app.shows("id:cal-session")).toBe(false);
+
+    for (const [terminalStage, label] of [
+      [{ failed: { reason: "movement" } }, "devices-cal-failed"],
+      [{ rejected: { reason: "busy" } }, "devices-cal-rejected"],
+      ["appliedWithStorageWarning", "devices-cal-storage-warning"],
+    ] as const) {
+      await app.press("id:cal-zro-start");
+      await app.host.send("observing", false);
+      await observe(app, terminalStage, label);
+      await app.clock!.runFor(5900);
+      expect(app.shows("id:cal-session")).toBe(true);
+      await app.clock!.runFor(200);
+      expect(app.shows("id:cal-session")).toBe(false);
+    }
+
+    await app.press("id:cal-zro-start");
+    await app.waitFor("id:cal-stop");
+    await app.press("id:cal-stop");
+    await app.waitFor("devices-cal-stopped");
+    await app.clock!.runFor(10000);
+    expect(app.shows("id:cal-session")).toBe(true);
+    await app.press("id:cal-dismiss");
+    expect(app.shows("id:cal-session")).toBe(false);
+
+    await app.press("id:cal-zro-start");
+    await app.host.send("observing", false);
+    await observe(app, { uncertain: { reason: "timeout" } }, "devices-cal-uncertain");
+    await app.clock!.runFor(10000);
+    expect(app.shows("id:cal-session")).toBe(true);
+    await app.press("id:cal-dismiss");
+    expect(app.shows("id:cal-session")).toBe(false);
+
+    const startsBeforeBatch = sent(app, "start").length;
+    await app.press("id:cal-batch-start");
+    await app.waitFor("Batch 1 of 3");
+    await app.host.send("holdBatchCall", "start");
+    await app.host.send("stage", "applied");
+    await app.waitUntil(() => sent(app, "start").length === startsBeforeBatch + 2);
+    await app.clock!.runFor(5000);
+    expect(app.shows("id:cal-session")).toBe(true);
+    await app.host.send("finish-start", true);
+    await app.waitFor("Batch 2 of 3");
+    await app.press("id:cal-stop");
+  });
+
+  test("calibration batch and selected tracker cards highlight only moving trackers", async () => {
+    const app = await launch();
+    const chestBatchId = `id:cal-batch-card-${chest.persistentId}`;
+    const hipBatchId = `id:cal-batch-card-${hip.persistentId}`;
+    await app.waitFor(chestBatchId);
+    await app.waitFor("id:cal-target-card");
+
+    expect(app.viewStyle(chestBatchId)?.boxShadow).toBeFalsy();
+    expect(app.viewStyle(hipBatchId)?.boxShadow).toBeFalsy();
+    expect(app.viewStyle("id:cal-target-card")?.boxShadow).toBeFalsy();
+
+    await app.host.send("velocities", { [chest.persistentId]: 0.8 });
+    const activeBatch = app.viewStyle(chestBatchId);
+    expect(activeBatch?.boxShadow?.length).toBe(1);
+    expect(activeBatch?.boxShadow?.[0]?.blur).toBeGreaterThan(0);
+    expect(activeBatch?.boxShadow?.[0]?.spread).toBeGreaterThan(0);
+    expect(activeBatch?.borderWidths?.[0]).toBeGreaterThanOrEqual(1);
+
+    const activeTarget = app.viewStyle("id:cal-target-card");
+    expect(activeTarget?.boxShadow?.length).toBe(1);
+    expect(activeTarget?.boxShadow?.[0]?.blur).toBeGreaterThan(0);
+    expect(activeTarget?.boxShadow?.[0]?.spread).toBeGreaterThan(0);
+    expect(app.viewStyle(hipBatchId)?.boxShadow).toBeFalsy();
+
+    await app.press("id:cal-target");
+    await app.press("Hip · devices-cal-wireless");
+    expect(app.viewStyle("id:cal-target-card")?.boxShadow).toBeFalsy();
+    expect(app.viewStyle(chestBatchId)?.boxShadow?.length).toBe(1);
+
+    await app.host.send("velocities", {});
+    expect(app.viewStyle(chestBatchId)?.boxShadow).toBeFalsy();
+  });
+
+  test("dismissed terminal calibration banners stay hidden across tab switches until a new session starts", async () => {
+    const app = await launch();
+
+    // Auto-dismissed terminal banner stays hidden after unmounting and remounting with shared workspaceState.
+    await app.press("id:cal-zro-start");
+    await app.host.send("observing", false);
+    await observe(app, "applied", "devices-cal-applied");
+    await app.clock!.runFor(4100);
+    expect(app.shows("id:cal-session")).toBe(false);
+    await app.host.send("visible", false);
+    await app.host.send("visible", true);
+    await app.waitFor("id:cal-target");
+    expect(app.shows("id:cal-session")).toBe(false);
+
+    // Manually dismissed banner also stays hidden across tab switches.
+    await app.press("id:cal-zro-start");
+    await app.waitFor("id:cal-stop");
+    await app.press("id:cal-stop");
+    await app.waitFor("devices-cal-stopped");
+    await app.press("id:cal-dismiss");
+    expect(app.shows("id:cal-session")).toBe(false);
+    await app.host.send("visible", false);
+    await app.host.send("visible", true);
+    await app.waitFor("id:cal-target");
+    expect(app.shows("id:cal-session")).toBe(false);
+
+    // Starting a new session displays the banner again.
+    await app.press("id:cal-zro-start");
+    await app.waitFor("id:cal-session");
   });
 }

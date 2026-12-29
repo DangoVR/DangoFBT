@@ -64,6 +64,7 @@ export interface CalibrationWorkspaceState {
   readonly batchSkipRemaining: Signal<boolean>;
   readonly batchIncluded: Signal<ReadonlySet<string> | null>;
   readonly batchRows: Signal<readonly CalibrationBatchRow[]>;
+  readonly dismissedSessionId: Signal<number | null>;
 }
 
 export function runningStep(stage: CalibrationStage) {
@@ -141,6 +142,7 @@ export function createDevicesWorkspaceState(): DevicesWorkspaceState {
       batchSkipRemaining: signal(false),
       batchIncluded: signal<ReadonlySet<string> | null>(null),
       batchRows: signal<readonly CalibrationBatchRow[]>([]),
+      dismissedSessionId: signal<number | null>(null),
     },
     devTools: {
       subTab: signal<DevToolsSubTab>("hidlog"),

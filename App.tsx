@@ -106,6 +106,7 @@ import {
 } from "./src/lib/androidNotifications";
 import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs } from "./src/lib/platformCapabilities";
 import { formatDongleDisplayName } from "./src/lib/trackerDisplay";
+import { createPersistentTrackerVelocity } from "./src/lib/trackerVelocity";
 import { activateHostExtensions, navPluginPages, type PluginNavPage } from "./src/lib/plugins";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
@@ -1272,6 +1273,7 @@ export function App(props: AppProps) {
     || currentRoute() === "/devices/dev-tools"
     || (currentRoute() === "/firmware-update" && store.deviceMgmt !== undefined),
   );
+  const devicesVelocityFor = createPersistentTrackerVelocity(store, () => windowVisible() && isDevices());
   const pendingCalibrationTarget = signal<string | null>(null);
   const pendingFirmwareTarget = signal<string | null>(null);
   const devicesWorkspaceState = createDevicesWorkspaceState();
@@ -1796,6 +1798,7 @@ export function App(props: AppProps) {
           trackers={allTrackers()}
           dongles={store.dongles()}
           metadata={cachedDeviceMeta() ?? undefined}
+          velocityFor={devicesVelocityFor}
           t={store.t}
           onOpenDongle={(id) => router.navigate(dongleRoute(id))}
           onOpenTracker={openTrackerByPersistentId}
@@ -1810,6 +1813,7 @@ export function App(props: AppProps) {
               controller={controller}
               trackers={allTrackers()}
               metadata={cachedDeviceMeta() ?? undefined}
+              velocityFor={devicesVelocityFor}
               workspaceState={devicesWorkspaceState.calibration}
               initialTargetId={pendingCalibrationTarget()}
               onInitialTargetConsumed={() => pendingCalibrationTarget.set(null)}
@@ -1821,6 +1825,7 @@ export function App(props: AppProps) {
               controller={controller}
               trackers={allTrackers()}
               metadata={cachedDeviceMeta() ?? undefined}
+              velocityFor={devicesVelocityFor}
               workspaceState={devicesWorkspaceState.firmware}
               initialTargetId={pendingFirmwareTarget()}
               onInitialTargetConsumed={() => pendingFirmwareTarget.set(null)}

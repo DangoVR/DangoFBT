@@ -22,6 +22,7 @@ const receiver: ReceiverManagementSnapshot = {
       identify: true, unpair: false, scanImu: false, fusionReset: false, calZro: false, calAccel: false,
       calGyroSens: false, magToggle: false, magCal: false, magAuto: false, tcalSettings: false, tcalHeat: false,
       resetScopes: false, enterDfuUf2: false, enterDfuBle: false, womSleep: false, womTimeout: false, shutdown: false, reboot: false,
+      testMode: false, tdma: false, meow: false,
     },
   },
 };

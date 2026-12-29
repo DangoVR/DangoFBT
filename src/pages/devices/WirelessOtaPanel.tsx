@@ -1,10 +1,12 @@
 import { cleanup, computed, effect, linkedSignal, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import type { DeviceMetadata, Translate } from "../../store/types";
 import type {
   DeviceManagementController, DownloadedFirmwareFile, FirmwareCandidateSnapshot, FirmwareUpdateKind,
   LocalMatchResult, RemoteFirmwareArtifact, RemoteFirmwareChannel, RemoteFirmwareVersion,
 } from "../../store/deviceManagement";
 import { Badge, Button, Card, CardDescription, CardFooter, CardTitle, Checkbox, IconButton, Input, Select, Tabs, Tooltip } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import { receiverDisplayName } from "./deviceHelpers";
 import type { FirmwareSelectionMap, FirmwareStagedItem, FirmwareWorkspaceState } from "./workspaceState";
 import {
@@ -26,6 +28,7 @@ export interface WirelessOtaPanelProps {
   onInitialTargetConsumed?: () => void;
   workspaceState: FirmwareWorkspaceState;
   metadata?: DeviceMetadata;
+  velocityFor?: (persistentId: string) => number;
   renderWired?: () => JSX.Element;
   renderQueue?: () => JSX.Element;
   queueAtTop: boolean;
@@ -155,6 +158,19 @@ function artifactMatchesDevice(file: RemoteFirmwareArtifact, device: Candidate) 
   if (file.matchedBoardTargets?.length) return file.matchedBoardTargets.includes(board);
   const key = boardSearchKey(board.split("/")[0].replace(/_uf2$/i, ""));
   return !!key && boardSearchKey(file.name).includes(key);
+}
+
+function candidateVelocity(device: Candidate, velocityFor?: (persistentId: string) => number): number {
+  if (!velocityFor || !("tracker" in device.target)) return 0;
+  const tracker = device.target.tracker;
+  if ("wireless" in tracker) return velocityFor(tracker.wireless.persistentId);
+  if ("wifiUdp" in tracker) {
+    const id = tracker.wifiUdp.deviceId;
+    return id.startsWith("udp:")
+      ? velocityFor(id)
+      : Math.max(velocityFor(`udp:${id}`), velocityFor(`udp:${id}:0`), velocityFor(id));
+  }
+  return velocityFor(tracker.directSerial.identity);
 }
 
 export function WirelessOtaPanel(props: WirelessOtaPanelProps) {
@@ -473,10 +489,12 @@ export function WirelessOtaPanel(props: WirelessOtaPanelProps) {
   function TargetCard(row: { device: Candidate; omitVersionDate?: boolean }) {
     const key = computed(() => firmwareTargetKey(row.device));
     const checked = computed(() => selected().has(key()));
+    const glow = computed(() => trackerGlowStyle(candidateVelocity(row.device, props.velocityFor)));
     return (
       <Checkbox testID={`fw-target-${firmwareTargetId(row.device)}`}
         class={`min-w-0 self-stretch rounded-md border p-2.5 pointer-coarse:min-h-12 ${checked()
-          ? "border-primary bg-primary/10" : "border-border bg-background/60"}`}
+          ? "border-primary bg-primary/10" : "border-border bg-background/60"} ${trackerGlowMotion}`}
+        style={glow()}
         accessibilityLabel={`${props.labelFor(row.device)}, ${firmwareInfo(row.device, props.metadata).version || t("firmware-update-unknown_version")}`}
         checked={checked()} disabled={selectionLocked()} onChange={({ checked }) => select([row.device], checked)}>
         <View class="min-w-0 flex-1 gap-1">

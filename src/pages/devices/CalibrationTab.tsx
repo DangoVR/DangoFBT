@@ -1,12 +1,14 @@
 import { cleanup, computed, effect, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import type {
   CalibrationSessionSnapshot, DeviceManagementController, FrozenTrackerTarget,
   TrackerCalibrations, TrackerLinkKind,
 } from "../../store/deviceManagement";
 import { persistentTrackerId, trackerKeyId, type DeviceMetadata, type TrackerSummary, type Translate } from "../../store/types";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Checkbox, Progress, Select, StatusDot, type Status } from "../../ui";
+import { trackerGlowMotion } from "../../ui/styles";
 import { trackerDisplayName } from "./deviceHelpers";
 import {
   CalibrationProgress, calibrationStageStatus, isCalibrationObserving, isCalibrationTerminal, sameTarget, SensorCalibrationGuides,
@@ -21,6 +23,7 @@ export interface CalibrationTabProps {
   controller: DeviceManagementController;
   trackers: readonly TrackerSummary[];
   metadata?: DeviceMetadata;
+  velocityFor?: (persistentId: string) => number;
   initialTargetId?: string | null;
   onInitialTargetConsumed?: () => void;
   workspaceState?: CalibrationWorkspaceState;
@@ -102,6 +105,10 @@ export function CalibrationTab(props: CalibrationTabProps) {
     return () => clearTimeout(timer);
   });
   const selected = computed(() => devices().find((row) => row.id === selectedId()));
+  const selectedGlow = computed(() => {
+    const device = selected();
+    return device ? trackerGlowStyle(props.velocityFor?.(device.id) ?? 0) : undefined;
+  });
   const trackerKey = computed(() => {
     const device = selected();
     if (!device) return null;
@@ -118,7 +125,7 @@ export function CalibrationTab(props: CalibrationTabProps) {
     return value && isCalibrationObserving(value) ? value.sessionId : undefined;
   });
   const stopping = signal(false);
-  const dismissed = signal<number>();
+  const dismissed = workspace.dismissedSessionId;
   const observationError = linkedSignal<string | null>(() => {
     observing();
     return null;
@@ -232,6 +239,18 @@ export function CalibrationTab(props: CalibrationTabProps) {
     const timer = setTimeout(() => void advanceBatch(), 0);
     return () => clearTimeout(timer);
   });
+  effect(() => {
+    const currentSession = session();
+    if (!currentSession || dismissed() === currentSession.sessionId || observing() !== undefined || current()
+      || !isCalibrationTerminal(currentSession.stage)) return;
+    const delayMs = currentSession.stage === "applied" && !currentSession.evidence.storageWarning ? 4000 : 6000;
+    const timer = setTimeout(() => {
+      if (!disposed && session()?.sessionId === currentSession.sessionId) {
+        dismissed.set(currentSession.sessionId);
+      }
+    }, delayMs);
+    cleanup(() => clearTimeout(timer));
+  });
   const batchRows = computed(() => {
     const rows = eligible();
     const absent = batch().filter((job) => !rows.some((row) => row.id === job.device.id));
@@ -262,7 +281,7 @@ export function CalibrationTab(props: CalibrationTabProps) {
               <CardTitle class="min-w-0 shrink">{sessionTitle(attempt(), devices(), props.t)}</CardTitle>
               <If when={batchLabel()}>{(label) => <Badge status="info" textClass="tabular-nums" label={label()} />}</If>
               <If when={observing() !== undefined} else={
-                <Button size="sm" variant="ghost" class="pointer-coarse:min-h-12" label={props.t("devices-cal-dismiss")}
+                <Button testID="cal-dismiss" size="sm" variant="ghost" class="pointer-coarse:min-h-12" label={props.t("devices-cal-dismiss")}
                   onPress={() => dismissed.set(attempt().sessionId)} />
               }>
                 <Button testID="cal-stop" busy={stopping()} onPress={() => stop()} class="pointer-coarse:min-h-12"
@@ -270,7 +289,7 @@ export function CalibrationTab(props: CalibrationTabProps) {
               </If>
             </View>
             <CalibrationProgress session={attempt()} poses={poseCount()} t={props.t} />
-            <If when={observing() !== undefined}>
+            <If when={observing() !== undefined && !isCalibrationTerminal(attempt().stage)}>
               <Progress testID="cal-session-progress" value={progress()}
                 accessibilityLabel={batchLabel() ?? sessionTitle(attempt(), devices(), props.t)} />
             </If>
@@ -299,19 +318,24 @@ export function CalibrationTab(props: CalibrationTabProps) {
               </If>
               <View class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 <Each of={batchRows()} key={(row) => row.id}>
-                  {(row) => (
-                    <View class="min-w-0 gap-1">
-                      <Checkbox testID={`cal-batch-${row().id}`} class="max-w-full pointer-coarse:min-h-12" label={row().name}
-                        checked={checked(row().id)} disabled={busy() || !eligible().includes(row())}
-                        onChange={(event) => toggle(row().id, event.checked)} />
-                      <If when={batchStatus(row())}>{(result) => (
-                        <View class="max-w-full flex-row items-center gap-1">
-                          <StatusDot status={result().status} />
-                          <CardDescription class="min-w-0 shrink">{result().label}</CardDescription>
-                        </View>
-                      )}</If>
-                    </View>
-                  )}
+                  {(row) => {
+                    const glow = computed(() => trackerGlowStyle(props.velocityFor?.(row().id) ?? 0));
+                    return (
+                      <View testID={`cal-batch-card-${row().id}`}
+                        class={`min-w-0 gap-1 rounded-md border border-border bg-background/60 p-1.5 ${trackerGlowMotion}`}
+                        style={glow()}>
+                        <Checkbox testID={`cal-batch-${row().id}`} class="max-w-full self-stretch pointer-coarse:min-h-12" label={row().name}
+                          checked={checked(row().id)} disabled={busy() || !eligible().includes(row())}
+                          onChange={(event) => toggle(row().id, event.checked)} />
+                        <If when={batchStatus(row())}>{(result) => (
+                          <View class="max-w-full flex-row items-center gap-1 px-2 pb-0.5">
+                            <StatusDot status={result().status} />
+                            <CardDescription class="min-w-0 shrink">{result().label}</CardDescription>
+                          </View>
+                        )}</If>
+                      </View>
+                    );
+                  }}
                 </Each>
               </View>
               <Button variant="primary" class="max-w-full self-start pointer-coarse:min-h-12" testID="cal-batch-start"
@@ -327,7 +351,7 @@ export function CalibrationTab(props: CalibrationTabProps) {
           <If when={devices().length > 0} else={
             <CardDescription>{props.t(props.controller.snapshot() ? "devices-cal-empty" : "devices-loading")}</CardDescription>
           }>
-            <Card class="gap-3">
+            <Card testID="cal-target-card" class={`gap-3 ${trackerGlowMotion}`} style={selectedGlow()}>
               <View class="flex-row flex-wrap items-center gap-2">
                 <CardTitle>{props.t("devices-cal-target")}</CardTitle>
                 <If when={selected()}>{(row) => (

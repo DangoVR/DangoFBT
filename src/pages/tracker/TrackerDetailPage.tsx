@@ -929,6 +929,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
 
 const touch = "pointer-coarse:min-h-12";
 const controlRow = "flex-row flex-wrap items-center gap-2";
+const TEST_MODE_PRESETS = [0, 50, 100, 200, 500] as const;
 const resetScopes: readonly CalibrationResetScope[] = ["zro", "acc", "mag", "tcal", "bat"];
 const scopeLabels = {
   zro: "devices-cal-zro", acc: "devices-cal-accel", mag: "devices-cal-mag", tcal: "devices-cal-tcal", bat: "devices-cal-battery",
@@ -970,11 +971,28 @@ function TrackerControls(props: TrackerControlsProps) {
   const quick = computed(() => canCalibrate() || canUpdate() || canIdentify() || canSleep() || canShutdown());
   const magAuto = () => cal().magOnline === "available" && props.canSend("magAuto");
   const tcalSettings = () => cal().tcalSettings === "available" && props.canSend("tcalSettings");
-  const hasSettings = computed(() => magAuto() || tcalSettings());
+  const canTestMode = () => caps().debug.testMode && props.canSend("testMode");
+  const canTdma = () => caps().debug.tdma && props.canSend("tdma");
+  const hasWriteOnly = computed(() => magAuto() || tcalSettings());
+  const hasSettings = computed(() => hasWriteOnly() || canTestMode() || canTdma());
   const trackerId = computed(() => props.persistentId);
   const settingsOpen = linkedSignal(() => {
     trackerId();
     return false;
+  });
+  const isWirelessTarget = () => !!props.target && "wireless" in props.target;
+  const testTps = linkedSignal<number | null>(() => {
+    trackerId();
+    return 0;
+  });
+  const validTestTps = () => {
+    if (!isWirelessTarget()) return true;
+    const value = testTps();
+    return value !== null && Number.isInteger(value) && value >= 0 && value <= 1000;
+  };
+  const tdmaLastSent = linkedSignal<boolean | null>(() => {
+    trackerId();
+    return null;
   });
   const hasTimeout = computed(() => caps().power.womTimeout && props.canSend("womTimeout"));
   const more = signal(false);
@@ -1045,6 +1063,7 @@ function TrackerControls(props: TrackerControlsProps) {
   const maintenance = [
     { id: "reboot", icon: "rotate-ccw", tone: "warning-text", label: "devices-reboot", warning: "devices-tracker-reboot-warning", available: () => caps().power.reboot && props.canSend("reboot") },
     { id: "scanImu", icon: "search", tone: "foreground", label: "devices-scan-imu", available: () => caps().scanImu && props.canSend("scanImu") },
+    { id: "meow", icon: "bell", tone: "foreground", label: "devices-meow", available: () => caps().debug.meow && props.canSend("meow") },
     { id: "fusionReset", icon: "crosshair", tone: "warning-text", label: "devices-fusion-reset", warning: "devices-fusion-reset-warning", available: () => caps().resets.fusion && props.canSend("fusionReset") },
     { id: "dfu-uf2", icon: "usb", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.uf2 && props.canSend("enterDfuUf2") },
     { id: "dfu-ble", icon: "radio", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.ble && props.canSend("enterDfuBle") },
@@ -1064,7 +1083,7 @@ function TrackerControls(props: TrackerControlsProps) {
       choosingScopes.set(true);
       return;
     }
-    if (item.id === "scanImu") {
+    if (item.id === "scanImu" || item.id === "meow") {
       void send(item.id);
       return;
     }
@@ -1165,7 +1184,7 @@ function TrackerControls(props: TrackerControlsProps) {
                 })} />
             </If>
             <If when={canShutdown()}>
-              <Button class={touch} variant="destructive" icon="alert-triangle" testID="tracker-shutdown" label={t("devices-shutdown")} disabled={disabled()}
+              <Button class={touch} variant="destructive" icon="power" testID="tracker-shutdown" label={t("devices-shutdown")} disabled={disabled()}
                 onPress={() => void send("shutdown", { label: t("devices-shutdown"), warning: t("devices-shutdown-warning"), available: canShutdown })} />
             </If>
           </View>
@@ -1208,12 +1227,123 @@ function TrackerControls(props: TrackerControlsProps) {
               onOpenChange={(event) => settingsOpen.set(event.open)}
               label={t("devices-tracker-write-only-settings")}
             >
-              <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
-              <If when={magAuto()}><Setting id="mag" /></If>
-              <If when={tcalSettings()}>
-                <Setting id="compensation" />
-                <Setting id="autoSampling" />
-                <Setting id="onBoot" />
+              <If when={hasWriteOnly()}>
+                <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+                <If when={magAuto()}><Setting id="mag" /></If>
+                <If when={tcalSettings()}>
+                  <Setting id="compensation" />
+                  <Setting id="autoSampling" />
+                  <Setting id="onBoot" />
+                </If>
+              </If>
+              <If when={canTestMode()}>
+                <View class={`gap-2${hasWriteOnly() ? " border-t border-border pt-2" : ""}`}>
+                  <View class="gap-0.5">
+                    <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-test-mode")}</Text>
+                    <If when={isWirelessTarget()}>
+                      <CardDescription>{t("devices-test-mode-hint")}</CardDescription>
+                    </If>
+                  </View>
+                  <If when={isWirelessTarget()}>
+                    <View class="gap-1.5">
+                      <Text class="text-(length:--type-xs) text-muted-foreground">{t("devices-test-mode-tps")}</Text>
+                      <View class={controlRow}>
+                        <NumberInput
+                          testID="tracker-test-mode-tps"
+                          class="w-36 pointer-coarse:min-h-12"
+                          accessibilityLabel={t("devices-test-mode-tps")}
+                          value={testTps()}
+                          min={0}
+                          max={1000}
+                          step={10}
+                          disabled={disabled()}
+                          onChange={(event) => testTps.set(event.value)}
+                        />
+                        <Each of={TEST_MODE_PRESETS}>
+                          {(preset) => (
+                            <Button
+                              class={touch}
+                              size="sm"
+                              testID={`tracker-test-mode-tps-${preset()}`}
+                              variant={testTps() === preset() ? "primary" : "secondary"}
+                              selected={testTps() === preset()}
+                              label={preset() === 0
+                                ? t("devices-test-mode-tps-default")
+                                : t("devices-test-mode-tps-preset", { tps: preset() })}
+                              disabled={disabled()}
+                              onPress={() => testTps.set(preset())}
+                            />
+                          )}
+                        </Each>
+                      </View>
+                    </View>
+                  </If>
+                  <View class={controlRow}>
+                    <Button
+                      class={touch}
+                      size="sm"
+                      variant="primary"
+                      testID="tracker-test-mode-enable"
+                      label={t("devices-test-mode-enable")}
+                      disabled={disabled() || !validTestTps()}
+                      onPress={() => {
+                        const raw = testTps() ?? 0;
+                        const tps = isWirelessTarget() && raw > 0 ? raw : null;
+                        void send({ setTestMode: { enabled: true, tps } });
+                      }}
+                    />
+                    <Button
+                      class={touch}
+                      size="sm"
+                      variant="secondary"
+                      testID="tracker-test-mode-disable"
+                      label={t("devices-test-mode-disable")}
+                      disabled={disabled()}
+                      onPress={() => void send({ setTestMode: { enabled: false, tps: null } })}
+                    />
+                  </View>
+                </View>
+              </If>
+              <If when={canTdma()}>
+                <View class={`${controlRow}${hasWriteOnly() || canTestMode() ? " border-t border-border pt-2" : ""}`}>
+                  <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">{t("devices-tdma")}</Text>
+                  <View class="flex-row gap-1">
+                    <Button
+                      class={`min-w-24 ${touch}`}
+                      size="sm"
+                      testID="tracker-tdma-on"
+                      label={t("devices-cal-send-on")}
+                      accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-on")}`}
+                      variant={tdmaLastSent() === true ? "primary" : "secondary"}
+                      selected={tdmaLastSent() === true}
+                      disabled={disabled()}
+                      onPress={() => {
+                        void send({ setTdma: { enabled: true } }).then((ok) => {
+                          if (ok) tdmaLastSent.set(true);
+                        });
+                      }}
+                    />
+                    <Button
+                      class={`min-w-24 ${touch}`}
+                      size="sm"
+                      testID="tracker-tdma-off"
+                      label={t("devices-cal-send-off")}
+                      accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-off")}`}
+                      variant={tdmaLastSent() === false ? "primary" : "secondary"}
+                      selected={tdmaLastSent() === false}
+                      disabled={disabled()}
+                      onPress={() => {
+                        void send({ setTdma: { enabled: false } }, {
+                          label: t("devices-cal-send-off"),
+                          warning: t("devices-tdma-off-warning"),
+                          available: canTdma,
+                        }).then((ok) => {
+                          if (ok) tdmaLastSent.set(false);
+                        });
+                      }}
+                    />
+                  </View>
+                </View>
               </If>
             </Collapsible>
           </View>
