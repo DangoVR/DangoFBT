@@ -38,7 +38,7 @@ on:
         required: false
         default: true
       build_macos:
-        description: Build macOS arm64 archive (uses Developer ID notarization when configured, else ad-hoc signing)
+        description: Build macOS arm64 archive (uses Developer ID notarization when DANGOFBT_MACOS_SIGN_ENABLED=true, else ad-hoc signing)
         type: boolean
         required: false
         default: true
@@ -521,7 +521,7 @@ jobs:
           retention-days: 7
 
   build-macos:
-    name: Build macOS arm64 (unsigned .app, cross-compiled on macos-15-intel)
+    name: Build macOS arm64 (ad-hoc .app, cross-compiled on macos-15-intel)
     needs: [validate]
     if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
     runs-on: macos-15-intel
@@ -619,7 +619,7 @@ jobs:
           restore-keys: |
             huacnlee-cargo-macos-v2-
 
-      - name: Build unsigned macOS .app bundle
+      - name: Build ad-hoc macOS .app archive
         env:
           DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
@@ -627,14 +627,16 @@ jobs:
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
           DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
           DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
           rm -rf .nsh/out dist/macos-unsigned
           mkdir -p dist/macos-unsigned
           scripts/package.sh --target macos --arch arm64 --require-updater --sign -
-          COPYFILE_DISABLE=1 tar -czf dist/macos-unsigned/DangoFBT-unsigned.app.tar.gz -C .nsh/out DangoFBT.app
+          codesign --verify --deep --strict --verbose=2 .nsh/out/DangoFBT.app
+          ditto -c -k --norsrc --keepParent .nsh/out/DangoFBT.app "dist/macos-unsigned/DangoFBT-${VERSION}-macos-aarch64.zip"
 
-      - name: Upload unsigned macOS .app bundle
+      - name: Upload ad-hoc macOS .app archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos-unsigned
@@ -906,10 +908,16 @@ jobs:
   # ============================================================================
   # Protected signing jobs (`environment: release-sign`, trusted checkout ONLY)
   # Require reviewer approval on `release-sign` before any signing secret runs.
+  # Optional Windows/macOS signing jobs run only when their repository toggle
+  # variables (`DANGOFBT_WIN_SIGN_ENABLED` / `DANGOFBT_MACOS_SIGN_ENABLED`) are
+  # `'true'`; otherwise `stage-release` inspects unsigned/ad-hoc artifacts,
+  # signs Android and the Ed25519 manifest, and stages the draft in a single
+  # `release-sign` approval.
   # ============================================================================
   sign-windows:
     name: Sign and inspect Windows artifacts
     needs: [validate, build-windows]
+    if: (github.event_name == 'push' || inputs.promote_run_id == '') && vars.DANGOFBT_WIN_SIGN_ENABLED == 'true'
     runs-on: windows-latest
     environment: release-sign
     steps:
@@ -934,7 +942,7 @@ jobs:
           name: dist-windows-unsigned
           path: staging/win
 
-      - name: Sign Windows binaries and Inno Setup (when configured) and inspect
+      - name: Sign Windows binaries and Inno Setup and inspect
         shell: pwsh
         env:
           DANGOFBT_WIN_SIGN_TOOL: ${{ secrets.DANGOFBT_WIN_SIGN_TOOL }}
@@ -947,6 +955,10 @@ jobs:
           ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
         run: |
           $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
+            throw "DANGOFBT_WIN_SIGN_ENABLED is 'true' but secret DANGOFBT_WIN_SIGN_TOOL is not configured in environment release-sign."
+          }
+
           $stage = (Resolve-Path -LiteralPath "staging\win").Path
           $appDir = Join-Path $stage "DangoFBT"
           $dist = "dist\windows"
@@ -954,227 +966,221 @@ jobs:
           $zipDest = Join-Path $dist "DangoFBT-$($env:VERSION)-windows-x86_64.zip"
           $exeDest = Join-Path $dist "DangoFBT-$($env:VERSION)-windows-x86_64-setup.exe"
 
-          if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
-            $isccCandidates = @(
-              (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
-              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
-            $iscc = $isccCandidates |
-              Where-Object { Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_) "Default.isl") -PathType Leaf } |
-              Select-Object -First 1
-            if (-not $iscc) {
-              $iscc = $isccCandidates | Select-Object -First 1
-            }
-            if (-not $iscc) {
-              choco install innosetup --no-progress --yes
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            }
-            $innoRoot = Split-Path -Parent $iscc
-
-            $signToolExe = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
-            if (-not $signToolExe) {
-              $signToolExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-            }
-            if (-not $signToolExe) { throw "signtool.exe not found on PATH or in Windows Kits" }
-            $signToolDir = Split-Path -Parent $signToolExe
-            if (-not (($env:PATH -split ';') -contains $signToolDir)) {
-              $env:PATH = "$signToolDir;$env:PATH"
-            }
-
-            function Verify-AuthenticodeFile([string]$FilePath) {
-              & $signToolExe verify /pa /v $FilePath
-              if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $FilePath" }
-              if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_PUBLISHER)) {
-                $sig = Get-AuthenticodeSignature -LiteralPath $FilePath
-                if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) {
-                  throw "Invalid Authenticode signature on $FilePath"
-                }
-                $subject = $sig.SignerCertificate.Subject
-                $expectedPub = $env:DANGOFBT_WIN_SIGN_PUBLISHER.Trim()
-                if ($subject -ne $expectedPub -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=`"$([regex]::Escape($expectedPub))`"(?:,|$)" -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=$([regex]::Escape($expectedPub))(?:,|$)") {
-                  throw "Signer subject '$subject' does not match expected publisher '$expectedPub' on $FilePath"
-                }
-              }
-            }
-
-            $signTemplate = $env:DANGOFBT_WIN_SIGN_TOOL.Trim()
-            if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL) -and $signTemplate -notmatch '(?i)(^|\s)/(tr|t)\s') {
-              $tsUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL.Trim()
-              if ($signTemplate -match '(?<!\S)\$f(?!\S)') {
-                $signTemplate = $signTemplate -replace '(?<!\S)\$f(?!\S)', "/tr `"$tsUrl`" /td sha256 `$f"
-              } else {
-                $signTemplate = "$signTemplate /tr `"$tsUrl`" /td sha256 `$f"
-              }
-            } elseif ($signTemplate -notmatch '(?<!\S)\$f(?!\S)') {
-              $signTemplate = "$signTemplate `$f"
-            }
-
-            function Invoke-SignFile([string]$FilePath) {
-              $cmdLine = $signTemplate.Replace('$q', '"').Replace('$f', "`"$FilePath`"")
-              & cmd.exe /c $cmdLine
-              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $FilePath" }
-              Verify-AuthenticodeFile $FilePath
-            }
-
-            # Inspect untrusted staging layout BEFORE signing any binary.
-            .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
-              --path $appDir `
-              --platform windows-x86_64 `
-              --expected-id "$($env:APP_ID)" `
-              --expected-version "$($env:VERSION)" `
-              --expected-build "$($env:BUILD_NUM)" `
-              --expected-public-key "$($env:ARCHIVE_PUBLIC_KEY)" `
-              --require-updater
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-            foreach ($rel in @("DangoFBT.exe", "dangofbt_native.dll", "drivers\dangofbt\bin\win64\driver_dangofbt.dll")) {
-              Invoke-SignFile (Join-Path $appDir $rel)
-            }
-            Invoke-SignFile (Join-Path $stage "dangofbt-updater-helper.exe")
-
-            $newDriverBuild = (& .\scripts\windows-driver-build.ps1 -DriverDir (Join-Path $appDir "drivers\dangofbt")).Trim()
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            [IO.File]::WriteAllText((Join-Path $stage "current.txt"), $newDriverBuild, [Text.Encoding]::ASCII)
-
-            # Rebuild portable ZIP from the signed staged directory.
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            if (Test-Path -LiteralPath $zipDest) { Remove-Item -LiteralPath $zipDest -Force }
-            [System.IO.Compression.ZipFile]::CreateFromDirectory(
-              $appDir,
-              (Join-Path (Resolve-Path -LiteralPath $dist).Path "DangoFBT-$($env:VERSION)-windows-x86_64.zip"),
-              [System.IO.Compression.CompressionLevel]::Optimal,
-              $true
-            )
-
-            # Generate DangoFBT.iss fresh from trusted github.sha checkout (never compile untrusted .iss).
-            $repoRoot = (Get-Location).Path
-            $appName = "DangoFBT"
-            $bundledDriverId = "dangofbt"
-            $appPublisher = "DangoVR"
-            if ($env:VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Invalid VERSION: $($env:VERSION)" }
-            $fileVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$($env:BUILD_NUM)"
-
-            function Read-TrustedInstallerFtl([string]$Locale) {
-              $ftlPath = Join-Path $repoRoot "assets\i18n\$Locale\translation.ftl"
-              $values = @{}
-              if (-not (Test-Path -LiteralPath $ftlPath -PathType Leaf)) { return $values }
-              $curKey = $null
-              $parts = [System.Collections.Generic.List[string]]::new()
-              foreach ($rawLine in [IO.File]::ReadAllLines($ftlPath, [System.Text.UTF8Encoding]::new($false))) {
-                $line = $rawLine.TrimStart([char]0xFEFF)
-                $trimmed = $line.Trim()
-                if ([string]::IsNullOrEmpty($trimmed)) { continue }
-                $indented = $line.StartsWith(" ") -or $line.StartsWith("`t")
-                if ($trimmed.StartsWith("#")) {
-                  if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
-                  $curKey = $null; $parts.Clear()
-                } elseif ($indented -and $curKey) {
-                  $parts.Add($trimmed)
-                } else {
-                  if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
-                  $curKey = $null; $parts.Clear()
-                  if ($line -match '^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$' -and $Matches[1].StartsWith("installer-")) {
-                    $curKey = $Matches[1]
-                    $v = $Matches[2].Trim()
-                    if ($v) { $parts.Add($v) }
-                  }
-                }
-              }
-              if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
-              $resolved = @{}
-              foreach ($entry in $values.GetEnumerator()) {
-                $resolved[$entry.Key] = $entry.Value.Replace("{ -app-name }", $appName).Replace("{ -bundled-driver-name }", $bundledDriverId).Replace("%", "%%")
-              }
-              return $resolved
-            }
-
-            $installerLanguages = @(
-              @{ Inno = "en"; Ftl = "en"; CompilerIsl = "Default.isl"; RepoIsl = $null },
-              @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
-              @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
-              @{ Inno = "ja"; Ftl = "ja"; CompilerIsl = "Languages\Japanese.isl"; RepoIsl = $null },
-              @{ Inno = "ko"; Ftl = "ko"; CompilerIsl = "Languages\Korean.isl"; RepoIsl = $null },
-              @{ Inno = "de"; Ftl = "de"; CompilerIsl = "Languages\German.isl"; RepoIsl = $null },
-              @{ Inno = "fr"; Ftl = "fr"; CompilerIsl = "Languages\French.isl"; RepoIsl = $null },
-              @{ Inno = "es"; Ftl = "es-ES"; CompilerIsl = "Languages\Spanish.isl"; RepoIsl = $null },
-              @{ Inno = "pt_BR"; Ftl = "pt-BR"; CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
-              @{ Inno = "ru"; Ftl = "ru"; CompilerIsl = "Languages\Russian.isl"; RepoIsl = $null },
-              @{ Inno = "it"; Ftl = "it"; CompilerIsl = "Languages\Italian.isl"; RepoIsl = $null },
-              @{ Inno = "nl"; Ftl = "nl"; CompilerIsl = "Languages\Dutch.isl"; RepoIsl = $null },
-              @{ Inno = "pl"; Ftl = "pl"; CompilerIsl = "Languages\Polish.isl"; RepoIsl = $null },
-              @{ Inno = "cs"; Ftl = "cs"; CompilerIsl = "Languages\Czech.isl"; RepoIsl = $null },
-              @{ Inno = "uk"; Ftl = "uk"; CompilerIsl = "Languages\Ukrainian.isl"; RepoIsl = $null },
-              @{ Inno = "tr"; Ftl = "tr"; CompilerIsl = "Languages\Turkish.isl"; RepoIsl = $null },
-              @{ Inno = "vi"; Ftl = "vi"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
-              @{ Inno = "th"; Ftl = "th"; CompilerIsl = "Languages\Thai.isl"; RepoIsl = $null },
-              @{ Inno = "ar"; Ftl = "ar"; CompilerIsl = "Languages\Arabic.isl"; RepoIsl = $null },
-              @{ Inno = "he"; Ftl = "he"; CompilerIsl = "Languages\Hebrew.isl"; RepoIsl = $null },
-              @{ Inno = "sv"; Ftl = "sv-SE"; CompilerIsl = "Languages\Swedish.isl"; RepoIsl = $null },
-              @{ Inno = "nb"; Ftl = "nb-NO"; CompilerIsl = "Languages\Norwegian.isl"; RepoIsl = $null },
-              @{ Inno = "da"; Ftl = "da"; CompilerIsl = "Languages\Danish.isl"; RepoIsl = $null },
-              @{ Inno = "fi"; Ftl = "fi"; CompilerIsl = "Languages\Finnish.isl"; RepoIsl = $null },
-              @{ Inno = "et"; Ftl = "et"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Estonian.isl" },
-              @{ Inno = "lt"; Ftl = "lt"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
-              @{ Inno = "el"; Ftl = "el"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Greek.isl" },
-              @{ Inno = "hr"; Ftl = "hr-HR"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Croatian.isl" }
-            )
-            $taskMap = @(
-              @{ Cm = "TaskGroupSteamVr"; Ftl = "installer-group-steamvr" },
-              @{ Cm = "TaskGroupSystem"; Ftl = "installer-group-system" },
-              @{ Cm = "TaskSteamVrKeep"; Ftl = "installer-task-steamvr_keep" },
-              @{ Cm = "TaskSteamVrInstall"; Ftl = "installer-task-steamvr_install" },
-              @{ Cm = "TaskFirewall"; Ftl = "installer-task-firewall" },
-              @{ Cm = "TaskEsp"; Ftl = "installer-task-esp" }
-            )
-            $enMsgs = Read-TrustedInstallerFtl "en"
-            $langLines = [System.Collections.Generic.List[string]]::new()
-            $cmLines = [System.Collections.Generic.List[string]]::new()
-            foreach ($entry in $installerLanguages) {
-              $msgFile = if ($entry.RepoIsl) {
-                (Resolve-Path -LiteralPath (Join-Path $repoRoot $entry.RepoIsl)).Path
-              } else {
-                if (-not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
-                  if ($entry.Inno -eq "en") { throw "Missing Inno Default.isl" }
-                  continue
-                }
-                "compiler:$($entry.CompilerIsl)"
-              }
-              $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
-              $locMsgs = if ($entry.Ftl -eq "en") { $enMsgs } else { Read-TrustedInstallerFtl $entry.Ftl }
-              foreach ($m in $taskMap) {
-                $txt = if ($locMsgs.ContainsKey($m.Ftl)) { $locMsgs[$m.Ftl] } else { $enMsgs[$m.Ftl] }
-                $cmLines.Add("$($entry.Inno).$($m.Cm)=$txt")
-              }
-            }
-
-            $issPath = Join-Path $stage "DangoFBT.iss"
-            $issText = [IO.File]::ReadAllText((Join-Path $repoRoot "packaging\windows\installer.iss"))
-            $issText = $issText.Replace("@AppId@", $env:APP_ID)
-            $issText = $issText.Replace("@AppName@", $appName)
-            $issText = $issText.Replace("@Version@", $env:VERSION)
-            $issText = $issText.Replace("@FileVersion@", $fileVersion)
-            $issText = $issText.Replace("@Publisher@", $appPublisher)
-            $issText = $issText.Replace("@DriverBuild@", $newDriverBuild)
-            $issText = $issText.Replace("@DriverId@", $bundledDriverId)
-            $issText = $issText.Replace("@Languages@", ($langLines -join "`r`n"))
-            $issText = $issText.Replace("@CustomMessages@", ($cmLines -join "`r`n"))
-            $issText = $issText.Replace("@SignDirectives@", "SignTool=dangofbt`r`nSignedUninstaller=yes")
-            $issText = $issText.Replace("@UpdaterHelperFile@", 'Source: "dangofbt-updater-helper.exe"; DestDir: "{app}"; Flags: ignoreversion')
-            [IO.File]::WriteAllText($issPath, $issText, [Text.UTF8Encoding]::new($true))
-
-            & $iscc "/O$stage" "/Sdangofbt=$signTemplate" $issPath
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $builtSetup = Join-Path $stage "DangoFBT-setup.exe"
-            Verify-AuthenticodeFile $builtSetup
-            Copy-Item -LiteralPath $builtSetup -Destination $exeDest -Force
-          } else {
-            Write-Host "DANGOFBT_WIN_SIGN_TOOL not configured; staging unsigned Windows artifacts."
-            Copy-Item -LiteralPath (Join-Path $stage "DangoFBT.zip") -Destination $zipDest -Force
-            Copy-Item -LiteralPath (Join-Path $stage "DangoFBT-setup.exe") -Destination $exeDest -Force
+          $isccCandidates = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          $iscc = $isccCandidates |
+            Where-Object { Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_) "Default.isl") -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $iscc) {
+            $iscc = $isccCandidates | Select-Object -First 1
           }
+          if (-not $iscc) {
+            choco install innosetup --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $innoRoot = Split-Path -Parent $iscc
+
+          $signToolExe = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+          if (-not $signToolExe) {
+            $signToolExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signToolExe) { throw "signtool.exe not found on PATH or in Windows Kits" }
+          $signToolDir = Split-Path -Parent $signToolExe
+          if (-not (($env:PATH -split ';') -contains $signToolDir)) {
+            $env:PATH = "$signToolDir;$env:PATH"
+          }
+
+          function Verify-AuthenticodeFile([string]$FilePath) {
+            & $signToolExe verify /pa /v $FilePath
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $FilePath" }
+            if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_PUBLISHER)) {
+              $sig = Get-AuthenticodeSignature -LiteralPath $FilePath
+              if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) {
+                throw "Invalid Authenticode signature on $FilePath"
+              }
+              $subject = $sig.SignerCertificate.Subject
+              $expectedPub = $env:DANGOFBT_WIN_SIGN_PUBLISHER.Trim()
+              if ($subject -ne $expectedPub -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=`"$([regex]::Escape($expectedPub))`"(?:,|$)" -and $subject -notmatch "(?:^|,\s*)(?:CN|O)=$([regex]::Escape($expectedPub))(?:,|$)") {
+                throw "Signer subject '$subject' does not match expected publisher '$expectedPub' on $FilePath"
+              }
+            }
+          }
+
+          $signTemplate = $env:DANGOFBT_WIN_SIGN_TOOL.Trim()
+          if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL) -and $signTemplate -notmatch '(?i)(^|\s)/(tr|t)\s') {
+            $tsUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL.Trim()
+            if ($signTemplate -match '(?<!\S)\$f(?!\S)') {
+              $signTemplate = $signTemplate -replace '(?<!\S)\$f(?!\S)', "/tr `"$tsUrl`" /td sha256 `$f"
+            } else {
+              $signTemplate = "$signTemplate /tr `"$tsUrl`" /td sha256 `$f"
+            }
+          } elseif ($signTemplate -notmatch '(?<!\S)\$f(?!\S)') {
+            $signTemplate = "$signTemplate `$f"
+          }
+
+          function Invoke-SignFile([string]$FilePath) {
+            $cmdLine = $signTemplate.Replace('$q', '"').Replace('$f', "`"$FilePath`"")
+            & cmd.exe /c $cmdLine
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $FilePath" }
+            Verify-AuthenticodeFile $FilePath
+          }
+
+          # Inspect untrusted staging layout BEFORE signing any binary.
+          .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
+            --path $appDir `
+            --platform windows-x86_64 `
+            --expected-id "$($env:APP_ID)" `
+            --expected-version "$($env:VERSION)" `
+            --expected-build "$($env:BUILD_NUM)" `
+            --expected-public-key "$($env:ARCHIVE_PUBLIC_KEY)" `
+            --require-updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($rel in @("DangoFBT.exe", "dangofbt_native.dll", "drivers\dangofbt\bin\win64\driver_dangofbt.dll")) {
+            Invoke-SignFile (Join-Path $appDir $rel)
+          }
+          Invoke-SignFile (Join-Path $stage "dangofbt-updater-helper.exe")
+
+          $newDriverBuild = (& .\scripts\windows-driver-build.ps1 -DriverDir (Join-Path $appDir "drivers\dangofbt")).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [IO.File]::WriteAllText((Join-Path $stage "current.txt"), $newDriverBuild, [Text.Encoding]::ASCII)
+
+          # Rebuild portable ZIP from the signed staged directory.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          if (Test-Path -LiteralPath $zipDest) { Remove-Item -LiteralPath $zipDest -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $appDir,
+            (Join-Path (Resolve-Path -LiteralPath $dist).Path "DangoFBT-$($env:VERSION)-windows-x86_64.zip"),
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $true
+          )
+
+          # Generate DangoFBT.iss fresh from trusted github.sha checkout (never compile untrusted .iss).
+          $repoRoot = (Get-Location).Path
+          $appName = "DangoFBT"
+          $bundledDriverId = "dangofbt"
+          $appPublisher = "DangoVR"
+          if ($env:VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Invalid VERSION: $($env:VERSION)" }
+          $fileVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$($env:BUILD_NUM)"
+
+          function Read-TrustedInstallerFtl([string]$Locale) {
+            $ftlPath = Join-Path $repoRoot "assets\i18n\$Locale\translation.ftl"
+            $values = @{}
+            if (-not (Test-Path -LiteralPath $ftlPath -PathType Leaf)) { return $values }
+            $curKey = $null
+            $parts = [System.Collections.Generic.List[string]]::new()
+            foreach ($rawLine in [IO.File]::ReadAllLines($ftlPath, [System.Text.UTF8Encoding]::new($false))) {
+              $line = $rawLine.TrimStart([char]0xFEFF)
+              $trimmed = $line.Trim()
+              if ([string]::IsNullOrEmpty($trimmed)) { continue }
+              $indented = $line.StartsWith(" ") -or $line.StartsWith("`t")
+              if ($trimmed.StartsWith("#")) {
+                if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+                $curKey = $null; $parts.Clear()
+              } elseif ($indented -and $curKey) {
+                $parts.Add($trimmed)
+              } else {
+                if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+                $curKey = $null; $parts.Clear()
+                if ($line -match '^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$' -and $Matches[1].StartsWith("installer-")) {
+                  $curKey = $Matches[1]
+                  $v = $Matches[2].Trim()
+                  if ($v) { $parts.Add($v) }
+                }
+              }
+            }
+            if ($curKey -and $parts.Count -gt 0) { $values[$curKey] = ($parts -join " ").Trim() }
+            $resolved = @{}
+            foreach ($entry in $values.GetEnumerator()) {
+              $resolved[$entry.Key] = $entry.Value.Replace("{ -app-name }", $appName).Replace("{ -bundled-driver-name }", $bundledDriverId).Replace("%", "%%")
+            }
+            return $resolved
+          }
+
+          $installerLanguages = @(
+            @{ Inno = "en"; Ftl = "en"; CompilerIsl = "Default.isl"; RepoIsl = $null },
+            @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
+            @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
+            @{ Inno = "ja"; Ftl = "ja"; CompilerIsl = "Languages\Japanese.isl"; RepoIsl = $null },
+            @{ Inno = "ko"; Ftl = "ko"; CompilerIsl = "Languages\Korean.isl"; RepoIsl = $null },
+            @{ Inno = "de"; Ftl = "de"; CompilerIsl = "Languages\German.isl"; RepoIsl = $null },
+            @{ Inno = "fr"; Ftl = "fr"; CompilerIsl = "Languages\French.isl"; RepoIsl = $null },
+            @{ Inno = "es"; Ftl = "es-ES"; CompilerIsl = "Languages\Spanish.isl"; RepoIsl = $null },
+            @{ Inno = "pt_BR"; Ftl = "pt-BR"; CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
+            @{ Inno = "ru"; Ftl = "ru"; CompilerIsl = "Languages\Russian.isl"; RepoIsl = $null },
+            @{ Inno = "it"; Ftl = "it"; CompilerIsl = "Languages\Italian.isl"; RepoIsl = $null },
+            @{ Inno = "nl"; Ftl = "nl"; CompilerIsl = "Languages\Dutch.isl"; RepoIsl = $null },
+            @{ Inno = "pl"; Ftl = "pl"; CompilerIsl = "Languages\Polish.isl"; RepoIsl = $null },
+            @{ Inno = "cs"; Ftl = "cs"; CompilerIsl = "Languages\Czech.isl"; RepoIsl = $null },
+            @{ Inno = "uk"; Ftl = "uk"; CompilerIsl = "Languages\Ukrainian.isl"; RepoIsl = $null },
+            @{ Inno = "tr"; Ftl = "tr"; CompilerIsl = "Languages\Turkish.isl"; RepoIsl = $null },
+            @{ Inno = "vi"; Ftl = "vi"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
+            @{ Inno = "th"; Ftl = "th"; CompilerIsl = "Languages\Thai.isl"; RepoIsl = $null },
+            @{ Inno = "ar"; Ftl = "ar"; CompilerIsl = "Languages\Arabic.isl"; RepoIsl = $null },
+            @{ Inno = "he"; Ftl = "he"; CompilerIsl = "Languages\Hebrew.isl"; RepoIsl = $null },
+            @{ Inno = "sv"; Ftl = "sv-SE"; CompilerIsl = "Languages\Swedish.isl"; RepoIsl = $null },
+            @{ Inno = "nb"; Ftl = "nb-NO"; CompilerIsl = "Languages\Norwegian.isl"; RepoIsl = $null },
+            @{ Inno = "da"; Ftl = "da"; CompilerIsl = "Languages\Danish.isl"; RepoIsl = $null },
+            @{ Inno = "fi"; Ftl = "fi"; CompilerIsl = "Languages\Finnish.isl"; RepoIsl = $null },
+            @{ Inno = "et"; Ftl = "et"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Estonian.isl" },
+            @{ Inno = "lt"; Ftl = "lt"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
+            @{ Inno = "el"; Ftl = "el"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Greek.isl" },
+            @{ Inno = "hr"; Ftl = "hr-HR"; CompilerIsl = $null; RepoIsl = "packaging\windows\languages\Croatian.isl" }
+          )
+          $taskMap = @(
+            @{ Cm = "TaskGroupSteamVr"; Ftl = "installer-group-steamvr" },
+            @{ Cm = "TaskGroupSystem"; Ftl = "installer-group-system" },
+            @{ Cm = "TaskSteamVrKeep"; Ftl = "installer-task-steamvr_keep" },
+            @{ Cm = "TaskSteamVrInstall"; Ftl = "installer-task-steamvr_install" },
+            @{ Cm = "TaskFirewall"; Ftl = "installer-task-firewall" },
+            @{ Cm = "TaskEsp"; Ftl = "installer-task-esp" }
+          )
+          $enMsgs = Read-TrustedInstallerFtl "en"
+          $langLines = [System.Collections.Generic.List[string]]::new()
+          $cmLines = [System.Collections.Generic.List[string]]::new()
+          foreach ($entry in $installerLanguages) {
+            $msgFile = if ($entry.RepoIsl) {
+              (Resolve-Path -LiteralPath (Join-Path $repoRoot $entry.RepoIsl)).Path
+            } else {
+              if (-not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
+                if ($entry.Inno -eq "en") { throw "Missing Inno Default.isl" }
+                continue
+              }
+              "compiler:$($entry.CompilerIsl)"
+            }
+            $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
+            $locMsgs = if ($entry.Ftl -eq "en") { $enMsgs } else { Read-TrustedInstallerFtl $entry.Ftl }
+            foreach ($m in $taskMap) {
+              $txt = if ($locMsgs.ContainsKey($m.Ftl)) { $locMsgs[$m.Ftl] } else { $enMsgs[$m.Ftl] }
+              $cmLines.Add("$($entry.Inno).$($m.Cm)=$txt")
+            }
+          }
+
+          $issPath = Join-Path $stage "DangoFBT.iss"
+          $issText = [IO.File]::ReadAllText((Join-Path $repoRoot "packaging\windows\installer.iss"))
+          $issText = $issText.Replace("@AppId@", $env:APP_ID)
+          $issText = $issText.Replace("@AppName@", $appName)
+          $issText = $issText.Replace("@Version@", $env:VERSION)
+          $issText = $issText.Replace("@FileVersion@", $fileVersion)
+          $issText = $issText.Replace("@Publisher@", $appPublisher)
+          $issText = $issText.Replace("@DriverBuild@", $newDriverBuild)
+          $issText = $issText.Replace("@DriverId@", $bundledDriverId)
+          $issText = $issText.Replace("@Languages@", ($langLines -join "`r`n"))
+          $issText = $issText.Replace("@CustomMessages@", ($cmLines -join "`r`n"))
+          $issText = $issText.Replace("@SignDirectives@", "SignTool=dangofbt`r`nSignedUninstaller=yes")
+          $issText = $issText.Replace("@UpdaterHelperFile@", 'Source: "dangofbt-updater-helper.exe"; DestDir: "{app}"; Flags: ignoreversion')
+          [IO.File]::WriteAllText($issPath, $issText, [Text.UTF8Encoding]::new($true))
+
+          & $iscc "/O$stage" "/Sdangofbt=$signTemplate" $issPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $builtSetup = Join-Path $stage "DangoFBT-setup.exe"
+          Verify-AuthenticodeFile $builtSetup
+          Copy-Item -LiteralPath $builtSetup -Destination $exeDest -Force
 
           .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
             --path $zipDest `
@@ -1195,9 +1201,9 @@ jobs:
           retention-days: 7
 
   sign-macos:
-    name: Sign, notarize (when configured), and inspect macOS arm64
+    name: Sign, notarize, and inspect macOS arm64
     needs: [validate, build-macos]
-    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
+    if: (github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)) && vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true'
     runs-on: macos-15-intel
     environment: release-sign
     steps:
@@ -1215,23 +1221,19 @@ jobs:
       - name: Build trusted dangofbt-release tool
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
 
-      - name: Download unsigned macOS .app bundle
+      - name: Download ad-hoc macOS .app archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-macos-unsigned
           path: staging/macos
 
-      - name: Provision ephemeral signing keychain (when Developer ID is configured)
+      - name: Provision ephemeral signing keychain
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
-            echo "MACOS_CERT_P12_BASE64 not configured; staging ad-hoc signed macOS artifact."
-            echo "MACOS_DEVELOPER_ID_ENABLED=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
+          test -n "${MACOS_CERT_P12_BASE64:-}" || { echo "DANGOFBT_MACOS_SIGN_ENABLED is 'true' but secret MACOS_CERT_P12_BASE64 is not configured in environment release-sign." >&2; exit 1; }
           test -n "${MACOS_CERT_PASSWORD:-}" || { echo "MACOS_CERT_PASSWORD secret is required when MACOS_CERT_P12_BASE64 is set" >&2; exit 1; }
           keychain="$RUNNER_TEMP/dangofbt-signing.keychain-db"
           keychain_pw="$(openssl rand -base64 32)"
@@ -1245,9 +1247,8 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm -f "$cert_path"
           echo "MACOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
-          echo "MACOS_DEVELOPER_ID_ENABLED=true" >> "$GITHUB_ENV"
 
-      - name: Sign, notarize (when configured), zip, and inspect macOS app
+      - name: Sign, notarize, zip, and inspect macOS app
         env:
           DANGOFBT_MACOS_SIGN_IDENTITY: ${{ secrets.DANGOFBT_MACOS_SIGN_IDENTITY }}
           DANGOFBT_MACOS_APPLE_ID: ${{ secrets.DANGOFBT_APPLE_ID }}
@@ -1262,39 +1263,34 @@ jobs:
           ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
         run: |
           set -euo pipefail
+          test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
+          test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
+
           mkdir -p staging/macos-app dist/macos
-          tar -xzf staging/macos/DangoFBT-unsigned.app.tar.gz -C staging/macos-app
+          ditto -x -k "staging/macos/DangoFBT-${VERSION}-macos-aarch64.zip" staging/macos-app
           app="staging/macos-app/DangoFBT.app"
 
-          if [ "${MACOS_DEVELOPER_ID_ENABLED:-false}" = "true" ]; then
-            test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
-            test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
-            test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
-            test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
+          codesign --force --deep --options runtime --timestamp \
+            --keychain "$MACOS_SIGN_KEYCHAIN" \
+            --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
 
-            codesign --force --deep --options runtime --timestamp \
-              --keychain "$MACOS_SIGN_KEYCHAIN" \
-              --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
-            codesign --verify --deep --strict --verbose=2 "$app"
+          submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
+          ditto -c -k --norsrc --keepParent "$app" "$submit_zip"
+          xcrun notarytool submit "$submit_zip" \
+            --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
+            --team-id "$DANGOFBT_MACOS_TEAM_ID" \
+            --password "$DANGOFBT_MACOS_APP_PASSWORD" \
+            --wait
+          rm -f "$submit_zip"
 
-            submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
-            ditto -c -k --sequesterRsrc --keepParent "$app" "$submit_zip"
-            xcrun notarytool submit "$submit_zip" \
-              --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
-              --team-id "$DANGOFBT_MACOS_TEAM_ID" \
-              --password "$DANGOFBT_MACOS_APP_PASSWORD" \
-              --wait
-            rm -f "$submit_zip"
-
-            xcrun stapler staple "$app"
-            spctl --assess --type exec -vv "$app"
-          else
-            echo "Developer ID signing secrets not configured; staging ad-hoc signed DangoFBT.app."
-            codesign --verify --deep --strict --verbose=2 "$app"
-          fi
+          xcrun stapler staple "$app"
+          spctl --assess --type exec -vv "$app"
 
           zip_dest="dist/macos/DangoFBT-${VERSION}-macos-aarch64.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_dest"
+          ditto -c -k --norsrc --keepParent "$app" "$zip_dest"
 
           tools/dangofbt-release/target/release/dangofbt-release inspect-archive \
             --path "$zip_dest" \
@@ -1321,75 +1317,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  sign-android:
-    name: Sign Android APK
-    needs: [validate, build-android]
-    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_android)
-    runs-on: ubuntu-24.04
-    environment: release-sign
-    steps:
-      - name: Download unsigned Android APK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist-android-unsigned
-          path: staging/android
-
-      - name: Align and sign Android APK with release keystore
-        env:
-          DANGOFBT_ANDROID_KEYSTORE_B64: ${{ secrets.DANGOFBT_ANDROID_KEYSTORE_B64 }}
-          DANGOFBT_ANDROID_KEY_ALIAS: ${{ secrets.DANGOFBT_ANDROID_KEY_ALIAS }}
-          NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
-          VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          set -euo pipefail
-          test -n "${DANGOFBT_ANDROID_KEYSTORE_B64:-}" || { echo "DANGOFBT_ANDROID_KEYSTORE_B64 secret is required" >&2; exit 1; }
-          test -n "${DANGOFBT_ANDROID_KEY_ALIAS:-}" || { echo "DANGOFBT_ANDROID_KEY_ALIAS secret is required" >&2; exit 1; }
-          test -n "${NSH_KEYSTORE_PASSWORD:-}" || { echo "NSH_KEYSTORE_PASSWORD secret is required" >&2; exit 1; }
-
-          build_tools="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
-          test -x "$build_tools/zipalign" && test -x "$build_tools/apksigner"
-
-          keystore="$RUNNER_TEMP/dangofbt-release.jks"
-          trap 'rm -f "$keystore"' EXIT
-          printf '%s' "$DANGOFBT_ANDROID_KEYSTORE_B64" | base64 --decode > "$keystore"
-
-          mkdir -p dist/android
-          aligned="$RUNNER_TEMP/DangoFBT-aligned.apk"
-          final_apk="dist/android/DangoFBT-${VERSION}-android.apk"
-          "$build_tools/zipalign" -f -p 4 staging/android/DangoFBT-unsigned.apk "$aligned"
-          "$build_tools/apksigner" sign \
-            --ks "$keystore" \
-            --ks-key-alias "$DANGOFBT_ANDROID_KEY_ALIAS" \
-            --ks-pass "env:NSH_KEYSTORE_PASSWORD" \
-            --out "$final_apk" \
-            "$aligned"
-          "$build_tools/apksigner" verify --verbose "$final_apk"
-
-      - name: Upload signed Android release artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-android
-          path: dist/android/
-          if-no-files-found: error
-          retention-days: 7
-
   stage-release:
     name: Sign manifest and stage draft candidate
     needs:
       - validate
+      - build-windows
       - sign-windows
       - build-linux
+      - build-macos
       - sign-macos
-      - sign-android
+      - build-android
       - build-server
     if: >-
       always() &&
+      !cancelled() &&
       (github.event_name == 'push' || inputs.promote_run_id == '') &&
       needs.validate.result == 'success' &&
-      needs.sign-windows.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      (
+        (vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' && needs.sign-windows.result == 'success') ||
+        (vars.DANGOFBT_WIN_SIGN_ENABLED != 'true' && needs.sign-windows.result == 'skipped')
+      ) &&
       needs.build-linux.result == 'success' &&
-      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') &&
-      (needs.sign-android.result == 'success' || needs.sign-android.result == 'skipped') &&
+      (
+        needs.build-macos.result == 'skipped' ||
+        (
+          needs.build-macos.result == 'success' &&
+          (
+            (vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' && needs.sign-macos.result == 'success') ||
+            (vars.DANGOFBT_MACOS_SIGN_ENABLED != 'true' && needs.sign-macos.result == 'skipped')
+          )
+        )
+      ) &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
       (needs.build-server.result == 'success' || needs.build-server.result == 'skipped')
     runs-on: ubuntu-24.04
     environment: release-sign
@@ -1417,10 +1377,18 @@ jobs:
           path: artifacts/notes
 
       - name: Download signed Windows artifacts (isolated)
+        if: needs.sign-windows.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-windows
           path: artifacts/windows-signed
+
+      - name: Download unsigned Windows artifacts (isolated)
+        if: needs.sign-windows.result != 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows-unsigned
+          path: artifacts/windows-unsigned
 
       - name: Download Linux artifacts (isolated)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1435,12 +1403,19 @@ jobs:
           name: dist-macos
           path: artifacts/macos-signed
 
-      - name: Download optional signed Android artifacts (isolated)
-        if: needs.sign-android.result == 'success'
+      - name: Download optional ad-hoc macOS artifacts (isolated)
+        if: needs.build-macos.result == 'success' && needs.sign-macos.result != 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist-android
-          path: artifacts/android-signed
+          name: dist-macos-unsigned
+          path: artifacts/macos-unsigned
+
+      - name: Download optional unsigned Android artifacts (isolated)
+        if: needs.build-android.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-android-unsigned
+          path: artifacts/android-unsigned
 
       - name: Download optional server artifacts (isolated)
         if: needs.build-server.result == 'success'
@@ -1448,6 +1423,38 @@ jobs:
         with:
           name: dist-server
           path: artifacts/server
+
+      - name: Align and sign Android APK with release keystore
+        if: needs.build-android.result == 'success'
+        env:
+          DANGOFBT_ANDROID_KEYSTORE_B64: ${{ secrets.DANGOFBT_ANDROID_KEYSTORE_B64 }}
+          DANGOFBT_ANDROID_KEY_ALIAS: ${{ secrets.DANGOFBT_ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "${DANGOFBT_ANDROID_KEYSTORE_B64:-}" || { echo "DANGOFBT_ANDROID_KEYSTORE_B64 secret is required" >&2; exit 1; }
+          test -n "${DANGOFBT_ANDROID_KEY_ALIAS:-}" || { echo "DANGOFBT_ANDROID_KEY_ALIAS secret is required" >&2; exit 1; }
+          test -n "${NSH_KEYSTORE_PASSWORD:-}" || { echo "NSH_KEYSTORE_PASSWORD secret is required" >&2; exit 1; }
+
+          build_tools="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$build_tools/zipalign" && test -x "$build_tools/apksigner"
+
+          keystore="$RUNNER_TEMP/dangofbt-release.jks"
+          aligned="$RUNNER_TEMP/DangoFBT-aligned.apk"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          printf '%s' "$DANGOFBT_ANDROID_KEYSTORE_B64" | base64 --decode > "$keystore"
+
+          mkdir -p artifacts/android-signed
+          final_apk="artifacts/android-signed/DangoFBT-${VERSION}-android.apk"
+          "$build_tools/zipalign" -f -p 4 artifacts/android-unsigned/DangoFBT-unsigned.apk "$aligned"
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$DANGOFBT_ANDROID_KEY_ALIAS" \
+            --ks-pass "env:NSH_KEYSTORE_PASSWORD" \
+            --out "$final_apk" \
+            "$aligned"
+          "$build_tools/apksigner" verify --verbose "$final_apk"
 
       - name: Assemble allowlisted bundle, sign manifest, and record checksums
         env:
@@ -1460,10 +1467,16 @@ jobs:
           BUILD_NUM: ${{ needs.validate.outputs.build }}
           CHANNEL: ${{ needs.validate.outputs.channel }}
           COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+          SIGN_WINDOWS_USED: ${{ needs.sign-windows.result == 'success' }}
+          SIGN_MACOS_USED: ${{ needs.sign-macos.result == 'success' }}
+          BUILD_MACOS_USED: ${{ needs.build-macos.result == 'success' }}
+          BUILD_ANDROID_USED: ${{ needs.build-android.result == 'success' }}
+          BUILD_SERVER_USED: ${{ needs.build-server.result == 'success' }}
         run: |
           set -euo pipefail
           release_bin="tools/dangofbt-release/target/release/dangofbt-release"
           base_url="${UPDATES_ORIGIN%/}/releases/v${VERSION}"
+          archive_pk="${EMBEDDED_PUBLIC_KEY:-$DANGOFBT_UPDATER_PUBLIC_KEY}"
 
           # Copy ONLY an explicit per-job allowlist so untrusted artifacts can never overwrite signed outputs.
           rm -rf staging/bundle
@@ -1477,8 +1490,22 @@ jobs:
           android_apk="DangoFBT-${VERSION}-android.apk"
           server_tar="dangofbt-server-${VERSION}-linux-x86_64.tar.gz"
 
-          cp -- "artifacts/windows-signed/${win_zip}" "staging/bundle/${win_zip}"
-          cp -- "artifacts/windows-signed/${win_setup}" "staging/bundle/${win_setup}"
+          if [ "$SIGN_WINDOWS_USED" = "true" ]; then
+            cp -- "artifacts/windows-signed/${win_zip}" "staging/bundle/${win_zip}"
+            cp -- "artifacts/windows-signed/${win_setup}" "staging/bundle/${win_setup}"
+          else
+            cp -- "artifacts/windows-unsigned/DangoFBT.zip" "staging/bundle/${win_zip}"
+            cp -- "artifacts/windows-unsigned/DangoFBT-setup.exe" "staging/bundle/${win_setup}"
+          fi
+          "$release_bin" inspect-archive \
+            --path "staging/bundle/${win_zip}" \
+            --platform windows-x86_64 \
+            --expected-id "$APP_ID" \
+            --expected-version "$VERSION" \
+            --expected-build "$BUILD_NUM" \
+            --expected-public-key "$archive_pk" \
+            --require-updater
+
           cp -- "artifacts/linux/${linux_tar}" "staging/bundle/${linux_tar}"
 
           hosted_extras=()
@@ -1486,14 +1513,26 @@ jobs:
             cp -- "artifacts/linux/${linux_flatpak}" "staging/bundle/${linux_flatpak}"
             hosted_extras+=("${linux_flatpak}")
           fi
-          if [ -f "artifacts/macos-signed/${macos_zip}" ]; then
+          if [ "$SIGN_MACOS_USED" = "true" ]; then
             cp -- "artifacts/macos-signed/${macos_zip}" "staging/bundle/${macos_zip}"
+          elif [ "$BUILD_MACOS_USED" = "true" ]; then
+            cp -- "artifacts/macos-unsigned/${macos_zip}" "staging/bundle/${macos_zip}"
           fi
-          if [ -f "artifacts/android-signed/${android_apk}" ]; then
+          if [ -f "staging/bundle/${macos_zip}" ]; then
+            "$release_bin" inspect-archive \
+              --path "staging/bundle/${macos_zip}" \
+              --platform macos-aarch64 \
+              --expected-id "$APP_ID" \
+              --expected-version "$VERSION" \
+              --expected-build "$BUILD_NUM" \
+              --expected-public-key "$archive_pk" \
+              --require-updater
+          fi
+          if [ "$BUILD_ANDROID_USED" = "true" ]; then
             cp -- "artifacts/android-signed/${android_apk}" "staging/bundle/${android_apk}"
             hosted_extras+=("${android_apk}")
           fi
-          if [ -f "artifacts/server/${server_tar}" ]; then
+          if [ "$BUILD_SERVER_USED" = "true" ]; then
             cp -- "artifacts/server/${server_tar}" "staging/bundle/${server_tar}"
             hosted_extras+=("${server_tar}")
           fi
