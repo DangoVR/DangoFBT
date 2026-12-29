@@ -21,6 +21,53 @@ suffixes:
 
 ## [Unreleased]
 
+## [26.12.0-beta.9] - 2026-12-30
+
+### Added
+
+- Added confirmed Wake-on-Motion (WoM) sleep and deep-sleep shutdown quick buttons to **Home**
+  receiver headers with live target re-verification.
+- Added a **Batch Commands** dialog on receivers (including sticky all-target test mode even when
+  no trackers are awake) and **Tracker Details** debug controls for fixed-rate test mode, TDMA,
+  Meow, power/WoM, sensor and temperature-calibration settings, and scope-filtered calibration
+  resets.
+- Synced 8-level tracker motion outline glow across **Devices Overview**, **Receiver Details**,
+  **Calibration**, and **Firmware** (including multi-sensor Wi-Fi devices), and auto-dismissed
+  completed sensor calibration banners across tab switches.
+
+### Changed
+
+- Replaced single-tracker wireless unpair on SlimeNRF receivers with confirmed remote shutdown,
+  added **Shut down all** beside **Sleep all (WoM)** with a reminder that remote shutdown only
+  powers off awake trackers, enforced binary HID command capability gating without legacy console
+  fallback, and extended wireless relay command timeouts to 12 seconds.
+
+### Fixed
+
+- Reduced foot skating, OpenVR SSW/ASW reprojection jitter, and torso/leg ripple: coasted damped
+  headset velocity through OpenVR pose rewinds corroborated by lockstep controllers, slewed brief
+  head optical relock snaps, added a critically-damped Head SSW staircase filter, ramped the
+  rotation-prediction differentiation floor toward 8 ms on sustained 200 Hz HID streams, held
+  planted foot anchors across wide bilateral hip sway and bowed squats, smoothed floor-contact
+  onset and straight-leg IK extension/pole transitions, stabilized straight-leg virtual knee pole
+  under forward ankle shift in game proportions, and applied two-pole velocity smoothing to torso
+  and leg virtual trackers before SteamVR prediction.
+- Fixed **Pause tracking** allowing chest rotation to move the neck or shift frozen body bones by
+  restoring the frozen body before head/neck imputation, skipping supine foot twists, gloves, and
+  mocap travel while paused, and suspending Continuous Calibration heading updates until tracking
+  resumes (#12).
+- Supported SlimeNRF USB receivers using non-default HID usage pages (such as `0xFF00` on
+  third-party receivers) behind a parseability probe while preferring `0x0001` when present,
+  filtering HID console frames, and preserving the first packet.
+- Stopped wireless sensor calibration observation immediately on terminal failure and handled
+  out-of-order storage warnings without dropping late completion outcomes.
+- Fixed Windows installer upgrades failing to close DangoFBT while SteamVR stays open by giving
+  the SteamVR overlay helper a hidden Restart Manager window, binding it to a `KILL_ON_JOB_CLOSE`
+  Job Object, awaiting runtime teardown on exit, and gracefully closing running desktop and
+  overlay processes during installation.
+- Waited for in-flight in-process server shutdown before starting a new engine session so rapid
+  teardown/relaunch cycles do not fail with a transient `shutting-down` startup error.
+
 ## [26.12.0-beta.8] - 2026-12-28
 
 ### Added
