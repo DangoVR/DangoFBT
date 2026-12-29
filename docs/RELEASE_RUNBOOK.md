@@ -30,8 +30,8 @@ The release workflow ([`.github/workflows/release.yml`](../.github/workflows/rel
 | Job | GitHub Environment | Trust boundary and access |
 |---|---|---|
 | `validate`, `build-windows`, `build-linux`, `build-macos`, `build-android`, `build-server` | *(none)* | Checks out reviewed `inputs.ref` or tag. Receives the public key variable only and zero signing secrets. |
-| `sign-windows`, `sign-macos`, `stage-release` | `release-sign` | Protected environment (**require reviewer approval**). Checks out only the immutable trusted commit (`github.sha`, never `github.ref` or `inputs.ref`), builds `dangofbt-release` locally from that commit, and holds signing secrets. `stage-release` downloads per-job artifacts into isolated directories and assembles the candidate with an explicit allowlist. |
-| `sign-android` | `release-sign` | Protected environment (**require reviewer approval**). Does not check out the repository or build `dangofbt-release`. Downloads `dist-android-unsigned`, runs `zipalign` and `apksigner` with the Android keystore secrets, and uploads `dist-android`. |
+| `sign-windows`, `sign-macos` | `release-sign` | Optional protected jobs (**require reviewer approval**), enabled only when repository variable `DANGOFBT_WIN_SIGN_ENABLED=true` or `DANGOFBT_MACOS_SIGN_ENABLED=true`. Check out only the immutable trusted commit (`github.sha`, never `github.ref` or `inputs.ref`), build `dangofbt-release` locally from that commit, and run native Windows Authenticode / macOS Developer ID signing and notarization. |
+| `stage-release` | `release-sign` | Protected environment (**require reviewer approval**). Checks out only `github.sha`, builds `dangofbt-release`, downloads per-job artifacts into isolated directories, aligns and signs the Android APK (`zipalign` and `apksigner`), inspects Windows and macOS archives, signs the Ed25519 update manifest, and assembles the candidate with an explicit allowlist. When neither `DANGOFBT_WIN_SIGN_ENABLED` nor `DANGOFBT_MACOS_SIGN_ENABLED` is `true`, this is the only `release-sign` job in the workflow. |
 | `promote-channel` | `release-promote` | Protected environment (**require release-owner approval**), globally serialized (`release-promote-production`). Checks out only `github.sha`, validates `promote_run_id` provenance via the GitHub API, derives version and build solely from the verified signed manifest and verified archives, supports idempotent retries, and verifies anonymous HTTPS downloads before switching channel feeds. |
 
 Configure repository variables under **Settings → Secrets and variables → Actions → Variables**:
@@ -47,18 +47,20 @@ Configure repository variables under **Settings → Secrets and variables → Ac
 | `DANGOFBT_UPDATES_S3_PREFIX` | `dangofbt` | Key prefix within the bucket |
 | `DANGOFBT_UPDATES_S3_REGION` | `auto` | Region passed to AWS CLI |
 | `DANGOFBT_UPDATES_S3_ENDPOINT_URL` | `https://<account>.r2.cloudflarestorage.com` | Custom S3-compatible endpoint (leave empty for AWS S3) |
+| `DANGOFBT_WIN_SIGN_ENABLED` | `true` *(or unset)* | Enable the `sign-windows` job (`release-sign`); when unset or not `true`, `sign-windows` is skipped and `stage-release` inspects and stages the unsigned Windows ZIP and installer directly |
 | `DANGOFBT_WIN_SIGN_TIMESTAMP_URL` | `http://timestamp.digicert.com` | Optional RFC 3161 timestamp server for Windows signing |
 | `DANGOFBT_WIN_SIGN_PUBLISHER` | `DangoVR` | Optional expected leaf Authenticode signer CN or O verified after signing |
-| `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR` | *(optional)* | Directory containing the previous signed `driver_dangofbt.dll` for unchanged-driver reuse. Supported locally by `scripts/package-windows.ps1`. In `.github/workflows/release.yml`, `sign-windows` does not wire reuse; when `DANGOFBT_WIN_SIGN_TOOL` is configured, it signs a fresh `driver_dangofbt.dll`, and otherwise it stages unsigned Windows artifacts. |
+| `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR` | *(optional)* | Directory containing the previous signed `driver_dangofbt.dll` for unchanged-driver reuse. Supported locally by `scripts/package-windows.ps1`. In `.github/workflows/release.yml`, `sign-windows` does not wire reuse; when `DANGOFBT_WIN_SIGN_ENABLED=true`, it signs a fresh `driver_dangofbt.dll`, and otherwise `stage-release` stages unsigned Windows artifacts. |
+| `DANGOFBT_MACOS_SIGN_ENABLED` | `true` *(or unset)* | Enable the `sign-macos` job (`release-sign`) for Developer ID signing and notarization; when unset or not `true`, `sign-macos` is skipped and `stage-release` inspects and stages the ad-hoc signed `.app` ZIP from `build-macos` |
 
 Configure protected secrets only in their target GitHub Environments:
 
 | Environment | Secret | Purpose |
 |---|---|---|
 | `release-sign` | `DANGOFBT_UPDATER_SECRET_KEY` | Ed25519 manifest signing seed (`nsh keygen`'s `.secret`) |
-| `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Optional Authenticode or SignPath signing command executed inside `sign-windows`; when unset, `sign-windows` stages unsigned Windows artifacts |
-| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Optional Developer ID certificate imported into an ephemeral keychain and explicit Apple notarization credentials inside `sign-macos`; when `MACOS_CERT_P12_BASE64` is unset, `sign-macos` stages the ad-hoc signed `.app` archive |
-| `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS or PKCS12) used inside `sign-android` |
+| `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Authenticode signing command executed inside `sign-windows` (required when `DANGOFBT_WIN_SIGN_ENABLED=true`) |
+| `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Developer ID certificate imported into an ephemeral keychain and explicit Apple notarization credentials inside `sign-macos` (required when `DANGOFBT_MACOS_SIGN_ENABLED=true`) |
+| `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Release Android signing keystore (base64 JKS or PKCS12) used inside `stage-release` when `build-android` runs |
 | `release-promote` | `DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID`, `DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY` | Object-storage credentials limited to `<prefix>/releases/` and `<prefix>/<channel>/` |
 
 Require release-owner reviewer approval on **both** `release-sign` and `release-promote`, and restrict both environments to protected branches (`main`) and `v*` tags. All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA. NSH `v0.11.1` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
@@ -103,15 +105,15 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 - Windows and Linux releases work without commercial OS code-signing certificates. The Ed25519 manifest signature authenticates in-app updates end-to-end, while initial Windows installations show the SmartScreen unknown-publisher warning until Authenticode is active. Disclose this warning on the download page until Authenticode is enabled.
 - After opening the source repository, evaluate [SignPath Foundation](https://signpath.org/terms) eligibility (bundled components, CI provenance, and approver roles).
 - `build-windows` runs without signing secrets and uploads only unsigned staged data (never an `.iss` script).
-- `sign-windows` runs inside `environment: release-sign` at trusted `github.sha`. When `DANGOFBT_WIN_SIGN_TOOL` is configured, it inspects the staging tree first, signs a fresh `DangoFBT.exe`, `dangofbt_native.dll`, `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), and `dangofbt-updater-helper.exe`, and rebuilds the portable ZIP. It then generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, and verifies every signed binary and the installer with `signtool verify /pa /v` (plus leaf signer CN or O when `DANGOFBT_WIN_SIGN_PUBLISHER` is set).
-- When `DANGOFBT_WIN_SIGN_TOOL` is unset, `sign-windows` skips Authenticode signing and stages the unsigned Windows ZIP and installer from `build-windows`. Both signed and unsigned runs finish with `dangofbt-release inspect-archive`. For local Windows packaging, `scripts/package-windows.ps1` also supports unchanged-driver reuse via `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR`.
+- `sign-windows` runs inside `environment: release-sign` at trusted `github.sha` only when repository variable `DANGOFBT_WIN_SIGN_ENABLED` is `true` (failing fast if `DANGOFBT_WIN_SIGN_TOOL` is unset). It inspects the staging tree first, signs a fresh `DangoFBT.exe`, `dangofbt_native.dll`, `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), and `dangofbt-updater-helper.exe`, and rebuilds the portable ZIP. It then generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, and verifies every signed binary and the installer with `signtool verify /pa /v` (plus leaf signer CN or O when `DANGOFBT_WIN_SIGN_PUBLISHER` is set).
+- When `DANGOFBT_WIN_SIGN_ENABLED` is unset or not `true`, `sign-windows` is skipped and `stage-release` copies the unsigned Windows ZIP and installer from `build-windows` directly. Both signed and unsigned runs finish with `dangofbt-release inspect-archive`. For local Windows packaging, `scripts/package-windows.ps1` also supports unchanged-driver reuse via `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR`.
 - `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry. Never rename an installer to `.zip`.
 
 ### macOS Developer ID, notarization, and ad-hoc fallback
 
-- `build-macos` produces an ad-hoc `.app` without secrets.
-- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha`. When `MACOS_CERT_P12_BASE64` is configured, it imports the certificate into an ephemeral keychain (`security create-keychain`, `import`, and `set-key-partition-list`, deleted in `if: always()`), signs `DangoFBT.app` with `--options runtime --timestamp`, submits to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples it with `xcrun stapler staple`, and verifies Gatekeeper (`spctl --assess --type exec -vv`).
-- When `MACOS_CERT_P12_BASE64` is unset, `sign-macos` skips Developer ID signing and notarization, verifies the ad-hoc signature (`codesign --verify --deep --strict`), archives `DangoFBT.app` with `ditto`, and runs `dangofbt-release inspect-archive`. Users launching an ad-hoc build on macOS must allow it through Gatekeeper on first run.
+- `build-macos` produces an ad-hoc `.app` without secrets, verifies the ad-hoc signature (`codesign --verify --deep --strict`), and archives `DangoFBT.app` with `ditto`.
+- `sign-macos` runs inside `environment: release-sign` at trusted `github.sha` only when repository variable `DANGOFBT_MACOS_SIGN_ENABLED` is `true` (failing fast if `MACOS_CERT_P12_BASE64` is unset). It extracts the bundle with `ditto`, imports the certificate into an ephemeral keychain (`security create-keychain`, `import`, and `set-key-partition-list`, deleted in `if: always()`), signs `DangoFBT.app` with `--options runtime --timestamp`, submits to `xcrun notarytool submit --apple-id ... --team-id ... --password ... --wait`, staples it with `xcrun stapler staple`, verifies Gatekeeper (`spctl --assess --type exec -vv`), re-archives with `ditto`, and runs `dangofbt-release inspect-archive`.
+- When `DANGOFBT_MACOS_SIGN_ENABLED` is unset or not `true`, `sign-macos` is skipped and `stage-release` inspects and stages the ad-hoc `.app` archive from `build-macos`. Users launching an ad-hoc build on macOS must allow it through Gatekeeper on first run.
 
 ### Linux Flatpak
 
@@ -123,7 +125,7 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 
 - Use one persistent release keystore and strictly increasing `versionCode` (`nsh.json` `build`). Android rejects in-place upgrades signed by a different certificate.
 - If any Java file under `android/java/src/` changed, rebuild `android/libs/dangofbt-android-glue.jar` with `scripts/build-android-glue.sh` before packaging.
-- `build-android` builds an unsigned APK without keystore secrets. `sign-android` runs inside `environment: release-sign`, aligns with `zipalign`, signs with `apksigner sign --ks-pass env:NSH_KEYSTORE_PASSWORD`, and verifies with `apksigner verify`.
+- `build-android` builds an unsigned APK without keystore secrets. `stage-release` runs inside `environment: release-sign`, aligns the APK with `zipalign`, signs it with `apksigner sign --ks-pass env:NSH_KEYSTORE_PASSWORD`, and verifies it with `apksigner verify` before assembling the candidate bundle.
 
 ### iPadOS distribution provisioning
 
