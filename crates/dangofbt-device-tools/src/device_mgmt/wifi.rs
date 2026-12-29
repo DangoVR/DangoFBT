@@ -404,6 +404,12 @@ mod tests {
             TrackerAction::Unpair,
             TrackerAction::Reboot,
             TrackerAction::SetMagnetometerAuto { enabled: true },
+            TrackerAction::SetTestMode {
+                enabled: true,
+                tps: None,
+            },
+            TrackerAction::SetTdma { enabled: true },
+            TrackerAction::Meow,
         ] {
             assert_eq!(execute(action), Err(DeviceActionError::Unsupported));
         }

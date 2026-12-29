@@ -58,6 +58,12 @@ pub enum ReceiverAction {
     SetAutoChannel {
         enabled: bool,
     },
+    /// Sticky receiver-wide test mode policy (wire target `0xFF`).
+    SetAllTestMode {
+        enabled: bool,
+        #[serde(default)]
+        tps: Option<u16>,
+    },
     Reboot,
     EnterDfu,
     RelayDiagnostics,
@@ -136,6 +142,16 @@ pub enum TrackerAction {
     EnterDfu {
         mode: TrackerDfuMode,
     },
+    /// Fixed-rate no-sleep test mode; `None` or `Some(0)` selects the firmware default rate.
+    SetTestMode {
+        enabled: bool,
+        #[serde(default)]
+        tps: Option<u16>,
+    },
+    SetTdma {
+        enabled: bool,
+    },
+    Meow,
 }
 
 /// The strongest confirmation available when the call returns.

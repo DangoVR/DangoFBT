@@ -26,8 +26,8 @@ pub use device_mgmt::{
     PairingSessionSnapshot, ProtocolFamily, ReceiverAction, ReceiverActions, ReceiverCapabilities,
     ReceiverManagementSnapshot, ReceiverUpdateSupport, RemoteTrackerCommands, RssiChannelSample,
     RssiScanSnapshot, SensorAxis, SensorCalibrationKind, SensorCalibrationProvider, TcalSetting,
-    TrackerAction, TrackerCalibrations, TrackerCapabilities, TrackerDfuMode, TrackerLinkKind,
-    TrackerManagementSnapshot, TrackerPower, TrackerResets, TrackerUpdateSupport,
+    TrackerAction, TrackerCalibrations, TrackerCapabilities, TrackerDebugSupport, TrackerDfuMode,
+    TrackerLinkKind, TrackerManagementSnapshot, TrackerPower, TrackerResets, TrackerUpdateSupport,
     UntrackedDeviceSnapshot,
 };
 pub use game_routing::{FrameKey, GameRouting, GameRoutingState};

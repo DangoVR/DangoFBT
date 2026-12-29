@@ -48,8 +48,8 @@ pub use dangofbt_host_core::{
     PairingSessionSnapshot, ProtocolFamily, ReceiverAction, ReceiverActions, ReceiverCapabilities,
     ReceiverManagementSnapshot, ReceiverUpdateSupport, RemoteTrackerCommands, RssiChannelSample,
     RssiScanSnapshot, SensorAxis, SensorCalibrationKind, SensorCalibrationProvider, TcalSetting,
-    TrackerAction, TrackerCalibrations, TrackerCapabilities, TrackerDfuMode, TrackerLinkKind,
-    TrackerManagementSnapshot, TrackerPower, TrackerResets, TrackerUpdateSupport,
+    TrackerAction, TrackerCalibrations, TrackerCapabilities, TrackerDebugSupport, TrackerDfuMode,
+    TrackerLinkKind, TrackerManagementSnapshot, TrackerPower, TrackerResets, TrackerUpdateSupport,
     UntrackedDeviceSnapshot,
 };
 #[cfg(feature = "dev-tools")]

@@ -11,7 +11,9 @@ use dangofbt_host_core::{
     ProtocolFamily, ReceiverAction,
 };
 use dangofbt_protocol::hid::Command;
-use dangofbt_protocol::hid_cmd::{HidCmdStatus, HidCommand, RfChannel};
+use dangofbt_protocol::hid_cmd::{
+    HidCmdStatus, HidCommand, ReceiverTarget, RfChannel, TrackerCommand,
+};
 use dangofbt_state::TrackerSummary;
 use dangofbt_transport_slimenrf::{PairedSlotInfo, ReceiverControlSnapshot};
 
@@ -322,7 +324,9 @@ impl SlimeNrfProvider {
             }
             ReceiverAction::ClearAllPairings if binary => HidCommand::Clear,
             ReceiverAction::ClearAllPairings
-                if caps.actions.clear_all_pairings && self.tap.is_some() =>
+                if caps.family == ProtocolFamily::SlimeNrfV3
+                    && caps.actions.clear_all_pairings
+                    && self.tap.is_some() =>
             {
                 let outcome = self.clear_v3(serial)?;
                 self.forget_pairings(&live.serial, None);
@@ -391,8 +395,29 @@ impl SlimeNrfProvider {
                 self.consoles.set_auto(&live.serial, enabled)?;
                 return Ok(Outcome::Dispatched);
             }
-            ReceiverAction::Reboot if caps.actions.reboot => HidCommand::Reboot,
-            ReceiverAction::EnterDfu if caps.actions.enter_dfu => HidCommand::Dfu { ota: false },
+            ReceiverAction::SetAllTestMode { enabled, tps }
+                if binary && caps.remote_tracker_commands.test_mode =>
+            {
+                let command = if enabled {
+                    let tps = tps.unwrap_or(0);
+                    if tps > 1000 {
+                        return Err(Error::InvalidArgument {
+                            reason: "test mode rate must be 0 through 1000 TPS".into(),
+                        });
+                    }
+                    TrackerCommand::TestOn { tps }
+                } else {
+                    TrackerCommand::TestOff
+                };
+                HidCommand::Tracker {
+                    target: ReceiverTarget::All,
+                    command,
+                }
+            }
+            ReceiverAction::Reboot if binary && caps.actions.reboot => HidCommand::Reboot,
+            ReceiverAction::EnterDfu if binary && caps.actions.enter_dfu => {
+                HidCommand::Dfu { ota: false }
+            }
             _ => return Err(Error::Unsupported),
         };
         let reply = self.radio.send(serial, command)?;

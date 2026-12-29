@@ -104,6 +104,7 @@ fn usb_capabilities(
         }
     }
     caps.enter_dfu.uf2 = false;
+    caps.debug = Default::default();
     caps
 }
 

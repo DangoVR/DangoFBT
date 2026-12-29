@@ -3,15 +3,17 @@ use std::borrow::Cow;
 use dangofbt_domain::{HardwareTrackerId, TrackerIdentity};
 use dangofbt_host_core::{
     CalibrationResetScope as Scope, DeviceActionError as Error, DeviceActionOutcome as Outcome,
-    DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget, TcalSetting, TrackerAction,
-    TrackerDfuMode,
+    DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget, RemoteTrackerCommands,
+    TcalSetting, TrackerAction, TrackerDfuMode,
 };
 use dangofbt_protocol::hid_cmd::{
     AckPayload, HidCommand, ReceiverTarget, TrackerCommand as Command, WomOperation,
 };
 use dangofbt_transport_slimenrf::CommandReply;
 
-use super::{SlimeNrfProvider, verify_wireless};
+use super::SlimeNrfProvider;
+use super::inventory::receiver_capabilities;
+use super::radio::verify_wireless_snapshot;
 
 impl SlimeNrfProvider {
     /// One result per frozen selection, in input order. A failed target never widens the selection.
@@ -58,32 +60,51 @@ impl SlimeNrfProvider {
                         if scopes[..index].contains(scope) {
                             continue;
                         }
-                        let command = match scope {
-                            Scope::Zro => Command::ResetZro,
-                            Scope::Acc => Command::ResetAcc,
-                            Scope::Bat => Command::ResetBat,
-                            Scope::Mag => Command::MagClear,
-                            Scope::Tcal => Command::ResetTcal,
-                        };
-                        self.send_tracker(target, command)?;
+                        self.send_wireless_reset(target, *scope)?;
                     }
                     return Ok(Outcome::Dispatched);
                 }
-                self.send_tracker(target, wireless_command(action)?)
+                self.send_wireless_action(target, action)
             }
             FrozenTrackerTarget::WifiUdp { .. } => Err(Error::Unsupported),
         }
     }
 
-    fn send_tracker(
+    fn send_wireless_reset(&self, frozen: &FrozenTrackerTarget, scope: Scope) -> Result<(), Error> {
+        let (receiver, target) = verify_wireless_snapshot(self.radio.as_ref(), frozen)?;
+        if !receiver_capabilities(&receiver, (false, false), None)
+            .remote_tracker_commands
+            .reset_scopes
+        {
+            return Err(Error::Unsupported);
+        }
+        let command = match scope {
+            Scope::Zro => Command::ResetZro,
+            Scope::Acc => Command::ResetAcc,
+            Scope::Bat => Command::ResetBat,
+            Scope::Mag => Command::MagClear,
+            Scope::Tcal => Command::ResetTcal,
+        };
+        self.radio
+            .send(&receiver.serial, HidCommand::Tracker { target, command })?;
+        Ok(())
+    }
+
+    fn send_wireless_action(
         &self,
         frozen: &FrozenTrackerTarget,
-        command: Command,
+        action: &TrackerAction,
     ) -> Result<Outcome, Error> {
-        let (serial, target) = verify_wireless(self.radio.as_ref(), frozen)?;
+        let (receiver, target) = verify_wireless_snapshot(self.radio.as_ref(), frozen)?;
+        let commands =
+            receiver_capabilities(&receiver, (false, false), None).remote_tracker_commands;
+        if !supports_wireless_action(commands, action) {
+            return Err(Error::Unsupported);
+        }
+        let command = wireless_command(action)?;
         let reply = self
             .radio
-            .send(&serial, HidCommand::Tracker { target, command })?;
+            .send(&receiver.serial, HidCommand::Tracker { target, command })?;
         if let Command::Wom(operation) = command {
             return wom_outcome(target, operation, &reply);
         }
@@ -166,7 +187,6 @@ fn wireless_command(action: &TrackerAction) -> Result<Command, Error> {
         Action::ResetWomTimeout => Command::Wom(WomOperation::Clear),
         Action::Shutdown => Command::Shutdown,
         Action::Reboot => Command::Reboot,
-        Action::Unpair => Command::Clear,
         Action::SetMagnetometer { enabled: true } => Command::MagOn,
         Action::SetMagnetometer { enabled: false } => Command::MagOff,
         Action::SetMagnetometerAuto { enabled: true } => Command::MagAutoOn,
@@ -194,10 +214,60 @@ fn wireless_command(action: &TrackerAction) -> Result<Command, Error> {
         Action::EnterDfu {
             mode: TrackerDfuMode::Ble,
         } => Command::DfuBleOta,
-        Action::FactoryReset | Action::Forget | Action::ResetCalibration { .. } => {
+        Action::SetTestMode { enabled: true, tps } => {
+            let tps = tps.unwrap_or(0);
+            if tps > 1000 {
+                return Err(Error::InvalidArgument {
+                    reason: "test mode rate must be 0 through 1000 TPS".into(),
+                });
+            }
+            Command::TestOn { tps }
+        }
+        Action::SetTestMode { enabled: false, .. } => Command::TestOff,
+        Action::SetTdma { enabled: true } => Command::TdmaOn,
+        Action::SetTdma { enabled: false } => Command::TdmaOff,
+        Action::Meow => Command::Meow,
+        // SlimeNRF receivers cannot unpair an arbitrary single tracker.
+        Action::Unpair
+        | Action::FactoryReset
+        | Action::Forget
+        | Action::ResetCalibration { .. } => {
             return Err(Error::Unsupported);
         }
     })
+}
+
+fn supports_wireless_action(commands: RemoteTrackerCommands, action: &TrackerAction) -> bool {
+    use TrackerAction as Action;
+    match *action {
+        Action::Identify => commands.identify,
+        Action::EnterWomSleep => commands.wom_sleep,
+        Action::QueryWomTimeout | Action::SetWomTimeout { .. } | Action::ResetWomTimeout => {
+            commands.wom_timeout
+        }
+        Action::Shutdown => commands.shutdown,
+        Action::Reboot => commands.reboot,
+        Action::Unpair => commands.unpair,
+        Action::Forget | Action::FactoryReset => false,
+        Action::SetMagnetometer { .. } => commands.mag_toggle,
+        Action::SetMagnetometerAuto { .. } => commands.mag_auto,
+        Action::ClearMagnetometerCalibration | Action::ResetCalibration { .. } => {
+            commands.reset_scopes
+        }
+        Action::SetGyroSensitivity { .. } | Action::ResetGyroSensitivity => commands.cal_gyro_sens,
+        Action::ScanImu => commands.scan_imu,
+        Action::FusionReset => commands.fusion_reset,
+        Action::SetTcal { .. } => commands.tcal_settings,
+        Action::EnterDfu {
+            mode: TrackerDfuMode::Uf2,
+        } => commands.enter_dfu_uf2,
+        Action::EnterDfu {
+            mode: TrackerDfuMode::Ble,
+        } => commands.enter_dfu_ble,
+        Action::SetTestMode { .. } => commands.test_mode,
+        Action::SetTdma { .. } => commands.tdma,
+        Action::Meow => commands.meow,
+    }
 }
 
 fn direct_command(action: &TrackerAction) -> Result<Cow<'static, str>, Error> {
@@ -228,6 +298,22 @@ fn direct_command(action: &TrackerAction) -> Result<Cow<'static, str>, Error> {
         Action::EnterDfu {
             mode: TrackerDfuMode::Uf2,
         } => "dfu",
+        Action::SetTestMode {
+            enabled: true,
+            tps: None | Some(0),
+        } => "test on",
+        Action::SetTestMode {
+            enabled: true,
+            tps: Some(_),
+        } => {
+            return Err(Error::InvalidArgument {
+                reason: "direct USB test mode uses the tracker's default packet rate".into(),
+            });
+        }
+        Action::SetTestMode { enabled: false, .. } => "test off",
+        Action::SetTdma { enabled: true } => "tdma on",
+        Action::SetTdma { enabled: false } => "tdma off",
+        Action::Meow => "meow",
         _ => return Err(Error::Unsupported),
     };
     Ok(command.into())

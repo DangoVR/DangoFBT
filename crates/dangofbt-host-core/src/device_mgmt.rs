@@ -22,8 +22,8 @@ pub use calibration::{
 pub use capabilities::{
     CapabilityAvailability, ChannelCapability, ChannelSupport, DfuSupport, PairingCapability,
     ReceiverActions, ReceiverCapabilities, ReceiverUpdateSupport, RemoteTrackerCommands,
-    TrackerCalibrations, TrackerCapabilities, TrackerLinkKind, TrackerPower, TrackerResets,
-    TrackerUpdateSupport,
+    TrackerCalibrations, TrackerCapabilities, TrackerDebugSupport, TrackerLinkKind, TrackerPower,
+    TrackerResets, TrackerUpdateSupport,
 };
 pub use firmware::{
     FirmwareCandidateSnapshot, FirmwareJobState, FirmwareMethod, FirmwareTarget,

@@ -8,16 +8,18 @@ use dangofbt_host_core::{
     CapabilityAvailability as Availability, ChannelCapability, ChannelScope, DeviceAction,
     DeviceActionError as Error, DeviceActionOutcome as Outcome, DeviceManagementProvider,
     DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget, HidTapDevice,
-    PairingCapability, PairingSessionSnapshot, ProtocolFamily, ReceiverAction,
+    PairingCapability, PairingSessionSnapshot, ProtocolFamily, ReceiverAction, ReceiverActions,
     ReceiverUpdateSupport, RemoteTrackerCommands, SensorCalibrationKind, TcalSetting,
-    TrackerAction, TrackerDfuMode, TrackerLinkKind, UntrackedDeviceSnapshot,
+    TrackerAction, TrackerDebugSupport, TrackerDfuMode, TrackerLinkKind, TrackerPower,
+    TrackerResets, UntrackedDeviceSnapshot,
 };
 use dangofbt_protocol::FirmwareInfo;
 use dangofbt_protocol::hid_cmd::{
     AckPayload, HidCmdAck, HidCmdStatus, HidCommand, ReceiverTarget, TrackerCommand, TrackerSlot,
 };
 use dangofbt_transport_slimenrf::{
-    CommandReply, PairedSlotInfo, ReceiverControlSnapshot, TrackerEvent,
+    CommandReply, HidConsoleLogLevel, HidConsoleManager, HidConsoleTransport, PairedSlotInfo,
+    ReceiverControlSnapshot, TrackerEvent,
 };
 
 use super::{
@@ -58,6 +60,7 @@ struct TestRadio {
     writes: Mutex<Vec<[u8; 64]>>,
     events: Mutex<Option<mpsc::Sender<TrackerEvent>>>,
     swap_on_send: Mutex<bool>,
+    reply_status: Mutex<Option<HidCmdStatus>>,
 }
 
 impl Radio for TestRadio {
@@ -83,7 +86,11 @@ impl Radio for TestRadio {
             terminal: HidCmdAck {
                 seq: 1,
                 opcode: bytes[2],
-                status: HidCmdStatus::Ok,
+                status: self
+                    .reply_status
+                    .lock()
+                    .unwrap()
+                    .unwrap_or(HidCmdStatus::Ok),
                 payload: AckPayload::None,
             },
             wom_results: Vec::new(),
@@ -130,7 +137,7 @@ impl Radio for TestRadio {
                 token: 45,
             });
         }
-        Ok(reply)
+        super::radio::classify_reply(command, reply)
     }
     fn subscribe_tracker_events(&self) -> mpsc::Receiver<TrackerEvent> {
         let (tx, rx) = mpsc::channel();
@@ -237,6 +244,12 @@ fn probes_and_console_access_select_controls_independently() {
     assert_eq!(main.auto_channel, Availability::RequiresDesktopConsole);
     assert!(main.tracker_events && main.actions.reboot && main.actions.clear_all_pairings);
     assert!(main.remote_tracker_commands.cal_gyro_sens && main.remote_tracker_commands.wom_timeout);
+    assert!(!main.remote_tracker_commands.unpair);
+    assert!(
+        main.remote_tracker_commands.test_mode
+            && main.remote_tracker_commands.tdma
+            && main.remote_tracker_commands.meow
+    );
     for channels in [(true, false), (false, true)] {
         let desktop = caps(&route, channels);
         assert_eq!(desktop.auto_channel, Availability::Available);
@@ -250,25 +263,46 @@ fn probes_and_console_access_select_controls_independently() {
             ..
         }
     ));
-    route.binary_cmd_supported = Some(false);
-    let legacy = caps(&route, (false, false));
-    assert_eq!(legacy.family, ProtocolFamily::SlimeNrfLegacy);
-    assert!(matches!(
-        receiver_capabilities(&route, (false, false), Some(&firmware(1))).firmware_update,
-        ReceiverUpdateSupport::SelfOta {
-            app: true,
-            uf2_bootloader: true
+    for binary_cmd_supported in [Some(false), None] {
+        route.binary_cmd_supported = binary_cmd_supported;
+        let legacy = caps(&route, (false, false));
+        assert_eq!(legacy.family, ProtocolFamily::SlimeNrfLegacy);
+        assert!(matches!(
+            receiver_capabilities(&route, (false, false), Some(&firmware(1))).firmware_update,
+            ReceiverUpdateSupport::SelfOta {
+                app: true,
+                uf2_bootloader: true
+            }
+        ));
+        assert_eq!(legacy.pairing, PairingCapability::PhysicalButtonOnly);
+        assert_eq!(legacy.actions, ReceiverActions::default());
+        assert_eq!(
+            legacy.remote_tracker_commands,
+            RemoteTrackerCommands::default()
+        );
+        for channels in [(true, false), (false, true), (true, true)] {
+            let legacy_console = caps(&route, channels);
+            assert_eq!(legacy_console.family, ProtocolFamily::SlimeNrfLegacy);
+            assert_eq!(legacy_console.pairing, PairingCapability::ConsoleOnly);
+            assert_eq!(legacy_console.actions, ReceiverActions::default());
+            assert_eq!(
+                legacy_console.remote_tracker_commands,
+                RemoteTrackerCommands::default()
+            );
         }
-    ));
-    assert_eq!(legacy.pairing, PairingCapability::PhysicalButtonOnly);
+    }
+    route.binary_cmd_supported = Some(false);
+    route.remote_forwarded = true;
+    let forwarded_legacy = caps(&route, (true, true));
     assert_eq!(
-        legacy.remote_tracker_commands,
+        forwarded_legacy.pairing,
+        PairingCapability::PhysicalButtonOnly
+    );
+    assert_eq!(
+        forwarded_legacy.remote_tracker_commands,
         RemoteTrackerCommands::default()
     );
-    assert_eq!(
-        caps(&route, (false, true)).pairing,
-        PairingCapability::ConsoleOnly
-    );
+    route.remote_forwarded = false;
     route.protocol_version = Some(3);
     let v3 = caps(&route, (false, false));
     assert_eq!(v3.family, ProtocolFamily::SlimeNrfV3);
@@ -473,6 +507,7 @@ fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
     let row = &hid_only.trackers[0];
     assert_eq!(row.capabilities.family, ProtocolFamily::SlimeNrfUsbDirect);
     assert!(row.target.is_none() && !row.capabilities.identify && !row.capabilities.unpair);
+    assert_eq!(row.capabilities.debug, TrackerDebugSupport::default());
     assert_eq!(
         row.capabilities.firmware_update.uf2,
         Availability::Available
@@ -488,6 +523,14 @@ fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
         }
     );
     assert_eq!(
+        row.capabilities.debug,
+        TrackerDebugSupport {
+            test_mode: true,
+            tdma: true,
+            meow: true,
+        }
+    );
+    assert_eq!(
         row.capabilities.calibrations.accel_18pose,
         Availability::Available
     );
@@ -496,21 +539,88 @@ fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
     );
     let mut hub = DeviceManagementHub::new();
     hub.register_provider(Box::new(provider));
-    let request = |port_gen| DeviceAction::Tracker {
+    let direct = |port_gen, action| DeviceAction::Tracker {
         target: FrozenTrackerTarget::DirectSerial {
             port_id: "COM1".into(),
             identity: "other".into(),
             port_gen,
         },
-        action: TrackerAction::SetGyroSensitivity {
-            x_cdeg: 5,
-            y_cdeg: -273,
-            z_cdeg: 100,
-        },
+        action,
     };
-    assert_eq!(hub.execute(request(4)), Err(Error::TargetChanged));
-    assert_eq!(hub.execute(request(5)), Ok(Outcome::Dispatched));
-    assert_eq!(*usb.0.lock().unwrap(), ["COM1:sens 0.05,-2.73,1.00"]);
+    let sens = TrackerAction::SetGyroSensitivity {
+        x_cdeg: 5,
+        y_cdeg: -273,
+        z_cdeg: 100,
+    };
+    assert_eq!(
+        hub.execute(direct(4, sens.clone())),
+        Err(Error::TargetChanged)
+    );
+    assert_eq!(hub.execute(direct(5, sens)), Ok(Outcome::Dispatched));
+    assert_eq!(
+        hub.execute(direct(
+            5,
+            TrackerAction::SetTestMode {
+                enabled: true,
+                tps: None,
+            }
+        )),
+        Ok(Outcome::Dispatched)
+    );
+    assert_eq!(
+        hub.execute(direct(
+            5,
+            TrackerAction::SetTestMode {
+                enabled: true,
+                tps: Some(0),
+            }
+        )),
+        Ok(Outcome::Dispatched)
+    );
+    assert!(matches!(
+        hub.execute(direct(
+            5,
+            TrackerAction::SetTestMode {
+                enabled: true,
+                tps: Some(200),
+            }
+        )),
+        Err(Error::InvalidArgument { .. })
+    ));
+    assert_eq!(
+        hub.execute(direct(
+            5,
+            TrackerAction::SetTestMode {
+                enabled: false,
+                tps: None,
+            }
+        )),
+        Ok(Outcome::Dispatched)
+    );
+    assert_eq!(
+        hub.execute(direct(5, TrackerAction::SetTdma { enabled: true })),
+        Ok(Outcome::Dispatched)
+    );
+    assert_eq!(
+        hub.execute(direct(5, TrackerAction::SetTdma { enabled: false })),
+        Ok(Outcome::Dispatched)
+    );
+    assert_eq!(
+        hub.execute(direct(5, TrackerAction::Meow)),
+        Ok(Outcome::Dispatched)
+    );
+    assert_eq!(
+        *usb.0.lock().unwrap(),
+        [
+            "COM1:sens 0.05,-2.73,1.00",
+            "COM1:test on",
+            "COM1:test on",
+            "COM1:test off",
+            "COM1:tdma on",
+            "COM1:tdma off",
+            "COM1:meow",
+        ]
+    );
     assert!(radio.writes.lock().unwrap().is_empty());
 }
 
@@ -1068,6 +1178,16 @@ fn tracker_actions_are_single_slot_and_wom_returns_matching_minutes() {
     use TrackerAction::*;
     let (radio, provider) = fixture();
     let coordinator = DeviceOperationCoordinator::new();
+    let inspected = &provider.inspect().unwrap().trackers[0].capabilities;
+    assert!(!inspected.unpair);
+    assert_eq!(
+        inspected.debug,
+        TrackerDebugSupport {
+            test_mode: true,
+            tdma: true,
+            meow: true,
+        }
+    );
     let execute = |action| provider.execute(&coordinator, tracker(action));
     for minutes in [0, 35792, u16::MAX] {
         assert!(matches!(
@@ -1075,13 +1195,19 @@ fn tracker_actions_are_single_slot_and_wom_returns_matching_minutes() {
             Err(Error::InvalidArgument { .. })
         ));
     }
+    assert!(matches!(
+        execute(SetTestMode {
+            enabled: true,
+            tps: Some(1001),
+        }),
+        Err(Error::InvalidArgument { .. })
+    ));
     for (action, opcode, payload) in [
         (EnterWomSleep, 0x28, &[0xfe, 0xff][..]),
         (SetWomTimeout { minutes: 30 }, 0x28, &[30, 0]),
         (ResetWomTimeout, 0x28, &[255, 255]),
         (Shutdown, 1, &[]),
         (Reboot, 7, &[]),
-        (Unpair, 8, &[]),
         (SetMagnetometer { enabled: true }, 0x19, &[]),
         (SetMagnetometer { enabled: false }, 0x1a, &[]),
         (SetMagnetometerAuto { enabled: true }, 0x25, &[]),
@@ -1161,6 +1287,41 @@ fn tracker_actions_are_single_slot_and_wom_returns_matching_minutes() {
             0x21,
             &[],
         ),
+        (
+            SetTestMode {
+                enabled: true,
+                tps: None,
+            },
+            0x1f,
+            &[0, 0],
+        ),
+        (
+            SetTestMode {
+                enabled: true,
+                tps: Some(200),
+            },
+            0x1f,
+            &[200, 0],
+        ),
+        (
+            SetTestMode {
+                enabled: true,
+                tps: Some(1000),
+            },
+            0x1f,
+            &[0xe8, 3],
+        ),
+        (
+            SetTestMode {
+                enabled: false,
+                tps: None,
+            },
+            0x20,
+            &[],
+        ),
+        (SetTdma { enabled: true }, 0x1d, &[]),
+        (SetTdma { enabled: false }, 0x1e, &[]),
+        (Meow, 0x04, &[]),
     ] {
         execute(action).unwrap();
         let wire = radio.writes.lock().unwrap().pop().unwrap();
@@ -1171,11 +1332,302 @@ fn tracker_actions_are_single_slot_and_wom_returns_matching_minutes() {
         execute(QueryWomTimeout),
         Ok(Outcome::WomTimeout { minutes: 42 })
     );
+    assert_eq!(execute(Unpair), Err(Error::Unsupported));
     assert_eq!(execute(FactoryReset), Err(Error::Unsupported));
     assert_eq!(execute(Forget), Err(Error::Unsupported));
     radio.live.lock().unwrap()[0].binary_cmd_supported = Some(false);
     assert_eq!(execute(Identify), Err(Error::Unsupported));
     assert_eq!(radio.writes.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn receiver_all_test_mode_targets_broadcast_wire_id_and_validates_tps() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let execute = |action| provider.execute(&coordinator, receiver(action));
+
+    assert!(matches!(
+        execute(ReceiverAction::SetAllTestMode {
+            enabled: true,
+            tps: Some(1001),
+        }),
+        Err(Error::InvalidArgument { .. })
+    ));
+    assert!(radio.writes.lock().unwrap().is_empty());
+
+    for (action, opcode, payload) in [
+        (
+            ReceiverAction::SetAllTestMode {
+                enabled: true,
+                tps: None,
+            },
+            0x1f,
+            &[0, 0][..],
+        ),
+        (
+            ReceiverAction::SetAllTestMode {
+                enabled: true,
+                tps: Some(250),
+            },
+            0x1f,
+            &[250, 0],
+        ),
+        (
+            ReceiverAction::SetAllTestMode {
+                enabled: true,
+                tps: Some(1000),
+            },
+            0x1f,
+            &[0xe8, 3],
+        ),
+        (
+            ReceiverAction::SetAllTestMode {
+                enabled: false,
+                tps: None,
+            },
+            0x20,
+            &[],
+        ),
+    ] {
+        assert_eq!(execute(action), Ok(Outcome::Complete));
+        let wire = radio.writes.lock().unwrap().pop().unwrap();
+        assert_eq!((wire[2], wire[4]), (opcode, 0xff));
+        assert_eq!(&wire[5..5 + payload.len()], payload);
+    }
+
+    radio.live.lock().unwrap()[0].binary_cmd_supported = Some(false);
+    assert_eq!(
+        execute(ReceiverAction::SetAllTestMode {
+            enabled: true,
+            tps: None,
+        }),
+        Err(Error::Unsupported)
+    );
+}
+
+#[test]
+fn receiver_all_test_mode_not_found_returns_accepted_for_sticky_policy() {
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    *radio.reply_status.lock().unwrap() = Some(HidCmdStatus::NotFound);
+
+    for action in [
+        ReceiverAction::SetAllTestMode {
+            enabled: true,
+            tps: None,
+        },
+        ReceiverAction::SetAllTestMode {
+            enabled: true,
+            tps: Some(250),
+        },
+        ReceiverAction::SetAllTestMode {
+            enabled: false,
+            tps: None,
+        },
+    ] {
+        assert_eq!(
+            provider.execute(&coordinator, receiver(action)),
+            Ok(Outcome::Accepted)
+        );
+    }
+
+    for action in [
+        TrackerAction::SetTestMode {
+            enabled: true,
+            tps: None,
+        },
+        TrackerAction::SetTestMode {
+            enabled: false,
+            tps: None,
+        },
+    ] {
+        assert!(matches!(
+            provider.execute(&coordinator, tracker(action)),
+            Err(Error::Rejected { .. })
+        ));
+    }
+}
+
+#[test]
+fn legacy_receiver_rejects_wireless_and_maintenance_commands_even_with_consoles() {
+    struct RecordingHidTransport {
+        input: mpsc::Receiver<[u8; 64]>,
+        commands: mpsc::Sender<String>,
+        ack: Option<[u8; 64]>,
+    }
+    impl HidConsoleTransport for RecordingHidTransport {
+        fn serial_number(&self) -> Option<&str> {
+            Some("rx")
+        }
+        fn read_report(
+            &mut self,
+            buf: &mut [u8; 64],
+            timeout: std::time::Duration,
+        ) -> std::io::Result<usize> {
+            if let Some(frame) = self
+                .ack
+                .take()
+                .or_else(|| self.input.recv_timeout(timeout).ok())
+            {
+                *buf = frame;
+                Ok(64)
+            } else {
+                Ok(0)
+            }
+        }
+        fn write_report(&mut self, buf: &[u8; 64]) -> std::io::Result<usize> {
+            let mut ack = [0; 64];
+            match buf[0] {
+                0x11 => {
+                    ack[..12]
+                        .copy_from_slice(&[0x11, buf[1], 0, 24, 0x11, buf[4], 1, 2, 15, 0, 127, 0]);
+                    ack[12..14].copy_from_slice(&15_000u16.to_le_bytes());
+                    ack[16] = 1;
+                }
+                0x12 => {
+                    let line = std::str::from_utf8(&buf[4..4 + usize::from(buf[3])]).unwrap();
+                    self.commands.send(line.into()).unwrap();
+                    ack[..8].copy_from_slice(&[0x11, buf[1], 0, 4, 0x12, 0, buf[3], 0]);
+                }
+                _ => panic!("unexpected console frame"),
+            }
+            self.ack = Some(ack);
+            Ok(64)
+        }
+    }
+
+    #[cfg(feature = "serial")]
+    #[derive(Default)]
+    struct RecordingSerialConsole {
+        lines: Mutex<Vec<String>>,
+    }
+    #[cfg(feature = "serial")]
+    impl super::ReceiverConsole for RecordingSerialConsole {
+        fn available(&self, serial: &str) -> bool {
+            serial == "rx"
+        }
+        fn send_line(
+            &self,
+            serial: &str,
+            line: &str,
+        ) -> Result<Box<dyn Iterator<Item = std::io::Result<String>> + Send>, Error> {
+            assert_eq!(serial, "rx");
+            self.lines.lock().unwrap().push(line.to_owned());
+            Ok(Box::new(std::iter::empty()))
+        }
+    }
+
+    let (_hid_input_tx, hid_input_rx) = mpsc::channel();
+    let (hid_cmd_tx, hid_cmd_rx) = mpsc::channel();
+    let mut hid_manager = HidConsoleManager::new();
+    hid_manager
+        .open_transport(
+            RecordingHidTransport {
+                input: hid_input_rx,
+                commands: hid_cmd_tx,
+                ack: None,
+            },
+            HidConsoleLogLevel::All,
+            None,
+        )
+        .unwrap();
+    let hid_manager = Arc::new(hid_manager);
+
+    let (radio, provider) = fixture();
+    let provider = provider.with_hid_console(hid_manager);
+    #[cfg(feature = "serial")]
+    let serial_console = Arc::new(RecordingSerialConsole::default());
+    #[cfg(feature = "serial")]
+    let provider = provider.with_serial_console(serial_console.clone());
+    let coordinator = DeviceOperationCoordinator::new();
+    let exec_tracker = |action| provider.execute(&coordinator, tracker(action));
+    let exec_receiver = |action| provider.execute(&coordinator, receiver(action));
+
+    use CalibrationResetScope::*;
+    use TrackerAction::*;
+
+    for binary_cmd_supported in [Some(false), None] {
+        radio.live.lock().unwrap()[0].binary_cmd_supported = binary_cmd_supported;
+
+        let inv = provider.inspect().unwrap();
+        let rx = &inv.receivers[0];
+        assert_eq!(rx.capabilities.family, ProtocolFamily::SlimeNrfLegacy);
+        assert!(rx.capabilities.channels.hid_console);
+        #[cfg(feature = "serial")]
+        assert!(rx.capabilities.channels.cdc_serial);
+        assert_eq!(rx.capabilities.pairing, PairingCapability::ConsoleOnly);
+        assert_eq!(rx.capabilities.actions, ReceiverActions::default());
+        assert_eq!(
+            rx.capabilities.remote_tracker_commands,
+            RemoteTrackerCommands::default()
+        );
+
+        let tr = &inv.trackers[0];
+        assert_eq!(tr.target, None);
+        assert!(!tr.capabilities.identify && !tr.capabilities.unpair && !tr.capabilities.scan_imu);
+        assert_eq!(tr.capabilities.power, TrackerPower::default());
+        assert_eq!(tr.capabilities.resets, TrackerResets::default());
+        assert_eq!(tr.capabilities.debug, TrackerDebugSupport::default());
+        assert!(!tr.capabilities.enter_dfu.uf2 && !tr.capabilities.enter_dfu.ble);
+
+        for action in [
+            ReceiverAction::SetAllTestMode {
+                enabled: true,
+                tps: None,
+            },
+            ReceiverAction::SetAllTestMode {
+                enabled: true,
+                tps: Some(250),
+            },
+            ReceiverAction::SetAllTestMode {
+                enabled: false,
+                tps: None,
+            },
+            ReceiverAction::Reboot,
+            ReceiverAction::EnterDfu,
+        ] {
+            assert_eq!(exec_receiver(action), Err(Error::Unsupported));
+        }
+
+        for action in [
+            Shutdown,
+            EnterWomSleep,
+            Reboot,
+            Identify,
+            SetTestMode {
+                enabled: true,
+                tps: None,
+            },
+            SetTestMode {
+                enabled: true,
+                tps: Some(200),
+            },
+            SetTestMode {
+                enabled: false,
+                tps: None,
+            },
+            SetTdma { enabled: true },
+            SetTdma { enabled: false },
+            Meow,
+            ResetCalibration {
+                scopes: vec![Zro, Acc, Bat, Mag, Tcal],
+            },
+            EnterDfu {
+                mode: TrackerDfuMode::Uf2,
+            },
+            EnterDfu {
+                mode: TrackerDfuMode::Ble,
+            },
+            Unpair,
+        ] {
+            assert_eq!(exec_tracker(action), Err(Error::Unsupported));
+        }
+
+        assert!(radio.writes.lock().unwrap().is_empty());
+        assert!(hid_cmd_rx.try_recv().is_err());
+        #[cfg(feature = "serial")]
+        assert!(serial_console.lines.lock().unwrap().is_empty());
+    }
 }
 
 #[test]

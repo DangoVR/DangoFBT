@@ -91,6 +91,12 @@ pub struct RemoteTrackerCommands {
     pub reset_scopes: bool,
     pub enter_dfu_uf2: bool,
     pub enter_dfu_ble: bool,
+    #[serde(default)]
+    pub test_mode: bool,
+    #[serde(default)]
+    pub tdma: bool,
+    #[serde(default)]
+    pub meow: bool,
 }
 
 /// Update paths for the receiver itself, independent of tracker OTA.
@@ -183,7 +189,8 @@ impl ReceiverCapabilities {
                 wom_timeout: true,
                 shutdown: true,
                 reboot: true,
-                unpair: true,
+                // SlimeNRF OP_REMOVE only pops the last slot and ESB_PONG_FLAG_CLEAR only clears the tracker side.
+                unpair: false,
                 scan_imu: true,
                 fusion_reset: true,
                 cal_zro: true,
@@ -197,6 +204,9 @@ impl ReceiverCapabilities {
                 reset_scopes: true,
                 enter_dfu_uf2: true,
                 enter_dfu_ble: true,
+                test_mode: true,
+                tdma: true,
+                meow: true,
             };
         }
         receiver
@@ -305,6 +315,15 @@ pub struct DfuSupport {
     pub ble: bool,
 }
 
+/// Diagnostic and radio-scheduling debug commands supported on this tracker link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerDebugSupport {
+    pub test_mode: bool,
+    pub tdma: bool,
+    pub meow: bool,
+}
+
 /// Controls for a specific tracker on its current link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,6 +339,8 @@ pub struct TrackerCapabilities {
     pub resets: TrackerResets,
     pub firmware_update: TrackerUpdateSupport,
     pub enter_dfu: DfuSupport,
+    #[serde(default)]
+    pub debug: TrackerDebugSupport,
     pub wifi_provisioning: bool,
 }
 
@@ -346,6 +367,7 @@ impl TrackerCapabilities {
             resets: TrackerResets::default(),
             firmware_update: TrackerUpdateSupport::default(),
             enter_dfu: DfuSupport::default(),
+            debug: TrackerDebugSupport::default(),
             wifi_provisioning: false,
         }
     }
@@ -386,6 +408,11 @@ impl TrackerCapabilities {
         };
         tracker.firmware_update.uf2 = Available;
         tracker.enter_dfu.uf2 = true;
+        tracker.debug = TrackerDebugSupport {
+            test_mode: true,
+            tdma: true,
+            meow: true,
+        };
         tracker
     }
 
@@ -459,6 +486,11 @@ impl TrackerCapabilities {
             uf2: commands.enter_dfu_uf2,
             ble: commands.enter_dfu_ble,
         };
+        tracker.debug = TrackerDebugSupport {
+            test_mode: commands.test_mode,
+            tdma: commands.tdma,
+            meow: commands.meow,
+        };
         tracker.firmware_update.uf2 = RequiresWiredUsb;
         tracker
     }
@@ -472,8 +504,8 @@ mod tests {
         Available, CapabilityAvailability, ChannelCapability, ChannelSupport, DfuSupport,
         PairingCapability, ReceiverActions, ReceiverCapabilities, ReceiverUpdateSupport,
         RemoteTrackerCommands, RequiresDesktopConsole, RequiresWiredUsb, TrackerCalibrations,
-        TrackerCapabilities, TrackerLinkKind, TrackerPower, TrackerResets, TrackerUpdateSupport,
-        Unsupported,
+        TrackerCapabilities, TrackerDebugSupport, TrackerLinkKind, TrackerPower, TrackerResets,
+        TrackerUpdateSupport, Unsupported,
     };
 
     const MAIN: ChannelSupport = ChannelSupport {
@@ -499,6 +531,7 @@ mod tests {
         assert_eq!(tracker.resets, TrackerResets::default());
         assert_eq!(tracker.calibrations, TrackerCalibrations::default());
         assert_eq!(tracker.enter_dfu, DfuSupport::default());
+        assert_eq!(tracker.debug, TrackerDebugSupport::default());
         assert_eq!(tracker.firmware_update, TrackerUpdateSupport::default());
     }
 
@@ -511,6 +544,7 @@ mod tests {
         assert_eq!(tracker.firmware_update.esp_arduino_ota, Available);
         assert_eq!(tracker.firmware_update.esp_serial, RequiresWiredUsb);
         assert_eq!(tracker.firmware_update.uf2, Unsupported);
+        assert_eq!(tracker.debug, TrackerDebugSupport::default());
         assert!(!tracker.firmware_update.esb_app);
         let magnetic = TrackerCapabilities::esp_wifi("192.0.2.1", true);
         assert_eq!(magnetic.calibrations.mag_toggle, Available);
@@ -541,11 +575,25 @@ mod tests {
         );
         assert!(receiver.actions.clear_all_pairings);
         assert!(!receiver.tracker_events);
+        assert!(!receiver.remote_tracker_commands.unpair);
+        assert!(
+            receiver.remote_tracker_commands.test_mode
+                && receiver.remote_tracker_commands.tdma
+                && receiver.remote_tracker_commands.meow
+        );
         assert_eq!(receiver.firmware_update, ReceiverUpdateSupport::None);
 
         let tracker = TrackerCapabilities::wireless(&receiver, "rx", 2, false);
-        assert!(tracker.identify && tracker.unpair && tracker.scan_imu);
+        assert!(tracker.identify && !tracker.unpair && tracker.scan_imu);
         assert!(tracker.power.wom_sleep && tracker.power.wom_timeout && tracker.power.shutdown);
+        assert_eq!(
+            tracker.debug,
+            TrackerDebugSupport {
+                test_mode: true,
+                tdma: true,
+                meow: true,
+            }
+        );
         assert_eq!(tracker.calibrations.zro, Available);
         assert_eq!(tracker.calibrations.accel_18pose, Available);
         assert_eq!(tracker.calibrations.gyro_sens_manual, Available);
@@ -602,17 +650,28 @@ mod tests {
             cdc_serial: true,
             ..MAIN
         };
+        let hid_console = ChannelSupport {
+            hid_console: true,
+            ..MAIN
+        };
         let v3 = ReceiverCapabilities::slime_nrf_v3(MAIN);
         assert_eq!(v3.pairing, PairingCapability::ClearOnlyV3);
         let v3_console = ReceiverCapabilities::slime_nrf_v3(cdc);
         assert_eq!(v3_console.pairing, PairingCapability::ConsoleOnly);
         assert!(v3_console.actions.clear_all_pairings);
-        let legacy = ReceiverCapabilities::slime_nrf_legacy(cdc);
-        assert_eq!(legacy.pairing, PairingCapability::ConsoleOnly);
-        assert!(!legacy.actions.clear_all_pairings);
         let passive = ReceiverCapabilities::slime_nrf_legacy(ChannelSupport::default());
         assert_eq!(passive.pairing, PairingCapability::PhysicalButtonOnly);
-        for receiver in [v3, v3_console, legacy, passive] {
+        let forwarded_legacy = ReceiverCapabilities::slime_nrf_legacy(ChannelSupport {
+            remote_forwarded: true,
+            hid_console: true,
+            cdc_serial: true,
+            ..MAIN
+        });
+        assert_eq!(
+            forwarded_legacy.pairing,
+            PairingCapability::PhysicalButtonOnly
+        );
+        for receiver in [v3, v3_console, passive, forwarded_legacy] {
             assert_eq!(
                 receiver.remote_tracker_commands,
                 RemoteTrackerCommands::default()
@@ -620,7 +679,40 @@ mod tests {
             assert_eq!(receiver.rssi_scan, Unsupported);
             let tracker = TrackerCapabilities::wireless(&receiver, "rx", 3, false);
             assert!(!tracker.identify && !tracker.unpair);
+            assert_eq!(tracker.debug, TrackerDebugSupport::default());
             assert_eq!(tracker.calibrations.zro, RequiresWiredUsb);
+            assert_eq!(tracker.firmware_update.uf2, RequiresWiredUsb);
+            assert!(!tracker.firmware_update.esb_app && !tracker.firmware_update.esb_bootloader);
+        }
+
+        for channels in [cdc, hid_console] {
+            let legacy = ReceiverCapabilities::slime_nrf_legacy(channels);
+            assert_eq!(legacy.pairing, PairingCapability::ConsoleOnly);
+            assert_eq!(legacy.channel, ChannelCapability::None);
+            assert_eq!(legacy.rssi_scan, Unsupported);
+            assert_eq!(legacy.auto_channel, Unsupported);
+            assert!(!legacy.tracker_events);
+            assert_eq!(legacy.actions, ReceiverActions::default());
+            assert_eq!(
+                legacy.remote_tracker_commands,
+                RemoteTrackerCommands::default()
+            );
+            let tracker = TrackerCapabilities::wireless(&legacy, "rx", 3, true);
+            assert!(!tracker.identify && !tracker.scan_imu && !tracker.unpair);
+            assert_eq!(tracker.power, TrackerPower::default());
+            assert_eq!(tracker.calibrations.zro, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.accel_18pose, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.gyro_sens_auto, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.gyro_sens_manual, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.mag_cal, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.mag_toggle, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.mag_online, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.tcal_settings, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.tcal_heat, RequiresWiredUsb);
+            assert_eq!(tracker.calibrations.tcal_dump_chart, RequiresWiredUsb);
+            assert_eq!(tracker.resets, TrackerResets::default());
+            assert_eq!(tracker.enter_dfu, DfuSupport::default());
+            assert_eq!(tracker.debug, TrackerDebugSupport::default());
             assert_eq!(tracker.firmware_update.uf2, RequiresWiredUsb);
             assert!(!tracker.firmware_update.esb_app && !tracker.firmware_update.esb_bootloader);
         }
@@ -636,6 +728,14 @@ mod tests {
         assert_eq!(tracker.calibrations.mag_cal, Unsupported);
         assert_eq!(tracker.firmware_update.uf2, Available);
         assert!(tracker.enter_dfu.uf2);
+        assert_eq!(
+            tracker.debug,
+            TrackerDebugSupport {
+                test_mode: true,
+                tdma: true,
+                meow: true,
+            }
+        );
         assert!(!tracker.unpair && !tracker.firmware_update.esb_app);
         assert_eq!(tracker.power, TrackerPower::default());
     }
@@ -650,7 +750,11 @@ mod tests {
         let value = to_value(&receiver).unwrap();
         assert_eq!(value["pairing"], json!({"fullBinary": {"maxSlots": 8}}));
         assert_eq!(value["channels"]["mainHidOut"], true);
+        assert_eq!(value["remoteTrackerCommands"]["unpair"], false);
         assert_eq!(value["remoteTrackerCommands"]["enterDfuUf2"], true);
+        assert_eq!(value["remoteTrackerCommands"]["testMode"], true);
+        assert_eq!(value["remoteTrackerCommands"]["tdma"], true);
+        assert_eq!(value["remoteTrackerCommands"]["meow"], true);
         assert_eq!(value["firmwareUpdate"]["selfOta"]["uf2Bootloader"], false);
         assert_eq!(from_value::<ReceiverCapabilities>(value).unwrap(), receiver);
 
@@ -662,6 +766,11 @@ mod tests {
         assert_eq!(
             value["link"],
             json!({"wirelessViaReceiver": {"receiverSerial": "rx", "slot": 4}})
+        );
+        assert_eq!(value["unpair"], false);
+        assert_eq!(
+            value["debug"],
+            json!({"testMode": true, "tdma": true, "meow": true})
         );
         assert_eq!(value["calibrations"]["accel18pose"], "available");
         assert_eq!(value["calibrations"]["tcalDumpChart"], "requiresWiredUsb");

@@ -133,3 +133,85 @@ fn pairing_progress_retains_the_registered_radio_identity() {
     let snapshot: PairingSessionSnapshot = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(json!(snapshot), wire);
 }
+
+#[test]
+fn debug_and_receiver_test_mode_actions_round_trip_in_camel_case() {
+    let all_on = DeviceAction::Receiver {
+        receiver_serial: "rx1".into(),
+        action: ReceiverAction::SetAllTestMode {
+            enabled: true,
+            tps: Some(250),
+        },
+    };
+    assert_eq!(
+        json!(all_on),
+        json!({"receiver": {
+            "receiverSerial": "rx1",
+            "action": {"setAllTestMode": {"enabled": true, "tps": 250}}
+        }})
+    );
+    assert_eq!(
+        serde_json::from_value::<DeviceAction>(json!(all_on)).unwrap(),
+        all_on
+    );
+    let all_off_omitted: ReceiverAction =
+        serde_json::from_value(json!({"setAllTestMode": {"enabled": false}})).unwrap();
+    assert_eq!(
+        all_off_omitted,
+        ReceiverAction::SetAllTestMode {
+            enabled: false,
+            tps: None,
+        }
+    );
+
+    let target = FrozenTrackerTarget::Wireless {
+        receiver_serial: "rx1".into(),
+        slot: 2,
+        rf_addr: [1, 2, 3, 4, 5, 6],
+        persistent_id: "imu1".into(),
+    };
+    for (action, wire_action) in [
+        (
+            TrackerAction::SetTestMode {
+                enabled: true,
+                tps: Some(200),
+            },
+            json!({"setTestMode": {"enabled": true, "tps": 200}}),
+        ),
+        (
+            TrackerAction::SetTestMode {
+                enabled: false,
+                tps: None,
+            },
+            json!({"setTestMode": {"enabled": false, "tps": null}}),
+        ),
+        (
+            TrackerAction::SetTdma { enabled: true },
+            json!({"setTdma": {"enabled": true}}),
+        ),
+        (
+            TrackerAction::SetTdma { enabled: false },
+            json!({"setTdma": {"enabled": false}}),
+        ),
+        (TrackerAction::Meow, json!("meow")),
+    ] {
+        let wrapped = DeviceAction::Tracker {
+            target: target.clone(),
+            action,
+        };
+        assert_eq!(json!(wrapped)["tracker"]["action"], wire_action);
+        assert_eq!(
+            serde_json::from_value::<DeviceAction>(json!(wrapped)).unwrap(),
+            wrapped
+        );
+    }
+    let test_omitted: TrackerAction =
+        serde_json::from_value(json!({"setTestMode": {"enabled": true}})).unwrap();
+    assert_eq!(
+        test_omitted,
+        TrackerAction::SetTestMode {
+            enabled: true,
+            tps: None,
+        }
+    );
+}
