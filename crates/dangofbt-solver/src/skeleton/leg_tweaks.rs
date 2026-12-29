@@ -1053,6 +1053,7 @@ impl SkateContact {
         frame: &SkatingFrame,
         error: Displacement,
         weight_shift: bool,
+        preserve_anchor: bool,
         drag_limit: f32,
         horiz_speed: f32,
     ) -> f32 {
@@ -1095,7 +1096,15 @@ impl SkateContact {
             self.drift_since = None;
             if distance > drag_limit {
                 self.offset = error.scale(drag_limit / distance);
-                lock.world_anchor = lock.world_anchor + (self.offset - error);
+                if !preserve_anchor {
+                    lock.world_anchor = lock.world_anchor + (self.offset - error);
+                } else {
+                    let anchor_limit = 2.0 * drag_limit;
+                    if distance > anchor_limit {
+                        let clamped = error.scale(anchor_limit / distance);
+                        lock.world_anchor = lock.world_anchor + (clamped - error);
+                    }
+                }
             }
             return distance;
         }
@@ -1171,6 +1180,22 @@ impl SkatingCorrection {
         let com = center_of_mass(bones);
         let positions =
             LEGS.map(|[_, shin, _]| targets[shin.index()].unwrap_or(bones[shin.index()].tail));
+        let foot_contacts = LEGS.map(|[_, _, foot]| {
+            let foot_index = foot.index();
+            let foot_geo = &geometry[foot_index];
+            let foot_bone = &bones[foot_index];
+            foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail)
+        });
+        // Update both feet's FK motion windows before evaluating bilateral support/slide
+        // relations so both sides share the same-frame velocity snapshot.
+        for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
+            let contact = &mut self.0[side];
+            let foot_bone = &bones[foot.index()];
+            let local = contact
+                .locked
+                .map_or(foot_contacts[side].local_contact, |lock| lock.local_contact);
+            contact.observe_motion(time, positions[side], foot_bone.rotation, local);
+        }
         let reaches = LEGS.map(|[thigh, shin, _]| {
             (bones[shin.index()].tail - bones[thigh.index()].head).project_xz()
         });
@@ -1188,6 +1213,12 @@ impl SkatingCorrection {
             .rotate_vector(Vector::Y)
             .0[1]
             .abs();
+        let both_foot_imus = LEGS.iter().all(|[_, _, foot]| {
+            inputs[foot.index()].rotation_active && inputs[foot.index()].acceleration_active
+        });
+        let no_pos_legs = LEGS
+            .iter()
+            .all(|[_, shin, _]| targets[shin.index()].is_none());
         let quiet = LEGS.map(|[_, shin, foot]| {
             let source = if inputs[foot.index()].rotation_active {
                 foot
@@ -1214,6 +1245,78 @@ impl SkatingCorrection {
             .0
             .each_ref()
             .map(|c| c.locked.is_some() && c.velocity().length_sq() < 0.010 * 0.010);
+        let (legs_lean, torso_lean, sway_lean) = if let [Some(left), Some(right)] =
+            self.0.each_ref().map(|c| c.locked.as_ref())
+            && no_pos_legs
+        {
+            let left_delta = reaches[0] - left.reach;
+            let right_delta = reaches[1] - right.reach;
+            let left_sq = left_delta.length_sq();
+            let right_sq = right_delta.length_sq();
+            let min_sq = left_sq.min(right_sq);
+            let max_sq = left_sq.max(right_sq);
+            let dot = left_delta.dot(right_delta);
+            let legs_lean = dot > 0.0 && min_sq > 0.25 * HOLD_RADIUS * HOLD_RADIUS;
+            let torso_lean = [left, right].iter().all(|lock| {
+                (torso - lock.torso).project_xz().length_sq() > HOLD_RADIUS * HOLD_RADIUS
+            });
+            // True bilateral hip sway displaces the pelvis (-(reach_delta + error)) opposite
+            // to comparable leg reach changes by more than the residual FK ankle error,
+            // whether FK ankles drag with the pelvis or overshoot opposite to it, while
+            // rejecting feet sliding under a stationary pelvis (where pelvis displacement is
+            // zero before drag clamping and stays bounded by error up to 2x drag_limit).
+            let lean_sum = left_sq.sqrt() + right_sq.sqrt();
+            let err_sum = errors[0].length() + errors[1].length();
+            let min_lean = 1.5 * HOLD_RADIUS;
+            let hip_disp0 = (left_delta + errors[0]).scale(-1.0);
+            let hip_disp1 = (right_delta + errors[1]).scale(-1.0);
+            let hip0_sq = hip_disp0.length_sq();
+            let hip1_sq = hip_disp1.length_sq();
+            let pelvis_sway = hip0_sq > errors[0].length_sq()
+                && hip1_sq > errors[1].length_sq()
+                && hip0_sq.min(hip1_sq) > min_lean * min_lean
+                && hip_disp0.dot(hip_disp1) > 0.5 * (hip0_sq * hip1_sq).sqrt()
+                && left_delta.dot(hip_disp0) < 0.0
+                && right_delta.dot(hip_disp1) < 0.0;
+            let sway_lean = pelvis_sway
+                && min_sq > min_lean * min_lean
+                && min_sq >= 0.20 * max_sq
+                && dot > 0.5 * (left_sq * right_sq).sqrt()
+                && lean_sum >= 0.8 * err_sum;
+            (legs_lean, torso_lean, sway_lean)
+        } else {
+            (false, false, false)
+        };
+        let standing_feet = torso_up_y > 0.60
+            && bones[Bone::Hip.index()].angular_velocity.0[1].abs() < 0.70
+            && LEGS.iter().all(|[thigh, shin, foot]| {
+                let t_dir =
+                    (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
+                let s_dir =
+                    (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
+                let f_up = bones[foot.index()].rotation.rotate_vector(Vector::Y).0[1];
+                let extended_forward =
+                    t_dir.project_xz().dot(s_dir.project_xz()) > 0.08 && t_dir.0[1] > -0.70;
+                s_dir.0[1] < -0.45 && f_up > 0.80 && !extended_forward
+            });
+        let other_swaying = [0, 1].map(|side| {
+            let other = &self.0[1 - side];
+            let other_vel = other.velocity();
+            let self_vel = self.0[side].velocity();
+            other.locked.as_ref().is_some_and(|lock| {
+                let reach_delta = reaches[1 - side] - lock.reach;
+                let reach_sq = reach_delta.length_sq();
+                let hip_disp = (reach_delta + errors[1 - side]).scale(-1.0);
+                let hip_sq = hip_disp.length_sq();
+                lock.supporting
+                    && hip_sq > errors[1 - side].length_sq()
+                    && reach_sq > 0.035 * 0.035
+                    && hip_sq > 0.035 * 0.035
+                    && reach_delta.dot(hip_disp) < 0.0
+                    && other_vel.length_sq() > 0.025 * 0.025
+                    && other_vel.dot(self_vel) > 0.0
+            })
+        });
         let bilateral_quiet = self.0.iter().all(|c| c.locked.is_some())
             && !aligned
             && quiet == [true; 2]
@@ -1222,27 +1325,15 @@ impl SkatingCorrection {
             && !stationary[0]
             && !stationary[1]
             && errors[0].length_sq().min(errors[1].length_sq()) > 0.25 * HOLD_RADIUS * HOLD_RADIUS
-            && LEGS
-                .iter()
-                .all(|[_, shin, _]| targets[shin.index()].is_none());
-        let shared_shift = if let [Some(left), Some(right)] =
-            self.0.each_ref().map(|c| c.locked.as_ref())
+            && no_pos_legs;
+        let bilateral_sway = both_foot_imus && quiet == [true; 2] && standing_feet && sway_lean;
+        let shared_shift = if self.0.iter().all(|c| c.locked.is_some())
             && aligned
             && mismatch <= 0.040 * 0.040
             && (mismatch <= 4.0 * HOLD_RADIUS * HOLD_RADIUS
                 || mismatch < errors[0].length_sq().min(errors[1].length_sq()))
-            && LEGS
-                .iter()
-                .all(|[_, shin, _]| targets[shin.index()].is_none())
+            && no_pos_legs
         {
-            let left_delta = reaches[0] - left.reach;
-            let right_delta = reaches[1] - right.reach;
-            let legs_lean = left_delta.dot(right_delta) > 0.0
-                && left_delta.length_sq().min(right_delta.length_sq())
-                    > 0.25 * HOLD_RADIUS * HOLD_RADIUS;
-            let torso_lean = [left, right].iter().all(|lock| {
-                (torso - lock.torso).project_xz().length_sq() > HOLD_RADIUS * HOLD_RADIUS
-            });
             legs_lean
                 || torso_lean
                 || (quiet == [true; 2]
@@ -1316,18 +1407,8 @@ impl SkatingCorrection {
             let release_blend = folded.max(seated_hug).max(heel_lift).max(posture_release);
             let target_gain = 1.0 - release_blend;
             let foot_index = foot.index();
-            let foot_geo = &geometry[foot_index];
             let foot_bone = &bones[foot_index];
-            let foot_contact = foot_geo.collider.lowest_contact(foot_bone, foot_geo.tail);
-            // Keep both ends of the motion window before IK, even during a full release.
-            contact.observe_motion(
-                time,
-                position,
-                foot_bone.rotation,
-                contact
-                    .locked
-                    .map_or(foot_contact.local_contact, |lock| lock.local_contact),
-            );
+            let foot_contact = foot_contacts[side];
             if targets[shin.index()].is_some() {
                 contact.clear_lock();
                 continue;
@@ -1419,6 +1500,7 @@ impl SkatingCorrection {
                 && !independent_slide
                 && !slow_one_foot_slide
                 && motion_ok;
+            let sway_hold = bilateral_sway && !independent_slide && !slow_one_foot_slide;
             let weight_shift = contact.locked.as_mut().is_some_and(|lock| {
                 let returning = velocity.dot(errors[side]) > 0.0;
                 // One FK ankle can pause or stay inside the hold radius during a lean.
@@ -1430,6 +1512,7 @@ impl SkatingCorrection {
                     || single_stance
                     || bilateral_quiet
                     || bilateral_squat
+                    || sway_hold
                     || (lock.supporting
                         && !(slow_one_foot_slide && bilateral_squat_weight > 0.15)
                         && in_drag
@@ -1443,8 +1526,22 @@ impl SkatingCorrection {
             let horiz_speed = velocity
                 .length()
                 .max(foot_bone.linear_velocity.project_xz().length());
-            let distance =
-                contact.update_offset(&frame, errors[side], weight_shift, drag_limit, horiz_speed);
+            let distance = contact.update_offset(
+                &frame,
+                errors[side],
+                weight_shift,
+                sway_hold,
+                drag_limit,
+                horiz_speed,
+            );
+            // When the opposite foot is already planted and leaning over a quiet foot IMU,
+            // do not let FK-only sway drift block re-locking the returning sole.
+            let sway_relock = both_foot_imus
+                && quiet == [true; 2]
+                && standing_feet
+                && no_pos_legs
+                && other_swaying[side]
+                && velocity.length_sq() <= 0.18 * 0.18;
             let sliding_distance = if contact.sliding && (!weight_shift || independent_slide) {
                 distance
             } else {
@@ -1471,7 +1568,8 @@ impl SkatingCorrection {
             let grounded = if contact.locked.is_some() {
                 sole_height <= unlock_height && sliding_distance < HOLD_RADIUS
             } else {
-                sole_height <= SOLE_LOCK_HEIGHT + quiet_vertical_margin && !contact.sliding
+                sole_height <= SOLE_LOCK_HEIGHT + quiet_vertical_margin
+                    && (!contact.sliding || sway_relock)
             };
             let should_lock = grounded && motion_ok;
 
@@ -1490,7 +1588,8 @@ impl SkatingCorrection {
                         // A vibrating sole can exceed slide speed for one sample and return.
                         let current = position + foot_bone.rotation.rotate_vector(local);
                         let travel = (current - origin).project_xz();
-                        let limit = SLIDE_SPEED * span;
+                        let speed_limit = if sway_relock { 0.18 } else { SLIDE_SPEED };
+                        let limit = speed_limit * span;
                         if travel.length_sq() <= limit * limit {
                             contact.offset = Vector::ZERO;
                             contact.release_started = None;
@@ -3293,6 +3392,107 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn skating_holds_wide_bilateral_sway_past_drag_limit_without_anchor_creep() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        // Cover both FK ankles dragging with the pelvis (+0.11 m) and FK ankles overshooting
+        // opposite to the pelvis (-0.095 m, e.g. spine lean underestimated relative to legs).
+        for (label, hip_peak, fk_peaks) in [
+            ("drag_with_pelvis", 0.32_f32, [0.110_f32, 0.095]),
+            ("overshoot_opposite", 0.22_f32, [-0.085_f32, -0.095]),
+        ] {
+            let mut skating = SkatingCorrection::default();
+            for ms in (0_u64..=2400).step_by(2) {
+                let sway = match ms {
+                    0..=200 => 0.0,
+                    201..=1100 => (ms - 200) as f32 / 900.0,
+                    1101..=1400 => 1.0,
+                    1401..=2200 => 1.0 - (ms - 1400) as f32 / 800.0,
+                    _ => 0.0,
+                };
+                let pose = stance(hip_peak * sway, [fk_peaks[0] * sway, fk_peaks[1] * sway]);
+                let mut targets = [None; BONE_COUNT];
+                skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+                if ms >= 200 {
+                    for (side, contact) in skating.0.iter().enumerate() {
+                        assert!(
+                            contact.locked.is_some(),
+                            "{label}: side {side} unlocked during wide bilateral sway at ms={ms}"
+                        );
+                    }
+                }
+                if ms == 2400 {
+                    for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                        let solved = targets[shin.index()].expect("planted ankle after return");
+                        let expected_x = [-0.1, 0.1][side];
+                        assert!(
+                            (solved.0[0] - expected_x).abs() < 0.001,
+                            "{label}: side {side} anchor crept during wide sway: x={} vs {expected_x}",
+                            solved.0[0]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_relocks_returning_foot_during_active_sway_but_not_single_foot_slide() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+
+        // 1. Active bilateral sway where right foot is unlocked mid-sway (FK > SLIDE_SPEED):
+        // opposite foot is locked, leaning, and drifting in the same direction -> right re-locks.
+        let mut sway_skating = SkatingCorrection::default();
+        for ms in (0_u64..=1400).step_by(2) {
+            let sway = ms.saturating_sub(200).min(1200) as f32 / 1200.0;
+            let pose = stance(0.32 * sway, [0.110 * sway, 0.110 * sway]);
+            if ms == 500 {
+                sway_skating.0[1].clear_lock();
+            }
+            let mut targets = [None; BONE_COUNT];
+            sway_skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+        }
+        assert!(
+            sway_skating.0[1].locked.is_some(),
+            "returning foot with quiet IMU should re-lock during active bilateral sway"
+        );
+
+        // 2. Single-foot slide while opposite foot stays stationary after a lean: must NOT re-lock.
+        let mut slide_skating = SkatingCorrection::default();
+        for ms in (0_u64..=1200).step_by(2) {
+            let lean = ms.saturating_sub(200).min(300) as f32 / 300.0;
+            let slide = ms.saturating_sub(600) as f32 * 0.00012;
+            let pose = stance(0.14 * lean, [0.05 * lean, 0.05 * lean + slide]);
+            if ms == 620 {
+                slide_skating.0[1].clear_lock();
+            }
+            let mut targets = [None; BONE_COUNT];
+            slide_skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms >= 700 {
+                assert!(
+                    slide_skating.0[1].locked.is_none(),
+                    "actively sliding single foot falsely re-locked at ms={ms}"
+                );
+            }
+        }
+
+        // 3. Asymmetric parallel slide with stationary pelvis (0.07 & 0.15 m/s, mismatch > 40 mm
+        // before MAX_DRAG) and quiet foot IMUs must release instead of latching under sway_hold.
+        let mut parallel_skating = SkatingCorrection::default();
+        for ms in (0_u64..=1200).step_by(2) {
+            let t = ms.saturating_sub(200) as f32 * 0.001;
+            let pose = stance(0.0, [0.07 * t, 0.15 * t]);
+            let mut targets = [None; BONE_COUNT];
+            parallel_skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+        }
+        assert!(
+            parallel_skating.0[1].locked.is_none(),
+            "faster sliding foot under stationary pelvis stayed falsely locked"
+        );
     }
 }
 
