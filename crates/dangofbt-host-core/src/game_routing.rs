@@ -14,6 +14,7 @@ const MAX_GAP: Duration = Duration::from_millis(100);
 const SUPPORT_SMOOTH_S: f32 = 0.060;
 const LIFT_RELEASE_S: f32 = 0.010;
 const VELOCITY_SMOOTH_S: f32 = 0.010;
+const BODY_VELOCITY_STAGE_TAU_S: f32 = 0.025;
 
 #[derive(Debug, Default)]
 struct LimbHistory {
@@ -74,6 +75,8 @@ struct LimbSample {
     tracking_wrist: bool,
     mapped: bool,
     has_velocity: bool,
+    stage1_linear: Vector<WorldSpace>,
+    stage1_angular: Vector<WorldSpace>,
     state: BoneState,
 }
 
@@ -92,9 +95,15 @@ impl LimbSample {
         Some(dt)
     }
 
-    fn set_velocity(&self, dt: Duration, state: &mut BoneState) {
-        let scale = dt.as_secs_f32().recip();
-        let linear = (state.tail - self.state.tail).scale(scale);
+    fn set_velocity(
+        &self,
+        bone: Bone,
+        dt: Duration,
+        state: &mut BoneState,
+    ) -> (Vector<WorldSpace>, Vector<WorldSpace>) {
+        let dt_s = dt.as_secs_f32();
+        let scale = dt_s.recip();
+        let raw_linear = (state.tail - self.state.tail).scale(scale);
         let [x, y, z, w] =
             (state.output_orientation * self.state.output_orientation.inverse()).xyzw();
         let axis = Vector::new(x, y, z);
@@ -104,17 +113,31 @@ impl LimbSample {
         } else {
             2.0 * len.atan2(w.abs()) / len
         };
-        let angular = axis.scale(angle_scale * w.signum() * scale);
-        let smoothing = if self.has_velocity {
-            (dt.as_secs_f32() / VELOCITY_SMOOTH_S).min(1.0)
+        let raw_angular = axis.scale(angle_scale * w.signum() * scale);
+        let is_arm = matches!(bone, Bone::LeftUpperArm | Bone::RightUpperArm);
+        let (stage1_linear, stage1_angular, linear, angular) = if !self.has_velocity {
+            (raw_linear, raw_angular, raw_linear, raw_angular)
+        } else if is_arm {
+            let smoothing = (dt_s / VELOCITY_SMOOTH_S).min(1.0);
+            let linear = self.state.linear_velocity.lerp(raw_linear, smoothing);
+            let angular = self.state.angular_velocity.lerp(raw_angular, smoothing);
+            (linear, angular, linear, angular)
         } else {
-            1.0
+            // Two-pole cascaded EMA damps 10-50 Hz finite-difference noise on torso and leg
+            // virtual trackers before SteamVR multiplies velocity by photon-prediction lead.
+            let alpha = 1.0 - (-dt_s / BODY_VELOCITY_STAGE_TAU_S).exp();
+            let s1_lin = self.stage1_linear.lerp(raw_linear, alpha);
+            let s1_ang = self.stage1_angular.lerp(raw_angular, alpha);
+            let linear = self.state.linear_velocity.lerp(s1_lin, alpha);
+            let angular = self.state.angular_velocity.lerp(s1_ang, alpha);
+            (s1_lin, s1_ang, linear, angular)
         };
-        let linear = self.state.linear_velocity.lerp(linear, smoothing);
-        let angular = self.state.angular_velocity.lerp(angular, smoothing);
         if linear.0.into_iter().chain(angular.0).all(f32::is_finite) {
             state.linear_velocity = linear;
             state.angular_velocity = angular;
+            (stage1_linear, stage1_angular)
+        } else {
+            (Vector::ZERO, Vector::ZERO)
         }
     }
 }
@@ -412,6 +435,8 @@ impl LimbHistory {
             }
         }
         let mut has_velocity = false;
+        let mut stage1_linear = Vector::ZERO;
+        let mut stage1_angular = Vector::ZERO;
         if mapped {
             state.linear_velocity = Vector::ZERO;
             state.angular_velocity = Vector::ZERO;
@@ -419,7 +444,7 @@ impl LimbHistory {
                 && last.mapped
                 && last.tracking_wrist == wrist.is_some()
             {
-                last.set_velocity(dt, state);
+                (stage1_linear, stage1_angular) = last.set_velocity(bone, dt, state);
                 has_velocity = true;
             }
         }
@@ -432,6 +457,8 @@ impl LimbHistory {
             tracking_wrist: wrist.is_some(),
             mapped,
             has_velocity,
+            stage1_linear,
+            stage1_angular,
             state: target,
         })
     }
@@ -1750,5 +1777,51 @@ mod tests {
         let key = state.effective().frame_key(&stale, &meta);
         state.map_frame(&mut stale, &routes, RoutingOutput::Driver, key);
         assert_eq!(stale.bones, physical.bones);
+    }
+
+    #[test]
+    fn body_virtual_trackers_use_two_pole_velocity_smoothing() {
+        let mut routes = [0; BONE_COUNT];
+        routes[Bone::Hip.index()] = RoutingOutput::Driver.bit();
+        let game = GameRouting {
+            epoch: ProfileEpoch(3),
+            offsets: GameOffsets {
+                enabled: true,
+                torso_percent: 81,
+                hip_percent: 94,
+                ..Default::default()
+            },
+        };
+        let meta = FallbackFrameMeta::default();
+        let mut history = LimbHistory::default();
+
+        // 500 Hz stream with 0.40 m/s steady drift + 1.5 mm 25 Hz SSW-like lateral chatter.
+        let mut sum_vx = 0.0_f32;
+        let mut max_pred_jitter_m = 0.0_f32;
+        let mut count = 0_usize;
+        for step in 0..=400_u64 {
+            let t = step as f32 * 0.002;
+            let chatter = 0.0015 * (std::f32::consts::TAU * 25.0 * t).sin();
+            let mut frame = standing(step + 1, 0.40 * t + chatter);
+            frame.solved_at = PoseTime(MonoTime::from_elapsed(Duration::from_millis(step * 2)));
+            game.apply_driver(&mut frame, &routes, &meta, &mut history);
+            if step >= 150 {
+                let vx = frame.bones[Bone::Hip.index()].linear_velocity.0[0];
+                sum_vx += vx;
+                max_pred_jitter_m = max_pred_jitter_m.max(((vx - 0.40) * 0.035).abs());
+                count += 1;
+            }
+        }
+        let mean_vx = sum_vx / count as f32;
+        assert!(
+            (mean_vx - 0.40).abs() < 0.02,
+            "steady-state body velocity drifted: mean_vx={mean_vx:.4} m/s"
+        );
+        // Raw 25 Hz 1.5 mm chatter has peak velocity 0.236 m/s (8.25 mm at 35 ms lead);
+        // 1-pole 10 ms EMA leaves ~4.4 mm, whereas 2-pole 25 ms EMA damps it well below 1.2 mm.
+        assert!(
+            max_pred_jitter_m < 0.0012,
+            "25 Hz body velocity ripple too high at 35 ms prediction: {max_pred_jitter_m:.5} m"
+        );
     }
 }

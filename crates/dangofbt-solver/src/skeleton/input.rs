@@ -14,6 +14,289 @@ const PREDICTION_RETRACT_WINDOW_SECS: f32 = 0.120;
 const MAX_INTERPOLATION_INTERVAL_SECS: f32 = 0.25;
 const ADAPTIVE_SMOOTHING_VEL_TAU_SECS: f32 = 0.05;
 const ADAPTIVE_SMOOTHING_SPEED_GAIN: f32 = 0.4;
+const HEAD_SSW_TELEPORT_DIST_M: f32 = 0.060;
+const HEAD_SSW_MAX_GAP_SECS: f32 = 0.120;
+const HEAD_SSW_ACTIVITY_TAU_SECS: f32 = 0.80;
+const HEAD_SSW_STAIR_ACTIVITY_BUMP: f32 = 0.70;
+const HEAD_SSW_GLITCH_SETTLE_RES_M: f32 = 0.0008;
+const HEAD_SSW_GLITCH_SETTLE_TAU_SECS: f32 = 0.015;
+const HEAD_SSW_GLITCH_ACTIVE_TAU_SECS: f32 = 0.075;
+const HEAD_SSW_MAX_GLITCH_VEL_MPS: f32 = 0.85;
+const HEAD_SSW_HUBER_RES_M: f32 = 0.010;
+const HEAD_SSW_MAX_SPEED_MPS: f32 = 3.0;
+
+/// Transient critically-damped trend-residual position filter for `Bone::Head`.
+///
+/// Attenuates periodic SSW/ASW 40-60 Hz optical staircase steps and post-rewind
+/// relock impulses with zero steady-state velocity lag, while passing clean
+/// non-staircase streams through untouched. Omitted from DANGO checkpoints so
+/// recordings recompute it cleanly from raw samples.
+#[derive(Debug, Clone, Copy)]
+struct HeadSswFilter {
+    initialized: bool,
+    x: Position,
+    v: Displacement,
+    last_raw: Position,
+    last_raw_v: Option<Displacement>,
+    last_sample_at: Option<PoseTime>,
+    last_settle_at: Option<PoseTime>,
+    dt_ema: f32,
+    ssw_activity: f32,
+    glitch_hold: f32,
+}
+
+impl Default for HeadSswFilter {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            x: Position::ORIGIN,
+            v: Vector::ZERO,
+            last_raw: Position::ORIGIN,
+            last_raw_v: None,
+            last_sample_at: None,
+            last_settle_at: None,
+            dt_ema: 0.0,
+            ssw_activity: 0.0,
+            glitch_hold: 0.0,
+        }
+    }
+}
+
+impl bincode::Encode for HeadSswFilter {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for HeadSswFilter {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
+bincode::impl_borrow_decode!(HeadSswFilter);
+
+impl HeadSswFilter {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn needs_settle(&self) -> bool {
+        let weight = self.ssw_activity.max(self.glitch_hold);
+        self.initialized
+            && weight > 1e-4
+            && ((self.x - self.last_raw).length_sq() > 1e-10
+                || self.v.length_sq() > 1e-8
+                || self.glitch_hold > 1e-4)
+    }
+
+    /// Advances an active SSW/glitch residual toward `last_raw` when upstream deduplicates
+    /// repeated static head poses, without disturbing `last_sample_at` or `last_raw_v`.
+    fn settle(&mut self, at: PoseTime, smoothing_strength: f32) -> Option<Position> {
+        if !self.needs_settle() {
+            return None;
+        }
+        let prev_at = self.last_settle_at.or(self.last_sample_at)?;
+        let dt = at.0.checked_since(prev_at.0)?.as_secs_f32();
+        if dt <= 1e-6 || dt > HEAD_SSW_MAX_GAP_SECS {
+            return None;
+        }
+        self.last_settle_at = Some(at);
+        self.advance_state(
+            dt,
+            self.last_raw,
+            false,
+            false,
+            Vector::ZERO,
+            0.0,
+            smoothing_strength,
+        );
+        Some(self.x)
+    }
+
+    /// Filters a raw head world position and returns `(filtered_position, teleport_snapped)`.
+    fn step(&mut self, at: PoseTime, z: Position, smoothing_strength: f32) -> (Position, bool) {
+        let Some(prev_sample_at) = self.last_sample_at.filter(|_| self.initialized) else {
+            self.reseed(at, z);
+            return (z, false);
+        };
+        let Some(sample_dt_dur) = at.0.checked_since(prev_sample_at.0) else {
+            self.reseed(at, z);
+            return (z, false);
+        };
+        let sample_dt = sample_dt_dur.as_secs_f32();
+        if sample_dt > HEAD_SSW_MAX_GAP_SECS {
+            self.reseed(at, z);
+            return (z, false);
+        }
+        let raw_delta = z - self.last_raw;
+        let raw_step = raw_delta.length();
+        if raw_step > HEAD_SSW_TELEPORT_DIST_M {
+            self.reseed(at, z);
+            return (z, sample_dt <= 0.025);
+        }
+        if sample_dt <= 1e-6 {
+            return (self.x, false);
+        }
+
+        if self.dt_ema <= 0.0 {
+            self.dt_ema = sample_dt;
+        } else {
+            let a_dt = 1.0 - (-sample_dt / 0.10).exp();
+            self.dt_ema += (sample_dt - self.dt_ema) * a_dt;
+        }
+
+        let eff_dt = sample_dt.max(self.dt_ema * 0.75).max(0.001);
+        let v_raw = raw_delta.scale(eff_dt.recip());
+        let v_raw_len = v_raw.length();
+        let (is_relock, is_stair) = if let Some(prev_v) = self.last_raw_v {
+            let dv = (v_raw - prev_v).length();
+            let impulse = dv * eff_dt;
+            let prev_v_len = prev_v.length();
+            let accel_or_reverse = v_raw_len > prev_v_len + 0.35 || v_raw.dot(prev_v) < 0.0;
+            let relock = sample_dt <= 0.080 && raw_step > 0.0025 && dv > 1.2 && v_raw_len > 1.5;
+            let stair = self.dt_ema <= 0.0085
+                && sample_dt <= 0.010
+                && raw_step > 0.0008
+                && impulse > 0.0008
+                && dv > 0.35
+                && accel_or_reverse;
+            (relock, stair)
+        } else {
+            (false, false)
+        };
+
+        let integrate_dt = self
+            .last_settle_at
+            .map_or(sample_dt, |settled_at| {
+                at.0.checked_since(settled_at.0)
+                    .map_or(0.0, |dur| dur.as_secs_f32())
+            })
+            .min(sample_dt);
+        self.last_raw = z;
+        self.last_raw_v = Some(v_raw);
+        self.last_sample_at = Some(at);
+        self.last_settle_at = None;
+
+        self.advance_state(
+            integrate_dt.max(0.001),
+            z,
+            is_relock,
+            is_stair,
+            v_raw,
+            v_raw_len,
+            smoothing_strength,
+        );
+        (self.x, false)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared critically-damped state update for sample and static-settle steps"
+    )]
+    fn advance_state(
+        &mut self,
+        dt: f32,
+        z: Position,
+        is_relock: bool,
+        is_stair: bool,
+        v_raw: Displacement,
+        v_raw_len: f32,
+        smoothing_strength: f32,
+    ) {
+        self.ssw_activity *= (-dt / HEAD_SSW_ACTIVITY_TAU_SECS).exp();
+        if is_relock {
+            self.ssw_activity = 1.0;
+            self.glitch_hold = 1.0;
+        } else if is_stair {
+            self.ssw_activity = (self.ssw_activity + HEAD_SSW_STAIR_ACTIVITY_BUMP).min(1.0);
+        }
+
+        let pred = self.x + self.v.scale(dt);
+        let res = z - pred;
+        let res_len = res.length();
+
+        if !is_relock && self.glitch_hold > 0.0 {
+            let hold_tau = if res_len < HEAD_SSW_GLITCH_SETTLE_RES_M {
+                HEAD_SSW_GLITCH_SETTLE_TAU_SECS
+            } else {
+                HEAD_SSW_GLITCH_ACTIVE_TAU_SECS
+            };
+            self.glitch_hold *= (-dt / hold_tau).exp();
+            if self.glitch_hold < 1e-4 {
+                self.glitch_hold = 0.0;
+            }
+        }
+
+        let weight = self.ssw_activity.max(self.glitch_hold).clamp(0.0, 1.0);
+        if weight <= 1e-4 {
+            self.x = z;
+            let v_clamped = if v_raw_len > HEAD_SSW_MAX_SPEED_MPS {
+                v_raw.scale(HEAD_SSW_MAX_SPEED_MPS / v_raw_len)
+            } else {
+                v_raw
+            };
+            let a_v = 1.0 - (-dt / 0.015).exp();
+            self.v = self.v + (v_clamped - self.v).scale(a_v);
+            return;
+        }
+
+        let wn_ssw = remap(smoothing_strength, 0.0, 0.40, 64.0, 44.0).clamp(40.0, 68.0);
+        let tau_pos = weight / (2.0 * wn_ssw);
+        let alpha_p = if tau_pos < 1e-5 {
+            1.0
+        } else {
+            1.0 - (-dt / tau_pos).exp()
+        };
+        let wn_eff = (0.5 / tau_pos.max(1e-4)).min(0.5 / dt);
+        let beta_v = (wn_eff * wn_eff * dt).min(0.5 / dt);
+
+        let mut corr = res.scale(alpha_p);
+        let mut pull_clamped = false;
+        if self.glitch_hold > 0.05 {
+            let max_pull = HEAD_SSW_MAX_GLITCH_VEL_MPS * dt;
+            let corr_len = corr.length();
+            if corr_len > max_pull {
+                corr = corr.scale(max_pull / corr_len);
+                pull_clamped = true;
+            }
+        }
+
+        if !pull_clamped {
+            let v_res = if res_len > HEAD_SSW_HUBER_RES_M {
+                res.scale(HEAD_SSW_HUBER_RES_M / res_len)
+            } else {
+                res
+            };
+            let v_gain = 1.0 - 0.85 * self.glitch_hold;
+            self.v = self.v + v_res.scale(beta_v * v_gain);
+            let spd = self.v.length();
+            if spd > HEAD_SSW_MAX_SPEED_MPS {
+                self.v = self.v.scale(HEAD_SSW_MAX_SPEED_MPS / spd);
+            }
+        }
+
+        self.x = pred + corr;
+    }
+
+    fn reseed(&mut self, at: PoseTime, z: Position) {
+        self.initialized = true;
+        self.x = z;
+        self.v = Vector::ZERO;
+        self.last_raw = z;
+        self.last_raw_v = None;
+        self.last_sample_at = Some(at);
+        self.last_settle_at = None;
+        self.dt_ema = 0.0;
+        self.ssw_activity = 0.0;
+        self.glitch_hold = 0.0;
+    }
+}
 
 #[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub(super) struct InputSample {
@@ -95,6 +378,7 @@ pub(super) struct Input {
     dirty: bool,
     rotation_dirty: bool,
     filter: Option<Filter>,
+    head_ssw: HeadSswFilter,
 }
 
 impl Input {
@@ -146,6 +430,7 @@ impl Input {
     pub(super) fn clear_position(&mut self) {
         self.source.position = None;
         self.dirty = true;
+        self.head_ssw.reset();
         if let Some(filter) = &mut self.filter {
             filter.target.position = None;
             filter.running.position = None;
@@ -187,6 +472,7 @@ impl Input {
 
     pub(super) fn reset_filter(&mut self) {
         self.filter = None;
+        self.head_ssw.reset();
     }
 
     pub(super) fn resample(
@@ -206,9 +492,10 @@ impl Input {
                 ..self.source
             };
         }
-        if self.dirty || self.rotation_dirty || self.filter.is_none() {
+        let refreshed = self.dirty || self.rotation_dirty || self.filter.is_none();
+        if refreshed {
             let source_at = self.sample_time.take().unwrap_or(at);
-            let target = InputSample {
+            let mut target = InputSample {
                 rotation: if self.source.rotation_active {
                     self.source.rotation
                 } else {
@@ -216,46 +503,32 @@ impl Input {
                 },
                 ..self.source
             };
+            let mut head_snapped = false;
+            if bone == Bone::Head {
+                if options.smoothing_strength > 0.0
+                    && let Some(raw_pos) = target.position
+                {
+                    let (filtered, snapped) =
+                        self.head_ssw
+                            .step(source_at, raw_pos, options.smoothing_strength);
+                    target.position = Some(filtered);
+                    head_snapped = snapped;
+                } else {
+                    self.head_ssw.reset();
+                }
+            }
             let previous = self.filter.as_ref();
             let pose_dt = previous
                 .and_then(|p| source_at.0.checked_since(p.source_at.0))
                 .map_or(0.0, |dt| dt.as_secs_f32());
             let carryover = remap(options.smoothing_strength, 0.0, 1.0, 0.6, 0.92);
-            let mut interval = (pose_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
-                + previous.map_or(0.0, |p| p.remaining.min(0.9) * carryover))
-            .max(0.0);
-            if bone == Bone::Head
-                && options.smoothing_strength > 0.0
-                && pose_dt > 0.0
-                && pose_dt <= 0.050
-                && let Some(prev) = previous
-                && let (Some(prev_target), Some(prev_running), Some(new_target)) =
-                    (prev.target.position, prev.running.position, target.position)
-            {
-                let raw_step = (new_target - prev_target).length();
-                let catchup = (new_target - prev_running).length();
-                // Slew sudden single-frame optical relock snaps (high velocity impulse in
-                // the 2.5-60 mm range) without lagging smooth fast squats or larger
-                // playspace shifts / VR teleports; existing remaining*carryover decays the
-                // slew naturally on subsequent samples.
-                if raw_step > 0.060 {
-                    interval = 0.0;
-                } else {
-                    let v_now = (new_target - prev_target).scale(pose_dt.max(0.001).recip());
-                    let v_prev = prev
-                        .from
-                        .and_then(|f| f.position)
-                        .filter(|_| prev.interval > 1e-4)
-                        .map_or(Vector::ZERO, |p| {
-                            (prev_target - p).scale(prev.interval.recip())
-                        });
-                    let dv = (v_now - v_prev).length();
-                    if raw_step > 0.0025 && dv > 1.5 && v_now.length() > 1.6 {
-                        let slew = (catchup / 2.2).clamp(0.012, 0.032);
-                        interval = interval.max(slew);
-                    }
-                }
-            }
+            let interval = if head_snapped {
+                0.0
+            } else {
+                (pose_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
+                    + previous.map_or(0.0, |p| p.remaining.min(0.9) * carryover))
+                .max(0.0)
+            };
             let prediction =
                 options.prediction_strength * 0.03 * if is_fast_arm(bone) { 1.4 } else { 1.0 };
 
@@ -410,6 +683,17 @@ impl Input {
                 .map_or(filter.initial_lead, |dt| {
                     dt.as_secs_f32() + filter.initial_lead
                 });
+        // When upstream deduplicates repeated static head poses, keep stepping the
+        // transient SSW filter after the current upsample interval finishes so any
+        // active glitch residual converges instead of stalling mid-slew.
+        if !refreshed
+            && bone == Bone::Head
+            && options.smoothing_strength > 0.0
+            && elapsed >= filter.interval
+            && let Some(filtered) = self.head_ssw.settle(at, options.smoothing_strength)
+        {
+            filter.target.position = Some(filtered);
+        }
         let rot_elapsed =
             at.0.checked_since(filter.rot_start_at.0)
                 .map_or(filter.rot_initial_lead, |dt| {
@@ -2327,6 +2611,164 @@ mod tests {
             tp_out.distance(teleported) < 1e-4,
             "large playspace teleport after glitch should snap immediately, lagged {:.4} m",
             tp_out.distance(teleported)
+        );
+    }
+
+    #[test]
+    fn head_position_slews_optical_staircase_and_caps_carryover_whip() {
+        let options = SkeletonOptions {
+            smoothing_strength: 0.25,
+            prediction_strength: 0.20,
+            ..SkeletonOptions::default()
+        };
+
+        // 1. 50-60 Hz optical staircase step (1.5 mm jump in 2 ms after quiet 2 ms polls)
+        // slews smoothly rather than passing through in a single frame.
+        let mut stair = Input::default();
+        let base = Position::new(0.0, 1.60, 0.0);
+        for step in 0..=4_u64 {
+            let t = pose_time(step * 2);
+            stair.set_time(t);
+            stair.set_position(base);
+            stair.resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+        }
+        let stepped = Position::new(0.0015, 1.60, 0.0);
+        let t_step = pose_time(10);
+        stair.set_time(t_step);
+        stair.set_position(stepped);
+        let first_stair = stair
+            .resample(t_step, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+            .position
+            .unwrap();
+        assert!(
+            first_stair.distance(base) < 0.0006,
+            "1.5 mm optical staircase step was not slewed: first step {:.4} m",
+            first_stair.distance(base)
+        );
+
+        // 2. Post-rewind 30 mm snap while moving smoothly at 0.6 m/s (1.2 mm / 2 ms):
+        // 500 Hz carryover must not collapse `interval` and whip mid-catchup.
+        let mut catchup = Input::default();
+        for step in 0..=5_u64 {
+            let t = pose_time(step * 2);
+            let p = Position::new(0.0, 1.20 + 0.0012 * step as f32, 0.0);
+            catchup.set_time(t);
+            catchup.set_position(p);
+            catchup.resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+        }
+        let mut prev_out = Position::new(0.0, 1.206, 0.0);
+        let mut max_step = 0.0_f32;
+        for step in 6..=45_u64 {
+            let t = pose_time(step * 2);
+            let target = Position::new(0.0, 1.20 + 0.030 + 0.0012 * step as f32, 0.0);
+            catchup.set_time(t);
+            catchup.set_position(target);
+            let out = catchup
+                .resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+                .position
+                .unwrap();
+            max_step = max_step.max(out.distance(prev_out));
+            prev_out = out;
+        }
+        assert!(
+            max_step < 0.0030,
+            "post-rewind catchup whipped to {:.4} m in one 2 ms frame",
+            max_step
+        );
+        let final_target = Position::new(0.0, 1.20 + 0.030 + 0.0012 * 45.0, 0.0);
+        assert!(
+            prev_out.distance(final_target) < 0.001,
+            "post-rewind catchup failed to converge: remaining {:.4} m",
+            prev_out.distance(final_target)
+        );
+    }
+
+    #[test]
+    fn head_ssw_filter_smooths_half_rate_staircase_and_settles_deduplicated_static_poses() {
+        let options = SkeletonOptions {
+            smoothing_strength: 0.15,
+            prediction_strength: 0.20,
+            ..SkeletonOptions::default()
+        };
+
+        // 1. Sustained 45 Hz (22 ms) SSW staircase polled at 500 Hz on a 0.8 Hz +-18 cm squat:
+        // attenuates periodic step discontinuities while keeping dynamic tracking error tight.
+        let mut ssw = Input::default();
+        let omega = std::f32::consts::TAU * 0.8;
+        let amp = 0.18_f32;
+        let mut held_y = 1.40_f32;
+        let mut held_v = 0.0_f32;
+        let mut held_t = 0.0_f32;
+        let mut prev_raw = Position::new(0.0, 1.40, 0.0);
+        let mut prev_out = Position::new(0.0, 1.40, 0.0);
+        let mut raw_max_step = 0.0_f32;
+        let mut out_max_step = 0.0_f32;
+        let mut max_track_err = 0.0_f32;
+        for step in 0..=1000_u64 {
+            let t_ms = step * 2;
+            let t_s = t_ms as f32 * 0.001;
+            let gt_y = 1.40 + amp * (omega * t_s).sin();
+            let gt_v = amp * omega * (omega * t_s).cos();
+            if step % 11 == 0 {
+                held_y = gt_y;
+                held_v = gt_v * 0.88;
+                held_t = t_s;
+            }
+            let raw = Position::new(0.0, held_y + held_v * (t_s - held_t), 0.0);
+            let t = pose_time(t_ms);
+            ssw.set_time(t);
+            ssw.set_position(raw);
+            let out = ssw
+                .resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+                .position
+                .unwrap();
+            if step >= 50 {
+                raw_max_step = raw_max_step.max(raw.distance(prev_raw));
+                out_max_step = out_max_step.max(out.distance(prev_out));
+                max_track_err = max_track_err.max((out.0[1] - gt_y).abs());
+            }
+            prev_raw = raw;
+            prev_out = out;
+        }
+        assert!(
+            out_max_step < raw_max_step * 0.65,
+            "SSW filter did not attenuate 45 Hz staircase steps: out={out_max_step:.4} vs raw={raw_max_step:.4}"
+        );
+        assert!(
+            max_track_err < 0.006,
+            "SSW filter lagged dynamic squat reversal too much: max_err={max_track_err:.4} m"
+        );
+
+        // 2. Deduplicated static poses (no set_position/set_time after glitch): still settles.
+        let mut dedup = Input::default();
+        let base = Position::new(0.0, 1.60, 0.0);
+        for step in 0..=4_u64 {
+            let t = pose_time(step * 2);
+            dedup.set_time(t);
+            dedup.set_position(base);
+            dedup.resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+        }
+        let snapped = Position::new(0.015, 1.60, 0.0);
+        let t_glitch = pose_time(10);
+        dedup.set_time(t_glitch);
+        dedup.set_position(snapped);
+        let first = dedup
+            .resample(t_glitch, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+            .position
+            .unwrap();
+        assert!(first.distance(base) < 0.004);
+        let mut settled = first;
+        for step in 6..=40_u64 {
+            let t = pose_time(step * 2);
+            settled = dedup
+                .resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+                .position
+                .unwrap();
+        }
+        assert!(
+            settled.distance(snapped) < 0.0005,
+            "deduplicated static pose did not settle: remaining {:.4} m",
+            settled.distance(snapped)
         );
     }
 

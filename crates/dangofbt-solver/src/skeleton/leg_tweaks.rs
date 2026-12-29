@@ -1254,51 +1254,63 @@ impl SkatingCorrection {
             let left_sq = left_delta.length_sq();
             let right_sq = right_delta.length_sq();
             let min_sq = left_sq.min(right_sq);
-            let max_sq = left_sq.max(right_sq);
             let dot = left_delta.dot(right_delta);
             let legs_lean = dot > 0.0 && min_sq > 0.25 * HOLD_RADIUS * HOLD_RADIUS;
-            let torso_lean = [left, right].iter().all(|lock| {
-                (torso - lock.torso).project_xz().length_sq() > HOLD_RADIUS * HOLD_RADIUS
-            });
-            // True bilateral hip sway displaces the pelvis (-(reach_delta + error)) opposite
-            // to comparable leg reach changes by more than the residual FK ankle error,
-            // whether FK ankles drag with the pelvis or overshoot opposite to it, while
-            // rejecting feet sliding under a stationary pelvis (where pelvis displacement is
-            // zero before drag clamping and stays bounded by error up to 2x drag_limit).
-            let lean_sum = left_sq.sqrt() + right_sq.sqrt();
-            let err_sum = errors[0].length() + errors[1].length();
+            let torso_d0 = (torso - left.torso).project_xz().length();
+            let torso_d1 = (torso - right.torso).project_xz().length();
+            let torso_lean = torso_d0 > HOLD_RADIUS && torso_d1 > HOLD_RADIUS;
+            // True planted-foot sway/lean (both symmetric bilateral sway and asymmetric
+            // hip-cock / torso-lean postures) displaces the pelvis or torso relative to both
+            // locked anchors while articulating the legs/torso, rejecting stationary-pelvis
+            // single-foot slides (zero pelvis/torso motion) and rigid bilateral parallel slides
+            // (zero leg-reach and torso articulation).
+            let reach_sum = left_sq.sqrt() + right_sq.sqrt();
+            let err0 = errors[0].length();
+            let err1 = errors[1].length();
+            let err_sum = err0 + err1;
+            let err_max = err0.max(err1);
             let min_lean = 1.5 * HOLD_RADIUS;
             let hip_disp0 = (left_delta + errors[0]).scale(-1.0);
             let hip_disp1 = (right_delta + errors[1]).scale(-1.0);
-            let hip0_sq = hip_disp0.length_sq();
-            let hip1_sq = hip_disp1.length_sq();
-            let pelvis_sway = hip0_sq > errors[0].length_sq()
-                && hip1_sq > errors[1].length_sq()
-                && hip0_sq.min(hip1_sq) > min_lean * min_lean
-                && hip_disp0.dot(hip_disp1) > 0.5 * (hip0_sq * hip1_sq).sqrt()
-                && left_delta.dot(hip_disp0) < 0.0
-                && right_delta.dot(hip_disp1) < 0.0;
-            let sway_lean = pelvis_sway
-                && min_sq > min_lean * min_lean
-                && min_sq >= 0.20 * max_sq
-                && dot > 0.5 * (left_sq * right_sq).sqrt()
-                && lean_sum >= 0.8 * err_sum;
+            let hip0 = hip_disp0.length();
+            let hip1 = hip_disp1.length();
+            let body_move0 = hip0.max(torso_d0);
+            let body_move1 = hip1.max(torso_d1);
+            let torso_avg = 0.5 * (torso_d0 + torso_d1);
+            let sway_lean = body_move0.min(body_move1) > min_lean
+                && body_move0.max(body_move1) >= 0.45 * err_max
+                && reach_sum + torso_avg >= 0.80 * err_sum
+                && (min_sq.sqrt() + torso_avg) > 2.0 * HOLD_RADIUS
+                && reach_sum > 2.0 * HOLD_RADIUS;
             (legs_lean, torso_lean, sway_lean)
         } else {
             (false, false, false)
         };
-        let standing_feet = torso_up_y > 0.60
-            && bones[Bone::Hip.index()].angular_velocity.0[1].abs() < 0.70
-            && LEGS.iter().all(|[thigh, shin, foot]| {
-                let t_dir =
-                    (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
-                let s_dir =
-                    (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
-                let f_up = bones[foot.index()].rotation.rotate_vector(Vector::Y).0[1];
-                let extended_forward =
-                    t_dir.project_xz().dot(s_dir.project_xz()) > 0.08 && t_dir.0[1] > -0.70;
-                s_dir.0[1] < -0.45 && f_up > 0.80 && !extended_forward
+        let standing_legs = LEGS.iter().all(|[thigh, shin, foot]| {
+            let t_dir = (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
+            let s_dir = (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
+            let f_up = bones[foot.index()].rotation.rotate_vector(Vector::Y).0[1];
+            let extended_forward =
+                t_dir.project_xz().dot(s_dir.project_xz()) > 0.08 && t_dir.0[1] > -0.70;
+            s_dir.0[1] < -0.45 && f_up > 0.80 && !extended_forward
+        });
+        let bowed_standing = torso_up_y > 0.15
+            && LEGS.iter().all(|[thigh, shin, _]| {
+                let t_y = (bones[thigh.index()].tail - bones[thigh.index()].head)
+                    .normalize_or_zero()
+                    .0[1];
+                let s_y = (bones[shin.index()].tail - bones[shin.index()].head)
+                    .normalize_or_zero()
+                    .0[1];
+                t_y < -0.52 && s_y < -0.55
             });
+        let low_yaw_turn = if both_foot_imus {
+            LEGS.iter()
+                .all(|[_, _, foot]| bones[foot.index()].angular_velocity.0[1].abs() < 0.35)
+        } else {
+            bones[Bone::Hip.index()].angular_velocity.0[1].abs() < 0.70
+        };
+        let standing_feet = (torso_up_y > 0.45 || bowed_standing) && low_yaw_turn && standing_legs;
         let other_swaying = [0, 1].map(|side| {
             let other = &self.0[1 - side];
             let other_vel = other.velocity();
@@ -1353,7 +1365,10 @@ impl SkatingCorrection {
             let shin_dir = (lower.tail - lower.head).normalize_or_zero();
             let knee_flex = remap(thigh_dir.dot(shin_dir), 0.985, 0.86, 0.0, 1.0);
             let shin_down = remap(shin_dir.0[1], -0.45, -0.65, 0.0, 1.0);
-            let upright_squat = remap(torso_up_y, 0.52, 0.65, 0.0, 1.0);
+            let upright_squat = remap(torso_up_y, 0.52, 0.65, 0.0, 1.0).max(
+                remap(torso_up_y, 0.15, 0.30, 0.0, 1.0)
+                    * remap(thigh_dir.0[1], -0.45, -0.58, 0.0, 1.0),
+            );
             let not_extending = remap(
                 thigh_dir.project_xz().dot(shin_dir.project_xz()),
                 0.08,
@@ -1370,7 +1385,19 @@ impl SkatingCorrection {
             0.0
         };
         let squat_drag = remap(strength, 0.0, 1.0, 0.12, 0.18);
-        let target_drag_limit = MAX_DRAG + (squat_drag - MAX_DRAG) * bilateral_squat_weight;
+        let sway_drag = remap(strength, 0.0, 1.0, 0.12, 0.22);
+        let target_drag_limit = (MAX_DRAG + (squat_drag - MAX_DRAG) * bilateral_squat_weight)
+            .max(if bilateral_sway { sway_drag } else { MAX_DRAG });
+        let body_moving = bones[Bone::Hip.index()]
+            .linear_velocity
+            .project_xz()
+            .length_sq()
+            > 0.035 * 0.035
+            || bones[Bone::Head.index()]
+                .linear_velocity
+                .project_xz()
+                .length_sq()
+                > 0.035 * 0.035;
         for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
             let contact = &mut self.0[side];
             // Ramp drag_limit down smoothly if the opposite foot unlocks during a deep squat so
@@ -1485,12 +1512,15 @@ impl SkatingCorrection {
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
             let other_lifted = !locked_before[1 - side];
             let velocity = contact.velocity();
-            let independent_slide =
-                contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
+            let independent_slide = contact.sliding
+                && stationary[1 - side]
+                && mismatch > HOLD_RADIUS * HOLD_RADIUS
+                && !(bilateral_sway && body_moving);
             // Catch deliberate slow (< SLIDE_SPEED) single-foot pulls while sitting/squatting
             // once one foot moves steadily away from a stationary planted opposite foot.
             let slow_one_foot_slide = stationary[1 - side]
                 && mismatch > HOLD_RADIUS * HOLD_RADIUS
+                && !(bilateral_sway && body_moving)
                 && ((velocity.length_sq() > 0.020 * 0.020 && velocity.dot(errors[side]) < 0.0)
                     || contact.drift_since.is_some());
             let single_stance = other_lifted
@@ -1530,7 +1560,7 @@ impl SkatingCorrection {
                 &frame,
                 errors[side],
                 weight_shift,
-                sway_hold,
+                sway_hold || bilateral_squat,
                 drag_limit,
                 horiz_speed,
             );
@@ -3434,6 +3464,103 @@ mod tests {
                             solved.0[0]
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_holds_asymmetric_sway_and_forward_bow_squat_without_anchor_creep() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+
+        // 1. Asymmetric contralateral hip sway (left reach changes 3x less than right, FK error
+        // reaches 110 mm > MAX_DRAG) with quiet foot IMUs stays locked and returns without creep.
+        let mut asym = SkatingCorrection::default();
+        for ms in (0_u64..=2400).step_by(2) {
+            let sway = match ms {
+                0..=200 => 0.0,
+                201..=1100 => (ms - 200) as f32 / 900.0,
+                1101..=1400 => 1.0,
+                1401..=2200 => 1.0 - (ms - 1400) as f32 / 800.0,
+                _ => 0.0,
+            };
+            let mut pose = stance(0.24 * sway, [0.110 * sway, 0.025 * sway]);
+            pose[Bone::Head.index()].head = Point::new(0.28 * sway, 1.6, 0.0);
+            pose[Bone::Hip.index()].tail = Point::new(0.24 * sway, 1.0, 0.0);
+            let mut targets = [None; BONE_COUNT];
+            asym.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms >= 200 {
+                for (side, contact) in asym.0.iter().enumerate() {
+                    assert!(
+                        contact.locked.is_some(),
+                        "asymmetric sway unlocked side {side} at ms={ms}"
+                    );
+                }
+            }
+            if ms == 2400 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let solved = targets[shin.index()].expect("planted ankle after return");
+                    let expected_x = [-0.1, 0.1][side];
+                    assert!(
+                        (solved.0[0] - expected_x).abs() < 0.001,
+                        "asymmetric sway side {side} anchor crept: x={} vs {expected_x}",
+                        solved.0[0]
+                    );
+                }
+            }
+        }
+
+        // 2. Deep forward-leaning squat (UpperChest pitched ~70 deg -> torso_up_y ~ 0.34,
+        // vertical shins, flat feet, quiet foot IMUs, FK error 120 mm > MAX_DRAG) stays locked
+        // and preserves anchors without dragging drag_limit down to 80 mm.
+        let mut squat = SkatingCorrection::default();
+        for ms in (0_u64..=2600).step_by(2) {
+            let depth = match ms {
+                0..=200 => 0.0,
+                201..=1100 => (ms - 200) as f32 / 900.0,
+                1101..=1500 => 1.0,
+                1501..=2400 => 1.0 - (ms - 1500) as f32 / 900.0,
+                _ => 0.0,
+            };
+            let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+            let foot_y = SkeletonProportions::DEFAULT.foot_distance;
+            let hip_y = 1.0 - 0.25 * depth;
+            let hip_z = 0.14 * depth;
+            let fk_z = 0.12 * depth;
+            let pitch = -70.0_f32.to_radians() * depth;
+            pose[Bone::UpperChest.index()].rotation = Rotation::from_axis_angle(Vector::X, pitch);
+            pose[Bone::Head.index()].head =
+                Point::new(0.0, hip_y + 0.6 * pitch.cos(), hip_z + 0.6 * pitch.sin());
+            pose[Bone::Hip.index()].tail = Point::new(0.0, hip_y, hip_z);
+            for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+                let x = [-0.1, 0.1][side];
+                let hip = Point::new(x, hip_y, hip_z);
+                let ankle = Point::new(x, foot_y, fk_z);
+                let knee = Point::new(x, foot_y + 0.41, fk_z - 0.12 * depth);
+                pose[thigh.index()] = BoneState::new(hip, knee, Rotation::IDENTITY);
+                pose[shin.index()] = BoneState::new(knee, ankle, Rotation::IDENTITY);
+                pose[foot.index()].head = ankle;
+                pose[foot.index()].rotation = Rotation::IDENTITY;
+            }
+            let mut targets = [None; BONE_COUNT];
+            squat.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms >= 200 {
+                for (side, contact) in squat.0.iter().enumerate() {
+                    assert!(
+                        contact.locked.is_some(),
+                        "forward-bow squat unlocked side {side} at ms={ms}"
+                    );
+                }
+            }
+            if ms == 2600 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let solved = targets[shin.index()].expect("planted ankle after squat return");
+                    assert!(
+                        solved.0[2].abs() < 0.002,
+                        "forward-bow squat side {side} anchor crept: z={}",
+                        solved.0[2]
+                    );
                 }
             }
         }

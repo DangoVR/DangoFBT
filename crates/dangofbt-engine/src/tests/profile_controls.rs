@@ -1363,6 +1363,155 @@ fn driver_head_rewind_holds_the_body_until_the_next_fresh_pose() {
 }
 
 #[test]
+fn driver_head_rewind_holds_across_multi_poll_and_short_age_stale_buffers() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let mut headset = driver_tracker(head, "HMD", Bone::Head);
+    if let WorldInput::Ingress(IngressEvent::TrackerRegistered { meta, .. }) = &mut headset {
+        meta.reliable_reference = true;
+        meta.intended_bone_offset = Some([0.0, 0.0, 0.1]);
+    }
+    let rot = Rotation::IDENTITY;
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            headset,
+            positioned(head, 0, 1.70, rot),
+        ],
+    );
+    // Smooth upward motion at 0.5 m/s (1 mm / 2 ms) for 60 ms.
+    for at in (2..=60).step_by(2) {
+        let y = 1.70 + 0.0005 * at as f32;
+        rig.advance(at, [positioned(head, at, y, rot)]);
+    }
+    let peak_y = rig
+        .advance(62, [positioned(head, 62, 1.731, rot)])
+        .poses
+        .last()
+        .unwrap()
+        .head_position
+        .unwrap()
+        .0[1];
+
+    // Stale buffer rewinds 24 ms back (< 40 ms old, 12 mm jump) and holds for 18 ms (> 6 ms).
+    // Moving head coasts smoothly forward with damped pre-rewind velocity instead of
+    // dropping backward or freezing dead and lurching on exit.
+    let mut prev_y = peak_y;
+    for at in (64..=80).step_by(2) {
+        let stale_y = 1.70 + 0.0005 * (at - 24) as f32;
+        let held_y = rig
+            .advance(at, [positioned(head, at, stale_y, rot)])
+            .poses
+            .last()
+            .unwrap()
+            .head_position
+            .unwrap()
+            .0[1];
+        assert!(
+            held_y >= prev_y - 1e-4 && held_y <= prev_y + 0.0012,
+            "multi-poll short-age rewind did not coast smoothly at {at} ms: held={held_y:.5} vs prev={prev_y:.5}"
+        );
+        prev_y = held_y;
+    }
+    assert!(
+        prev_y > peak_y + 0.004 && prev_y < peak_y + 0.010,
+        "18 ms moving rewind coast outside expected damped range: end={prev_y:.5} vs peak={peak_y:.5}"
+    );
+
+    // Fresh forward pose past the rewind resumes cleanly with a small residual step.
+    let resumed_y = rig
+        .advance(82, [positioned(head, 82, 1.741, rot)])
+        .poses
+        .last()
+        .unwrap()
+        .head_position
+        .unwrap()
+        .0[1];
+    assert!(
+        resumed_y > prev_y + 0.0005 && resumed_y - prev_y < 0.005,
+        "fresh pose after multi-poll rewind did not resume smoothly: resumed={resumed_y:.5} vs coast_end={prev_y:.5}"
+    );
+}
+
+#[test]
+fn driver_head_rewind_corroborated_by_companion_controller_extends_wireless_window() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let left_hand = channel(1, 1);
+    let mut headset = driver_tracker(head, "HMD", Bone::Head);
+    if let WorldInput::Ingress(IngressEvent::TrackerRegistered { meta, .. }) = &mut headset {
+        meta.reliable_reference = true;
+    }
+    let old_head_rot = Rotation::from_euler_yxz(0.0, 0.05, 0.0);
+    let near_old_head_rot = Rotation::from_euler_yxz(0.0, 0.05 + 1.0_f32.to_radians(), 0.0);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            headset,
+            driver_tracker(left_hand, "controller-left", Bone::LeftHand),
+            positioned(head, 0, 1.60, old_head_rot),
+            positioned(left_hand, 0, 0.90, Rotation::IDENTITY),
+        ],
+    );
+    // Hold at a new pose for 180 ms (> standalone 150 ms history cutoff) so both devices
+    // are stationary at their current poses while t=0 remains in the 500 ms history ring.
+    for at in (2..=178).step_by(2) {
+        rig.advance(
+            at,
+            [
+                positioned(head, at, 1.64, Rotation::IDENTITY),
+                positioned(left_hand, at, 0.94, Rotation::IDENTITY),
+            ],
+        );
+    }
+    let before_y = rig
+        .advance(
+            180,
+            [
+                positioned(head, 180, 1.64, Rotation::IDENTITY),
+                positioned(left_hand, 180, 0.94, Rotation::IDENTITY),
+            ],
+        )
+        .poses
+        .last()
+        .unwrap()
+        .head_position
+        .unwrap()
+        .0[1];
+
+    // Companion controller rewinds back to t=0 (40 mm jump onto history) at 182 ms;
+    // on the next poll (184 ms), Head jumps back to t=0's pose (age=184 ms > 150 ms,
+    // rot diff=1.0 deg > 0.5 deg) and is rejected via multi-device corroboration.
+    rig.advance(
+        182,
+        [
+            positioned(head, 182, 1.64, Rotation::IDENTITY),
+            positioned(left_hand, 182, 0.90, Rotation::IDENTITY),
+        ],
+    );
+    let held_y = rig
+        .advance(
+            184,
+            [
+                positioned(head, 184, 1.60, near_old_head_rot),
+                positioned(left_hand, 184, 0.90, Rotation::IDENTITY),
+            ],
+        )
+        .poses
+        .last()
+        .unwrap()
+        .head_position
+        .unwrap()
+        .0[1];
+    assert!(
+        (held_y - before_y).abs() < 0.0002,
+        "corroborated 184 ms / 1.0 deg lockstep rewind leaked: held={held_y:.5} vs before={before_y:.5}"
+    );
+}
+
+#[test]
 fn only_inferred_floor_follows_edits_profile_switches_and_full_resets_across_restart() {
     let hip = channel(2, 0);
     let head = channel(1, 0);

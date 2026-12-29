@@ -65,6 +65,132 @@ impl<C> bincode::Decode<C> for AccelCalibrationAnomalyDetector {
 
 bincode::impl_borrow_decode!(AccelCalibrationAnomalyDetector);
 
+const HEAD_REWIND_VEL_EMA_TAU_SECS: f32 = 0.016;
+const HEAD_REWIND_MAX_VEL_GAP_SECS: f32 = 0.050;
+const HEAD_REWIND_SPIKE_MIN_DIST_M: f32 = 0.004;
+const HEAD_REWIND_SPIKE_MAX_SPEED_MPS: f32 = 2.5;
+const HEAD_REWIND_TELEPORT_DIST_M: f32 = 0.060;
+const HEAD_REWIND_MAX_TRACKED_SPEED_MPS: f32 = 2.0;
+const HEAD_REWIND_STATIC_SPEED_MPS: f32 = 0.015;
+const HEAD_REWIND_COAST_TAU_SECS: f32 = 0.025;
+const HEAD_REWIND_MAX_COAST_DIST_M: f32 = 0.025;
+const HEAD_REWIND_MAX_COAST_HOLD_SECS: f32 = 0.150;
+
+/// Transient optical-rewind velocity-coast and lockstep-corroboration state.
+/// Omitted from DANGO checkpoints so recorded streams recompute it from raw samples.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HeadRewindState {
+    last_good_pos: Option<(PoseTime, Point<WorldSpace>)>,
+    vel_ema: Vector<WorldSpace>,
+    rewind_started_at: Option<PoseTime>,
+    last_rewind_at: Option<PoseTime>,
+}
+
+impl Default for HeadRewindState {
+    fn default() -> Self {
+        Self {
+            last_good_pos: None,
+            vel_ema: Vector::ZERO,
+            rewind_started_at: None,
+            last_rewind_at: None,
+        }
+    }
+}
+
+impl bincode::Encode for HeadRewindState {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for HeadRewindState {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
+bincode::impl_borrow_decode!(HeadRewindState);
+
+impl HeadRewindState {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn observe_good_position(&mut self, at: PoseTime, pos: Point<WorldSpace>) {
+        self.rewind_started_at = None;
+        if let Some((prev_at, prev_pos)) = self.last_good_pos {
+            if let Some(dt_dur) = at.0.checked_since(prev_at.0) {
+                let dt = dt_dur.as_secs_f32();
+                if dt > HEAD_REWIND_MAX_VEL_GAP_SECS {
+                    self.vel_ema = Vector::ZERO;
+                } else if dt >= 0.0005 {
+                    let delta = pos - prev_pos;
+                    let dist = delta.length();
+                    if dist > HEAD_REWIND_TELEPORT_DIST_M {
+                        self.vel_ema = Vector::ZERO;
+                    } else {
+                        let v_inst = delta.scale(dt.recip());
+                        let speed = v_inst.length();
+                        if !(dist > HEAD_REWIND_SPIKE_MIN_DIST_M
+                            && speed > HEAD_REWIND_SPIKE_MAX_SPEED_MPS)
+                        {
+                            let v_clamped = if speed > HEAD_REWIND_MAX_TRACKED_SPEED_MPS {
+                                v_inst.scale(HEAD_REWIND_MAX_TRACKED_SPEED_MPS / speed)
+                            } else {
+                                v_inst
+                            };
+                            let alpha = 1.0 - (-dt / HEAD_REWIND_VEL_EMA_TAU_SECS).exp();
+                            self.vel_ema = self.vel_ema + (v_clamped - self.vel_ema).scale(alpha);
+                            if self.vel_ema.length_sq() < 1e-6 {
+                                self.vel_ema = Vector::ZERO;
+                            }
+                        }
+                    }
+                }
+            } else {
+                self.vel_ema = Vector::ZERO;
+            }
+        }
+        self.last_good_pos = Some((at, pos));
+    }
+
+    pub(super) fn note_companion_rewind(&mut self, at: PoseTime) {
+        self.last_rewind_at = Some(at);
+    }
+
+    pub(super) fn recent_rewind(&self, at: PoseTime, window: Duration) -> bool {
+        self.last_rewind_at
+            .and_then(|last| at.0.checked_since(last.0))
+            .is_some_and(|age| age <= window)
+    }
+
+    pub(super) fn coast_during_rewind(&mut self, at: PoseTime) -> Option<Point<WorldSpace>> {
+        self.last_rewind_at = Some(at);
+        let (anchor_at, anchor_pos) = self.last_good_pos?;
+        let start = *self.rewind_started_at.get_or_insert(anchor_at);
+        let t_held =
+            at.0.checked_since(start.0)?
+                .as_secs_f32()
+                .clamp(0.0, HEAD_REWIND_MAX_COAST_HOLD_SECS);
+        if self.vel_ema.length_sq() < HEAD_REWIND_STATIC_SPEED_MPS * HEAD_REWIND_STATIC_SPEED_MPS {
+            return None;
+        }
+        let eff_dt =
+            HEAD_REWIND_COAST_TAU_SECS * (1.0 - (-t_held / HEAD_REWIND_COAST_TAU_SECS).exp());
+        let mut offset = self.vel_ema.scale(eff_dt);
+        let dist = offset.length();
+        if dist > HEAD_REWIND_MAX_COAST_DIST_M {
+            offset = offset.scale(HEAD_REWIND_MAX_COAST_DIST_M / dist);
+        }
+        Some(anchor_pos + offset)
+    }
+}
+
 impl AccelCalibrationAnomalyDetector {
     pub(super) fn clear(&mut self) {
         *self = Self::default();
@@ -233,6 +359,7 @@ pub(super) struct TrackerInput {
     pub(super) heading_sigma_deg: Option<f32>,
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) accel_anomaly: AccelCalibrationAnomalyDetector,
+    pub(super) head_rewind: HeadRewindState,
     pub(super) heading_locked: bool,
     pub(super) heading_gap_pending: bool,
     pub(super) firmware_rest: Option<bool>,
@@ -296,6 +423,7 @@ impl TrackerInput {
             heading_sigma_deg: None,
             heading_mounting_mismatch_deg: None,
             accel_anomaly: AccelCalibrationAnomalyDetector::default(),
+            head_rewind: HeadRewindState::default(),
             heading_locked: false,
             heading_gap_pending: false,
             firmware_rest: None,
@@ -349,6 +477,7 @@ impl TrackerInput {
         self.raw_position = None;
         self.last_raw_position_at = None;
         self.last_sent_position = None;
+        self.head_rewind.clear();
     }
 
     pub(super) fn effective_position(
@@ -378,8 +507,74 @@ impl TrackerInput {
         raw_pos + rotation.rotate_vector(local)
     }
 
-    // OpenVR can return an older pose with a fresh retrieval timestamp.
-    pub(super) fn is_head_rewind(&self, sample: &RawSample, applying: bool) -> bool {
+    // OpenVR can return an older pose with a fresh retrieval timestamp, sometimes
+    // holding on that stale buffer across one or more SSW/wireless frames before snapping back.
+    pub(super) fn is_head_rewind(
+        &self,
+        sample: &RawSample,
+        applying: bool,
+        corroborated: bool,
+    ) -> bool {
+        let (max_dt, max_age, max_pos_err, max_rot_err) = if corroborated {
+            (
+                Duration::from_millis(120),
+                Duration::from_millis(220),
+                0.0035,
+                1.5_f32.to_radians(),
+            )
+        } else {
+            (
+                Duration::from_millis(65),
+                Duration::from_millis(150),
+                0.0025,
+                0.5_f32.to_radians(),
+            )
+        };
+        self.matches_pose_rewind(
+            sample,
+            applying,
+            Some(Bone::Head),
+            0.0025,
+            max_dt,
+            max_age,
+            max_pos_err,
+            max_rot_err,
+        )
+    }
+
+    pub(super) fn is_companion_rewind(
+        &self,
+        sample: &RawSample,
+        applying: bool,
+        bone: Option<Bone>,
+    ) -> bool {
+        self.matches_pose_rewind(
+            sample,
+            applying,
+            bone,
+            0.0035,
+            Duration::from_millis(65),
+            Duration::from_millis(220),
+            0.0035,
+            1.5_f32.to_radians(),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared rewind history matcher for HMD and companion controller corroboration"
+    )]
+    fn matches_pose_rewind(
+        &self,
+        sample: &RawSample,
+        applying: bool,
+        bone: Option<Bone>,
+        base_min_jump: f32,
+        max_dt: Duration,
+        max_age: Duration,
+        max_pos_err: f32,
+        max_rot_err: f32,
+    ) -> bool {
         let (Some((last, previous)), Some(position), Some(raw)) =
             (self.raw_position, sample.position, sample.rotation)
         else {
@@ -388,30 +583,43 @@ impl TrackerInput {
         let Some(dt) = sample.pose_time.0.checked_since(last.0) else {
             return false;
         };
-        let limit = 0.010_f32.max(3.0 * dt.as_secs_f32());
-        if dt.is_zero()
-            || dt > Duration::from_millis(6)
-            || (position - previous).length_sq() <= limit * limit
-        {
+        let poll_dt = sample
+            .captured_at
+            .0
+            .checked_since(self.last_seen)
+            .unwrap_or(dt);
+        if dt.is_zero() || dt > max_dt || poll_dt > Duration::from_millis(8) {
+            return false;
+        }
+        let min_jump = if dt <= Duration::from_millis(6) {
+            base_min_jump.max(1.5 * (poll_dt.as_secs_f32() - 0.002).max(0.0))
+        } else {
+            base_min_jump
+        };
+        if (position - previous).length_sq() <= min_jump * min_jump {
             return false;
         }
 
         let rotation = self
             .calibration
             .calibrated(raw, self.yaw_correction(applying));
-        let candidate = self.offset_position(Some(Bone::Head), position, Some(rotation));
+        let candidate = self.offset_position(bone, position, Some(rotation));
+        let max_pos_err_sq = max_pos_err * max_pos_err;
         let rotations = &self.raw_rot_history.samples;
         for &(time, past) in self.pos_history.samples.iter().rev() {
             let Some(age) = sample.pose_time.0.checked_since(time.0) else {
                 continue;
             };
-            if age > Duration::from_millis(150) {
+            if age > max_age {
                 break;
             }
-            if age >= Duration::from_millis(40)
-                && (candidate - past).length_sq() <= 0.0015 * 0.0015
+            let Some(back) = last.0.checked_since(time.0) else {
+                continue;
+            };
+            if back >= Duration::from_millis(5)
+                && (candidate - past).length_sq() <= max_pos_err_sq
                 && let Ok(i) = rotations.binary_search_by_key(&time, |&(t, _)| t)
-                && raw.attitude().angle_between(rotations[i].1.attitude()) <= 0.5_f32.to_radians()
+                && raw.attitude().angle_between(rotations[i].1.attitude()) <= max_rot_err
             {
                 return true;
             }
@@ -474,6 +682,7 @@ impl TrackerInput {
         self.heading_locked = false;
         self.heading_gap_pending = false;
         self.firmware_rest = None;
+        self.head_rewind.clear();
     }
 
     pub(super) fn yaw_correction(&self, applying: bool) -> f32 {

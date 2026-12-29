@@ -840,11 +840,51 @@ impl World {
         let input = &self.inputs[&key];
         let waking = input.transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
         let gap_pending = waking || input.heading_gap_pending;
+        let applying = self.continuous_calibration_applying();
+        let companion_rewound = if assigned_bone == Some(Bone::Head)
+            && input.origin.policy().filters_head_rewind()
+            && old_status == super::OK
+            && !gap_pending
+        {
+            let head_session = input.channel.session;
+            [0_usize, 1]
+                .into_iter()
+                .filter_map(|side| self.trackers.hand_controller(side))
+                .filter_map(|ctrl_key| self.inputs.get(&ctrl_key))
+                .any(|ctrl| {
+                    ctrl.channel.session == head_session
+                        && ctrl.origin.policy().filters_head_rewind()
+                        && ctrl
+                            .head_rewind
+                            .recent_rewind(sample.pose_time, Duration::from_millis(45))
+                })
+        } else {
+            false
+        };
         let rewind = assigned_bone == Some(Bone::Head)
             && input.origin.policy().filters_head_rewind()
             && old_status == super::OK
             && !gap_pending
-            && input.is_head_rewind(sample, self.continuous_calibration_applying());
+            && input.is_head_rewind(sample, applying, companion_rewound);
+        let companion_rewind_hit = matches!(assigned_bone, Some(Bone::LeftHand | Bone::RightHand))
+            && input.origin.policy().filters_head_rewind()
+            && old_status == super::OK
+            && !gap_pending
+            && input.is_companion_rewind(sample, applying, assigned_bone);
+        if companion_rewind_hit {
+            self.inputs
+                .get_mut(&key)
+                .expect("registered sample tracker")
+                .head_rewind
+                .note_companion_rewind(sample.pose_time);
+        }
+        if gap_pending {
+            self.inputs
+                .get_mut(&key)
+                .expect("registered sample tracker")
+                .head_rewind
+                .clear();
+        }
         self.touch_with_recovery(key, sample.captured_at, sample.rotation.is_some());
         if sample.rotation.is_some() {
             self.telemetry.connection_health.note_rotation(at, key);
@@ -872,6 +912,24 @@ impl World {
         let display = self.emit_sample_diagnostics_and_tap(key, active_bone, sample, &obs, sink);
         // Raw diagnostics and recorded revisions include every received pose.
         if rewind {
+            if was_active
+                && active_bone == Some(Bone::Head)
+                && let Some(coasted) = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered sample tracker")
+                    .head_rewind
+                    .coast_during_rewind(sample.pose_time)
+            {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered sample tracker");
+                if input.last_sent_position != Some(coasted) {
+                    solver.set_position_at(Bone::Head, sample.pose_time, coasted);
+                    input.last_sent_position = Some(coasted);
+                }
+            }
             self.update_sample_telemetry(key, sample, &obs, &display);
             return;
         }
@@ -993,6 +1051,9 @@ impl World {
                 tracker.position = resolved_position;
                 if let Some((pos_at, pos)) = resolved_position {
                     tracker.pos_history.push(pos_at, pos, prune_cutoff);
+                    if assigned_bone == Some(Bone::Head) {
+                        tracker.head_rewind.observe_good_position(pos_at, pos);
+                    }
                 }
             }
             if !tracker.is_reliable_reference && tracker.origin.policy().accel_in_sensor_space() {

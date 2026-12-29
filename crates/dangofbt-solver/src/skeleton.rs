@@ -189,6 +189,45 @@ enum FloorSource {
 }
 
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.
+const OUTPUT_VELOCITY_STAGE2_TAU_SECS: f32 = 0.025;
+
+fn smooth_body_output_velocities(
+    bones: &mut [BoneState; BONE_COUNT],
+    prev_vel: &[(Displacement, Displacement); BONE_COUNT],
+    had_history: &[bool; BONE_COUNT],
+    dt: f32,
+) {
+    if dt <= 0.0 || dt > 0.1 {
+        return;
+    }
+    let alpha = 1.0 - (-dt / OUTPUT_VELOCITY_STAGE2_TAU_SECS).exp();
+    for bone in [
+        Bone::UpperChest,
+        Bone::LowerChest,
+        Bone::UpperWaist,
+        Bone::LowerWaist,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ] {
+        let idx = bone.index();
+        if !had_history[idx] {
+            continue;
+        }
+        let state = &mut bones[idx];
+        let linear = prev_vel[idx].0.lerp(state.linear_velocity, alpha);
+        let angular = prev_vel[idx].1.lerp(state.angular_velocity, alpha);
+        if linear.0.into_iter().chain(angular.0).all(f32::is_finite) {
+            state.linear_velocity = linear;
+            state.angular_velocity = angular;
+        }
+    }
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct SkeletonSolver {
     pub options: SkeletonOptions,
@@ -676,6 +715,10 @@ impl SkeletonSolver {
     /// and orientation-only upper-leg twist in that order.
     pub fn step(&mut self, at: PoseTime, dt: Duration) -> &[BoneState; BONE_COUNT] {
         let dt = dt.as_secs_f32();
+        let prev_output_vel = self
+            .published
+            .map(|bone| (bone.linear_velocity, bone.angular_velocity));
+        let had_ik_velocity = std::array::from_fn(|i| self.ik_velocity.has_sample(i));
         let mut samples = std::array::from_fn(|i| {
             let bone = Bone::ALL[i];
             if let Some(side) = match bone {
@@ -979,6 +1022,7 @@ impl SkeletonSolver {
         self.ik_velocity.update(&mut self.published, dt);
         self.update_foot_contacts(dt);
         self.update_knee_contacts(dt);
+        smooth_body_output_velocities(&mut self.published, &prev_output_vel, &had_ik_velocity, dt);
         self.update_fallback_hands(root, dt);
         &self.published
     }

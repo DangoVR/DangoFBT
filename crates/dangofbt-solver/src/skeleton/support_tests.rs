@@ -883,3 +883,37 @@ fn floor_knee_game_support_smooths_contact_jitter_without_single_frame_jumps() {
         "resume first frame jumped knee support {before_pause:.3} -> {first_resumed:.3}"
     );
 }
+
+#[test]
+fn fit_spine_enters_floor_contact_smoothly_without_v_corner() {
+    let mut base = tracked_pose(1.50, -35.0, -15.0, [0.0; 3]);
+    base.options.skating_correction = false;
+    base.options.floor_clip = false;
+    solve(&mut base);
+    let contact_y = 1.50 - sole(&base, Bone::LeftFoot);
+
+    // Sweep head height smoothly across `sole == 0` in 0.2 mm steps and confirm `fit_spine`
+    // does not produce a sharp horizontal pelvis V-corner at first contact.
+    let mut prev_hip = None::<Position>;
+    let mut prev_delta = None::<f32>;
+    for step in 0..=40_i32 {
+        let y = contact_y + 0.002 - step as f32 * 0.0002;
+        let mut s = tracked_pose(y, -35.0, -15.0, [0.0; 3]);
+        s.options.skating_correction = false;
+        solve(&mut s);
+        let hip = s.latest()[Bone::Hip.index()].tail;
+        if let Some(prev) = prev_hip {
+            let delta = hip.distance(prev);
+            if let Some(last_delta) = prev_delta {
+                assert!(
+                    (delta - last_delta).abs() < 0.0005,
+                    "step {step}: hip step slope jumped {:.5} -> {:.5} m across sole == 0",
+                    last_delta,
+                    delta
+                );
+            }
+            prev_delta = Some(delta);
+        }
+        prev_hip = Some(hip);
+    }
+}
