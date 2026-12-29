@@ -803,6 +803,55 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     lying
 }
 
+/// Imputes only `Head` and `Neck` against an already-solved frozen body (`UpperChest..`)
+/// while tracking is paused, preventing live chest or lower-body motion from dragging `Neck`.
+pub(super) fn impute_paused_head_neck(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+) {
+    use super::SPINE;
+    let mut active_rotation = [None; 2];
+    let mut active_acceleration = [None; 2];
+    for bone in [Bone::Head, Bone::Neck] {
+        let index = bone.index();
+        let parent_rotation = bone.parent().and_then(|p| active_rotation[p.index()]);
+        let parent_acceleration = bone.parent().and_then(|p| active_acceleration[p.index()]);
+        let child_fallbacks = &SPINE[index + 1..];
+        active_rotation[index] = if inputs[index].rotation_active {
+            Some(bone)
+        } else {
+            if let Some(source) = parent_rotation.or_else(|| {
+                child_fallbacks
+                    .iter()
+                    .copied()
+                    .find(|p| inputs[p.index()].rotation_active)
+            }) {
+                inputs[index].rotation =
+                    inputs[source.index()].rotation.euler_heading().into_space();
+            }
+            parent_rotation
+        };
+        active_acceleration[index] = if inputs[index].acceleration_active {
+            Some(bone)
+        } else {
+            if let Some(source) = parent_acceleration.or_else(|| {
+                child_fallbacks
+                    .iter()
+                    .copied()
+                    .find(|p| inputs[p.index()].acceleration_active)
+            }) {
+                inputs[index].acceleration = inputs[source.index()].acceleration;
+            }
+            parent_acceleration
+        };
+    }
+    impute_neck(inputs);
+    inherit(inputs, Bone::Head, Bone::Neck);
+    if options.enforce_constraints {
+        super::kinematics::constrain_head_neck_observations(inputs, options.constraint_mode);
+    }
+}
+
 /// Upper-body imputation for fallback pure-IMU arm kinematics (skips legs, toes, and fingers).
 pub(super) fn impute_fallback_upper_body(
     inputs: &mut [InputSample; BONE_COUNT],

@@ -318,3 +318,62 @@ fn bypass_toggle_with_zero_new_packets_updates_solver_world_acceleration_and_kee
         "expected calibrated solver world accel ~(0, 0, -1) after resume, got {resumed_accel:?}"
     );
 }
+
+#[test]
+fn paused_tracking_skips_heading_calibration_and_resumes_cleanly() {
+    let (mut world, mut solver, key, hip) = active_hip();
+    let mut sink = NoopSink;
+    let ms = |n| MonoTime::from_elapsed(Duration::from_millis(n));
+
+    world.step_heading_slot(ms(100), &mut solver, &mut sink);
+    assert_eq!(world.heading.last_step_at(), Some(ms(100)));
+    let yaw_before = world.inputs[&key].heading_yaw_rad;
+    let axes_before = world.inputs[&key].joint_axes;
+
+    world.command(
+        ms(110),
+        std::num::NonZeroU64::MIN,
+        &Command::SetPauseTracking(true),
+        &mut solver,
+        &mut sink,
+    );
+
+    // Turning the tracker while paused must not advance the heading estimator or mutate state.
+    for tick in [120_u64, 140, 160] {
+        let q = dangofbt_solver::yaw_rotation(0.6 + tick as f32 * 0.005);
+        world.ingress(
+            ms(tick),
+            &IngressEvent::Sample {
+                channel: hip,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(tick)),
+                    pose_time: PoseTime(ms(tick)),
+                    rotation: Some(RawRotation::from_wire_xyzw(q.xyzw())),
+                    position: None,
+                    accel_mps2: Some(Vector::new(0.0, 0.0, 0.5)),
+                    mag_ut: None,
+                },
+            },
+            &mut solver,
+            &mut sink,
+        );
+        world.step_heading_slot(ms(tick), &mut solver, &mut sink);
+        assert_eq!(world.heading.last_step_at(), Some(ms(100)));
+        assert_eq!(world.inputs[&key].heading_yaw_rad, yaw_before);
+        assert_eq!(world.inputs[&key].joint_axes, axes_before);
+    }
+
+    // Unpausing clears stale derivative windows and lets heading calibration resume cleanly.
+    world.command(
+        ms(180),
+        std::num::NonZeroU64::MIN,
+        &Command::SetPauseTracking(false),
+        &mut solver,
+        &mut sink,
+    );
+    assert!(world.last_heading_slot_at.is_none());
+    assert!(world.heading.last_step_at().is_none());
+
+    world.step_heading_slot(ms(200), &mut solver, &mut sink);
+    assert_eq!(world.heading.last_step_at(), Some(ms(200)));
+}

@@ -719,94 +719,120 @@ impl SkeletonSolver {
             .published
             .map(|bone| (bone.linear_velocity, bone.angular_velocity));
         let had_ik_velocity = std::array::from_fn(|i| self.ik_velocity.has_sample(i));
-        let mut samples = std::array::from_fn(|i| {
-            let bone = Bone::ALL[i];
-            if let Some(side) = match bone {
-                Bone::LeftHand => Some(0usize),
-                Bone::RightHand => Some(1usize),
-                _ => None,
-            } {
-                if self.hand_controller_active[side] {
-                    self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
-                } else if self.hand_imu_inputs[side].is_active().0 {
-                    self.hand_imu_inputs[side].resample(
-                        at,
-                        dt,
-                        bone,
-                        self.seed_rotations[i],
-                        &self.options,
-                    )
+        let mut samples;
+        let root;
+        if let Some(frozen) = self.frozen_body {
+            samples = [InputSample::default(); BONE_COUNT];
+            for (i, sample) in samples[..PAUSED_BODY_START].iter_mut().enumerate() {
+                *sample = self.inputs[i].resample(
+                    at,
+                    dt,
+                    Bone::ALL[i],
+                    self.seed_rotations[i],
+                    &self.options,
+                );
+            }
+            samples[PAUSED_BODY_START..].copy_from_slice(&frozen);
+            self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
+            input::impute_paused_head_neck(&mut samples, &self.options);
+
+            let explicit_head = samples[Bone::Head.index()].position;
+            let default_root = explicit_head
+                .or(self.initial_head)
+                .unwrap_or_else(|| Point::new(0.0, self.floor + self.eye_height, 0.0));
+            root = if self.options.mocap_mode && explicit_head.is_none() {
+                self.localizer.root.unwrap_or(default_root)
+            } else {
+                if self.localizer.root.is_some() {
+                    self.localizer = Localizer::default();
+                }
+                default_root
+            };
+            self.localizer.clear_raised_knees();
+            kinematics::build_all(&mut self.published, &self.geometry, &samples, root);
+        } else {
+            samples = std::array::from_fn(|i| {
+                let bone = Bone::ALL[i];
+                if let Some(side) = match bone {
+                    Bone::LeftHand => Some(0usize),
+                    Bone::RightHand => Some(1usize),
+                    _ => None,
+                } {
+                    if self.hand_controller_active[side] {
+                        self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
+                    } else if self.hand_imu_inputs[side].is_active().0 {
+                        self.hand_imu_inputs[side].resample(
+                            at,
+                            dt,
+                            bone,
+                            self.seed_rotations[i],
+                            &self.options,
+                        )
+                    } else {
+                        self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
+                    }
                 } else {
                     self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
                 }
-            } else {
-                self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
-            }
-        });
-        let raw_hand_rotations = [
-            samples[Bone::LeftHand.index()]
-                .rotation_active
-                .then_some(samples[Bone::LeftHand.index()].rotation),
-            samples[Bone::RightHand.index()]
-                .rotation_active
-                .then_some(samples[Bone::RightHand.index()].rotation),
-        ];
-        self.apply_supine_foot_twists(&mut samples, dt);
-        let post_ik_feet = (self.options.enforce_constraints
-            && self.options.constraint_mode == JointConstraintMode::Anatomical)
-            .then(|| {
-                LEGS.map(|[_, _, foot]| {
-                    let sample = &samples[foot.index()];
-                    sample.rotation_active.then_some(sample.rotation)
-                })
             });
-        self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
-        self.apply_glove(&mut samples);
-        let lying = input::impute(&mut samples, &self.options);
+            let raw_hand_rotations = [
+                samples[Bone::LeftHand.index()]
+                    .rotation_active
+                    .then_some(samples[Bone::LeftHand.index()].rotation),
+                samples[Bone::RightHand.index()]
+                    .rotation_active
+                    .then_some(samples[Bone::RightHand.index()].rotation),
+            ];
+            self.apply_supine_foot_twists(&mut samples, dt);
+            let post_ik_feet = (self.options.enforce_constraints
+                && self.options.constraint_mode == JointConstraintMode::Anatomical)
+                .then(|| {
+                    LEGS.map(|[_, _, foot]| {
+                        let sample = &samples[foot.index()];
+                        sample.rotation_active.then_some(sample.rotation)
+                    })
+                });
+            self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
+            self.apply_glove(&mut samples);
+            let lying = input::impute(&mut samples, &self.options);
 
-        let explicit_head = samples[Bone::Head.index()].position;
-        let root = explicit_head
-            .or(self.initial_head)
-            .unwrap_or_else(|| Point::new(0.0, self.floor + self.eye_height, 0.0));
-        let mut root = if self.options.mocap_mode && explicit_head.is_none() {
-            self.localizer.root.unwrap_or(root)
-        } else {
-            root
-        };
-        kinematics::build_all(&mut self.published, &self.geometry, &samples, root);
-        self.fk_velocity.update(&mut self.published, dt);
+            let explicit_head = samples[Bone::Head.index()].position;
+            let default_root = explicit_head
+                .or(self.initial_head)
+                .unwrap_or_else(|| Point::new(0.0, self.floor + self.eye_height, 0.0));
+            let mut solved_root = if self.options.mocap_mode && explicit_head.is_none() {
+                self.localizer.root.unwrap_or(default_root)
+            } else {
+                default_root
+            };
+            kinematics::build_all(&mut self.published, &self.geometry, &samples, solved_root);
+            self.fk_velocity.update(&mut self.published, dt);
 
-        if self.options.mocap_mode && explicit_head.is_none() {
-            if self.localizer.raised_knees().is_some() {
-                self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+            if self.options.mocap_mode && explicit_head.is_none() {
+                if self.localizer.raised_knees().is_some() {
+                    self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
+                }
+                self.localizer.clear_raised_knees();
+                let travel = self.localizer.travel(
+                    at,
+                    dt,
+                    self.floor,
+                    &self.geometry,
+                    &samples,
+                    &self.published,
+                );
+                solved_root = solved_root + travel;
+                self.localizer.root = Some(solved_root);
+                for bone in &mut self.published {
+                    bone.head = bone.head + travel;
+                    bone.tail = bone.tail + travel;
+                }
+            } else if self.localizer.root.is_some() {
+                self.localizer = Localizer::default();
             }
-            self.localizer.clear_raised_knees();
-            let travel = self.localizer.travel(
-                at,
-                dt,
-                self.floor,
-                &self.geometry,
-                &samples,
-                &self.published,
-            );
-            root = root + travel;
-            self.localizer.root = Some(root);
-            for bone in &mut self.published {
-                bone.head = bone.head + travel;
-                bone.tail = bone.tail + travel;
-            }
-        } else if self.localizer.root.is_some() {
-            self.localizer = Localizer::default();
-        }
+            root = solved_root;
 
-        let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
-        if let Some(frozen) = &self.frozen_body {
-            self.localizer.clear_raised_knees();
-            for (input, &saved) in samples[PAUSED_BODY_START..].iter_mut().zip(frozen) {
-                *input = saved;
-            }
-            kinematics::build_all(&mut self.published, &self.geometry, &samples, root);
-        } else {
+            let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
             if !self.leg_tweaks_suppressed {
                 self.apply_untracked_foot_attitude(&mut samples, root, None);
             }
@@ -2073,6 +2099,129 @@ mod tests {
                 .angle_between(frozen)
                 > 0.15
         );
+    }
+
+    #[test]
+    fn pause_keeps_neck_and_body_locked_when_chest_rotates() {
+        let dt = Duration::from_millis(2);
+        let head_pos = Point::new(0.0, 1.60, 0.0);
+        let chest_turn = Rotation::from_euler_yxz(0.65, 0.80, 0.35);
+
+        // 1. Live Head + UpperChest/LowerChest (no physical Neck): rotating chest while paused
+        // must leave Neck orientation and downstream frozen body positions completely unchanged.
+        for chest_bone in [Bone::UpperChest, Bone::LowerChest] {
+            let mut solver = solver();
+            solver.set_position(Bone::Head, head_pos);
+            solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+            solver.set_rotation(chest_bone, pose_time(0), Rotation::IDENTITY);
+            solver.set_rotation(Bone::Hip, pose_time(0), Rotation::IDENTITY);
+            solver.set_paused(true);
+            let frozen_pose = *solver.step(pose_time(0), dt);
+
+            for step in 1..=5_u64 {
+                let at = pose_time(step * 2);
+                solver.set_rotation(chest_bone, at, chest_turn);
+                solver.set_rotation(Bone::Hip, at, chest_turn);
+                let pose = solver.step(at, dt);
+                for bone in [Bone::Head, Bone::Neck, Bone::UpperChest, Bone::Hip] {
+                    let before = frozen_pose[bone.index()];
+                    let after = pose[bone.index()];
+                    assert!(
+                        after.head.distance(before.head) < 1e-6
+                            && after.tail.distance(before.tail) < 1e-6,
+                        "{chest_bone:?} pause shifted {bone:?}: {:?} -> {:?}",
+                        before.tail,
+                        after.tail
+                    );
+                    assert!(
+                        after.rotation.angle_between(before.rotation) < 1e-6,
+                        "{chest_bone:?} pause rotated {bone:?}"
+                    );
+                }
+            }
+
+            // Turning the Head while paused still keeps Head live and UpperChest frozen.
+            let head_turn = Rotation::from_euler_yxz(0.25, 0.45, 0.0);
+            solver.set_rotation(Bone::Head, pose_time(20), head_turn);
+            solver.reset_filters_preserving_root();
+            let turned_pose = solver.step(pose_time(20), dt);
+            assert!(
+                turned_pose[Bone::Head.index()]
+                    .rotation
+                    .angle_between(head_turn)
+                    < 1e-5
+            );
+            assert!(
+                turned_pose[Bone::UpperChest.index()]
+                    .rotation
+                    .angle_between(frozen_pose[Bone::UpperChest.index()].rotation)
+                    < 1e-6
+            );
+        }
+
+        // 2. No HMD (Head and Neck inactive): rotating UpperChest while paused must not turn
+        // Head or Neck via spine fallback.
+        {
+            let mut solver = solver();
+            solver.set_rotation(Bone::UpperChest, pose_time(0), Rotation::IDENTITY);
+            solver.set_paused(true);
+            let frozen_pose = *solver.step(pose_time(0), dt);
+
+            solver.set_rotation(Bone::UpperChest, pose_time(2), chest_turn);
+            let pose = solver.step(pose_time(2), dt);
+            for bone in [Bone::Head, Bone::Neck, Bone::UpperChest] {
+                assert!(
+                    pose[bone.index()]
+                        .rotation
+                        .angle_between(frozen_pose[bone.index()].rotation)
+                        < 1e-6,
+                    "no-HMD pause rotated {bone:?}"
+                );
+            }
+        }
+
+        // 3. Mocap mode (no explicit Head position): leg/body motion while paused must not
+        // advance `localizer.travel` or translate the root.
+        {
+            let mut solver = solver();
+            solver.options.mocap_mode = true;
+            for bone in [
+                Bone::UpperChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::LeftLowerLeg,
+                Bone::RightUpperLeg,
+                Bone::RightLowerLeg,
+            ] {
+                solver.set_rotation(bone, pose_time(0), Rotation::IDENTITY);
+            }
+            solver.step(pose_time(0), dt);
+            solver.set_paused(true);
+            let frozen_pose = *solver.step(pose_time(2), dt);
+
+            for step in 2..=12_u64 {
+                let at = pose_time(step * 2);
+                let swing = Rotation::from_euler_yxz(0.55, 0.0, 0.0);
+                let back_swing = Rotation::from_euler_yxz(-0.55, 0.0, 0.0);
+                solver.set_rotation(Bone::LeftUpperLeg, at, swing);
+                solver.set_rotation(Bone::RightUpperLeg, at, back_swing);
+                let pose = solver.step(at, dt);
+                assert!(
+                    pose[Bone::Head.index()]
+                        .head
+                        .distance(frozen_pose[Bone::Head.index()].head)
+                        < 1e-6,
+                    "mocap pause drifted root at step {step}"
+                );
+                assert!(
+                    pose[Bone::Hip.index()]
+                        .tail
+                        .distance(frozen_pose[Bone::Hip.index()].tail)
+                        < 1e-6,
+                    "mocap pause drifted Hip at step {step}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -27,6 +27,9 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
+        if self.paused {
+            return;
+        }
         let global_enabled = self.profiles.continuous_calibration_enabled;
         if global_enabled && self.continuous_calibration_bypassed {
             return;

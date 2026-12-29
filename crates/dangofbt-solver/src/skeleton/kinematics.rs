@@ -1815,6 +1815,13 @@ pub(super) fn constrain_observations(
     constrain_bone_list(inputs, mode, &Bone::ALL);
 }
 
+pub(super) fn constrain_head_neck_observations(
+    inputs: &mut [InputSample; BONE_COUNT],
+    mode: JointConstraintMode,
+) {
+    constrain_bone_list(inputs, mode, &[Bone::Head, Bone::Neck]);
+}
+
 pub(super) fn constrain_upper_body_observations(
     inputs: &mut [InputSample; BONE_COUNT],
     mode: JointConstraintMode,

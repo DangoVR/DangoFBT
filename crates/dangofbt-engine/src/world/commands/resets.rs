@@ -110,6 +110,8 @@ impl World {
             self.glove.cancel();
             self.invalidate_autobone(AutoBoneFailure::InterruptedByPause, true, sink);
         } else {
+            self.heading.on_resume_from_bypass();
+            self.last_heading_slot_at = None;
             self.topology_dirty = true;
             solver.reset_filters();
             for bone in Bone::ALL {
