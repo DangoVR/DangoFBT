@@ -2,7 +2,7 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
@@ -33,15 +33,6 @@ impl StartupFailure {
             endpoint: endpoint.to_owned(),
             addr_in_use: false,
             message,
-        }
-    }
-
-    fn shutting_down() -> Self {
-        Self {
-            stage: "shutting-down".to_owned(),
-            endpoint: String::new(),
-            addr_in_use: false,
-            message: format!("{APP_NAME} server is shutting down"),
         }
     }
 
@@ -125,36 +116,54 @@ fn start_state() -> ServerState {
     }
 }
 
+fn wait_for_shutdown<'a>(
+    mut guard: MutexGuard<'a, Option<ServerState>>,
+) -> MutexGuard<'a, Option<ServerState>> {
+    while matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
+        guard = SHUTDOWN_DONE
+            .wait(guard)
+            .expect("runtime server lock poisoned");
+    }
+    guard
+}
+
+fn acquire_engine_handle(
+    retry_failed: bool,
+    starter: impl FnOnce() -> ServerState,
+) -> Result<EngineHandle, StartupFailure> {
+    let mut guard = wait_for_shutdown(SERVER.lock().expect("runtime server lock poisoned"));
+    let should_start =
+        guard.is_none() || (retry_failed && matches!(guard.as_ref(), Some(ServerState::Failed(_))));
+    if should_start {
+        *guard = Some(starter());
+    }
+    match guard.as_ref().expect("server state initialized") {
+        ServerState::Running { server, .. } => Ok(server.handle()),
+        ServerState::Failed(error) => Err(error.clone()),
+        ServerState::ShuttingDown => unreachable!("wait_for_shutdown cleared ShuttingDown"),
+    }
+}
+
 /// Starts the in-process server on demand and returns a handle to its engine.
+///
+/// If a prior shutdown is still in progress, waits for it to finish before starting a fresh
+/// server so rapid teardown/relaunch cycles never fail spuriously.
 ///
 /// # Errors
 /// Returns the structured startup failure if configuration or a transport could not be opened.
 pub fn shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
-    let mut guard = SERVER.lock().expect("runtime server lock poisoned");
-    if guard.is_none() {
-        *guard = Some(start_state());
-    }
-    match guard.as_ref().expect("server state initialized") {
-        ServerState::Running { server, .. } => Ok(server.handle()),
-        ServerState::Failed(error) => Err(error.clone()),
-        ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
-    }
+    acquire_engine_handle(false, start_state)
 }
 
 /// Retries starting the in-process server when it previously failed.
 ///
+/// If a prior shutdown is still in progress, waits for it to finish before starting a fresh
+/// server.
+///
 /// # Errors
 /// Returns the structured startup failure if the retry also fails.
 pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
-    let mut guard = SERVER.lock().expect("runtime server lock poisoned");
-    if matches!(guard.as_ref(), Some(ServerState::Failed(_)) | None) {
-        *guard = Some(start_state());
-    }
-    match guard.as_ref().expect("server state initialized") {
-        ServerState::Running { server, .. } => Ok(server.handle()),
-        ServerState::Failed(error) => Err(error.clone()),
-        ServerState::ShuttingDown => Err(StartupFailure::shutting_down()),
-    }
+    acquire_engine_handle(true, start_state)
 }
 
 /// Returns the engine handle only if another caller has already started the host.
@@ -177,12 +186,7 @@ pub fn try_shared_engine_handle() -> Option<EngineHandle> {
 /// Returns any worker or configuration flush error surfaced by `RunningServer::shutdown`.
 pub fn shutdown_runtime() -> Result<(), String> {
     let taken = {
-        let mut guard = SERVER.lock().expect("runtime server lock poisoned");
-        while matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {
-            guard = SHUTDOWN_DONE
-                .wait(guard)
-                .expect("runtime server lock poisoned");
-        }
+        let mut guard = wait_for_shutdown(SERVER.lock().expect("runtime server lock poisoned"));
         match guard.take() {
             Some(running @ ServerState::Running { .. }) => {
                 *guard = Some(ServerState::ShuttingDown);
@@ -468,6 +472,17 @@ mod tests {
         assert_eq!(manifest["id"], APP_ID);
     }
 
+    static TEST_SERVER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct ClearServerOnDrop;
+    impl Drop for ClearServerOnDrop {
+        fn drop(&mut self) {
+            let mut guard = super::SERVER.lock().unwrap();
+            *guard = None;
+            super::SHUTDOWN_DONE.notify_all();
+        }
+    }
+
     #[test]
     fn shutdown_runtime_waits_for_in_flight_shutdown_to_clear() {
         use std::sync::Arc;
@@ -475,6 +490,8 @@ mod tests {
         use std::thread;
         use std::time::Duration;
 
+        let _serial = TEST_SERVER_LOCK.lock().unwrap();
+        let _cleanup = ClearServerOnDrop;
         {
             let mut guard = super::SERVER.lock().unwrap();
             assert!(guard.is_none());
@@ -502,5 +519,63 @@ mod tests {
 
         waiter.join().unwrap();
         assert!(finished.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn acquire_engine_handle_waits_for_in_flight_shutdown_before_starting() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+        use std::time::Duration;
+
+        let _serial = TEST_SERVER_LOCK.lock().unwrap();
+        let _cleanup = ClearServerOnDrop;
+
+        for retry_failed in [false, true] {
+            {
+                let mut guard = super::SERVER.lock().unwrap();
+                *guard = Some(super::ServerState::ShuttingDown);
+            }
+
+            let finished = Arc::new(AtomicBool::new(false));
+            let starter_called = Arc::new(AtomicBool::new(false));
+            let waiter_done = Arc::clone(&finished);
+            let waiter_started = Arc::clone(&starter_called);
+            let waiter = thread::spawn(move || {
+                let outcome = super::acquire_engine_handle(retry_failed, || {
+                    waiter_started.store(true, Ordering::SeqCst);
+                    super::ServerState::Failed(super::StartupFailure::invalid_env(
+                        "TEST",
+                        "started after shutdown".to_owned(),
+                    ))
+                });
+                waiter_done.store(true, Ordering::SeqCst);
+                outcome
+            });
+
+            thread::sleep(Duration::from_millis(30));
+            assert!(
+                !finished.load(Ordering::SeqCst),
+                "acquire_engine_handle(retry_failed={retry_failed}) must wait while ShuttingDown"
+            );
+            assert!(
+                !starter_called.load(Ordering::SeqCst),
+                "starter must not run before in-flight shutdown finishes"
+            );
+
+            {
+                let mut guard = super::SERVER.lock().unwrap();
+                *guard = None;
+                super::SHUTDOWN_DONE.notify_all();
+            }
+
+            let err = waiter.join().unwrap().unwrap_err();
+            assert!(finished.load(Ordering::SeqCst));
+            assert!(starter_called.load(Ordering::SeqCst));
+            assert_eq!(err.endpoint, "TEST");
+            assert_eq!(err.message, "started after shutdown");
+
+            *super::SERVER.lock().unwrap() = None;
+        }
     }
 }
