@@ -1,20 +1,312 @@
-import { expect, open, test } from "nsh/test";
-import { createEngineStore, type OverviewDelta, type DangoFbtNativeBridge } from "../../store";
+import { cleanup, computed, host, mount, nativeModule, signal, Storage, View } from "nsh";
+import { Window } from "nsh/desktop";
+import type * as Testing from "nsh/test";
+import {
+  createEngineStore,
+  createRouter,
+  type DangoFbtNativeBridge,
+  type DeviceActionResult,
+  type DeviceManagementBridge,
+  type DeviceManagementSnapshot,
+  type OverviewDelta,
+  type PairedTrackerNotice,
+  type ReceiverManagementSnapshot,
+  type TrackerManagementSnapshot,
+  type TrackerSummary,
+} from "../../store";
+import { applyDangoFbtTheme } from "../../themes/presets";
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
 import { batteryIcon, batteryTone, signalIcon, signalTone } from "./TrackerCard";
 import {
   boneSortRank,
   clampColumnWidth,
+  createStablePersistentSummaries,
   DEFAULT_HOME_COLUMN_ORDER,
   normalizeHomeTableColumnOrder,
   parseHomeTableColumnOrder,
   parseHomeTableColumnWidths,
   parseHomeTableSort,
+  ReceiverSummarySection,
   reorderHomeTableColumns,
   serializeHomeTableColumnOrder,
   serializeHomeTableColumnWidths,
   serializeHomeTableSort,
+  TrackerTable,
+  type TrackerGroup,
 } from "./TrackerTable";
+
+const RX_CAPABLE_ID = "RX42";
+const RX_CAPABLE_LABEL = "Desk Receiver #RX42";
+const RX_SLEEP_ONLY_ID = "RX_SLEEP";
+const RX_OFFLINE_ID = "RX_OFF";
+const RX_LEGACY_ID = "RX_LEG";
+
+function makeReceiver(
+  serial: string,
+  options: { online: boolean; womSleep: boolean; shutdown: boolean },
+): ReceiverManagementSnapshot {
+  return {
+    serial,
+    online: options.online,
+    firmwareVersion: "1.4.8",
+    pairing: "idle",
+    rssiScan: "idle",
+    channel: { currentChannel: 12, autoChannel: false, onlineTrackers: 2 },
+    capabilities: {
+      family: "slimeNrfCustom",
+      pairing: { fullBinary: { maxSlots: 20 } },
+      channel: { coordinatedAll: { min: 2, max: 80 } },
+      rssiScan: "available",
+      autoChannel: "available",
+      channels: { mainHidOut: true, hidConsole: true, cdcSerial: false, remoteForwarded: false },
+      trackerEvents: true,
+      firmwareUpdate: "none",
+      actions: { reboot: true, enterDfu: true, clearAllPairings: true, relayDiag: true },
+      remoteTrackerCommands: {
+        identify: true,
+        unpair: true,
+        scanImu: true,
+        fusionReset: true,
+        calZro: true,
+        calAccel: true,
+        calGyroSens: true,
+        magToggle: true,
+        magCal: true,
+        magAuto: true,
+        tcalSettings: true,
+        tcalHeat: true,
+        resetScopes: true,
+        enterDfuUf2: true,
+        enterDfuBle: true,
+        womSleep: options.womSleep,
+        womTimeout: options.womSleep,
+        shutdown: options.shutdown,
+        reboot: true,
+        testMode: false,
+        tdma: false,
+        meow: false,
+      },
+    },
+  };
+}
+
+const POWER_PAIRED_1: PairedTrackerNotice = {
+  persistentId: "hid:00010203ABCE",
+  rfAddr: [0, 1, 2, 3, 0xab, 0xce],
+  slot: 1,
+};
+const POWER_PAIRED_2: PairedTrackerNotice = {
+  persistentId: "hid:00010203ABCF",
+  rfAddr: [0, 1, 2, 3, 0xab, 0xcf],
+  slot: 2,
+};
+
+function makeManagedTracker(
+  receiverSerial: string,
+  paired: PairedTrackerNotice,
+  online = true,
+): TrackerManagementSnapshot {
+  return {
+    persistentId: paired.persistentId,
+    online,
+    firmwareVersion: "1.4.3",
+    batteryPct: 86,
+    rssiDbm: -45,
+    target: { wireless: { ...paired, receiverSerial } },
+    capabilities: {
+      family: "slimeNrfCustom",
+      link: { wirelessViaReceiver: { receiverSerial, slot: paired.slot } },
+      identify: true,
+      forget: true,
+      unpair: true,
+      scanImu: true,
+      wifiProvisioning: false,
+      power: { womSleep: true, womTimeout: true, shutdown: true, reboot: true },
+      calibrations: {
+        zro: "available",
+        accel18pose: "available",
+        gyroSensAuto: "available",
+        gyroSensManual: "available",
+        magCal: "unsupported",
+        magToggle: "unsupported",
+        magOnline: "unsupported",
+        tcalSettings: "unsupported",
+        tcalHeat: "requiresWiredUsb",
+        tcalDumpChart: "requiresWiredUsb",
+      },
+      resets: { zro: true, acc: true, bat: true, mag: false, tcal: true, fusion: true, factoryReset: false },
+      firmwareUpdate: {
+        esbApp: true,
+        esbBootloader: true,
+        uf2: "requiresWiredUsb",
+        espSerial: "unsupported",
+        espArduinoOta: "unsupported",
+      },
+      enterDfu: { uf2: true, ble: false },
+      debug: { testMode: false, tdma: false, meow: false },
+    },
+  };
+}
+
+const POWER_SUMMARY_1: TrackerSummary = {
+  key: { slot: 0, generation: 1 },
+  rowRevision: 1,
+  dongleId: RX_CAPABLE_ID,
+  identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: POWER_PAIRED_1.rfAddr } },
+  status: { kind: "Active", status: "Ok" },
+  assignedBone: "LeftFoot",
+  batteryPct: 0.85,
+  tps: 100,
+};
+const POWER_SUMMARY_2: TrackerSummary = {
+  key: { slot: 1, generation: 1 },
+  rowRevision: 1,
+  dongleId: RX_CAPABLE_ID,
+  identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: POWER_PAIRED_2.rfAddr } },
+  status: { kind: "Active", status: "Ok" },
+  assignedBone: "Hip",
+  batteryPct: 0.72,
+  tps: 100,
+};
+
+const POWER_INITIAL_SNAPSHOT: DeviceManagementSnapshot = {
+  receivers: [
+    makeReceiver(RX_CAPABLE_ID, { online: true, womSleep: true, shutdown: true }),
+    makeReceiver(RX_SLEEP_ONLY_ID, { online: true, womSleep: true, shutdown: false }),
+    makeReceiver(RX_OFFLINE_ID, { online: false, womSleep: true, shutdown: true }),
+    makeReceiver(RX_LEGACY_ID, { online: true, womSleep: false, shutdown: false }),
+  ],
+  trackers: [
+    makeManagedTracker(RX_CAPABLE_ID, POWER_PAIRED_1),
+    makeManagedTracker(RX_CAPABLE_ID, POWER_PAIRED_2),
+  ],
+  untrackedDevices: [],
+};
+
+function HomePowerFixture() {
+  applyDangoFbtTheme("dango-dark");
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const snapshotRef: { current: ((snapshot: DeviceManagementSnapshot) => void) | null } = { current: null };
+  let batchMode: "ok" | "partial" | "fail" | "throw" = "ok";
+  const dispatched: unknown[] = [];
+  const mode = signal<"table" | "receivers">("table");
+
+  const deviceMgmtBridge: Partial<DeviceManagementBridge> = {
+    async inspect() { return POWER_INITIAL_SNAPSHOT; },
+    onSnapshot(listener) {
+      snapshotRef.current = listener;
+      listener(POWER_INITIAL_SNAPSHOT);
+      return () => { snapshotRef.current = null; };
+    },
+    async executeBatchActions(targets, action) {
+      dispatched.push({ targets, action });
+      await Storage.setItem("powerDispatched", JSON.stringify(dispatched));
+      if (batchMode === "throw") throw new Error("device response timed out");
+      if (batchMode === "partial") {
+        return targets.map((_, index): DeviceActionResult => (index === 0 ? { Ok: "dispatched" } : { Err: "timedOut" }));
+      }
+      if (batchMode === "fail") {
+        return targets.map((): DeviceActionResult => ({ Err: { rejected: { reason: "busy" } } }));
+      }
+      return targets.map((): DeviceActionResult => ({ Ok: "dispatched" }));
+    },
+  };
+
+  const bridge: DangoFbtNativeBridge = {
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key, args) => {
+      if (!args || Object.keys(args).length === 0) return key;
+      const parts = Object.entries(args).map(([name, value]) => `${name}=${String(value)}`);
+      return `${key} ${parts.join(" ")}`;
+    },
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+    deviceMgmt: deviceMgmtBridge as DeviceManagementBridge,
+  };
+
+  const store = createEngineStore(bridge);
+  cleanup(() => store.dispose());
+  const router = createRouter("/");
+
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [POWER_SUMMARY_1, POWER_SUMMARY_2],
+    removedTrackers: [],
+    dongles: [
+      { id: RX_CAPABLE_ID, connected: true, pairedCount: 2 },
+      { id: RX_SLEEP_ONLY_ID, connected: true, pairedCount: 0 },
+      { id: RX_OFFLINE_ID, connected: false, pairedCount: 0 },
+      { id: RX_LEGACY_ID, connected: true, pairedCount: 0 },
+    ],
+  });
+
+  cleanup(host.on<readonly TrackerSummary[]>("overview", (rows) => {
+    overviewRef.current?.({ initial: true, profileEpoch: 1, updatedTrackers: rows, removedTrackers: [] });
+  }));
+  cleanup(host.on<readonly TrackerSummary[]>("nextOverview", (rows) => {
+    setTimeout(() => {
+      overviewRef.current?.({ initial: true, profileEpoch: 1, updatedTrackers: rows, removedTrackers: [] });
+    }, 1000);
+  }));
+  cleanup(host.on<DeviceManagementSnapshot>("snapshot", (snapshot) => {
+    snapshotRef.current?.(snapshot);
+  }));
+  cleanup(host.on<DeviceManagementSnapshot>("nextSnapshot", (snapshot) => {
+    setTimeout(() => {
+      snapshotRef.current?.(snapshot);
+    }, 1000);
+  }));
+  cleanup(host.on<"ok" | "partial" | "fail" | "throw">("batchMode", (next) => {
+    batchMode = next;
+  }));
+  cleanup(host.on<"table" | "receivers">("mode", (next) => {
+    mode.set(next);
+  }));
+
+  const groups: readonly TrackerGroup[] = [
+    { id: `dongle:${RX_CAPABLE_ID}`, dongleId: RX_CAPABLE_ID, label: RX_CAPABLE_LABEL, icon: "usb", connected: true, trackerKeys: ["0:1", "1:1"] },
+    { id: `dongle:${RX_SLEEP_ONLY_ID}`, dongleId: RX_SLEEP_ONLY_ID, label: "Sleep Only #RX_SLEEP", icon: "usb", connected: true, trackerKeys: [] },
+    { id: `dongle:${RX_OFFLINE_ID}`, dongleId: RX_OFFLINE_ID, label: "Offline Receiver #RX_OFF", icon: "usb", connected: false, trackerKeys: [] },
+    { id: `dongle:${RX_LEGACY_ID}`, dongleId: RX_LEGACY_ID, label: "Legacy Receiver #RX_LEG", icon: "usb", connected: true, trackerKeys: [] },
+    { id: "transport:wifi", label: "Wi-Fi", icon: "wifi", trackerKeys: [] },
+  ];
+
+  return (
+    <View class="flex-1 bg-background p-4">
+      <If when={mode() === "table"} else={(
+        <ReceiverSummarySection
+          store={store}
+          router={router}
+          receivers={groups.filter((g) => Boolean(g.dongleId))}
+          trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
+        />
+      )}>
+        <TrackerTable
+          store={store}
+          router={router}
+          groups={groups}
+          layout="table"
+          trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
+        />
+      </If>
+    </View>
+  );
+}
+
+if (host.params.homePowerFixture) {
+  mount(() => <Window id="main" title="HomePower"><HomePowerFixture /></Window>);
+} else {
+const { expect, open, test } = nativeModule<typeof Testing>("nsh/test");
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
@@ -391,3 +683,259 @@ test("Home shows readable receiver model with ID and keeps Receivers section vis
   await app.waitUntil(() => !app.shows("id:home-body-part-receivers"));
   expect(app.shows(`text:${dongleLabel}`)).toBe(true);
 });
+
+const openHomePower = (options: Testing.OpenOptions = {}) => open("./TrackerTable.test.tsx", {
+  platform: "linux",
+  width: 1280,
+  height: 800,
+  ...options,
+  host: { params: { homePowerFixture: true } },
+});
+const powerDispatched = (app: Testing.App) => JSON.parse(app.storage().powerDispatched ?? "[]");
+
+test("Home receiver quick power buttons render only for online capable receivers and disable with 0 online trackers", async () => {
+  const app = await openHomePower();
+  const sleepBtn = `id:home-receiver-sleep-${RX_CAPABLE_ID}`;
+  const shutdownBtn = `id:home-receiver-shutdown-${RX_CAPABLE_ID}`;
+  await app.waitFor(sleepBtn);
+
+  // Online capable receiver shows both buttons positioned to the left of the metrics/settings pill.
+  expect(app.shows(shutdownBtn)).toBe(true);
+  expect(app.enabled(sleepBtn)).toBe(true);
+  expect(app.enabled(shutdownBtn)).toBe(true);
+  expect(app.accessibility(sleepBtn)?.label).toBe("home-receiver-sleep-all-tooltip count=2");
+  expect(app.accessibility(shutdownBtn)?.label).toBe("home-receiver-shutdown-all-tooltip count=2");
+  expect(app.layout(sleepBtn)!.x).toBeLessThan(app.layout(shutdownBtn)!.x);
+
+  // Sleep-only receiver shows only moon (disabled with 0 online trackers), not shutdown.
+  expect(app.shows(`id:home-receiver-sleep-${RX_SLEEP_ONLY_ID}`)).toBe(true);
+  expect(app.enabled(`id:home-receiver-sleep-${RX_SLEEP_ONLY_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-shutdown-${RX_SLEEP_ONLY_ID}`)).toBe(false);
+
+  // Offline, legacy, and non-receiver groups omit quick power buttons completely.
+  expect(app.shows(`id:home-receiver-sleep-${RX_OFFLINE_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-shutdown-${RX_OFFLINE_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-sleep-${RX_LEGACY_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-shutdown-${RX_LEGACY_ID}`)).toBe(false);
+  expect(app.shows("id:home-receiver-sleep-transport:wifi")).toBe(false);
+
+  // When all trackers sleep or disconnect, the online capable receiver keeps the buttons disabled at 0 online.
+  await app.host.send("overview", [
+    { ...POWER_SUMMARY_1, rowRevision: 2, status: { kind: "Active", status: "Sleeping" } },
+    { ...POWER_SUMMARY_2, rowRevision: 2, status: { kind: "Disconnected" } },
+  ]);
+  await app.waitUntil(() => !app.enabled(sleepBtn));
+  expect(app.shows(sleepBtn)).toBe(true);
+  expect(app.shows(shutdownBtn)).toBe(true);
+  expect(app.enabled(shutdownBtn)).toBe(false);
+  expect(app.accessibility(sleepBtn)?.label).toBe("home-receiver-sleep-all-tooltip count=0");
+  expect(app.accessibility(shutdownBtn)?.label).toBe("home-receiver-shutdown-all-tooltip count=0");
+
+  // Also renders consistently in bodyPart Receivers summary section.
+  await app.host.send("overview", [POWER_SUMMARY_1, POWER_SUMMARY_2]);
+  await app.host.send("mode", "receivers");
+  await app.waitFor("id:home-body-part-receivers");
+  expect(app.enabled(sleepBtn)).toBe(true);
+  expect(app.enabled(shutdownBtn)).toBe(true);
+  expect(app.layout(sleepBtn)!.x).toBeLessThan(
+    app.layout(`id:home-receiver-row-${RX_CAPABLE_ID} >> label:tracker-connection-metrics`)!.x,
+  );
+});
+
+test("Home quick WoM sleep confirms receiver & count/name, ignores cancel, and dispatches enterWomSleep on confirm", async () => {
+  const app = await openHomePower();
+  const sleepBtn = `id:home-receiver-sleep-${RX_CAPABLE_ID}`;
+  await app.waitFor(sleepBtn);
+
+  // Canceling confirmation sends nothing.
+  app.onDialog(() => "settings-profiles-cancel");
+  await app.press(sleepBtn);
+  expect(app.dialogs().at(-1)?.message).toBe(
+    `devices-receiver-sleep-all-warning receiver=${RX_CAPABLE_LABEL} count=2`,
+  );
+  expect(powerDispatched(app)).toEqual([]);
+
+  // Confirming dispatches enterWomSleep for both live wireless targets and shows a receipt.
+  app.onDialog(() => "devices-sleep");
+  await app.press(sleepBtn);
+  await app.waitFor(`id:home-receiver-feedback-${RX_CAPABLE_ID}`);
+  expect(app.shows("text:devices-batch-sent-count action=devices-sleep count=2")).toBe(true);
+  expect(powerDispatched(app)).toEqual([
+    {
+      targets: [
+        { wireless: { ...POWER_PAIRED_1, receiverSerial: RX_CAPABLE_ID } },
+        { wireless: { ...POWER_PAIRED_2, receiverSerial: RX_CAPABLE_ID } },
+      ],
+      action: "enterWomSleep",
+    },
+  ]);
+
+  // With one online tracker, confirmation names that tracker and the receiver.
+  await app.host.send("overview", [POWER_SUMMARY_1]);
+  await app.waitUntil(() => app.accessibility(sleepBtn)?.label === "home-receiver-sleep-all-tooltip count=1");
+  app.onDialog(() => "devices-sleep");
+  await app.press(sleepBtn);
+  expect(app.dialogs().at(-1)?.message).toBe(
+    `devices-receiver-sleep-one-warning receiver=${RX_CAPABLE_LABEL} name=Left ankle`,
+  );
+  expect(powerDispatched(app)).toHaveLength(2);
+  expect(powerDispatched(app)[1]).toEqual({
+    targets: [{ wireless: { ...POWER_PAIRED_1, receiverSerial: RX_CAPABLE_ID } }],
+    action: "enterWomSleep",
+  });
+});
+
+test("Home quick shutdown shows active-only warning naming receiver, dispatches shutdown on confirm, and surfaces partial errors", async () => {
+  const app = await openHomePower();
+  const shutdownBtn = `id:home-receiver-shutdown-${RX_CAPABLE_ID}`;
+  await app.waitFor(shutdownBtn);
+
+  // Cancel leaves bridge untouched.
+  app.onDialog(() => "settings-profiles-cancel");
+  await app.press(shutdownBtn);
+  expect(app.dialogs().at(-1)?.message).toBe(
+    `devices-receiver-shutdown-all-warning receiver=${RX_CAPABLE_LABEL} count=2`,
+  );
+  expect(powerDispatched(app)).toEqual([]);
+
+  // Confirm dispatches shutdown for both active wireless targets.
+  app.onDialog(() => "devices-shutdown");
+  await app.press(shutdownBtn);
+  await app.waitFor(`id:home-receiver-feedback-${RX_CAPABLE_ID}`);
+  expect(app.shows("text:devices-batch-sent-count action=devices-shutdown count=2")).toBe(true);
+  expect(powerDispatched(app)).toEqual([
+    {
+      targets: [
+        { wireless: { ...POWER_PAIRED_1, receiverSerial: RX_CAPABLE_ID } },
+        { wireless: { ...POWER_PAIRED_2, receiverSerial: RX_CAPABLE_ID } },
+      ],
+      action: "shutdown",
+    },
+  ]);
+
+  // Partial failure displays summary + first error and is dismissible.
+  await app.host.send("batchMode", "partial");
+  await app.press(shutdownBtn);
+  await app.waitFor(`id:home-receiver-feedback-dismiss-${RX_CAPABLE_ID}`);
+  expect(
+    app.shows("text:devices-batch-partial-failure action=devices-shutdown ok=1 total=2 devices-error-timeout"),
+  ).toBe(true);
+  await app.press(`id:home-receiver-feedback-dismiss-${RX_CAPABLE_ID}`);
+  await app.waitUntil(() => !app.shows(`id:home-receiver-feedback-${RX_CAPABLE_ID}`));
+});
+
+test("Home quick power aborts with devices-error-changed when targets change during confirmation", async () => {
+  const app = await openHomePower({ clock: {} });
+  const sleepBtn = `id:home-receiver-sleep-${RX_CAPABLE_ID}`;
+  const shutdownBtn = `id:home-receiver-shutdown-${RX_CAPABLE_ID}`;
+  await app.waitFor(sleepBtn);
+
+  // Tracker 1 disconnects while the confirmation dialog is open.
+  app.onDialog(async () => {
+    await app.waitUntil(() => app.accessibility(sleepBtn)?.label === "home-receiver-sleep-all-tooltip count=1");
+    return "devices-sleep";
+  });
+  await app.host.send("nextOverview", [POWER_SUMMARY_2]);
+  await app.press(sleepBtn);
+  await app.waitFor(`id:home-receiver-feedback-${RX_CAPABLE_ID}`);
+  expect(app.shows("text:devices-error-changed")).toBe(true);
+  expect(powerDispatched(app)).toEqual([]);
+
+  // Dismissing clears the alert, and going offline during shutdown confirmation also aborts safely.
+  await app.press(`id:home-receiver-feedback-dismiss-${RX_CAPABLE_ID}`);
+  await app.waitUntil(() => !app.shows(`id:home-receiver-feedback-${RX_CAPABLE_ID}`));
+  app.onDialog(async () => {
+    await app.waitUntil(() => !app.shows(shutdownBtn));
+    return "devices-shutdown";
+  });
+  await app.host.send("nextSnapshot", {
+    ...POWER_INITIAL_SNAPSHOT,
+    receivers: POWER_INITIAL_SNAPSHOT.receivers.map((rx) => (
+      rx.serial === RX_CAPABLE_ID ? { ...rx, online: false } : rx
+    )),
+  });
+  await app.press(shutdownBtn);
+  await app.waitFor(`id:home-receiver-feedback-${RX_CAPABLE_ID}`);
+  expect(app.shows("text:devices-error-changed")).toBe(true);
+  expect(powerDispatched(app)).toEqual([]);
+});
+
+test("createStablePersistentSummaries skips downstream recomputation on pose-only ticks and pauses when inactive", () => {
+  const { store, pushOverview } = createTestStore();
+  pushOverview({ initial: true, updatedTrackers: [POWER_SUMMARY_1, POWER_SUMMARY_2], removedTrackers: [] });
+  const active = signal(true);
+  const summaries = createStablePersistentSummaries(store, active);
+  let downstreamRuns = 0;
+  const activeCount = computed(() => {
+    downstreamRuns += 1;
+    let count = 0;
+    for (const entry of summaries().values()) {
+      if (entry.row.status.kind === "Active" && entry.row.status.status === "Ok") count += 1;
+    }
+    return count;
+  });
+
+  expect(activeCount()).toBe(2);
+  const runsAfterInit = downstreamRuns;
+  const initialMap = summaries();
+
+  // 90 Hz pose/telemetry churn with unchanged identity, status, dongleId, and bone must keep the exact Map reference.
+  for (let rev = 2; rev <= 10; rev++) {
+    pushOverview({
+      initial: false,
+      updatedTrackers: [{
+        ...POWER_SUMMARY_1,
+        rowRevision: rev,
+        rotationDeg: [rev, rev * 2, rev * 3],
+        rotationXyzw: [0, Math.sin(rev * 0.05), 0, Math.cos(rev * 0.05)],
+        accelMps2: [0.1 * rev, 0, 0],
+        tps: 90 + (rev % 5),
+        batteryPct: 0.85 - rev * 0.001,
+      }],
+      removedTrackers: [],
+    });
+  }
+  expect(summaries()).toBe(initialMap);
+  expect(activeCount()).toBe(2);
+  expect(downstreamRuns).toBe(runsAfterInit);
+
+  // Structural status change invalidates downstream once.
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...POWER_SUMMARY_1, rowRevision: 11, status: { kind: "Active", status: "Sleeping" } }],
+    removedTrackers: [],
+  });
+  expect(activeCount()).toBe(1);
+  expect(downstreamRuns).toBe(runsAfterInit + 1);
+
+  // Pausing active stops tracking updates until active becomes true again.
+  active.set(false);
+  expect(activeCount()).toBe(1);
+  expect(downstreamRuns).toBe(runsAfterInit + 1);
+  pushOverview({
+    initial: false,
+    updatedTrackers: [{ ...POWER_SUMMARY_1, rowRevision: 12, status: { kind: "Active", status: "Ok" } }],
+    removedTrackers: [],
+  });
+  expect(activeCount()).toBe(1);
+  expect(downstreamRuns).toBe(runsAfterInit + 1);
+
+  active.set(true);
+  expect(activeCount()).toBe(2);
+  expect(downstreamRuns).toBe(runsAfterInit + 2);
+  store.dispose();
+});
+
+test("Home quick power buttons meet the 48dp touch target minimum on coarse pointer platforms", async () => {
+  const app = await openHomePower({ platform: "android", width: 412, height: 915 });
+  const sleepBtn = `id:home-receiver-sleep-${RX_CAPABLE_ID}`;
+  const shutdownBtn = `id:home-receiver-shutdown-${RX_CAPABLE_ID}`;
+  await app.waitFor(sleepBtn);
+  const sleepLayout = app.layout(sleepBtn)!;
+  const shutdownLayout = app.layout(shutdownBtn)!;
+  expect(sleepLayout.width).toBeGreaterThanOrEqual(48);
+  expect(sleepLayout.height).toBeGreaterThanOrEqual(48);
+  expect(shutdownLayout.width).toBeGreaterThanOrEqual(48);
+  expect(shutdownLayout.height).toBeGreaterThanOrEqual(48);
+});
+}

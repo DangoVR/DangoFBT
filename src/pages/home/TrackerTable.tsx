@@ -1,10 +1,19 @@
 import { RemoteHidLink } from "../../components/RemoteHidLink";
 import { remoteReceiver } from "../../store/hidForward";
-import { cleanup, computed, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
-import { dongleRoute, trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
+import { cleanup, computed, effect, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
+import { dongleRoute, persistentTrackerId, trackerRoute, type AppRouter, type Bone, type DeviceActionResult, type EngineStore, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
 import { trackerGlowMotion } from "../../ui/styles";
+import {
+  collectReceiverWirelessTargets,
+  confirmReceiverPowerAction,
+  findManagedReceiver,
+  formatDeviceActionError,
+  sameWirelessTarget,
+  type ReceiverPowerAction,
+  type WirelessTarget,
+} from "../../lib/receiverCommands";
 import { DongleDiagnosticScopes, type ChartWindow } from "../charts";
 import {
   batteryIcon,
@@ -653,6 +662,7 @@ type GroupProps = Pick<
   viewportWidth?: number;
   collapsed: boolean;
   onToggle: () => void;
+  persistentSummaries?: () => ReadonlyMap<string, PersistentTrackerEntry>;
 };
 
 interface GroupLinkState {
@@ -853,6 +863,7 @@ interface TrackerGroupHeaderProps {
   group: TrackerGroup;
   trackerDetails?: TrackerDetailsLookup;
   active?: () => boolean;
+  persistentSummaries?: () => ReadonlyMap<string, PersistentTrackerEntry>;
   compact: boolean;
   sticky?: boolean;
   viewportWidth?: number;
@@ -861,12 +872,239 @@ interface TrackerGroupHeaderProps {
   children?: JSX.Element;
 }
 
+type PowerFeedback = { readonly kind: "ok" | "error"; readonly text: string };
+export type PersistentTrackerEntry = { readonly key: TrackerKeyId; readonly row: TrackerSummary };
+
+const EMPTY_PERSISTENT_SUMMARIES: ReadonlyMap<string, PersistentTrackerEntry> = new Map();
+const EMPTY_WIRELESS_TARGETS: readonly WirelessTarget[] = [];
+
+function sameHardwareId(a: TrackerSummary["identity"], b: TrackerSummary["identity"]): boolean {
+  if (a === b) return true;
+  if (a.kind !== "Persistent" || b.kind !== "Persistent") return false;
+  const left = a.hardwareId;
+  const right = b.hardwareId;
+  if (left === right) return true;
+  if (left.kind !== right.kind) return false;
+  switch (left.kind) {
+    case "Udp":
+      return right.kind === "Udp" && left.deviceMacOrHost === right.deviceMacOrHost && left.sensorIndex === right.sensorIndex;
+    case "Driver":
+      return right.kind === "Driver" && left.hardwareId === right.hardwareId;
+    case "External":
+      return right.kind === "External" && left.scheme === right.scheme && left.id === right.id;
+    case "HidRadio":
+      return right.kind === "HidRadio"
+        && left.wirelessAddr.length === right.wirelessAddr.length
+        && left.wirelessAddr.every((byte, i) => byte === right.wirelessAddr[i]);
+    case "HidRadioV3":
+      return right.kind === "HidRadioV3"
+        && left.hardwareId.length === right.hardwareId.length
+        && left.hardwareId.every((byte, i) => byte === right.hardwareId[i]);
+  }
+}
+
+function samePersistentSummaryEntry(a: PersistentTrackerEntry, b: PersistentTrackerEntry): boolean {
+  if (a.key !== b.key) return false;
+  const left = a.row;
+  const right = b.row;
+  if (left === right) return true;
+  if (left.status.kind !== right.status.kind) return false;
+  if (left.status.kind === "Active" && right.status.kind === "Active" && left.status.status !== right.status.status) {
+    return false;
+  }
+  return left.dongleId === right.dongleId
+    && left.assignedBone === right.assignedBone
+    && sameHardwareId(left.identity, right.identity);
+}
+
+function hasCapablePowerReceiver(store: EngineStore): boolean {
+  return Boolean(store.deviceMgmt?.snapshot()?.receivers.some((rx) =>
+    rx.online && (rx.capabilities.remoteTrackerCommands.womSleep || rx.capabilities.remoteTrackerCommands.shutdown),
+  ));
+}
+
+export function createStablePersistentSummaries(
+  store: EngineStore,
+  active?: () => boolean,
+): () => ReadonlyMap<string, PersistentTrackerEntry> {
+  return computed<ReadonlyMap<string, PersistentTrackerEntry>>((previous) => {
+    if (active && !active()) return previous ?? EMPTY_PERSISTENT_SUMMARIES;
+    const keys = store.trackerKeys();
+    if (keys.length === 0) return EMPTY_PERSISTENT_SUMMARIES;
+    const map = new Map<string, PersistentTrackerEntry>();
+    for (const key of keys) {
+      const row = store.tracker(key);
+      if (!row) continue;
+      const persistentId = persistentTrackerId(row);
+      if (!persistentId) continue;
+      const existing = map.get(persistentId);
+      if (!existing || (row.status.kind === "Active" && row.status.status === "Ok")) {
+        map.set(persistentId, { key, row });
+      }
+    }
+    if (map.size === 0) return EMPTY_PERSISTENT_SUMMARIES;
+    if (previous && previous.size === map.size) {
+      let same = true;
+      for (const [id, next] of map) {
+        const old = previous.get(id);
+        if (!old || !samePersistentSummaryEntry(old, next)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    return map;
+  });
+}
+
+function singleTrackerDisplayName(
+  persistentId: string,
+  entry: PersistentTrackerEntry | undefined,
+  trackerDetails: TrackerDetailsLookup | undefined,
+  t: Translate,
+): string {
+  if (!entry) return persistentId;
+  const details = trackerDetails?.(entry.key);
+  return details?.name
+    || (entry.row.assignedBone
+      ? trackerBoneLabel(t, entry.row.assignedBone)
+      : trackerName(entry.row, details, t));
+}
+
+function summarizeBatchPowerResult(
+  results: readonly DeviceActionResult[],
+  total: number,
+  actionLabel: string,
+  t: Translate,
+): PowerFeedback {
+  let okCount = 0;
+  let firstError: string | null = null;
+  for (const result of results) {
+    if ("Ok" in result) {
+      okCount++;
+    } else if (firstError === null) {
+      firstError = formatDeviceActionError(result.Err, t);
+    }
+  }
+  if (okCount === total && firstError === null) {
+    return { kind: "ok", text: t("devices-batch-sent-count", { action: actionLabel, count: total }) };
+  }
+  if (okCount > 0) {
+    const summary = t("devices-batch-partial-failure", { action: actionLabel, ok: okCount, total });
+    return { kind: "error", text: firstError ? `${summary} ${firstError}` : summary };
+  }
+  return { kind: "error", text: firstError ?? formatDeviceActionError(new Error(""), t) };
+}
+
 function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
   const chartOpen = signal(false);
+  const pendingAction = signal<ReceiverPowerAction | null>(null);
+  const feedback = signal<PowerFeedback | null>(null);
+  let mounted = true;
+  let confirming = false;
+  cleanup(() => { mounted = false; });
+
+  effect(() => {
+    if (feedback()?.kind !== "ok") return;
+    const timer = setTimeout(() => feedback.set(null), 4000);
+    cleanup(() => clearTimeout(timer));
+  });
+
   const collapseLabel = () => props.store.t(props.collapsed ? "tracker-connection-expand" : "tracker-connection-collapse");
   const stickyStyle = (): ViewStyle | undefined => (
     props.sticky ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined
   );
+  const receiverId = () => props.group.dongleId ?? props.group.id;
+  const rx = computed(() => {
+    const dongleId = props.group.dongleId;
+    if (!dongleId) return undefined;
+    return findManagedReceiver(props.store.deviceMgmt?.snapshot(), dongleId);
+  });
+  const canSleep = () => Boolean(rx()?.online && rx()?.capabilities.remoteTrackerCommands.womSleep);
+  const canShutdown = () => Boolean(rx()?.online && rx()?.capabilities.remoteTrackerCommands.shutdown);
+  const hasPowerControls = () => canSleep() || canShutdown();
+  const fallbackSummaries = props.persistentSummaries
+    ? undefined
+    : createStablePersistentSummaries(props.store, () => hasPowerControls() && (!props.active || props.active()));
+  const summariesByPersistentId = props.persistentSummaries ?? fallbackSummaries!;
+
+  function collectTargets(action: ReceiverPowerAction): readonly WirelessTarget[] {
+    const receiver = rx();
+    const snapshot = props.group.dongleId ? props.store.deviceMgmt?.snapshot() : undefined;
+    if (!receiver?.online || !snapshot) return EMPTY_WIRELESS_TARGETS;
+    const byPersistentId = summariesByPersistentId();
+    return collectReceiverWirelessTargets(
+      receiver,
+      snapshot.trackers,
+      (persistentId) => byPersistentId.get(persistentId)?.row,
+      action,
+    );
+  }
+
+  const sleepTargets = computed(() => (canSleep() ? collectTargets("enterWomSleep") : EMPTY_WIRELESS_TARGETS));
+  const shutdownTargets = computed(() => (canShutdown() ? collectTargets("shutdown") : EMPTY_WIRELESS_TARGETS));
+  const busy = () => pendingAction() !== null;
+  const sleepTooltip = () => props.store.t("home-receiver-sleep-all-tooltip", { count: sleepTargets().length });
+  const shutdownTooltip = () => props.store.t("home-receiver-shutdown-all-tooltip", { count: shutdownTargets().length });
+
+  async function triggerPower(action: ReceiverPowerAction) {
+    if (confirming || pendingAction() !== null) return;
+    const controller = props.store.deviceMgmt;
+    if (!controller) return;
+    const frozen = action === "enterWomSleep" ? sleepTargets() : shutdownTargets();
+    if (frozen.length === 0) return;
+
+    const singleName = frozen.length === 1
+      ? singleTrackerDisplayName(
+        frozen[0]!.wireless.persistentId,
+        summariesByPersistentId().get(frozen[0]!.wireless.persistentId),
+        props.trackerDetails,
+        props.store.t,
+      )
+      : undefined;
+
+    confirming = true;
+    let confirmed = false;
+    try {
+      confirmed = await confirmReceiverPowerAction({
+        t: props.store.t,
+        action,
+        count: frozen.length,
+        singleName,
+        receiverName: props.group.label,
+      });
+    } catch (cause) {
+      if (mounted) feedback.set({ kind: "error", text: formatDeviceActionError(cause, props.store.t) });
+      return;
+    } finally {
+      confirming = false;
+    }
+    if (!confirmed || !mounted) return;
+
+    const liveTargets = action === "enterWomSleep" ? sleepTargets() : shutdownTargets();
+    if (
+      controller !== props.store.deviceMgmt
+      || !frozen.every((target) => liveTargets.some((live) => sameWirelessTarget(target, live)))
+    ) {
+      feedback.set({ kind: "error", text: props.store.t("devices-error-changed") });
+      return;
+    }
+
+    pendingAction.set(action);
+    feedback.set(null);
+    try {
+      const results = await controller.executeBatchActions(frozen, action);
+      if (!mounted) return;
+      const actionLabel = props.store.t(action === "shutdown" ? "devices-shutdown" : "devices-sleep");
+      feedback.set(summarizeBatchPowerResult(results, frozen.length, actionLabel, props.store.t));
+    } catch (cause) {
+      if (!mounted) return;
+      feedback.set({ kind: "error", text: formatDeviceActionError(cause, props.store.t) });
+    } finally {
+      if (mounted) pendingAction.set(null);
+    }
+  }
 
   return (
     <View testID={props.testID} class="gap-1">
@@ -890,6 +1128,38 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
         </If>
         <If when={!props.compact}>
           <View class="min-w-3 flex-1 border-t border-dashed border-border" />
+        </If>
+        <If when={hasPowerControls()}>
+          <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
+            <If when={canSleep()}>
+              <IconButton
+                size="sm"
+                class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
+                icon="moon"
+                iconTone="warning-text"
+                testID={`home-receiver-sleep-${receiverId()}`}
+                busy={pendingAction() === "enterWomSleep"}
+                disabled={busy() || sleepTargets().length === 0}
+                accessibilityLabel={sleepTooltip()}
+                tooltip={<Tooltip label={sleepTooltip()} />}
+                onPress={() => { void triggerPower("enterWomSleep"); }}
+              />
+            </If>
+            <If when={canShutdown()}>
+              <IconButton
+                size="sm"
+                class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
+                icon="power"
+                iconTone="destructive"
+                testID={`home-receiver-shutdown-${receiverId()}`}
+                busy={pendingAction() === "shutdown"}
+                disabled={busy() || shutdownTargets().length === 0}
+                accessibilityLabel={shutdownTooltip()}
+                tooltip={<Tooltip label={shutdownTooltip()} />}
+                onPress={() => { void triggerPower("shutdown"); }}
+              />
+            </If>
+          </View>
         </If>
         <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
           <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
@@ -917,6 +1187,37 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
           </If>
         </View>
       </View>
+      <If when={feedback()}>
+        {(notice) => (
+          <View
+            testID={`home-receiver-feedback-${receiverId()}`}
+            class="flex-row items-center gap-1.5 rounded-md bg-secondary/50 px-2 py-1"
+            style={stickyStyle()}
+          >
+            <Icon
+              name={notice().kind === "error" ? "alert-circle" : "check"}
+              size={14}
+              tone={notice().kind === "error" ? "destructive" : "success"}
+            />
+            <Text
+              role={notice().kind === "error" ? "alert" : undefined}
+              class={`min-w-0 flex-1 text-(length:--type-xs) ${notice().kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+            >
+              {notice().text}
+            </Text>
+            <If when={notice().kind === "error"}>
+              <IconButton
+                size="sm"
+                icon="close"
+                testID={`home-receiver-feedback-dismiss-${receiverId()}`}
+                accessibilityLabel={props.store.t("devices-dismiss")}
+                tooltip={<Tooltip label={props.store.t("devices-dismiss")} />}
+                onPress={() => feedback.set(null)}
+              />
+            </If>
+          </View>
+        )}
+      </If>
       <If when={remoteReceiver(props.store.hidForward?.status(), props.group.dongleId)}>
         {(device) => (
           <View class="min-w-0 pl-1" style={stickyStyle()}>
@@ -957,6 +1258,10 @@ export interface ReceiverSummarySectionProps {
 
 export function ReceiverSummarySection(props: ReceiverSummarySectionProps) {
   const compact = () => props.router.breakpoints().compactShell;
+  const persistentSummaries = createStablePersistentSummaries(
+    props.store,
+    () => (!props.active || props.active()) && hasCapablePowerReceiver(props.store),
+  );
   return (
     <View testID="home-body-part-receivers" class="gap-2 pt-1">
       <View class="flex-row items-center gap-2">
@@ -975,6 +1280,7 @@ export function ReceiverSummarySection(props: ReceiverSummarySectionProps) {
               group={group()}
               trackerDetails={props.trackerDetails}
               active={props.active}
+              persistentSummaries={persistentSummaries}
               compact={compact()}
             />
           )}
@@ -1005,6 +1311,7 @@ function TrackerGroupSection(props: GroupProps) {
       group={props.group}
       trackerDetails={props.trackerDetails}
       active={props.active}
+      persistentSummaries={props.persistentSummaries}
       compact={props.compact}
       sticky={props.table}
       viewportWidth={props.viewportWidth}
@@ -1369,6 +1676,11 @@ export function TrackerTable(props: TrackerTableProps) {
     }
   }
 
+  const persistentSummaries = createStablePersistentSummaries(
+    props.store,
+    () => (!props.active || props.active()) && hasCapablePowerReceiver(props.store),
+  );
+
   function Groups(): JSX.Element {
     return (
       <Each of={props.groups} key={(group) => group.id}>
@@ -1381,6 +1693,7 @@ export function TrackerTable(props: TrackerTableProps) {
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
             active={props.active}
+            persistentSummaries={persistentSummaries}
             viewportWidth={width()}
             collapsed={collapsed().has(group().id)} onToggle={() => toggle(group().id)}
           />
