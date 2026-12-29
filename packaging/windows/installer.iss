@@ -85,6 +85,25 @@ Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -Exe
 [Code]
 const
   FirewallRulesRegKey = 'SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules';
+  WM_QUERYENDSESSION = $0011;
+  WM_ENDSESSION = $0016;
+  ENDSESSION_CLOSEAPP = $00000001;
+  SMTO_ABORTIFHUNG = $0002;
+  GW_CHILD = 5;
+  GW_HWNDNEXT = 2;
+
+type
+  TDwordArray = array of DWORD;
+  THwndArray = array of HWND;
+
+function GetDesktopWindow: HWND;
+  external 'GetDesktopWindow@user32.dll stdcall';
+function GetWindow(hWnd: HWND; uCmd: UINT): HWND;
+  external 'GetWindow@user32.dll stdcall';
+function GetWindowThreadProcessId(hWnd: HWND; var lpdwProcessId: DWORD): DWORD;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function SendMessageTimeoutW(hWnd: HWND; Msg: UINT; wParam: LongInt; lParam: LongInt; fuFlags, uTimeout: UINT; var lpdwResult: DWORD): DWORD;
+  external 'SendMessageTimeoutW@user32.dll stdcall';
 
 var
   AppWasRunning, SaveKeep, SteamVrChecked, SteamVrRunningCache, FirewallConfiguredCache: Boolean;
@@ -172,23 +191,193 @@ begin
   Result := SaveKeep;
 end;
 
+function QueryProcessIdsForExe(const Name, FullPath: String; ExcludeOverlay: Boolean; var Pids: TDwordArray): Integer;
+var
+  Locator, Services, Processes, Proc: Variant;
+  EscapedPath, CmdLine: String;
+  I, Count: Integer;
+begin
+  Result := 0;
+  SetArrayLength(Pids, 0);
+  EscapedPath := FullPath;
+  StringChangeEx(EscapedPath, '\', '\\', True);
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Services.ExecQuery('SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name="' + Name + '" AND ExecutablePath="' + EscapedPath + '"');
+    Count := Processes.Count;
+    for I := 0 to Count - 1 do
+    begin
+      Proc := Processes.ItemIndex(I);
+      if ExcludeOverlay then
+      begin
+        CmdLine := '';
+        if (not VarIsNull(Proc.CommandLine)) and (not VarIsEmpty(Proc.CommandLine)) then
+          CmdLine := Lowercase(String(Proc.CommandLine));
+        if Pos('--overlay', CmdLine) > 0 then
+          Continue;
+      end;
+      if (not VarIsNull(Proc.ProcessId)) and (not VarIsEmpty(Proc.ProcessId)) then
+      begin
+        SetArrayLength(Pids, Result + 1);
+        Pids[Result] := StrToIntDef(String(Proc.ProcessId), 0);
+        if Pids[Result] <> 0 then
+          Result := Result + 1
+        else
+          SetArrayLength(Pids, Result);
+      end;
+    end;
+  except
+    Log('Cannot query running processes for ' + FullPath + ': ' + GetExceptionMessage);
+  end;
+end;
+
 function InstalledAppRunning: Boolean;
 var
-  Locator, Services, Processes: Variant;
-  Exe: String;
+  Pids: TDwordArray;
 begin
   Result := False;
   if not IsUpgrade then
     Exit;
-  Exe := ExpandConstant('{app}\@AppName@.exe');
-  StringChangeEx(Exe, '\', '\\', True);
+  Result := QueryProcessIdsForExe('@AppName@.exe', ExpandConstant('{app}\@AppName@.exe'), True, Pids) > 0;
+end;
+
+function HasNoCloseApplicationsSwitch: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/NOCLOSEAPPLICATIONS') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function PidInArray(const Pid: DWORD; const Pids: TDwordArray): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to GetArrayLength(Pids) - 1 do
+  begin
+    if Pids[I] = Pid then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+procedure RequestGracefulCloseForPids(const Pids: TDwordArray);
+var
+  Wnd: HWND;
+  Wnds: THwndArray;
+  Pid, Res: DWORD;
+  I, Count: Integer;
+begin
+  if GetArrayLength(Pids) = 0 then
+    Exit;
+  // Snapshot every top-level window of each target PID first so destroying a window
+  // during `WM_ENDSESSION` cannot truncate `GW_HWNDNEXT` traversal, and helper windows
+  // such as Default IME cannot shadow the real application window.
+  SetArrayLength(Wnds, 0);
+  Count := 0;
+  Wnd := GetWindow(GetDesktopWindow, GW_CHILD);
+  while Wnd <> 0 do
+  begin
+    Pid := 0;
+    GetWindowThreadProcessId(Wnd, Pid);
+    if (Pid <> 0) and PidInArray(Pid, Pids) then
+    begin
+      SetArrayLength(Wnds, Count + 1);
+      Wnds[Count] := Wnd;
+      Count := Count + 1;
+    end;
+    Wnd := GetWindow(Wnd, GW_HWNDNEXT);
+  end;
+  for I := 0 to Count - 1 do
+  begin
+    Res := 0;
+    if (SendMessageTimeoutW(Wnds[I], WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 3000, Res) <> 0) and (Res <> 0) then
+      SendMessageTimeoutW(Wnds[I], WM_ENDSESSION, 1, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 5000, Res);
+  end;
+end;
+
+procedure TerminateProcessesForExe(const Name, FullPath: String);
+var
+  Locator, Services, Processes, Proc: Variant;
+  EscapedPath: String;
+  I, Count: Integer;
+begin
+  EscapedPath := FullPath;
+  StringChangeEx(EscapedPath, '\', '\\', True);
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Services := Locator.ConnectServer('', 'root\CIMV2');
-    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="@AppName@.exe" AND ExecutablePath="' + Exe + '"');
-    Result := Processes.Count > 0;
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="' + Name + '" AND ExecutablePath="' + EscapedPath + '"');
+    Count := Processes.Count;
+    for I := 0 to Count - 1 do
+    begin
+      Proc := Processes.ItemIndex(I);
+      try
+        Proc.Terminate();
+      except
+        Log('Failed to terminate process ' + FullPath + ': ' + GetExceptionMessage);
+      end;
+    end;
   except
-    Log('Cannot determine whether @AppName@ is running: ' + GetExceptionMessage);
+    Log('Cannot terminate remaining processes for ' + FullPath + ': ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CloseInstalledAppProcesses;
+var
+  AppExe, OverlayExe: String;
+  MainPids, AppPids, OverlayPids: TDwordArray;
+  Attempt, OverlayOnlyChecks: Integer;
+begin
+  if not IsUpgrade then
+    Exit;
+  AppExe := ExpandConstant('{app}\@AppName@.exe');
+  OverlayExe := ExpandConstant('{app}\dangofbt-overlay.exe');
+  if (QueryProcessIdsForExe('@AppName@.exe', AppExe, False, AppPids) = 0) and
+     (QueryProcessIdsForExe('dangofbt-overlay.exe', OverlayExe, False, OverlayPids) = 0) then
+    Exit;
+
+  // Ask the installed GUI app (and any Restart-Manager-aware overlay helper) to exit cleanly
+  // before falling back to terminating lingering helpers from older installs.
+  RequestGracefulCloseForPids(AppPids);
+  RequestGracefulCloseForPids(OverlayPids);
+
+  OverlayOnlyChecks := 0;
+  for Attempt := 1 to 16 do
+  begin
+    Sleep(250);
+    if (QueryProcessIdsForExe('@AppName@.exe', AppExe, False, AppPids) = 0) and
+       (QueryProcessIdsForExe('dangofbt-overlay.exe', OverlayExe, False, OverlayPids) = 0) then
+      Exit;
+    // Once the main desktop app has exited cleanly, give lingering overlay helpers at most
+    // ~1 s to finish OpenVR teardown before terminating them so upgrades stay snappy.
+    if QueryProcessIdsForExe('@AppName@.exe', AppExe, True, MainPids) = 0 then
+    begin
+      OverlayOnlyChecks := OverlayOnlyChecks + 1;
+      if OverlayOnlyChecks >= 4 then
+        Break;
+    end;
+  end;
+
+  TerminateProcessesForExe('@AppName@.exe', AppExe);
+  TerminateProcessesForExe('dangofbt-overlay.exe', OverlayExe);
+  for Attempt := 1 to 12 do
+  begin
+    Sleep(150);
+    if (QueryProcessIdsForExe('@AppName@.exe', AppExe, False, AppPids) = 0) and
+       (QueryProcessIdsForExe('dangofbt-overlay.exe', OverlayExe, False, OverlayPids) = 0) then
+      Exit;
   end;
 end;
 
@@ -221,6 +410,8 @@ begin
   AppWasRunning := not IsAppUpdate and InstalledAppRunning;
   SaveKeep := not IsAppUpdate and (not IsUpgrade or not IsSteamVrRunning or
     (Pos('steamvr_keep', Lowercase(ExpandConstant('{param:TASKS|},{param:MERGETASKS|}'))) > 0));
+  if (not IsAppUpdate) and (not HasNoCloseApplicationsSwitch) then
+    CloseInstalledAppProcesses;
 end;
 
 function GetAdminSetupParams(Param: String): String;

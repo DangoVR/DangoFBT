@@ -24,8 +24,15 @@ use dangofbt_steamvr::steamvr_status::steamvr_process_pid;
 use dangofbt_steamvr::steamvr_status::{OpenVrStartup, try_openvr_start};
 #[cfg(windows)]
 use windows::Win32::{
-    Foundation::HANDLE,
-    System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState},
+    Foundation::{CloseHandle, HANDLE},
+    System::{
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        },
+        Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState},
+    },
 };
 
 #[cfg(windows)]
@@ -639,8 +646,52 @@ enum BodyInputEvent {
     Tape { id: u64, held: bool },
 }
 
+#[cfg(windows)]
+struct ChildJob(HANDLE);
+
+#[cfg(windows)]
+impl ChildJob {
+    fn bind(child: &Child) -> Option<Self> {
+        // SAFETY: Creates an anonymous Job Object with `KILL_ON_JOB_CLOSE` and assigns
+        // `child` to it so the overlay helper cannot outlive the parent desktop process.
+        unsafe {
+            let job = CreateJobObjectW(None, None).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let info_size =
+                u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .expect("job info size fits u32");
+            if SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                info_size,
+            )
+            .is_err()
+                || AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())).is_err()
+            {
+                let _ = CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ChildJob {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an owned Job Object handle created by `CreateJobObjectW`.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 struct OverlayProcess {
     child: Child,
+    #[cfg(windows)]
+    _job: Option<ChildJob>,
     body_events: VecDeque<BodyInputEvent>,
     partial: Vec<u8>,
     window: Option<window::WindowRestore>,
@@ -654,11 +705,16 @@ impl OverlayProcess {
     fn spawn(mut command: Command) -> io::Result<Self> {
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        #[cfg(windows)]
+        let _job = ChildJob::bind(&child);
         let process = Self {
-            child: command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()?,
+            child,
+            #[cfg(windows)]
+            _job,
             partial: Vec::new(),
             body_events: VecDeque::new(),
             window: None,

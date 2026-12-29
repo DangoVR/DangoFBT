@@ -82,7 +82,11 @@ pub extern "C" fn dangofbt_main() -> i32 {
         dangofbt_steamvr_nshm::registry(),
     ]);
     nsh_platform_windows::set_components(dangofbt_viewport_nshm::register_windows_components);
-    i32::from(nsh_windows_app::main() != std::process::ExitCode::SUCCESS)
+    let code = i32::from(nsh_windows_app::main() != std::process::ExitCode::SUCCESS);
+    // Ensure background tracking server and overlay helper finish tearing down even if
+    // `WM_ENDSESSION` outran NSH's 200 ms JS quit listener window.
+    let _ = runtime_singleton::shutdown_runtime();
+    code
 }
 
 #[cfg(test)]

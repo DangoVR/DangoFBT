@@ -14,6 +14,8 @@ mod feed;
 mod panel;
 #[cfg(all(feature = "panel", any(windows, target_os = "linux", test)))]
 mod runtime;
+#[cfg(all(feature = "panel", windows))]
+mod session;
 #[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
 mod steamvr;
 

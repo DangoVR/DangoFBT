@@ -244,6 +244,10 @@ fn present(
     centered: bool,
     desktop_pid: Option<u32>,
 ) -> Result<Exit, String> {
+    #[cfg(windows)]
+    let session = live
+        .is_some()
+        .then(|| crate::session::SessionWatcher::start(std::thread::current()));
     let mut desktop = desktop_pid.map(Desktop::new).transpose()?;
     let application = if live.is_some() {
         openvr_overlay::Application::Background
@@ -279,6 +283,13 @@ fn present(
     let mut blur_cancel = BlurCancel::default();
     let mut floating_input = FloatingInput::default();
     loop {
+        #[cfg(windows)]
+        if session
+            .as_ref()
+            .is_some_and(crate::session::SessionWatcher::is_ending)
+        {
+            return Ok(Exit::Finished);
+        }
         let quit_requested = body.quit_requested(&overlay);
         let now = Instant::now();
         let mut changed = started;
