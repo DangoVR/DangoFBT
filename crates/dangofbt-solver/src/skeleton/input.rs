@@ -221,9 +221,41 @@ impl Input {
                 .and_then(|p| source_at.0.checked_since(p.source_at.0))
                 .map_or(0.0, |dt| dt.as_secs_f32());
             let carryover = remap(options.smoothing_strength, 0.0, 1.0, 0.6, 0.92);
-            let interval = (pose_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
+            let mut interval = (pose_dt.min(MAX_INTERPOLATION_INTERVAL_SECS)
                 + previous.map_or(0.0, |p| p.remaining.min(0.9) * carryover))
             .max(0.0);
+            if bone == Bone::Head
+                && options.smoothing_strength > 0.0
+                && pose_dt > 0.0
+                && pose_dt <= 0.050
+                && let Some(prev) = previous
+                && let (Some(prev_target), Some(prev_running), Some(new_target)) =
+                    (prev.target.position, prev.running.position, target.position)
+            {
+                let raw_step = (new_target - prev_target).length();
+                let catchup = (new_target - prev_running).length();
+                // Slew sudden single-frame optical relock snaps (high velocity impulse in
+                // the 2.5-60 mm range) without lagging smooth fast squats or larger
+                // playspace shifts / VR teleports; existing remaining*carryover decays the
+                // slew naturally on subsequent samples.
+                if raw_step > 0.060 {
+                    interval = 0.0;
+                } else {
+                    let v_now = (new_target - prev_target).scale(pose_dt.max(0.001).recip());
+                    let v_prev = prev
+                        .from
+                        .and_then(|f| f.position)
+                        .filter(|_| prev.interval > 1e-4)
+                        .map_or(Vector::ZERO, |p| {
+                            (prev_target - p).scale(prev.interval.recip())
+                        });
+                    let dv = (v_now - v_prev).length();
+                    if raw_step > 0.0025 && dv > 1.5 && v_now.length() > 1.6 {
+                        let slew = (catchup / 2.2).clamp(0.012, 0.032);
+                        interval = interval.max(slew);
+                    }
+                }
+            }
             let prediction =
                 options.prediction_strength * 0.03 * if is_fast_arm(bone) { 1.4 } else { 1.0 };
 
@@ -302,7 +334,17 @@ impl Input {
                     let carryover_ratio = base_carryover * lead_scale;
                     let target_delta = prev.rot_target.inverse() * target.rotation;
                     let extrapolated = if rot_dt > 0.0 {
-                        let effective_dt = rot_dt.max(MIN_PREDICTION_DT_SECS);
+                        // Sustained >105 Hz streams (e.g. 200 Hz SlimeNRF HID) have less
+                        // interpolation lag and 2x higher finite-difference noise than 100 Hz;
+                        // floor their differentiation window smoothly up to 8 ms without
+                        // mistaking a single jittered 100 Hz timestamp for a high-rate stream.
+                        let arrival_dt =
+                            at.0.checked_since(prev.rot_start_at.0)
+                                .map_or(rot_dt, |dt| dt.as_secs_f32());
+                        let stream_dt = rot_dt.max(arrival_dt);
+                        let pred_dt_floor =
+                            remap(stream_dt, 0.0065, 0.0095, 0.008, MIN_PREDICTION_DT_SECS);
+                        let effective_dt = rot_dt.max(pred_dt_floor);
                         extrapolate_bounded(
                             target_delta,
                             prediction / effective_dt,
@@ -2190,5 +2232,150 @@ mod tests {
             }
             prev_hip = Some(cur);
         }
+    }
+
+    #[test]
+    fn head_position_slews_optical_relock_glitches_without_lagging_squats_or_teleports() {
+        let options = SkeletonOptions {
+            smoothing_strength: 0.15,
+            prediction_strength: 0.20,
+            ..SkeletonOptions::default()
+        };
+
+        // 1. Smooth fast squat (0.9 m/s), including an 8 ms packet gap: recovers to zero lag
+        // instead of self-perpetuating a slew interval.
+        let mut squat = Input::default();
+        let mut t_ms = 0_u64;
+        for step in 0..=150_u64 {
+            t_ms += if step == 0 {
+                0
+            } else if step == 20 {
+                8
+            } else {
+                2
+            };
+            let t = pose_time(t_ms);
+            let target = Position::new(0.0, 1.60 - 0.0009 * t_ms as f32, 0.0);
+            squat.set_time(t);
+            squat.set_position(target);
+            let out = squat.resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+            let lag = out.position.unwrap().distance(target);
+            if step > 0 && step < 20 {
+                assert!(lag < 1e-4, "step {step} smooth squat lagged by {lag:.4} m");
+            }
+            if step >= 45 {
+                assert!(
+                    lag < 5e-4,
+                    "step {step} post-gap smooth squat sustained lag {lag:.4} m"
+                );
+            }
+        }
+
+        // 2. Single-frame 15 mm optical relock impulse in 2 ms: slews smoothly across frames.
+        let mut glitch = Input::default();
+        let base = Position::new(0.0, 1.60, 0.0);
+        for step in 0..=5_u64 {
+            let t = pose_time(step * 2);
+            glitch.set_time(t);
+            glitch.set_position(base);
+            glitch.resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+        }
+        let snapped = Position::new(0.015, 1.60, 0.0);
+        let t_glitch = pose_time(12);
+        glitch.set_time(t_glitch);
+        glitch.set_position(snapped);
+        let first = glitch
+            .resample(t_glitch, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+            .position
+            .unwrap();
+        assert!(
+            first.distance(base) < 0.004,
+            "15 mm optical glitch was not slewed: first step {:.4} m",
+            first.distance(base)
+        );
+        let mut settled = first;
+        for step in 7..=35_u64 {
+            let t = pose_time(step * 2);
+            glitch.set_time(t);
+            glitch.set_position(snapped);
+            settled = glitch
+                .resample(t, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+                .position
+                .unwrap();
+        }
+        assert!(
+            settled.distance(snapped) < 0.0005,
+            "slewed optical glitch did not settle: remaining {:.4} m",
+            settled.distance(snapped)
+        );
+
+        // 3. Large 120 mm playspace teleport (> 60 mm) immediately (2 ms) after an active
+        // glitch slew drops carryover and snaps immediately.
+        let t_g2 = pose_time(72);
+        glitch.set_time(t_g2);
+        glitch.set_position(Position::new(0.030, 1.60, 0.0));
+        glitch.resample(t_g2, 0.002, Bone::Head, Orientation::IDENTITY, &options);
+        let teleported = Position::new(0.150, 1.60, 0.0);
+        let t_tp = pose_time(74);
+        glitch.set_time(t_tp);
+        glitch.set_position(teleported);
+        let tp_out = glitch
+            .resample(t_tp, 0.002, Bone::Head, Orientation::IDENTITY, &options)
+            .position
+            .unwrap();
+        assert!(
+            tp_out.distance(teleported) < 1e-4,
+            "large playspace teleport after glitch should snap immediately, lagged {:.4} m",
+            tp_out.distance(teleported)
+        );
+    }
+
+    #[test]
+    fn high_rate_200hz_prediction_limits_noise_amplification_while_preserving_100hz_lead() {
+        let options = SkeletonOptions {
+            smoothing_strength: 0.15,
+            prediction_strength: 0.20,
+            ..SkeletonOptions::default()
+        };
+
+        // 100 Hz steady stream keeps full 10 ms differentiation lead.
+        let mut slow = Input::default();
+        let omega = 2.0_f32; // rad/s
+        for step in 0..=10_u64 {
+            let t = pose_time(step * 10);
+            let target = yaw(omega * (step as f32 * 0.010));
+            slow.set_rotation(t, target);
+            slow.resample(t, 0.002, Bone::RightFoot, Orientation::IDENTITY, &options);
+        }
+        let slow_filter = slow.filter.as_ref().unwrap();
+        let slow_lead = slow_filter.rot_target.angle_between(slow_filter.predicted);
+
+        // 200 Hz stream with the same 0.5 deg single-packet jitter pulse amplifies less than
+        // an unclamped 5 ms derivative (8 ms floor cuts single-step gain by 5/8 = 37.5%).
+        let mut fast = Input::default();
+        for step in 0..=10_u64 {
+            let t = pose_time(step * 5);
+            let target = if step == 10 {
+                yaw(0.5_f32.to_radians())
+            } else {
+                Orientation::IDENTITY
+            };
+            fast.set_rotation(t, target);
+            fast.resample(t, 0.002, Bone::RightFoot, Orientation::IDENTITY, &options);
+        }
+        let fast_filter = fast.filter.as_ref().unwrap();
+        let fast_pulse_lead = fast_filter.rot_target.angle_between(fast_filter.predicted);
+        // Unclamped 5 ms step would yield (0.006 / 0.005) * 0.5 = 0.60 deg; 8 ms floor yields 0.375 deg.
+        let fast_deg = fast_pulse_lead.to_degrees();
+        assert!(
+            fast_deg > 0.30 && fast_deg < 0.42,
+            "200 Hz noise pulse lead out of floored range: {fast_deg:.3} deg"
+        );
+        // 100 Hz lead at 2 rad/s with 0.20 prediction (6 ms * 2x carryover ~= 12 ms) stays ~0.024 rad.
+        assert!(
+            slow_lead > 0.020 && slow_lead < 0.028,
+            "100 Hz steady lead drifted unexpectedly: {:.4} rad",
+            slow_lead
+        );
     }
 }
