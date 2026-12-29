@@ -1689,3 +1689,182 @@ fn single_leg_bend_half_kneeling_combined_shift_and_torso_boundary_stay_continuo
         phys_ankle.0[1]
     );
 }
+
+#[test]
+fn forward_ankle_shift_keeps_straight_leg_virtual_knee_non_inverted_and_continuous() {
+    let p = GameProportions {
+        torso_percent: 87,
+        ankle_height: Metres(-0.032),
+        ankle_shift: Metres(0.024),
+        ..Default::default()
+    };
+
+    for (label, torso, support) in [
+        ("lying_straight", [-FRAC_PI_2; 4], [FREE; 2]),
+        ("standing_straight", [0.0; 4], [PLANTED; 2]),
+    ] {
+        let mut prev_dir: Option<Vector<WorldSpace>> = None;
+        for step in 0..=40 {
+            let knee_flex_deg = step as f32 * 0.5;
+            let bones = rig(torso, [[0.0, -knee_flex_deg.to_radians()]; 2], 0.0);
+            let pose = game_pose(&bones, [None; 2], support, p);
+            let [socket, limb_knee, ankle] = pose.limbs[3].unwrap().unwrap();
+            let knee_tracker = pose.points[4].tail;
+            let foot_anchor = pose.points[2].head;
+            near(ankle.distance(foot_anchor), 0.0);
+
+            // Anatomical joint chain still applies ankle_height/ankle_shift along shin axes.
+            let expected_shift = bones[RightLowerLeg.index()]
+                .rotation
+                .rotate_vector(Vector::new(0.0, -0.032, -0.024));
+            let base_ankle = ankle + expected_shift.scale(-1.0);
+            assert!(
+                (limb_knee.distance(socket) - 0.4).abs() < 0.005
+                    && (base_ankle.distance(limb_knee) - 0.4).abs() < 0.005,
+                "{label} flex={knee_flex_deg}: limb lengths drifted"
+            );
+
+            // Virtual knee tracker must stay on the kneecap side of the hip->ankle chord.
+            let chord = (ankle - socket).normalize_or_zero();
+            let femur = knee_tracker - socket;
+            let radial = femur - chord.scale(femur.dot(chord));
+            let kneecap = bones[RightUpperLeg.index()]
+                .rotation
+                .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+            let cap_perp = (kneecap - chord.scale(kneecap.dot(chord))).normalize_or_zero();
+            let fwd = radial.dot(cap_perp);
+            assert!(
+                fwd >= -1e-4,
+                "{label} flex={knee_flex_deg}: virtual knee inverted behind chord ({fwd:.5} m)"
+            );
+            if radial.length() > 0.003 {
+                let dir = radial.normalize_or_zero();
+                if let Some(prev) = prev_dir {
+                    let swing = prev.dot(dir).clamp(-1.0, 1.0).acos().to_degrees();
+                    assert!(
+                        swing < 10.0,
+                        "{label} flex={knee_flex_deg}: virtual knee pole jumped {swing:.1} deg"
+                    );
+                }
+                prev_dir = Some(dir);
+            }
+        }
+    }
+
+    // Backward ankle_shift or loaded knee support leaves the virtual knee equal to limb_knee.
+    let straight_bones = rig([0.0; 4], [[0.0, 0.0]; 2], 0.0);
+    let neg_shift = game_pose(
+        &straight_bones,
+        [None; 2],
+        [PLANTED; 2],
+        GameProportions {
+            ankle_shift: Metres(-0.024),
+            ..Default::default()
+        },
+    );
+    let [_, neg_limb_knee, _] = neg_shift.limbs[3].unwrap().unwrap();
+    near(neg_shift.points[4].tail.distance(neg_limb_knee), 0.0);
+
+    let kneel_bones = rig([0.0; 4], [[0.0, -FRAC_PI_2]; 2], 0.0);
+    let kneel_pose = game_pose(
+        &kneel_bones,
+        [None; 2],
+        [GameSupport {
+            foot: 0.0,
+            knee: 1.0,
+        }; 2],
+        p,
+    );
+    let [_, kneel_limb_knee, _] = kneel_pose.limbs[3].unwrap().unwrap();
+    near(kneel_pose.points[4].tail.distance(kneel_limb_knee), 0.0);
+
+    // Small forward ankle_shift (+4 mm) must also stay non-inverted on a straight leg.
+    let small_shift = game_pose(
+        &straight_bones,
+        [None; 2],
+        [PLANTED; 2],
+        GameProportions {
+            ankle_shift: Metres(0.004),
+            ..Default::default()
+        },
+    );
+    let [ss_socket, _, ss_ankle] = small_shift.limbs[3].unwrap().unwrap();
+    let ss_chord = (ss_ankle - ss_socket).normalize_or_zero();
+    let ss_femur = small_shift.points[4].tail - ss_socket;
+    let ss_radial = ss_femur - ss_chord.scale(ss_femur.dot(ss_chord));
+    let ss_cap = straight_bones[RightUpperLeg.index()]
+        .rotation
+        .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+    let ss_cap_perp = (ss_cap - ss_chord.scale(ss_cap.dot(ss_chord))).normalize_or_zero();
+    assert!(
+        ss_radial.dot(ss_cap_perp) >= -1e-4,
+        "small +4 mm ankle_shift inverted straight knee ({:.5} m)",
+        ss_radial.dot(ss_cap_perp)
+    );
+
+    // Deep knee flexion (140..165 deg) with ankle_shift must never jump or activate
+    // straight-leg compensation when the hip-ankle chord crosses the kneecap axis.
+    let mut prev_deep_knee: Option<Position> = None;
+    for step in 0..=50 {
+        let flex_deg = 140.0 + step as f32 * 0.5;
+        let deep = rig([0.0; 4], [[0.0, -flex_deg.to_radians()]; 2], 0.0);
+        let pose = game_pose(&deep, [None; 2], [FREE; 2], p);
+        let [_, limb_knee, _] = pose.limbs[3].unwrap().unwrap();
+        let knee_tracker = pose.points[4].tail;
+        near(knee_tracker.distance(limb_knee), 0.0);
+        if let Some(prev) = prev_deep_knee {
+            assert!(
+                knee_tracker.distance(prev) < 0.005,
+                "deep flexion {flex_deg} deg jumped {:.4} m",
+                knee_tracker.distance(prev)
+            );
+        }
+        prev_deep_knee = Some(knee_tracker);
+    }
+
+    // Opposing touching soles (butterfly) stay paired when ankle_height shifts along shin.
+    let touching = butterfly(0.0);
+    let bf_pose = game_pose(
+        &touching,
+        [None; 2],
+        [FREE; 2],
+        GameProportions {
+            ankle_height: Metres(0.05),
+            ..Default::default()
+        },
+    );
+    let [_, _, bf_l] = bf_pose.limbs[2].unwrap().unwrap();
+    let [_, _, bf_r] = bf_pose.limbs[3].unwrap().unwrap();
+    let phys_gap = touching[LeftLowerLeg.index()]
+        .tail
+        .distance(touching[RightLowerLeg.index()].tail);
+    assert!(
+        (bf_l.distance(bf_r) - phys_gap).abs() < 0.005,
+        "butterfly soles separated under ankle_height: game={:.4} phys={phys_gap:.4}",
+        bf_l.distance(bf_r)
+    );
+
+    // Leg::bend stays continuous as hip_percent moves relative reach across adjustment = 0..3 mm.
+    let straight = rig([0.0; 4], [[0.0, -0.015]; 2], 0.0);
+    let mut prev_knee: Option<Position> = None;
+    for pct in [100_u8, 101, 102, 103] {
+        let pose = game_pose(
+            &straight,
+            [None; 2],
+            [PLANTED; 2],
+            GameProportions {
+                hip_percent: pct,
+                ..Default::default()
+            },
+        );
+        let knee = pose.points[4].tail;
+        if let Some(prev) = prev_knee {
+            assert!(
+                knee.distance(prev) < 0.005,
+                "hip_percent={pct}: discontinuous knee jump {:.4} m",
+                knee.distance(prev)
+            );
+        }
+        prev_knee = Some(knee);
+    }
+}

@@ -126,6 +126,7 @@ struct Leg {
     thigh: Span,
     unshifted_thigh_len: f32,
     shin: Span,
+    shin_offset: Span,
     phys_knee: Position,
     phys_ankle: Position,
     knee: Position,
@@ -150,7 +151,9 @@ fn sole_pair_adjustment(legs: &[Leg; 2], left: &BoneState, right: &BoneState) ->
     let up = |foot: &BoneState| foot.rotation.rotate_vector(Vector::Y);
     let facing = smoothstep(-0.5, -0.9, up(left).dot(up(right)));
     let weight = facing * smoothstep(release, 0.015, gap_sq.sqrt());
-    let [l, r] = legs.each_ref().map(|leg| leg.socket + leg.thigh + leg.shin);
+    let [l, r] = legs
+        .each_ref()
+        .map(|leg| leg.socket + leg.thigh + leg.shin + leg.shin_offset);
     let measured = legs[1].phys_ankle - legs[0].phys_ankle;
     ((r - l) - measured).scale(0.5 * weight)
 }
@@ -206,7 +209,7 @@ impl GamePose {
                 lower
                     .rotation
                     .rotate_vector(Vector::new(0.0, ankle_up, -p.ankle_shift.0));
-            let shin = shin - shin_up.scale(b * scale) + shin_offset;
+            let shin = shin - shin_up.scale(b * scale);
             let effective_shift =
                 shift * (1.0 - fold_weight(thigh, shin)) * (1.0 - support[i].knee);
             let socket = upper.head - hip.tail;
@@ -216,10 +219,11 @@ impl GamePose {
                 thigh: thigh + thigh_up.scale(effective_shift),
                 unshifted_thigh_len,
                 shin: shin - shin_up.scale(effective_shift),
+                shin_offset,
                 phys_knee: upper.tail,
                 phys_ankle: lower.tail,
                 knee: upper.tail + torso_delta,
-                ankle: lower.tail + torso_delta + shin_offset,
+                ankle: lower.tail + torso_delta,
                 support: support[i],
                 seated_hug: seated_hug_weight(upper, lower),
             }
@@ -237,6 +241,7 @@ impl GamePose {
             } else {
                 Span::ZERO
             };
+            let mut fractions = [1.0_f32; 2];
             let mut chains: [[Position; 3]; 2] = std::array::from_fn(|i| {
                 let upper = self.points[3 + i];
                 if !leg_valid[i] {
@@ -244,6 +249,7 @@ impl GamePose {
                 }
                 let placed = legs[i].place(hip.tail, if i == 0 { pair } else { pair.scale(-1.0) });
                 let t = placed.fraction;
+                fractions[i] = t;
                 let [socket, knee, ankle] = placed.joints;
                 [
                     upper.head.lerp(socket, t),
@@ -252,15 +258,24 @@ impl GamePose {
                 ]
             });
             if leg_valid[0] && leg_valid[1] {
-                apply_leg_separation(&mut chains, &legs, hip);
+                apply_leg_separation(&mut chains, &legs, fractions, hip);
             }
-            for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
+            for (i, [socket, knee, base_ankle]) in chains.into_iter().enumerate() {
                 if !leg_valid[i] {
                     self.limbs[2 + i] = Err(ArmReachError::Ambiguous);
                     continue;
                 }
+                let ankle = base_ankle + legs[i].shin_offset.scale(fractions[i]);
+                let knee_target = stabilize_knee_target(
+                    socket,
+                    knee,
+                    base_ankle,
+                    ankle,
+                    legs[i].kneecap,
+                    legs[i].support.knee,
+                );
                 let upper = self.points[3 + i];
-                self.points[3 + i] = redirected(upper, socket, knee);
+                self.points[3 + i] = redirected(upper, socket, knee_target);
                 self.limbs[2 + i] = Ok(Some([socket, knee, ankle]));
                 let foot = &mut self.points[1 + i];
                 foot.tail = ankle + (foot.tail - foot.head);
@@ -352,10 +367,19 @@ impl GamePose {
                 legs[i].phys_ankle.lerp(ankle, t),
             ]
         });
-        apply_leg_separation(&mut chains, &legs, hip);
-        for (i, [socket, knee, ankle]) in chains.into_iter().enumerate() {
+        apply_leg_separation(&mut chains, &legs, [t, t], hip);
+        for (i, [socket, knee, base_ankle]) in chains.into_iter().enumerate() {
+            let ankle = base_ankle + legs[i].shin_offset.scale(t);
+            let knee_target = stabilize_knee_target(
+                socket,
+                knee,
+                base_ankle,
+                ankle,
+                legs[i].kneecap,
+                legs[i].support.knee,
+            );
             let upper = self.points[3 + i];
-            self.points[3 + i] = redirected(upper, socket, knee);
+            self.points[3 + i] = redirected(upper, socket, knee_target);
             self.limbs[2 + i] = Ok(Some([socket, knee, ankle]));
             let foot = &mut self.points[1 + i];
             foot.tail = ankle + (foot.tail - foot.head);
@@ -364,7 +388,73 @@ impl GamePose {
     }
 }
 
-fn apply_leg_separation(chains: &mut [[Position; 3]; 2], legs: &[Leg; 2], hip: &BoneState) {
+/// Keeps the virtual knee tracker target from falling behind the hip-to-ankle chord
+/// when a forward game `ankle_shift` moves the ankle ahead of a straight leg.
+fn stabilize_knee_target(
+    socket: Position,
+    knee: Position,
+    base_ankle: Position,
+    ankle: Position,
+    kneecap: Span,
+    knee_support: f32,
+) -> Position {
+    let delta_a = ankle - base_ankle;
+    if delta_a.length_sq() < 1e-10 || knee_support >= 1.0 {
+        return knee;
+    }
+    let c0 = base_ankle - socket;
+    let c1 = ankle - socket;
+    let c0_len_sq = c0.length_sq();
+    let c1_len_sq = c1.length_sq();
+    if c0_len_sq < 1e-6 || c1_len_sq < 1e-6 {
+        return knee;
+    }
+    let femur = knee - socket;
+    let tibia = base_ankle - knee;
+    let femur_dir = femur.normalize_or_zero();
+    let tibia_dir = tibia.normalize_or_zero();
+    // Only apply on genuinely extended legs; deep knee flexion must never activate
+    // straight-leg compensation even if the hip-ankle chord crosses the kneecap axis.
+    let ext_w = smoothstep(0.75, 0.94, femur_dir.dot(tibia_dir));
+    if ext_w <= 0.0 {
+        return knee;
+    }
+    let q = (femur.dot(c0) / c0_len_sq).clamp(0.0, 1.0);
+    let r0 = femur - c0.scale(q);
+    let c1_dir = c1.scale(c1_len_sq.sqrt().recip());
+    let perp_shift = delta_a - c1_dir.scale(delta_a.dot(c1_dir));
+    let shift_at_knee = perp_shift.scale(q);
+    let shift_len_sq = shift_at_knee.length_sq();
+    if shift_len_sq < 1e-10 {
+        return knee;
+    }
+    let cap_proj = kneecap - c1_dir.scale(kneecap.dot(c1_dir));
+    let cap_len = cap_proj.length();
+    let cap_w = smoothstep(0.15, 0.40, cap_len);
+    if cap_w <= 0.0 {
+        return knee;
+    }
+    let cap_perp = cap_proj.scale(cap_len.recip());
+    let fwd0 = r0.dot(cap_perp);
+    let erode = shift_at_knee.dot(cap_perp);
+    if erode <= 0.0 {
+        return knee;
+    }
+    let straight_w = smoothstep(0.065, 0.025, fwd0.max(0.0));
+    let erode_dir_w = smoothstep(0.0, 0.25, erode / shift_len_sq.sqrt());
+    let weight = (1.0 - knee_support.clamp(0.0, 1.0)) * ext_w * cap_w * straight_w * erode_dir_w;
+    if weight <= 0.0 {
+        return knee;
+    }
+    knee + shift_at_knee.scale(weight)
+}
+
+fn apply_leg_separation(
+    chains: &mut [[Position; 3]; 2],
+    legs: &[Leg; 2],
+    fractions: [f32; 2],
+    hip: &BoneState,
+) {
     let hip_right = hip.rotation.rotate_vector(Vector::X);
     let phys_ksep = hip_right.dot(legs[1].phys_knee - legs[0].phys_knee);
     let game_ksep = hip_right.dot(chains[1][1] - chains[0][1]);
@@ -377,7 +467,8 @@ fn apply_leg_separation(chains: &mut [[Position; 3]; 2], legs: &[Leg; 2], hip: &
     }
     let phys_adiff = legs[1].phys_ankle - legs[0].phys_ankle;
     let phys_asep = hip_right.dot(phys_adiff);
-    let game_asep = hip_right.dot(chains[1][2] - chains[0][2]);
+    let eff_ankle = |i: usize| chains[i][2] + legs[i].shin_offset.scale(fractions[i]);
+    let game_asep = hip_right.dot(eff_ankle(1) - eff_ankle(0));
     let sagittal = (phys_adiff - hip_right.scale(phys_asep)).length();
     let proximity = smoothstep(0.25, 0.12, sagittal);
     let ankle_gap = 0.10;
@@ -656,7 +747,8 @@ impl Leg {
                 // leg is nearly straight and radial bend is itself noise-dominated. Opposite
                 // poles would cancel halfway and flip the knee across the chord.
                 let adjustment = (target - self.thigh - self.shin).length();
-                let small_bend = smoothstep(0.025, 0.005, radial.length());
+                let small_bend =
+                    smoothstep(0.025, 0.005, radial.length()) * smoothstep(0.0, 0.002, adjustment);
                 let trigger = smoothstep(0.0, 0.5 * radial.length(), adjustment).max(small_bend);
                 let weight =
                     straight_pole * trigger * smoothstep(-1.0, 0.0, swung_bend.dot(sagittal_bend));
