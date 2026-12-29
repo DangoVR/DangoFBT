@@ -44,6 +44,16 @@ public final class UsbOtgBridge {
 
     private static final long PRESENCE_CHECK_INTERVAL_MS = 100L;
 
+    private static final class ClaimedInterface {
+        final UsbInterface usbInterface;
+        final boolean nonDefaultUsagePage;
+
+        ClaimedInterface(UsbInterface usbInterface, boolean nonDefaultUsagePage) {
+            this.usbInterface = usbInterface;
+            this.nonDefaultUsagePage = nonDefaultUsagePage;
+        }
+    }
+
     private static final class OpenHidHandle {
         final String deviceName;
         final UsbManager manager;
@@ -51,6 +61,7 @@ public final class UsbOtgBridge {
         final UsbInterface usbInterface;
         final UsbEndpoint inEndpoint;
         final UsbEndpoint outEndpoint;
+        final boolean nonDefaultUsagePage;
         long lastPresenceCheckMs;
 
         OpenHidHandle(
@@ -59,7 +70,8 @@ public final class UsbOtgBridge {
             UsbDeviceConnection connection,
             UsbInterface usbInterface,
             UsbEndpoint inEndpoint,
-            UsbEndpoint outEndpoint
+            UsbEndpoint outEndpoint,
+            boolean nonDefaultUsagePage
         ) {
             this.deviceName = deviceName;
             this.manager = manager;
@@ -67,6 +79,7 @@ public final class UsbOtgBridge {
             this.usbInterface = usbInterface;
             this.inEndpoint = inEndpoint;
             this.outEndpoint = outEndpoint;
+            this.nonDefaultUsagePage = nonDefaultUsagePage;
             this.lastPresenceCheckMs = SystemClock.elapsedRealtime();
         }
     }
@@ -87,11 +100,6 @@ public final class UsbOtgBridge {
             return true;
         }
         return lower.contains("dongle") && !lower.contains("tracker");
-    }
-
-    static boolean isAuxiliaryUsagePage(int usagePage) {
-        return usagePage == SLIMENRF_DATA_COLLECT_USAGE_PAGE
-            || usagePage == SLIMENRF_CONSOLE_USAGE_PAGE;
     }
 
     static int parseTopLevelUsagePage(byte[] desc, int len) {
@@ -282,11 +290,12 @@ public final class UsbOtgBridge {
         if (connection == null) {
             return -1;
         }
-        UsbInterface chosen = claimTrackingInterface(device, connection, candidates);
-        if (chosen == null) {
+        ClaimedInterface claimed = claimTrackingInterface(device, connection, candidates);
+        if (claimed == null) {
             connection.close();
             return -1;
         }
+        UsbInterface chosen = claimed.usbInterface;
         UsbEndpoint inEp = findEndpoint(chosen, UsbConstants.USB_DIR_IN);
         UsbEndpoint outEp = findEndpoint(chosen, UsbConstants.USB_DIR_OUT);
         if (inEp == null) {
@@ -299,9 +308,28 @@ public final class UsbOtgBridge {
         }
         int handle = NEXT_HANDLE.getAndIncrement();
         synchronized (OPEN_HANDLES) {
-            OPEN_HANDLES.put(handle, new OpenHidHandle(deviceName, manager, connection, chosen, inEp, outEp));
+            OPEN_HANDLES.put(
+                handle,
+                new OpenHidHandle(
+                    deviceName,
+                    manager,
+                    connection,
+                    chosen,
+                    inEp,
+                    outEp,
+                    claimed.nonDefaultUsagePage
+                )
+            );
         }
         return handle;
+    }
+
+    public static boolean isNonDefaultUsagePage(int handle) {
+        OpenHidHandle entry;
+        synchronized (OPEN_HANDLES) {
+            entry = OPEN_HANDLES.get(handle);
+        }
+        return entry != null && entry.nonDefaultUsagePage;
     }
 
     /**
@@ -415,17 +443,22 @@ public final class UsbOtgBridge {
         return hidInterfaces;
     }
 
-    private static UsbInterface claimTrackingInterface(
+    private static ClaimedInterface claimTrackingInterface(
         UsbDevice device,
         UsbDeviceConnection connection,
         List<UsbInterface> candidates
     ) {
         if (device.getVendorId() != SLIMENRF_VID) {
             UsbInterface first = candidates.get(0);
-            return connection.claimInterface(first, true) ? first : null;
+            return connection.claimInterface(first, true)
+                ? new ClaimedInterface(first, false)
+                : null;
         }
         byte[] descBuf = new byte[256];
         UsbInterface fallback = null;
+        int fallbackUsagePage = -1;
+        UsbInterface dataPageFallback = null;
+        UsbInterface consolePageFallback = null;
         for (UsbInterface iface : candidates) {
             if (!connection.claimInterface(iface, true)) {
                 continue;
@@ -440,26 +473,40 @@ public final class UsbOtgBridge {
                 250
             );
             int usagePage = descLen > 0 ? parseTopLevelUsagePage(descBuf, descLen) : -1;
-            if (isAuxiliaryUsagePage(usagePage)) {
-                try {
-                    connection.releaseInterface(iface);
-                } catch (Throwable ignored) {
-                }
-                continue;
-            }
             if (usagePage == SLIMENRF_MAIN_USAGE_PAGE) {
-                return iface;
+                return new ClaimedInterface(iface, false);
             }
-            if (fallback == null) {
+            if (usagePage == SLIMENRF_DATA_COLLECT_USAGE_PAGE) {
+                if (dataPageFallback == null) {
+                    dataPageFallback = iface;
+                }
+            } else if (usagePage == SLIMENRF_CONSOLE_USAGE_PAGE) {
+                if (consolePageFallback == null) {
+                    consolePageFallback = iface;
+                }
+            } else if (fallback == null) {
                 fallback = iface;
+                fallbackUsagePage = usagePage;
             }
             try {
                 connection.releaseInterface(iface);
             } catch (Throwable ignored) {
             }
         }
-        if (fallback != null && connection.claimInterface(fallback, true)) {
-            return fallback;
+        UsbInterface chosen;
+        boolean nonDefaultUsagePage;
+        if (fallback != null) {
+            chosen = fallback;
+            nonDefaultUsagePage = fallbackUsagePage > 0;
+        } else if (dataPageFallback != null) {
+            chosen = dataPageFallback;
+            nonDefaultUsagePage = true;
+        } else {
+            chosen = consolePageFallback;
+            nonDefaultUsagePage = true;
+        }
+        if (chosen != null && connection.claimInterface(chosen, true)) {
+            return new ClaimedInterface(chosen, nonDefaultUsagePage);
         }
         return null;
     }

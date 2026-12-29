@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 #[cfg(feature = "v3")]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,7 +21,9 @@ pub use dangofbt_protocol::hid::ReportTiming;
 use dangofbt_protocol::hid::is_v3_non_basic_report;
 #[cfg(feature = "v3")]
 use dangofbt_protocol::hid::v3_basic_dongle_protocol_version;
-use dangofbt_protocol::hid::{Command, HID_REPORT_SIZE, HidProtocolVersion, SlimeHidDecoder};
+use dangofbt_protocol::hid::{
+    Command, HID_REPORT_SIZE, HidProtocolVersion, SlimeHidDecoder, is_parseable_slimenrf_report,
+};
 #[cfg(feature = "legacy-ext")]
 use dangofbt_protocol::hid::{
     TRACKER_EVENT_MASK_ALL, TRACKER_EVENT_STATUS_ENOENT, TRACKER_EVENT_STATUS_OK, TrackerEventsAck,
@@ -43,6 +46,8 @@ pub use tap::{
 /// Number of consecutive empty reads before the receiver must be reopened.
 pub const REOPEN_EMPTY_READ_THRESHOLD: u8 = 30;
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
+const PROBE_NON_DATA_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_UNPARSEABLE_REPORT_LIMIT: u8 = 8;
 #[cfg(feature = "v3")]
 const HELLO_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 #[cfg(all(feature = "legacy", feature = "v3"))]
@@ -579,6 +584,66 @@ impl<D: HidDeviceTransport> HidDeviceTransport for ObservedDevice<'_, D> {
     }
 }
 
+struct ReplayFirstReport<D> {
+    device: D,
+    first: Option<([u8; HID_REPORT_SIZE], usize, ReportTiming)>,
+}
+
+impl<D: HidDeviceTransport> HidDeviceTransport for ReplayFirstReport<D> {
+    fn read_report(
+        &mut self,
+        buf: &mut [u8; HID_REPORT_SIZE],
+        timeout: Duration,
+    ) -> io::Result<usize> {
+        if let Some((report, len, _)) = self.first.take() {
+            buf[..len].copy_from_slice(&report[..len]);
+            return Ok(len);
+        }
+        self.device.read_report(buf, timeout)
+    }
+
+    fn read_report_timed(
+        &mut self,
+        buf: &mut [u8; HID_REPORT_SIZE],
+        timeout: Duration,
+        now: &dyn Fn() -> CaptureTime,
+    ) -> io::Result<(usize, ReportTiming)> {
+        if let Some((report, len, timing)) = self.first.take() {
+            buf[..len].copy_from_slice(&report[..len]);
+            return Ok((len, timing));
+        }
+        self.device.read_report_timed(buf, timeout, now)
+    }
+
+    fn set_protocol_mode(&mut self, mode: HidProtocolVersion) -> io::Result<()> {
+        self.device.set_protocol_mode(mode)
+    }
+
+    fn dongle_identified(&self, id: &str) {
+        self.device.dongle_identified(id);
+    }
+
+    fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.device.write_report(buf)
+    }
+
+    fn usb_ids(&self) -> Option<(u16, u16)> {
+        self.device.usb_ids()
+    }
+
+    fn serial_number(&self) -> Option<&str> {
+        self.device.serial_number()
+    }
+
+    fn product_string(&self) -> Option<&str> {
+        self.device.product_string()
+    }
+
+    fn manufacturer_string(&self) -> Option<&str> {
+        self.device.manufacturer_string()
+    }
+}
+
 fn with_usb_descriptors(
     device: &impl HidDeviceTransport,
     mut meta: DongleHardwareMeta,
@@ -599,6 +664,14 @@ pub enum HidReceiverExit {
     Stopped,
     /// The receiver stopped reporting; drop its connection and open it again.
     Reopen,
+    /// A non-default HID usage page produced no parseable SlimeNRF data; stop reading until reconnected.
+    NonDataChannel,
+}
+
+enum ProbeOutcome {
+    Confirmed { len: usize, timing: ReportTiming },
+    NonDataChannel,
+    Stopped,
 }
 
 /// A receiver connection ended because I/O or engine ingress failed.
@@ -727,9 +800,11 @@ pub struct HidReceiverLoop {
     tap: Option<HidTap>,
     ownership: Option<DongleLease>,
     empty_read_limit: Option<u8>,
+    non_data_probe: Option<Arc<AtomicBool>>,
+    probe_non_data_timeout: Duration,
     #[cfg(all(feature = "legacy", feature = "v3"))]
     legacy_negotiation_grace: Duration,
-    #[cfg(all(test, feature = "v3"))]
+    #[cfg(test)]
     test_clock_ms: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
@@ -790,9 +865,11 @@ impl HidReceiverLoop {
             tap: None,
             ownership: None,
             empty_read_limit: Some(REOPEN_EMPTY_READ_THRESHOLD),
+            non_data_probe: None,
+            probe_non_data_timeout: PROBE_NON_DATA_TIMEOUT,
             #[cfg(all(feature = "legacy", feature = "v3"))]
             legacy_negotiation_grace: LEGACY_NEGOTIATION_GRACE,
-            #[cfg(all(test, feature = "v3"))]
+            #[cfg(test)]
             test_clock_ms: None,
         }
     }
@@ -819,22 +896,36 @@ impl HidReceiverLoop {
         self
     }
 
+    /// Probes a non-default HID usage page until parseable SlimeNRF data arrives,
+    /// setting `confirmed` once verified or exiting with [`HidReceiverExit::NonDataChannel`].
+    #[must_use]
+    pub fn with_non_data_probe(mut self, confirmed: Arc<AtomicBool>) -> Self {
+        self.non_data_probe = Some(confirmed);
+        self
+    }
+
+    #[cfg(test)]
+    const fn with_probe_non_data_timeout(mut self, timeout: Duration) -> Self {
+        self.probe_non_data_timeout = timeout;
+        self
+    }
+
     #[cfg(all(test, feature = "legacy", feature = "v3"))]
     const fn with_legacy_negotiation_grace(mut self, grace: Duration) -> Self {
         self.legacy_negotiation_grace = grace;
         self
     }
 
-    #[cfg(all(test, feature = "v3"))]
+    #[cfg(test)]
     fn with_test_clock(mut self, clock_ms: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
         self.test_clock_ms = Some(clock_ms);
         self
     }
 
     fn now(&self) -> CaptureTime {
-        #[cfg(all(test, feature = "v3"))]
+        #[cfg(test)]
         if let Some(clock_ms) = &self.test_clock_ms {
-            let ms = clock_ms.load(std::sync::atomic::Ordering::Relaxed);
+            let ms = clock_ms.load(Ordering::Relaxed);
             return CaptureTime(MonoTime::from_elapsed(Duration::from_millis(ms)));
         }
         #[cfg(feature = "legacy")]
@@ -902,6 +993,74 @@ impl HidReceiverLoop {
         }
     }
 
+    fn probe_for_slimenrf_data(
+        &self,
+        device: &mut impl HidDeviceTransport,
+        open_time: MonoTime,
+        input_only: bool,
+        #[cfg(feature = "v3")] v3_client: &mut V3ControlClient,
+        buf: &mut [u8; HID_REPORT_SIZE],
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Result<ProbeOutcome, HidReceiverError> {
+        #[cfg(not(feature = "v3"))]
+        let _ = input_only;
+        let deadline =
+            MonoTime::from_elapsed(open_time.as_duration() + self.probe_non_data_timeout);
+        let mut unparseable_reports: u8 = 0;
+        loop {
+            if should_stop() {
+                return Ok(ProbeOutcome::Stopped);
+            }
+            if self.now().0 >= deadline {
+                return Ok(ProbeOutcome::NonDataChannel);
+            }
+            let (len, timing) = match device.read_report_timed(buf, READ_TIMEOUT, &|| self.now()) {
+                Ok(read) => read,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    (0, self.now().into())
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if len == 0 {
+                if should_stop() {
+                    return Ok(ProbeOutcome::Stopped);
+                }
+                let now = self.now().0;
+                if now >= deadline {
+                    return Ok(ProbeOutcome::NonDataChannel);
+                }
+                #[cfg(feature = "v3")]
+                if !input_only {
+                    v3_client.tick_negotiating(device, now)?;
+                }
+                continue;
+            }
+            let report = buf.get(..len).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "HID report exceeds the transport buffer",
+                )
+            })?;
+            if is_parseable_slimenrf_report(report) {
+                return Ok(ProbeOutcome::Confirmed { len, timing });
+            }
+            unparseable_reports = unparseable_reports.saturating_add(1);
+            if unparseable_reports >= PROBE_UNPARSEABLE_REPORT_LIMIT {
+                return Ok(ProbeOutcome::NonDataChannel);
+            }
+            #[cfg(feature = "v3")]
+            if !input_only {
+                v3_client.tick_negotiating(device, timing.captured_at.0)?;
+            }
+        }
+    }
+
     /// Exclusively route each physical open to local tracking or a relay.
     pub fn run_routed(
         mut self,
@@ -914,7 +1073,50 @@ impl HidReceiverLoop {
         };
         if routing.forwarding() {
             let mut device = ObservedDevice::new(device, self.hid_log.as_deref());
-            routing.forward(&mut device, &mut || should_stop() || !routing.forwarding())?;
+            let mut first_report = None;
+            if let Some(confirmed_flag) = &self.non_data_probe {
+                let open_time = self.now().0;
+                #[cfg(feature = "v3")]
+                let mut v3_client = V3ControlClient::new(open_time);
+                #[cfg(feature = "v3")]
+                let hello =
+                    v3_client.send_hello_dongle(&mut device, true, open_time, HELLO_RETRY_INTERVAL);
+                #[cfg(not(feature = "v3"))]
+                let hello = send_command(&mut device, Command::ServerHello);
+                let input_only = match hello {
+                    Ok(()) => false,
+                    Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
+                    Err(error) => return Err(error.into()),
+                };
+                let mut buf = [0; HID_REPORT_SIZE];
+                match self.probe_for_slimenrf_data(
+                    &mut device,
+                    open_time,
+                    input_only,
+                    #[cfg(feature = "v3")]
+                    &mut v3_client,
+                    &mut buf,
+                    &mut || should_stop() || !routing.forwarding(),
+                )? {
+                    ProbeOutcome::Confirmed { len, timing } => {
+                        confirmed_flag.store(true, Ordering::Release);
+                        first_report = Some((buf, len, timing));
+                    }
+                    ProbeOutcome::NonDataChannel => return Ok(HidReceiverExit::NonDataChannel),
+                    ProbeOutcome::Stopped => {
+                        return Ok(if should_stop() {
+                            HidReceiverExit::Stopped
+                        } else {
+                            HidReceiverExit::Reopen
+                        });
+                    }
+                }
+            }
+            let mut replay = ReplayFirstReport {
+                device,
+                first: first_report,
+            };
+            routing.forward(&mut replay, &mut || should_stop() || !routing.forwarding())?;
             return Ok(HidReceiverExit::Reopen);
         }
         self.ownership = Some(routing.local_lease());
@@ -935,7 +1137,8 @@ impl HidReceiverLoop {
         device: impl HidDeviceTransport,
         should_stop: impl FnMut() -> bool,
     ) -> Result<HidReceiverExit, HidReceiverError> {
-        if let Some(owner) = &self.ownership
+        if self.non_data_probe.is_none()
+            && let Some(owner) = &self.ownership
             && let Some(serial) = device.serial_number()
         {
             owner.claim(serial)?;
@@ -1159,28 +1362,66 @@ impl HidReceiverLoop {
             Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
             Err(error) => return Err(error.into()),
         };
+
+        let mut buf = [0; HID_REPORT_SIZE];
+        let mut initial_report: Option<(usize, ReportTiming)> = None;
+        if let Some(confirmed_flag) = &self.non_data_probe {
+            match self.probe_for_slimenrf_data(
+                device,
+                open_time,
+                input_only,
+                #[cfg(feature = "v3")]
+                &mut v3_client,
+                &mut buf,
+                &mut should_stop,
+            )? {
+                ProbeOutcome::Confirmed { len, timing } => {
+                    confirmed_flag.store(true, Ordering::Release);
+                    if let Some(owner) = &self.ownership
+                        && let Some(serial) = device.serial_number()
+                    {
+                        owner.claim(serial)?;
+                    }
+                    initial_report = Some((len, timing));
+                }
+                ProbeOutcome::NonDataChannel => return Ok(HidReceiverExit::NonDataChannel),
+                ProbeOutcome::Stopped => return Ok(HidReceiverExit::Stopped),
+            }
+        }
+
         let mut clients = self.attach_clients(device, input_only);
         #[cfg(all(feature = "legacy", feature = "v3"))]
         let mut negotiating = NegotiatingState::default();
         #[cfg(not(feature = "v3"))]
-        self.confirm_legacy(device, input_only, open_time, session, &mut clients)?;
+        self.confirm_legacy(
+            device,
+            input_only,
+            initial_report.map_or(open_time, |(_, timing)| timing.captured_at.0),
+            session,
+            &mut clients,
+        )?;
 
-        let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
-        while !should_stop() {
-            let timeout = clients.poll_writes(device, self.now().0);
-            let (len, timing) = match device.read_report_timed(&mut buf, timeout, &|| self.now()) {
-                Ok(read) => read,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    (0, self.now().into())
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error.into()),
+        while initial_report.is_some() || !should_stop() {
+            let (timeout, len, timing) = if let Some((len, timing)) = initial_report.take() {
+                (READ_TIMEOUT, len, timing)
+            } else {
+                let timeout = clients.poll_writes(device, self.now().0);
+                let (len, timing) =
+                    match device.read_report_timed(&mut buf, timeout, &|| self.now()) {
+                        Ok(read) => read,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                            ) =>
+                        {
+                            (0, self.now().into())
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => return Err(error.into()),
+                    };
+                (timeout, len, timing)
             };
             if len == 0 {
                 // Short command/OTA polls are not evidence of a stalled tracking stream.
@@ -3314,5 +3555,329 @@ mod tests {
                 "unexpected firmware route registration for ids={ids:04X?} product={product:?} input_only={input_only}"
             );
         }
+    }
+
+    #[cfg(feature = "legacy")]
+    #[test]
+    fn non_data_probe_confirms_legacy_receiver_without_dropping_first_report() {
+        use dangofbt_domain::{HardwareTrackerId, TrackerIdentity};
+
+        let server = TestServer::new();
+        let routes = Arc::new(ReceiverControlRoutes::new());
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let runtime = HidReceiverLoop::new(&server)
+            .with_control_routes(Arc::clone(&routes))
+            .with_non_data_probe(Arc::clone(&confirmed));
+        #[cfg(all(feature = "legacy", feature = "v3"))]
+        let runtime = runtime.with_legacy_negotiation_grace(Duration::ZERO);
+
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0u8);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                reads.set(reads.get() + 1);
+                buf.fill(0);
+                // Side effects must stay isolated until the first parseable report confirms the channel.
+                assert!(!confirmed.load(Ordering::Acquire));
+                assert!(routes.snapshot("test-receiver").is_none());
+                assert!(server.hid_tap().devices().is_empty());
+                // Deliver LegacyRegister + LegacyInfo on the very first report, then stop immediately.
+                buf[..8].copy_from_slice(&[255, 2, 1, 2, 3, 4, 5, 6]);
+                buf[16..32]
+                    .copy_from_slice(&[0, 2, 88, 100, 0, 24, 9, 0, 16, 0, 0, 0, 1, 2, 3, 39]);
+                Ok(64)
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || reads.get() >= 1).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert!(confirmed.load(Ordering::Acquire));
+        assert_eq!(reads.get(), 1);
+
+        let expected_id = TrackerIdentity::Persistent(HardwareTrackerId::HidRadio {
+            wireless_addr: [6, 5, 4, 3, 2, 1],
+        });
+        let events = server.drain_ingress();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::DongleAttached { dongle, .. } if &*dongle.0 == "test-receiver"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::TrackerRegistered { identity, .. } if *identity == expected_id
+        )));
+    }
+
+    #[cfg(feature = "v3")]
+    #[test]
+    fn non_data_probe_confirms_v3_basic_receiver_without_dropping_first_report() {
+        let server = TestServer::new();
+        let routes = Arc::new(ReceiverControlRoutes::new());
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let runtime = HidReceiverLoop::new(&server)
+            .with_control_routes(Arc::clone(&routes))
+            .with_non_data_probe(Arc::clone(&confirmed));
+
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0u8);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                reads.set(reads.get() + 1);
+                assert!(!confirmed.load(Ordering::Acquire));
+                assert!(routes.snapshot("test-receiver").is_none());
+                buf.fill(0xCC);
+                buf[..17].copy_from_slice(&[0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 3]);
+                Ok(64)
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || reads.get() >= 1).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert!(confirmed.load(Ordering::Acquire));
+        assert_eq!(reads.get(), 1);
+        assert_hello_dongle(&writes[0], 0, true);
+        assert!(writes.iter().any(|w| w[1] == 207));
+
+        let events = server.drain_ingress();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            IngressEvent::SessionOpened {
+                origin: TransportOrigin::HidV3,
+                ..
+            }
+        )));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, IngressEvent::DongleAttached { .. }))
+        );
+    }
+
+    #[test]
+    fn non_data_probe_rejects_noisy_console_channel_without_side_effects() {
+        let server = TestServer::new();
+        let routes = Arc::new(ReceiverControlRoutes::new());
+        let arbitrator = crate::DongleArbitrator::default();
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let runtime = HidReceiverLoop::new(&server)
+            .with_control_routes(Arc::clone(&routes))
+            .with_ownership(arbitrator.local())
+            .with_non_data_probe(Arc::clone(&confirmed));
+
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0u8);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                let n = reads.get() + 1;
+                reads.set(n);
+                assert!(routes.snapshot("test-receiver").is_none());
+                buf.fill(0);
+                if n % 2 == 1 {
+                    // HID console CTRL_ACK error reply (0x11)
+                    buf[..6].copy_from_slice(&[0x11, 204, 5, 2, 0, 0]);
+                } else {
+                    // HID console LOG_DATA frame (0x13)
+                    buf[..10].copy_from_slice(b"\x13\x01\x00\x06hello\n");
+                }
+                Ok(64)
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || false).unwrap(),
+            HidReceiverExit::NonDataChannel
+        );
+        assert_eq!(reads.get(), PROBE_UNPARSEABLE_REPORT_LIMIT);
+        assert!(!confirmed.load(Ordering::Acquire));
+        assert!(server.drain_ingress().is_empty());
+        assert!(routes.snapshot("test-receiver").is_none());
+        assert!(server.tap.devices().is_empty());
+
+        // Probing a non-data channel must never have claimed ownership of the serial.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let remote = arbitrator
+            .spawn_remote(move |lease| {
+                let _ = tx.send(lease.claim("test-receiver"));
+            })
+            .unwrap();
+        assert!(rx.recv().unwrap().is_ok());
+        remote.join();
+    }
+
+    #[test]
+    fn run_routed_forwarding_probe_replays_first_report_and_blocks_non_data_channel() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+        #[derive(Debug)]
+        struct FakeForwarding {
+            arbitrator: crate::DongleArbitrator,
+            clock: Arc<AtomicU64>,
+            forward_calls: AtomicUsize,
+            received: Mutex<Vec<(Vec<u8>, ReportTiming)>>,
+        }
+
+        impl crate::HidRouting for FakeForwarding {
+            fn forwarding(&self) -> bool {
+                true
+            }
+
+            fn local_lease(&self) -> DongleLease {
+                self.arbitrator.local()
+            }
+
+            fn forward(
+                &self,
+                device: &mut dyn HidDeviceTransport,
+                _stop: &mut dyn FnMut() -> bool,
+            ) -> io::Result<()> {
+                self.forward_calls.fetch_add(1, Ordering::Relaxed);
+                self.clock.store(9_000, Ordering::Relaxed);
+                let mut buf = [0u8; HID_REPORT_SIZE];
+                for _ in 0..2 {
+                    let (len, timing) =
+                        device.read_report_timed(&mut buf, READ_TIMEOUT, &|| {
+                            CaptureTime(MonoTime::from_elapsed(Duration::from_millis(
+                                self.clock.load(Ordering::Relaxed),
+                            )))
+                        })?;
+                    self.received
+                        .lock()
+                        .unwrap()
+                        .push((buf[..len].to_vec(), timing));
+                }
+                Ok(())
+            }
+        }
+
+        #[cfg(feature = "v3")]
+        let first_payload: &[u8] = &[1, 9, 2, 0, 0, 0, 0, 0, 0, 255, 127];
+        #[cfg(not(feature = "v3"))]
+        let first_payload: &[u8] = &[255, 2, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+        let second_payload: &[u8] = &[9, 8, 7, 6];
+
+        let server = TestServer::new();
+        let clock = Arc::new(AtomicU64::new(5_000));
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let routing = FakeForwarding {
+            arbitrator: crate::DongleArbitrator::default(),
+            clock: Arc::clone(&clock),
+            forward_calls: AtomicUsize::new(0),
+            received: Mutex::new(Vec::new()),
+        };
+
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0u8);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                let n = reads.get();
+                reads.set(n + 1);
+                buf.fill(0);
+                if n == 0 {
+                    buf[..first_payload.len()].copy_from_slice(first_payload);
+                    Ok(first_payload.len())
+                } else {
+                    buf[..second_payload.len()].copy_from_slice(second_payload);
+                    Ok(second_payload.len())
+                }
+            },
+        };
+
+        let exit = HidReceiverLoop::new(&server)
+            .with_test_clock(Arc::clone(&clock))
+            .with_non_data_probe(Arc::clone(&confirmed))
+            .run_routed(device, || false, Some(&routing))
+            .unwrap();
+        assert_eq!(exit, HidReceiverExit::Reopen);
+        assert!(confirmed.load(Ordering::Acquire));
+        assert_eq!(routing.forward_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(reads.get(), 2);
+
+        let received = routing.received.lock().unwrap();
+        assert_eq!(received.len(), 2);
+        assert_eq!(received[0].0, first_payload);
+        assert_eq!(
+            received[0].1,
+            ReportTiming::from(CaptureTime(MonoTime::from_elapsed(Duration::from_millis(
+                5_000
+            ))))
+        );
+        assert_eq!(received[1].0, second_payload);
+        assert_eq!(
+            received[1].1,
+            ReportTiming::from(CaptureTime(MonoTime::from_elapsed(Duration::from_millis(
+                9_000
+            ))))
+        );
+
+        // Non-data console channel must return NonDataChannel without entering routing.forward.
+        let blocked_confirmed = Arc::new(AtomicBool::new(false));
+        let blocked_routing = FakeForwarding {
+            arbitrator: crate::DongleArbitrator::default(),
+            clock: Arc::new(AtomicU64::new(5_000)),
+            forward_calls: AtomicUsize::new(0),
+            received: Mutex::new(Vec::new()),
+        };
+        let mut console_writes = Vec::new();
+        let console_device = MockDevice {
+            writes: &mut console_writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                buf[..10].copy_from_slice(&[0x13, 208, 0, 6, b'h', b'e', b'l', b'l', b'o', b'\n']);
+                Ok(HID_REPORT_SIZE)
+            },
+        };
+        let exit = HidReceiverLoop::new(&server)
+            .with_non_data_probe(Arc::clone(&blocked_confirmed))
+            .run_routed(console_device, || false, Some(&blocked_routing))
+            .unwrap();
+        assert_eq!(exit, HidReceiverExit::NonDataChannel);
+        assert!(!blocked_confirmed.load(Ordering::Acquire));
+        assert_eq!(blocked_routing.forward_calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn non_data_probe_rejects_silent_channel_after_timeout_without_side_effects() {
+        use std::sync::atomic::AtomicU64;
+
+        let server = TestServer::new();
+        let routes = Arc::new(ReceiverControlRoutes::new());
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let runtime = HidReceiverLoop::new(&server)
+            .with_control_routes(Arc::clone(&routes))
+            .with_test_clock(Arc::clone(&clock))
+            .with_non_data_probe(Arc::clone(&confirmed))
+            .with_probe_non_data_timeout(Duration::from_millis(300));
+
+        let mut writes = Vec::new();
+        let reads = std::cell::Cell::new(0u8);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |_buf: &mut [u8; HID_REPORT_SIZE]| {
+                let n = reads.get() + 1;
+                reads.set(n);
+                assert!(routes.snapshot("test-receiver").is_none());
+                clock.store(1_000 + u64::from(n) * 100, Ordering::Relaxed);
+                Ok(0)
+            },
+        };
+
+        assert_eq!(
+            runtime.run(device, || false).unwrap(),
+            HidReceiverExit::NonDataChannel
+        );
+        assert_eq!(reads.get(), 3);
+        assert!(!confirmed.load(Ordering::Acquire));
+        assert!(server.drain_ingress().is_empty());
+        assert!(routes.snapshot("test-receiver").is_none());
+        assert!(server.tap.devices().is_empty());
     }
 }

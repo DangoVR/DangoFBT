@@ -993,6 +993,113 @@ pub fn is_v3_non_basic_report(report: &[u8]) -> bool {
         && bytes.iter().all(|&b| b == 0)
 }
 
+fn is_valid_legacy_data_chunk(chunk: &[u8]) -> bool {
+    match chunk[0] {
+        0 => {
+            chunk[9] <= 2
+                && (chunk[2] != 0
+                    || chunk[5] != 0
+                    || chunk[6] != 0
+                    || chunk[8] != 0
+                    || chunk[12..15].iter().any(|&b| b != 0))
+        }
+        1..=7 => legacy_data(chunk).is_some() && chunk[1..].iter().any(|&b| b != 0),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "hid-v3")]
+fn is_parseable_v3_data_report(report: &[u8]) -> bool {
+    if has_legacy_register_slot(report) {
+        return false;
+    }
+    let mut bytes = report;
+    let mut has_data_packet = false;
+    while !bytes.is_empty() {
+        if bytes.iter().all(|&b| b == 0) {
+            break;
+        }
+        let Some((raw, rest)) = v3_packet_len(bytes).and_then(|len| bytes.split_at_checked(len))
+        else {
+            return false;
+        };
+        let valid = match raw[1] {
+            0..=7 => is_valid_legacy_data_chunk(&raw[1..17]),
+            205 => dongle_info(raw).is_some(),
+            _ => v3_tracker_data(raw).is_some(),
+        };
+        if !valid {
+            return false;
+        }
+        has_data_packet = true;
+        bytes = rest;
+    }
+    has_data_packet
+}
+
+/// Returns whether `report` contains at least one structurally valid SlimeNRF
+/// v3 or legacy v2 packet (or an exact full-report legacy idle keepalive) with
+/// no unparseable foreign chunks.
+#[must_use]
+pub fn is_parseable_slimenrf_report(report: &[u8]) -> bool {
+    if report.is_empty() || report.len() > HID_REPORT_SIZE {
+        return false;
+    }
+    if crate::hid_console::decode_in_report(report).is_ok() {
+        return false;
+    }
+    #[cfg(feature = "hid-v3")]
+    if v3_basic_dongle_protocol_version(report).is_some()
+        || is_v3_non_basic_report(report)
+        || is_parseable_v3_data_report(report)
+    {
+        return true;
+    }
+    #[cfg(feature = "hid-legacy")]
+    if report.len().is_multiple_of(LEGACY_PACKET_SIZE) {
+        if report.len() == HID_REPORT_SIZE && report.iter().all(|&b| b == 254) {
+            return true;
+        }
+        let mut has_valid_packet = false;
+        for chunk in report.as_chunks::<LEGACY_PACKET_SIZE>().0 {
+            if chunk.iter().all(|&b| b == 0)
+                || (chunk[0] == 254 && chunk[1..].iter().all(|&b| b == 254 || b == 0))
+                || (chunk[0] == 0xF8 && chunk[1..].iter().all(|&b| b == 0))
+            {
+                continue;
+            }
+            let valid = match chunk[0] {
+                255 => chunk[2..8] != [0; 6] && chunk[2..8] != [0xFF; 6],
+                RCV_HID_TYPE_CMD_ACK => {
+                    #[cfg(feature = "hid-legacy-ext")]
+                    let ext_valid = decode_tracker_events_ack(chunk).is_some()
+                        || decode_legacy_tracker_event(chunk).is_some();
+                    #[cfg(not(feature = "hid-legacy-ext"))]
+                    let ext_valid = false;
+                    ext_valid || crate::hid_cmd::decode_ack(chunk).is_ok()
+                }
+                0xF1 => chunk[2] < 6 && chunk[1] != 0xFF,
+                0xF4 => crate::hid_ota::OtaStatus::decode(chunk).is_ok_and(|status| {
+                    !matches!(status.code, crate::hid_ota::OtaStatusCode::Unknown(_))
+                        && !matches!(
+                            status.begin_detail,
+                            crate::hid_ota::OtaBeginDetail::Unknown(_)
+                        )
+                        && status.reserved == [0; 4]
+                }),
+                0..=7 => is_valid_legacy_data_chunk(chunk),
+                _ => false,
+            };
+            if !valid {
+                return false;
+            }
+            has_valid_packet = true;
+        }
+        return has_valid_packet;
+    }
+    false
+}
+
 /// Allocation-free walker over the supported packet types of one report.
 #[derive(Debug, Clone)]
 pub struct ReportPackets<'a> {
@@ -3725,5 +3832,202 @@ mod tests {
         );
         assert!(!is_slimenrf_hid_receiver(0x4E76, 0xD200, None));
         assert_eq!(classify_slimenrf_hid_device(0x1209, 0x7694, None), None);
+    }
+
+    #[test]
+    fn parseable_slimenrf_report_accepts_valid_reports_and_rejects_foreign_frames() {
+        assert!(!is_parseable_slimenrf_report(&[]));
+        assert!(!is_parseable_slimenrf_report(&[0u8; HID_REPORT_SIZE + 1]));
+        assert!(!is_parseable_slimenrf_report(&[0u8; HID_REPORT_SIZE]));
+        assert!(!is_parseable_slimenrf_report(&[0xFFu8; HID_REPORT_SIZE]));
+        assert!(!is_parseable_slimenrf_report(&[0xAAu8; HID_REPORT_SIZE]));
+        assert!(!is_parseable_slimenrf_report(&[1, 2, 3]));
+        assert!(!is_parseable_slimenrf_report(&[255u8; 15]));
+        assert!(!is_parseable_slimenrf_report(&[255u8; 17]));
+
+        let mut console_ctrl = [0u8; HID_REPORT_SIZE];
+        console_ctrl[..6].copy_from_slice(&[0x11, 204, 5, 2, 0, 0]);
+        assert!(!is_parseable_slimenrf_report(&console_ctrl));
+
+        let mut console_ctrl_seq208 = [0u8; HID_REPORT_SIZE];
+        console_ctrl_seq208[..6].copy_from_slice(&[0x11, 208, 5, 2, 0, 0]);
+        assert!(!is_parseable_slimenrf_report(&console_ctrl_seq208));
+
+        let mut console_log = [0u8; HID_REPORT_SIZE];
+        console_log[..10].copy_from_slice(b"\x13\x01\x00\x06hello\n");
+        assert!(!is_parseable_slimenrf_report(&console_log));
+
+        // Console LOG_DATA with seq == 208 overlaps v3 TrackerList byte 1 and must still be rejected.
+        let mut console_log_seq208 = [0u8; HID_REPORT_SIZE];
+        console_log_seq208[..10]
+            .copy_from_slice(&[0x13, 208, 0, 6, b'h', b'e', b'l', b'l', b'o', b'\n']);
+        assert!(!is_parseable_slimenrf_report(&console_log_seq208));
+        assert!(!is_parseable_slimenrf_report(&console_log_seq208[..10]));
+
+        #[cfg(feature = "hid-v3")]
+        {
+            let mut v3_basic = [0xCCu8; HID_REPORT_SIZE];
+            v3_basic[..17].copy_from_slice(&[0, 205, 1, 13, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 2, 1, 3]);
+            assert!(is_parseable_slimenrf_report(&v3_basic));
+            assert!(is_parseable_slimenrf_report(&v3_basic[..17]));
+
+            let mut v3_model = [0u8; 11];
+            v3_model[..4].copy_from_slice(&[0, 205, 2, 7]);
+            v3_model[4..].copy_from_slice(b"SlimeV3");
+            assert!(is_parseable_slimenrf_report(&v3_model));
+
+            let v3_list = [0u8, 208, 2, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1];
+            assert!(is_parseable_slimenrf_report(&v3_list));
+
+            let mut v3_rssi_pad = [0u8; HID_REPORT_SIZE];
+            for (i, chunk) in v3_rssi_pad.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *chunk = [0, 8, i as u8, 42];
+            }
+            assert!(is_parseable_slimenrf_report(&v3_rssi_pad));
+
+            // Standalone v3 rotation without RSSI padding (compact and zero-padded 64B).
+            let v3_rot = [1u8, 9, 2, 0, 0, 0, 0, 0, 0, 255, 127];
+            assert!(is_parseable_slimenrf_report(&v3_rot));
+            let mut v3_rot_64 = [0u8; HID_REPORT_SIZE];
+            v3_rot_64[..v3_rot.len()].copy_from_slice(&v3_rot);
+            assert!(is_parseable_slimenrf_report(&v3_rot_64));
+
+            // Non-zero trailing garbage after a v3 packet must fail.
+            let mut v3_rot_garbage = [0u8; 12];
+            v3_rot_garbage[..v3_rot.len()].copy_from_slice(&v3_rot);
+            v3_rot_garbage[11] = 0xAA;
+            assert!(!is_parseable_slimenrf_report(&v3_rot_garbage));
+        }
+
+        #[cfg(feature = "hid-legacy")]
+        {
+            // Full 64-byte idle keepalive is valid; shorter padding-only reports are not.
+            assert!(is_parseable_slimenrf_report(&[254u8; HID_REPORT_SIZE]));
+            assert!(!is_parseable_slimenrf_report(&[254u8; LEGACY_PACKET_SIZE]));
+
+            // Canonical firmware 0xF8 padding alone must never confirm a channel.
+            let mut all_f8_pad = [0u8; HID_REPORT_SIZE];
+            for slot in all_f8_pad.as_chunks_mut::<LEGACY_PACKET_SIZE>().0 {
+                slot[0] = 0xF8;
+            }
+            assert!(!is_parseable_slimenrf_report(&all_f8_pad));
+            assert!(!is_parseable_slimenrf_report(
+                &all_f8_pad[..LEGACY_PACKET_SIZE]
+            ));
+
+            // LegacyRegister with valid MAC padded by 0, 254, or canonical 0xF8 slots.
+            let mut reg_zero_pad = [0u8; HID_REPORT_SIZE];
+            reg_zero_pad[..8].copy_from_slice(&[255, 0, 1, 2, 3, 4, 5, 6]);
+            assert!(is_parseable_slimenrf_report(&reg_zero_pad));
+
+            let mut reg_fe_pad = [254u8; HID_REPORT_SIZE];
+            reg_fe_pad[..16].fill(0);
+            reg_fe_pad[..8].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6]);
+            assert!(is_parseable_slimenrf_report(&reg_fe_pad));
+
+            let mut reg_f8_pad = all_f8_pad;
+            reg_f8_pad[..16].fill(0);
+            reg_f8_pad[..8].copy_from_slice(&[255, 1, 1, 2, 3, 4, 5, 6]);
+            assert!(is_parseable_slimenrf_report(&reg_f8_pad));
+
+            // Valid firmware-info (0xF1) and OTA status (0xF4) records with 0xF8 padding.
+            let mut fw_info_f8 = all_f8_pad;
+            fw_info_f8[..16].copy_from_slice(b"\xf1\x03\x01xiao_ble/nrf5");
+            assert!(is_parseable_slimenrf_report(&fw_info_f8));
+            assert!(!is_parseable_slimenrf_report(&[0xF1u8; LEGACY_PACKET_SIZE]));
+
+            let mut ota_status_f8 = all_f8_pad;
+            ota_status_f8[..16]
+                .copy_from_slice(&[0xF4, 3, 2, 0, 1, 64, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]);
+            assert!(is_parseable_slimenrf_report(&ota_status_f8));
+            assert!(!is_parseable_slimenrf_report(&[0xF4u8; LEGACY_PACKET_SIZE]));
+
+            // LegacyRegister with zeroed or erased MAC is rejected.
+            let mut reg_zero_mac = [0u8; LEGACY_PACKET_SIZE];
+            reg_zero_mac[0] = 255;
+            assert!(!is_parseable_slimenrf_report(&reg_zero_mac));
+            let mut reg_ff_mac = [0u8; LEGACY_PACKET_SIZE];
+            reg_ff_mac[0] = 255;
+            reg_ff_mac[2..8].fill(0xFF);
+            assert!(!is_parseable_slimenrf_report(&reg_ff_mac));
+
+            // LegacyInfo requires mag_status <= 2 and non-zero metadata fields.
+            let valid_info = [0u8, 4, 88, 100, 0, 24, 9, 0, 16, 2, 0, 0, 1, 2, 3, 39];
+            assert!(is_parseable_slimenrf_report(&valid_info));
+            let mut bad_mag_info = valid_info;
+            bad_mag_info[9] = 3;
+            assert!(!is_parseable_slimenrf_report(&bad_mag_info));
+            let mut empty_meta_info = [0u8; LEGACY_PACKET_SIZE];
+            empty_meta_info[1] = 4;
+            empty_meta_info[15] = 39;
+            assert!(!is_parseable_slimenrf_report(&empty_meta_info));
+
+            // Legacy motion / status / runtime / action types 1..=7.
+            for pkt_type in 1..=7u8 {
+                let mut pkt = [0u8; LEGACY_PACKET_SIZE];
+                pkt[0] = pkt_type;
+                assert!(!is_parseable_slimenrf_report(&pkt));
+                pkt[2] = 1;
+                assert!(is_parseable_slimenrf_report(&pkt));
+            }
+
+            // Legacy command ACK (RCV_HID_TYPE_CMD_ACK).
+            let mut cmd_ack = [0u8; LEGACY_PACKET_SIZE];
+            cmd_ack[..4].copy_from_slice(&[RCV_HID_TYPE_CMD_ACK, 1, 220, 0]);
+            assert!(is_parseable_slimenrf_report(&cmd_ack));
+
+            let mut bad_ack = [0u8; LEGACY_PACKET_SIZE];
+            bad_ack[0] = RCV_HID_TYPE_CMD_ACK;
+            assert!(!is_parseable_slimenrf_report(&bad_ack));
+
+            #[cfg(feature = "hid-legacy-ext")]
+            {
+                let events_ack = [
+                    RCV_HID_TYPE_CMD_ACK,
+                    1,
+                    RCV_HID_OP_TRACKER_EVENTS,
+                    TRACKER_EVENT_STATUS_OK,
+                    TRACKER_EVENT_VERSION,
+                    0x3f,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x98,
+                    0x3a,
+                    255,
+                    0x3f,
+                ];
+                assert!(is_parseable_slimenrf_report(&events_ack));
+
+                let tracker_event = [
+                    RCV_HID_TYPE_CMD_ACK,
+                    0,
+                    RCV_HID_OP_TRACKER_EVENT,
+                    7,
+                    3,
+                    0x11,
+                    0x22,
+                    0x33,
+                    0x44,
+                    7,
+                    0,
+                    0,
+                    0,
+                    0x31,
+                    1,
+                    3,
+                ];
+                assert!(is_parseable_slimenrf_report(&tracker_event));
+            }
+
+            // Mixing a valid chunk with a foreign chunk must fail.
+            let mut mixed = [0u8; 32];
+            mixed[..8].copy_from_slice(&[255, 0, 1, 2, 3, 4, 5, 6]);
+            mixed[16..20].copy_from_slice(&[0x11, 1, 0, 2]);
+            assert!(!is_parseable_slimenrf_report(&mixed));
+        }
     }
 }

@@ -405,7 +405,22 @@ struct UsbDeviceEntry {
     has_permission: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsbDeviceFingerprint {
+    vid: u16,
+    pid: u16,
+    serial: Option<String>,
+}
+
 impl UsbDeviceEntry {
+    fn fingerprint(&self) -> UsbDeviceFingerprint {
+        UsbDeviceFingerprint {
+            vid: self.vid,
+            pid: self.pid,
+            serial: self.serial.clone(),
+        }
+    }
+
     fn is_direct_tracker(&self) -> bool {
         matches!(
             dangofbt_protocol::hid::classify_slimenrf_hid_device(
@@ -418,10 +433,18 @@ impl UsbDeviceEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsbWorkerOutcome {
+    Done,
+    NonDataChannel,
+}
+
 struct UsbWorkerEntry {
     is_direct_tracker: bool,
+    fingerprint: UsbDeviceFingerprint,
+    probe_confirmed: Option<Arc<AtomicBool>>,
     stop: Arc<AtomicBool>,
-    handle: JoinHandle<()>,
+    handle: JoinHandle<UsbWorkerOutcome>,
 }
 
 /// Background USB OTG SlimeNRF HID supervisor feeding permitted receivers into `RunningServer`.
@@ -479,21 +502,49 @@ fn run_usb_otg_scanner(
     stop: Arc<AtomicBool>,
 ) {
     let mut active: HashMap<String, UsbWorkerEntry> = HashMap::new();
+    let mut non_data_devices: HashMap<String, UsbDeviceFingerprint> = HashMap::new();
+    let mut confirmed_data_devices: HashMap<String, UsbDeviceFingerprint> = HashMap::new();
     while !stop.load(Ordering::Acquire) {
         let trackers_over_hid = engine.persistent_snapshot().settings().trackers_over_hid();
-        active.retain(|_, entry| {
-            if entry.handle.is_finished() {
-                false
-            } else if !trackers_over_hid && entry.is_direct_tracker {
-                entry.stop.store(true, Ordering::Release);
-                false
-            } else {
-                true
+        if !trackers_over_hid {
+            for entry in active.values() {
+                if entry.is_direct_tracker {
+                    entry.stop.store(true, Ordering::Release);
+                }
             }
-        });
+        }
+        for (name, entry) in &mut active {
+            if entry
+                .probe_confirmed
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                entry.probe_confirmed = None;
+                non_data_devices.remove(name);
+                confirmed_data_devices.insert(name.clone(), entry.fingerprint.clone());
+            }
+        }
+        for (name, entry) in active.extract_if(|_, entry| entry.handle.is_finished()) {
+            if entry
+                .probe_confirmed
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                non_data_devices.remove(&name);
+                confirmed_data_devices.insert(name.clone(), entry.fingerprint.clone());
+            }
+            if matches!(entry.handle.join(), Ok(UsbWorkerOutcome::NonDataChannel)) {
+                confirmed_data_devices.remove(&name);
+                non_data_devices.insert(name, entry.fingerprint);
+            }
+        }
 
         let devices = list_supported_usb_devices(trackers_over_hid);
+        let mut present_devices: HashMap<String, UsbDeviceFingerprint> =
+            HashMap::with_capacity(devices.len());
         for dev in devices {
+            let fingerprint = dev.fingerprint();
+            present_devices.insert(dev.device_name.clone(), fingerprint.clone());
             if active.contains_key(&dev.device_name) {
                 continue;
             }
@@ -501,9 +552,25 @@ fn run_usb_otg_scanner(
                 request_usb_permission(&dev.device_name);
                 continue;
             }
+            if let Some(cached) = non_data_devices.get(&dev.device_name) {
+                if cached == &fingerprint {
+                    continue;
+                }
+                non_data_devices.remove(&dev.device_name);
+            }
+            let already_confirmed = match confirmed_data_devices.get(&dev.device_name) {
+                Some(cached) if cached == &fingerprint => true,
+                Some(_) => {
+                    confirmed_data_devices.remove(&dev.device_name);
+                    false
+                }
+                None => false,
+            };
             let worker_stop = Arc::new(AtomicBool::new(false));
             let thread_stop = Arc::clone(&worker_stop);
             let global_stop = Arc::clone(&stop);
+            let probe_confirmed = (!already_confirmed).then(|| Arc::new(AtomicBool::new(false)));
+            let worker_confirmed = probe_confirmed.clone();
             let is_direct = dev.is_direct_tracker();
             let receiver = if is_direct {
                 Arc::clone(&direct_tracker_loop)
@@ -515,19 +582,35 @@ fn run_usb_otg_scanner(
             if let Ok(handle) = thread::Builder::new()
                 .name("dangofbt-android-hid".into())
                 .spawn(move || {
-                    run_usb_hid_worker(dev, receiver, forwarding, thread_stop, global_stop);
+                    run_usb_hid_worker(
+                        dev,
+                        receiver,
+                        forwarding,
+                        worker_confirmed,
+                        thread_stop,
+                        global_stop,
+                    )
                 })
             {
                 active.insert(
                     key,
                     UsbWorkerEntry {
                         is_direct_tracker: is_direct,
+                        fingerprint,
+                        probe_confirmed,
                         stop: worker_stop,
                         handle,
                     },
                 );
             }
         }
+        non_data_devices.retain(|name, fp| present_devices.get(name) == Some(fp));
+        confirmed_data_devices.retain(|name, fp| {
+            active
+                .get(name)
+                .is_some_and(|entry| entry.fingerprint == *fp)
+                || present_devices.get(name) == Some(fp)
+        });
 
         for _ in 0..10 {
             if stop.load(Ordering::Acquire) {
@@ -547,26 +630,43 @@ fn run_usb_hid_worker(
     device: UsbDeviceEntry,
     receiver: Arc<HidReceiverLoop>,
     forwarding: Arc<dangofbt_host::hid_forward::Forwarding>,
+    probe_confirmed: Option<Arc<AtomicBool>>,
     worker_stop: Arc<AtomicBool>,
     global_stop: Arc<AtomicBool>,
-) {
+) -> UsbWorkerOutcome {
     let Ok(transport) = UsbOtgHidTransport::open(&device) else {
-        return;
+        return UsbWorkerOutcome::Done;
     };
-    match (*receiver).clone().run_routed(
+    let mut loop_runner = (*receiver).clone();
+    if transport.non_default_usage_page
+        && let Some(confirmed) = probe_confirmed
+    {
+        loop_runner = loop_runner.with_non_data_probe(confirmed);
+    }
+    match loop_runner.run_routed(
         transport,
         || worker_stop.load(Ordering::Acquire) || global_stop.load(Ordering::Acquire),
         Some(forwarding.as_ref()),
     ) {
-        Ok(HidReceiverExit::Stopped | HidReceiverExit::Reopen) => {}
+        Ok(HidReceiverExit::NonDataChannel) => {
+            log::info!(
+                "android usb-otg HID {} produced no parseable SlimeNRF data; ignoring until reconnect",
+                device.device_name
+            );
+            UsbWorkerOutcome::NonDataChannel
+        }
+        Ok(HidReceiverExit::Stopped | HidReceiverExit::Reopen) => UsbWorkerOutcome::Done,
         Err(HidReceiverError::Io(err)) => {
             log::info!("android usb-otg HID {} closed: {err}", device.device_name);
+            UsbWorkerOutcome::Done
         }
         Err(HidReceiverError::Ingress(err)) => {
             log::warn!("android usb-otg HID ingress stopped: {err}");
+            UsbWorkerOutcome::Done
         }
         Err(err) => {
             log::warn!("android usb-otg HID {} error: {err}", device.device_name);
+            UsbWorkerOutcome::Done
         }
     }
 }
@@ -652,6 +752,7 @@ fn request_usb_permission(device_name: &str) {
 
 struct UsbOtgHidTransport {
     handle: i32,
+    non_default_usage_page: bool,
     usb_ids: (u16, u16),
     serial: Option<String>,
     product: Option<String>,
@@ -683,11 +784,39 @@ impl UsbOtgHidTransport {
             if handle <= 0 {
                 return Ok(None);
             }
-            Ok(Some((handle, bridge_class, app_ctx, read_buffer)))
+            let non_default_usage_page = match env
+                .call_static_method(
+                    &class,
+                    "isNonDefaultUsagePage",
+                    "(I)Z",
+                    &[JValue::Int(handle)],
+                )
+                .and_then(|value| value.z())
+            {
+                Ok(flag) => flag,
+                Err(err) => {
+                    let _ = env.exception_clear();
+                    let _ = env.call_static_method(
+                        &class,
+                        "closeDevice",
+                        "(I)V",
+                        &[JValue::Int(handle)],
+                    );
+                    return Err(err);
+                }
+            };
+            Ok(Some((
+                handle,
+                non_default_usage_page,
+                bridge_class,
+                app_ctx,
+                read_buffer,
+            )))
         })
         .map_err(|err| io::Error::other(format!("JNI openDevice failed: {err}")))?;
 
-        let Some((handle, bridge_class, app_ctx, read_buffer)) = opened else {
+        let Some((handle, non_default_usage_page, bridge_class, app_ctx, read_buffer)) = opened
+        else {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "could not open USB OTG HID device",
@@ -695,6 +824,7 @@ impl UsbOtgHidTransport {
         };
         Ok(Self {
             handle,
+            non_default_usage_page,
             usb_ids: (device.vid, device.pid),
             serial: device.serial.clone(),
             product: device.product.clone(),

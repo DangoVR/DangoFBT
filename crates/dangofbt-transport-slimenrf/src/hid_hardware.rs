@@ -37,10 +37,117 @@ const WIN32_ERROR_NOT_SUPPORTED: u32 = 0x0000_0032;
 const IOKIT_RETURN_UNSUPPORTED: u32 = 0xE000_02C7;
 const IOKIT_USB_PIPE_STALLED: u32 = 0xE000_404F;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PathFingerprint {
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
+    interface_number: i32,
+    serial: Option<String>,
+}
+
+impl From<&DeviceInfo> for PathFingerprint {
+    fn from(info: &DeviceInfo) -> Self {
+        Self {
+            vid: info.vendor_id(),
+            pid: info.product_id(),
+            usage_page: info.usage_page(),
+            usage: info.usage(),
+            interface_number: info.interface_number(),
+            serial: normalized_serial(info.serial_number()).map(str::to_owned),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CandidateProbeDecision {
+    SkipNonData,
+    SpawnWithProbe,
+    SpawnDirect,
+}
+
+#[derive(Default)]
+struct ProbePathCache {
+    non_data: HashMap<CString, PathFingerprint>,
+    confirmed: HashMap<CString, PathFingerprint>,
+}
+
+impl ProbePathCache {
+    fn mark_confirmed(&mut self, path: &CStr, fingerprint: PathFingerprint) {
+        self.non_data.remove(path);
+        self.confirmed.insert(path.to_owned(), fingerprint);
+    }
+
+    fn mark_non_data(&mut self, path: &CStr, fingerprint: PathFingerprint) {
+        self.confirmed.remove(path);
+        self.non_data.insert(path.to_owned(), fingerprint);
+    }
+
+    fn classify_candidate(
+        &mut self,
+        path: &CStr,
+        fingerprint: &PathFingerprint,
+        probe_non_data: bool,
+    ) -> CandidateProbeDecision {
+        if let Some(cached) = self.non_data.get(path) {
+            if probe_non_data && cached == fingerprint {
+                return CandidateProbeDecision::SkipNonData;
+            }
+            self.non_data.remove(path);
+        }
+        let already_confirmed = match self.confirmed.get(path) {
+            Some(cached) if cached == fingerprint => true,
+            Some(_) => {
+                self.confirmed.remove(path);
+                false
+            }
+            None => false,
+        };
+        if probe_non_data && !already_confirmed {
+            CandidateProbeDecision::SpawnWithProbe
+        } else {
+            CandidateProbeDecision::SpawnDirect
+        }
+    }
+
+    fn retain_present<'a>(
+        &mut self,
+        present_paths: &HashMap<CString, PathFingerprint>,
+        active_fingerprint: impl Fn(&CStr) -> Option<&'a PathFingerprint>,
+    ) {
+        self.non_data
+            .retain(|path, fp| present_paths.get(path) == Some(fp));
+        self.confirmed.retain(|path, fp| {
+            active_fingerprint(path.as_c_str()) == Some(fp) || present_paths.get(path) == Some(fp)
+        });
+    }
+}
+
 struct ReceiverEntry {
     is_direct_tracker: bool,
+    fingerprint: PathFingerprint,
+    provisional_confirmed: Option<Arc<AtomicBool>>,
+    label: String,
     stop: Arc<AtomicBool>,
     worker: ReceiverWorker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SelectedReceiver {
+    index: usize,
+    probe_non_data: bool,
+}
+
+struct SelectedDevice<'a> {
+    info: &'a DeviceInfo,
+    probe_non_data: bool,
+}
+
+enum JoinOutcome {
+    Reopen,
+    NonDataChannel,
+    Done,
 }
 
 /// Metadata for one SlimeNRF receiver HID path.
@@ -191,12 +298,15 @@ pub fn enumerate_slimenrf_receivers() -> Vec<HidReceiverInfo> {
     };
     receiver_devices(&api, false)
         .into_iter()
-        .map(|info| HidReceiverInfo {
-            serial: info.serial_number().map(str::to_owned),
-            product: info.product_string().map(str::to_owned),
-            vid: info.vendor_id(),
-            pid: info.product_id(),
-            path: info.path().to_owned(),
+        .map(|selected| {
+            let info = selected.info;
+            HidReceiverInfo {
+                serial: info.serial_number().map(str::to_owned),
+                product: info.product_string().map(str::to_owned),
+                vid: info.vendor_id(),
+                pid: info.product_id(),
+                path: info.path().to_owned(),
+            }
         })
         .collect()
 }
@@ -290,26 +400,33 @@ fn interface_sort_key(interface_number: i32, path: &[u8]) -> (bool, i32, &[u8]) 
     (interface_number < 0, interface_number, path)
 }
 
-fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: bool) -> Vec<usize> {
-    let mut tainted_paths: HashSet<&[u8]> = HashSet::new();
+fn select_receiver_candidates(
+    candidates: &[HidCandidate<'_>],
+    trackers_over_hid: bool,
+) -> Vec<SelectedReceiver> {
     let mut main_paths: HashMap<&[u8], usize> = HashMap::new();
-    let mut path_has_serial: HashSet<&[u8]> = HashSet::new();
-    let mut serial_has_nonzero_page: HashSet<&str> = HashSet::new();
-    let mut zero_page_by_serial: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut non_default_paths: HashMap<&[u8], usize> = HashMap::new();
+    let mut path_serials: HashMap<&[u8], HashSet<&str>> = HashMap::new();
+    let mut serial_has_nonzero_page: HashSet<(u16, u16, &str)> = HashSet::new();
+    let mut zero_page_by_key: HashMap<(u16, u16, &str), Vec<usize>> = HashMap::new();
     let mut unserialized_zero_page: Vec<usize> = Vec::new();
 
     for (idx, item) in candidates.iter().enumerate() {
+        let Some(role) = classify_slimenrf_hid_device(item.vid, item.pid, item.product) else {
+            continue;
+        };
+        if role == SlimeNrfHidRole::DirectTracker && !trackers_over_hid {
+            continue;
+        }
         if !is_slimenrf_pid_range(item.vid, item.pid) {
             continue;
         }
         let serial = normalized_serial(item.serial);
-        if serial.is_some() {
-            path_has_serial.insert(item.path);
-        }
-        if item.usage_page != 0
-            && let Some(serial) = serial
-        {
-            serial_has_nonzero_page.insert(serial);
+        if let Some(serial) = serial {
+            path_serials.entry(item.path).or_default().insert(serial);
+            if item.usage_page != 0 {
+                serial_has_nonzero_page.insert((item.vid, item.pid, serial));
+            }
         }
         if item.usage_page == SLIMENRF_MAIN_USAGE_PAGE {
             main_paths
@@ -322,28 +439,50 @@ fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: b
                 })
                 .or_insert(idx);
         } else if item.usage_page != 0 {
-            // A duplicate row with usage_page == 0 cannot promote a vendor interface path.
-            tainted_paths.insert(item.path);
+            non_default_paths
+                .entry(item.path)
+                .and_modify(|existing| {
+                    if normalized_serial(candidates[*existing].serial).is_none() && serial.is_some()
+                    {
+                        *existing = idx;
+                    }
+                })
+                .or_insert(idx);
         } else if let Some(serial) = serial {
-            zero_page_by_serial.entry(serial).or_default().push(idx);
+            zero_page_by_key
+                .entry((item.vid, item.pid, serial))
+                .or_default()
+                .push(idx);
         } else {
             unserialized_zero_page.push(idx);
         }
     }
 
+    let mut serials_with_main: HashSet<(u16, u16, &str)> = HashSet::new();
+    for (&path, &main_idx) in &main_paths {
+        let main = candidates[main_idx];
+        if let Some(serials) = path_serials.get(path) {
+            for &serial in serials {
+                serials_with_main.insert((main.vid, main.pid, serial));
+            }
+        }
+    }
+    for (&path, &idx) in main_paths.iter().chain(non_default_paths.iter()) {
+        let item = candidates[idx];
+        if let Some(serials) = path_serials.get(path) {
+            for &serial in serials {
+                serial_has_nonzero_page.insert((item.vid, item.pid, serial));
+            }
+        }
+    }
+
     let has_unserialized_main = main_paths
         .keys()
-        .any(|&path| !tainted_paths.contains(path) && !path_has_serial.contains(path));
+        .any(|&path| !path_serials.contains_key(path));
 
     let mut fallback_indices: HashSet<usize> = HashSet::new();
-    for (serial, group) in zero_page_by_serial {
-        if group.iter().any(|&idx| {
-            let path = candidates[idx].path;
-            tainted_paths.contains(path) || main_paths.contains_key(path)
-        }) {
-            serial_has_nonzero_page.insert(serial);
-        }
-        if serial_has_nonzero_page.contains(serial) {
+    for (key, group) in zero_page_by_key {
+        if serial_has_nonzero_page.contains(&key) {
             continue;
         }
         if let Some(&best_idx) = group.iter().min_by(|&&a, &&b| {
@@ -359,9 +498,9 @@ fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: b
         unserialized_zero_page.retain(|&idx| {
             let item = candidates[idx];
             item.interface_number >= 0
-                && !tainted_paths.contains(item.path)
                 && !main_paths.contains_key(item.path)
-                && !path_has_serial.contains(item.path)
+                && !non_default_paths.contains_key(item.path)
+                && !path_serials.contains_key(item.path)
         });
         if let Some(min_iface) = unserialized_zero_page
             .iter()
@@ -385,19 +524,37 @@ fn select_receiver_indices(candidates: &[HidCandidate<'_>], trackers_over_hid: b
         if role == SlimeNrfHidRole::DirectTracker && !trackers_over_hid {
             continue;
         }
-        if is_slimenrf_pid_range(item.vid, item.pid) {
-            if tainted_paths.contains(item.path) {
+        let probe_non_data = if is_slimenrf_pid_range(item.vid, item.pid) {
+            if main_paths.get(item.path).copied() == Some(idx) {
+                false
+            } else if !main_paths.contains_key(item.path)
+                && non_default_paths.get(item.path).copied() == Some(idx)
+            {
+                let has_main_for_serial = path_serials.get(item.path).is_some_and(|serials| {
+                    serials
+                        .iter()
+                        .any(|&s| serials_with_main.contains(&(item.vid, item.pid, s)))
+                });
+                if has_main_for_serial {
+                    continue;
+                }
+                true
+            } else if !main_paths.contains_key(item.path)
+                && !non_default_paths.contains_key(item.path)
+                && fallback_indices.contains(&idx)
+            {
+                false
+            } else {
                 continue;
             }
-            let is_main = main_paths.get(item.path).copied() == Some(idx);
-            let is_fallback =
-                !main_paths.contains_key(item.path) && fallback_indices.contains(&idx);
-            if !is_main && !is_fallback {
-                continue;
-            }
-        }
+        } else {
+            false
+        };
         if seen_paths.insert(item.path) {
-            selected.push(idx);
+            selected.push(SelectedReceiver {
+                index: idx,
+                probe_non_data,
+            });
         }
     }
     selected
@@ -465,13 +622,16 @@ fn select_console_indices(candidates: &[HidCandidate<'_>]) -> Vec<usize> {
     selected
 }
 
-fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> Vec<&DeviceInfo> {
+fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> Vec<SelectedDevice<'_>> {
     let devices: Vec<&DeviceInfo> = api.device_list().collect();
     let candidates: Vec<HidCandidate<'_>> =
         devices.iter().copied().map(HidCandidate::from).collect();
-    select_receiver_indices(&candidates, trackers_over_hid)
+    select_receiver_candidates(&candidates, trackers_over_hid)
         .into_iter()
-        .map(|idx| devices[idx])
+        .map(|selected| SelectedDevice {
+            info: devices[selected.index],
+            probe_non_data: selected.probe_non_data,
+        })
         .collect()
 }
 
@@ -751,6 +911,7 @@ fn run_hid_watcher(
     let mut api = None;
     let mut active: HashMap<CString, ReceiverEntry> = HashMap::new();
     let mut known_devices: HashMap<CString, String> = HashMap::new();
+    let mut probe_cache = ProbePathCache::default();
     let mut scan_error_logged = false;
 
     while !control.is_stopping() {
@@ -762,10 +923,43 @@ fn run_hid_watcher(
                 }
             }
         }
+        for (path, entry) in &mut active {
+            if entry
+                .provisional_confirmed
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                entry.provisional_confirmed = None;
+                probe_cache.mark_confirmed(path.as_c_str(), entry.fingerprint.clone());
+                if !known_devices.contains_key(path) {
+                    control
+                        .logs()
+                        .info("hid", format!("Connected {}", entry.label));
+                    known_devices.insert(path.clone(), entry.label.clone());
+                }
+            }
+        }
         for (path, entry) in active.extract_if(|_, entry| entry.worker.is_finished()) {
-            let label = known_devices.get(&path).map(String::as_str);
-            if join_receiver(&path, label, entry.worker, &control) {
-                known_devices.remove(&path);
+            if entry
+                .provisional_confirmed
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                probe_cache.mark_confirmed(path.as_c_str(), entry.fingerprint.clone());
+            }
+            let label = known_devices
+                .get(&path)
+                .map(String::as_str)
+                .or(Some(entry.label.as_str()));
+            match join_receiver(&path, label, entry.worker, &control) {
+                JoinOutcome::Reopen => {}
+                JoinOutcome::NonDataChannel => {
+                    probe_cache.mark_non_data(path.as_c_str(), entry.fingerprint);
+                    known_devices.remove(&path);
+                }
+                JoinOutcome::Done => {
+                    known_devices.remove(&path);
+                }
             }
         }
 
@@ -783,16 +977,27 @@ fn run_hid_watcher(
             }
         } else if let Some(api) = &api {
             scan_error_logged = false;
-            let mut present_paths: Vec<CString> = Vec::new();
-            for info in receiver_devices(api, trackers_over_hid) {
+            let mut present_paths: HashMap<CString, PathFingerprint> = HashMap::new();
+            for selected in receiver_devices(api, trackers_over_hid) {
                 if control.is_stopping() {
                     break;
                 }
+                let info = selected.info;
                 let path = info.path();
-                present_paths.push(path.to_owned());
+                let fingerprint = PathFingerprint::from(info);
+                present_paths.insert(path.to_owned(), fingerprint.clone());
                 if active.contains_key(path) {
                     continue;
                 }
+                let probe_non_data = match probe_cache.classify_candidate(
+                    path,
+                    &fingerprint,
+                    selected.probe_non_data,
+                ) {
+                    CandidateProbeDecision::SkipNonData => continue,
+                    CandidateProbeDecision::SpawnWithProbe => true,
+                    CandidateProbeDecision::SpawnDirect => false,
+                };
                 let stop = Arc::new(AtomicBool::new(false));
                 let is_direct_tracker = is_direct_tracker_device(
                     info.vendor_id(),
@@ -800,16 +1005,29 @@ fn run_hid_watcher(
                     info.product_string(),
                 );
                 let label = format_hid_label(info, is_direct_tracker);
-                match spawn_receiver(routing.clone(), api, info, &receiver, &control, &stop) {
+                let provisional_confirmed =
+                    probe_non_data.then(|| Arc::new(AtomicBool::new(false)));
+                match spawn_receiver(
+                    routing.clone(),
+                    api,
+                    info,
+                    &receiver,
+                    &control,
+                    &stop,
+                    provisional_confirmed.clone(),
+                ) {
                     Ok(worker) => {
-                        if !known_devices.contains_key(path) {
+                        if !probe_non_data && !known_devices.contains_key(path) {
                             control.logs().info("hid", format!("Connected {label}"));
-                            known_devices.insert(path.to_owned(), label);
+                            known_devices.insert(path.to_owned(), label.clone());
                         }
                         active.insert(
                             path.to_owned(),
                             ReceiverEntry {
                                 is_direct_tracker,
+                                fingerprint,
+                                provisional_confirmed,
+                                label,
                                 stop,
                                 worker,
                             },
@@ -823,14 +1041,19 @@ fn run_hid_watcher(
                     }
                 }
             }
-            known_devices.retain(|path, label| {
-                let still_present =
-                    active.contains_key(path.as_c_str()) || present_paths.contains(path);
-                if !still_present {
-                    control.logs().info("hid", format!("Disconnected {label}"));
-                }
-                still_present
-            });
+            if !control.is_stopping() {
+                probe_cache.retain_present(&present_paths, |path| {
+                    active.get(path).map(|entry| &entry.fingerprint)
+                });
+                known_devices.retain(|path, label| {
+                    let still_present =
+                        active.contains_key(path.as_c_str()) || present_paths.contains_key(path);
+                    if !still_present {
+                        control.logs().info("hid", format!("Disconnected {label}"));
+                    }
+                    still_present
+                });
+            }
         }
         if control.wait_stopping(SCAN_INTERVAL) {
             break;
@@ -839,7 +1062,10 @@ fn run_hid_watcher(
 
     for (path, entry) in active {
         entry.stop.store(true, Ordering::Relaxed);
-        let label = known_devices.get(&path).map(String::as_str);
+        let label = known_devices
+            .get(&path)
+            .map(String::as_str)
+            .or(Some(entry.label.as_str()));
         join_receiver(&path, label, entry.worker, &control);
     }
 }
@@ -851,6 +1077,7 @@ fn spawn_receiver(
     receiver: &HidReceiverLoop,
     control: &Arc<Control>,
     stop: &Arc<AtomicBool>,
+    probe_confirmed: Option<Arc<AtomicBool>>,
 ) -> io::Result<ReceiverWorker> {
     let device = api.open_path(info.path()).map_err(io::Error::other)?;
     let output_capability = initial_output_capability(&device);
@@ -868,6 +1095,9 @@ fn spawn_receiver(
     let mut receiver = receiver.clone();
     if is_direct_tracker_device(info.vendor_id(), info.product_id(), info.product_string()) {
         receiver = receiver.with_empty_read_limit(None);
+    }
+    if let Some(confirmed) = probe_confirmed {
+        receiver = receiver.with_non_data_probe(confirmed);
     }
     let control = Arc::clone(control);
     let stop = Arc::clone(stop);
@@ -926,24 +1156,33 @@ fn join_receiver(
     label: Option<&str>,
     worker: ReceiverWorker,
     control: &Control,
-) -> bool {
+) -> JoinOutcome {
     let name = label.unwrap_or("SlimeNRF HID device");
     match worker.join() {
-        Ok(Ok(HidReceiverExit::Reopen)) => false,
-        Ok(Ok(HidReceiverExit::Stopped)) => true,
+        Ok(Ok(HidReceiverExit::Reopen)) => JoinOutcome::Reopen,
+        Ok(Ok(HidReceiverExit::NonDataChannel)) => {
+            control.logs().info(
+                "hid",
+                format!(
+                    "Skipping {name} at {path:?}: no parseable SlimeNRF data; marked as non-data channel until reconnected"
+                ),
+            );
+            JoinOutcome::NonDataChannel
+        }
+        Ok(Ok(HidReceiverExit::Stopped)) => JoinOutcome::Done,
         Ok(Err(error)) if !control.is_stopping() => {
             control
                 .logs()
                 .warn("hid", format!("{name} error at {path:?}: {error}"));
-            true
+            JoinOutcome::Done
         }
         Err(_) => {
             control
                 .logs()
                 .error("hid", format!("{name} worker panicked at {path:?}"));
-            true
+            JoinOutcome::Done
         }
-        _ => true,
+        _ => JoinOutcome::Done,
     }
 }
 
@@ -1033,6 +1272,23 @@ mod tests {
         assert!(!is_supported_hid_device(0x4E76, 0xD300, false));
         assert!(!is_supported_hid_device(0x1209, 0x7692, false));
         assert!(is_supported_hid_device(0x1209, 0x7692, true));
+    }
+
+    fn selected(index: usize, probe_non_data: bool) -> SelectedReceiver {
+        SelectedReceiver {
+            index,
+            probe_non_data,
+        }
+    }
+
+    fn select_receiver_indices(
+        candidates: &[HidCandidate<'_>],
+        trackers_over_hid: bool,
+    ) -> Vec<usize> {
+        select_receiver_candidates(candidates, trackers_over_hid)
+            .into_iter()
+            .map(|item| item.index)
+            .collect()
     }
 
     fn candidate<'a>(
@@ -1369,7 +1625,10 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0001, 0x00, 2, Some("SER1"), b"/hid/main"),
         ];
 
-        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(2, false)]
+        );
         assert_eq!(select_console_indices(&items), vec![1]);
     }
 
@@ -1383,7 +1642,10 @@ mod tests {
             candidate(0x1209, 0x7690, 0xFF00, 0x01, 2, Some("B"), b"/hid/b2"),
         ];
 
-        assert_eq!(select_receiver_indices(&items, false), vec![0, 3]);
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(0, false), selected(3, false)]
+        );
         assert_eq!(select_console_indices(&items), vec![1, 2]);
     }
 
@@ -1404,7 +1666,10 @@ mod tests {
             ),
         ];
 
-        assert_eq!(select_receiver_indices(&items, false), vec![1]);
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(1, false)]
+        );
         assert!(select_console_indices(&items).is_empty());
     }
 
@@ -1416,7 +1681,10 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
         ];
 
-        assert!(select_receiver_indices(&items, false).is_empty());
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(0, true)]
+        );
         assert_eq!(select_console_indices(&items), vec![0]);
     }
 
@@ -1430,14 +1698,17 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/unknown"),
         ];
 
-        assert_eq!(select_receiver_indices(&items, false), vec![1, 3]);
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(1, false), selected(3, false)]
+        );
         assert!(select_console_indices(&items).is_empty());
 
         let negative_only = [
             candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg0"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, -1, None, b"/hid/neg1"),
         ];
-        assert!(select_receiver_indices(&negative_only, false).is_empty());
+        assert!(select_receiver_candidates(&negative_only, false).is_empty());
     }
 
     #[test]
@@ -1449,7 +1720,10 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, 3, None, b"/hid/other-if3"),
         ];
 
-        assert_eq!(select_receiver_indices(&items, false), vec![2]);
+        assert_eq!(
+            select_receiver_candidates(&items, false),
+            vec![selected(0, true), selected(2, false)]
+        );
         assert_eq!(select_console_indices(&items), vec![0]);
     }
 
@@ -1508,14 +1782,20 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
         ];
-        assert!(select_receiver_indices(&vendor_first, false).is_empty());
+        assert_eq!(
+            select_receiver_candidates(&vendor_first, false),
+            vec![selected(0, true)]
+        );
 
         let zero_first = [
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/other"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/console"),
             candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, None, b"/hid/console"),
         ];
-        assert!(select_receiver_indices(&zero_first, false).is_empty());
+        assert_eq!(
+            select_receiver_candidates(&zero_first, false),
+            vec![selected(2, true)]
+        );
     }
 
     #[test]
@@ -1577,14 +1857,20 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/o"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/o"),
         ];
-        assert!(select_receiver_indices(&vendor_sibling, false).is_empty());
+        assert_eq!(
+            select_receiver_candidates(&vendor_sibling, false),
+            vec![selected(0, true)]
+        );
 
         let secondary_if = [
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/if0"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("S1"), b"/hid/if1"),
             candidate(0x1209, 0x7690, 0x0000, 0x00, 1, None, b"/hid/if1"),
         ];
-        assert_eq!(select_receiver_indices(&secondary_if, false), vec![0]);
+        assert_eq!(
+            select_receiver_candidates(&secondary_if, false),
+            vec![selected(0, false)]
+        );
 
         let serialized_main_duplicate = [
             candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/a"),
@@ -1592,8 +1878,221 @@ mod tests {
             candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/b"),
         ];
         assert_eq!(
-            select_receiver_indices(&serialized_main_duplicate, false),
-            vec![0, 2]
+            select_receiver_candidates(&serialized_main_duplicate, false),
+            vec![selected(0, false), selected(2, false)]
         );
+    }
+
+    #[test]
+    fn pixel_dongle_and_third_party_non_default_usage_pages_are_selected_with_probe() {
+        // pixel_dongle with serial and without serial (0xFF00 / 0x01 only).
+        let pixel_serialized = [candidate(
+            0x1209,
+            0x7690,
+            0xFF00,
+            0x01,
+            0,
+            Some("PIXEL1"),
+            b"/hid/pixel1",
+        )];
+        assert_eq!(
+            select_receiver_candidates(&pixel_serialized, false),
+            vec![selected(0, true)]
+        );
+
+        let pixel_unserialized = [candidate(
+            0x1209,
+            0x7690,
+            0xFF00,
+            0x01,
+            0,
+            None,
+            b"/hid/pixel2",
+        )];
+        assert_eq!(
+            select_receiver_candidates(&pixel_unserialized, false),
+            vec![selected(0, true)]
+        );
+
+        // pixel_dongle alongside official 0x0001 receivers (serialized and unserialized).
+        let alongside_official = [
+            candidate(
+                0x1209,
+                0x7690,
+                0x0001,
+                0x00,
+                0,
+                Some("OFF1"),
+                b"/hid/off1-m",
+            ),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF00,
+                0x01,
+                1,
+                Some("OFF1"),
+                b"/hid/off1-d",
+            ),
+            candidate(
+                0x1209,
+                0x7690,
+                0xFF01,
+                0x01,
+                2,
+                Some("OFF1"),
+                b"/hid/off1-c",
+            ),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/off2-m"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 0, Some("PIX1"), b"/hid/pix1"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 0, None, b"/hid/pix2"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&alongside_official, false),
+            vec![
+                selected(0, false),
+                selected(3, false),
+                selected(4, true),
+                selected(5, true),
+            ]
+        );
+
+        // Third-party multi-interface device without 0x0001 selects non-default pages with probe
+        // and does not promote sibling 0x0000 rows.
+        let third_party_multi = [
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 0, Some("3P1"), b"/hid/3p-0"),
+            candidate(0x1209, 0x7690, 0xFF01, 0x01, 1, Some("3P1"), b"/hid/3p-1"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 2, Some("3P1"), b"/hid/3p-2"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&third_party_multi, false),
+            vec![selected(0, true), selected(1, true)]
+        );
+
+        // Duplicate 0xFF00 + 0x0000 rows on the same path dedupe once with probe,
+        // and are skipped whenever a 0x0001 exists for that serial.
+        let dup_without_main = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("DUP1"), b"/hid/dup"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 0, None, b"/hid/dup"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 0, Some("DUP1"), b"/hid/dup"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&dup_without_main, false),
+            vec![selected(2, true)]
+        );
+
+        let dup_with_main = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 1, Some("DUP2"), b"/hid/dup"),
+            candidate(0x1209, 0x7690, 0xFF00, 0x01, 1, None, b"/hid/dup"),
+            candidate(0x1209, 0x7690, 0x0001, 0x00, 0, None, b"/hid/main"),
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("DUP2"), b"/hid/main"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&dup_with_main, false),
+            vec![selected(2, false)]
+        );
+    }
+
+    #[test]
+    fn zero_page_receiver_is_not_suppressed_by_direct_tracker_with_same_serial() {
+        let same_serial = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, Some("S1"), b"/hid/rcv"),
+            candidate(0x1209, 0x7692, 0x0001, 0x00, 0, Some("S1"), b"/hid/trk"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&same_serial, false),
+            vec![selected(0, false)]
+        );
+        assert_eq!(
+            select_receiver_candidates(&same_serial, true),
+            vec![selected(0, false), selected(1, false)]
+        );
+
+        // A disallowed unserialized 0x7692 direct tracker must also not suppress an unserialized 0x7690 receiver.
+        let unserialized = [
+            candidate(0x1209, 0x7690, 0x0000, 0x00, 0, None, b"/hid/rcv-u"),
+            candidate(0x1209, 0x7692, 0x0001, 0x00, 0, None, b"/hid/trk-u"),
+        ];
+        assert_eq!(
+            select_receiver_candidates(&unserialized, false),
+            vec![selected(0, false)]
+        );
+    }
+
+    #[test]
+    fn probe_path_cache_invalidates_stale_entries_on_os_path_reuse() {
+        let path = CString::new("/dev/hidraw0").unwrap();
+        let fp_console = PathFingerprint {
+            vid: 0x1209,
+            pid: 0x7690,
+            usage_page: 0xFF01,
+            usage: 0x01,
+            interface_number: 1,
+            serial: Some("CONSOLE1".into()),
+        };
+        let fp_pixel = PathFingerprint {
+            vid: 0x1209,
+            pid: 0x7690,
+            usage_page: 0xFF00,
+            usage: 0x01,
+            interface_number: 0,
+            serial: Some("PIXEL1".into()),
+        };
+        let fp_main = PathFingerprint {
+            vid: 0x1209,
+            pid: 0x7690,
+            usage_page: 0x0001,
+            usage: 0x00,
+            interface_number: 0,
+            serial: Some("MAIN1".into()),
+        };
+
+        let mut cache = ProbePathCache::default();
+        cache.mark_non_data(path.as_c_str(), fp_console.clone());
+        assert_eq!(
+            cache.classify_candidate(path.as_c_str(), &fp_console, true),
+            CandidateProbeDecision::SkipNonData
+        );
+
+        // Same OS path reused by a different device invalidates stale non_data and probes fresh.
+        assert_eq!(
+            cache.classify_candidate(path.as_c_str(), &fp_pixel, true),
+            CandidateProbeDecision::SpawnWithProbe
+        );
+        assert!(!cache.non_data.contains_key(&path));
+
+        // Same OS path reused by a 0x0001 main interface invalidates stale non_data without probing.
+        cache.mark_non_data(path.as_c_str(), fp_console.clone());
+        assert_eq!(
+            cache.classify_candidate(path.as_c_str(), &fp_main, false),
+            CandidateProbeDecision::SpawnDirect
+        );
+        assert!(!cache.non_data.contains_key(&path));
+
+        // Confirmed device reopens without re-probing, but a different device reusing the path must re-probe.
+        cache.mark_confirmed(path.as_c_str(), fp_pixel.clone());
+        assert_eq!(
+            cache.classify_candidate(path.as_c_str(), &fp_pixel, true),
+            CandidateProbeDecision::SpawnDirect
+        );
+        assert_eq!(
+            cache.classify_candidate(path.as_c_str(), &fp_console, true),
+            CandidateProbeDecision::SpawnWithProbe
+        );
+        assert!(!cache.confirmed.contains_key(&path));
+
+        // retain_present clears mismatched or vanished entries while keeping active confirmed ones.
+        cache.mark_non_data(path.as_c_str(), fp_console.clone());
+        let mut present = HashMap::new();
+        present.insert(path.clone(), fp_pixel.clone());
+        cache.retain_present(&present, |_| None);
+        assert!(!cache.non_data.contains_key(&path));
+
+        cache.mark_confirmed(path.as_c_str(), fp_pixel.clone());
+        let empty = HashMap::new();
+        cache.retain_present(&empty, |p| (p == path.as_c_str()).then_some(&fp_pixel));
+        assert_eq!(cache.confirmed.get(&path), Some(&fp_pixel));
+        cache.retain_present(&empty, |_| None);
+        assert!(!cache.confirmed.contains_key(&path));
     }
 }
