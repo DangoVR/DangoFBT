@@ -14,7 +14,9 @@ param(
     [switch]$RestoreOfficial,
     [string]$OpenVrPathsFile = "",
     [string]$SteamVrSettingsFile = "",
-    [switch]$NoHttpApi
+    [switch]$NoHttpApi,
+    [string]$TargetExe = "",
+    [string]$ConfigDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,24 +28,33 @@ $OutputEncoding = $utf8NoBom
 
 $BundledDriverId = "dangofbt"
 $LegacyDriverId = "slimevr_rust"
+$ServerAppKey = "dev.dangovr.dangofbt.server"
+$DashboardAppKey = "dev.dangovr.dangofbt.dashboard"
+$BindingsProviderAppKey = "dev.dangovr.dangofbt.bindings-provider"
+$LegacyServerAppKey = "io.slimevr-rust.server"
 
 $driversRoot = Join-Path $PSScriptRoot "drivers"
 $pending = Join-Path $driversRoot "install.pending"
 $keep = Join-Path $driversRoot "keep"
-if ($Action -eq "uninstall") {
-    if ([IO.File]::Exists($keep)) { exit 0 }
-    $Action = "unregister"
-    $RestoreOfficial = $true
-}
+$isUninstall = ($Action -eq "uninstall")
 if ([string]::IsNullOrWhiteSpace($DriverDir)) {
     $current = Join-Path $driversRoot "current.txt"
     $bundleRoot = $driversRoot
     if (Test-Path -LiteralPath $current -PathType Leaf) {
-        $build = [IO.File]::ReadAllText($current, [Text.Encoding]::ASCII).Trim()
-        if ($build -notmatch '^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$') {
-            throw "Invalid driver build in $current"
+        try {
+            $build = [IO.File]::ReadAllText($current, [Text.Encoding]::ASCII).Trim()
+            if ($build -notmatch '^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$') {
+                throw "Invalid driver build in $current"
+            }
+            $bundleRoot = Join-Path $driversRoot $build
+        } catch {
+            if ($isUninstall) {
+                Write-Warning "Ignoring invalid or unreadable driver build pointer ($current): $($_.Exception.Message)"
+                $bundleRoot = $driversRoot
+            } else {
+                throw
+            }
         }
-        $bundleRoot = Join-Path $driversRoot $build
     }
     $DriverDir = Join-Path $bundleRoot $BundledDriverId
 }
@@ -91,7 +102,9 @@ function Write-JsonFile {
             [IO.File]::Move($temp, $Path)
         }
     } finally {
-        [IO.File]::Delete($temp)
+        if ([IO.File]::Exists($temp)) {
+            try { [IO.File]::Delete($temp) } catch { }
+        }
     }
 }
 
@@ -342,6 +355,772 @@ function Get-SteamVrDriverStateDisk {
     }
 }
 
+$BundledHelperExeNames = @(
+    "dangofbt-bindings-provider.exe",
+    "slimevr-bindings-provider.exe",
+    "dangofbt-overlay.exe"
+)
+
+function Strip-Win32DevicePrefix {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    if ($Path.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return '\\' + $Path.Substring(8)
+    }
+    if ($Path.StartsWith('\\?\', [System.StringComparison]::Ordinal)) {
+        if ($Path.Length -ge 6 -and $Path[5] -eq ':') {
+            return $Path.Substring(4)
+        }
+        return $null
+    }
+    return $Path
+}
+
+function Resolve-FinalPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    if (-not ('DangoFbtSteamVrPathNative' -as [type])) {
+        try {
+            Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class DangoFbtSteamVrPathNative {
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint FILE_SHARE_DELETE = 0x00000004;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile,
+        StringBuilder lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
+
+    public static string TryGetFinalPath(string path) {
+        if (string.IsNullOrEmpty(path)) return null;
+        using (SafeFileHandle handle = CreateFileW(
+            path,
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero)) {
+            if (handle == null || handle.IsInvalid) return null;
+            StringBuilder sb = new StringBuilder(512);
+            uint len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+            if (len == 0) return null;
+            if (len >= sb.Capacity) {
+                sb = new StringBuilder((int)len + 1);
+                len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+                if (len == 0 || len >= sb.Capacity) return null;
+            }
+            return sb.ToString(0, (int)len);
+        }
+    }
+}
+"@ -ErrorAction Stop
+        } catch {
+            return $null
+        }
+    }
+    try {
+        $rawFinal = [DangoFbtSteamVrPathNative]::TryGetFinalPath($Path)
+        if ([string]::IsNullOrWhiteSpace($rawFinal)) { return $null }
+        return (Strip-Win32DevicePrefix $rawFinal)
+    } catch {
+        return $null
+    }
+}
+
+function Normalize-FullPath {
+    param(
+        [string]$Path,
+        [switch]$AllowRelative
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $p = Strip-Win32DevicePrefix ($Path.Trim())
+    if ([string]::IsNullOrWhiteSpace($p)) { return $null }
+    $p = $p.Replace('/', '\')
+    try {
+        if ([IO.Path]::IsPathRooted($p)) {
+            $p = [IO.Path]::GetFullPath($p)
+        } elseif ($AllowRelative) {
+            $p = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p)
+            $p = [IO.Path]::GetFullPath($p)
+        } else {
+            return $null
+        }
+    } catch {
+        return $null
+    }
+    if ($p.Length -gt 3 -or ($p.Length -gt 1 -and $p[1] -ne ':')) {
+        $p = $p.TrimEnd('\')
+    }
+
+    try {
+        $resolved = $null
+        if ([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) {
+            $resolved = Resolve-FinalPath $p
+        } else {
+            $probe = $p
+            $suffixParts = New-Object System.Collections.Generic.List[string]
+            while (-not [string]::IsNullOrWhiteSpace($probe)) {
+                $parent = [IO.Path]::GetDirectoryName($probe)
+                $leaf = [IO.Path]::GetFileName($probe)
+                if ([string]::IsNullOrWhiteSpace($parent) -or [string]::IsNullOrWhiteSpace($leaf)) {
+                    break
+                }
+                $suffixParts.Add($leaf)
+                if ([IO.Directory]::Exists($parent)) {
+                    $resolvedParent = Resolve-FinalPath $parent
+                    if (-not [string]::IsNullOrWhiteSpace($resolvedParent)) {
+                        $combined = $resolvedParent
+                        for ($i = $suffixParts.Count - 1; $i -ge 0; $i--) {
+                            $combined = [IO.Path]::Combine($combined, $suffixParts[$i])
+                        }
+                        $resolved = $combined
+                    }
+                    break
+                }
+                $probe = $parent
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($resolved)) {
+            $p = $resolved.Replace('/', '\')
+            if ($p.Length -gt 3 -or ($p.Length -gt 1 -and $p[1] -ne ':')) {
+                $p = $p.TrimEnd('\')
+            }
+        }
+    } catch { }
+    return $p
+}
+
+function Test-PathEquals {
+    param([string]$Left, [string]$Right)
+    if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
+    return $Left.Equals($Right, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-UninstallTargets {
+    param(
+        [string]$ExplicitTargetExe,
+        [string]$ExplicitConfigDir
+    )
+    $exe = if (-not [string]::IsNullOrWhiteSpace($ExplicitTargetExe)) {
+        Normalize-FullPath $ExplicitTargetExe -AllowRelative
+    } else {
+        Normalize-FullPath (Join-Path $PSScriptRoot "DangoFBT.exe") -AllowRelative
+    }
+
+    $appRoot = if (-not [string]::IsNullOrWhiteSpace($exe)) {
+        Normalize-FullPath ([IO.Path]::GetDirectoryName($exe))
+    } else {
+        Normalize-FullPath $PSScriptRoot -AllowRelative
+    }
+
+    $cfg = $ExplicitConfigDir
+    if ([string]::IsNullOrWhiteSpace($cfg)) {
+        $cfg = $env:DANGOFBT_CONFIG_DIR
+    }
+    if ([string]::IsNullOrWhiteSpace($cfg)) {
+        $cfg = $env:SLIMEVR_CONFIG_DIR
+    }
+    if ([string]::IsNullOrWhiteSpace($cfg) -and -not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        $cfg = Join-Path $env:APPDATA "dangofbt"
+    }
+    $cfg = if (-not [string]::IsNullOrWhiteSpace($cfg)) {
+        Normalize-FullPath $cfg -AllowRelative
+    } else {
+        $null
+    }
+
+    return [PSCustomObject]@{
+        TargetExe = $exe
+        AppRoot   = $appRoot
+        ConfigDir = $cfg
+    }
+}
+
+function Test-IsManagedAppKey {
+    param([string]$AppKey)
+    if ([string]::IsNullOrWhiteSpace($AppKey)) { return $false }
+    return $AppKey.StartsWith("dev.dangovr.dangofbt.", [System.StringComparison]::OrdinalIgnoreCase) -or
+        $AppKey.Equals("dev.dangovr.dangofbt", [System.StringComparison]::OrdinalIgnoreCase) -or
+        $AppKey.StartsWith("io.slimevr-rust.", [System.StringComparison]::OrdinalIgnoreCase) -or
+        $AppKey.Equals("io.slimevr-rust", [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-IsServerManifestApp {
+    param(
+        [string]$AppKey,
+        [string]$ManifestPath
+    )
+    if (-not [string]::IsNullOrWhiteSpace($AppKey) -and (
+        $AppKey.Equals($ServerAppKey, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $AppKey.Equals($LegacyServerAppKey, [System.StringComparison]::OrdinalIgnoreCase))) {
+        return $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ManifestPath)) {
+        try {
+            if ([IO.Path]::GetFileName($ManifestPath).Equals("steamvr-app.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        } catch { }
+    }
+    return $false
+}
+
+function Test-IsBundledHelperBinary {
+    param(
+        [string]$BinaryPath,
+        [string]$AppRootDir
+    )
+    if ([string]::IsNullOrWhiteSpace($BinaryPath) -or [string]::IsNullOrWhiteSpace($AppRootDir)) {
+        return $false
+    }
+    try {
+        $binDir = Normalize-FullPath ([IO.Path]::GetDirectoryName($BinaryPath))
+        if (-not (Test-PathEquals $binDir $AppRootDir)) {
+            return $false
+        }
+        $leaf = [IO.Path]::GetFileName($BinaryPath)
+        foreach ($helperName in $BundledHelperExeNames) {
+            if ($leaf.Equals($helperName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+    } catch { }
+    return $false
+}
+
+function Test-AppBinaryMatchesTarget {
+    param(
+        $App,
+        [string]$ManifestPath,
+        [string]$TargetExePath,
+        [string]$AppRootDir
+    )
+    if ($null -eq $App -or [string]::IsNullOrWhiteSpace($App.BinaryPath)) {
+        return $false
+    }
+    if (Test-PathEquals $App.BinaryPath $TargetExePath) {
+        return $true
+    }
+    if (Test-IsServerManifestApp -AppKey $App.AppKey -ManifestPath $ManifestPath) {
+        return $false
+    }
+    return (Test-IsBundledHelperBinary -BinaryPath $App.BinaryPath -AppRootDir $AppRootDir)
+}
+
+function Get-ManifestInfo {
+    param([string]$ManifestPath)
+    if ([string]::IsNullOrWhiteSpace($ManifestPath) -or -not [IO.File]::Exists($ManifestPath)) {
+        return $null
+    }
+    try {
+        $raw = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8)
+        if ([string]::IsNullOrWhiteSpace($raw) -or $raw -notmatch '^\s*\{') { return $null }
+        $doc = $raw | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+    if ($null -eq $doc -or
+        $doc -isnot [PSCustomObject] -or
+        -not $doc.PSObject.Properties["applications"] -or
+        $null -eq $doc.applications -or
+        $doc.applications -isnot [array] -or
+        $doc.applications.Count -eq 0) {
+        return $null
+    }
+    $manifestDir = $null
+    try { $manifestDir = [IO.Path]::GetDirectoryName($ManifestPath) } catch { }
+    $apps = New-Object System.Collections.Generic.List[object]
+    foreach ($app in $doc.applications) {
+        if ($null -eq $app -or $app -isnot [PSCustomObject]) {
+            return $null
+        }
+        $appKeyProp = $app.PSObject.Properties["app_key"]
+        if ($null -eq $appKeyProp -or
+            $appKeyProp.Value -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($appKeyProp.Value)) {
+            return $null
+        }
+        $appKey = $appKeyProp.Value
+        $isManagedKey = Test-IsManagedAppKey $appKey
+
+        $binProp = $app.PSObject.Properties["binary_path_windows"]
+        $rawBin = $null
+        if ($null -ne $binProp -and $null -ne $binProp.Value) {
+            if ($binProp.Value -isnot [string]) {
+                return $null
+            }
+            $rawBin = $binProp.Value.Trim()
+        }
+        $resolvedBin = $null
+        if (-not [string]::IsNullOrWhiteSpace($rawBin)) {
+            try {
+                if ($rawBin.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $rawBin.StartsWith('\\?\', [System.StringComparison]::Ordinal) -or
+                    [IO.Path]::IsPathRooted($rawBin)) {
+                    $resolvedBin = Normalize-FullPath $rawBin
+                } elseif (-not [string]::IsNullOrWhiteSpace($manifestDir)) {
+                    $resolvedBin = Normalize-FullPath ([IO.Path]::Combine($manifestDir, $rawBin))
+                } else {
+                    $resolvedBin = Normalize-FullPath $rawBin
+                }
+            } catch {
+                $resolvedBin = $null
+            }
+        }
+        if ($isManagedKey -and [string]::IsNullOrWhiteSpace($resolvedBin)) {
+            return $null
+        }
+        $apps.Add([PSCustomObject]@{
+            AppKey       = $appKey
+            IsManagedKey = $isManagedKey
+            BinaryPath   = $resolvedBin
+            BinaryExists = (-not [string]::IsNullOrWhiteSpace($resolvedBin)) -and [IO.File]::Exists($resolvedBin)
+        })
+    }
+    return [PSCustomObject]@{
+        Path = $ManifestPath
+        Apps = $apps.ToArray()
+    }
+}
+
+function Test-ManifestMatchesUninstall {
+    param(
+        $ManifestInfo,
+        [string]$TargetExePath,
+        [string]$AppRootDir
+    )
+    if ($null -eq $ManifestInfo -or $ManifestInfo.Apps.Count -eq 0) {
+        return $false
+    }
+    $manifestPath = $ManifestInfo.Path
+
+    $managedCount = 0
+    foreach ($app in $ManifestInfo.Apps) {
+        if (-not $app.IsManagedKey) {
+            return $false
+        }
+        if ([string]::IsNullOrWhiteSpace($app.BinaryPath)) {
+            return $false
+        }
+        $managedCount++
+        $matchesTarget = Test-AppBinaryMatchesTarget `
+            -App $app `
+            -ManifestPath $manifestPath `
+            -TargetExePath $TargetExePath `
+            -AppRootDir $AppRootDir
+        if (-not $matchesTarget -and $app.BinaryExists) {
+            return $false
+        }
+    }
+    return ($managedCount -gt 0)
+}
+
+function Get-CandidateManagedManifestKey {
+    param([string]$ManifestPath)
+    if ([string]::IsNullOrWhiteSpace($ManifestPath)) { return @() }
+    try {
+        $fileName = [IO.Path]::GetFileName($ManifestPath)
+        if ($fileName.Equals("steamvr-app.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return @($ServerAppKey, $LegacyServerAppKey)
+        }
+        if ($fileName.Equals("dashboard.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return @($DashboardAppKey)
+        }
+        if ($fileName.Equals("manifest.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $parentDir = [IO.Path]::GetDirectoryName($ManifestPath)
+            if (-not [string]::IsNullOrWhiteSpace($parentDir)) {
+                $parentName = [IO.Path]::GetFileName($parentDir)
+                if ($parentName.Equals("bindings-provider", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return @($BindingsProviderAppKey)
+                }
+            }
+        }
+    } catch { }
+    return @()
+}
+
+function Get-MissingManagedManifestKey {
+    param(
+        [string]$ManifestPath,
+        [string]$AppRootDir,
+        [string]$ConfigRootDir
+    )
+    if ([string]::IsNullOrWhiteSpace($ManifestPath)) { return $null }
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($AppRootDir)) {
+            $appDashboard = Normalize-FullPath ([IO.Path]::Combine($AppRootDir, "dashboard.vrmanifest"))
+            if (Test-PathEquals $ManifestPath $appDashboard) {
+                return $DashboardAppKey
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ConfigRootDir)) {
+            $cfgServer = Normalize-FullPath ([IO.Path]::Combine($ConfigRootDir, "steamvr-app.vrmanifest"))
+            if (Test-PathEquals $ManifestPath $cfgServer) {
+                $cfgLeaf = [IO.Path]::GetFileName($ConfigRootDir)
+                if ($cfgLeaf.Equals("slimevr-rust", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $LegacyServerAppKey
+                }
+                return $ServerAppKey
+            }
+            $cfgBindings = Normalize-FullPath ([IO.Path]::Combine($ConfigRootDir, "bindings-provider\manifest.vrmanifest"))
+            if (Test-PathEquals $ManifestPath $cfgBindings) {
+                return $BindingsProviderAppKey
+            }
+        }
+
+        $fileName = [IO.Path]::GetFileName($ManifestPath)
+        $parentDir = [IO.Path]::GetDirectoryName($ManifestPath)
+        if ([string]::IsNullOrWhiteSpace($parentDir)) { return $null }
+        $parentName = [IO.Path]::GetFileName($parentDir)
+
+        if ($fileName.Equals("steamvr-app.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase)) {
+            if ($parentName.Equals("dangofbt", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $ServerAppKey
+            }
+            if ($parentName.Equals("slimevr-rust", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $LegacyServerAppKey
+            }
+        }
+        if ($fileName.Equals("manifest.vrmanifest", [System.StringComparison]::OrdinalIgnoreCase) -and
+            $parentName.Equals("bindings-provider", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $grandParentDir = [IO.Path]::GetDirectoryName($parentDir)
+            if (-not [string]::IsNullOrWhiteSpace($grandParentDir)) {
+                $grandParentName = [IO.Path]::GetFileName($grandParentDir)
+                if ($grandParentName.Equals("dangofbt", [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $grandParentName.Equals("slimevr-rust", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $BindingsProviderAppKey
+                }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Remove-SteamVrAppRegistrations {
+    param(
+        $PathsData,
+        [string]$TargetExePath,
+        [string]$AppRootDir,
+        [string]$ConfigRootDir
+    )
+
+    $localManifestPath = if (-not [string]::IsNullOrWhiteSpace($ConfigRootDir)) {
+        Normalize-FullPath ([IO.Path]::Combine($ConfigRootDir, "steamvr-app.vrmanifest"))
+    } else {
+        $null
+    }
+    $shouldRemoveLocalManifest = $false
+    $localRemovedKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $localSurvivingKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    if (-not [string]::IsNullOrWhiteSpace($localManifestPath) -and [IO.File]::Exists($localManifestPath)) {
+        $localManifestInfo = Get-ManifestInfo -ManifestPath $localManifestPath
+        if ($null -ne $localManifestInfo) {
+            if (Test-ManifestMatchesUninstall `
+                    -ManifestInfo $localManifestInfo `
+                    -TargetExePath $TargetExePath `
+                    -AppRootDir $AppRootDir) {
+                $shouldRemoveLocalManifest = $true
+                foreach ($app in $localManifestInfo.Apps) {
+                    if ($app.IsManagedKey) { [void]$localRemovedKeys.Add($app.AppKey) }
+                }
+            } else {
+                foreach ($app in $localManifestInfo.Apps) {
+                    if ($app.IsManagedKey -and
+                        -not [string]::IsNullOrWhiteSpace($app.BinaryPath) -and
+                        $app.BinaryExists -and
+                        -not (Test-AppBinaryMatchesTarget `
+                            -App $app `
+                            -ManifestPath $localManifestPath `
+                            -TargetExePath $TargetExePath `
+                            -AppRootDir $AppRootDir)) {
+                        [void]$localSurvivingKeys.Add($app.AppKey)
+                    }
+                }
+            }
+        } else {
+            foreach ($candKey in @(Get-CandidateManagedManifestKey -ManifestPath $localManifestPath)) {
+                if (-not [string]::IsNullOrWhiteSpace($candKey)) {
+                    [void]$localSurvivingKeys.Add($candKey)
+                }
+            }
+        }
+    }
+
+    $steamVrConfigOverrideRaw = $env:DANGOFBT_STEAMVR_CONFIG_DIR
+    if ([string]::IsNullOrWhiteSpace($steamVrConfigOverrideRaw)) {
+        $steamVrConfigOverrideRaw = $env:SLIMEVR_STEAMVR_CONFIG_DIR
+    }
+
+    $configDirs = New-Object System.Collections.Generic.List[string]
+    $seenConfigDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not [string]::IsNullOrWhiteSpace($steamVrConfigOverrideRaw)) {
+        $normOverride = Normalize-FullPath $steamVrConfigOverrideRaw -AllowRelative
+        if (-not [string]::IsNullOrWhiteSpace($normOverride) -and
+            [IO.Directory]::Exists($normOverride) -and
+            $seenConfigDirs.Add($normOverride)) {
+            $configDirs.Add($normOverride)
+        }
+    } elseif ($null -ne $PathsData -and $null -ne $PathsData.config) {
+        foreach ($cfgDir in @($PathsData.config)) {
+            if ([string]::IsNullOrWhiteSpace($cfgDir)) { continue }
+            $normCfg = Normalize-FullPath $cfgDir
+            if ([string]::IsNullOrWhiteSpace($normCfg)) { continue }
+            if ([IO.Directory]::Exists($normCfg) -and $seenConfigDirs.Add($normCfg)) {
+                $configDirs.Add($normCfg)
+            }
+        }
+    }
+
+    foreach ($cfgDir in $configDirs) {
+        $removedKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $localRemovedKeys) { [void]$removedKeys.Add($k) }
+        $survivingKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $localSurvivingKeys) { [void]$survivingKeys.Add($k) }
+
+        $appConfigPath = [IO.Path]::Combine($cfgDir, "appconfig.json")
+        $appConfigOk = $true
+        if ([IO.File]::Exists($appConfigPath)) {
+            $appConfig = $null
+            try {
+                $raw = [IO.File]::ReadAllText($appConfigPath, [Text.Encoding]::UTF8)
+                if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                    if ($raw -notmatch '^\s*\{') { throw "Expected JSON object" }
+                    $appConfig = $raw | ConvertFrom-Json
+                    if ($appConfig -isnot [PSCustomObject]) { throw "Expected JSON object" }
+                    if ($appConfig.PSObject.Properties["manifest_paths"] -and
+                        $null -ne $appConfig.manifest_paths -and
+                        $appConfig.manifest_paths -isnot [array]) {
+                        throw "Expected manifest_paths array"
+                    }
+                }
+            } catch {
+                Write-Warning "Skipping SteamVR appconfig cleanup: could not parse $appConfigPath"
+                $appConfigOk = $false
+            }
+
+            if ($appConfigOk -and $null -ne $appConfig -and
+                $appConfig.PSObject.Properties["manifest_paths"] -and
+                $null -ne $appConfig.manifest_paths) {
+                $keptPaths = New-Object System.Collections.Generic.List[object]
+                $changed = $false
+
+                foreach ($entry in @($appConfig.manifest_paths)) {
+                    if ($entry -isnot [string] -or [string]::IsNullOrWhiteSpace($entry)) {
+                        $keptPaths.Add($entry)
+                        continue
+                    }
+
+                    $normEntry = Normalize-FullPath $entry
+                    $removeEntry = $false
+                    $entryInfo = $null
+                    $missingKey = $null
+                    $entryExists = (-not [string]::IsNullOrWhiteSpace($normEntry)) -and [IO.File]::Exists($normEntry)
+
+                    if ($entryExists) {
+                        $entryInfo = Get-ManifestInfo -ManifestPath $normEntry
+                        if ($null -ne $entryInfo -and (Test-ManifestMatchesUninstall `
+                                -ManifestInfo $entryInfo `
+                                -TargetExePath $TargetExePath `
+                                -AppRootDir $AppRootDir)) {
+                            $removeEntry = $true
+                        }
+                    } elseif (-not [string]::IsNullOrWhiteSpace($normEntry)) {
+                        $missingKey = Get-MissingManagedManifestKey `
+                            -ManifestPath $normEntry `
+                            -AppRootDir $AppRootDir `
+                            -ConfigRootDir $ConfigRootDir
+                        if (-not [string]::IsNullOrWhiteSpace($missingKey)) {
+                            $removeEntry = $true
+                        }
+                    }
+
+                    if ($removeEntry) {
+                        $changed = $true
+                        if ($null -ne $entryInfo -and $entryInfo.Apps.Count -gt 0) {
+                            foreach ($app in $entryInfo.Apps) {
+                                if ($app.IsManagedKey) { [void]$removedKeys.Add($app.AppKey) }
+                            }
+                        } elseif (-not [string]::IsNullOrWhiteSpace($missingKey)) {
+                            [void]$removedKeys.Add($missingKey)
+                        }
+                    } else {
+                        $keptPaths.Add($entry)
+                        if ($entryExists) {
+                            if ($null -ne $entryInfo) {
+                                foreach ($app in $entryInfo.Apps) {
+                                    if (-not $app.IsManagedKey) { continue }
+                                    $isLiveOther = (-not [string]::IsNullOrWhiteSpace($app.BinaryPath)) -and
+                                        $app.BinaryExists -and
+                                        -not (Test-AppBinaryMatchesTarget `
+                                            -App $app `
+                                            -ManifestPath $normEntry `
+                                            -TargetExePath $TargetExePath `
+                                            -AppRootDir $AppRootDir)
+                                    if ($isLiveOther) {
+                                        [void]$survivingKeys.Add($app.AppKey)
+                                    }
+                                }
+                            } else {
+                                foreach ($candKey in @(Get-CandidateManagedManifestKey -ManifestPath $normEntry)) {
+                                    if (-not [string]::IsNullOrWhiteSpace($candKey)) {
+                                        [void]$survivingKeys.Add($candKey)
+                                    }
+                                }
+                            }
+                        } elseif ([string]::IsNullOrWhiteSpace($normEntry)) {
+                            foreach ($candKey in @(Get-CandidateManagedManifestKey -ManifestPath $entry)) {
+                                if (-not [string]::IsNullOrWhiteSpace($candKey)) {
+                                    [void]$survivingKeys.Add($candKey)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if ($changed) {
+                    $appConfig | Add-Member -NotePropertyName manifest_paths -NotePropertyValue ([object[]]$keptPaths.ToArray()) -Force
+                    try {
+                        Write-JsonFile $appConfigPath $appConfig
+                    } catch {
+                        Write-Warning "Skipping SteamVR vrappconfig cleanup ($cfgDir): could not write ${appConfigPath}: $($_.Exception.Message)"
+                        $appConfigOk = $false
+                    }
+                }
+            }
+        }
+
+        if ($appConfigOk) {
+            $vrAppConfigDir = [IO.Path]::Combine($cfgDir, "vrappconfig")
+            if ([IO.Directory]::Exists($vrAppConfigDir)) {
+                foreach ($appKey in @($ServerAppKey, $DashboardAppKey, $BindingsProviderAppKey, $LegacyServerAppKey)) {
+                    $vrAppCfg = [IO.Path]::Combine($vrAppConfigDir, "$appKey.vrappconfig")
+                    if ([IO.File]::Exists($vrAppCfg) -and
+                        $removedKeys.Contains($appKey) -and
+                        -not $survivingKeys.Contains($appKey)) {
+                        try {
+                            [IO.File]::Delete($vrAppCfg)
+                        } catch {
+                            Write-Warning "Could not remove SteamVR app config ($vrAppCfg): $($_.Exception.Message)"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if ($shouldRemoveLocalManifest -and [IO.File]::Exists($localManifestPath)) {
+        try {
+            [IO.File]::Delete($localManifestPath)
+        } catch {
+            Write-Warning "Could not remove local SteamVR manifest ($localManifestPath): $($_.Exception.Message)"
+        }
+    }
+}
+
+function Set-ExternalDrivers {
+    param([string]$Target)
+    $managed = $drivers.DangoPaths + $drivers.LegacyRustPaths
+    $add = [bool]$Target
+    $existingDrivers = if ($null -ne $pathsData.external_drivers) { @($pathsData.external_drivers) } else { @() }
+    $expected = @(foreach ($path in $existingDrivers) {
+        if ($managed -notcontains $path) {
+            $path
+        } elseif ($Target -and $path.TrimEnd('\', '/').Replace('/', '\') -eq $Target) {
+            if ($add) { $path; $add = $false }
+        }
+    })
+    if (-not $add -and $expected.Count -eq $existingDrivers.Count) { return }
+    if ($add) { $expected += $Target }
+    $pathsData | Add-Member -NotePropertyName external_drivers -NotePropertyValue ([object[]]$expected) -Force
+
+    Write-JsonFile $OpenVrPathsFile $pathsData
+    $actual = Get-OpenVrPathsData
+    if (-not $actual -or (ConvertTo-Json -InputObject $actual.external_drivers -Compress) -cne
+        (ConvertTo-Json -InputObject $expected -Compress)) {
+        throw "Could not update external_drivers in $OpenVrPathsFile"
+    }
+}
+
+if ($isUninstall) {
+    $pathsData = $null
+    try {
+        $pathsData = Get-OpenVrPathsData
+    } catch {
+        Write-Warning "Skipping unreadable or corrupt OpenVR paths file ($OpenVrPathsFile): $($_.Exception.Message)"
+        $pathsData = $null
+    }
+
+    $uninstallTargets = Resolve-UninstallTargets `
+        -ExplicitTargetExe $TargetExe `
+        -ExplicitConfigDir $ConfigDir
+
+    Remove-SteamVrAppRegistrations `
+        -PathsData $pathsData `
+        -TargetExePath $uninstallTargets.TargetExe `
+        -AppRootDir $uninstallTargets.AppRoot `
+        -ConfigRootDir $uninstallTargets.ConfigDir
+
+    if ([IO.File]::Exists($keep)) {
+        exit 0
+    }
+
+    if ($null -eq $pathsData) {
+        if ([IO.File]::Exists($pending)) {
+            try { [IO.File]::Delete($pending) } catch { Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)" }
+        }
+        exit 0
+    }
+
+    $settingsPath = Get-SteamVrSettingsPath -PathsData $pathsData
+    $drivers = Get-RegisteredDrivers -PathsData $pathsData
+    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $false -AllowLegacy $true
+    try {
+        Set-ExternalDrivers
+    } catch {
+        Write-Warning "Skipping OpenVR driver unregistration ($OpenVrPathsFile): $($_.Exception.Message)"
+    }
+    $changes = [ordered]@{ $BundledDriverId = $false; $LegacyDriverId = $false; slimevr = $true }
+    if (-not [string]::IsNullOrWhiteSpace($settingsPath) -and [IO.File]::Exists($settingsPath)) {
+        try {
+            Set-SteamVrDrivers $changes
+            foreach ($id in $changes.Keys) {
+                Write-Host "SteamVR driver '$id': $(if ($changes[$id]) { 'enabled' } else { 'disabled' })"
+            }
+        } catch {
+            Write-Warning "Skipping unreadable or corrupt SteamVR settings ($settingsPath): $($_.Exception.Message)"
+        }
+    }
+    if ([IO.File]::Exists($pending)) {
+        try { [IO.File]::Delete($pending) } catch { Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)" }
+    }
+    if (Test-SteamVrRunning) {
+        Write-Host "Note: Restart SteamVR for driver changes to take effect."
+    }
+    exit 0
+}
+
 $pathsData = Get-OpenVrPathsData
 $settingsPath = Get-SteamVrSettingsPath -PathsData $pathsData
 $drivers = Get-RegisteredDrivers -PathsData $pathsData
@@ -379,29 +1158,6 @@ if ($Action -eq "switch-official") {
 
 if (-not $pathsData -or -not ($pathsData.runtime | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
     throw "Cannot locate an OpenVR runtime in $OpenVrPathsFile. Start SteamVR once, then close it."
-}
-
-function Set-ExternalDrivers {
-    param([string]$Target)
-    $managed = $drivers.DangoPaths + $drivers.LegacyRustPaths
-    $add = [bool]$Target
-    $expected = @(foreach ($path in $pathsData.external_drivers) {
-        if ($managed -notcontains $path) {
-            $path
-        } elseif ($Target -and $path.TrimEnd('\', '/').Replace('/', '\') -eq $Target) {
-            if ($add) { $path; $add = $false }
-        }
-    })
-    if (-not $add -and $expected.Count -eq $pathsData.external_drivers.Count) { return }
-    if ($add) { $expected += $Target }
-    $pathsData | Add-Member -NotePropertyName external_drivers -NotePropertyValue $expected -Force
-
-    Write-JsonFile $OpenVrPathsFile $pathsData
-    $actual = Get-OpenVrPathsData
-    if (-not $actual -or (ConvertTo-Json -InputObject $actual.external_drivers -Compress) -cne
-        (ConvertTo-Json -InputObject $expected -Compress)) {
-        throw "Could not update external_drivers in $OpenVrPathsFile"
-    }
 }
 
 $alreadyRegistered = $false
