@@ -80,10 +80,39 @@ pub struct InspectArchiveReport {
     pub build: u64,
     /// Whether `nsh-updater.json` was present and verified.
     pub has_updater: bool,
+    /// Whether `nsh-updater.json` declared a verified `packages` trust configuration.
+    pub has_packages: bool,
+    /// Verified package root public keys from `nsh-updater.json` (`packages.roots`), if present.
+    pub package_roots: Vec<String>,
+    /// Optional NSH runtime version declared in `nsh/app.json` or `nsh-updater.json` (`nshVersion`).
+    pub nsh_version: Option<String>,
+    /// Optional explicit or metadata-derived host profile declared in `nsh/app.json` or `nsh.lock`.
+    pub host_profile: Option<nsh_package::HostProfile>,
     /// Whether `standalone-inventory.json` was present and verified.
     pub has_standalone_inventory: bool,
     /// Verified Ed25519 public key from `nsh-updater.json`, if present.
     pub updater_public_key: Option<String>,
+}
+
+impl InspectArchiveReport {
+    /// Returns the effective `HostProfile` for this inspected archive, using the
+    /// explicit or metadata-derived profile when present and otherwise building
+    /// a platform-scoped profile from the inspected runtime version and version.
+    #[must_use]
+    pub fn resolved_host_profile(&self) -> nsh_package::HostProfile {
+        if let Some(profile) = &self.host_profile {
+            return profile.clone();
+        }
+        let runtime = self
+            .nsh_version
+            .as_deref()
+            .unwrap_or(nsh_package::RUNTIME_VERSION);
+        let mut profile = nsh_package::HostProfile::new(runtime);
+        for module in default_linked_modules(self.platform, &self.version) {
+            profile = profile.link(module);
+        }
+        profile.part("websocket").part("crypto")
+    }
 }
 
 #[derive(Debug)]
@@ -175,6 +204,44 @@ pub fn validate_updater_config(
         }
     }
 
+    if let Some(packages) = &config.packages {
+        if packages.roots.is_empty() {
+            return Err(Error::Archive(
+                "nsh-updater.json packages.roots must contain at least one root key".into(),
+            ));
+        }
+        let mut seen_roots = BTreeSet::new();
+        for root in &packages.roots {
+            if root != root.trim() {
+                return Err(Error::Archive(
+                    "nsh-updater.json packages.roots entry must not contain leading/trailing whitespace"
+                        .into(),
+                ));
+            }
+            let canonical = validate_public_key(root).map_err(|e| {
+                Error::Archive(format!("nsh-updater.json packages.roots invalid: {e}"))
+            })?;
+            if !seen_roots.insert(canonical) {
+                return Err(Error::Archive(
+                    "nsh-updater.json packages.roots contains duplicate root keys".into(),
+                ));
+            }
+        }
+        if require_app_source && packages.allow_http {
+            return Err(Error::Archive(
+                "nsh-updater.json packages.allowHttp must be false in release archives".into(),
+            ));
+        }
+    }
+
+    if let Some(extensions) = &config.extensions {
+        for root in &extensions.roots {
+            validate_public_key(root).map_err(|e| {
+                Error::Archive(format!("nsh-updater.json extensions.roots invalid: {e}"))
+            })?;
+        }
+    }
+
     if require_app_source {
         if !config.has_source() {
             return Err(Error::Archive(
@@ -184,6 +251,11 @@ pub fn validate_updater_config(
         if config.public_key.is_none() {
             return Err(Error::Archive(
                 "nsh-updater.json requires \"publicKey\" for app updates".into(),
+            ));
+        }
+        if config.allow_http {
+            return Err(Error::Archive(
+                "nsh-updater.json allowHttp must be false in release archives".into(),
             ));
         }
     }
@@ -305,11 +377,58 @@ pub fn inspect_archive(opts: &InspectArchiveOptions) -> Result<InspectArchiveRep
         }
         None => None,
     };
+    let app_nsh_version = match app_obj.get("nshVersion") {
+        Some(val) => {
+            let v = val.as_str().map(str::trim).ok_or_else(|| {
+                Error::Archive(format!("{app_json_rel} \"nshVersion\" must be a string"))
+            })?;
+            if !nsh_updater::version_at_least(v, "0.0.0") {
+                return Err(Error::Archive(format!(
+                    "{app_json_rel} \"nshVersion\" {v:?} is not a valid runtime version"
+                )));
+            }
+            Some(v.to_owned())
+        }
+        None => None,
+    };
+    let explicit_host_profile = match app_obj.get("hostProfile") {
+        Some(val) => {
+            let profile: nsh_package::HostProfile =
+                serde_json::from_value(val.clone()).map_err(|e| {
+                    Error::Archive(format!("{app_json_rel} \"hostProfile\" is invalid: {e}"))
+                })?;
+            if !nsh_updater::version_at_least(&profile.runtime, "0.0.0") {
+                return Err(Error::Archive(format!(
+                    "{app_json_rel} hostProfile.runtime {:?} is not a valid runtime version",
+                    profile.runtime
+                )));
+            }
+            for module in &profile.nshm {
+                if module.name.trim().is_empty()
+                    || !nsh_updater::version_at_least(&module.version, "0.0.0")
+                {
+                    return Err(Error::Archive(format!(
+                        "{app_json_rel} hostProfile.nshm entry {:?}@{:?} is invalid",
+                        module.name, module.version
+                    )));
+                }
+            }
+            Some(profile)
+        }
+        None => None,
+    };
 
     // 3. Validate nsh/assets/nsh-updater.json.
     let need_updater = opts.require_updater || opts.expected_public_key.is_some();
     let expected_build_so_far = opts.expected_build.or(app_build);
-    let (has_updater, updater_build, updater_public_key) = match tree.entries.get(&updater_rel) {
+    let (
+        has_updater,
+        has_packages,
+        package_roots,
+        updater_nsh_version,
+        updater_build,
+        updater_public_key,
+    ) = match tree.entries.get(&updater_rel) {
         Some(entry) => {
             let bytes = entry.bytes.as_deref().ok_or_else(|| {
                 Error::Archive(format!("failed to read {updater_rel} from archive"))
@@ -322,14 +441,47 @@ pub fn inspect_archive(opts: &InspectArchiveOptions) -> Result<InspectArchiveRep
                 opts.expected_public_key.as_deref(),
                 need_updater,
             )?;
-            (true, config.build, config.public_key)
+            let updater_nsh_version = serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()
+                .and_then(|v| {
+                    v.get("nshVersion")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|s| s.trim().to_owned())
+                })
+                .filter(|v| nsh_updater::version_at_least(v, "0.0.0"));
+            let roots = config
+                .packages
+                .as_ref()
+                .map(|p| p.roots.clone())
+                .unwrap_or_default();
+            (
+                true,
+                !roots.is_empty(),
+                roots,
+                updater_nsh_version,
+                config.build,
+                config.public_key,
+            )
         }
         None if need_updater => {
             return Err(Error::Archive(format!(
                 "missing required updater configuration {updater_rel}"
             )));
         }
-        None => (false, None, None),
+        None => (false, false, Vec::new(), None, None, None),
+    };
+    let nsh_version = app_nsh_version.or(updater_nsh_version);
+    let host_profile = match explicit_host_profile {
+        Some(profile) => Some(profile),
+        None => derive_host_profile_from_metadata(
+            app_obj,
+            &app_json_rel,
+            &tree,
+            nsh_dir,
+            opts.platform,
+            &opts.expected_version,
+            nsh_version.as_deref(),
+        )?,
     };
 
     let expected_build_for_inv = expected_build_so_far.or(updater_build);
@@ -408,6 +560,10 @@ pub fn inspect_archive(opts: &InspectArchiveOptions) -> Result<InspectArchiveRep
         version: opts.expected_version.clone(),
         build: resolved_build,
         has_updater,
+        has_packages,
+        package_roots,
+        nsh_version,
+        host_profile,
         has_standalone_inventory,
         updater_public_key,
     })
@@ -718,12 +874,251 @@ fn needs_content(rel: &str, platform: Platform) -> bool {
         "nsh"
     };
     rel == format!("{nsh}/app.json")
+        || rel == format!("{nsh}/nsh.lock")
+        || rel == "nsh.lock"
         || rel == format!("{nsh}/assets/nsh-updater.json")
         || rel == format!("{nsh}/assets/standalone-inventory.json")
         || rel == "dashboard.vrmanifest"
         || rel == "drivers/current.txt"
         || (rel.starts_with("drivers/") && rel.ends_with("/driver.vrdrivermanifest"))
         || (rel.starts_with("input/") && rel.ends_with(".json"))
+}
+
+fn platform_target_os(platform: Platform) -> &'static str {
+    match platform {
+        Platform::WindowsX86_64 => "windows",
+        Platform::LinuxX86_64 => "linux",
+        Platform::MacosAarch64 | Platform::MacosX86_64 => "macos",
+    }
+}
+
+fn default_linked_modules(platform: Platform, version: &str) -> Vec<nsh_package::LinkedNshm> {
+    let mut modules = vec![
+        nsh_package::LinkedNshm::new("dangofbt-native", version),
+        nsh_package::LinkedNshm::new("dangofbt-viewport-nshm", version),
+    ];
+    if !platform.is_macos() {
+        modules.push(nsh_package::LinkedNshm::new(
+            "dangofbt-steamvr-nshm",
+            version,
+        ));
+    }
+    modules
+}
+
+fn derive_host_profile_from_metadata(
+    app_obj: &serde_json::Map<String, serde_json::Value>,
+    app_json_rel: &str,
+    tree: &LoadedTree,
+    nsh_dir: &str,
+    platform: Platform,
+    expected_version: &str,
+    nsh_version: Option<&str>,
+) -> Result<Option<nsh_package::HostProfile>, Error> {
+    let lock_rel_nsh = format!("{nsh_dir}/nsh.lock");
+    let lock_entry = tree
+        .entries
+        .get(&lock_rel_nsh)
+        .map(|e| (lock_rel_nsh.as_str(), e))
+        .or_else(|| tree.entries.get("nsh.lock").map(|e| ("nsh.lock", e)));
+
+    let has_module_metadata = app_obj.contains_key("nshm")
+        || app_obj.contains_key("linkedModules")
+        || app_obj.contains_key("dependencies")
+        || lock_entry.is_some();
+    let has_parts_metadata = app_obj.contains_key("features") || app_obj.contains_key("parts");
+
+    if !has_module_metadata && !has_parts_metadata {
+        return Ok(None);
+    }
+
+    let runtime = nsh_version.unwrap_or(nsh_package::RUNTIME_VERSION);
+    let mut profile = nsh_package::HostProfile::new(runtime);
+
+    let modules =
+        if let Some(raw_nshm) = app_obj.get("nshm").or_else(|| app_obj.get("linkedModules")) {
+            parse_linked_modules_array(raw_nshm, app_json_rel)?
+        } else if let Some(deps) = app_obj.get("dependencies") {
+            parse_dependencies_modules(deps, app_json_rel, platform, expected_version)?
+        } else if let Some((lock_rel, entry)) = lock_entry {
+            let bytes = entry
+                .bytes
+                .as_deref()
+                .ok_or_else(|| Error::Archive(format!("failed to read {lock_rel} from archive")))?;
+            parse_nsh_lock_modules(bytes, lock_rel, platform)?
+        } else {
+            default_linked_modules(platform, expected_version)
+        };
+    for module in modules {
+        profile = profile.link(module);
+    }
+
+    if let Some(raw_parts) = app_obj.get("features").or_else(|| app_obj.get("parts")) {
+        let arr = raw_parts.as_array().ok_or_else(|| {
+            Error::Archive(format!(
+                "{app_json_rel} \"features\"/\"parts\" must be an array of strings"
+            ))
+        })?;
+        for item in arr {
+            let part = item.as_str().map(str::trim).ok_or_else(|| {
+                Error::Archive(format!(
+                    "{app_json_rel} \"features\"/\"parts\" entries must be strings"
+                ))
+            })?;
+            if part.is_empty() {
+                return Err(Error::Archive(format!(
+                    "{app_json_rel} \"features\"/\"parts\" must not contain empty strings"
+                )));
+            }
+            profile = profile.part(part);
+        }
+    } else {
+        profile = profile.part("websocket").part("crypto");
+    }
+
+    Ok(Some(profile))
+}
+
+fn parse_linked_modules_array(
+    val: &serde_json::Value,
+    label: &str,
+) -> Result<Vec<nsh_package::LinkedNshm>, Error> {
+    let modules: Vec<nsh_package::LinkedNshm> = serde_json::from_value(val.clone())
+        .map_err(|e| Error::Archive(format!("{label} linked modules list is invalid: {e}")))?;
+    for module in &modules {
+        if module.name.trim().is_empty() || !nsh_updater::version_at_least(&module.version, "0.0.0")
+        {
+            return Err(Error::Archive(format!(
+                "{label} linked module {:?}@{:?} is invalid",
+                module.name, module.version
+            )));
+        }
+    }
+    Ok(modules)
+}
+
+fn target_matches_platform(
+    targets: Option<&serde_json::Value>,
+    platform: Platform,
+    label: &str,
+) -> Result<bool, Error> {
+    let Some(targets_val) = targets else {
+        return Ok(true);
+    };
+    let arr = targets_val
+        .as_array()
+        .ok_or_else(|| Error::Archive(format!("{label} \"targets\" must be an array")))?;
+    let target_os = platform_target_os(platform);
+    for item in arr {
+        let target = item.as_str().ok_or_else(|| {
+            Error::Archive(format!("{label} \"targets\" entries must be strings"))
+        })?;
+        if target == target_os || target == platform.as_str() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn strip_version_req_prefix(raw: &str) -> &str {
+    raw.trim()
+        .trim_start_matches(['=', '^', '~', '>', '<'])
+        .trim()
+}
+
+fn parse_dependencies_modules(
+    deps: &serde_json::Value,
+    label: &str,
+    platform: Platform,
+    default_version: &str,
+) -> Result<Vec<nsh_package::LinkedNshm>, Error> {
+    let obj = deps
+        .as_object()
+        .ok_or_else(|| Error::Archive(format!("{label} \"dependencies\" must be a JSON object")))?;
+    let mut modules = Vec::new();
+    for (name, spec) in obj {
+        if name.trim().is_empty() {
+            return Err(Error::Archive(format!(
+                "{label} \"dependencies\" contains empty module name"
+            )));
+        }
+        let ver = match spec {
+            serde_json::Value::String(s) => strip_version_req_prefix(s).to_owned(),
+            serde_json::Value::Object(map) => {
+                if !target_matches_platform(map.get("targets"), platform, label)? {
+                    continue;
+                }
+                match map.get("version") {
+                    Some(v) => {
+                        let s = v.as_str().ok_or_else(|| {
+                            Error::Archive(format!(
+                                "{label} dependencies.{name}.version must be a string"
+                            ))
+                        })?;
+                        strip_version_req_prefix(s).to_owned()
+                    }
+                    None => default_version.to_owned(),
+                }
+            }
+            _ => {
+                return Err(Error::Archive(format!(
+                    "{label} dependencies.{name} must be a version string or object"
+                )));
+            }
+        };
+        if !nsh_updater::version_at_least(&ver, "0.0.0") {
+            return Err(Error::Archive(format!(
+                "{label} dependencies.{name} version {ver:?} is invalid"
+            )));
+        }
+        modules.push(nsh_package::LinkedNshm::new(name, ver));
+    }
+    Ok(modules)
+}
+
+fn parse_nsh_lock_modules(
+    bytes: &[u8],
+    label: &str,
+    platform: Platform,
+) -> Result<Vec<nsh_package::LinkedNshm>, Error> {
+    let parsed: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|e| Error::Archive(format!("{label} is not valid JSON: {e}")))?;
+    let packages = parsed
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| Error::Archive(format!("{label} is missing \"packages\" array")))?;
+    let mut modules = Vec::new();
+    for entry in packages {
+        let obj = entry.as_object().ok_or_else(|| {
+            Error::Archive(format!("{label} \"packages\" entries must be objects"))
+        })?;
+        if !target_matches_platform(obj.get("targets"), platform, label)? {
+            continue;
+        }
+        let name = obj
+            .get("module")
+            .or_else(|| obj.get("name"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                Error::Archive(format!(
+                    "{label} package entry is missing non-empty \"module\" or \"name\""
+                ))
+            })?;
+        let version = obj
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .map(strip_version_req_prefix)
+            .filter(|v| nsh_updater::version_at_least(v, "0.0.0"))
+            .ok_or_else(|| {
+                Error::Archive(format!(
+                    "{label} package {name:?} is missing valid \"version\""
+                ))
+            })?;
+        modules.push(nsh_package::LinkedNshm::new(name, version));
+    }
+    Ok(modules)
 }
 
 fn load_tree(path: &Path, expected_root: &str, platform: Platform) -> Result<LoadedTree, Error> {
@@ -1071,7 +1466,7 @@ fn check_file_dir_conflicts(
 /// Normalizes an archive entry path, rejects absolute paths, Windows drive
 /// prefixes, and `..` traversal, and splits off the top-level directory name.
 /// Returns `Ok(None)` only for a benign `.` directory marker.
-fn normalize_archive_entry_path(
+pub(crate) fn normalize_archive_entry_path(
     raw: &str,
     is_dir: bool,
 ) -> Result<Option<(String, Option<String>)>, Error> {

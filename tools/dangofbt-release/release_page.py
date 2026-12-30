@@ -4,16 +4,20 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 
 from release_identity import release_channel
 
 
 REPO = "DangoVR/DangoFBT"
+_RESERVED_BUNDLE_FILES = frozenset({"latest.json", "latest.json.sig", "metadata.json", "SHA256SUMS.txt"})
+_HEX_64 = re.compile(r"[0-9a-f]{64}")
 
 
 def github(path):
@@ -30,30 +34,227 @@ def tag_commit(tag):
     return target["sha"]
 
 
-def bundle_files(bundle, manifest):
-    version = manifest["version"]
-    meta = {key: manifest[key] for key in ("id", "version", "build", "commitSha")}
-    if (bundle / "metadata.json").read_bytes() != (json.dumps(meta, indent=2) + "\n").encode():
-        raise ValueError("Release metadata differs from the signed identity")
+def _safe_url_filename(url, *, version=None, required_suffix=None, earlier_version=None):
+    parsed = urlsplit(url)
+    if parsed.query or parsed.fragment or "\\" in parsed.path or "\x00" in parsed.path:
+        raise ValueError(f"Unsafe release URL: {url!r}")
+    lower_raw = parsed.path.lower()
+    if any(token in lower_raw for token in ("%2f", "%5c", "%2e", "%00")):
+        raise ValueError(f"Encoded traversal or separator in release URL: {url!r}")
+    decoded = unquote(parsed.path)
+    if not decoded.startswith("/") or "\\" in decoded or "\x00" in decoded:
+        raise ValueError(f"Invalid path in release URL: {url!r}")
+    raw_segments = decoded.lstrip("/").split("/")
+    if not raw_segments or any(seg in ("", ".", "..") for seg in raw_segments):
+        raise ValueError(f"Unsafe path segment in release URL: {url!r}")
+    name = raw_segments[-1]
+    if name in _RESERVED_BUNDLE_FILES:
+        raise ValueError(f"Release URL collides with reserved bundle file: {name!r}")
+    if required_suffix and not name.lower().endswith(required_suffix):
+        raise ValueError(f"Expected {required_suffix} filename in release URL, got {name!r}")
+    if version is None:
+        return name
+    release_tag = f"v{version}"
+    is_current = (
+        (len(raw_segments) >= 3 and raw_segments[-3] == "releases" and raw_segments[-2] == release_tag)
+        or (
+            len(raw_segments) >= 4
+            and raw_segments[-4] == "releases"
+            and raw_segments[-3] == "download"
+            and raw_segments[-2] == release_tag
+        )
+    )
+    if is_current:
+        return name
+    if earlier_version is not None:
+        earlier_tag = f"v{earlier_version}"
+        is_earlier = (
+            (
+                len(raw_segments) >= 3
+                and raw_segments[-3] == "releases"
+                and raw_segments[-2] == earlier_tag
+                and earlier_tag != release_tag
+            )
+            or (
+                len(raw_segments) >= 4
+                and raw_segments[-4] == "releases"
+                and raw_segments[-3] == "download"
+                and raw_segments[-2] == earlier_tag
+                and earlier_tag != release_tag
+            )
+        )
+        if is_earlier:
+            return None
+    raise ValueError(f"Release URL does not point into /releases/{release_tag}/: {url!r}")
+
+
+def validate_abi_fingerprint(path):
+    """Validate optional abi-fingerprint.json strictly to prevent smuggling arbitrary JSON."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"abi-fingerprint.json must be a regular file: {path}")
+    try:
+        doc = json.loads(path.read_bytes())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid abi-fingerprint.json JSON: {exc}") from exc
+    if not isinstance(doc, dict) or set(doc.keys()) != {"nativeAbiSha256", "fileCount"}:
+        raise ValueError("abi-fingerprint.json must contain only nativeAbiSha256 and fileCount")
+    digest = doc["nativeAbiSha256"]
+    count = doc["fileCount"]
+    if not isinstance(digest, str) or not _HEX_64.fullmatch(digest):
+        raise ValueError("abi-fingerprint.json nativeAbiSha256 must be a 64-character lowercase hex digest")
+    if type(count) is not int or count < 1:
+        raise ValueError("abi-fingerprint.json fileCount must be a positive integer")
+    return doc
+
+
+def effective_release_identity(manifest):
+    """Return the effective release identity (Fast OTA package when newer, else Shell)."""
+    package = manifest.get("package")
+    if isinstance(package, dict) and package.get("version") and package.get("version") != manifest["version"]:
+        pkg_sha = manifest.get("packageCommitSha")
+        commit_sha = manifest.get("commitSha", "") if pkg_sha is None else pkg_sha
+        return {
+            "version": package["version"],
+            "build": package.get("build"),
+            "commitSha": commit_sha,
+        }
+    return {
+        "version": manifest["version"],
+        "build": manifest.get("build"),
+        "commitSha": manifest.get("commitSha", ""),
+    }
+
+
+def release_metadata(manifest):
+    """Return the signed release identity record for metadata.json."""
+    identity = effective_release_identity(manifest)
+    if identity["build"] is None or not identity["commitSha"]:
+        raise ValueError("Manifest is missing signed build or commitSha")
+    return {
+        "id": manifest["id"],
+        "version": identity["version"],
+        "build": identity["build"],
+        "commitSha": identity["commitSha"],
+    }
+
+
+def allowlisted_bundle_names(directory, manifest):
+    """Derive the exact set of current-release files expected in a bundle or staging directory."""
+    package = manifest.get("package")
+    shell_version = manifest["version"]
+    release_version = package["version"] if package is not None else shell_version
+    is_fast_ota = package is not None and release_version != shell_version
+
     names = {"latest.json", "latest.json.sig"}
     for entry in manifest.get("localizedNotes", {}).values():
-        names.add(Path(urlsplit(entry["url"]).path).name)
+        names.add(_safe_url_filename(entry["url"], version=release_version if package is not None else None))
+    if package is not None:
+        names.add(_safe_url_filename(package["url"], version=release_version, required_suffix=".nshpkg"))
+        for delta in package.get("deltas", []):
+            names.add(_safe_url_filename(delta["url"], version=release_version, required_suffix=".delta"))
     for platform, asset in manifest["platforms"].items():
-        if asset.get("sha256") is not None or platform == "android":
-            names.add(Path(urlsplit(asset["url"]).path).name)
-    for extra in (f"DangoFBT-{version}-linux-x86_64.flatpak", f"dangofbt-server-{version}-linux-x86_64.tar.gz"):
-        if (bundle / extra).is_file():
+        if package is not None:
+            if asset.get("sha256") is not None or platform == "android":
+                asset_name = _safe_url_filename(
+                    asset["url"],
+                    version=release_version,
+                    earlier_version=shell_version if is_fast_ota else None,
+                )
+                if asset_name is not None:
+                    names.add(asset_name)
+                    for delta in asset.get("deltas", []):
+                        names.add(_safe_url_filename(delta["url"], version=release_version, required_suffix=".delta"))
+                else:
+                    for delta in asset.get("deltas", []):
+                        delta_name = _safe_url_filename(
+                            delta["url"],
+                            version=release_version,
+                            required_suffix=".delta",
+                            earlier_version=shell_version,
+                        )
+                        if delta_name is not None:
+                            raise ValueError(
+                                f"Carried earlier platform {platform!r} must not place delta {delta_name!r} in v{release_version}"
+                            )
+        else:
+            if asset.get("sha256") is not None or platform == "android":
+                names.add(_safe_url_filename(asset["url"]))
+            for delta in asset.get("deltas", []):
+                names.add(_safe_url_filename(delta["url"], version=release_version, required_suffix=".delta"))
+    for extra in (
+        f"DangoFBT-{release_version}-linux-x86_64.flatpak",
+        f"dangofbt-server-{release_version}-linux-x86_64.tar.gz",
+        "abi-fingerprint.json",
+    ):
+        extra_path = directory / extra
+        if extra_path.is_symlink():
+            raise ValueError(f"Release extra file must not be a symlink: {extra}")
+        if extra_path.is_file():
+            if extra == "abi-fingerprint.json":
+                validate_abi_fingerprint(extra_path)
             names.add(extra)
+    return names
+
+
+def write_sha256sums(bundle, manifest=None):
+    """Write SHA256SUMS.txt directly from the shared allowlisted_bundle_names() allowlist."""
+    bundle = Path(bundle)
+    if manifest is None:
+        manifest = json.loads((bundle / "latest.json").read_bytes())
+    names = sorted(allowlisted_bundle_names(bundle, manifest))
+    digests = {}
+    lines = []
+    for name in names:
+        path = bundle / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing required release file for SHA256SUMS.txt: {name}")
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        digests[name] = digest
+        lines.append(f"{digest}  {name}\n")
+    (bundle / "SHA256SUMS.txt").write_text("".join(lines), encoding="utf-8")
+    return digests
+
+
+def stage_current_release_files(source_dir, bundle, manifest=None):
+    """Stage only current-release allowlisted files from source_dir into bundle, plus metadata and SHA256SUMS.txt."""
+    source_dir = Path(source_dir)
+    bundle = Path(bundle)
+    if manifest is None:
+        manifest = json.loads((source_dir / "latest.json").read_bytes())
+    names = sorted(allowlisted_bundle_names(source_dir, manifest))
+    bundle.mkdir(parents=True, exist_ok=True)
+    same_dir = source_dir.resolve() == bundle.resolve()
+    for name in names:
+        src = source_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise ValueError(f"Missing required release file in staging source: {name}")
+        if not same_dir:
+            shutil.copyfile(src, bundle / name)
+    meta = release_metadata(manifest)
+    (bundle / "metadata.json").write_bytes((json.dumps(meta, indent=2) + "\n").encode("utf-8"))
+    write_sha256sums(bundle, manifest)
+    return names
+
+
+def bundle_files(bundle, manifest):
+    meta = release_metadata(manifest)
+    if (bundle / "metadata.json").read_bytes() != (json.dumps(meta, indent=2) + "\n").encode():
+        raise ValueError("Release metadata differs from the signed identity")
+    names = allowlisted_bundle_names(bundle, manifest)
     sums = {}
     for line in (bundle / "SHA256SUMS.txt").read_text().splitlines():
         digest, name = line.split(None, 1)
         if name in sums:
             raise ValueError(f"Duplicate checksum for {name}")
         sums[name] = digest
-    if sums.keys() != names or {p.name for p in bundle.iterdir()} != names | {"metadata.json", "SHA256SUMS.txt"}:
+    entries = list(bundle.iterdir())
+    if any(p.is_symlink() or not p.is_file() for p in entries):
+        raise ValueError("Candidate bundle must contain only regular files")
+    if sums.keys() != names or {p.name for p in entries} != names | {"metadata.json", "SHA256SUMS.txt"}:
         raise ValueError("Candidate files or checksums differ from the release allowlist")
     files = {}
-    for path in bundle.iterdir():
+    for path in entries:
         with path.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         if path.name in sums and sums[path.name] != digest:
@@ -73,12 +274,13 @@ def check_files(tag, release, files):
 
 
 def check_release(manifest, release, tag_sha, files):
-    tag = f"v{manifest['version']}"
+    identity = effective_release_identity(manifest)
+    tag = f"v{identity['version']}"
     if release["draft"] or not release["published_at"]:
         raise ValueError(f"Publish the draft release for {tag} before promotion")
     if release["tag_name"] != tag or release["html_url"] != manifest["releasePage"]:
         raise ValueError(f"Wrong release page for {tag}")
-    if tag_sha != manifest["commitSha"]:
+    if tag_sha != identity["commitSha"]:
         raise ValueError(f"{tag} points to {tag_sha}, not the signed source commit")
     if release["prerelease"] != ("-" in tag):
         raise ValueError(f"Incorrect prerelease flag for {tag}")
@@ -86,11 +288,13 @@ def check_release(manifest, release, tag_sha, files):
 
 
 def stage_or_publish(bundle, manifest, files, notes):
-    tag = f"v{manifest['version']}"
+    identity = effective_release_identity(manifest)
+    version = identity["version"]
+    tag = f"v{version}"
     if "-main." in tag:
         raise ValueError("Main previews publish only to the update server")
-    title = f"DangoFBT {manifest['version']}"
-    sha = manifest["commitSha"]
+    title = f"DangoFBT {version}"
+    sha = identity["commitSha"]
     flags = ["--prerelease", "--latest=false"] if "-" in tag else ["--prerelease=false"]
     view = subprocess.run(["gh", "release", "view", tag, "--json", "databaseId,isDraft"], capture_output=True, text=True)
     if view.returncode:
@@ -125,13 +329,15 @@ def stage_or_publish(bundle, manifest, files, notes):
 
 def verify_page(bundle, publish=False, notes=None):
     manifest = json.loads((bundle / "latest.json").read_bytes())
-    channel = release_channel(manifest["version"], manifest["build"])
-    if manifest.get("releasePage") != f"https://github.com/{REPO}/releases/tag/v{manifest['version']}":
+    identity = effective_release_identity(manifest)
+    version = identity["version"]
+    channel = release_channel(version, identity["build"])
+    if manifest.get("releasePage") != f"https://github.com/{REPO}/releases/tag/v{version}":
         raise ValueError("Expected the signed GitHub release page for this version")
     if publish and os.environ["TARGET_CHANNEL"] != channel:
         raise ValueError("Target channel does not match the signed release")
     files = bundle_files(bundle, manifest)
-    tag = f"v{manifest['version']}"
+    tag = f"v{version}"
     if publish or notes:
         if os.environ.get("GITHUB_REPOSITORY") != REPO:
             raise ValueError(f"Releases must run in {REPO}")

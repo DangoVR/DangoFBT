@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from release_identity import release_channel
-from release_page import REPO, bundle_files
+from release_page import REPO, bundle_files, effective_release_identity
 from release_plan import require_current
 
 
@@ -76,28 +76,44 @@ def stage_preview(client, url, secret, bundle, manifest, approval, owner_run_id)
         raise ValueError("Main CI run changed during upload")
 
 
+def approval_payload(manifest, owner, signature, *, origin, embedded_public_key=""):
+    """Build and validate the signed promotion approval payload using effective OTA identity."""
+    identity = effective_release_identity(manifest)
+    version = identity["version"]
+    build = identity["build"]
+    commit_sha = identity["commitSha"]
+    tag = f"v{version}"
+    channel = release_channel(version, build)
+    page = (f"{origin}/releases/{tag}/index.html" if channel == "nightly"
+            else f"https://github.com/{REPO}/releases/tag/{tag}")
+    if (manifest.get("releasePage") != page
+            or not isinstance(commit_sha, str)
+            or not re.fullmatch(r"[a-f0-9]{40}", commit_sha) or not signature
+            or not re.fullmatch(r"actions-[1-9][0-9]*-[1-9][0-9]*", owner)):
+        raise ValueError("Invalid release identity or missing lock owner")
+    approval = {
+        "repository": {"full_name": REPO}, "tag": tag, "channel": channel,
+        "build": build, "commitSha": commit_sha,
+        "owner": owner, "signature": signature,
+    }
+    if embedded_public_key:
+        approval["embeddedPublicKey"] = embedded_public_key
+    return approval
+
+
 def promote(bundle, owner, channels, env, *, timeout=600):
     url, origin, secret = config(env)
     pair = {name: (bundle / name).read_bytes() for name in ("latest.json", "latest.json.sig")}
     manifest = json.loads(pair["latest.json"])
     signature = pair["latest.json.sig"].decode("ascii").strip()
-    tag = f"v{manifest['version']}"
-    channel = release_channel(manifest["version"], manifest["build"])
+    approval = approval_payload(
+        manifest, owner, signature, origin=origin,
+        embedded_public_key=env.get("EMBEDDED_PUBLIC_KEY", ""),
+    )
+    tag = approval["tag"]
+    channel = approval["channel"]
     if channels != [channel] and not (channel == "stable" and channels == ["stable", "beta"]):
         raise ValueError("Promotion channels do not match the signed release")
-    page = (f"{origin}/releases/{tag}/index.html" if channel == "nightly"
-            else f"https://github.com/{REPO}/releases/tag/{tag}")
-    if (manifest.get("releasePage") != page
-            or not re.fullmatch(r"[a-f0-9]{40}", manifest["commitSha"]) or not signature
-            or not re.fullmatch(r"actions-[1-9][0-9]*-[1-9][0-9]*", owner)):
-        raise ValueError("Invalid release identity or missing lock owner")
-    approval = {
-        "repository": {"full_name": REPO}, "tag": tag, "channel": channel,
-        "build": manifest["build"], "commitSha": manifest["commitSha"],
-        "owner": owner, "signature": signature,
-    }
-    if embedded_key := env.get("EMBEDDED_PUBLIC_KEY"):
-        approval["embeddedPublicKey"] = embedded_key
     client = build_opener(NoRedirect())
     if channel == "nightly":
         stage_preview(client, url, secret, bundle, manifest, approval, env["OWNER_RUN_ID"])

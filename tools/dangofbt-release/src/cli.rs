@@ -7,16 +7,22 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::{
-    BuildManifestOptions, Channel, CheckInputsOptions, CheckPromotionOptions, Error,
-    InspectArchiveOptions, Platform, SignAnnouncementsOptions, VerifyAnnouncementsOptions,
-    VerifyFeedOptions, build_manifest, check_inputs, check_promotion, inspect_archive,
-    sign_announcements, verify_announcements, verify_feed,
+    ApplyDeltaOptions, BuildDeltaOptions, BuildManifestOptions, Channel, CheckInputsOptions,
+    CheckPromotionOptions, ComputeAbiFingerprintOptions, DEFAULT_MAX_DELTA_PERCENT, DeltaKind,
+    DeltaOutcome, Error, InspectArchiveOptions, Platform, SignAnnouncementsOptions,
+    VerifyAnnouncementsOptions, VerifyFeedOptions, apply_delta, build_delta, build_manifest,
+    check_inputs, check_promotion, compute_abi_fingerprint, inspect_archive, sign_announcements,
+    verify_announcements, verify_feed,
 };
 
 const USAGE: &str = "\
 dangofbt-release — DangoFBT release validation and signed manifest tool
 
 USAGE:
+  dangofbt-release compute-abi-fingerprint [OPTIONS]
+  dangofbt-release build-delta [OPTIONS]
+  dangofbt-release apply-delta [OPTIONS]
+  dangofbt-release verify-delta [OPTIONS]
   dangofbt-release check-inputs [OPTIONS]
   dangofbt-release inspect-archive [OPTIONS]
   dangofbt-release build-manifest [OPTIONS]
@@ -26,6 +32,40 @@ USAGE:
   dangofbt-release verify-announcements [OPTIONS]
 
 Run `dangofbt-release <subcommand> --help` for subcommand options.";
+
+const COMPUTE_ABI_USAGE: &str = "\
+USAGE:
+  dangofbt-release compute-abi-fingerprint [--root <dir>] [--json]
+
+OPTIONS:
+  --root <dir>       Repository root (defaults to current directory)
+  --json             Emit JSON { \"nativeAbiSha256\": \"...\", \"fileCount\": N }";
+
+const BUILD_DELTA_USAGE: &str = "\
+USAGE:
+  dangofbt-release build-delta --base <path> --target <path> --out <file> [OPTIONS]
+
+OPTIONS:
+  --base <path>              Baseline archive (.zip/.tar.gz), directory, or .nshpkg
+  --target <path>            Target archive (.zip/.tar.gz) or .nshpkg
+  --out <file>               Output path for the zstd delta file
+  --kind <auto|archive|package>  Artifact kind (default: auto)
+  --from <version>           Optional explicit baseline version (default: auto-detected)
+  --max-delta-percent <1..=100>  Skip patch when larger than this % of target (default: 65)
+  --json                     Emit machine-readable JSON result";
+
+const APPLY_DELTA_USAGE: &str = "\
+USAGE:
+  dangofbt-release apply-delta --base <path> --delta <file> --expected-result <sha256> [OPTIONS]
+  dangofbt-release verify-delta --base <path> --delta <file> --expected-result <sha256> [OPTIONS]
+
+OPTIONS:
+  --base <path>              Baseline archive (.zip/.tar.gz), directory, or .nshpkg
+  --delta <file>             Native zstd delta file
+  --expected-result <sha256> Expected 64-hex SHA-256 of the reconstructed .tar or raw .nshpkg
+  --expected-base <sha256>   Optional expected 64-hex SHA-256 of the canonical base
+  --kind <auto|archive|package>  Artifact kind (default: auto)
+  --out <file>               Optional path to write the reconstructed output";
 
 const CHECK_INPUTS_USAGE: &str = "\
 USAGE:
@@ -76,6 +116,14 @@ OPTIONS:
   --localized-notes <locale>=<file> Additional localized notes (repeatable)
   --asset <platform>=<path>         Versioned asset file (repeatable)
   --link <platform>=<url>           Mobile/store link (android, ios, harmonyos; repeatable)
+  --package <path.nshpkg>           Signed .nshpkg code package to attach as Manifest.package
+  --package-root <b64>              Trusted .nshpkg root public key (repeatable; required with
+                                    --package when no local desktop Shell archives are given)
+  --previous [<platform>=]<path>    Previous desktop archive for native delta generation (repeatable)
+  --previous-package <path.nshpkg>  Previous .nshpkg for package delta generation (repeatable)
+  --shell-manifest <latest.json>    Earlier signed Shell latest.json (with sibling .sig) whose
+                                    version, build, and platforms are carried for Fast OTA
+  --max-delta-percent <1..=100>     Maximum delta size percentage of full target (default: 65)
   --secret-key-env <ENV>            Environment variable holding Ed25519 secret seed
   --secret-key-file <path>          File holding Ed25519 secret seed
   --expected-public-key <b64>       Expected Ed25519 signing public key (base64)
@@ -100,7 +148,8 @@ OPTIONS:
   --channel <nightly|beta|stable> Target release channel
   --assets-dir <dir>            Optional local directory to verify asset sizes & SHA-256
   --require-platform <p>        Require platform key in feed (repeatable)
-  --expected-version <v>        Optional expected version string";
+  --expected-version <v>        Optional expected version string
+  --package-root <b64>          Trusted .nshpkg root public key (repeatable)";
 
 const CHECK_PROMOTION_USAGE: &str = "\
 USAGE:
@@ -121,6 +170,7 @@ OPTIONS:
   --live-beta-build <n>         Currently live beta integer build (if known)
   --live-nightly-manifest <f>   Currently live nightly/latest.json (if published)
   --live-nightly-build <n>      Currently live nightly integer build (if known)
+  --package-root <b64>          Trusted .nshpkg root public key for candidate verification (repeatable)
 
 Place each live signature beside its manifest as <file>.sig.
 Supply the live build for any older stable or beta manifest without a signed build.
@@ -159,6 +209,9 @@ pub fn run(args: &[String]) -> Result<String, Error> {
         "-h" | "--help" | "help" => Err(Error::InvalidArgument(format!(
             "unexpected extra arguments after {cmd:?}"
         ))),
+        "compute-abi-fingerprint" => run_compute_abi_fingerprint(rest),
+        "build-delta" => run_build_delta(rest),
+        "apply-delta" | "verify-delta" => run_apply_delta(rest),
         "check-inputs" => run_check_inputs(rest),
         "inspect-archive" => run_inspect_archive(rest),
         "build-manifest" => run_build_manifest(rest),
@@ -344,6 +397,12 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
     let mut commit_sha = None;
     let mut release_page = None;
     let mut out_dir = None;
+    let mut package = None;
+    let mut package_roots = Vec::new();
+    let mut previous_assets = Vec::new();
+    let mut previous_packages = Vec::new();
+    let mut shell_manifest = None;
+    let mut max_delta_percent = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -370,6 +429,30 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
                 let raw = next_val(args, &mut i, "--link")?;
                 let (platform, url) = split_kv(&raw, "--link")?;
                 links.push((platform, url));
+            }
+            "--package" => {
+                package = Some(PathBuf::from(next_val(args, &mut i, "--package")?));
+            }
+            "--package-root" => {
+                package_roots.push(next_val(args, &mut i, "--package-root")?);
+            }
+            "--previous" => {
+                let raw = next_val(args, &mut i, "--previous")?;
+                previous_assets.push(parse_previous_asset_arg(&raw)?);
+            }
+            "--previous-package" => {
+                previous_packages.push(PathBuf::from(next_val(
+                    args,
+                    &mut i,
+                    "--previous-package",
+                )?));
+            }
+            "--shell-manifest" => {
+                shell_manifest = Some(PathBuf::from(next_val(args, &mut i, "--shell-manifest")?));
+            }
+            "--max-delta-percent" => {
+                let raw = next_val(args, &mut i, "--max-delta-percent")?;
+                max_delta_percent = Some(parse_u8(&raw, "--max-delta-percent")?);
             }
             "--secret-key-env" => {
                 secret_key_env = Some(next_val(args, &mut i, "--secret-key-env")?);
@@ -441,13 +524,22 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
         expected_build: required_opt(expected_build, "--expected-build")?,
         commit_sha: required_opt(commit_sha, "--commit-sha")?,
         release_page,
+        package,
+        package_roots,
+        previous_assets,
+        previous_packages,
+        shell_manifest,
+        max_delta_percent,
     })?;
 
     Ok(format!(
-        "build-manifest ok: manifest={} sig={} platforms={} sha256={}",
+        "build-manifest ok: manifest={} sig={} platforms={} package={} deltas={} skipped_deltas={} sha256={}",
         report.manifest_path.display(),
         report.signature_path.display(),
         report.platforms.join(","),
+        report.has_package,
+        report.delta_paths.len(),
+        report.skipped_deltas.len(),
         report.manifest_sha256,
     ))
 }
@@ -463,6 +555,7 @@ fn run_verify_feed(args: &[String]) -> Result<String, Error> {
     let mut assets_dir = None;
     let mut require_platforms = Vec::new();
     let mut expected_version = None;
+    let mut package_roots = Vec::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -485,6 +578,9 @@ fn run_verify_feed(args: &[String]) -> Result<String, Error> {
             "--expected-version" => {
                 expected_version = Some(next_val(args, &mut i, "--expected-version")?);
             }
+            "--package-root" => {
+                package_roots.push(next_val(args, &mut i, "--package-root")?);
+            }
             flag => {
                 return Err(Error::InvalidArgument(format!(
                     "unknown option {flag:?} for verify-feed"
@@ -502,6 +598,7 @@ fn run_verify_feed(args: &[String]) -> Result<String, Error> {
         assets_dir,
         require_platforms,
         expected_version,
+        package_roots,
     })?;
 
     Ok(format!(
@@ -531,6 +628,7 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
     let mut live_beta_build = None;
     let mut live_nightly_manifest = None;
     let mut live_nightly_build = None;
+    let mut package_roots = Vec::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -602,6 +700,9 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
                     live_nightly_build = Some(parse_u64(&raw, "--live-nightly-build")?);
                 }
             }
+            "--package-root" => {
+                package_roots.push(next_val(args, &mut i, "--package-root")?);
+            }
             flag => {
                 return Err(Error::InvalidArgument(format!(
                     "unknown option {flag:?} for check-promotion"
@@ -625,6 +726,7 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
         live_beta_build,
         live_nightly_manifest,
         live_nightly_build,
+        package_roots,
     })?;
 
     Ok(format!(
@@ -739,6 +841,249 @@ fn run_verify_announcements(args: &[String]) -> Result<String, Error> {
         "verify-announcements ok: id={} items={}",
         report.id, report.item_count
     ))
+}
+
+fn run_compute_abi_fingerprint(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(COMPUTE_ABI_USAGE.to_owned());
+    }
+    let mut repo_root = PathBuf::from(".");
+    let mut json_output = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" | "--repo-root" => {
+                let flag = args[i].clone();
+                repo_root = PathBuf::from(next_val(args, &mut i, &flag)?);
+            }
+            "--json" => json_output = true,
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for compute-abi-fingerprint"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let report = compute_abi_fingerprint(&ComputeAbiFingerprintOptions { repo_root })?;
+    if json_output {
+        serde_json::to_string_pretty(&report).map_err(|e| Error::Json {
+            path: None,
+            source: e,
+        })
+    } else {
+        Ok(report.native_abi_sha256)
+    }
+}
+
+fn run_build_delta(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(BUILD_DELTA_USAGE.to_owned());
+    }
+    let mut base_path = None;
+    let mut target_path = None;
+    let mut out_path = None;
+    let mut kind = DeltaKind::Auto;
+    let mut from_version = None;
+    let mut max_delta_percent = DEFAULT_MAX_DELTA_PERCENT;
+    let mut json_output = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--base" => base_path = Some(PathBuf::from(next_val(args, &mut i, "--base")?)),
+            "--target" => target_path = Some(PathBuf::from(next_val(args, &mut i, "--target")?)),
+            "--out" => out_path = Some(PathBuf::from(next_val(args, &mut i, "--out")?)),
+            "--kind" => {
+                let raw = next_val(args, &mut i, "--kind")?;
+                kind = DeltaKind::from_str(&raw)?;
+            }
+            "--from" => from_version = Some(next_val(args, &mut i, "--from")?),
+            "--max-delta-percent" => {
+                let raw = next_val(args, &mut i, "--max-delta-percent")?;
+                max_delta_percent = parse_u8(&raw, "--max-delta-percent")?;
+            }
+            "--json" => json_output = true,
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for build-delta"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let outcome = build_delta(&BuildDeltaOptions {
+        base_path: required_opt(base_path, "--base")?,
+        target_path: required_opt(target_path, "--target")?,
+        out_path: required_opt(out_path, "--out")?,
+        kind,
+        from_version,
+        max_delta_percent,
+    })?;
+
+    if json_output {
+        let doc = match &outcome {
+            DeltaOutcome::Created {
+                path,
+                delta,
+                target_size,
+            } => serde_json::json!({
+                "status": "created",
+                "path": path.display().to_string(),
+                "from": delta.from,
+                "base": delta.base,
+                "result": delta.result,
+                "sha256": delta.sha256,
+                "size": delta.size,
+                "targetSize": target_size,
+            }),
+            DeltaOutcome::SkippedTooLarge {
+                from,
+                delta_size,
+                target_size,
+                max_delta_percent,
+            } => serde_json::json!({
+                "status": "skippedTooLarge",
+                "from": from,
+                "deltaSize": delta_size,
+                "targetSize": target_size,
+                "maxDeltaPercent": max_delta_percent,
+            }),
+        };
+        return serde_json::to_string_pretty(&doc).map_err(|e| Error::Json {
+            path: None,
+            source: e,
+        });
+    }
+
+    match outcome {
+        DeltaOutcome::Created {
+            path,
+            delta,
+            target_size,
+        } => Ok(format!(
+            "build-delta ok: status=created path={} from={} size={} target_size={} sha256={} result={}",
+            path.display(),
+            delta.from,
+            delta.size,
+            target_size,
+            delta.sha256,
+            delta.result,
+        )),
+        DeltaOutcome::SkippedTooLarge {
+            from,
+            delta_size,
+            target_size,
+            max_delta_percent,
+        } => Ok(format!(
+            "build-delta ok: status=skipped_too_large from={from} delta_size={delta_size} target_size={target_size} max_delta_percent={max_delta_percent}"
+        )),
+    }
+}
+
+fn run_apply_delta(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(APPLY_DELTA_USAGE.to_owned());
+    }
+    let mut base_path = None;
+    let mut delta_path = None;
+    let mut expected_result = None;
+    let mut expected_base = None;
+    let mut kind = DeltaKind::Auto;
+    let mut out_path = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--base" => base_path = Some(PathBuf::from(next_val(args, &mut i, "--base")?)),
+            "--delta" => delta_path = Some(PathBuf::from(next_val(args, &mut i, "--delta")?)),
+            "--expected-result" => {
+                expected_result = Some(next_val(args, &mut i, "--expected-result")?);
+            }
+            "--expected-base" => {
+                expected_base = Some(next_val(args, &mut i, "--expected-base")?);
+            }
+            "--kind" => {
+                let raw = next_val(args, &mut i, "--kind")?;
+                kind = DeltaKind::from_str(&raw)?;
+            }
+            "--out" => out_path = Some(PathBuf::from(next_val(args, &mut i, "--out")?)),
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for apply-delta"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let report = apply_delta(&ApplyDeltaOptions {
+        base_path: required_opt(base_path, "--base")?,
+        delta_path: required_opt(delta_path, "--delta")?,
+        expected_result: required_opt(expected_result, "--expected-result")?,
+        expected_base,
+        kind,
+        out_path,
+    })?;
+
+    Ok(format!(
+        "apply-delta ok: kind={} base={} result={} delta_size={} result_size={}",
+        report.kind,
+        report.base_sha256,
+        report.result_sha256,
+        report.delta_size,
+        report.result_size,
+    ))
+}
+
+fn parse_u8(raw: &str, flag: &str) -> Result<u8, Error> {
+    raw.parse::<u8>().map_err(|_| {
+        Error::InvalidArgument(format!("{flag} expects an integer 0..=255, got {raw:?}"))
+    })
+}
+
+fn parse_previous_asset_arg(raw: &str) -> Result<(String, PathBuf), Error> {
+    if let Some((platform, path)) = raw.split_once('=') {
+        if platform.is_empty() || path.is_empty() {
+            return Err(Error::InvalidArgument(format!(
+                "--previous expects [<platform>=]<path>, got {raw:?}"
+            )));
+        }
+        let _ = Platform::from_str(platform)?;
+        return Ok((platform.to_owned(), PathBuf::from(path)));
+    }
+    let path = PathBuf::from(raw);
+    let lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let inferred = if lower.ends_with("-windows-x86_64.zip") {
+        Some("windows-x86_64")
+    } else if lower.ends_with("-linux-x86_64.tar.gz") || lower.ends_with("-linux-x86_64.tgz") {
+        Some("linux-x86_64")
+    } else if lower.ends_with("-macos-aarch64.tar.gz")
+        || lower.ends_with("-macos-aarch64.tgz")
+        || lower.ends_with("-macos-aarch64.zip")
+    {
+        Some("macos-aarch64")
+    } else if lower.ends_with("-macos-x86_64.tar.gz")
+        || lower.ends_with("-macos-x86_64.tgz")
+        || lower.ends_with("-macos-x86_64.zip")
+    {
+        Some("macos-x86_64")
+    } else {
+        None
+    };
+    let platform = inferred.ok_or_else(|| {
+        Error::InvalidArgument(format!(
+            "cannot infer platform from --previous {raw:?}; pass --previous <platform>=<path>"
+        ))
+    })?;
+    Ok((platform.to_owned(), path))
 }
 
 fn has_help(args: &[String]) -> bool {

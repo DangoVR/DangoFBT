@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 import preview_source
 import release_identity
+from release_page import effective_release_identity
 
 
 APP_ID = "dev.dangovr.dangofbt"
@@ -40,7 +41,8 @@ def read_live(origin, release_bin, public_key, app_id=APP_ID):
             (directory / "latest.json").write_bytes(raw)
             (directory / "latest.json.sig").write_bytes(fetch(url + ".sig"))
             manifest = json.loads(raw)
-            version = manifest["version"]
+            identity = effective_release_identity(manifest)
+            version = identity["version"]
             if not re.fullmatch(r"[0-9a-z.-]+", version):
                 raise ValueError("Invalid version in live feed")
             for locale in manifest.get("localizedNotes", {}):
@@ -52,8 +54,8 @@ def read_live(origin, release_bin, public_key, app_id=APP_ID):
                 release_bin, "verify-feed", "--feed-dir", directory, "--channel", channel,
                 "--expected-id", app_id, "--expected-public-key", public_key,
             ], check=True, stdout=sys.stderr)
-            build = manifest.get("build")
-            if build is None and channel in ("stable", "beta"):
+            build = identity["build"]
+            if build is None and channel in ("stable", "beta") and manifest.get("package") is None:
                 legacy = json.loads(fetch(f"{origin}/releases/v{version}/metadata.json"))
                 if legacy["version"] != version:
                     raise ValueError(f"Invalid legacy build record for {version}")
@@ -61,7 +63,7 @@ def read_live(origin, release_bin, public_key, app_id=APP_ID):
             kind = release_identity.release_channel(version, build)
             if channel == "nightly" and kind != "nightly":
                 raise ValueError(f"Expected a Main preview on nightly, got {version}")
-            live[channel] = {"version": version, "build": build, "commitSha": manifest.get("commitSha", "")}
+            live[channel] = {"version": version, "build": build, "commitSha": identity["commitSha"]}
     return live
 
 
@@ -88,16 +90,18 @@ def prepare(args):
 
 
 def require_current(repo, root, candidate, owner):
-    version = candidate["version"]
-    sha = candidate["commitSha"]
-    channel = release_identity.release_channel(version, candidate["build"])
+    identity = effective_release_identity(candidate)
+    version = identity["version"]
+    build = identity["build"]
+    sha = identity["commitSha"]
+    channel = release_identity.release_channel(version, build)
     record = release_identity.lookup(repo, channel, sha, version)
     if channel != "nightly":
-        if not record or record["build"] != candidate["build"]:
+        if not record or record["build"] != build:
             raise ValueError(f"No matching build reservation for {version} at {sha}")
         return ""
     if (not record or not record["ciRunId"] or record["ownerRunId"] != owner
-            or record["build"] != candidate["build"]):
+            or record["build"] != build):
         raise ValueError(f"No CI reservation for {version} at {sha}")
     origin = os.environ.get("UPDATES_ORIGIN", "").rstrip("/")
     if not origin or candidate.get("releasePage") != f"{origin}/releases/v{version}/index.html":

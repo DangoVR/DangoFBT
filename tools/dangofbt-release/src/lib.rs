@@ -1,9 +1,11 @@
 //! Release input checks, packaged archive inspection, and signed NSH update
 //! manifest generation/verification for DangoFBT.
 
+pub mod abi;
 pub mod announcements;
 pub mod archive;
 pub mod cli;
+pub mod delta;
 pub mod inputs;
 pub mod manifest;
 
@@ -17,6 +19,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
+pub use abi::{AbiFingerprintReport, ComputeAbiFingerprintOptions, compute_abi_fingerprint};
 pub use announcements::{
     ANNOUNCEMENTS_SCHEMA_VERSION, AnnouncementFeed, AnnouncementFeedItem, SignAnnouncementsOptions,
     SignAnnouncementsReport, VerifyAnnouncementsOptions, VerifyAnnouncementsReport,
@@ -25,6 +28,11 @@ pub use announcements::{
 pub use archive::{
     InspectArchiveOptions, InspectArchiveReport, StandaloneInventory, inspect_archive,
     validate_updater_config,
+};
+pub use delta::{
+    ApplyDeltaOptions, ApplyDeltaReport, BuildDeltaOptions, DEFAULT_MAX_DELTA_PERCENT, DeltaKind,
+    DeltaOutcome, MAX_EXTRACT_BYTES, MAX_EXTRACT_ENTRIES, apply_delta, build_archive_delta,
+    build_delta, build_package_delta, exceeds_size_fuse, validate_max_delta_percent,
 };
 pub use inputs::{CheckInputsOptions, CheckInputsReport, check_inputs, extract_changelog_section};
 pub use manifest::{
@@ -50,6 +58,12 @@ pub enum Error {
     /// Manifest build or feed verification failed.
     #[error("manifest error: {0}")]
     Manifest(String),
+    /// Native delta generation or verification failed.
+    #[error("delta error: {0}")]
+    Delta(String),
+    /// Underlying `nsh-package` verification or parsing error.
+    #[error("nsh-package error: {0}")]
+    Package(#[from] nsh_package::Error),
     /// Underlying `nsh-updater` verification or parsing error.
     #[error("nsh-updater error: {0}")]
     Updater(#[from] nsh_updater::Error),
@@ -512,6 +526,10 @@ fn https_host<'a>(url: &'a str, label: &str) -> Result<&'a str, Error> {
 }
 
 fn extract_host(authority: &str) -> Option<&str> {
+    extract_host_port(authority).map(|(host, _)| host)
+}
+
+fn extract_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
     let (host, port) = if authority.starts_with('[') {
         let close = authority.find(']')?;
         let inner = &authority[1..close];
@@ -537,14 +555,41 @@ fn extract_host(authority: &str) -> Option<&str> {
         (authority, None)
     };
     match port {
-        None | Some("") => Some(host),
-        Some(digits)
-            if digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse::<u16>().is_ok() =>
-        {
-            Some(host)
+        None | Some("") => Some((host, None)),
+        Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
+            Some((host, Some(digits.parse::<u16>().ok()?)))
         }
         Some(_) => None,
     }
+}
+
+/// Returns the normalized origin (`scheme://host[:port]`) of a validated HTTPS
+/// (or loopback HTTP) URL, omitting default scheme ports (`:443` / `:80`).
+pub(crate) fn url_origin(url: &str, label: &str) -> Result<String, Error> {
+    let _ = https_host(url, label)?;
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| Error::Validation(format!("{label}: {url:?} is not an https:// URL")))?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let (host, port) = extract_host_port(authority).ok_or_else(|| {
+        Error::Validation(format!("{label}: {url:?} has an invalid host or port"))
+    })?;
+    let scheme_lower = scheme.to_ascii_lowercase();
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    let normalized_port = match (scheme_lower.as_str(), port) {
+        ("https", Some(443)) | ("http", Some(80)) => None,
+        (_, p) => p,
+    };
+    Ok(match normalized_port {
+        Some(p) => format!("{scheme_lower}://{host_lower}:{p}"),
+        None => format!("{scheme_lower}://{host_lower}"),
+    })
+}
+
+/// Returns `true` when `hex` is a 64-character ASCII hexadecimal SHA-256 string.
+pub(crate) fn is_valid_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Decodes a base64-encoded 32-byte Ed25519 key material buffer.

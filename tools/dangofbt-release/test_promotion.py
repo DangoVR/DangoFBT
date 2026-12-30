@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from promotion import promote
+from promotion import approval_payload, promote
 
 
 URL = "https://example.org/promote"
@@ -182,3 +182,98 @@ class PromotionTests(unittest.TestCase):
         send.side_effect = [response(status=202)]
         with self.assertRaises(TimeoutError):
             promote(self.bundle, OWNER, ["stable"], ENV, timeout=0)
+
+    @patch("promotion.current_main_run", return_value="888")
+    @patch("promotion.build_opener")
+    def test_fast_ota_nightly_promotion_uses_effective_ota_tag_build_and_commit(self, opener, current):
+        shell_ver = "27.1.1-main.35"
+        ota_ver = "27.1.1-main.39"
+        shell_sha = "a" * 40
+        ota_sha = "b" * 40
+        ota_root = f"{ORIGIN}/releases/v{ota_ver}"
+        shell_root = f"{ORIGIN}/releases/v{shell_ver}"
+        manifest_obj = {
+            "id": "dev.dangovr.dangofbt",
+            "version": shell_ver,
+            "build": 35,
+            "commitSha": shell_sha,
+            "packageCommitSha": ota_sha,
+            "releasePage": f"{ota_root}/index.html",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": f"{shell_root}/DangoFBT-{shell_ver}-windows-x86_64.zip",
+                    "sha256": "1" * 64,
+                    "size": 100,
+                }
+            },
+            "package": {
+                "version": ota_ver,
+                "build": 39,
+                "url": f"{ota_root}/DangoFBT-{ota_ver}.nshpkg",
+                "sha256": "2" * 64,
+                "size": 50,
+                "minRuntime": "0.11.0",
+            },
+        }
+        self.manifest = json.dumps(manifest_obj).encode()
+        meta = {
+            "id": "dev.dangovr.dangofbt",
+            "version": ota_ver,
+            "build": 39,
+            "commitSha": ota_sha,
+        }
+        (self.bundle / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+        (self.bundle / "latest.json").write_bytes(self.manifest)
+        pkg_name = f"DangoFBT-{ota_ver}.nshpkg"
+        (self.bundle / pkg_name).write_bytes(b"ota-package-bytes")
+        (self.bundle / "SHA256SUMS.txt").write_text("".join(
+            f"{hashlib.sha256((self.bundle / name).read_bytes()).hexdigest()}  {name}\n"
+            for name in ("latest.json", "latest.json.sig", pkg_name)
+        ))
+
+        self.assertEqual(
+            approval_payload(manifest_obj, OWNER, "signed", origin=ORIGIN),
+            {
+                "repository": {"full_name": "DangoVR/DangoFBT"},
+                "tag": f"v{ota_ver}",
+                "channel": "nightly",
+                "build": 39,
+                "commitSha": ota_sha,
+                "owner": OWNER,
+                "signature": "signed",
+            },
+        )
+        # Stale Shell releasePage MUST fail approval_payload.
+        with self.assertRaises(ValueError):
+            approval_payload(
+                manifest_obj | {"releasePage": f"{shell_root}/index.html"},
+                OWNER, "signed", origin=ORIGIN,
+            )
+
+        staged = {}
+
+        def serve(request, timeout):
+            if request.full_url == URL:
+                event = request.get_header("X-github-event")
+                if event == "dangofbt-stage":
+                    body = base64.b64decode(request.get_header("X-dangofbt-stage"))
+                    staged.update(json.loads(body))
+                    self.assertIs(staged.pop("stage"), True)
+                    self.assertEqual(staged["tag"], f"v{ota_ver}")
+                    self.assertEqual(staged["build"], 39)
+                    self.assertEqual(staged["commitSha"], ota_sha)
+                    self.assertEqual(staged["ciRunId"], "888")
+                    payload = request.data.read()
+                    self.assertEqual(staged["archiveSha256"], hashlib.sha256(payload).hexdigest())
+                    return response(status=201)
+                self.assertEqual(event, "dangofbt-promote")
+                self.assertEqual(json.loads(request.data), staged)
+                return response(status=202)
+            if request.full_url == f"{URL}?owner={OWNER}&tag=v{ota_ver}":
+                return response(json.dumps({"owner": OWNER, "tag": f"v{ota_ver}", "status": "success"}).encode())
+            self.assertIn(request.full_url, {ORIGIN + "/nightly/latest.json", ORIGIN + "/nightly/latest.json.sig"})
+            return response(self.manifest if request.full_url.endswith(".json") else b"signed\n")
+
+        opener.return_value.open.side_effect = serve
+        promote(self.bundle, OWNER, ["nightly"], ENV | {"OWNER_RUN_ID": "15"})
+        current.assert_called_with(manifest_obj, "15")

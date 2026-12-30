@@ -13,10 +13,13 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use dangofbt_release::{
-    BuildManifestOptions, CalVer, Channel, CheckInputsOptions, CheckPromotionOptions,
-    InspectArchiveOptions, Platform, ReleaseTrack, StandaloneInventory, VerifyFeedOptions,
-    build_manifest, check_inputs, check_promotion, cli, derive_public_key, inspect_archive,
-    validate_build_number, validate_updater_config, verify_feed,
+    ApplyDeltaOptions, BuildDeltaOptions, BuildManifestOptions, CalVer, Channel,
+    CheckInputsOptions, CheckPromotionOptions, ComputeAbiFingerprintOptions,
+    DEFAULT_MAX_DELTA_PERCENT, DeltaKind, DeltaOutcome, InspectArchiveOptions, Platform,
+    ReleaseTrack, StandaloneInventory, VerifyFeedOptions, apply_delta, build_archive_delta,
+    build_delta, build_manifest, build_package_delta, check_inputs, check_promotion, cli,
+    compute_abi_fingerprint, derive_public_key, inspect_archive, validate_build_number,
+    validate_updater_config, verify_feed,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -71,6 +74,29 @@ fn make_updater_json(
     include_extensions: bool,
     include_packages: bool,
 ) -> Vec<u8> {
+    let pkg_roots = if include_packages {
+        vec![public_key]
+    } else {
+        vec![]
+    };
+    make_updater_json_with_package_roots(
+        id,
+        version,
+        build,
+        public_key,
+        include_extensions,
+        &pkg_roots,
+    )
+}
+
+fn make_updater_json_with_package_roots(
+    id: &str,
+    version: &str,
+    build: u64,
+    public_key: &str,
+    include_extensions: bool,
+    package_roots: &[&str],
+) -> Vec<u8> {
     let mut obj = serde_json::Map::new();
     obj.insert("id".into(), json!(id));
     obj.insert("name".into(), json!("DangoFBT"));
@@ -91,8 +117,8 @@ fn make_updater_json(
             json!({ "api": "1.1", "roots": [public_key] }),
         );
     }
-    if include_packages {
-        obj.insert("packages".into(), json!({ "roots": [public_key] }));
+    if !package_roots.is_empty() {
+        obj.insert("packages".into(), json!({ "roots": package_roots }));
     }
     serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).expect("serialize updater json")
 }
@@ -1498,6 +1524,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
         expected_build: build,
         commit_sha: SOURCE_SHA.into(),
         release_page: Some(RELEASE_PAGE.into()),
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     };
     for invalid in [
         BuildManifestOptions {
@@ -1542,6 +1574,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             "linux-x86_64".into(),
         ],
         expected_version: Some(ver.into()),
+        package_roots: vec![],
     };
     let verified = verify_feed(&verify_options).expect("verify-feed with assets should pass");
     assert_eq!(verified.build, Some(build));
@@ -1593,6 +1626,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             assets_dir: None,
             require_platforms: vec![],
             expected_version: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -1609,6 +1643,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             assets_dir: None,
             require_platforms: vec![],
             expected_version: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -1625,6 +1660,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             assets_dir: Some(assets_dir.clone()),
             require_platforms: vec![],
             expected_version: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -1649,6 +1685,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1672,6 +1714,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
         expected_build: 15,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     })
     .expect("beta manifest builds on beta channel");
     assert!(
@@ -1683,6 +1731,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             assets_dir: None,
             require_platforms: vec![],
             expected_version: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -1706,6 +1755,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1731,6 +1786,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1754,6 +1815,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: build,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1782,6 +1849,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: build,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1805,6 +1878,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1828,6 +1907,12 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -1946,6 +2031,7 @@ fn cli_end_to_end_sign_and_verify() {
         assets_dir: None,
         require_platforms: vec![],
         expected_version: Some(ver.into()),
+        package_roots: vec![],
     })
     .unwrap();
     assert_eq!(report.build, None);
@@ -1976,6 +2062,12 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
         expected_build: 7,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     };
     let debug_text = format!("{opts:?}");
     assert!(!debug_text.contains(&secret));
@@ -2164,6 +2256,12 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -2390,6 +2488,12 @@ fn desktop_link_and_invalid_desktop_digests_are_rejected() {
             expected_build: 7,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .expect_err("desktop --link must fail");
         assert!(err.to_string().contains("mobile/store"));
@@ -2458,6 +2562,7 @@ fn desktop_link_and_invalid_desktop_digests_are_rejected() {
                 assets_dir: None,
                 require_platforms: vec![],
                 expected_version: None,
+                package_roots: vec![],
             })
             .is_err(),
             "verify_feed must reject {label}"
@@ -2514,6 +2619,12 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
         expected_build: build,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     })
     .expect("bridge release should succeed");
     assert_eq!(built.platforms, vec!["windows-x86_64"]);
@@ -2528,6 +2639,7 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
             assets_dir: None,
             require_platforms: vec!["windows-x86_64".into()],
             expected_version: Some(ver.into()),
+            package_roots: vec![],
         })
         .is_ok()
     );
@@ -2551,6 +2663,12 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
             expected_build: build,
             commit_sha: SOURCE_SHA.into(),
             release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
         })
         .is_err()
     );
@@ -2599,6 +2717,12 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
         expected_build: 20,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     };
     assert!(build_manifest(&candidate).is_err());
     candidate.expected_build = 21;
@@ -2640,6 +2764,7 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
         assets_dir: None,
         require_platforms: vec!["android".into()],
         expected_version: Some(version.into()),
+        package_roots: vec![],
     };
     let report = verify_feed(&verify).unwrap();
     assert_eq!(report.build, Some(21));
@@ -2712,6 +2837,7 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
         live_beta_build: None,
         live_nightly_manifest: Some(live_nightly.clone()),
         live_nightly_build: None,
+        package_roots: vec![],
     };
     live(&live_nightly, "26.12.0-main.20", 20);
     live(&live_beta, "26.12.0-beta.9", 19);
@@ -2765,12 +2891,19 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
     build_manifest(&candidate).unwrap();
     live(&live_nightly, version, 21);
     assert!(check_promotion(&promotion).is_err());
+    let other_sha = "abcdef0123456789abcdef0123456789abcdef01";
     live(&live_beta, "27.1.0-beta.10", 22);
     candidate.version = "27.1.0-main.22".into();
     candidate.base_url = base(&candidate.version);
     candidate.expected_build = 22;
+    // Different source commit cannot reuse live beta's build 22.
+    candidate.commit_sha = other_sha.into();
     build_manifest(&candidate).unwrap();
     assert!(check_promotion(&promotion).is_err());
+    // Exact same SemVer core and source commit permits paired beta + nightly equal-build promotion.
+    candidate.commit_sha = SOURCE_SHA.into();
+    build_manifest(&candidate).unwrap();
+    check_promotion(&promotion).unwrap();
     candidate.expected_build = 23;
     candidate.version = "27.1.0-main.23".into();
     candidate.base_url = base(&candidate.version);
@@ -2803,8 +2936,15 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
         candidate.channel = channel;
         candidate.version = next.into();
         candidate.expected_build = 24;
+        // Different source commit (or stable channel) must not reuse nightly build 24.
+        candidate.commit_sha = other_sha.into();
         build_manifest(&candidate).unwrap();
         assert!(check_promotion(&promotion).is_err());
+        candidate.commit_sha = SOURCE_SHA.into();
+        if channel == Channel::Stable {
+            build_manifest(&candidate).unwrap();
+            assert!(check_promotion(&promotion).is_err());
+        }
         candidate.expected_build = 25;
         build_manifest(&candidate).unwrap();
         let promoted = check_promotion(&promotion).unwrap();
@@ -2862,6 +3002,12 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         expected_build: 15,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     })
     .expect("build candidate");
 
@@ -2882,6 +3028,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: None,
         live_nightly_manifest: None,
         live_nightly_build: None,
+        package_roots: vec![],
     };
     for build in [14, 15] {
         let live = serde_json::to_vec(&json!({
@@ -2940,6 +3087,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(14),
         live_nightly_manifest: Some(live_nightly_old.clone()),
         live_nightly_build: Some(14),
+        package_roots: vec![],
     })
     .expect("stable newer than live stable, beta, and nightly passes");
     assert!(rep.advance_beta);
@@ -2959,6 +3107,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(13),
         live_nightly_manifest: Some(live_nightly_newer),
         live_nightly_build: Some(14),
+        package_roots: vec![],
     })
     .expect("stable newer than live stable passes without downgrading newer beta/nightly");
     assert!(!rep2.advance_beta);
@@ -2979,6 +3128,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: None,
             live_nightly_manifest: None,
             live_nightly_build: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -3004,6 +3154,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: Some(14),
             live_nightly_manifest: Some(live_nightly_old.clone()),
             live_nightly_build: Some(14),
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -3022,6 +3173,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(14),
         live_nightly_manifest: None,
         live_nightly_build: None,
+        package_roots: vec![],
     })
     .expect("unpublished nightly stays unpublished");
     assert!(rep_no_nightly.advance_beta);
@@ -3049,6 +3201,12 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         expected_build: 16,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     })
     .unwrap();
 
@@ -3073,6 +3231,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(10),
         live_nightly_manifest: None,
         live_nightly_build: None,
+        package_roots: vec![],
     })
     .expect("beta with unpublished nightly leaves nightly unpublished");
     assert!(!rep_beta_no_nightly.advance_beta);
@@ -3092,6 +3251,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(10),
         live_nightly_manifest: Some(live_nightly_older.clone()),
         live_nightly_build: Some(12),
+        package_roots: vec![],
     })
     .expect("beta newer than live nightly passes without cascading");
     assert!(!rep_beta_no_cascade.advance_beta);
@@ -3117,6 +3277,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: Some(10),
             live_nightly_manifest: Some(main_feed(core, nightly_build)),
             live_nightly_build: None,
+            package_roots: vec![],
         });
         assert!(outcome.is_err(), "{core}-main.{nightly_build}");
     }
@@ -3144,6 +3305,12 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         expected_build: 20,
         commit_sha: SOURCE_SHA.into(),
         release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
     })
     .unwrap();
 
@@ -3166,6 +3333,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_beta_build: Some(12),
         live_nightly_manifest: Some(main_feed("27.1.0", 19)),
         live_nightly_build: None,
+        package_roots: vec![],
     })
     .expect("nightly strictly newer than stable, beta, and nightly passes");
     assert!(!rep_nightly_ok.advance_beta);
@@ -3191,6 +3359,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: None,
             live_nightly_manifest: None,
             live_nightly_build: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -3216,6 +3385,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: Some(18),
             live_nightly_manifest: None,
             live_nightly_build: None,
+            package_roots: vec![],
         })
         .is_err()
     );
@@ -3245,6 +3415,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
                 live_beta_build: Some(bb),
                 live_nightly_manifest: Some(main_feed("27.1.0", nb)),
                 live_nightly_build: None,
+                package_roots: vec![],
             })
             .is_err(),
             "nightly must reject candidate_build (20) <= live build ({sb}, {bb}, {nb})"
@@ -3271,6 +3442,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             live_beta_build: Some(build),
             live_nightly_manifest: None,
             live_nightly_build: None,
+            package_roots: vec![],
         });
         assert_eq!(result.is_ok(), build < 20);
     }
@@ -3994,4 +4166,3084 @@ fn sign_and_verify_announcements_roundtrip_and_tamper_rejection() {
         fs::read(sig_dir_conflict.join("latest.json")).unwrap(),
         b"previous-valid"
     );
+}
+
+// ============================================================================
+// Phase 5A: ABI Fingerprint, Native Delta, PackageAsset & Fast OTA Tests
+// ============================================================================
+
+fn package_root_pubkey(release_seed: u8) -> String {
+    let root = nsh_package::SecretKey::from_base64(&B64.encode([release_seed.wrapping_add(1); 32]))
+        .expect("root key");
+    root.public().to_base64()
+}
+
+fn build_test_nshpkg(
+    id: &str,
+    version: &str,
+    build: u64,
+    source: &str,
+    release_seed: u8,
+) -> Vec<u8> {
+    build_test_nshpkg_custom(
+        id,
+        version,
+        build,
+        source,
+        release_seed,
+        "0.11.0",
+        "27.1.0",
+        "websocket",
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "test package builder helper")]
+fn build_test_nshpkg_custom(
+    id: &str,
+    version: &str,
+    build: u64,
+    source: &str,
+    release_seed: u8,
+    min_runtime: &str,
+    native_req_version: &str,
+    part: &str,
+) -> Vec<u8> {
+    let root = nsh_package::SecretKey::from_base64(&B64.encode([release_seed.wrapping_add(1); 32]))
+        .expect("root key");
+    let release =
+        nsh_package::SecretKey::from_base64(&B64.encode([release_seed; 32])).expect("release key");
+    let cert = nsh_package::certify(&root, &release.public(), &["*".into()], 0, u64::MAX);
+    let app = nsh_package::App {
+        id: id.into(),
+        name: "DangoFBT".into(),
+        version: version.into(),
+        build,
+    };
+    let contents = nsh_package::Contents::new(app, source)
+        .min_runtime(min_runtime)
+        .require(
+            "dangofbt-native",
+            nsh_package::NshmRequirement::new(native_req_version),
+        )
+        .part(part);
+    nsh_package::build(&contents, &release, &cert).expect("build test nshpkg")
+}
+
+fn synthetic_js_bundle(lines: u32, tail: &str) -> String {
+    let mut out = String::with_capacity((lines as usize) * 48 + tail.len());
+    for i in 0..lines {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            out,
+            "export const item_{i} = \"panel-{i}-val-{}\";",
+            (i.wrapping_mul(2654435761)) % 9973
+        );
+    }
+    out.push_str(tail);
+    out
+}
+
+fn pseudo_random_bytes(seed: u64, len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut state = seed;
+    while out.len() < len {
+        // SplitMix64 stream -> incompressible bytes for 65% fuse testing.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        out.extend_from_slice(&z.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+#[test]
+fn compute_abi_fingerprint_determinism_tsx_invariance_and_native_sensitivity() {
+    let tmp = TempDir::new("abi-fp");
+    let repo = tmp.path().join("repo");
+    create_synthetic_repo(
+        &repo,
+        "27.1.0-main.21",
+        21,
+        "26.12.0",
+        "## [27.1.0-main.21]\n- Preview.\n",
+        "## [27.1.0-main.21]\n- 预览。\n",
+    );
+
+    // Add native files, toolchain, rich nsh.json fields, and non-native UI/i18n/docs files.
+    write_file(
+        &repo.join("rust-toolchain.toml"),
+        b"[toolchain]\nchannel = \"1.101.0\"\n",
+    );
+    let base_nsh_json = json!({
+        "name": "DangoFBT",
+        "id": "dev.dangovr.dangofbt",
+        "version": "27.1.0-main.21",
+        "build": 21,
+        "appearance": "dark",
+        "singleInstance": true,
+        "window": {
+            "restoreBounds": true
+        },
+        "icon": {
+            "windows": "assets/icons/icon-rounded.png",
+            "web": "assets/icons/icon-rounded.png"
+        },
+        "features": ["websocket", "crypto"],
+        "minRuntime": "0.11.0",
+        "dependencies": {
+            "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=27.1.0-main.21" }
+        },
+        "android": {
+            "targetSdk": 37,
+            "minSdk": 26,
+            "screenOrientation": "unspecified",
+            "usesCleartextTraffic": true,
+            "allowBackup": false,
+            "extractNativeLibs": true,
+            "libraries": ["android/libs/dangofbt-android-glue.jar"],
+            "manifestPlaceholders": { "appAuth": "dangofbt" },
+            "permissions": ["WAKE_LOCK", "ACCESS_WIFI_STATE"],
+            "queries": ["<package android:name=\"com.example.vr\"/>"],
+            "application": ["<service android:name=\"dev.dangovr.Service\"/>"],
+            "launchScreen": { "background": "#111111" }
+        },
+        "ios": {
+            "entitlements": {
+                "com.apple.developer.driverkit.communicates-with-drivers": true
+            },
+            "infoPlist": {
+                "MinimumOSVersion": "16.0",
+                "NSBonjourServices": ["_osc._udp"]
+            }
+        },
+        "macos": {
+            "infoPlist": {
+                "NSLocalNetworkUsageDescription": "Local tracker network access."
+            }
+        }
+    });
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&base_nsh_json)
+            .unwrap()
+            .as_slice(),
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/src/lib.rs"),
+        b"pub fn tick() -> u32 { 1 }\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/resources/lut.bin"),
+        b"LUT-v1",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/README.md"),
+        b"# Engine docs\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/tests/unit.rs"),
+        b"#[test] fn t() {}\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/target/debug/out.bin"),
+        b"cached-build",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-overlay/ui/App.tsx"),
+        b"export default function Overlay() { return null; }\n",
+    );
+    write_file(
+        &repo.join("ext/dangofbt-native/src/lib.rs"),
+        b"pub fn export_fn() {}\n",
+    );
+    write_file(
+        &repo.join("ext/dangofbt-native/build.rs"),
+        b"fn main() {}\n",
+    );
+    write_file(
+        &repo.join("ext/dangofbt-native/build/shaders.rs"),
+        b"pub const SHADER: &str = \"v1\";\n",
+    );
+    write_file(&repo.join("App.tsx"), b"export default function App() {}\n");
+    write_file(
+        &repo.join("src/pages/Home.tsx"),
+        b"export const Home = () => 1;\n",
+    );
+    write_file(
+        &repo.join("assets/images/dango-mascot-hero.webp"),
+        b"UI-ONLY-WEBP-v1",
+    );
+    // All 8 external compiled/embedded native inputs (Finding 2):
+    write_file(
+        &repo.join("third_party/openvr/headers/openvr_driver.h"),
+        b"#pragma once\n// v1\n",
+    );
+    write_file(
+        &repo.join("assets/models/skeleton/body.glb"),
+        b"GLB-BODY-v1",
+    );
+    write_file(
+        &repo.join("assets/images/user-height/touch-floor.webp"),
+        b"WEBP-HEIGHT-v1",
+    );
+    write_file(
+        &repo.join("assets/i18n/en/translation.ftl"),
+        b"hello = Hello\n",
+    );
+    write_file(
+        &repo.join("assets/fonts/NotoSansSC-UI[wght].woff2"),
+        b"WOFF2-v1",
+    );
+    write_file(
+        &repo.join("packaging/windows/DangoFBT.manifest"),
+        b"<assembly>v1</assembly>\n",
+    );
+    write_file(
+        &repo.join("packaging/windows/main.rs"),
+        b"#![windows_subsystem = \"windows\"]\nfn main() {}\n",
+    );
+    write_file(
+        &repo.join("assets/icons/icon-rounded.png"),
+        b"\x89PNG-icon-v1",
+    );
+    write_file(
+        &repo.join("android/libs/dangofbt-android-glue.jar"),
+        b"PK-JAR-v1",
+    );
+    write_file(
+        &repo.join("android/java/src/dev/dangovr/dangofbt/android/UsbOtgBridge.java"),
+        b"package dev.dangovr.dangofbt.android; class UsbOtgBridge { int v = 1; }\n",
+    );
+
+    let opts = ComputeAbiFingerprintOptions {
+        repo_root: repo.clone(),
+    };
+    let baseline = compute_abi_fingerprint(&opts).expect("compute baseline fingerprint");
+    assert_eq!(baseline.native_abi_sha256.len(), 64);
+    assert!(baseline.file_count >= 21);
+
+    // Determinism & CLI output (plain hex and --json).
+    let second = compute_abi_fingerprint(&opts).expect("second fingerprint");
+    assert_eq!(baseline, second);
+
+    let cli_hex = cli::run(&[
+        "compute-abi-fingerprint".into(),
+        "--root".into(),
+        repo.display().to_string(),
+    ])
+    .expect("cli plain hex");
+    assert_eq!(cli_hex, baseline.native_abi_sha256);
+
+    let cli_json = cli::run(&[
+        "compute-abi-fingerprint".into(),
+        "--root".into(),
+        repo.display().to_string(),
+        "--json".into(),
+    ])
+    .expect("cli json");
+    let parsed_json: serde_json::Value = serde_json::from_str(&cli_json).expect("valid json");
+    assert_eq!(
+        parsed_json["nativeAbiSha256"].as_str(),
+        Some(baseline.native_abi_sha256.as_str())
+    );
+    assert_eq!(
+        parsed_json["fileCount"].as_u64(),
+        Some(baseline.file_count as u64)
+    );
+
+    // 1. Non-native edits MUST leave nativeAbiSha256 UNCHANGED.
+    write_file(
+        &repo.join("App.tsx"),
+        b"export default function App() { return 'changed'; }\n",
+    );
+    write_file(
+        &repo.join("src/pages/Home.tsx"),
+        b"export const Home = () => 42;\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-overlay/ui/App.tsx"),
+        b"export default function Overlay() { return 2; }\n",
+    );
+    write_file(
+        &repo.join("assets/images/dango-mascot-hero.webp"),
+        b"UI-ONLY-WEBP-v2",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/README.md"),
+        b"# Updated docs\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/tests/unit.rs"),
+        b"#[test] fn t2() {}\n",
+    );
+    write_file(
+        &repo.join("crates/dangofbt-engine/target/debug/out.bin"),
+        b"different-cache",
+    );
+    let mut ui_bumped = base_nsh_json.clone();
+    ui_bumped["version"] = json!("27.1.0-main.22");
+    ui_bumped["build"] = json!(22);
+    ui_bumped["appearance"] = json!("light");
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&ui_bumped).unwrap().as_slice(),
+    );
+    let after_non_native = compute_abi_fingerprint(&opts).expect("after non-native edits");
+    assert_eq!(
+        after_non_native, baseline,
+        "editing TSX, non-embedded images, docs, target/, tests/, or nsh.json version/build must not change nativeAbiSha256"
+    );
+
+    // Restore nsh.json before testing native-affecting mutations.
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&base_nsh_json)
+            .unwrap()
+            .as_slice(),
+    );
+
+    // 2. Native-affecting edits (including all compiled/embedded inputs and native nsh.json fields) MUST CHANGE nativeAbiSha256.
+    let mutations: [(&str, Vec<u8>); 27] = [
+        (
+            "crates/dangofbt-engine/src/lib.rs",
+            b"pub fn tick() -> u32 { 2 }\n".to_vec(),
+        ),
+        (
+            "crates/dangofbt-engine/resources/lut.bin",
+            b"LUT-v2".to_vec(),
+        ),
+        (
+            "ext/dangofbt-native/src/lib.rs",
+            b"pub fn export_fn() { /* v2 */ }\n".to_vec(),
+        ),
+        (
+            "ext/dangofbt-native/build/shaders.rs",
+            b"pub const SHADER: &str = \"v2\";\n".to_vec(),
+        ),
+        (
+            "Cargo.lock",
+            format!(
+                "{}\n# lock change\n",
+                fs::read_to_string(repo.join("Cargo.lock")).unwrap()
+            )
+            .into_bytes(),
+        ),
+        (
+            "rust-toolchain.toml",
+            b"[toolchain]\nchannel = \"1.102.0\"\n".to_vec(),
+        ),
+        (
+            "third_party/openvr/headers/openvr_driver.h",
+            b"#pragma once\n// v2\n".to_vec(),
+        ),
+        ("assets/models/skeleton/body.glb", b"GLB-BODY-v2".to_vec()),
+        (
+            "assets/images/user-height/touch-floor.webp",
+            b"WEBP-HEIGHT-v2".to_vec(),
+        ),
+        (
+            "assets/i18n/en/translation.ftl",
+            b"hello = Updated Translation\n".to_vec(),
+        ),
+        (
+            "assets/fonts/NotoSansSC-UI[wght].woff2",
+            b"WOFF2-v2".to_vec(),
+        ),
+        (
+            "packaging/windows/DangoFBT.manifest",
+            b"<assembly>v2</assembly>\n".to_vec(),
+        ),
+        (
+            "packaging/windows/main.rs",
+            b"#![windows_subsystem = \"windows\"]\nfn main() { std::process::exit(1); }\n".to_vec(),
+        ),
+        ("assets/icons/icon-rounded.png", b"\x89PNG-icon-v2".to_vec()),
+        (
+            "android/libs/dangofbt-android-glue.jar",
+            b"PK-JAR-v2".to_vec(),
+        ),
+        (
+            "android/java/src/dev/dangovr/dangofbt/android/UsbOtgBridge.java",
+            b"package dev.dangovr.dangofbt.android; class UsbOtgBridge { int v = 2; }\n".to_vec(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["name"] = json!("DangoFBT Pro");
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["features"] = json!(["websocket", "crypto", "plot"]);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["dependencies"]["dangofbt-native"]["version"] = json!("=27.1.0-main.22");
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["singleInstance"] = json!(false);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["window"]["restoreBounds"] = json!(false);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["android"]["libraries"] = json!(["android/libs/other.jar"]);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["android"]["permissions"] = json!(["WAKE_LOCK", "POST_NOTIFICATIONS"]);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["android"]["targetSdk"] = json!(36);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["ios"]["entitlements"]["com.apple.developer.extra"] = json!(true);
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["ios"]["infoPlist"]["MinimumOSVersion"] = json!("17.0");
+                v
+            })
+            .unwrap(),
+        ),
+        (
+            "nsh.json",
+            serde_json::to_vec_pretty(&{
+                let mut v = base_nsh_json.clone();
+                v["macos"]["infoPlist"]["NSLocalNetworkUsageDescription"] =
+                    json!("Updated macOS description.");
+                v
+            })
+            .unwrap(),
+        ),
+    ];
+
+    for (rel, mutated) in mutations {
+        let path = repo.join(rel);
+        let original = fs::read(&path).expect("read original");
+        write_file(&path, &mutated);
+        let changed = compute_abi_fingerprint(&opts).expect("recompute after native edit");
+        assert_ne!(
+            changed.native_abi_sha256, baseline.native_abi_sha256,
+            "mutating {rel} must change nativeAbiSha256"
+        );
+        write_file(&path, &original);
+    }
+
+    // 3. Real repository root runs cleanly and deterministically.
+    let real_repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("repo root")
+        .to_path_buf();
+    let real_a = compute_abi_fingerprint(&ComputeAbiFingerprintOptions {
+        repo_root: real_repo.clone(),
+    })
+    .expect("real repo fingerprint");
+    let real_b = compute_abi_fingerprint(&ComputeAbiFingerprintOptions {
+        repo_root: real_repo,
+    })
+    .expect("real repo fingerprint repeat");
+    assert_eq!(real_a, real_b);
+    assert!(real_a.file_count > 100);
+}
+
+#[test]
+fn native_archive_delta_roundtrip_corrupt_base_and_size_fuse() {
+    let tmp = TempDir::new("archive-delta");
+    let (_, pk) = test_keypair(44);
+    let id = "dev.dangovr.dangofbt";
+
+    // Build baseline (27.1.0-beta.1) and target (27.1.0-beta.2) with large shared binary payload.
+    let shared_bin: Vec<u8> = (0..65_536u32)
+        .flat_map(|i| i.wrapping_mul(7919).to_le_bytes())
+        .collect();
+    let mut updated_bin = shared_bin.clone();
+    updated_bin[4096..4112].copy_from_slice(b"PATCHED-BINARY!!");
+
+    // 1. Linux .tar.gz delta + round-trip apply + CLI build-delta / apply-delta.
+    let mut linux_base_files = base_package_files(
+        Platform::LinuxX86_64,
+        id,
+        "27.1.0-beta.1",
+        10,
+        Some(&pk),
+        true,
+    );
+    linux_base_files.insert("DangoFBT".into(), (shared_bin.clone(), 0o755));
+    let mut linux_target_files = base_package_files(
+        Platform::LinuxX86_64,
+        id,
+        "27.1.0-beta.2",
+        11,
+        Some(&pk),
+        true,
+    );
+    linux_target_files.insert("DangoFBT".into(), (updated_bin.clone(), 0o755));
+    linux_target_files.insert(
+        "nsh/assets/new-banner.txt".into(),
+        (b"hello".to_vec(), 0o644),
+    );
+
+    let base_tar = tmp
+        .path()
+        .join("DangoFBT-27.1.0-beta.1-linux-x86_64.tar.gz");
+    let target_tar = tmp
+        .path()
+        .join("DangoFBT-27.1.0-beta.2-linux-x86_64.tar.gz");
+    write_tar_gz(&base_tar, "DangoFBT", &linux_base_files);
+    write_tar_gz(&target_tar, "DangoFBT", &linux_target_files);
+
+    let delta_out = tmp.path().join("linux.delta");
+    let outcome = build_archive_delta(&base_tar, &target_tar, &delta_out, None, 65)
+        .expect("build linux archive delta");
+    let DeltaOutcome::Created {
+        path,
+        delta,
+        target_size,
+    } = outcome
+    else {
+        panic!("expected delta to be created under 65% fuse");
+    };
+    assert_eq!(path, delta_out);
+    assert_eq!(delta.from, "27.1.0-beta.1");
+    assert!(delta.size * 100 <= target_size * 65);
+    assert!(delta_out.is_file());
+
+    // Apply delta against archive and reconstruct .tar, checking executable mode on DangoFBT.
+    let rebuilt_tar = tmp.path().join("rebuilt-linux.tar");
+    let applied = apply_delta(&ApplyDeltaOptions {
+        base_path: base_tar.clone(),
+        delta_path: delta_out.clone(),
+        expected_result: delta.result.clone(),
+        expected_base: Some(delta.base.clone()),
+        kind: DeltaKind::Auto,
+        out_path: Some(rebuilt_tar.clone()),
+    })
+    .expect("apply linux archive delta");
+    assert_eq!(applied.kind, DeltaKind::Archive);
+    assert_eq!(applied.base_sha256, delta.base);
+    assert_eq!(applied.result_sha256, delta.result);
+    assert!(rebuilt_tar.is_file());
+
+    let mut archive_check = tar::Archive::new(File::open(&rebuilt_tar).unwrap());
+    let mut saw_exec_bin = false;
+    let mut saw_new_asset = false;
+    for entry in archive_check.entries().unwrap() {
+        let entry = entry.unwrap();
+        let path_str = entry.path().unwrap().to_string_lossy().into_owned();
+        if path_str == "DangoFBT/DangoFBT" {
+            let mode = entry.header().mode().unwrap();
+            assert_eq!(mode & 0o111, 0o111, "executable bit must be preserved");
+            saw_exec_bin = true;
+        }
+        if path_str == "DangoFBT/nsh/assets/new-banner.txt" {
+            saw_new_asset = true;
+        }
+    }
+    assert!(saw_exec_bin && saw_new_asset);
+
+    // Apply delta against an extracted directory (simulating installed app directory).
+    let installed_dir = tmp.path().join("installed-DangoFBT");
+    write_dir(&installed_dir, &linux_base_files);
+    let cli_verify = cli::run(&[
+        "verify-delta".into(),
+        "--base".into(),
+        installed_dir.display().to_string(),
+        "--delta".into(),
+        delta_out.display().to_string(),
+        "--expected-base".into(),
+        delta.base.clone(),
+        "--expected-result".into(),
+        delta.result.clone(),
+    ])
+    .expect("cli verify-delta against installed dir");
+    assert!(cli_verify.contains("apply-delta ok"));
+
+    // Corrupt baseline or tampered patch or wrong expected_result MUST fail.
+    assert!(
+        apply_delta(&ApplyDeltaOptions {
+            base_path: target_tar.clone(),
+            delta_path: delta_out.clone(),
+            expected_result: delta.result.clone(),
+            expected_base: Some(delta.base.clone()),
+            kind: DeltaKind::Archive,
+            out_path: None,
+        })
+        .is_err()
+    );
+    assert!(
+        apply_delta(&ApplyDeltaOptions {
+            base_path: target_tar.clone(),
+            delta_path: delta_out.clone(),
+            expected_result: delta.result.clone(),
+            expected_base: None,
+            kind: DeltaKind::Archive,
+            out_path: None,
+        })
+        .is_err()
+    );
+    let bad_patch = tmp.path().join("corrupt.delta");
+    let mut corrupt = fs::read(&delta_out).unwrap();
+    let mid = corrupt.len() / 2;
+    corrupt[mid] ^= 0xff;
+    write_file(&bad_patch, &corrupt);
+    assert!(
+        apply_delta(&ApplyDeltaOptions {
+            base_path: base_tar.clone(),
+            delta_path: bad_patch,
+            expected_result: delta.result.clone(),
+            expected_base: Some(delta.base.clone()),
+            kind: DeltaKind::Archive,
+            out_path: None,
+        })
+        .is_err()
+    );
+
+    // 2. Windows .zip delta + 65% fuse skip when target is completely different incompressible data.
+    let mut win_base = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.1",
+        10,
+        Some(&pk),
+        true,
+    );
+    win_base.insert(
+        "DangoFBT.exe".into(),
+        (pseudo_random_bytes(1, 131_072), 0o755),
+    );
+    let mut win_unrelated = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.2",
+        11,
+        Some(&pk),
+        true,
+    );
+    win_unrelated.insert(
+        "DangoFBT.exe".into(),
+        (pseudo_random_bytes(2, 131_072), 0o755),
+    );
+    let win_base_zip = tmp.path().join("win-base.zip");
+    let win_target_zip = tmp.path().join("win-target.zip");
+    write_zip(&win_base_zip, "DangoFBT", &win_base, &[]);
+    write_zip(&win_target_zip, "DangoFBT", &win_unrelated, &[]);
+
+    let skipped_out = tmp.path().join("should-not-exist.delta");
+    let fuse_outcome = build_delta(&BuildDeltaOptions {
+        base_path: win_base_zip.clone(),
+        target_path: win_target_zip,
+        out_path: skipped_out.clone(),
+        kind: DeltaKind::Auto,
+        from_version: None,
+        max_delta_percent: DEFAULT_MAX_DELTA_PERCENT,
+    })
+    .expect("size fuse returns Ok(SkippedTooLarge)");
+    match fuse_outcome {
+        DeltaOutcome::SkippedTooLarge {
+            from,
+            delta_size,
+            target_size,
+            max_delta_percent,
+        } => {
+            assert_eq!(from, "27.1.0-beta.1");
+            assert_eq!(max_delta_percent, 65);
+            assert!(delta_size * 100 > target_size * 65);
+        }
+        DeltaOutcome::Created { .. } => {
+            panic!("expected incompressible unrelated target to trigger 65% fuse");
+        }
+    }
+    assert!(
+        !skipped_out.exists(),
+        "skipped delta must not be written to disk"
+    );
+
+    // 3. macOS .app .tar.gz delta auto-detects Contents/Resources/nsh/app.json and round-trips cleanly.
+    let mut mac_base = base_package_files(
+        Platform::MacosAarch64,
+        id,
+        "27.1.0-beta.1",
+        10,
+        Some(&pk),
+        false,
+    );
+    mac_base.insert(
+        "Contents/MacOS/DangoFBT".into(),
+        (shared_bin.clone(), 0o755),
+    );
+    let mut mac_target = base_package_files(
+        Platform::MacosAarch64,
+        id,
+        "27.1.0-beta.2",
+        11,
+        Some(&pk),
+        false,
+    );
+    mac_target.insert("Contents/MacOS/DangoFBT".into(), (updated_bin, 0o755));
+    let mac_base_tar = tmp
+        .path()
+        .join("DangoFBT-27.1.0-beta.1-macos-aarch64.tar.gz");
+    let mac_target_tar = tmp
+        .path()
+        .join("DangoFBT-27.1.0-beta.2-macos-aarch64.tar.gz");
+    write_tar_gz(&mac_base_tar, "DangoFBT.app", &mac_base);
+    write_tar_gz(&mac_target_tar, "DangoFBT.app", &mac_target);
+    let mac_delta_out = tmp.path().join("macos.delta");
+    let mac_outcome = build_archive_delta(&mac_base_tar, &mac_target_tar, &mac_delta_out, None, 65)
+        .expect("build macos archive delta");
+    assert!(matches!(mac_outcome, DeltaOutcome::Created { .. }));
+
+    // 4. Zip Slip traversal inside baseline archive MUST be rejected.
+    let evil_zip = tmp.path().join("evil-traversal.zip");
+    write_zip(
+        &evil_zip,
+        "DangoFBT",
+        &win_base,
+        &[("DangoFBT/../../escape.txt", b"boom")],
+    );
+    assert!(
+        build_archive_delta(
+            &evil_zip,
+            &win_base_zip,
+            &tmp.path().join("x.delta"),
+            None,
+            65
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn package_delta_and_build_manifest_with_package_and_deltas_roundtrip() {
+    let tmp = TempDir::new("pkg-manifest-delta");
+    let (secret, public) = test_keypair(63);
+    let key_file = tmp.path().join("release.secret");
+    write_file(&key_file, secret.as_bytes());
+    let id = "dev.dangovr.dangofbt";
+
+    // Create v1 (27.1.0-beta.1, build 10) and v2 (27.1.0-beta.2, build 11) archives & .nshpkg files.
+    let shared_bin: Vec<u8> = (0..65_536u32)
+        .flat_map(|i| i.wrapping_mul(31337).to_le_bytes())
+        .collect();
+    let mut v2_bin = shared_bin.clone();
+    v2_bin[1024..1040].copy_from_slice(b"BETA2-UPDATE-BIN");
+
+    let assets_dir = tmp.path().join("assets");
+    fs::create_dir_all(&assets_dir).unwrap();
+
+    let pkg_root_pub = package_root_pubkey(7);
+    let mut win_v1_files = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.1",
+        10,
+        Some(&public),
+        true,
+    );
+    win_v1_files.insert("DangoFBT.exe".into(), (shared_bin.clone(), 0o755));
+    win_v1_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(
+                id,
+                "27.1.0-beta.1",
+                10,
+                &public,
+                false,
+                &[pkg_root_pub.as_str()],
+            ),
+            0o644,
+        ),
+    );
+    let win_v1_zip = tmp.path().join("DangoFBT-27.1.0-beta.1-windows-x86_64.zip");
+    write_zip(&win_v1_zip, "DangoFBT", &win_v1_files, &[]);
+
+    let mut win_v2_files = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.2",
+        11,
+        Some(&public),
+        true,
+    );
+    win_v2_files.insert("DangoFBT.exe".into(), (v2_bin.clone(), 0o755));
+    win_v2_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(
+                id,
+                "27.1.0-beta.2",
+                11,
+                &public,
+                false,
+                &[pkg_root_pub.as_str()],
+            ),
+            0o644,
+        ),
+    );
+    let win_v2_zip = assets_dir.join("DangoFBT-27.1.0-beta.2-windows-x86_64.zip");
+    write_zip(&win_v2_zip, "DangoFBT", &win_v2_files, &[]);
+
+    let pkg_v1_bytes =
+        build_test_nshpkg(id, "27.1.0-beta.1", 10, &synthetic_js_bundle(4000, ""), 7);
+    let pkg_v2_bytes = build_test_nshpkg(
+        id,
+        "27.1.0-beta.2",
+        11,
+        &synthetic_js_bundle(4000, "export const patchFlag = true;\n"),
+        7,
+    );
+    let pkg_v1_path = tmp.path().join("DangoFBT-27.1.0-beta.1.nshpkg");
+    let pkg_v2_path = assets_dir.join("DangoFBT-27.1.0-beta.2.nshpkg");
+    write_file(&pkg_v1_path, &pkg_v1_bytes);
+    write_file(&pkg_v2_path, &pkg_v2_bytes);
+
+    // Direct package delta build + apply + fuse check.
+    let direct_pkg_delta = tmp.path().join("direct-pkg.delta");
+    let pkg_outcome = build_package_delta(&pkg_v1_path, &pkg_v2_path, &direct_pkg_delta, None, 65)
+        .expect("build package delta");
+    let DeltaOutcome::Created {
+        delta: pkg_delta, ..
+    } = pkg_outcome
+    else {
+        panic!("expected package delta to be created");
+    };
+    assert_eq!(pkg_delta.from, "27.1.0-beta.1");
+    let applied_pkg = apply_delta(&ApplyDeltaOptions {
+        base_path: pkg_v1_path.clone(),
+        delta_path: direct_pkg_delta,
+        expected_result: pkg_delta.result.clone(),
+        expected_base: Some(pkg_delta.base.clone()),
+        kind: DeltaKind::Package,
+        out_path: None,
+    })
+    .expect("apply package delta");
+    assert_eq!(applied_pkg.kind, DeltaKind::Package);
+
+    // Package fuse skip on unrelated incompressible source.
+    let random_str_a: String = pseudo_random_bytes(10, 48_000)
+        .into_iter()
+        .map(|b| (b'a' + (b % 26)) as char)
+        .collect();
+    let random_str_b: String = pseudo_random_bytes(20, 48_000)
+        .into_iter()
+        .map(|b| (b'a' + (b % 26)) as char)
+        .collect();
+    let pkg_rand_a = tmp.path().join("rand-a.nshpkg");
+    let pkg_rand_b = tmp.path().join("rand-b.nshpkg");
+    write_file(
+        &pkg_rand_a,
+        &build_test_nshpkg(id, "27.1.0-beta.1", 10, &random_str_a, 7),
+    );
+    write_file(
+        &pkg_rand_b,
+        &build_test_nshpkg(id, "27.1.0-beta.2", 11, &random_str_b, 7),
+    );
+    let skipped_pkg_delta = tmp.path().join("skipped-pkg.delta");
+    assert!(matches!(
+        build_package_delta(&pkg_rand_a, &pkg_rand_b, &skipped_pkg_delta, None, 65).unwrap(),
+        DeltaOutcome::SkippedTooLarge { .. }
+    ));
+    assert!(!skipped_pkg_delta.exists());
+
+    // End-to-end CLI build-manifest --package --previous --previous-package + verify-feed.
+    let notes_en = tmp.path().join("notes.en.md");
+    write_file(&notes_en, b"- Beta 2 with package and deltas.\n");
+    let feed_out = tmp.path().join("feed-beta2");
+    let build_out = cli::run(&[
+        "build-manifest".into(),
+        "--id".into(),
+        id.into(),
+        "--version".into(),
+        "27.1.0-beta.2".into(),
+        "--channel".into(),
+        "beta".into(),
+        "--base-url".into(),
+        "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-beta.2".into(),
+        "--notes".into(),
+        notes_en.display().to_string(),
+        "--asset".into(),
+        format!("windows-x86_64={}", win_v2_zip.display()),
+        "--package".into(),
+        pkg_v2_path.display().to_string(),
+        "--previous".into(),
+        win_v1_zip.display().to_string(),
+        "--previous-package".into(),
+        pkg_v1_path.display().to_string(),
+        "--max-delta-percent".into(),
+        "65".into(),
+        "--secret-key-file".into(),
+        key_file.display().to_string(),
+        "--expected-public-key".into(),
+        public.clone(),
+        "--expected-build".into(),
+        "11".into(),
+        "--commit-sha".into(),
+        SOURCE_SHA.into(),
+        "--out".into(),
+        feed_out.display().to_string(),
+    ])
+    .expect("cli build-manifest with package and deltas");
+    assert!(build_out.contains("package=true"));
+    assert!(build_out.contains("deltas=2"));
+
+    let manifest_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(feed_out.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(manifest_doc["package"]["version"], "27.1.0-beta.2");
+    assert_eq!(manifest_doc["package"]["build"], 11);
+    assert_eq!(manifest_doc["package"]["minRuntime"], "0.11.0");
+    assert_eq!(
+        manifest_doc["package"]["requires"]["dangofbt-native"]["version"],
+        "27.1.0"
+    );
+    assert!(
+        manifest_doc.get("packageCommitSha").is_none(),
+        "co-released Shell + Package must omit redundant packageCommitSha"
+    );
+    assert_eq!(manifest_doc["package"]["parts"], json!(["websocket"]));
+    assert_eq!(
+        manifest_doc["package"]["deltas"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        manifest_doc["platforms"]["windows-x86_64"]["deltas"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Full verify-feed with --assets-dir extracts real packages.roots from the local Shell zip
+    // and verifies zip, .nshpkg (including TrustStore chain), and both .delta files.
+    let verified = verify_feed(&VerifyFeedOptions {
+        feed_dir: feed_out.clone(),
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Beta,
+        assets_dir: Some(assets_dir.clone()),
+        require_platforms: vec!["windows-x86_64".into()],
+        expected_version: Some("27.1.0-beta.2".into()),
+        package_roots: vec![],
+    })
+    .expect("verify-feed with package and deltas");
+    assert!(verified.has_package);
+    assert_eq!(verified.package_version.as_deref(), Some("27.1.0-beta.2"));
+    assert_eq!(verified.package_build, Some(11));
+    assert_eq!(verified.delta_count, 2);
+    assert_eq!(verified.verified_local_assets, 4);
+
+    // Tampering with a generated .delta file MUST fail verify-feed --assets-dir.
+    let win_delta_file =
+        feed_out.join("DangoFBT-27.1.0-beta.2-windows-x86_64-from-27.1.0-beta.1.delta");
+    let orig_delta = fs::read(&win_delta_file).unwrap();
+    write_file(&win_delta_file, b"tampered-delta");
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            feed_dir: feed_out.clone(),
+            expected_id: id.into(),
+            expected_public_key: public,
+            channel: Channel::Beta,
+            assets_dir: Some(assets_dir),
+            require_platforms: vec!["windows-x86_64".into()],
+            expected_version: Some("27.1.0-beta.2".into()),
+            package_roots: vec![],
+        })
+        .is_err()
+    );
+    write_file(&win_delta_file, &orig_delta);
+}
+
+#[test]
+fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_urls() {
+    let tmp = TempDir::new("fast-ota");
+    let (secret, public) = test_keypair(77);
+    let pkg_root_pub = package_root_pubkey(9);
+    let id = "dev.dangovr.dangofbt";
+    let ota_sha = "fedcba9876543210fedcba9876543210fedcba98";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Preview release.\n");
+
+    // Step 1: Build earlier Shell release 27.1.0-main.21 (build 21) with real packages.roots.
+    let shell_assets = tmp.path().join("shell-assets");
+    let mut win_files = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-main.21",
+        21,
+        Some(&public),
+        true,
+    );
+    win_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(
+                id,
+                "27.1.0-main.21",
+                21,
+                &public,
+                false,
+                &[pkg_root_pub.as_str()],
+            ),
+            0o644,
+        ),
+    );
+    let win_zip = shell_assets.join("DangoFBT-27.1.0-main.21-windows-x86_64.zip");
+    fs::create_dir_all(&shell_assets).unwrap();
+    write_zip(&win_zip, "DangoFBT", &win_files, &[]);
+    let pkg_v21 = shell_assets.join("DangoFBT-27.1.0-main.21.nshpkg");
+    write_file(
+        &pkg_v21,
+        &build_test_nshpkg(id, "27.1.0-main.21", 21, &synthetic_js_bundle(3000, ""), 9),
+    );
+
+    let shell_feed = tmp.path().join("shell-v21");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-main.21".into(),
+        channel: Channel::Nightly,
+        base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-main.21".into(),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64".into(), win_zip)],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into()],
+        out_dir: shell_feed.clone(),
+        expected_build: 21,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: Some(pkg_v21.clone()),
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("build shell v21");
+
+    // Step 2: Build Fast OTA release 27.1.0-main.25 (build 25) carrying v21 Shell platforms.
+    let ota_assets = tmp.path().join("ota-assets");
+    fs::create_dir_all(&ota_assets).unwrap();
+    let pkg_v25 = ota_assets.join("DangoFBT-27.1.0-main.25.nshpkg");
+    write_file(
+        &pkg_v25,
+        &build_test_nshpkg(
+            id,
+            "27.1.0-main.25",
+            25,
+            &synthetic_js_bundle(3000, "export const ota = 25;\n"),
+            9,
+        ),
+    );
+
+    let ota_feed = tmp.path().join("ota-v25");
+    let built_ota = build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-main.25".into(),
+        channel: Channel::Nightly,
+        base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-main.25".into(),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into()],
+        out_dir: ota_feed.clone(),
+        expected_build: 25,
+        commit_sha: ota_sha.into(),
+        release_page: None,
+        package: Some(pkg_v25.clone()),
+        package_roots: vec![pkg_root_pub.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![pkg_v21.clone()],
+        shell_manifest: Some(shell_feed.join("latest.json")),
+        max_delta_percent: None,
+    })
+    .expect("build Fast OTA v25 carrying v21 Shell");
+    assert!(built_ota.has_package);
+    assert_eq!(built_ota.delta_paths.len(), 1);
+
+    // Effective OTA identity for releasePage, while top-level version/build/commitSha/platforms
+    // remain at the carried Shell identity.
+    let ota_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(ota_feed.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(ota_doc["version"], "27.1.0-main.21");
+    assert_eq!(ota_doc["build"], 21);
+    assert_eq!(ota_doc["commitSha"], SOURCE_SHA);
+    assert_eq!(ota_doc["packageCommitSha"], ota_sha);
+    assert_eq!(
+        ota_doc["releasePage"],
+        "https://updates.example.org/dangofbt/releases/v27.1.0-main.25/index.html"
+    );
+    assert_eq!(
+        ota_doc["platforms"]["windows-x86_64"]["url"],
+        "https://updates.example.org/dangofbt/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.21-windows-x86_64.zip"
+    );
+    assert_eq!(ota_doc["package"]["version"], "27.1.0-main.25");
+    assert_eq!(ota_doc["package"]["build"], 25);
+    assert!(
+        ota_doc["shellCapabilities"]["windows-x86_64"]["packageRoots"].is_array(),
+        "Fast OTA manifest must carry signed shellCapabilities"
+    );
+
+    // When Fast OTA commit matches Shell commit, packageCommitSha is omitted.
+    let same_sha_feed = tmp.path().join("ota-v25-same-sha");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-main.25".into(),
+        channel: Channel::Nightly,
+        base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-main.25".into(),
+        notes_path: notes,
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into()],
+        out_dir: same_sha_feed.clone(),
+        expected_build: 25,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: Some(pkg_v25),
+        package_roots: vec![pkg_root_pub.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![pkg_v21],
+        shell_manifest: Some(shell_feed.join("latest.json")),
+        max_delta_percent: None,
+    })
+    .expect("build Fast OTA with matching commitSha");
+    let same_sha_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(same_sha_feed.join("latest.json")).unwrap()).unwrap();
+    assert!(same_sha_doc.get("packageCommitSha").is_none());
+
+    // Verify Fast OTA feed with ota_assets (ONLY v25 .nshpkg, NOT v21 Shell zip) + explicit real package root.
+    let verified = verify_feed(&VerifyFeedOptions {
+        feed_dir: ota_feed.clone(),
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: Some(ota_assets.clone()),
+        require_platforms: vec!["windows-x86_64".into()],
+        expected_version: Some("27.1.0-main.25".into()),
+        package_roots: vec![pkg_root_pub.clone()],
+    })
+    .expect("verify Fast OTA feed");
+    assert!(verified.has_package);
+    assert_eq!(verified.version, "27.1.0-main.21");
+    assert_eq!(verified.build, Some(21));
+    assert_eq!(verified.package_version.as_deref(), Some("27.1.0-main.25"));
+    assert_eq!(verified.package_build, Some(25));
+    assert_eq!(verified.package_commit_sha.as_deref(), Some(ota_sha));
+    assert_eq!(verified.effective_version(), "27.1.0-main.25");
+    assert_eq!(verified.effective_build(), Some(25));
+    assert_eq!(verified.delta_count, 1);
+    assert_eq!(verified.verified_local_assets, 2); // v25 .nshpkg + v25-from-v21 .delta
+
+    // Verifying local Fast OTA assets using signed shellCapabilities succeeds without
+    // repeating --package-root, while supplying a wrong --package-root MUST fail.
+    let verified_from_caps = verify_feed(&VerifyFeedOptions {
+        feed_dir: ota_feed.clone(),
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: Some(ota_assets.clone()),
+        require_platforms: vec!["windows-x86_64".into()],
+        expected_version: Some("27.1.0-main.25".into()),
+        package_roots: vec![],
+    })
+    .expect("verify Fast OTA feed via signed shellCapabilities");
+    assert_eq!(verified_from_caps.verified_local_assets, 2);
+
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            feed_dir: ota_feed.clone(),
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            assets_dir: Some(ota_assets),
+            require_platforms: vec!["windows-x86_64".into()],
+            expected_version: Some("27.1.0-main.25".into()),
+            package_roots: vec![package_root_pubkey(99)],
+        })
+        .is_err(),
+        "wrong explicit --package-root must fail Fast OTA verification"
+    );
+
+    // Step 3: Tamper URL tests (re-signed with valid key so manifest URL validation rejects them).
+    let valid_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(ota_feed.join("latest.json")).unwrap()).unwrap();
+    let check_tampered = |label: &str, mutate: &dyn Fn(&mut serde_json::Value)| {
+        let mut doc = valid_doc.clone();
+        mutate(&mut doc);
+        let dir = tmp.path().join(format!("tamper-{label}"));
+        let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+        let sig = nsh_updater::sign(&secret, &bytes).unwrap();
+        write_file(&dir.join("latest.json"), &bytes);
+        write_file(&dir.join("latest.json.sig"), sig.as_bytes());
+        assert!(
+            verify_feed(&VerifyFeedOptions {
+                feed_dir: dir,
+                expected_id: id.into(),
+                expected_public_key: public.clone(),
+                channel: Channel::Nightly,
+                assets_dir: None,
+                require_platforms: vec![],
+                expected_version: Some("27.1.0-main.25".into()),
+                package_roots: vec![pkg_root_pub.clone()],
+            })
+            .is_err(),
+            "Fast OTA verify-feed must reject tampered case: {label}"
+        );
+    };
+
+    check_tampered("cross-origin-shell", &|doc| {
+        doc["platforms"]["windows-x86_64"]["url"] = json!(
+            "https://evil.example.org/dangofbt/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.21-windows-x86_64.zip"
+        );
+    });
+    check_tampered("wrong-prefix-shell", &|doc| {
+        doc["platforms"]["windows-x86_64"]["url"] = json!(
+            "https://updates.example.org/other/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.21-windows-x86_64.zip"
+        );
+    });
+    check_tampered("mismatched-shell-version-dir", &|doc| {
+        doc["platforms"]["windows-x86_64"]["url"] = json!(
+            "https://updates.example.org/dangofbt/releases/v27.1.0-main.20/DangoFBT-27.1.0-main.20-windows-x86_64.zip"
+        );
+    });
+    check_tampered("future-shell-version", &|doc| {
+        doc["platforms"]["windows-x86_64"]["url"] = json!(
+            "https://updates.example.org/dangofbt/releases/v27.1.0-main.26/DangoFBT-27.1.0-main.26-windows-x86_64.zip"
+        );
+    });
+    check_tampered("query-string-shell", &|doc| {
+        doc["platforms"]["windows-x86_64"]["url"] = json!(
+            "https://updates.example.org/dangofbt/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.21-windows-x86_64.zip?dl=1"
+        );
+    });
+    check_tampered("package-in-earlier-dir", &|doc| {
+        doc["package"]["url"] = json!(
+            "https://updates.example.org/dangofbt/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.25.nshpkg"
+        );
+    });
+    check_tampered("package-delta-cross-origin", &|doc| {
+        doc["package"]["deltas"][0]["url"] = json!(
+            "https://evil.example.org/dangofbt/releases/v27.1.0-main.25/DangoFBT-27.1.0-main.25-from-27.1.0-main.21.delta"
+        );
+    });
+    check_tampered("shell-only-earlier-dir-still-rejected", &|doc| {
+        doc.as_object_mut().unwrap().remove("package");
+    });
+    check_tampered("dishonest-bumped-shell-version-with-old-zip", &|doc| {
+        doc["version"] = json!("27.1.0-main.25");
+        doc["build"] = json!(25);
+        doc["releasePage"] =
+            json!("https://updates.example.org/dangofbt/releases/v27.1.0-main.25/index.html");
+    });
+    check_tampered("stale-shell-release-page-on-fast-ota", &|doc| {
+        doc["releasePage"] =
+            json!("https://updates.example.org/dangofbt/releases/v27.1.0-main.21/index.html");
+    });
+    check_tampered("missing-shell-capabilities-on-fast-ota", &|doc| {
+        doc.as_object_mut().unwrap().remove("shellCapabilities");
+    });
+}
+
+#[test]
+fn inspect_archive_validates_updater_packages_config() {
+    let tmp = TempDir::new("updater-packages");
+    let (_, pk) = test_keypair(88);
+    let (_, root_b) = test_keypair(89);
+    let id = "dev.dangovr.dangofbt";
+    let ver = "27.1.0";
+    let build = 12;
+
+    // 1. Valid archive with `packages` config passes and reports `has_packages = true`.
+    let mut win_files =
+        base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&pk), true);
+    win_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (make_updater_json(id, ver, build, &pk, true, true), 0o644),
+    );
+    let zip_ok = tmp.path().join("with-packages.zip");
+    write_zip(&zip_ok, "DangoFBT", &win_files, &[]);
+    let rep = inspect_archive(&InspectArchiveOptions {
+        path: zip_ok,
+        platform: Platform::WindowsX86_64,
+        expected_id: id.into(),
+        expected_version: ver.into(),
+        expected_build: Some(build),
+        expected_public_key: Some(pk.clone()),
+        managed: false,
+        require_updater: true,
+        app_name: "DangoFBT".into(),
+    })
+    .expect("archive with valid updater.packages should pass");
+    assert!(rep.has_updater);
+    assert!(rep.has_packages);
+
+    // 2. packages.source="runtime" with allowHttp=false passes release validation; allowHttp=true fails in release.
+    let runtime_https = serde_json::to_vec(&json!({
+        "id": id,
+        "name": "DangoFBT",
+        "version": ver,
+        "build": build,
+        "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        "publicKey": pk,
+        "packages": {
+            "roots": [root_b],
+            "source": "runtime",
+            "allowHttp": false
+        }
+    }))
+    .unwrap();
+    assert!(validate_updater_config(&runtime_https, id, ver, Some(build), Some(&pk), true).is_ok());
+
+    let runtime_http = serde_json::to_vec(&json!({
+        "id": id,
+        "name": "DangoFBT",
+        "version": ver,
+        "build": build,
+        "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        "publicKey": pk,
+        "packages": {
+            "roots": [root_b],
+            "source": "runtime",
+            "allowHttp": true
+        }
+    }))
+    .unwrap();
+    assert!(
+        validate_updater_config(&runtime_http, id, ver, Some(build), Some(&pk), true).is_err(),
+        "packages.allowHttp=true must be rejected in release inspection"
+    );
+    assert!(
+        validate_updater_config(&runtime_http, id, ver, Some(build), Some(&pk), false).is_ok(),
+        "packages.allowHttp=true allowed only for non-release dev inspection"
+    );
+
+    // 3. Reject empty roots, duplicate roots, bad base64, and invalid source.
+    for bad_packages in [
+        json!({ "roots": [] }),
+        json!({ "roots": [root_b, root_b] }),
+        json!({ "roots": ["not-valid-base64"] }),
+        json!({ "roots": [format!(" {root_b} ")] }),
+        json!({ "roots": [root_b], "source": "github" }),
+        json!({ "roots": [root_b], "allowHttp": true }),
+    ] {
+        let doc = serde_json::to_vec(&json!({
+            "id": id,
+            "name": "DangoFBT",
+            "version": ver,
+            "build": build,
+            "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+            "publicKey": pk,
+            "packages": bad_packages
+        }))
+        .unwrap();
+        assert!(
+            validate_updater_config(&doc, id, ver, Some(build), Some(&pk), true).is_err(),
+            "bad packages config must fail: {bad_packages}"
+        );
+    }
+}
+
+#[test]
+fn fast_ota_channel_policy_build_progression_and_promotion_checks() {
+    let tmp = TempDir::new("fast-ota-policy");
+    let (secret, public) = test_keypair(91);
+    let pkg_root = package_root_pubkey(12);
+    let id = "dev.dangovr.dangofbt";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Fast OTA policy test.\n");
+
+    let build_shell = |dir_name: &str, ver: &str, build: u64, channel: Channel| -> PathBuf {
+        let mut files =
+            base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&public), true);
+        files.insert(
+            "nsh/assets/nsh-updater.json".into(),
+            (
+                make_updater_json_with_package_roots(
+                    id,
+                    ver,
+                    build,
+                    &public,
+                    false,
+                    &[pkg_root.as_str()],
+                ),
+                0o644,
+            ),
+        );
+        let zip_path = tmp
+            .path()
+            .join(format!("DangoFBT-{ver}-windows-x86_64.zip"));
+        write_zip(&zip_path, "DangoFBT", &files, &[]);
+        let out = tmp.path().join(dir_name);
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![("windows-x86_64".into(), zip_path)],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: out.clone(),
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .expect("build shell manifest");
+        out.join("latest.json")
+    };
+
+    let stable_shell = build_shell("shell-stable", "27.1.0", 10, Channel::Stable);
+    let beta_shell = build_shell("shell-beta", "27.1.0-beta.2", 12, Channel::Beta);
+    let nightly_shell_old = build_shell("shell-nightly-19", "27.1.0-main.19", 19, Channel::Nightly);
+    let nightly_shell = build_shell("shell-nightly-21", "27.1.0-main.21", 21, Channel::Nightly);
+
+    let write_pkg = |ver: &str, build: u64| -> PathBuf {
+        let p = tmp.path().join(format!("DangoFBT-{ver}.nshpkg"));
+        write_file(
+            &p,
+            &build_test_nshpkg(id, ver, build, "export const v = 1;\n", 12),
+        );
+        p
+    };
+
+    let try_fast_ota = |out_name: &str, ver: &str, build: u64, channel: Channel, shell: &Path| {
+        let pkg = write_pkg(ver, build);
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: tmp.path().join(out_name),
+            expected_build: build,
+            commit_sha: "1111111111111111111111111111111111111111".into(),
+            release_page: None,
+            package: Some(pkg),
+            package_roots: vec![pkg_root.clone()],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: Some(shell.to_path_buf()),
+            max_delta_percent: None,
+        })
+    };
+
+    // 1. Invalid channel carry-forward MUST be rejected.
+    assert!(
+        try_fast_ota(
+            "bad-beta-into-stable",
+            "27.1.1",
+            15,
+            Channel::Stable,
+            &beta_shell
+        )
+        .is_err(),
+        "beta Shell must not be carried into stable Fast OTA"
+    );
+    assert!(
+        try_fast_ota(
+            "bad-nightly-into-stable",
+            "27.1.1",
+            25,
+            Channel::Stable,
+            &nightly_shell
+        )
+        .is_err(),
+        "nightly Shell must not be carried into stable Fast OTA"
+    );
+    assert!(
+        try_fast_ota(
+            "bad-nightly-into-beta",
+            "27.1.1-beta.1",
+            25,
+            Channel::Beta,
+            &nightly_shell
+        )
+        .is_err(),
+        "nightly Shell must not be carried into beta Fast OTA"
+    );
+
+    // 2. Non-increasing OTA build (package.build <= shell.build) MUST be rejected.
+    assert!(
+        try_fast_ota(
+            "bad-equal-build",
+            "27.1.1",
+            10,
+            Channel::Stable,
+            &stable_shell
+        )
+        .is_err(),
+        "package.build == shell.build must be rejected for Fast OTA"
+    );
+    assert!(
+        try_fast_ota(
+            "bad-lower-build",
+            "27.1.1",
+            9,
+            Channel::Stable,
+            &stable_shell
+        )
+        .is_err(),
+        "package.build < shell.build must be rejected for Fast OTA"
+    );
+
+    // 3. Unsigned or tampered --shell-manifest MUST be rejected.
+    let unsigned_dir = tmp.path().join("unsigned-shell");
+    fs::create_dir_all(&unsigned_dir).unwrap();
+    fs::copy(&stable_shell, unsigned_dir.join("latest.json")).unwrap();
+    assert!(
+        try_fast_ota(
+            "bad-unsigned-shell",
+            "27.1.1",
+            15,
+            Channel::Stable,
+            &unsigned_dir.join("latest.json"),
+        )
+        .is_err(),
+        "unsigned --shell-manifest missing .sig must be rejected"
+    );
+    write_file(&unsigned_dir.join("latest.json.sig"), b"not-a-valid-sig");
+    assert!(
+        try_fast_ota(
+            "bad-sig-shell",
+            "27.1.1",
+            15,
+            Channel::Stable,
+            &unsigned_dir.join("latest.json"),
+        )
+        .is_err(),
+        "tampered --shell-manifest signature must be rejected"
+    );
+
+    // 4. Valid channel carry-forward policies MUST succeed.
+    try_fast_ota(
+        "ok-stable-into-stable",
+        "27.1.1",
+        11,
+        Channel::Stable,
+        &stable_shell,
+    )
+    .expect("stable Shell into stable Fast OTA");
+    try_fast_ota(
+        "ok-stable-into-beta",
+        "27.1.1-beta.1",
+        13,
+        Channel::Beta,
+        &stable_shell,
+    )
+    .expect("stable Shell into beta Fast OTA");
+    try_fast_ota(
+        "ok-stable-into-nightly",
+        "27.1.1-main.14",
+        14,
+        Channel::Nightly,
+        &stable_shell,
+    )
+    .expect("stable Shell into nightly Fast OTA");
+    try_fast_ota(
+        "ok-beta-into-nightly",
+        "27.1.0-main.15",
+        15,
+        Channel::Nightly,
+        &beta_shell,
+    )
+    .expect("beta Shell into nightly Fast OTA");
+
+    // 5. check_promotion: effective_release_build = max(shell_build, package_build),
+    // chained Fast OTA passes, and Shell downgrade is rejected!
+    try_fast_ota(
+        "ota-25",
+        "27.1.0-main.25",
+        25,
+        Channel::Nightly,
+        &nightly_shell,
+    )
+    .expect("build OTA 25 on Shell 21");
+    try_fast_ota(
+        "ota-26",
+        "27.1.0-main.26",
+        26,
+        Channel::Nightly,
+        &tmp.path().join("ota-25/latest.json"),
+    )
+    .expect("build chained OTA 26 carrying Shell 21 from live OTA 25");
+    try_fast_ota(
+        "ota-27-old-shell",
+        "27.1.0-main.27",
+        27,
+        Channel::Nightly,
+        &nightly_shell_old,
+    )
+    .expect("build OTA 27 carrying older Shell 19");
+
+    // Chained Fast OTA (Shell 21, Pkg 26) promoting over live (Shell 21, Pkg 25) -> PASS!
+    let promo_chained = check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: tmp.path().join("ota-26"),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        require_platforms: vec!["windows-x86_64".into()],
+        candidate_build: Some(26),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: None,
+        live_beta_build: None,
+        live_nightly_manifest: Some(tmp.path().join("ota-25/latest.json")),
+        live_nightly_build: None,
+        package_roots: vec![pkg_root.clone()],
+    })
+    .expect("chained Fast OTA with higher package build and equal shell build passes");
+    assert_eq!(promo_chained.version, "27.1.0-main.26");
+
+    // Shell downgrade (Shell 19, Pkg 27) promoting over live (Shell 21, Pkg 25) -> REJECTED!
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: tmp.path().join("ota-27-old-shell"),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec!["windows-x86_64".into()],
+            candidate_build: Some(27),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: Some(tmp.path().join("ota-25/latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![pkg_root.clone()],
+        })
+        .is_err(),
+        "Fast OTA carrying an older Shell build (19 < 21) must be rejected as a Shell downgrade"
+    );
+
+    // Non-increasing effective build (Pkg 25 vs live Pkg 26) -> REJECTED!
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: tmp.path().join("ota-25"),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public,
+            channel: Channel::Nightly,
+            require_platforms: vec!["windows-x86_64".into()],
+            candidate_build: Some(25),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: Some(tmp.path().join("ota-26/latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![pkg_root],
+        })
+        .is_err(),
+        "candidate effective build 25 must not promote over live effective build 26"
+    );
+}
+
+#[test]
+fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host() {
+    let tmp = TempDir::new("pkg-compat");
+    let (secret, public) = test_keypair(93);
+    let pkg_root = package_root_pubkey(15);
+    let wrong_root = package_root_pubkey(99);
+    let id = "dev.dangovr.dangofbt";
+    let ver = "27.1.0-beta.2";
+    let build = 11;
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Compat checks.\n");
+
+    let pkg_ok = tmp.path().join(format!("DangoFBT-{ver}.nshpkg"));
+    write_file(
+        &pkg_ok,
+        &build_test_nshpkg(id, ver, build, "export const ok = 1;\n", 15),
+    );
+
+    // 1. Shell archive WITHOUT packages.roots MUST be rejected when building with --package.
+    let no_pkg_files =
+        base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&public), true);
+    let no_pkg_zip = tmp
+        .path()
+        .join(format!("DangoFBT-{ver}-windows-x86_64.zip"));
+    write_zip(&no_pkg_zip, "DangoFBT", &no_pkg_files, &[]);
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel: Channel::Beta,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![("windows-x86_64".into(), no_pkg_zip.clone())],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: tmp.path().join("out-no-roots"),
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_ok.clone()),
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Shell archive without packages.roots must be rejected when --package is given"
+    );
+
+    // 2. Shell archive with WRONG packages.roots (does not certify .nshpkg) MUST be rejected.
+    let mut wrong_root_files =
+        base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&public), true);
+    wrong_root_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(
+                id,
+                ver,
+                build,
+                &public,
+                false,
+                &[wrong_root.as_str()],
+            ),
+            0o644,
+        ),
+    );
+    let wrong_root_zip = tmp.path().join("wrong-root-windows-x86_64.zip");
+    write_zip(&wrong_root_zip, "DangoFBT", &wrong_root_files, &[]);
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel: Channel::Beta,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![("windows-x86_64".into(), wrong_root_zip)],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: tmp.path().join("out-wrong-root"),
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_ok.clone()),
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Shell archive trusting wrong root key must reject .nshpkg"
+    );
+
+    // 3. Valid Shell archive with matching packages.roots + nshVersion "0.11.0".
+    let mut good_files =
+        base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&public), true);
+    good_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(
+                id,
+                ver,
+                build,
+                &public,
+                false,
+                &[pkg_root.as_str()],
+            ),
+            0o644,
+        ),
+    );
+    let app_json_with_nsh_ver = serde_json::to_vec_pretty(&json!({
+        "name": "DangoFBT",
+        "id": id,
+        "version": ver,
+        "build": build,
+        "nshVersion": "0.11.0",
+    }))
+    .unwrap();
+    good_files.insert("nsh/app.json".into(), (app_json_with_nsh_ver, 0o644));
+    let good_zip = tmp.path().join("good-windows-x86_64.zip");
+    write_zip(&good_zip, "DangoFBT", &good_files, &[]);
+
+    // 4. Incompatible requirements against real host profile MUST be rejected (no fake host echo!):
+    //    (a) minRuntime 0.11.1 > Shell archive's nshVersion 0.11.0
+    //    (b) requires dangofbt-native 28.0.0 > Shell version 27.1.0-beta.2
+    //    (c) requires missing runtime part "plot"
+    for (label, min_rt, native_ver, part) in [
+        ("newer-runtime", "0.11.1", "27.1.0", "websocket"),
+        ("incompatible-nshm", "0.11.0", "28.0.0", "websocket"),
+        ("missing-part", "0.11.0", "27.1.0", "plot"),
+    ] {
+        let bad_pkg = tmp.path().join(format!("bad-{label}.nshpkg"));
+        write_file(
+            &bad_pkg,
+            &build_test_nshpkg_custom(
+                id,
+                ver,
+                build,
+                "export const x = 1;\n",
+                15,
+                min_rt,
+                native_ver,
+                part,
+            ),
+        );
+        assert!(
+            build_manifest(&BuildManifestOptions {
+                id: id.into(),
+                version: ver.into(),
+                channel: Channel::Beta,
+                base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+                notes_path: notes.clone(),
+                localized_notes: vec![],
+                assets: vec![("windows-x86_64".into(), good_zip.clone())],
+                links: vec![],
+                secret_key: secret.clone(),
+                expected_public_key: public.clone(),
+                embedded_public_key: None,
+                require_platforms: vec!["windows-x86_64".into()],
+                out_dir: tmp.path().join(format!("out-{label}")),
+                expected_build: build,
+                commit_sha: SOURCE_SHA.into(),
+                release_page: None,
+                package: Some(bad_pkg),
+                package_roots: vec![],
+                previous_assets: vec![],
+                previous_packages: vec![],
+                shell_manifest: None,
+                max_delta_percent: None,
+            })
+            .is_err(),
+            "incompatible package requirement must be rejected: {label}"
+        );
+    }
+
+    // 5. Fast OTA (--shell-manifest) with wrong --package-root MUST fail, AND Fast OTA against
+    //    a Shell manifest lacking verified shellCapabilities MUST fail.
+    let shell_feed = tmp.path().join("shell-base");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: ver.into(),
+        channel: Channel::Beta,
+        base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64".into(), good_zip)],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into()],
+        out_dir: shell_feed.clone(),
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: Some(pkg_ok),
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("build valid co-released Shell + Package");
+
+    let pkg_v3 = tmp.path().join("DangoFBT-27.1.0-beta.3.nshpkg");
+    write_file(
+        &pkg_v3,
+        &build_test_nshpkg(id, "27.1.0-beta.3", 12, "export const v = 3;\n", 15),
+    );
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.3".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-beta.3".into(),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: tmp.path().join("wrong-package-root"),
+            expected_build: 12,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_v3.clone()),
+            package_roots: vec![wrong_root],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: Some(shell_feed.join("latest.json")),
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Fast OTA must reject wrong --package-root"
+    );
+
+    // Shell manifest built without packages.roots omits shellCapabilities and cannot host Fast OTA.
+    let no_caps_shell_feed = tmp.path().join("shell-without-caps");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: ver.into(),
+        channel: Channel::Beta,
+        base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64".into(), no_pkg_zip)],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into()],
+        out_dir: no_caps_shell_feed.clone(),
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("build Shell-only manifest without packages.roots");
+    let no_caps_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(no_caps_shell_feed.join("latest.json")).unwrap()).unwrap();
+    assert!(
+        no_caps_doc.get("shellCapabilities").is_none(),
+        "Shell manifest without packages.roots must omit shellCapabilities"
+    );
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.3".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-beta.3".into(),
+            notes_path: notes,
+            localized_notes: vec![],
+            assets: vec![],
+            links: vec![],
+            secret_key: secret,
+            expected_public_key: public,
+            embedded_public_key: None,
+            require_platforms: vec!["windows-x86_64".into()],
+            out_dir: tmp.path().join("fast-ota-no-caps"),
+            expected_build: 12,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_v3),
+            package_roots: vec![pkg_root],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: Some(no_caps_shell_feed.join("latest.json")),
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Fast OTA against Shell manifest without shellCapabilities must be rejected"
+    );
+}
+
+#[test]
+fn oversized_package_deltas_skip_gracefully_for_both_base_and_target() {
+    let tmp = TempDir::new("oversized-pkg-delta");
+    let id = "dev.dangovr.dangofbt";
+
+    // Build one normal package and one valid compressed .nshpkg whose raw uncompressed
+    // encoding strictly exceeds PACKAGE_PATCH_LIMIT (32 MiB).
+    let oversized_len = (nsh_updater::delta::PACKAGE_PATCH_LIMIT as usize) + 1024;
+    let oversized_source = "a".repeat(oversized_len);
+    let oversized_base = tmp.path().join("oversized-base.nshpkg");
+    let oversized_target = tmp.path().join("oversized-target.nshpkg");
+    let normal_base = tmp.path().join("normal-base.nshpkg");
+    let normal_target = tmp.path().join("normal-target.nshpkg");
+
+    let oversized_v1 = build_test_nshpkg(id, "27.1.0-beta.1", 10, &oversized_source, 17);
+    let oversized_v2 = build_test_nshpkg(id, "27.1.0-beta.2", 11, &oversized_source, 17);
+    assert!(
+        nsh_package::raw_size(&oversized_v1).unwrap() > nsh_updater::delta::PACKAGE_PATCH_LIMIT
+    );
+    write_file(&oversized_base, &oversized_v1);
+    write_file(&oversized_target, &oversized_v2);
+    write_file(
+        &normal_base,
+        &build_test_nshpkg(id, "27.1.0-beta.1", 10, "export const a = 1;\n", 17),
+    );
+    write_file(
+        &normal_target,
+        &build_test_nshpkg(id, "27.1.0-beta.2", 11, "export const a = 2;\n", 17),
+    );
+
+    // 1. Oversized baseline -> normal target gracefully skips (Ok(SkippedTooLarge)).
+    let out_base_big = tmp.path().join("skip-base-big.delta");
+    let res_base_big =
+        build_package_delta(&oversized_base, &normal_target, &out_base_big, None, 65)
+            .expect("oversized baseline must return Ok(SkippedTooLarge), not Err");
+    assert!(matches!(res_base_big, DeltaOutcome::SkippedTooLarge { .. }));
+    assert!(!out_base_big.exists());
+
+    // 2. Normal baseline -> oversized target gracefully skips (Ok(SkippedTooLarge)).
+    let out_target_big = tmp.path().join("skip-target-big.delta");
+    let res_target_big =
+        build_package_delta(&normal_base, &oversized_target, &out_target_big, None, 65)
+            .expect("oversized target must return Ok(SkippedTooLarge), not Err");
+    assert!(matches!(
+        res_target_big,
+        DeltaOutcome::SkippedTooLarge { .. }
+    ));
+    assert!(!out_target_big.exists());
+}
+
+#[test]
+fn max_delta_percent_zero_and_over_hundred_rejected_on_both_cli_commands() {
+    let tmp = TempDir::new("max-delta-pct-cli");
+    let (secret, public) = test_keypair(95);
+    let key_file = tmp.path().join("release.secret");
+    write_file(&key_file, secret.as_bytes());
+    let id = "dev.dangovr.dangofbt";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Notes.\n");
+    let setup = tmp.path().join("DangoFBT-27.1.0-windows-x86_64-setup.exe");
+    write_file(&setup, b"MZ-setup-payload");
+
+    let pkg_a = tmp.path().join("a.nshpkg");
+    let pkg_b = tmp.path().join("b.nshpkg");
+    write_file(&pkg_a, &build_test_nshpkg(id, "27.1.0-beta.1", 10, "a", 19));
+    write_file(&pkg_b, &build_test_nshpkg(id, "27.1.0-beta.2", 11, "b", 19));
+
+    for bad_pct in ["0", "101"] {
+        let delta_err = cli::run(&[
+            "build-delta".into(),
+            "--base".into(),
+            pkg_a.display().to_string(),
+            "--target".into(),
+            pkg_b.display().to_string(),
+            "--out".into(),
+            tmp.path()
+                .join(format!("out-{bad_pct}.delta"))
+                .display()
+                .to_string(),
+            "--max-delta-percent".into(),
+            bad_pct.into(),
+        ])
+        .expect_err("build-delta must reject invalid --max-delta-percent");
+        assert!(
+            matches!(delta_err, dangofbt_release::Error::InvalidArgument(_)),
+            "build-delta --max-delta-percent {bad_pct} error: {delta_err}"
+        );
+
+        let manifest_err = cli::run(&[
+            "build-manifest".into(),
+            "--id".into(),
+            id.into(),
+            "--version".into(),
+            "27.1.0".into(),
+            "--channel".into(),
+            "stable".into(),
+            "--base-url".into(),
+            "https://updates.example.org/dangofbt/releases/v27.1.0".into(),
+            "--notes".into(),
+            notes.display().to_string(),
+            "--asset".into(),
+            format!("windows-x86_64-setup={}", setup.display()),
+            "--secret-key-file".into(),
+            key_file.display().to_string(),
+            "--expected-public-key".into(),
+            public.clone(),
+            "--expected-build".into(),
+            "10".into(),
+            "--commit-sha".into(),
+            SOURCE_SHA.into(),
+            "--max-delta-percent".into(),
+            bad_pct.into(),
+            "--out".into(),
+            tmp.path()
+                .join(format!("feed-{bad_pct}"))
+                .display()
+                .to_string(),
+        ])
+        .expect_err("build-manifest must reject invalid --max-delta-percent");
+        assert!(
+            matches!(manifest_err, dangofbt_release::Error::InvalidArgument(_)),
+            "build-manifest --max-delta-percent {bad_pct} error: {manifest_err}"
+        );
+    }
+
+    // Omitting --max-delta-percent defaults cleanly to 65.
+    let ok = cli::run(&[
+        "build-manifest".into(),
+        "--id".into(),
+        id.into(),
+        "--version".into(),
+        "27.1.0".into(),
+        "--channel".into(),
+        "stable".into(),
+        "--base-url".into(),
+        "https://updates.example.org/dangofbt/releases/v27.1.0".into(),
+        "--notes".into(),
+        notes.display().to_string(),
+        "--asset".into(),
+        format!("windows-x86_64-setup={}", setup.display()),
+        "--secret-key-file".into(),
+        key_file.display().to_string(),
+        "--expected-public-key".into(),
+        public,
+        "--expected-build".into(),
+        "10".into(),
+        "--commit-sha".into(),
+        SOURCE_SHA.into(),
+        "--out".into(),
+        tmp.path().join("feed-default").display().to_string(),
+    ])
+    .expect("build-manifest omitting --max-delta-percent must succeed with default 65");
+    assert!(ok.contains("build-manifest ok"));
+}
+
+#[test]
+fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcement() {
+    let tmp = TempDir::new("multi-platform-caps");
+    let (secret, public) = test_keypair(97);
+    let pkg_root = package_root_pubkey(21);
+    let wrong_root = package_root_pubkey(22);
+    let id = "dev.dangovr.dangofbt";
+    let ver = "27.1.0-beta.2";
+    let build = 11;
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Multi-platform capability checks.\n");
+
+    let build_custom_nshpkg = |pkg_ver: &str, pkg_build: u64, min_rt: &str, req_mod: &str| {
+        let root = nsh_package::SecretKey::from_base64(&B64.encode([22u8; 32])).expect("root");
+        let rel = nsh_package::SecretKey::from_base64(&B64.encode([21u8; 32])).expect("release");
+        let cert = nsh_package::certify(&root, &rel.public(), &["*".into()], 0, u64::MAX);
+        let app = nsh_package::App {
+            id: id.into(),
+            name: "DangoFBT".into(),
+            version: pkg_ver.into(),
+            build: pkg_build,
+        };
+        let contents = nsh_package::Contents::new(app, "export const x = 1;\n")
+            .min_runtime(min_rt)
+            .require(req_mod, nsh_package::NshmRequirement::new("27.1.0"))
+            .part("websocket");
+        nsh_package::build(&contents, &rel, &cert).expect("build custom nshpkg")
+    };
+
+    // Windows platform (#1): nshVersion 0.11.1, links custom-bridge via nsh.lock, trusts pkg_root.
+    let mut win_files = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        ver,
+        build,
+        Some(&public),
+        false,
+    );
+    win_files.insert(
+        "nsh/app.json".into(),
+        (
+            serde_json::to_vec_pretty(&json!({
+                "name": "DangoFBT",
+                "id": id,
+                "version": ver,
+                "build": build,
+                "nshVersion": "0.11.1",
+                "features": ["websocket", "crypto"]
+            }))
+            .unwrap(),
+            0o644,
+        ),
+    );
+    win_files.insert(
+        "nsh/nsh.lock".into(),
+        (
+            serde_json::to_vec_pretty(&json!({
+                "version": 2,
+                "packages": [
+                    { "name": "dangofbt-native", "module": "dangofbt-native", "version": ver },
+                    { "name": "custom-bridge", "module": "custom-bridge", "version": ver }
+                ]
+            }))
+            .unwrap(),
+            0o644,
+        ),
+    );
+    win_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (
+            make_updater_json_with_package_roots(id, ver, build, &public, false, &[&pkg_root]),
+            0o644,
+        ),
+    );
+    // Add matching standalone-inventory.json covering all files including nsh/nsh.lock.
+    let mut inv_paths: Vec<String> = win_files.keys().cloned().collect();
+    inv_paths.push("nsh/assets/standalone-inventory.json".into());
+    inv_paths.sort();
+    win_files.insert(
+        "nsh/assets/standalone-inventory.json".into(),
+        (
+            serde_json::to_vec_pretty(&json!({
+                "schemaVersion": 1,
+                "distribution": "standalone",
+                "platform": "windows-x86_64",
+                "appId": id,
+                "version": ver,
+                "build": build,
+                "files": inv_paths,
+            }))
+            .unwrap(),
+            0o644,
+        ),
+    );
+    let win_zip = tmp
+        .path()
+        .join(format!("DangoFBT-{ver}-windows-x86_64.zip"));
+    write_zip(&win_zip, "DangoFBT", &win_files, &[]);
+
+    let make_mac_tar = |name: &str, app_json: serde_json::Value, roots: &[&str]| -> PathBuf {
+        let mut mac_files =
+            base_package_files(Platform::MacosAarch64, id, ver, build, Some(&public), false);
+        mac_files.insert(
+            "Contents/Resources/nsh/app.json".into(),
+            (serde_json::to_vec_pretty(&app_json).unwrap(), 0o644),
+        );
+        mac_files.insert(
+            "Contents/Resources/nsh/assets/nsh-updater.json".into(),
+            (
+                make_updater_json_with_package_roots(id, ver, build, &public, false, roots),
+                0o644,
+            ),
+        );
+        let p = tmp.path().join(name);
+        write_tar_gz(&p, "DangoFBT.app", &mac_files);
+        p
+    };
+
+    // Case 1: Platform #2 (macOS) has older nshVersion 0.11.0 -> package requiring minRuntime 0.11.1 MUST fail.
+    let mac_older_rt = make_mac_tar(
+        "DangoFBT-27.1.0-beta.2-macos-aarch64-oldrt.tar.gz",
+        json!({
+            "name": "DangoFBT",
+            "id": id,
+            "version": ver,
+            "build": build,
+            "nshVersion": "0.11.0",
+            "dependencies": {
+                "dangofbt-native": { "version": "=27.1.0-beta.2" },
+                "custom-bridge": { "version": "=27.1.0-beta.2" }
+            }
+        }),
+        &[&pkg_root],
+    );
+    let pkg_rt_0111 = tmp.path().join("DangoFBT-27.1.0-beta.2-rt0111.nshpkg");
+    write_file(
+        &pkg_rt_0111,
+        &build_custom_nshpkg(ver, build, "0.11.1", "custom-bridge"),
+    );
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel: Channel::Beta,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![
+                ("windows-x86_64".into(), win_zip.clone()),
+                ("macos-aarch64".into(), mac_older_rt.clone()),
+            ],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: tmp.path().join("out-old-rt"),
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_rt_0111.clone()),
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "platform #2 with older nshVersion must reject minRuntime 0.11.1"
+    );
+
+    // Case 2: Platform #2 lacks packages.roots -> co-released --package MUST fail.
+    let mac_no_roots = make_mac_tar(
+        "DangoFBT-27.1.0-beta.2-macos-aarch64-noroots.tar.gz",
+        json!({
+            "name": "DangoFBT",
+            "id": id,
+            "version": ver,
+            "build": build,
+            "nshVersion": "0.11.1",
+            "dependencies": {
+                "custom-bridge": { "version": "=27.1.0-beta.2" }
+            }
+        }),
+        &[],
+    );
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel: Channel::Beta,
+            base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![
+                ("windows-x86_64".into(), win_zip.clone()),
+                ("macos-aarch64".into(), mac_no_roots),
+            ],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: tmp.path().join("out-mac-no-roots"),
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_rt_0111.clone()),
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "platform #2 without packages.roots must reject --package"
+    );
+
+    // Case 3: Platform #2 has mismatched package root -> MUST fail both direct AND Fast OTA.
+    let mac_wrong_root = make_mac_tar(
+        "DangoFBT-27.1.0-beta.2-macos-aarch64-wrongroot.tar.gz",
+        json!({
+            "name": "DangoFBT",
+            "id": id,
+            "version": ver,
+            "build": build,
+            "nshVersion": "0.11.1",
+            "dependencies": {
+                "custom-bridge": { "version": "=27.1.0-beta.2" }
+            }
+        }),
+        &[&wrong_root],
+    );
+    let shell_mixed_roots = tmp.path().join("shell-mixed-roots");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: ver.into(),
+        channel: Channel::Beta,
+        base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![
+            ("windows-x86_64".into(), win_zip.clone()),
+            ("macos-aarch64".into(), mac_wrong_root),
+        ],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec![],
+        out_dir: shell_mixed_roots.clone(),
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("Shell-only manifest records both platforms' distinct roots");
+
+    let pkg_v3 = tmp.path().join("DangoFBT-27.1.0-beta.3.nshpkg");
+    write_file(
+        &pkg_v3,
+        &build_custom_nshpkg("27.1.0-beta.3", 12, "0.11.1", "custom-bridge"),
+    );
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.3".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-beta.3".into(),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: tmp.path().join("ota-mixed-roots"),
+            expected_build: 12,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_v3.clone()),
+            package_roots: vec![pkg_root.clone()],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: Some(shell_mixed_roots.join("latest.json")),
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Fast OTA must reject when platform #2 recorded mismatched packageRoots"
+    );
+
+    // Case 4: Platform #2 omits custom-bridge via targets filter -> Fast OTA requiring custom-bridge MUST fail,
+    // while both platforms linking custom-bridge via nsh.lock/app.json SUCCEED!
+    let mac_win_only_mod = make_mac_tar(
+        "DangoFBT-27.1.0-beta.2-macos-aarch64-winonly.tar.gz",
+        json!({
+            "name": "DangoFBT",
+            "id": id,
+            "version": ver,
+            "build": build,
+            "nshVersion": "0.11.1",
+            "dependencies": {
+                "dangofbt-native": { "version": "=27.1.0-beta.2" },
+                "custom-bridge": { "version": "=27.1.0-beta.2", "targets": ["windows", "linux"] }
+            }
+        }),
+        &[&pkg_root],
+    );
+    let shell_missing_mod = tmp.path().join("shell-missing-mod");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: ver.into(),
+        channel: Channel::Beta,
+        base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![
+            ("windows-x86_64".into(), win_zip.clone()),
+            ("macos-aarch64".into(), mac_win_only_mod),
+        ],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec![],
+        out_dir: shell_missing_mod.clone(),
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: None,
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("build multi-platform Shell");
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.3".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-beta.3".into(),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: tmp.path().join("ota-missing-mod"),
+            expected_build: 12,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: Some(pkg_v3.clone()),
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: Some(shell_missing_mod.join("latest.json")),
+            max_delta_percent: None,
+        })
+        .is_err(),
+        "Fast OTA requiring custom-bridge must fail when macOS platform does not link it"
+    );
+
+    // Both platforms compatible (Windows via nsh.lock, macOS via app.json dependencies) -> PASSES!
+    let mac_compat = make_mac_tar(
+        "DangoFBT-27.1.0-beta.2-macos-aarch64-compat.tar.gz",
+        json!({
+            "name": "DangoFBT",
+            "id": id,
+            "version": ver,
+            "build": build,
+            "nshVersion": "0.11.1",
+            "dependencies": {
+                "dangofbt-native": { "version": "=27.1.0-beta.2" },
+                "custom-bridge": { "version": "=27.1.0-beta.2" }
+            }
+        }),
+        &[&pkg_root],
+    );
+    let shell_compat = tmp.path().join("shell-compat");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: ver.into(),
+        channel: Channel::Beta,
+        base_url: format!("https://updates.example.org/dangofbt/releases/v{ver}"),
+        notes_path: notes.clone(),
+        localized_notes: vec![],
+        assets: vec![
+            ("windows-x86_64".into(), win_zip),
+            ("macos-aarch64".into(), mac_compat),
+        ],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec![],
+        out_dir: shell_compat.clone(),
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+        package: Some(pkg_rt_0111),
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+    })
+    .expect("both platforms linking custom-bridge via nsh.lock/app.json pass");
+
+    // And Fast OTA carrying shell_compat also passes with beta GitHub releasePage!
+    let ota_compat = tmp.path().join("ota-compat");
+    build_manifest(&BuildManifestOptions {
+        id: id.into(),
+        version: "27.1.0-beta.3".into(),
+        channel: Channel::Beta,
+        base_url: "https://updates.example.org/dangofbt/releases/v27.1.0-beta.3".into(),
+        notes_path: notes,
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret,
+        expected_public_key: public,
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "macos-aarch64".into()],
+        out_dir: ota_compat.clone(),
+        expected_build: 12,
+        commit_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        release_page: Some(
+            "https://github.com/DangoVR/DangoFBT/releases/tag/v27.1.0-beta.3".into(),
+        ),
+        package: Some(pkg_v3),
+        package_roots: vec![],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: Some(shell_compat.join("latest.json")),
+        max_delta_percent: None,
+    })
+    .expect("Fast OTA against compatible multi-platform shell passes");
+    let ota_compat_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(ota_compat.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(
+        ota_compat_doc["releasePage"],
+        "https://github.com/DangoVR/DangoFBT/releases/tag/v27.1.0-beta.3"
+    );
+    assert_eq!(ota_compat_doc["version"], "27.1.0-beta.2");
+    assert_eq!(ota_compat_doc["package"]["version"], "27.1.0-beta.3");
+}
+
+#[test]
+fn check_promotion_permits_paired_same_core_same_commit_beta_and_nightly() {
+    let tmp = TempDir::new("paired-beta-nightly");
+    let (secret, public) = test_keypair(98);
+    let id = "dev.dangovr.dangofbt";
+    let sha_a = "1111111111111111111111111111111111111111";
+    let sha_b = "2222222222222222222222222222222222222222";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Paired beta + nightly promotion test.\n");
+
+    let build_feed = |dir: &str, ver: &str, build: u64, channel: Channel, sha: &str| -> PathBuf {
+        let setup = tmp
+            .path()
+            .join(format!("DangoFBT-{ver}-windows-x86_64-setup.exe"));
+        write_file(&setup, format!("setup-{ver}-{sha}").as_bytes());
+        let out = tmp.path().join(dir);
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: ver.into(),
+            channel,
+            base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{ver}"),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![("windows-x86_64-setup".into(), setup)],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: public.clone(),
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: out.clone(),
+            expected_build: build,
+            commit_sha: sha.into(),
+            release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .expect("build test feed");
+        out
+    };
+
+    let beta_20_a = build_feed("beta-20-a", "27.1.0-beta.4", 20, Channel::Beta, sha_a);
+    let nightly_20_a = build_feed(
+        "nightly-20-a",
+        "27.1.0-main.20",
+        20,
+        Channel::Nightly,
+        sha_a,
+    );
+    let nightly_20_b = build_feed(
+        "nightly-20-b",
+        "27.1.0-main.20",
+        20,
+        Channel::Nightly,
+        sha_b,
+    );
+    let beta_20_b = build_feed("beta-20-b", "27.1.0-beta.4", 20, Channel::Beta, sha_b);
+    let beta_20_prev_same = build_feed("beta-20-prev", "27.1.0-beta.3", 20, Channel::Beta, sha_a);
+    let beta_19_a = build_feed("beta-19-a", "27.1.0-beta.3", 19, Channel::Beta, sha_a);
+    let nightly_19_a = build_feed(
+        "nightly-19-a",
+        "27.1.0-main.19",
+        19,
+        Channel::Nightly,
+        sha_a,
+    );
+    let nightly_20_diff_core = build_feed(
+        "nightly-20-diff-core",
+        "27.2.0-main.20",
+        20,
+        Channel::Nightly,
+        sha_a,
+    );
+    let stable_20_a = build_feed("stable-20-a", "27.1.0", 20, Channel::Stable, sha_a);
+
+    // 1. Promote beta first, then paired nightly with exact same core, build 20, and commit sha_a -> PASS.
+    check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: nightly_20_a.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        require_platforms: vec![],
+        candidate_build: Some(20),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(beta_20_a.join("latest.json")),
+        live_beta_build: None,
+        live_nightly_manifest: Some(nightly_19_a.join("latest.json")),
+        live_nightly_build: None,
+        package_roots: vec![],
+    })
+    .expect("paired nightly after beta with same core and commit must pass");
+
+    // 2. Promote nightly first, then paired beta with exact same core, build 20, and commit sha_a -> PASS.
+    check_promotion(&CheckPromotionOptions {
+        candidate_feed_dir: beta_20_a.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Beta,
+        require_platforms: vec![],
+        candidate_build: Some(20),
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(beta_19_a.join("latest.json")),
+        live_beta_build: None,
+        live_nightly_manifest: Some(nightly_20_a.join("latest.json")),
+        live_nightly_build: None,
+        package_roots: vec![],
+    })
+    .expect("paired beta after nightly with same core and commit must pass");
+
+    // 3. Mismatched commit SHA -> REJECTED in both directions.
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: beta_20_a.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Beta,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: Some(nightly_20_b.join("latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "beta with mismatched commitSha must not share build with nightly"
+    );
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: nightly_20_a.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(beta_20_b.join("latest.json")),
+            live_beta_build: None,
+            live_nightly_manifest: None,
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "nightly with mismatched commitSha must not share build with beta"
+    );
+
+    // 4. Different SemVer core (even with identical commit & build) -> REJECTED.
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: beta_20_a.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Beta,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: Some(nightly_20_diff_core.join("latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "different core beta/nightly must not share equal build"
+    );
+
+    // 5. Same-channel equal build (different manifest bytes) -> REJECTED.
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: beta_20_a.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Beta,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(beta_20_prev_same.join("latest.json")),
+            live_beta_build: None,
+            live_nightly_manifest: None,
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "same-channel equal build on beta must be rejected"
+    );
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: nightly_20_a.clone(),
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public.clone(),
+            channel: Channel::Nightly,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: None,
+            live_beta_build: None,
+            live_nightly_manifest: Some(nightly_20_b.join("latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "same-channel equal build on nightly must be rejected"
+    );
+
+    // 6. Stable channel equal build -> REJECTED even with same core & commit.
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            candidate_feed_dir: stable_20_a,
+            candidate_assets_dir: None,
+            expected_id: id.into(),
+            expected_public_key: public,
+            channel: Channel::Stable,
+            require_platforms: vec![],
+            candidate_build: Some(20),
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(beta_20_a.join("latest.json")),
+            live_beta_build: None,
+            live_nightly_manifest: Some(nightly_20_a.join("latest.json")),
+            live_nightly_build: None,
+            package_roots: vec![],
+        })
+        .is_err(),
+        "stable must strictly exceed live beta/nightly builds"
+    );
+}
+
+#[test]
+fn build_manifest_atomic_staging_leaves_no_partial_files_on_failure() {
+    let tmp = TempDir::new("atomic-staging");
+    let (secret, public) = test_keypair(99);
+    let (_, wrong_public) = test_keypair(100);
+    let id = "dev.dangovr.dangofbt";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"- Atomic staging test.\n");
+
+    let shared_bin: Vec<u8> = (0..32_768u32)
+        .flat_map(|i| i.wrapping_mul(1103515245).to_le_bytes())
+        .collect();
+    let mut updated_bin = shared_bin.clone();
+    updated_bin[512..528].copy_from_slice(b"ATOMIC-STAGE-V2!");
+
+    let mut win_v1 = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.1",
+        10,
+        Some(&public),
+        true,
+    );
+    win_v1.insert("DangoFBT.exe".into(), (shared_bin.clone(), 0o755));
+    let win_v1_zip = tmp.path().join("DangoFBT-27.1.0-beta.1-windows-x86_64.zip");
+    write_zip(&win_v1_zip, "DangoFBT", &win_v1, &[]);
+
+    let mut win_v2 = base_package_files(
+        Platform::WindowsX86_64,
+        id,
+        "27.1.0-beta.2",
+        11,
+        Some(&public),
+        true,
+    );
+    win_v2.insert("DangoFBT.exe".into(), (updated_bin.clone(), 0o755));
+    let win_v2_zip = tmp.path().join("DangoFBT-27.1.0-beta.2-windows-x86_64.zip");
+    write_zip(&win_v2_zip, "DangoFBT", &win_v2, &[]);
+
+    // 1. Failing due to bad signing key leaves zero files in out_dir.
+    let bad_key_out = tmp.path().join("out-bad-key");
+    fs::create_dir_all(&bad_key_out).unwrap();
+    assert!(
+        build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.2".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-beta.2".into(),
+            notes_path: notes.clone(),
+            localized_notes: vec![],
+            assets: vec![("windows-x86_64".into(), win_v2_zip.clone())],
+            links: vec![],
+            secret_key: secret.clone(),
+            expected_public_key: wrong_public,
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: bad_key_out.clone(),
+            expected_build: 11,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![("windows-x86_64".into(), win_v1_zip.clone())],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .is_err()
+    );
+    assert_eq!(
+        fs::read_dir(&bad_key_out).unwrap().count(),
+        0,
+        "bad key failure must leave zero files or temp dirs in out_dir"
+    );
+
+    // 2. Second archive delta failing AFTER first archive delta succeeded inside temp staging
+    //    must leave ZERO partial .delta, latest.json, or staging directories in out_dir.
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let mut linux_v2 = base_package_files(
+            Platform::LinuxX86_64,
+            id,
+            "27.1.0-beta.2",
+            11,
+            Some(&public),
+            true,
+        );
+        linux_v2.insert("DangoFBT".into(), (updated_bin, 0o755));
+        let linux_v2_tar = tmp
+            .path()
+            .join("DangoFBT-27.1.0-beta.2-linux-x86_64.tar.gz");
+        write_tar_gz(&linux_v2_tar, "DangoFBT", &linux_v2);
+
+        // Baseline #2 is a directory with valid nsh/app.json (passes upfront planning)
+        // plus a non-UTF-8 entry (causes nsh_updater::delta::base to fail after delta #1 succeeds).
+        let linux_v1_dir = tmp.path().join("linux-v1-broken-dir");
+        let linux_v1_files = base_package_files(
+            Platform::LinuxX86_64,
+            id,
+            "27.1.0-beta.1",
+            10,
+            Some(&public),
+            true,
+        );
+        write_dir(&linux_v1_dir, &linux_v1_files);
+        let non_utf8_file = linux_v1_dir.join(OsStr::from_bytes(b"corrupt-\xff-name"));
+        fs::write(&non_utf8_file, b"boom").expect("create non-utf8 file");
+
+        let partial_out = tmp.path().join("out-second-delta-fails");
+        fs::create_dir_all(&partial_out).unwrap();
+        let err = build_manifest(&BuildManifestOptions {
+            id: id.into(),
+            version: "27.1.0-beta.2".into(),
+            channel: Channel::Beta,
+            base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-beta.2".into(),
+            notes_path: notes,
+            localized_notes: vec![],
+            assets: vec![
+                ("windows-x86_64".into(), win_v2_zip),
+                ("linux-x86_64".into(), linux_v2_tar),
+            ],
+            links: vec![],
+            secret_key: secret,
+            expected_public_key: public,
+            embedded_public_key: None,
+            require_platforms: vec![],
+            out_dir: partial_out.clone(),
+            expected_build: 11,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
+            package: None,
+            package_roots: vec![],
+            previous_assets: vec![
+                ("windows-x86_64".into(), win_v1_zip),
+                ("linux-x86_64".into(), linux_v1_dir),
+            ],
+            previous_packages: vec![],
+            shell_manifest: None,
+            max_delta_percent: None,
+        })
+        .expect_err("second delta with non-UTF-8 file must fail");
+        assert!(
+            err.to_string().contains("UTF-8") || err.to_string().contains("delta"),
+            "unexpected second-delta error: {err}"
+        );
+        let leftover: Vec<_> = fs::read_dir(&partial_out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            leftover.is_empty(),
+            "failing second delta must leave ZERO partial deltas, manifests, or staging dirs in out_dir, found: {leftover:?}"
+        );
+    }
 }
