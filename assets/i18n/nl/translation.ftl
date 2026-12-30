@@ -2885,6 +2885,14 @@ installer-task-steamvr_keep = Bestaand SteamVR-stuurprogramma ongewijzigd laten 
 installer-task-steamvr_install = { -bundled-driver-name }-stuurprogramma installeren / bijwerken en inschakelen (schakelt het SlimeVR-stuurprogramma uit indien aanwezig)
 installer-task-firewall = Windows Firewall-uitzonderingen toevoegen / bijwerken
 installer-task-esp = USB-stuurprogramma’s voor ESP installeren (alleen voor Wi-Fi-trackers, niet nodig met ontvanger)
+installer-uninstall-title = { -app-name } verwijderen
+installer-uninstall-desc = Kies welke extra onderdelen je wilt verwijderen bij het verwijderen van { -app-name }. Je instellingen en kalibratiegegevens blijven standaard behouden.
+installer-uninstall-purge-label = Alle persoonlijke instellingen en app-gegevens verwijderen
+installer-uninstall-purge-hint = Verwijdert kalibratieprofielen, lichaamsverhoudingen, VRM-modellen, geïnstalleerde plug-ins en lokale gegevens in:
+installer-uninstall-firewall-label = Windows Firewall-regels voor { -app-name } verwijderen
+installer-uninstall-firewall-hint = Vereist bevestiging van een beheerder. Het weigeren van de melding annuleert de verwijdering niet.
+installer-uninstall-continue = Verwijderen
+installer-uninstall-purge-confirm = Weet je zeker dat je alle instellingen, kalibratieprofielen, lichaamsverhoudingen, VRM-modellen en plug-ins van { -app-name } definitief wilt verwijderen? Dit kan niet ongedaan worden gemaakt.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Koppeling wissen

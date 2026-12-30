@@ -2898,6 +2898,14 @@ installer-task-steamvr_keep = Pidä nykyinen SteamVR-ajuri ennallaan (turvallist
 installer-task-steamvr_install = Asenna / päivitä ja ota käyttöön { -bundled-driver-name }-ajuri (poistaa SlimeVR-ajurin käytöstä, jos asennettuna)
 installer-task-firewall = Lisää / päivitä Windowsin palomuuripoikkeukset
 installer-task-esp = Asenna ESP:n USB-ajurit (vain Wi-Fi-paikantimille, ei tarvita vastaanottimen kanssa)
+installer-uninstall-title = Poista { -app-name }
+installer-uninstall-desc = Valitse lisäkohteet, jotka haluat poistaa sovelluksen { -app-name } poiston yhteydessä. Asetuksesi ja kalibrointitietosi säilytetään oletuksena.
+installer-uninstall-purge-label = Poista kaikki henkilökohtaiset asetukset ja sovellustiedot
+installer-uninstall-purge-hint = Poistaa kalibrointiprofiilit, kehon mittasuhteet, VRM-mallit, asennetut laajennukset ja paikalliset tiedot hakemistoista:
+installer-uninstall-firewall-label = Poista sovelluksen { -app-name } Windowsin palomuurisäännöt
+installer-uninstall-firewall-hint = Vaatii järjestelmänvalvojan vahvistuksen. Kehotteen hylkääminen ei peruuta asennuksen poistoa.
+installer-uninstall-continue = Poista asennus
+installer-uninstall-purge-confirm = Haluatko varmasti poistaa pysyvästi kaikki sovelluksen { -app-name } asetukset, kalibrointiprofiilit, kehon mittasuhteet, VRM-mallit ja laajennukset? Tätä ei voi kumota.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Tyhjennä pariliitos

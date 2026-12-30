@@ -2887,6 +2887,14 @@ installer-task-steamvr_keep = Behåll befintlig SteamVR-drivrutin oförändrad (
 installer-task-steamvr_install = Installera / uppdatera och aktivera drivrutinen { -bundled-driver-name } (inaktiverar SlimeVR-drivrutinen om den finns)
 installer-task-firewall = Lägg till / uppdatera undantag i Windows-brandväggen
 installer-task-esp = Installera USB-drivrutiner för ESP (endast för Wi-Fi-trackers, behövs inte med mottagare)
+installer-uninstall-title = Avinstallera { -app-name }
+installer-uninstall-desc = Välj vilka ytterligare objekt som ska tas bort när { -app-name } avinstalleras. Dina inställningar och kalibreringsdata behålls som standard.
+installer-uninstall-purge-label = Ta bort alla personliga inställningar och appdata
+installer-uninstall-purge-hint = Tar bort kalibreringsprofiler, kroppsproportioner, VRM-modeller, installerade tillägg och lokala data i:
+installer-uninstall-firewall-label = Ta bort Windows-brandväggsregler för { -app-name }
+installer-uninstall-firewall-hint = Kräver administratörsbekräftelse. Att neka frågan avbryter inte avinstallationen.
+installer-uninstall-continue = Avinstallera
+installer-uninstall-purge-confirm = Är du säker på att du vill ta bort alla inställningar, kalibreringsprofiler, kroppsproportioner, VRM-modeller och tillägg för { -app-name } permanent? Detta kan inte ångras.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Rensa parning

@@ -2808,6 +2808,14 @@ installer-task-steamvr_keep = 既存の SteamVR ドライバーを変更しな�
 installer-task-steamvr_install = { -bundled-driver-name } ドライバーをインストール / 更新して有効化（SlimeVR ドライバーがある場合は無効化）
 installer-task-firewall = Windows ファイアウォールの例外を追加 / 更新
 installer-task-esp = ESP 用 USB ドライバーをインストール（Wi-Fi トラッカー専用、受信機を使う場合は不要）
+installer-uninstall-title = { -app-name } のアンインストール
+installer-uninstall-desc = { -app-name } のアンインストール時にあわせて削除する項目を選択してください。既定では設定とキャリブレーションデータは保持されます。
+installer-uninstall-purge-label = 個人設定とアプリデータをすべて削除
+installer-uninstall-purge-hint = キャリブレーション設定、体型比率、VRM モデル、インストール済みプラグイン、および次のフォルダー内のローカルデータを削除します：
+installer-uninstall-firewall-label = { -app-name } の Windows ファイアウォール規則を削除
+installer-uninstall-firewall-hint = 管理者権限の確認が必要です。拒否してもアンインストールは中止されません。
+installer-uninstall-continue = アンインストール
+installer-uninstall-purge-confirm = { -app-name } の設定、キャリブレーション設定、体型比率、VRM モデル、プラグインをすべて完全に削除してもよろしいですか？この操作は元に戻せません。
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = ペアリングを解除

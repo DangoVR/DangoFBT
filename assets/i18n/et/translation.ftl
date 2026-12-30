@@ -2913,6 +2913,14 @@ installer-task-steamvr_keep = Jäta olemasolev SteamVR-i draiver muutmata (ohutu
 installer-task-steamvr_install = Paigalda / uuenda ja luba draiver { -bundled-driver-name } (keelab SlimeVR-i draiveri, kui see on olemas)
 installer-task-firewall = Lisa / uuenda Windowsi tulemüüri erandid
 installer-task-esp = Paigalda ESP USB-draiverid (ainult Wi-Fi jälgijatele, vastuvõtjaga pole vaja)
+installer-uninstall-title = Desinstalli { -app-name }
+installer-uninstall-desc = Vali täiendavad üksused, mis eemaldatakse rakenduse { -app-name } desinstallimisel. Sinu sätted ja kalibreerimisandmed säilitatakse vaikimisi.
+installer-uninstall-purge-label = Kustuta kõik isiklikud sätted ja rakenduse andmed
+installer-uninstall-purge-hint = Eemaldab kalibreerimisprofiilid, kehaproportsioonid, VRM-mudelid, installitud pluginad ja kohalikud andmed asukohas:
+installer-uninstall-firewall-label = Eemalda { -app-name } Windowsi tulemüüri reeglid
+installer-uninstall-firewall-hint = Nõuab administraatori kinnitust. Keeldumine ei katkesta desinstallimist.
+installer-uninstall-continue = Desinstalli
+installer-uninstall-purge-confirm = Kas soovid kindlasti jäädavalt kustutada kõik { -app-name } sätted, kalibreerimisprofiilid, kehaproportsioonid, VRM-mudelid ja pluginad? Seda toimingut ei saa tagasi võtta.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Tühjenda sidumine

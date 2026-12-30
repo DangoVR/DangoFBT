@@ -2898,6 +2898,14 @@ installer-task-steamvr_keep = Behold eksisterende SteamVR-driver uændret (sikke
 installer-task-steamvr_install = Installer / opdater og aktiver { -bundled-driver-name }-driver (deaktiverer SlimeVR-driveren, hvis den findes)
 installer-task-firewall = Tilføj / opdater undtagelser i Windows Firewall
 installer-task-esp = Installer USB-drivere til ESP (kun til Wi-Fi-trackere, ikke nødvendige med modtager)
+installer-uninstall-title = Afinstaller { -app-name }
+installer-uninstall-desc = Vælg eventuelle ekstra elementer, der skal fjernes ved afinstallation af { -app-name }. Dine indstillinger og kalibreringsdata bevares som standard.
+installer-uninstall-purge-label = Slet alle personlige indstillinger og appdata
+installer-uninstall-purge-hint = Fjerner kalibreringsprofiler, kropsproportioner, VRM-modeller, installerede plugins og lokale data i:
+installer-uninstall-firewall-label = Fjern Windows Firewall-regler for { -app-name }
+installer-uninstall-firewall-hint = Kræver administratorbekræftelse. Hvis du afviser prompten, annulleres afinstallationen ikke.
+installer-uninstall-continue = Afinstaller
+installer-uninstall-purge-confirm = Er du sikker på, at du vil slette alle indstillinger, kalibreringsprofiler, kropsproportioner, VRM-modeller og plugins for { -app-name } permanent? Dette kan ikke fortrydes.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Ryd parring

@@ -2968,6 +2968,14 @@ installer-task-steamvr_keep = Keep existing SteamVR driver unchanged (safe while
 installer-task-steamvr_install = Install / update and enable { -bundled-driver-name } driver (disables SlimeVR driver if present)
 installer-task-firewall = Add / update Windows Firewall exceptions
 installer-task-esp = Install ESP USB drivers (Wi-Fi trackers only, not needed with a receiver)
+installer-uninstall-title = Uninstall { -app-name }
+installer-uninstall-desc = Choose any additional items to remove when uninstalling { -app-name }. Your settings and calibration data are kept by default.
+installer-uninstall-purge-label = Delete all personal settings and app data
+installer-uninstall-purge-hint = Removes calibration profiles, proportions, VRM models, installed plugins, and local data in:
+installer-uninstall-firewall-label = Remove { -app-name } Windows Firewall rules
+installer-uninstall-firewall-hint = Requires administrator confirmation. Declining the prompt will not cancel uninstallation.
+installer-uninstall-continue = Uninstall
+installer-uninstall-purge-confirm = Are you sure you want to permanently delete all { -app-name } settings, calibration profiles, body proportions, VRM models, and plugins? This cannot be undone.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Clear Pairing

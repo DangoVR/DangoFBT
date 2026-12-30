@@ -2833,6 +2833,14 @@ installer-task-steamvr_keep = Giữ nguyên trình điều khiển SteamVR hiệ
 installer-task-steamvr_install = Cài đặt / cập nhật và bật trình điều khiển { -bundled-driver-name } (vô hiệu hóa trình điều khiển SlimeVR nếu có)
 installer-task-firewall = Thêm / cập nhật ngoại lệ Tường lửa Windows
 installer-task-esp = Cài trình điều khiển USB cho ESP (chỉ dành cho tracker Wi-Fi, không cần khi dùng đầu thu)
+installer-uninstall-title = Gỡ cài đặt { -app-name }
+installer-uninstall-desc = Chọn các mục bổ sung muốn xóa khi gỡ cài đặt { -app-name }. Theo mặc định, cài đặt và dữ liệu hiệu chuẩn của bạn sẽ được giữ lại.
+installer-uninstall-purge-label = Xóa toàn bộ cài đặt cá nhân và dữ liệu ứng dụng
+installer-uninstall-purge-hint = Xóa hồ sơ hiệu chuẩn, tỷ lệ cơ thể, mô hình VRM, plugin đã cài đặt và dữ liệu cục bộ trong:
+installer-uninstall-firewall-label = Xóa quy tắc Tường lửa Windows của { -app-name }
+installer-uninstall-firewall-hint = Cần xác nhận quyền quản trị viên. Từ chối yêu cầu sẽ không hủy quá trình gỡ cài đặt.
+installer-uninstall-continue = Gỡ cài đặt
+installer-uninstall-purge-confirm = Bạn có chắc chắn muốn xóa vĩnh viễn toàn bộ cài đặt, hồ sơ hiệu chuẩn, tỷ lệ cơ thể, mô hình VRM và plugin của { -app-name } không? Thao tác này không thể hoàn tác.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Xóa ghép nối

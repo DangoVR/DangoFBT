@@ -2900,6 +2900,14 @@ installer-task-steamvr_keep = Keep existing SteamVR dwivew unchanged (safe whiwe
 installer-task-steamvr_install = Instaww / update and enabwe { -bundled-driver-name } dwivew (disabwes SlimeVR dwivew if pwesent!)
 installer-task-firewall = Add / update Windows Fiwewaww exceptions
 installer-task-esp = Instaww ESP USB dwivews (Wi-Fi twackews onwy, not needed with a weceivew~)
+installer-uninstall-title = Uninstaww { -app-name }
+installer-uninstall-desc = Choose any extwa items to wemove when uninstawwing { -app-name }. Youw settings and cawibwation data awe kept by defauwt~
+installer-uninstall-purge-label = Dewete aww pewsonaw settings and app data
+installer-uninstall-purge-hint = Wemoves cawibwation pwofiwes, pwopowtions, VRM modews, instawwed pwugins, and wocaw data in:
+installer-uninstall-firewall-label = Wemove { -app-name } Windows Fiwewaww wuwes
+installer-uninstall-firewall-hint = Wequiwes administwatow confiwmation. Decwining the pwompt wiww not cancew uninstawwation.
+installer-uninstall-continue = Uninstaww
+installer-uninstall-purge-confirm = Awe you suwe you want to pewmanentwy dewete aww { -app-name } settings, cawibwation pwofiwes, body pwopowtions, VRM modews, and pwugins? This cannot be undone!
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Cweaw Paiwing

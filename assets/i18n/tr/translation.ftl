@@ -2886,6 +2886,14 @@ installer-task-steamvr_keep = Mevcut SteamVR sürücüsünü değiştirme (VR ç
 installer-task-steamvr_install = { -bundled-driver-name } sürücüsünü kur / güncelle ve etkinleştir (varsa SlimeVR sürücüsünü devre dışı bırakır)
 installer-task-firewall = Windows Güvenlik Duvarı istisnalarını ekle / güncelle
 installer-task-esp = ESP USB sürücülerini kur (yalnızca Wi-Fi takipçileri için, alıcı kullanıyorsanız gerekmez)
+installer-uninstall-title = { -app-name } Uygulamasını Kaldır
+installer-uninstall-desc = { -app-name } kaldırılırken silinecek ek öğeleri seçin. Ayarlarınız ve kalibrasyon verileriniz varsayılan olarak korunur.
+installer-uninstall-purge-label = Tüm kişisel ayarları ve uygulama verilerini sil
+installer-uninstall-purge-hint = Kalibrasyon profillerini, vücut oranlarını, VRM modellerini, yüklü eklentileri ve şu klasörlerdeki yerel verileri siler:
+installer-uninstall-firewall-label = { -app-name } Windows Güvenlik Duvarı kurallarını kaldır
+installer-uninstall-firewall-hint = Yönetici onayı gerektirir. İstemi reddetmek kaldırma işlemini iptal etmez.
+installer-uninstall-continue = Kaldır
+installer-uninstall-purge-confirm = Tüm { -app-name } ayarlarını, kalibrasyon profillerini, vücut oranlarını, VRM modellerini ve eklentileri kalıcı olarak silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Eşleştirmeyi temizle

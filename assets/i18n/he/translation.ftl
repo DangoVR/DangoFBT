@@ -2891,6 +2891,14 @@ installer-task-steamvr_keep = השאר את מנהל ההתקן הקיים של 
 installer-task-steamvr_install = התקן / עדכן והפעל את מנהל ההתקן { -bundled-driver-name } (משבית את מנהל ההתקן של SlimeVR אם קיים)
 installer-task-firewall = הוסף / עדכן חריגים בחומת האש של Windows
 installer-task-esp = התקן מנהלי התקן USB עבור ESP (לעוקבי Wi-Fi בלבד, אין צורך בהם עם מקלט)
+installer-uninstall-title = הסרת התקנה של { -app-name }
+installer-uninstall-desc = בחר פריטים נוספים להסרה בעת הסרת ההתקנה של { -app-name }. ההגדרות ונתוני הכיול שלך נשמרים כברירת מחדל.
+installer-uninstall-purge-label = מחק את כל ההגדרות האישיות ונתוני האפליקציה
+installer-uninstall-purge-hint = מסיר פרופילי כיול, פרופורציות גוף, מודלי VRM, תוספים מותקנים ונתונים מקומיים בתיקיות:
+installer-uninstall-firewall-label = הסר את כללי חומת האש של Windows עבור { -app-name }
+installer-uninstall-firewall-hint = נדרש אישור מנהל מערכת. דחיית הבקשה לא תבטל את הסרת ההתקנה.
+installer-uninstall-continue = הסר התקנה
+installer-uninstall-purge-confirm = האם אתה בטוח שברצונך למחוק לצמיתות את כל ההגדרות, פרופילי הכיול, פרופורציות הגוף, מודלי ה-VRM והתוספים של { -app-name }? פעולה זו אינה ניתנת לביטול.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = נקה צימוד

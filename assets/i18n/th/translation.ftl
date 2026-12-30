@@ -2816,6 +2816,14 @@ installer-task-steamvr_keep = คงไดรเวอร์ SteamVR ที่�
 installer-task-steamvr_install = ติดตั้ง / อัปเดตและเปิดใช้งานไดรเวอร์ { -bundled-driver-name } (ปิดใช้งานไดรเวอร์ SlimeVR หากมีอยู่)
 installer-task-firewall = เพิ่ม / อัปเดตข้อยกเว้น Windows Firewall
 installer-task-esp = ติดตั้งไดรเวอร์ USB สำหรับ ESP (เฉพาะแทร็กเกอร์ Wi-Fi ไม่จำเป็นหากใช้ตัวรับสัญญาณ)
+installer-uninstall-title = ถอนการติดตั้ง { -app-name }
+installer-uninstall-desc = เลือกรายการเพิ่มเติมที่ต้องการลบเมื่อถอนการติดตั้ง { -app-name } การตั้งค่าและข้อมูลการปรับเทียบของคุณจะถูกเก็บไว้ตามค่าเริ่มต้น
+installer-uninstall-purge-label = ลบการตั้งค่าส่วนตัวและข้อมูลแอปทั้งหมด
+installer-uninstall-purge-hint = ลบโปรไฟล์การปรับเทียบ สัดส่วนร่างกาย โมเดล VRM ปลั๊กอินที่ติดตั้งไว้ และข้อมูลในเครื่องใน:
+installer-uninstall-firewall-label = ลบกฎไฟร์วอลล์ของ Windows สำหรับ { -app-name }
+installer-uninstall-firewall-hint = ต้องได้รับการยืนยันสิทธิ์ผู้ดูแลระบบ การปฏิเสธคำขอจะไม่ยกเลิกการถอนการติดตั้ง
+installer-uninstall-continue = ถอนการติดตั้ง
+installer-uninstall-purge-confirm = คุณแน่ใจหรือไม่ว่าต้องการลบการตั้งค่า โปรไฟล์การปรับเทียบ สัดส่วนร่างกาย โมเดล VRM และปลั๊กอินทั้งหมดของ { -app-name } อย่างถาวร การดำเนินการนี้ไม่สามารถย้อนกลับได้
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = ล้างการจับคู่

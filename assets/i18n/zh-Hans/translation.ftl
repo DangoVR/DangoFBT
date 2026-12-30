@@ -2816,6 +2816,14 @@ installer-task-steamvr_keep = 保持现有 SteamVR 驱动不变（VR 运行期�
 installer-task-steamvr_install = 安装 / 更新并启用 { -bundled-driver-name } 驱动（如已启用 SlimeVR 驱动则自动禁用）
 installer-task-firewall = 添加 / 更新 Windows 防火墙例外
 installer-task-esp = 安装 ESP USB 驱动（仅 Wi-Fi 版追踪器需要，接收器版无需安装）
+installer-uninstall-title = 卸载 { -app-name }
+installer-uninstall-desc = 请选择卸载 { -app-name } 时需要一并清理的附加项。默认会保留您的个人设置和校准数据。
+installer-uninstall-purge-label = 删除所有个人设置与应用数据
+installer-uninstall-purge-hint = 将删除校准配置、身体比例、VRM 模型、已安装插件以及以下目录中的本地数据：
+installer-uninstall-firewall-label = 移除 { -app-name } Windows 防火墙规则
+installer-uninstall-firewall-hint = 需要管理员权限确认。拒绝授权不会中断卸载。
+installer-uninstall-continue = 卸载
+installer-uninstall-purge-confirm = 确定要永久删除所有 { -app-name } 设置、校准配置、身体比例、VRM 模型与插件吗？此操作无法撤销。
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = 清除配对

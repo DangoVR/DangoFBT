@@ -2954,6 +2954,14 @@ installer-task-steamvr_keep = Оставить текущий драйвер Ste
 installer-task-steamvr_install = Установить / обновить и включить драйвер { -bundled-driver-name } (отключает драйвер SlimeVR при наличии)
 installer-task-firewall = Добавить / обновить исключения брандмауэра Windows
 installer-task-esp = Установить USB-драйверы ESP (только для Wi-Fi-трекеров, с приёмником не нужны)
+installer-uninstall-title = Удаление { -app-name }
+installer-uninstall-desc = Выберите дополнительные элементы для удаления вместе с { -app-name }. По умолчанию ваши настройки и данные калибровки сохраняются.
+installer-uninstall-purge-label = Удалить все личные настройки и данные приложения
+installer-uninstall-purge-hint = Удаляет профили калибровки, пропорции тела, модели VRM, установленные плагины и локальные данные в:
+installer-uninstall-firewall-label = Удалить правила Брандмауэра Windows для { -app-name }
+installer-uninstall-firewall-hint = Требуется подтверждение администратора. Отказ от запроса не отменит удаление.
+installer-uninstall-continue = Удалить
+installer-uninstall-purge-confirm = Вы уверены, что хотите безвозвратно удалить все настройки, профили калибровки, пропорции тела, модели VRM и плагины { -app-name }? Это действие нельзя отменить.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Сбросить сопряжение

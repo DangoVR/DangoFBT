@@ -2957,6 +2957,14 @@ installer-task-steamvr_keep = Ponechat stávající ovladač SteamVR beze změny
 installer-task-steamvr_install = Nainstalovat / aktualizovat a povolit ovladač { -bundled-driver-name } (zakáže ovladač SlimeVR, pokud je přítomen)
 installer-task-firewall = Přidat / aktualizovat výjimky brány Windows Firewall
 installer-task-esp = Nainstalovat USB ovladače ESP (jen pro Wi-Fi trackery, s přijímačem nejsou potřeba)
+installer-uninstall-title = Odinstalovat { -app-name }
+installer-uninstall-desc = Vyberte další položky, které chcete při odinstalaci { -app-name } odstranit. Nastavení a kalibrační data jsou ve výchozím nastavení zachována.
+installer-uninstall-purge-label = Smazat všechna osobní nastavení a data aplikace
+installer-uninstall-purge-hint = Odstraní kalibrační profily, tělesné proporce, modely VRM, nainstalované pluginy a místní data v:
+installer-uninstall-firewall-label = Odstranit pravidla brány Windows Firewall pro { -app-name }
+installer-uninstall-firewall-hint = Vyžaduje potvrzení správce. Odmítnutí výzvy odinstalaci nezruší.
+installer-uninstall-continue = Odinstalovat
+installer-uninstall-purge-confirm = Opravdu chcete trvale smazat všechna nastavení { -app-name }, kalibrační profily, tělesné proporce, modely VRM a pluginy? Tuto akci nelze vrátit zpět.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Vymazat párování

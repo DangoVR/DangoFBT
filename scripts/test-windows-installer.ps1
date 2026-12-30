@@ -123,12 +123,42 @@ Assert-Condition (-not $issText.Contains('Excludes: "drivers\@DriverId@\*;nsh\as
 Assert-Condition ($issText.Contains('Type: files; Name: "{app}\nsh\assets\standalone-inventory.json"')) "installer.iss must delete leftover standalone-inventory.json in [InstallDelete]"
 Assert-Condition ($issText.Contains('CloseApplications=yes')) "installer.iss must enable CloseApplications=yes"
 Assert-Condition ($issText.Contains('RestartApplications=no')) "installer.iss must keep RestartApplications=no"
-Assert-Condition ($issText.Contains('if (not IsAppUpdate) and (not HasNoCloseApplicationsSwitch) then') -and $issText.Contains('CloseInstalledAppProcesses;')) "installer.iss must gracefully close installed app and overlay helpers while respecting /APPUPDATE=1 and /NOCLOSEAPPLICATIONS"
+Assert-Condition ($issText.Contains('if IsUpgrade and (not IsAppUpdate) and (not HasNoCloseApplicationsSwitch) then') -and $issText.Contains('CloseInstalledAppProcesses;')) "installer.iss must gracefully close installed app and overlay helpers on upgrade while respecting /APPUPDATE=1 and /NOCLOSEAPPLICATIONS"
+Assert-Condition ($issText.Contains('if not HasNoCloseApplicationsSwitch then') -and $issText.Contains('CloseInstalledAppProcesses;')) "installer.iss must gracefully close installed app processes during uninstall while respecting /NOCLOSEAPPLICATIONS"
+Assert-Condition (-not $issText.Contains('InitializeUninstall')) "installer.iss must not close processes or prompt options in InitializeUninstall before user confirmation"
+Assert-Condition ($issText.Contains('@ConfigDirName@') -and (-not $issText.Contains('{userappdata}\dangofbt'))) "installer.iss must parameterize config directory via @ConfigDirName@"
+Assert-Condition ($issText.Contains('function ResolveConfigDir: String;') -and $issText.Contains('procedure ResolveConfigDirDetails(') -and $issText.Contains('function IsRootedAbsoluteWindowsPath(') -and $issText.Contains("GetEnv('DANGOFBT_CONFIG_DIR')") -and $issText.Contains("GetEnv('SLIMEVR_CONFIG_DIR')") -and $issText.Contains("ExpandConstant('{userappdata}\@ConfigDirName@')")) "installer.iss must validate rooted absolute config directory env overrides"
+Assert-Condition ($issText.Contains('procedure UnregisterSteamVrDriver;') -and $issText.Contains('-Action uninstall -TargetExe "') -and $issText.Contains('" -ConfigDir "') -and $issText.Contains('RunOnceId: "UnregisterDangoFbtDriver"')) "installer.iss must run SteamVR uninstall with runtime ResolveConfigDir and supersede legacy UnregisterDangoFbtDriver entries"
+Assert-Condition ($issText.Contains('[UninstallDelete]') -and (-not $issText.Contains('Type: filesandordirs; Name: "{app}\drivers"')) -and $issText.Contains('Type: dirifempty; Name: "{app}\drivers"') -and $issText.Contains('Type: dirifempty; Name: "{app}"') -and $issText.Contains('procedure CleanupManagedDriverDir;') -and $issText.Contains('function IsReparsePoint(') -and $issText.Contains('GetFileAttributesW@kernel32.dll stdcall') -and $issText.Contains('function IsManagedDriverBuildDirName(')) "installer.iss must guard reparse points and unrecognized build dirs when cleaning managed driver entries"
+Assert-Condition ($issText.Contains('CreateCustomForm(480, 260, False, True)') -and (-not $issText.Contains('CreateCustomForm(ScaleX('))) "installer.iss must pass unscaled base dimensions to CreateCustomForm on Inno Setup 6.6+"
+Assert-Condition ($issText.Contains('function GetPurgeTargetSummary: String;') -and $issText.Contains("ExpandConstant('{localappdata}\@AppId@')")) "installer.iss must expose all 3 purge targets via shared GetPurgeTargetSummary"
+Assert-Condition ($issText.Contains('function HasAnyFirewallRule: Boolean;') -and $issText.Contains('function IsExactFirewallRuleNameForGroup(') -and $issText.Contains('function MatchesFirewallDisplayNameForGroup(') -and $issText.Contains('RegGetValueNames(HKEY_LOCAL_MACHINE, FirewallRulesRegKey, Names)') -and $issText.Contains("'|app='") -and $issText.Contains("'|embedctxt=@AppName@|'") -and $issText.Contains("'|embedctxt=slimevr-rust|'") -and (-not $issText.Contains("'|name=@AppName@'")) -and (-not $issText.Contains("StartsWithText(Names[I], '@AppName@-')"))) "installer.iss must inspect exact firewall rules matching windows-firewall.ps1 criteria without loose prefix matches"
+Assert-Condition ($issText.Contains('Firewall removal command finished, but matching firewall rules remain.')) "installer.iss must distinguish firewall command launch failure from residual firewall rules"
+Assert-Condition ($issText.Contains('procedure CleanupUserData;') -and $issText.Contains('function IsSafePurgeDir(const Dir: String; const IsCustomOverride: Boolean): Boolean;') -and $issText.Contains('function HasDangoFbtConfigMarkers(') -and $issText.Contains('RefusedDirs') -and $issText.Contains('FailedDirs') -and $issText.Contains('Refused to purge unsafe or unverified directory:') -and $issText.Contains('Failed to completely remove user data directory during purge:')) "installer.iss must verify custom purge markers and separate refused unsafe paths from failed locked deletions"
+Assert-Condition ($issText.Contains("HasCommandLineSwitch('/PURGEDATA=1')") -and $issText.Contains("HasCommandLineSwitch('/REMOVEFIREWALL=1')")) "installer.iss must parse /PURGEDATA=1 and /REMOVEFIREWALL=1 CLI switches"
+Assert-Condition ($issText.Contains('SuppressibleMsgBox(') -and $issText.Contains('MB_YESNO or MB_DEFBUTTON2, IDNO')) "installer.iss must double-confirm user data purge defaulting to No"
+Assert-Condition ($issText.Contains('-Action remove -AppExe "') -and $issText.Contains('-GroupName "@AppName@" -NoElevate') -and $issText.Contains("ShellExec('runas', PowerShellExe,")) "installer.iss must remove firewall rules via single elevated ShellExec with -NoElevate and tolerate UAC decline"
+Assert-Condition ($issText.Contains("trying-*.nshpkg") -and $issText.Contains('OverlapsRoamingAppDir') -and $issText.Contains("NshUpdatesDir + '\staging'") -and $issText.Contains("NshUpdatesDir + '\last-update-error.log'") -and (-not $issText.Contains("TryDeleteFileLogged(ConfigDir + '\steamvr-app.vrmanifest')"))) "installer.iss Level 0 cleanup must handle overlapping ConfigDir == {userappdata}\@AppId@ selectively without blindly deleting steamvr-app.vrmanifest"
 Assert-Condition ($issText.Contains('@SignDirectives@')) "installer.iss must expose @SignDirectives@"
 Assert-Condition ($issText.Contains('@UpdaterHelperFile@')) "installer.iss must expose @UpdaterHelperFile@"
 Assert-Condition ($issText.Contains('Tasks: steamvr_install; Check: not IsAppUpdate; Flags: runhidden waituntilterminated')) "steamvr-driver.ps1 must be skipped during /APPUPDATE=1"
 Assert-Condition ($issText.Contains('Tasks: firewall or esp; Check: not IsAppUpdate; Flags: shellexec waituntilterminated')) "elevated setup must be skipped during /APPUPDATE=1"
 Assert-Condition ($issText.Contains('DestName: "install.pending"; Tasks: steamvr_install; Check: not IsAppUpdate')) "install.pending must be skipped during /APPUPDATE=1"
+
+$pkgWinText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $PackageWindowsScript).ProviderPath)
+Assert-Condition ($pkgWinText.Contains(".Replace('@ConfigDirName@', 'dangofbt')")) "package-windows.ps1 must substitute @ConfigDirName@ with dangofbt"
+foreach ($cmKey in @(
+    'UninstallOptionsTitle',
+    'UninstallOptionsDesc',
+    'UninstallPurgeDataLabel',
+    'UninstallPurgeDataHint',
+    'UninstallRemoveFirewallLabel',
+    'UninstallRemoveFirewallHint',
+    'UninstallContinueButton',
+    'UninstallPurgeConfirm'
+)) {
+    Assert-Condition ($pkgWinText.Contains("Cm = `"$cmKey`"")) "package-windows.ps1 must wire CustomMessage '$cmKey'"
+}
 
 Write-Host "== 2. Unit-test package-windows.ps1 signing, leaf publisher, and updater helpers" -ForegroundColor Cyan
 $pkgWinPath = (Resolve-Path -LiteralPath $PackageWindowsScript).ProviderPath
@@ -1172,7 +1202,13 @@ try {
         $shortId = [Guid]::NewGuid().ToString("N").Substring(0, 10)
         $testAppId = "dev.dangovr.dangofbt.test.$shortId"
         $testAppName = "DangoFBTTest-$shortId"
+        $testConfigDirName = "dangofbt-test-$shortId"
         $testClsid = [Guid]::NewGuid().ToString("B").ToUpperInvariant()
+
+        $testConfigDir = Join-Path $env:APPDATA $testConfigDirName
+        $testAppDataDir = Join-Path $env:APPDATA $testAppId
+        $testLocalAppDataDir = Join-Path $env:LOCALAPPDATA $testAppId
+        $firewallScriptSrc = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "windows-firewall.ps1")).ProviderPath
 
         $liveRoot = Join-Path $sandbox "live"
         # Include a space in installDir to verify /DIR="..." quoting.
@@ -1197,9 +1233,11 @@ try {
             $stageApp = Join-Path $subRoot $testAppName
             New-Item -ItemType Directory -Path (Join-Path $stageApp "nsh\assets") -Force | Out-Null
             New-Item -ItemType Directory -Path (Join-Path $stageApp "drivers") -Force | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $stageApp "tools") -Force | Out-Null
             Copy-Item -LiteralPath $DriverSrc -Destination (Join-Path $stageApp "drivers") -Recurse -Force
             Assert-Condition (Test-Path -LiteralPath (Join-Path $stageApp "drivers\dangofbt\driver.vrdrivermanifest") -PathType Leaf) "Staged driver must not be nested under drivers\dangofbt\dangofbt"
             Copy-Item -LiteralPath $driverScriptSrc -Destination (Join-Path $stageApp "steamvr-driver.ps1")
+            Copy-Item -LiteralPath $firewallScriptSrc -Destination (Join-Path $stageApp "tools\windows-firewall.ps1")
             [IO.File]::WriteAllText((Join-Path $stageApp "$testAppName.exe"), "stub-exe-$Version", [Text.Encoding]::ASCII)
             [IO.File]::WriteAllText((Join-Path $stageApp "nsh\app.json"), "{`"name`":`"$testAppName`",`"id`":`"$testAppId`",`"version`":`"$Version`",`"build`":$BuildNum}", [Text.UTF8Encoding]::new($false))
             [IO.File]::WriteAllText((Join-Path $stageApp "nsh\assets\standalone-inventory.json"), '{"schemaVersion":1,"distribution":"standalone"}', [Text.UTF8Encoding]::new($false))
@@ -1214,9 +1252,9 @@ try {
                 $testIss = $testIss -replace '(?m)^SetupIconFile=.*\r?\n', ''
             }
             $testIss = $testIss.Replace('-Action register ', '-Action register -NoHttpApi ')
-            $testIss = $testIss.Replace('-Action uninstall"', '-Action uninstall -NoHttpApi"')
+            $testIss = $testIss.Replace('-Action uninstall ', '-Action uninstall -NoHttpApi ')
             Assert-Condition ($testIss.Contains('-Action register -NoHttpApi ')) "Isolated test .iss [Run] must pass -NoHttpApi"
-            Assert-Condition ($testIss.Contains('-Action uninstall -NoHttpApi"')) "Isolated test .iss [UninstallRun] must pass -NoHttpApi"
+            Assert-Condition ($testIss.Contains('-Action uninstall -NoHttpApi ')) "Isolated test .iss [UninstallRun] must pass -NoHttpApi"
             $testIss = $testIss.Replace('{E89FED85-DF22-40E5-A51F-08040DD5DDC7}', $testClsid)
             $testIss = $testIss.Replace('@AppId@', $testAppId)
             $testIss = $testIss.Replace('@AppName@', $testAppName)
@@ -1225,6 +1263,7 @@ try {
             $testIss = $testIss.Replace('@Publisher@', 'DangoVR')
             $testIss = $testIss.Replace('@DriverBuild@', $DriverBuildId)
             $testIss = $testIss.Replace('@DriverId@', 'dangofbt')
+            $testIss = $testIss.Replace('@ConfigDirName@', $testConfigDirName)
             $testIss = $testIss.Replace('@Languages@', 'Name: "en"; MessagesFile: "compiler:Default.isl"')
             $testIss = $testIss.Replace('@CustomMessages@', @(
                 'en.TaskGroupSteamVr=SteamVR',
@@ -1232,10 +1271,20 @@ try {
                 'en.TaskSteamVrKeep=Keep',
                 'en.TaskSteamVrInstall=Install',
                 'en.TaskFirewall=Firewall',
-                'en.TaskEsp=ESP'
+                'en.TaskEsp=ESP',
+                "en.UninstallOptionsTitle=Uninstall $testAppName",
+                'en.UninstallOptionsDesc=Choose additional items to remove.',
+                'en.UninstallPurgeDataLabel=Delete all personal settings and app data',
+                'en.UninstallPurgeDataHint=Removes calibration profiles, proportions, VRM models, installed plugins, and local data in:',
+                "en.UninstallRemoveFirewallLabel=Remove $testAppName Windows Firewall rules",
+                'en.UninstallRemoveFirewallHint=Requires administrator confirmation.',
+                'en.UninstallContinueButton=Uninstall',
+                'en.UninstallPurgeConfirm=Permanently delete all settings and calibration profiles?'
             ) -join "`r`n")
             $testIss = $testIss.Replace('@SignDirectives@', '')
             $testIss = $testIss.Replace('@UpdaterHelperFile@', '')
+            Assert-Condition (-not $testIss.Contains('@ConfigDirName@')) "Isolated test .iss must substitute @ConfigDirName@"
+            Assert-Condition ($testIss.Contains("{userappdata}\$testConfigDirName")) "Isolated test .iss must target sandboxed config directory"
 
             $issOut = Join-Path $subRoot "test.iss"
             [IO.File]::WriteAllText($issOut, $testIss, [Text.UTF8Encoding]::new($true))
@@ -1251,9 +1300,12 @@ try {
 
         $hadPrevOvr = Test-Path Env:VR_PATHREG_OVERRIDE
         $prevOvr = if ($hadPrevOvr) { $env:VR_PATHREG_OVERRIDE } else { $null }
+        $prevLiveConfigEnv = $env:DANGOFBT_CONFIG_DIR
         $installedOnce = $false
         try {
             $env:VR_PATHREG_OVERRIDE = $liveOvr.PathsFile
+            Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:SLIMEVR_CONFIG_DIR -ErrorAction SilentlyContinue
             try {
                 # 4a. /APPUPDATE=1 must reject an unregistered empty target directory.
                 $badProc = Start-Process -FilePath $setupA -ArgumentList @(
@@ -1329,22 +1381,577 @@ try {
                 Assert-Condition ((Get-Content -LiteralPath (Join-Path $installDir "drivers\current.txt") -Raw).Trim() -eq $buildA) "Beta must select its own driver"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\install.pending")) "Channel changes must preserve driver preferences"
                 Write-Host "Isolated live Inno Setup Beta -> Main -> Beta passed." -ForegroundColor Green
+
+                function Seed-SandboxedConfigDir {
+                    param(
+                        [Parameter(Mandatory = $true)][string]$ConfigDir,
+                        [Parameter(Mandatory = $true)][string]$ManifestTargetExe
+                    )
+                    foreach ($dir in @(
+                        (Join-Path $ConfigDir "settings"),
+                        (Join-Path $ConfigDir "updates"),
+                        (Join-Path $ConfigDir "bindings-provider")
+                    )) {
+                        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                    }
+                    # User data that must survive default uninstall.
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "global.json"), '{"keep":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "settings\profile.json"), '{"profile":"main"}', $utf8NoBomTest)
+                    Write-VrManifestFile -Path (Join-Path $ConfigDir "steamvr-app.vrmanifest") -AppKey "dev.dangovr.dangofbt.server" -BinaryPathWindows $ManifestTargetExe
+
+                    # Level 0 transient artifacts that must be removed on every uninstall.
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "updates\staged.bin"), "tmp-update", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "bindings-provider\manifest.vrmanifest"), '{}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "session_handoff.json"), '{"handoff":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $ConfigDir "announcements-cache.json"), '{"items":[]}', $utf8NoBomTest)
+                }
+
+                function Seed-SandboxedAppDirs {
+                    foreach ($dir in @(
+                        (Join-Path $testAppDataDir "updates\extensions\ext1"),
+                        (Join-Path $testAppDataDir "updates\extensions-disabled\ext2"),
+                        (Join-Path $testAppDataDir "updates\trust"),
+                        (Join-Path $testAppDataDir "updates\packages\pkg1"),
+                        (Join-Path $testLocalAppDataDir "cache")
+                    )) {
+                        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                    }
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "storage.json"), '{"nsh":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\extensions\ext1\current.nshpkg"), "ext1-pkg", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\extensions-disabled\ext2\current.nshpkg"), "ext2-pkg", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\trust\nsh-trust.json"), '{"trusted":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testLocalAppDataDir "cache\webview.dat"), "local-cache", $utf8NoBomTest)
+
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\packages\pkg1\payload.bin"), "pkg-payload", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\current.nshpkg"), "cur", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\next.nshpkg"), "next", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\trying.nshpkg"), "trying", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\trying-42.nshpkg"), "trying-42", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\lock"), "1234", $utf8NoBomTest)
+                }
+
+                function Seed-SandboxedUserData {
+                    param(
+                        [string]$ManifestTargetExe,
+                        [string]$ConfigDir = $testConfigDir
+                    )
+                    Seed-SandboxedConfigDir -ConfigDir $ConfigDir -ManifestTargetExe $ManifestTargetExe
+                    Seed-SandboxedAppDirs
+                }
+
+                # 4f. Default /VERYSILENT uninstall: cleans managed drivers + matching SteamVR manifest + Level 0,
+                #     strictly preserves unrelated user files under {app}\drivers and user data/NSH state.
+                $dynamicDriverDir = Join-Path $installDir "drivers\999\dangofbt\bin\win64"
+                New-Item -ItemType Directory -Path $dynamicDriverDir -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $dynamicDriverDir "driver_dangofbt.dll"), "dynamic-driver-999", [Text.Encoding]::ASCII)
+
+                $mixedBuildDir = Join-Path $installDir "drivers\888"
+                New-Item -ItemType Directory -Path (Join-Path $mixedBuildDir "dangofbt\bin\win64") -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $mixedBuildDir "dangofbt\bin\win64\driver_dangofbt.dll"), "dynamic-driver-888", [Text.Encoding]::ASCII)
+                [IO.File]::WriteAllText((Join-Path $mixedBuildDir "user_note.txt"), "keep-this-note", [Text.Encoding]::ASCII)
+
+                $legacyDirectDir = Join-Path $installDir "drivers\slimevr_rust"
+                New-Item -ItemType Directory -Path $legacyDirectDir -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $legacyDirectDir "legacy.dll"), "legacy-driver", [Text.Encoding]::ASCII)
+
+                $customOtherDriver = Join-Path $installDir "drivers\custom_other\driver.dll"
+                New-Item -ItemType Directory -Path (Split-Path -Parent $customOtherDriver) -Force | Out-Null
+                [IO.File]::WriteAllText($customOtherDriver, "unrelated-user-driver", [Text.Encoding]::ASCII)
+
+                $installedExePath = Join-Path $installDir "$testAppName.exe"
+                Seed-SandboxedUserData -ManifestTargetExe $installedExePath
+                $liveOvrDir = Split-Path -Parent $liveOvr.PathsFile
+                $liveVrAppCfgDir = Join-Path $liveOvrDir "vrappconfig"
+                New-Item -ItemType Directory -Path $liveVrAppCfgDir -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $liveOvrDir "appconfig.json"), (ConvertTo-Json -InputObject ([ordered]@{
+                    jsonid         = "AppConfig"
+                    manifest_paths = @((Join-Path $testConfigDir "steamvr-app.vrmanifest"))
+                }) -Depth 10), $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $liveVrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig"), '{"autolaunch":true}', $utf8NoBomTest)
+
+                $unins = Join-Path $installDir "unins000.exe"
+                Assert-Condition (Test-Path -LiteralPath $unins -PathType Leaf) "Expected isolated uninstaller not found: $unins"
+                $uninsDefaultProc = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                Assert-Condition ($uninsDefaultProc.ExitCode -eq 0) "Default /VERYSILENT uninstall failed (exit $($uninsDefaultProc.ExitCode))"
+                $installedOnce = $false
+
+                # Managed driver artifacts removed; unrelated user files strictly preserved.
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\999"))) "Default uninstall must remove managed {app}\drivers\999\dangofbt and empty build dir"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\888\dangofbt"))) "Default uninstall must remove managed {app}\drivers\888\dangofbt"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\888\user_note.txt") -PathType Leaf) "Default uninstall must preserve non-empty build dir with user files"
+                Assert-Condition (-not (Test-Path -LiteralPath $legacyDirectDir)) "Default uninstall must remove legacy managed {app}\drivers\slimevr_rust"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\current.txt"))) "Default uninstall must remove drivers\current.txt"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\keep"))) "Default uninstall must remove drivers\keep"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\install.pending"))) "Default uninstall must remove drivers\install.pending"
+                Assert-Condition (Test-Path -LiteralPath $customOtherDriver -PathType Leaf) "Default uninstall must strictly preserve unrelated {app}\drivers\custom_other\driver.dll"
+                Assert-Condition (-not (Test-Path -LiteralPath $installedExePath)) "Default uninstall must remove $testAppName.exe"
+
+                # SteamVR uninstall executed and removed matching manifest + SteamVR auto-launch registration.
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "steamvr-app.vrmanifest"))) "Default uninstall must remove matching steamvr-app.vrmanifest via SteamVR uninstall hook"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $liveVrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig"))) "Default uninstall must remove matching SteamVR server vrappconfig"
+                $liveAppCfgAfter = Get-Content -LiteralPath (Join-Path $liveOvrDir "appconfig.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+                Assert-Condition ($liveAppCfgAfter.manifest_paths -is [array] -and $liveAppCfgAfter.manifest_paths.Count -eq 0) "Default uninstall must remove matching manifest from SteamVR appconfig.json"
+
+                # User config & NSH state strictly preserved.
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json") -PathType Leaf) "Default uninstall must preserve global.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "settings\profile.json") -PathType Leaf) "Default uninstall must preserve settings\profile.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "storage.json") -PathType Leaf) "Default uninstall must preserve NSH storage.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions\ext1\current.nshpkg") -PathType Leaf) "Default uninstall must preserve NSH updates\extensions"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions-disabled\ext2\current.nshpkg") -PathType Leaf) "Default uninstall must preserve NSH updates\extensions-disabled"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trust\nsh-trust.json") -PathType Leaf) "Default uninstall must preserve NSH updates\trust"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testLocalAppDataDir "cache\webview.dat") -PathType Leaf) "Default uninstall must preserve localappdata cache when /PURGEDATA=1 is not set"
+
+                # All Level 0 transient artifacts removed.
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "updates"))) "Level 0 must remove {userappdata}\@ConfigDirName@\updates"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "bindings-provider"))) "Level 0 must remove {userappdata}\@ConfigDirName@\bindings-provider"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "session_handoff.json"))) "Level 0 must remove session_handoff.json"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "announcements-cache.json"))) "Level 0 must remove announcements-cache.json"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\packages"))) "Level 0 must remove NSH updates\packages"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\current.nshpkg"))) "Level 0 must remove NSH current.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\next.nshpkg"))) "Level 0 must remove NSH next.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying.nshpkg"))) "Level 0 must remove NSH trying.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying-42.nshpkg"))) "Level 0 must remove NSH trying-42.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\lock"))) "Level 0 must remove NSH updates\lock"
+                Write-Host "Isolated live default /VERYSILENT uninstall (managed driver cleanup + SteamVR hook + Level 0 + user data preservation) passed." -ForegroundColor Green
+
+                # Clean up the preserved custom files so subsequent scenarios verify clean full {app} removal.
+                if (Test-Path -LiteralPath $installDir) {
+                    Remove-Item -LiteralPath $installDir -Recurse -Force
+                }
+
+                # 4g. Explicit /PURGEDATA=0 /VERYSILENT: removes {app} + dynamic managed drivers completely when no unrelated files exist,
+                #     preserves another live instance's steamvr-app.vrmanifest and all user data, cleans Level 0.
+                $reinstKeepProc = Start-Process -FilePath $setupA -ArgumentList @(
+                    '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                ) -Wait -PassThru
+                Assert-Condition ($reinstKeepProc.ExitCode -eq 0) "Isolated reinstall for /PURGEDATA=0 test failed (exit $($reinstKeepProc.ExitCode))"
+                $installedOnce = $true
+
+                $dynamicDriverDir2 = Join-Path $installDir "drivers\999\dangofbt\bin\win64"
+                New-Item -ItemType Directory -Path $dynamicDriverDir2 -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $dynamicDriverDir2 "driver_dangofbt.dll"), "dynamic-driver-999", [Text.Encoding]::ASCII)
+
+                $otherLiveExe = Join-Path $liveRoot "other-live\$testAppName.exe"
+                New-Item -ItemType Directory -Path (Split-Path -Parent $otherLiveExe) -Force | Out-Null
+                [IO.File]::WriteAllText($otherLiveExe, "other-live-instance", [Text.Encoding]::ASCII)
+                Seed-SandboxedUserData -ManifestTargetExe $otherLiveExe
+
+                $uninsPurgeZeroProc = Start-Process -FilePath $unins -ArgumentList @('/PURGEDATA=0', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                Assert-Condition ($uninsPurgeZeroProc.ExitCode -eq 0) "/PURGEDATA=0 /VERYSILENT uninstall failed (exit $($uninsPurgeZeroProc.ExitCode))"
+                $installedOnce = $false
+
+                Assert-Condition (-not (Test-Path -LiteralPath $installDir)) "/PURGEDATA=0 uninstall must completely remove {app} when no unrelated files exist under drivers"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json") -PathType Leaf) "/PURGEDATA=0 must preserve global.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "settings\profile.json") -PathType Leaf) "/PURGEDATA=0 must preserve settings\profile.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "steamvr-app.vrmanifest") -PathType Leaf) "Uninstall must preserve steamvr-app.vrmanifest pointing to another live instance"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "storage.json") -PathType Leaf) "/PURGEDATA=0 must preserve NSH storage.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testLocalAppDataDir "cache\webview.dat") -PathType Leaf) "/PURGEDATA=0 must preserve localappdata cache"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "session_handoff.json"))) "/PURGEDATA=0 must still clean Level 0 session_handoff.json"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying-42.nshpkg"))) "/PURGEDATA=0 must still clean Level 0 trying-*.nshpkg"
+                Write-Host "Isolated live /PURGEDATA=0 /VERYSILENT uninstall (clean {app} removal + other-instance manifest preservation) passed." -ForegroundColor Green
+
+                # 4h. /PURGEDATA=1 /VERYSILENT uninstall: reinstall, re-seed all 3 sandbox dirs, verify full Level 1 purge.
+                $reinstProc = Start-Process -FilePath $setupA -ArgumentList @(
+                    '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                ) -Wait -PassThru
+                Assert-Condition ($reinstProc.ExitCode -eq 0) "Isolated reinstall for /PURGEDATA=1 test failed (exit $($reinstProc.ExitCode))"
+                $installedOnce = $true
+                Seed-SandboxedUserData -ManifestTargetExe $installedExePath
+                Assert-Condition (Test-Path -LiteralPath $testConfigDir -PathType Container) "Sandboxed config dir must exist before /PURGEDATA=1"
+                Assert-Condition (Test-Path -LiteralPath $testAppDataDir -PathType Container) "Sandboxed AppId roaming dir must exist before /PURGEDATA=1"
+                Assert-Condition (Test-Path -LiteralPath $testLocalAppDataDir -PathType Container) "Sandboxed AppId local dir must exist before /PURGEDATA=1"
+
+                $uninsPurgeProc = Start-Process -FilePath $unins -ArgumentList @('/PURGEDATA=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                Assert-Condition ($uninsPurgeProc.ExitCode -eq 0) "/PURGEDATA=1 /VERYSILENT uninstall failed (exit $($uninsPurgeProc.ExitCode))"
+                $installedOnce = $false
+
+                Assert-Condition (-not (Test-Path -LiteralPath $installDir)) "/PURGEDATA=1 uninstall must remove {app}"
+                Assert-Condition (-not (Test-Path -LiteralPath $testConfigDir)) "/PURGEDATA=1 uninstall must delete sandboxed {userappdata}\@ConfigDirName@"
+                Assert-Condition (-not (Test-Path -LiteralPath $testAppDataDir)) "/PURGEDATA=1 uninstall must delete sandboxed {userappdata}\@AppId@"
+                Assert-Condition (-not (Test-Path -LiteralPath $testLocalAppDataDir)) "/PURGEDATA=1 uninstall must delete sandboxed {localappdata}\@AppId@"
+                Write-Host "Isolated live /PURGEDATA=1 /VERYSILENT uninstall (Level 1 purge) passed." -ForegroundColor Green
+
+                # 4i. DANGOFBT_CONFIG_DIR env override during default uninstall & purge:
+                #     default {userappdata}\@ConfigDirName@ stays untouched while overridden dir is cleaned/purged.
+                $overrideConfigDir = Join-Path $liveRoot "override-config"
+                try {
+                    $reinstEnv1 = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstEnv1.ExitCode -eq 0) "Isolated reinstall for DANGOFBT_CONFIG_DIR default uninstall test failed (exit $($reinstEnv1.ExitCode))"
+                    $installedOnce = $true
+
+                    Seed-SandboxedConfigDir -ConfigDir $testConfigDir -ManifestTargetExe $installedExePath
+                    Seed-SandboxedUserData -ConfigDir $overrideConfigDir -ManifestTargetExe $installedExePath
+
+                    $env:DANGOFBT_CONFIG_DIR = $overrideConfigDir
+                    $uninsEnvDefault = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                    Assert-Condition ($uninsEnvDefault.ExitCode -eq 0) "DANGOFBT_CONFIG_DIR default uninstall failed (exit $($uninsEnvDefault.ExitCode))"
+                    $installedOnce = $false
+
+                    # Default config dir must remain completely untouched (including transient artifacts & manifest).
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json") -PathType Leaf) "DANGOFBT_CONFIG_DIR default uninstall must not touch default config dir global.json"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "session_handoff.json") -PathType Leaf) "DANGOFBT_CONFIG_DIR default uninstall must not clean default config dir Level 0 artifacts"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "steamvr-app.vrmanifest") -PathType Leaf) "DANGOFBT_CONFIG_DIR default uninstall must not remove default config dir steamvr-app.vrmanifest"
+
+                    # Overridden config dir must have Level 0 & matching SteamVR manifest cleaned while preserving user data.
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $overrideConfigDir "global.json") -PathType Leaf) "DANGOFBT_CONFIG_DIR default uninstall must preserve overridden global.json"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $overrideConfigDir "session_handoff.json"))) "DANGOFBT_CONFIG_DIR default uninstall must clean overridden Level 0 session_handoff.json"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $overrideConfigDir "updates"))) "DANGOFBT_CONFIG_DIR default uninstall must clean overridden Level 0 updates dir"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $overrideConfigDir "steamvr-app.vrmanifest"))) "DANGOFBT_CONFIG_DIR default uninstall must remove overridden matching steamvr-app.vrmanifest"
+
+                    # Reinstall without DANGOFBT_CONFIG_DIR, then purge with DANGOFBT_CONFIG_DIR set at uninstall time.
+                    Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+                    $reinstEnv2 = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstEnv2.ExitCode -eq 0) "Isolated reinstall for DANGOFBT_CONFIG_DIR purge test failed (exit $($reinstEnv2.ExitCode))"
+                    $installedOnce = $true
+                    Seed-SandboxedUserData -ConfigDir $overrideConfigDir -ManifestTargetExe $installedExePath
+
+                    $env:DANGOFBT_CONFIG_DIR = $overrideConfigDir
+                    $uninsEnvPurge = Start-Process -FilePath $unins -ArgumentList @('/PURGEDATA=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                    Assert-Condition ($uninsEnvPurge.ExitCode -eq 0) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 uninstall failed (exit $($uninsEnvPurge.ExitCode))"
+                    $installedOnce = $false
+
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json") -PathType Leaf) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 must leave default config dir untouched"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "session_handoff.json") -PathType Leaf) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 must leave default config dir files untouched"
+                    Assert-Condition (-not (Test-Path -LiteralPath $overrideConfigDir)) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 must delete overridden config dir"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testAppDataDir)) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 must delete sandboxed {userappdata}\@AppId@"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testLocalAppDataDir)) "DANGOFBT_CONFIG_DIR /PURGEDATA=1 must delete sandboxed {localappdata}\@AppId@"
+                    Write-Host "Isolated live DANGOFBT_CONFIG_DIR env override (default uninstall & /PURGEDATA=1) passed." -ForegroundColor Green
+                } finally {
+                    Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+                    Remove-Item Env:SLIMEVR_CONFIG_DIR -ErrorAction SilentlyContinue
+                }
+
+                # 4j. Locked-file resilience during /PURGEDATA=1 /VERYSILENT:
+                #     uninstall exits 0, removes unlocked targets, logs incomplete purge, and leaves only locked path.
+                $reinstLockProc = Start-Process -FilePath $setupA -ArgumentList @(
+                    '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                ) -Wait -PassThru
+                Assert-Condition ($reinstLockProc.ExitCode -eq 0) "Isolated reinstall for locked-file purge test failed (exit $($reinstLockProc.ExitCode))"
+                $installedOnce = $true
+
+                Seed-SandboxedUserData -ManifestTargetExe $installedExePath
+                $lockedDataFile = Join-Path $testConfigDir "locked-test.dat"
+                [IO.File]::WriteAllText($lockedDataFile, "locked-content", $utf8NoBomTest)
+                $purgeLogPath = Join-Path $liveRoot "purge-locked.log"
+                $lockedStream = [IO.File]::Open($lockedDataFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                try {
+                    $uninsLockedProc = Start-Process -FilePath $unins -ArgumentList @(
+                        '/PURGEDATA=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/LOG=`"$purgeLogPath`""
+                    ) -Wait -PassThru
+                    Assert-Condition ($uninsLockedProc.ExitCode -eq 0) "Locked-file /PURGEDATA=1 uninstall must complete cleanly with exit 0 (got $($uninsLockedProc.ExitCode))"
+                    $installedOnce = $false
+
+                    Assert-Condition (-not (Test-Path -LiteralPath $installDir)) "Locked-file /PURGEDATA=1 uninstall must still remove {app}"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testAppDataDir)) "Locked-file /PURGEDATA=1 uninstall must still delete unlocked {userappdata}\@AppId@"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testLocalAppDataDir)) "Locked-file /PURGEDATA=1 uninstall must still delete unlocked {localappdata}\@AppId@"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json"))) "Locked-file /PURGEDATA=1 uninstall must still delete unlocked sibling files"
+                    Assert-Condition (Test-Path -LiteralPath $lockedDataFile -PathType Leaf) "Exclusively locked file must remain until handle is closed"
+                    Assert-Condition (Test-Path -LiteralPath $purgeLogPath -PathType Leaf) "Uninstall log must be created for locked-file purge test"
+                    $purgeLogText = [IO.File]::ReadAllText($purgeLogPath)
+                    Assert-Condition ($purgeLogText.Contains("Failed to completely remove user data directory during purge: $testConfigDir")) "Uninstall log must record incomplete purge path"
+                } finally {
+                    $lockedStream.Dispose()
+                }
+                Remove-Item -LiteralPath $testConfigDir -Recurse -Force
+                Write-Host "Isolated live locked-file /PURGEDATA=1 resilience passed." -ForegroundColor Green
+
+                # 4k. Overlapping DANGOFBT_CONFIG_DIR == {userappdata}\@AppId@ on default uninstall:
+                #     preserves extensions, extensions-disabled, trust, and config while cleaning
+                #     packages, current.nshpkg, staging, last-update-error.log, and session_handoff.json.
+                try {
+                    $reinstOverlapProc = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstOverlapProc.ExitCode -eq 0) "Isolated reinstall for overlapping ConfigDir test failed (exit $($reinstOverlapProc.ExitCode))"
+                    $installedOnce = $true
+
+                    Seed-SandboxedAppDirs
+                    New-Item -ItemType Directory -Path (Join-Path $testAppDataDir "settings") -Force | Out-Null
+                    New-Item -ItemType Directory -Path (Join-Path $testAppDataDir "updates\staging") -Force | Out-Null
+                    New-Item -ItemType Directory -Path (Join-Path $testAppDataDir "bindings-provider") -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "global.json"), '{"overlap":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "settings\profile.json"), '{"profile":"overlap"}', $utf8NoBomTest)
+                    Write-VrManifestFile -Path (Join-Path $testAppDataDir "steamvr-app.vrmanifest") -AppKey "dev.dangovr.dangofbt.server" -BinaryPathWindows $installedExePath
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\staging\staged-setup.exe"), "staged-installer", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\last-update-error.log"), "err", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "bindings-provider\manifest.vrmanifest"), '{}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "session_handoff.json"), '{"handoff":true}', $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $testAppDataDir "announcements-cache.json"), '{"items":[]}', $utf8NoBomTest)
+
+                    $env:DANGOFBT_CONFIG_DIR = $testAppDataDir
+                    $uninsOverlapProc = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                    Assert-Condition ($uninsOverlapProc.ExitCode -eq 0) "Overlapping ConfigDir default uninstall failed (exit $($uninsOverlapProc.ExitCode))"
+                    $installedOnce = $false
+
+                    # Strictly preserved NSH & config state.
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "global.json") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve global.json"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "settings\profile.json") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve settings\profile.json"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "storage.json") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve NSH storage.json"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions\ext1\current.nshpkg") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve updates\extensions"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions-disabled\ext2\current.nshpkg") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve updates\extensions-disabled"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trust\nsh-trust.json") -PathType Leaf) "Overlapping ConfigDir uninstall must preserve updates\trust"
+
+                    # Selectively cleaned transient artifacts.
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\staging"))) "Overlapping ConfigDir uninstall must remove updates\staging"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\last-update-error.log"))) "Overlapping ConfigDir uninstall must remove updates\last-update-error.log"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\packages"))) "Overlapping ConfigDir uninstall must remove updates\packages"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\current.nshpkg"))) "Overlapping ConfigDir uninstall must remove updates\current.nshpkg"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\next.nshpkg"))) "Overlapping ConfigDir uninstall must remove updates\next.nshpkg"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying.nshpkg"))) "Overlapping ConfigDir uninstall must remove updates\trying.nshpkg"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying-42.nshpkg"))) "Overlapping ConfigDir uninstall must remove updates\trying-*.nshpkg"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\lock"))) "Overlapping ConfigDir uninstall must remove updates\lock"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "bindings-provider"))) "Overlapping ConfigDir uninstall must remove bindings-provider"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "session_handoff.json"))) "Overlapping ConfigDir uninstall must remove session_handoff.json"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "announcements-cache.json"))) "Overlapping ConfigDir uninstall must remove announcements-cache.json"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "steamvr-app.vrmanifest"))) "Overlapping ConfigDir uninstall must remove matching steamvr-app.vrmanifest"
+                    Write-Host "Isolated live overlapping DANGOFBT_CONFIG_DIR == {userappdata}\@AppId@ default uninstall passed." -ForegroundColor Green
+                } finally {
+                    Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+                    Remove-Item Env:SLIMEVR_CONFIG_DIR -ErrorAction SilentlyContinue
+                    foreach ($d in @($testAppDataDir, $testLocalAppDataDir)) {
+                        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+                    }
+                }
+
+                # 4l. Unsafe/relative DANGOFBT_CONFIG_DIR ('.' and custom dir without DangoFBT markers):
+                #     refused cleanly during /PURGEDATA=1 without deleting unrelated files.
+                $cwdGuardDir = Join-Path $liveRoot "cwd-guard"
+                $unverifiedCustomDir = Join-Path $liveRoot "unverified-custom-folder"
+                try {
+                    # 4l-1: relative '.' override must never expand to cwd or delete default config dir.
+                    $reinstRelProc = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstRelProc.ExitCode -eq 0) "Isolated reinstall for relative DANGOFBT_CONFIG_DIR test failed (exit $($reinstRelProc.ExitCode))"
+                    $installedOnce = $true
+
+                    New-Item -ItemType Directory -Path $cwdGuardDir -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $cwdGuardDir "precious.txt"), "keep-cwd-file", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $cwdGuardDir "global.json"), '{"keep":"even-with-marker"}', $utf8NoBomTest)
+                    Seed-SandboxedUserData -ManifestTargetExe $installedExePath
+
+                    $relLogPath = Join-Path $liveRoot "purge-relative.log"
+                    $env:DANGOFBT_CONFIG_DIR = "."
+                    $uninsRelProc = Start-Process -FilePath $unins -WorkingDirectory $cwdGuardDir -ArgumentList @(
+                        '/PURGEDATA=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/LOG=`"$relLogPath`""
+                    ) -Wait -PassThru
+                    Assert-Condition ($uninsRelProc.ExitCode -eq 0) "Relative DANGOFBT_CONFIG_DIR /PURGEDATA=1 uninstall must exit 0 (got $($uninsRelProc.ExitCode))"
+                    $installedOnce = $false
+
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $cwdGuardDir "precious.txt") -PathType Leaf) "Relative DANGOFBT_CONFIG_DIR='.' must never delete cwd files"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $cwdGuardDir "global.json") -PathType Leaf) "Relative DANGOFBT_CONFIG_DIR='.' must never expand to cwd even when cwd has markers"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $testConfigDir "global.json") -PathType Leaf) "Relative DANGOFBT_CONFIG_DIR='.' must not silently purge default config dir"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testAppDataDir)) "Safe AppId roaming dir must still be purged when config override is refused"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testLocalAppDataDir)) "Safe AppId local dir must still be purged when config override is refused"
+                    $relLogText = [IO.File]::ReadAllText($relLogPath)
+                    Assert-Condition ($relLogText.Contains("Refused to purge unsafe or unverified directory: .")) "Uninstall log must record refusal for relative DANGOFBT_CONFIG_DIR"
+                    Assert-Condition (-not $relLogText.Contains("Failed to completely remove user data directory during purge: .")) "Refused relative DANGOFBT_CONFIG_DIR must not be recorded as a failed deletion"
+
+                    # 4l-2: rooted custom directory without DangoFBT markers must be refused cleanly.
+                    Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+                    $reinstUnvProc = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstUnvProc.ExitCode -eq 0) "Isolated reinstall for unverified custom dir test failed (exit $($reinstUnvProc.ExitCode))"
+                    $installedOnce = $true
+
+                    New-Item -ItemType Directory -Path $unverifiedCustomDir -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $unverifiedCustomDir "unrelated-notes.txt"), "do-not-delete", $utf8NoBomTest)
+                    Seed-SandboxedAppDirs
+
+                    $unvLogPath = Join-Path $liveRoot "purge-unverified.log"
+                    $env:DANGOFBT_CONFIG_DIR = $unverifiedCustomDir
+                    $uninsUnvProc = Start-Process -FilePath $unins -ArgumentList @(
+                        '/PURGEDATA=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/LOG=`"$unvLogPath`""
+                    ) -Wait -PassThru
+                    Assert-Condition ($uninsUnvProc.ExitCode -eq 0) "Unverified custom dir /PURGEDATA=1 uninstall must exit 0 (got $($uninsUnvProc.ExitCode))"
+                    $installedOnce = $false
+
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $unverifiedCustomDir "unrelated-notes.txt") -PathType Leaf) "Custom override without DangoFBT markers must not be deleted during /PURGEDATA=1"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testAppDataDir)) "Safe AppId roaming dir must still be purged when unverified custom dir is refused"
+                    Assert-Condition (-not (Test-Path -LiteralPath $testLocalAppDataDir)) "Safe AppId local dir must still be purged when unverified custom dir is refused"
+                    $unvLogText = [IO.File]::ReadAllText($unvLogPath)
+                    Assert-Condition ($unvLogText.Contains("Refused to purge unsafe or unverified directory: $unverifiedCustomDir")) "Uninstall log must record refusal for unverified custom dir"
+                    Assert-Condition (-not $unvLogText.Contains("Failed to completely remove user data directory during purge: $unverifiedCustomDir")) "Refused unverified custom dir must not be recorded as a failed deletion"
+                    Write-Host "Isolated live unsafe/relative DANGOFBT_CONFIG_DIR refusal during /PURGEDATA=1 passed." -ForegroundColor Green
+                } finally {
+                    Remove-Item Env:DANGOFBT_CONFIG_DIR -ErrorAction SilentlyContinue
+                    Remove-Item Env:SLIMEVR_CONFIG_DIR -ErrorAction SilentlyContinue
+                    if (Test-Path -LiteralPath $testConfigDir) { Remove-Item -LiteralPath $testConfigDir -Recurse -Force }
+                }
+
+                # 4m. NTFS junctions and unrecognized build folders under {app}\drivers:
+                #     external junction targets and unrecognized folders must survive uninstall intact.
+                $juncTargetManaged = Join-Path $liveRoot "junc-target-managed"
+                $juncTargetBuild = Join-Path $liveRoot "junc-target-build"
+                $juncTargetNested = Join-Path $liveRoot "junc-target-nested"
+                $juncManagedPath = Join-Path $installDir "drivers\999\dangofbt"
+                $juncBuildPath = Join-Path $installDir "drivers\777"
+                $juncNestedPath = Join-Path $installDir "drivers\666\dangofbt\nested"
+                $backupDriverFile = Join-Path $installDir "drivers\backup\dangofbt\victim-backup.txt"
+                try {
+                    $reinstJuncProc = Start-Process -FilePath $setupA -ArgumentList @(
+                        '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                    ) -Wait -PassThru
+                    Assert-Condition ($reinstJuncProc.ExitCode -eq 0) "Isolated reinstall for junction safety test failed (exit $($reinstJuncProc.ExitCode))"
+                    $installedOnce = $true
+
+                    New-Item -ItemType Directory -Path $juncTargetManaged -Force | Out-Null
+                    New-Item -ItemType Directory -Path (Join-Path $juncTargetBuild "dangofbt") -Force | Out-Null
+                    New-Item -ItemType Directory -Path $juncTargetNested -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $juncTargetManaged "victim-managed.txt"), "keep-managed-target", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $juncTargetBuild "dangofbt\victim-build.txt"), "keep-build-target", $utf8NoBomTest)
+                    [IO.File]::WriteAllText((Join-Path $juncTargetNested "victim-nested.txt"), "keep-nested-target", $utf8NoBomTest)
+
+                    New-Item -ItemType Directory -Path (Join-Path $installDir "drivers\999") -Force | Out-Null
+                    New-Item -ItemType Directory -Path (Join-Path $installDir "drivers\666\dangofbt") -Force | Out-Null
+                    New-Item -ItemType Directory -Path (Split-Path -Parent $backupDriverFile) -Force | Out-Null
+                    [IO.File]::WriteAllText($backupDriverFile, "keep-unrecognized-backup", $utf8NoBomTest)
+
+                    $mk1 = & cmd.exe /c "mklink /J `"$juncManagedPath`" `"$juncTargetManaged`"" 2>&1
+                    Assert-Condition ($LASTEXITCODE -eq 0) "Failed to create managed driver junction: $($mk1 -join ' ')"
+                    $mk2 = & cmd.exe /c "mklink /J `"$juncBuildPath`" `"$juncTargetBuild`"" 2>&1
+                    Assert-Condition ($LASTEXITCODE -eq 0) "Failed to create build-dir junction: $($mk2 -join ' ')"
+                    $mk3 = & cmd.exe /c "mklink /J `"$juncNestedPath`" `"$juncTargetNested`"" 2>&1
+                    Assert-Condition ($LASTEXITCODE -eq 0) "Failed to create nested driver junction: $($mk3 -join ' ')"
+
+                    $juncLogPath = Join-Path $liveRoot "uninstall-junctions.log"
+                    $uninsJuncProc = Start-Process -FilePath $unins -ArgumentList @(
+                        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                        "/LOG=`"$juncLogPath`""
+                    ) -Wait -PassThru
+                    Assert-Condition ($uninsJuncProc.ExitCode -eq 0) "Junction safety uninstall must exit 0 (got $($uninsJuncProc.ExitCode))"
+                    $installedOnce = $false
+
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $juncTargetManaged "victim-managed.txt") -PathType Leaf) "Uninstall must not follow junction at {app}\drivers\999\dangofbt into external target"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $juncTargetBuild "dangofbt\victim-build.txt") -PathType Leaf) "Uninstall must not traverse junction at {app}\drivers\777 into external target"
+                    Assert-Condition (Test-Path -LiteralPath (Join-Path $juncTargetNested "victim-nested.txt") -PathType Leaf) "Uninstall must not follow nested junction inside {app}\drivers\666\dangofbt"
+                    Assert-Condition (Test-Path -LiteralPath $backupDriverFile -PathType Leaf) "Uninstall must preserve unrecognized {app}\drivers\backup\dangofbt folder"
+                    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\$buildA"))) "Uninstall must still remove legitimate managed {app}\drivers\$buildA"
+                    $juncLogText = [IO.File]::ReadAllText($juncLogPath)
+                    Assert-Condition ($juncLogText.Contains("Refusing to delete reparse point driver directory: $juncManagedPath")) "Uninstall log must record managed driver junction refusal"
+                    Assert-Condition ($juncLogText.Contains("Refusing to traverse reparse point under drivers directory: $juncBuildPath")) "Uninstall log must record build-dir junction refusal"
+                    Assert-Condition ($juncLogText.Contains("Refusing to delete driver directory containing a reparse point:")) "Uninstall log must record nested junction refusal"
+                    Assert-Condition ($juncLogText.Contains("Preserving unrecognized directory under drivers:")) "Uninstall log must record unrecognized driver folder preservation"
+                    Write-Host "Isolated live NTFS junction & unrecognized driver build-dir safety passed." -ForegroundColor Green
+                } finally {
+                    foreach ($jp in @($juncNestedPath, $juncManagedPath, $juncBuildPath)) {
+                        if ([IO.Directory]::Exists($jp)) {
+                            [IO.Directory]::Delete($jp, $false)
+                        }
+                    }
+                    if (Test-Path -LiteralPath $installDir) {
+                        Remove-Item -LiteralPath $installDir -Recurse -Force
+                    }
+                }
+
+                # 4n. Legacy [UninstallRun] RunOnceId: "UnregisterDangoFbtDriver" supersession:
+                #     compile a legacy installer with an old [UninstallRun] marker command sharing
+                #     RunOnceId: "UnregisterDangoFbtDriver", upgrade to setupA, uninstall, and
+                #     verify the old legacy command did NOT run while UnregisterSteamVrDriver DID run.
+                $legacySubRoot = Join-Path $liveRoot "setup-legacy"
+                $legacyStageApp = Join-Path $legacySubRoot $testAppName
+                $legacyMarkerFile = Join-Path $liveRoot "legacy-uninst-ran.txt"
+                New-Item -ItemType Directory -Path $legacyStageApp -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $legacyStageApp "$testAppName.exe"), "legacy-stub-exe", [Text.Encoding]::ASCII)
+                $legacyIssContent = @(
+                    '[Setup]',
+                    "AppId=$testAppId",
+                    "AppName=$testAppName",
+                    'AppVersion=26.11.0',
+                    "DefaultDirName={autopf}\$testAppName",
+                    'DisableProgramGroupPage=yes',
+                    'PrivilegesRequired=lowest',
+                    'ArchitecturesAllowed=x64compatible',
+                    'ArchitecturesInstallIn64BitMode=x64compatible',
+                    'DisableFinishedPage=yes',
+                    "OutputBaseFilename=$testAppName-legacy-setup",
+                    '',
+                    '[Files]',
+                    "Source: `"$testAppName\*`"; DestDir: `"{app}`"; Flags: ignoreversion recursesubdirs createallsubdirs",
+                    '',
+                    '[UninstallRun]',
+                    "Filename: `"{cmd}`"; Parameters: `"/c echo legacy-ran > `"`"$legacyMarkerFile`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Flags: runhidden waituntilterminated"
+                ) -join "`r`n"
+                $legacyIssPath = Join-Path $legacySubRoot "legacy.iss"
+                [IO.File]::WriteAllText($legacyIssPath, $legacyIssContent, [Text.UTF8Encoding]::new($true))
+                $legacyIsccOut = & $iscc "/O$legacySubRoot" $legacyIssPath 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    throw "ISCC failed to compile legacy RunOnceId test installer:`n$($legacyIsccOut -join "`n")"
+                }
+                $setupLegacy = Join-Path $legacySubRoot "$testAppName-legacy-setup.exe"
+
+                $legacyInstProc = Start-Process -FilePath $setupLegacy -ArgumentList @(
+                    '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    "/DIR=`"$installDir`""
+                ) -Wait -PassThru
+                Assert-Condition ($legacyInstProc.ExitCode -eq 0) "Legacy installer setup failed (exit $($legacyInstProc.ExitCode))"
+                $installedOnce = $true
+
+                $upgradeFromLegacyProc = Start-Process -FilePath $setupA -ArgumentList @(
+                    '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    "/DIR=`"$installDir`"", '/TASKS=steamvr_keep'
+                ) -Wait -PassThru
+                Assert-Condition ($upgradeFromLegacyProc.ExitCode -eq 0) "Upgrade from legacy installer to current setupA failed (exit $($upgradeFromLegacyProc.ExitCode))"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "unins001.exe"))) "Upgrade from legacy installer must append to unins000.dat rather than creating unins001.exe"
+
+                Seed-SandboxedUserData -ManifestTargetExe $installedExePath
+                [IO.File]::WriteAllText((Join-Path $liveOvrDir "appconfig.json"), (ConvertTo-Json -InputObject ([ordered]@{
+                    jsonid         = "AppConfig"
+                    manifest_paths = @((Join-Path $testConfigDir "steamvr-app.vrmanifest"))
+                }) -Depth 10), $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $liveVrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig"), '{"autolaunch":true}', $utf8NoBomTest)
+                if (Test-Path -LiteralPath $legacyMarkerFile) { Remove-Item -LiteralPath $legacyMarkerFile -Force }
+
+                $uninsSupersedeProc = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+                Assert-Condition ($uninsSupersedeProc.ExitCode -eq 0) "Uninstall after legacy upgrade failed (exit $($uninsSupersedeProc.ExitCode))"
+                $installedOnce = $false
+
+                Assert-Condition (-not (Test-Path -LiteralPath $legacyMarkerFile)) "Legacy [UninstallRun] RunOnceId: UnregisterDangoFbtDriver command must be superseded and NOT execute"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testConfigDir "steamvr-app.vrmanifest"))) "New UnregisterSteamVrDriver must execute after legacy upgrade and remove steamvr-app.vrmanifest"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $liveVrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig"))) "New UnregisterSteamVrDriver must execute after legacy upgrade and remove server vrappconfig"
+                $legacyAppCfgAfter = Get-Content -LiteralPath (Join-Path $liveOvrDir "appconfig.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+                Assert-Condition ($legacyAppCfgAfter.manifest_paths -is [array] -and $legacyAppCfgAfter.manifest_paths.Count -eq 0) "New UnregisterSteamVrDriver must remove manifest entry from appconfig.json after legacy upgrade"
+                Write-Host "Isolated live legacy [UninstallRun] RunOnceId supersession passed." -ForegroundColor Green
             } finally {
                 $unins = Join-Path $installDir "unins000.exe"
                 try {
-                    if ($installedOnce) {
-                        if (-not (Test-Path -LiteralPath $unins -PathType Leaf)) {
-                            throw "Expected isolated uninstaller not found: $unins"
-                        }
+                    if ($installedOnce -and (Test-Path -LiteralPath $unins -PathType Leaf)) {
                         $uninsProc = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
                         if ($uninsProc.ExitCode -ne 0) {
                             throw "Isolated test uninstall failed with exit code $($uninsProc.ExitCode)"
                         }
                     }
                 } finally {
-                    $regKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${testAppId}_is1"
-                    if (Test-Path -LiteralPath $regKey) {
-                        Remove-Item -LiteralPath $regKey -Recurse -Force -ErrorAction SilentlyContinue
+                    foreach ($regKey in @(
+                        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${testAppId}_is1",
+                        "HKCU:\Software\Classes\AppUserModelId\$testAppId",
+                        "HKCU:\Software\Classes\CLSID\$testClsid"
+                    )) {
+                        if (Test-Path -LiteralPath $regKey) {
+                            Remove-Item -LiteralPath $regKey -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                    foreach ($sandboxUserDir in @($testConfigDir, $testAppDataDir, $testLocalAppDataDir)) {
+                        if (Test-Path -LiteralPath $sandboxUserDir) {
+                            Remove-Item -LiteralPath $sandboxUserDir -Recurse -Force -ErrorAction SilentlyContinue
+                        }
                     }
                 }
             }
@@ -1354,6 +1961,7 @@ try {
             } else {
                 Remove-Item Env:VR_PATHREG_OVERRIDE -ErrorAction SilentlyContinue
             }
+            $env:DANGOFBT_CONFIG_DIR = $prevLiveConfigEnv
         }
     }
 } finally {

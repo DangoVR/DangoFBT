@@ -1247,7 +1247,15 @@ jobs:
             @{ Cm = "TaskSteamVrKeep"; Ftl = "installer-task-steamvr_keep" },
             @{ Cm = "TaskSteamVrInstall"; Ftl = "installer-task-steamvr_install" },
             @{ Cm = "TaskFirewall"; Ftl = "installer-task-firewall" },
-            @{ Cm = "TaskEsp"; Ftl = "installer-task-esp" }
+            @{ Cm = "TaskEsp"; Ftl = "installer-task-esp" },
+            @{ Cm = "UninstallOptionsTitle"; Ftl = "installer-uninstall-title" },
+            @{ Cm = "UninstallOptionsDesc"; Ftl = "installer-uninstall-desc" },
+            @{ Cm = "UninstallPurgeDataLabel"; Ftl = "installer-uninstall-purge-label" },
+            @{ Cm = "UninstallPurgeDataHint"; Ftl = "installer-uninstall-purge-hint" },
+            @{ Cm = "UninstallRemoveFirewallLabel"; Ftl = "installer-uninstall-firewall-label" },
+            @{ Cm = "UninstallRemoveFirewallHint"; Ftl = "installer-uninstall-firewall-hint" },
+            @{ Cm = "UninstallContinueButton"; Ftl = "installer-uninstall-continue" },
+            @{ Cm = "UninstallPurgeConfirm"; Ftl = "installer-uninstall-purge-confirm" }
           )
           $enMsgs = Read-TrustedInstallerFtl "en"
           $langLines = [System.Collections.Generic.List[string]]::new()
@@ -1266,6 +1274,9 @@ jobs:
             $locMsgs = if ($entry.Ftl -eq "en") { $enMsgs } else { Read-TrustedInstallerFtl $entry.Ftl }
             foreach ($m in $taskMap) {
               $txt = if ($locMsgs.ContainsKey($m.Ftl)) { $locMsgs[$m.Ftl] } else { $enMsgs[$m.Ftl] }
+              if ([string]::IsNullOrWhiteSpace($txt)) {
+                throw "Missing installer translation key '$($m.Ftl)' for locale '$($entry.Ftl)'"
+              }
               $cmLines.Add("$($entry.Inno).$($m.Cm)=$txt")
             }
           }
@@ -1279,6 +1290,7 @@ jobs:
           $issText = $issText.Replace("@Publisher@", $appPublisher)
           $issText = $issText.Replace("@DriverBuild@", $newDriverBuild)
           $issText = $issText.Replace("@DriverId@", $bundledDriverId)
+          $issText = $issText.Replace("@ConfigDirName@", "dangofbt")
           $issText = $issText.Replace("@Languages@", ($langLines -join "`r`n"))
           $issText = $issText.Replace("@CustomMessages@", ($cmLines -join "`r`n"))
           $issText = $issText.Replace("@SignDirectives@", "SignTool=dangofbt`r`nSignedUninstaller=yes")

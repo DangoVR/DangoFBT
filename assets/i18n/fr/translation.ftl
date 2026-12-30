@@ -2903,6 +2903,14 @@ installer-task-steamvr_keep = Conserver le pilote SteamVR existant inchangé (sa
 installer-task-steamvr_install = Installer / mettre à jour et activer le pilote { -bundled-driver-name } (désactive le pilote SlimeVR s'il est présent)
 installer-task-firewall = Ajouter / mettre à jour les exceptions du Pare-feu Windows
 installer-task-esp = Installer les pilotes USB pour ESP (capteurs Wi-Fi uniquement, inutiles avec un récepteur)
+installer-uninstall-title = Désinstaller { -app-name }
+installer-uninstall-desc = Choisissez les éléments supplémentaires à supprimer lors de la désinstallation de { -app-name }. Vos paramètres et données de calibration sont conservés par défaut.
+installer-uninstall-purge-label = Supprimer tous les paramètres personnels et les données de l'application
+installer-uninstall-purge-hint = Supprime les profils de calibration, les proportions corporelles, les modèles VRM, les extensions installées et les données locales dans :
+installer-uninstall-firewall-label = Supprimer les règles du pare-feu Windows de { -app-name }
+installer-uninstall-firewall-hint = Nécessite une confirmation administrateur. Refuser l'invite n'annulera pas la désinstallation.
+installer-uninstall-continue = Désinstaller
+installer-uninstall-purge-confirm = Voulez-vous vraiment supprimer définitivement tous les paramètres, profils de calibration, proportions corporelles, modèles VRM et extensions de { -app-name } ? Cette action est irréversible.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Effacer l'appairage

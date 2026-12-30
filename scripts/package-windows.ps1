@@ -1064,12 +1064,20 @@ $installerLanguages = @(
     @{ Inno = "hr";    Ftl = "hr-HR";   CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Croatian.isl" }
 )
 $taskMessageMap = @(
-    @{ Cm = "TaskGroupSteamVr";      Ftl = "installer-group-steamvr" },
-    @{ Cm = "TaskGroupSystem";       Ftl = "installer-group-system" },
-    @{ Cm = "TaskSteamVrKeep";       Ftl = "installer-task-steamvr_keep" },
-    @{ Cm = "TaskSteamVrInstall";    Ftl = "installer-task-steamvr_install" },
-    @{ Cm = "TaskFirewall";          Ftl = "installer-task-firewall" },
-    @{ Cm = "TaskEsp";               Ftl = "installer-task-esp" }
+    @{ Cm = "TaskGroupSteamVr";             Ftl = "installer-group-steamvr" },
+    @{ Cm = "TaskGroupSystem";              Ftl = "installer-group-system" },
+    @{ Cm = "TaskSteamVrKeep";              Ftl = "installer-task-steamvr_keep" },
+    @{ Cm = "TaskSteamVrInstall";           Ftl = "installer-task-steamvr_install" },
+    @{ Cm = "TaskFirewall";                 Ftl = "installer-task-firewall" },
+    @{ Cm = "TaskEsp";                      Ftl = "installer-task-esp" },
+    @{ Cm = "UninstallOptionsTitle";        Ftl = "installer-uninstall-title" },
+    @{ Cm = "UninstallOptionsDesc";         Ftl = "installer-uninstall-desc" },
+    @{ Cm = "UninstallPurgeDataLabel";      Ftl = "installer-uninstall-purge-label" },
+    @{ Cm = "UninstallPurgeDataHint";       Ftl = "installer-uninstall-purge-hint" },
+    @{ Cm = "UninstallRemoveFirewallLabel"; Ftl = "installer-uninstall-firewall-label" },
+    @{ Cm = "UninstallRemoveFirewallHint";  Ftl = "installer-uninstall-firewall-hint" },
+    @{ Cm = "UninstallContinueButton";      Ftl = "installer-uninstall-continue" },
+    @{ Cm = "UninstallPurgeConfirm";        Ftl = "installer-uninstall-purge-confirm" }
 )
 
 $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
@@ -1132,6 +1140,7 @@ $issContent = $issContent.Replace('@FileVersion@', $fileVersion)
 $issContent = $issContent.Replace('@Publisher@', $appPublisher)
 $issContent = $issContent.Replace('@DriverBuild@', $driverBuild)
 $issContent = $issContent.Replace('@DriverId@', $bundledDriverId)
+$issContent = $issContent.Replace('@ConfigDirName@', 'dangofbt')
 $issContent = $issContent.Replace('@Languages@', ($langLines -join "`r`n"))
 $issContent = $issContent.Replace('@CustomMessages@', ($cmLines -join "`r`n"))
 $issContent = $issContent.Replace("@SignDirectives@`r`n", $(if ($signDirectives) { "$signDirectives`r`n" } else { "" }))

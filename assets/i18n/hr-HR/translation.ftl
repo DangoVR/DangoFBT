@@ -2924,6 +2924,14 @@ installer-task-steamvr_keep = Zadrži postojeći SteamVR upravljački program ne
 installer-task-steamvr_install = Instaliraj / ažuriraj i omogući upravljački program { -bundled-driver-name } (onemogućuje upravljački program SlimeVR ako postoji)
 installer-task-firewall = Dodaj / ažuriraj iznimke Windows vatrozida
 installer-task-esp = Instaliraj USB upravljačke programe za ESP (samo za Wi-Fi trackere, nisu potrebni uz prijamnik)
+installer-uninstall-title = Deinstaliraj { -app-name }
+installer-uninstall-desc = Odaberite dodatne stavke za uklanjanje prilikom deinstalacije aplikacije { -app-name }. Vaše postavke i podaci kalibracije zadano se čuvaju.
+installer-uninstall-purge-label = Izbriši sve osobne postavke i podatke aplikacije
+installer-uninstall-purge-hint = Uklanja profile kalibracije, tjelesne proporcije, VRM modele, instalirane dodatke i lokalne podatke u:
+installer-uninstall-firewall-label = Ukloni pravila vatrozida sustava Windows za { -app-name }
+installer-uninstall-firewall-hint = Zahtijeva potvrdu administratora. Odbijanje upita neće prekinuti deinstalaciju.
+installer-uninstall-continue = Deinstaliraj
+installer-uninstall-purge-confirm = Jeste li sigurni da želite trajno izbrisati sve postavke, profile kalibracije, tjelesne proporcije, VRM modele i dodatke za { -app-name }? Ovu radnju nije moguće poništiti.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Obriši uparivanje

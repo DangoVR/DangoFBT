@@ -2823,6 +2823,14 @@ installer-task-steamvr_keep = 기존 SteamVR 드라이버 유지 (VR 실행 중�
 installer-task-steamvr_install = { -bundled-driver-name } 드라이버 설치 / 업데이트 및 활성화 (SlimeVR 드라이버가 있는 경우 비활성화)
 installer-task-firewall = Windows 방화벽 예외 추가 / 업데이트
 installer-task-esp = ESP USB 드라이버 설치 (Wi-Fi 트래커에만 필요, 수신기 사용 시 불필요)
+installer-uninstall-title = { -app-name } 제거
+installer-uninstall-desc = { -app-name } 제거 시 함께 삭제할 추가 항목을 선택하세요. 기본값으로 개인 설정과 보정 데이터는 유지됩니다.
+installer-uninstall-purge-label = 모든 개인 설정 및 앱 데이터 삭제
+installer-uninstall-purge-hint = 보정 프로필, 신체 비율, VRM 모델, 설치된 플러그인 및 다음 폴더의 로컬 데이터를 삭제합니다:
+installer-uninstall-firewall-label = { -app-name } Windows 방화벽 규칙 제거
+installer-uninstall-firewall-hint = 관리자 권한 확인이 필요합니다. 권한 요청을 거부해도 제거는 취소되지 않습니다.
+installer-uninstall-continue = 제거
+installer-uninstall-purge-confirm = 모든 { -app-name } 설정, 보정 프로필, 신체 비율, VRM 모델 및 플러그인을 영구적으로 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = 페어링 초기화

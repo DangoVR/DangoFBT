@@ -2986,6 +2986,14 @@ installer-task-steamvr_keep = الإبقاء على برنامج تشغيل Stea
 installer-task-steamvr_install = تثبيت / تحديث وتمكين برنامج تشغيل { -bundled-driver-name } (يعطّل برنامج تشغيل SlimeVR إن وُجد)
 installer-task-firewall = إضافة / تحديث استثناءات جدار حماية Windows
 installer-task-esp = تثبيت برامج تشغيل USB لأجهزة ESP (لأجهزة تعقب Wi-Fi فقط، ولا تلزم عند استخدام مستقبل)
+installer-uninstall-title = إزالة تثبيت { -app-name }
+installer-uninstall-desc = اختر أي عناصر إضافية تريد إزالتها عند إلغاء تثبيت { -app-name }. يتم الاحتفاظ بإعداداتك وبيانات المعايرة افتراضياً.
+installer-uninstall-purge-label = حذف جميع الإعدادات الشخصية وبيانات التطبيق
+installer-uninstall-purge-hint = يزيل ملفات المعايرة، نسب الجسم، نماذج VRM، الإضافات المثبتة، والبيانات المحلية في:
+installer-uninstall-firewall-label = إزالة قواعد جدار حماية Windows الخاصة بـ { -app-name }
+installer-uninstall-firewall-hint = يتطلب تأكيد صلاحيات المسؤول. لن يؤدي رفض الطلب إلى إلغاء عملية الإزالة.
+installer-uninstall-continue = إزالة التثبيت
+installer-uninstall-purge-confirm = هل أنت متأكد من أنك تريد حذف جميع إعدادات { -app-name } وملفات المعايرة ونسب الجسم ونماذج VRM والإضافات نهائياً؟ لا يمكن التراجع عن هذا الإجراء.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = مسح الاقتران

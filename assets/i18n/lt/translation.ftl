@@ -2949,6 +2949,14 @@ installer-task-steamvr_keep = Palikti esamą SteamVR tvarkyklę nepakeistą (sau
 installer-task-steamvr_install = Įdiegti / atnaujinti ir įjungti { -bundled-driver-name } tvarkyklę (išjungia SlimeVR tvarkyklę, jei ji yra)
 installer-task-firewall = Pridėti / atnaujinti Windows užkardos išimtis
 installer-task-esp = Įdiegti ESP USB tvarkykles (tik „Wi-Fi“ sekikliams, naudojant imtuvą nereikia)
+installer-uninstall-title = Pašalinti { -app-name }
+installer-uninstall-desc = Pasirinkite papildomus elementus, kuriuos norite pašalinti diegdami iš naujo ar šalinant { -app-name }. Numatytuoju atveju nustatymai ir kalibravimo duomenys išsaugomi.
+installer-uninstall-purge-label = Ištrinti visus asmeninius nustatymus ir programos duomenis
+installer-uninstall-purge-hint = Pašalina kalibravimo profilius, kūno proporcijas, VRM modelius, įdiegtus papildinius ir vietinius duomenis šiuose aplankuose:
+installer-uninstall-firewall-label = Pašalinti { -app-name } Windows užkardos taisykles
+installer-uninstall-firewall-hint = Reikalingas administratoriaus patvirtinimas. Atsisakius užklausos, šalinimas nebus atšauktas.
+installer-uninstall-continue = Pašalinti
+installer-uninstall-purge-confirm = Ar tikrai norite visam laikui ištrinti visus { -app-name } nustatymus, kalibravimo profilius, kūno proporcijas, VRM modelius ir papildinius? Šio veiksmo atšaukti nebegalima.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Išvalyti susiejimą

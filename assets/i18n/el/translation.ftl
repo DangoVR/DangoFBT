@@ -2913,6 +2913,14 @@ installer-task-steamvr_keep = Διατήρηση του υπάρχοντος π�
 installer-task-steamvr_install = Εγκατάσταση / ενημέρωση και ενεργοποίηση του προγράμματος οδήγησης { -bundled-driver-name } (απενεργοποιεί το πρόγραμμα οδήγησης SlimeVR εάν υπάρχει)
 installer-task-firewall = Προσθήκη / ενημέρωση εξαιρέσεων του Τείχους προστασίας των Windows
 installer-task-esp = Εγκατάσταση οδηγών USB για ESP (μόνο για ανιχνευτές Wi-Fi, δεν χρειάζονται με δέκτη)
+installer-uninstall-title = Απεγκατάσταση του { -app-name }
+installer-uninstall-desc = Επιλέξτε τυχόν επιπλέον στοιχεία που θέλετε να αφαιρεθούν κατά την απεγκατάσταση του { -app-name }. Οι ρυθμίσεις και τα δεδομένα βαθμονόμησης διατηρούνται από προεπιλογή.
+installer-uninstall-purge-label = Διαγραφή όλων των προσωπικών ρυθμίσεων και δεδομένων εφαρμογής
+installer-uninstall-purge-hint = Αφαιρεί προφίλ βαθμονόμησης, αναλογίες σώματος, μοντέλα VRM, εγκατεστημένα πρόσθετα και τοπικά δεδομένα σε:
+installer-uninstall-firewall-label = Αφαίρεση κανόνων Τείχους προστασίας των Windows του { -app-name }
+installer-uninstall-firewall-hint = Απαιτεί επιβεβαίωση διαχειριστή. Η απόρριψη του αιτήματος δεν ακυρώνει την απεγκατάσταση.
+installer-uninstall-continue = Απεγκατάσταση
+installer-uninstall-purge-confirm = Είστε βέβαιοι ότι θέλετε να διαγράψετε οριστικά όλες τις ρυθμίσεις, τα προφίλ βαθμονόμησης, τις αναλογίες σώματος, τα μοντέλα VRM και τα πρόσθετα του { -app-name }; Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Εκκαθάριση σύζευξης

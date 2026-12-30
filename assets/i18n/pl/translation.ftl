@@ -2919,6 +2919,14 @@ installer-task-steamvr_keep = Zachowaj istniejący sterownik SteamVR bez zmian (
 installer-task-steamvr_install = Zainstaluj / zaktualizuj i włącz sterownik { -bundled-driver-name } (wyłącza sterownik SlimeVR, jeśli jest obecny)
 installer-task-firewall = Dodaj / zaktualizuj wyjątki Zapory systemu Windows
 installer-task-esp = Zainstaluj sterowniki USB dla ESP (tylko do trackerów Wi-Fi, zbędne przy korzystaniu z odbiornika)
+installer-uninstall-title = Odinstaluj { -app-name }
+installer-uninstall-desc = Wybierz dodatkowe elementy do usunięcia podczas odinstalowywania { -app-name }. Ustawienia i dane kalibracji są domyślnie zachowywane.
+installer-uninstall-purge-label = Usuń wszystkie osobiste ustawienia i dane aplikacji
+installer-uninstall-purge-hint = Usuwa profile kalibracji, proporcje ciała, modele VRM, zainstalowane wtyczki oraz dane lokalne w:
+installer-uninstall-firewall-label = Usuń reguły Zapory systemu Windows dla { -app-name }
+installer-uninstall-firewall-hint = Wymaga potwierdzenia administratora. Odrzucenie monitu nie przerwie odinstalowywania.
+installer-uninstall-continue = Odinstaluj
+installer-uninstall-purge-confirm = Czy na pewno chcesz trwale usunąć wszystkie ustawienia, profile kalibracji, proporcje ciała, modele VRM i wtyczki aplikacji { -app-name }? Tej operacji nie można cofnąć.
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Wyczyść parowanie
