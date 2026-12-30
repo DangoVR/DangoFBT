@@ -23,6 +23,7 @@ PACKAGE_WIN_PS1 = REPO_ROOT / "scripts" / "package-windows.ps1"
 PACKAGE_ANDROID_PS1 = REPO_ROOT / "scripts" / "package-android.ps1"
 PACKAGE_IPADOS_SH = REPO_ROOT / "scripts" / "package-ipados.sh"
 PACKAGE_SERVER_SH = REPO_ROOT / "scripts" / "package-server.sh"
+STEAMVR_DRIVER_SH = REPO_ROOT / "scripts" / "steamvr-driver.sh"
 INSTALLER_ISS = REPO_ROOT / "packaging" / "windows" / "installer.iss"
 
 TEST_KEY_A = base64.b64encode(bytes(range(32))).decode("ascii")
@@ -930,7 +931,7 @@ class TestMobileBuilds(unittest.TestCase):
 
 class TestIpadosAndServerAndSyntax(unittest.TestCase):
     def test_bash_syntax(self) -> None:
-        for script in (PACKAGE_SH, PACKAGE_IPADOS_SH, PACKAGE_SERVER_SH):
+        for script in (PACKAGE_SH, PACKAGE_IPADOS_SH, PACKAGE_SERVER_SH, STEAMVR_DRIVER_SH):
             with self.subTest(script=script.name):
                 res = subprocess.run(["bash", "-n", str(script)], text=True, capture_output=True)
                 self.assertEqual(res.returncode, 0, res.stderr)
@@ -1105,6 +1106,1609 @@ printf '%s\\n' '{artifact_msg}'
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertEqual(res.stdout.strip(), expected)
+
+
+class TestSteamVrDriverUninstall(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_json(self, path: Path, payload: object) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return path
+
+    def _create_fake_exe(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_stub_executable(path, "#!/bin/sh\nexit 0\n")
+        return path
+
+    def _create_driver_dir(self, path: Path, driver_name: str) -> Path:
+        self._write_json(path / "driver.vrdrivermanifest", {"name": driver_name})
+        return path
+
+    def _create_vrmanifest(
+        self,
+        path: Path,
+        app_key: str,
+        binary_linux: str | None = None,
+        binary_windows: str | None = None,
+    ) -> Path:
+        app: dict[str, object] = {
+            "app_key": app_key,
+            "launch_type": "binary",
+            "is_dashboard_overlay": True,
+        }
+        if binary_linux is not None:
+            app["binary_path_linux"] = binary_linux
+        if binary_windows is not None:
+            app["binary_path_windows"] = binary_windows
+        return self._write_json(path, {"source": "builtin", "applications": [app]})
+
+    def _create_stub_vrpathreg(self, runtime_dir: Path, log_file: Path) -> Path:
+        vrpathreg = runtime_dir / "bin" / "linux64" / "vrpathreg"
+        vrpathreg.parent.mkdir(parents=True, exist_ok=True)
+        write_stub_executable(
+            vrpathreg,
+            f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+log_file = Path({str(log_file)!r})
+with log_file.open("a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+
+if len(sys.argv) == 3 and sys.argv[1] == "removedriver":
+    target = sys.argv[2]
+    vrpath = Path(os.environ["VR_PATHREG_OVERRIDE"])
+    data = json.loads(vrpath.read_text(encoding="utf-8-sig"))
+    data["external_drivers"] = [p for p in data.get("external_drivers", []) if p != target]
+    vrpath.write_text(json.dumps(data, indent=3) + "\\n", encoding="utf-8")
+""",
+        )
+        return vrpathreg
+
+    def _run_uninstall(
+        self,
+        script_path: Path,
+        args: list[str],
+        *,
+        openvrpaths: Path,
+        xdg_config_home: Path,
+        home_dir: Path,
+        extra_env: dict[str, str] | None = None,
+        cwd: Path = REPO_ROOT,
+    ) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        for var in (
+            "DANGOFBT_CONFIG_DIR",
+            "SLIMEVR_CONFIG_DIR",
+            "DANGOFBT_STEAMVR_CONFIG_DIR",
+            "SLIMEVR_STEAMVR_CONFIG_DIR",
+        ):
+            env.pop(var, None)
+        env.update(
+            {
+                "HOME": str(home_dir),
+                "XDG_CONFIG_HOME": str(xdg_config_home),
+                "VR_PATHREG_OVERRIDE": str(openvrpaths),
+                "DANGOFBT_DISABLE_IPC": "1",
+            }
+        )
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["bash", str(script_path), "uninstall", *args],
+            cwd=cwd,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_uninstall_multi_instance_preserves_other_live_instance_and_third_party(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_rt = self.tmp / "steamvr-runtime"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        vrpathreg_log = self.tmp / "vrpathreg.log"
+        self._create_stub_vrpathreg(steamvr_rt, vrpathreg_log)
+
+        app1_dir = self.tmp / "app1"
+        app1_exe = self._create_fake_exe(app1_dir / "DangoFBT")
+        app1_drv = self._create_driver_dir(app1_dir / "drivers" / "dangofbt", "dangofbt")
+        app1_dash = self._create_vrmanifest(
+            app1_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+            binary_windows="DangoFBT.exe",
+        )
+
+        app2_dir = self.tmp / "app2"
+        app2_exe = self._create_fake_exe(app2_dir / "DangoFBT")
+        app2_drv = self._create_driver_dir(app2_dir / "drivers" / "dangofbt", "dangofbt")
+
+        oyasumi_manifest = self._create_vrmanifest(
+            self.tmp / "thirdparty" / "OyasumiVR" / "manifest.vrmanifest",
+            "co.raphii.oyasumivr",
+            binary_linux="/opt/OyasumiVR/OyasumiVR",
+        )
+        slimevr_manifest = self._create_vrmanifest(
+            self.tmp / "thirdparty" / "SlimeVR" / "manifest.vrmanifest",
+            "slimevr.server",
+            binary_linux="/opt/SlimeVR/slimevr",
+        )
+        official_drv = self._create_driver_dir(self.tmp / "thirdparty" / "SlimeVR" / "drivers" / "slimevr", "slimevr")
+
+        cfg1_dir = self.tmp / "cfg1"
+        cfg2_dir = self.tmp / "cfg2"
+        cfg1_server = self._create_vrmanifest(
+            cfg1_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        cfg2_server = self._create_vrmanifest(
+            cfg2_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app2_exe),
+        )
+        cfg1_bindings = self._create_vrmanifest(
+            cfg1_dir / "bindings-provider" / "manifest.vrmanifest",
+            "dev.dangovr.dangofbt.bindings-provider",
+            binary_linux=str(app1_exe),
+        )
+        missing_legacy = xdg_cfg / "slimevr-rust" / "steamvr-app.vrmanifest"
+
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [str(steamvr_rt)],
+                "external_drivers": [str(app1_drv), str(app2_drv), str(official_drv)],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {
+                "driver_dangofbt": {"enable": True},
+                "driver_slimevr": {"enable": False},
+            },
+        )
+        appconfig_file = self._write_json(
+            steamvr_cfg / "appconfig.json",
+            {
+                "jsonid": "AppConfig",
+                "extra_key": "preserve-me",
+                "manifest_paths": [
+                    str(oyasumi_manifest),
+                    str(slimevr_manifest),
+                    str(app1_dash),
+                    str(cfg1_server),
+                    str(cfg2_server),
+                    str(cfg1_bindings),
+                    str(missing_legacy),
+                ],
+            },
+        )
+
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        vrcfg_server = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        vrcfg_dash = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.dashboard.vrappconfig", {"autolaunch": False})
+        vrcfg_bindings = self._write_json(
+            vrapp_dir / "dev.dangovr.dangofbt.bindings-provider.vrappconfig", {"autolaunch": False}
+        )
+        vrcfg_legacy = self._write_json(vrapp_dir / "io.slimevr-rust.server.vrappconfig", {"autolaunch": True})
+        vrcfg_oyasumi = self._write_json(vrapp_dir / "co.raphii.oyasumivr.vrappconfig", {"autolaunch": True})
+        vrcfg_slimevr = self._write_json(vrapp_dir / "slimevr.server.vrappconfig", {"autolaunch": True})
+
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{app2_exe}\" --minimized\n",
+            encoding="utf-8",
+        )
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg1_dir), "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        # vrpathreg removed only app1's driver; app2 and official SlimeVR survived.
+        vrpath_after = json.loads(vrpath_file.read_text(encoding="utf-8"))
+        self.assertEqual(vrpath_after["external_drivers"], [str(app2_drv), str(official_drv)])
+        self.assertEqual(vrpathreg_log.read_text(encoding="utf-8").strip(), f"removedriver {app1_drv}")
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertTrue(settings_after["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr"]["enable"])
+
+        # appconfig.json preserved OyasumiVR, official SlimeVR, and app2's live manifest.
+        appcfg_after = json.loads(appconfig_file.read_text(encoding="utf-8"))
+        self.assertEqual(appcfg_after["extra_key"], "preserve-me")
+        self.assertEqual(
+            appcfg_after["manifest_paths"],
+            [str(oyasumi_manifest), str(slimevr_manifest), str(cfg2_server)],
+        )
+
+        # Server vrappconfig survived (still claimed by live app2), third-party survived, removed/dangling cleaned.
+        self.assertTrue(vrcfg_server.is_file())
+        self.assertTrue(vrcfg_oyasumi.is_file())
+        self.assertTrue(vrcfg_slimevr.is_file())
+        self.assertFalse(vrcfg_dash.exists())
+        self.assertFalse(vrcfg_bindings.exists())
+        self.assertFalse(vrcfg_legacy.exists())
+
+        # Local manifest for app1 removed; app2's manifest and XDG autostart survived.
+        self.assertFalse(cfg1_server.exists())
+        self.assertTrue(cfg2_server.is_file())
+        self.assertTrue(desktop_file.is_file())
+
+    def test_uninstall_final_instance_with_drivers_keep_marker(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = xdg_cfg / "dangofbt"
+
+        app_dir = self.tmp / "installed-app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_script = app_dir / "steamvr-driver.sh"
+        shutil.copy2(STEAMVR_DRIVER_SH, app_script)
+        app_script.chmod(0o755)
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        (app_dir / "drivers" / "keep").write_text("keep\n", encoding="utf-8")
+        app_dash = self._create_vrmanifest(
+            app_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        local_server = self._create_vrmanifest(
+            cfg_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app_exe),
+        )
+        local_bindings = self._create_vrmanifest(
+            cfg_dir / "bindings-provider" / "manifest.vrmanifest",
+            "dev.dangovr.dangofbt.bindings-provider",
+            binary_linux=str(app_exe),
+        )
+        oyasumi_manifest = self._create_vrmanifest(
+            self.tmp / "OyasumiVR" / "manifest.vrmanifest",
+            "co.raphii.oyasumivr",
+            binary_linux="/opt/OyasumiVR/OyasumiVR",
+        )
+
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [],
+                "external_drivers": [str(app_drv)],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {
+                "driver_dangofbt": {"enable": True},
+                "driver_slimevr": {"enable": False},
+            },
+        )
+        appconfig_file = self._write_json(
+            steamvr_cfg / "appconfig.json",
+            {
+                "manifest_paths": [
+                    str(oyasumi_manifest),
+                    str(app_dash),
+                    str(local_server),
+                    str(local_bindings),
+                ]
+            },
+        )
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        matched_vrcfgs = [
+            self._write_json(vrapp_dir / f"{key}.vrappconfig", {"autolaunch": True})
+            for key in (
+                "dev.dangovr.dangofbt.server",
+                "dev.dangovr.dangofbt.dashboard",
+                "dev.dangovr.dangofbt.bindings-provider",
+            )
+        ]
+        unclaimed_legacy_vrcfg = self._write_json(
+            vrapp_dir / "io.slimevr-rust.server.vrappconfig", {"autolaunch": True}
+        )
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{app_exe}\" --autostart\n",
+            encoding="utf-8",
+        )
+
+        # Omit --target-exe and --config-dir to also verify default inference beside script & XDG config dir.
+        res = self._run_uninstall(
+            app_script,
+            ["--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        # Driver registration and steamvr.vrsettings must stay untouched because drivers/keep exists.
+        self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [str(app_drv)])
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertTrue(settings_after["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr"]["enable"])
+
+        # Auto-launch, manifests, matched vrappconfigs, and XDG autostart must still be cleaned,
+        # while unclaimed legacy io.slimevr-rust.server.vrappconfig stays untouched.
+        self.assertEqual(
+            json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"],
+            [str(oyasumi_manifest)],
+        )
+        for vrcfg in matched_vrcfgs:
+            self.assertFalse(vrcfg.exists(), f"{vrcfg.name} should have been removed")
+        self.assertTrue(unclaimed_legacy_vrcfg.is_file())
+        self.assertFalse(local_server.exists())
+        self.assertFalse(desktop_file.exists())
+
+        # Remove the keep marker and verify explicit --keep-driver behaves identically.
+        (app_dir / "drivers" / "keep").unlink()
+        self._create_vrmanifest(local_server, "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+        self._write_json(appconfig_file, {"manifest_paths": [str(oyasumi_manifest), str(local_server)]})
+        self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec={app_exe}\n",
+            encoding="utf-8",
+        )
+
+        res_flag = self._run_uninstall(
+            app_script,
+            ["--keep-driver", "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res_flag.returncode, 0, res_flag.stderr + res_flag.stdout)
+        self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [str(app_drv)])
+        settings_flag = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertTrue(settings_flag["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_flag["driver_slimevr"]["enable"])
+        self.assertEqual(
+            json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"],
+            [str(oyasumi_manifest)],
+        )
+        self.assertFalse((vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig").exists())
+        self.assertFalse(local_server.exists())
+        self.assertFalse(desktop_file.exists())
+
+    def test_uninstall_fallback_openvrpaths_and_restore_official_without_vrpathreg(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        missing_legacy_drv = self.tmp / "deleted-install" / "drivers" / "slimevr_rust"
+        official_drv = self._create_driver_dir(self.tmp / "slimevr" / "drivers" / "slimevr", "slimevr")
+
+        # Point runtime at a directory without vrpathreg (and also test non-executable vrpathreg).
+        broken_rt = self.tmp / "partial-steamvr"
+        non_exec_vrpathreg = broken_rt / "bin" / "linux64" / "vrpathreg"
+        non_exec_vrpathreg.parent.mkdir(parents=True, exist_ok=True)
+        non_exec_vrpathreg.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        non_exec_vrpathreg.chmod(0o644)
+
+        self._write_json(
+            vrpath_file,
+            {
+                "version": 1,
+                "jsonid": "vrpathreg",
+                "config": [str(steamvr_cfg)],
+                "runtime": [str(broken_rt)],
+                "external_drivers": [str(app_drv), str(missing_legacy_drv), str(official_drv)],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {
+                "driver_dangofbt": {"enable": True},
+                "driver_slimevr_rust": {"enable": True},
+                "driver_slimevr": {"enable": False, "blocked_by_safe_mode": True},
+            },
+        )
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        vrpath_after = json.loads(vrpath_file.read_text(encoding="utf-8"))
+        self.assertEqual(vrpath_after["version"], 1)
+        self.assertEqual(vrpath_after["jsonid"], "vrpathreg")
+        self.assertEqual(vrpath_after["external_drivers"], [str(official_drv)])
+
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertFalse(settings_after["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr_rust"]["enable"])
+        self.assertTrue(settings_after["driver_slimevr"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr"]["blocked_by_safe_mode"])
+
+    def test_uninstall_missing_steamvr_exits_zero_and_cleans_local_and_xdg(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        missing_vrpath = self.tmp / "no-steamvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app1_dir = self.tmp / "Dango FBT App 1"
+        app1_exe = self._create_fake_exe(app1_dir / "DangoFBT")
+        app2_dir = self.tmp / "app2"
+        app2_exe = self._create_fake_exe(app2_dir / "DangoFBT")
+
+        # Case 1: local manifest and XDG desktop match target-exe -> both removed, exit 0.
+        local_manifest = self._create_vrmanifest(
+            cfg_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{app1_exe}\" --minimized\n",
+            encoding="utf-8",
+        )
+
+        res1 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=missing_vrpath,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res1.returncode, 0, res1.stderr + res1.stdout)
+        self.assertFalse(missing_vrpath.exists())
+        self.assertFalse(local_manifest.exists())
+        self.assertFalse(desktop_file.exists())
+
+        # Case 2: local manifest and XDG desktop point to another live binary -> both preserved.
+        self._create_vrmanifest(
+            local_manifest,
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app2_exe),
+        )
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec={app2_exe} --minimized\n",
+            encoding="utf-8",
+        )
+
+        res2 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir)],
+            openvrpaths=missing_vrpath,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+        self.assertTrue(local_manifest.is_file())
+        self.assertTrue(desktop_file.is_file())
+
+        # Case 3: dead/non-existent binary in local manifest and XDG desktop -> both cleaned.
+        dead_exe = self.tmp / "removed-somewhere" / "DangoFBT"
+        self._create_vrmanifest(
+            local_manifest,
+            "io.slimevr-rust.server",
+            binary_linux=str(dead_exe),
+        )
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec={dead_exe}\n",
+            encoding="utf-8",
+        )
+
+        res3 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir)],
+            openvrpaths=missing_vrpath,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr + res3.stdout)
+        self.assertFalse(local_manifest.exists())
+        self.assertFalse(desktop_file.exists())
+
+    def test_uninstall_preserves_nested_portable_third_party_and_outside_symlinks(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg1"
+
+        app_dir = self.tmp / "app1"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        app_build_drv = self._create_driver_dir(app_dir / "drivers" / "26.12.0-beta.2" / "dangofbt", "dangofbt")
+        app_dash = self._create_vrmanifest(
+            app_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+
+        # Nested portable DangoFBT instance inside <app_dir>/portable/
+        portable_dir = app_dir / "portable"
+        portable_exe = self._create_fake_exe(portable_dir / "DangoFBT")
+        portable_drv = self._create_driver_dir(portable_dir / "drivers" / "dangofbt", "dangofbt")
+        portable_dash = self._create_vrmanifest(
+            portable_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        portable_server = self._create_vrmanifest(
+            portable_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(portable_exe),
+        )
+
+        # Nested third-party manifests inside <app_dir>/thirdparty/
+        nested_oyasumi = self._create_vrmanifest(
+            app_dir / "thirdparty" / "oyasumi.vrmanifest",
+            "co.raphii.oyasumivr",
+            binary_linux="/opt/OyasumiVR/OyasumiVR",
+        )
+        nested_slimevr = self._create_vrmanifest(
+            app_dir / "thirdparty" / "slimevr.vrmanifest",
+            "slimevr.server",
+            binary_linux="/opt/SlimeVR/slimevr",
+        )
+
+        # Symlinks inside <app_dir> pointing to an external live instance outside <app_dir>
+        outside_dir = self.tmp / "outside-app"
+        outside_exe = self._create_fake_exe(outside_dir / "DangoFBT")
+        outside_drv = self._create_driver_dir(outside_dir / "drivers" / "dangofbt", "dangofbt")
+        outside_dash = self._create_vrmanifest(
+            outside_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        symlink_outside_drv = app_dir / "drivers" / "ext-link" / "dangofbt"
+        symlink_outside_drv.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(outside_drv, symlink_outside_drv)
+        symlink_outside_manifest = app_dir / "outside-dashboard.vrmanifest"
+        os.symlink(outside_dash, symlink_outside_manifest)
+        symlink_outside_exe = app_dir / "outside-exe-link"
+        os.symlink(outside_exe, symlink_outside_exe)
+        symlink_exe_server = self._create_vrmanifest(
+            self.tmp / "cfg-outside" / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(symlink_outside_exe),
+        )
+
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [],
+                "external_drivers": [
+                    str(app_drv),
+                    str(app_build_drv),
+                    str(portable_drv),
+                    str(symlink_outside_drv),
+                ],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {
+                "driver_dangofbt": {"enable": True},
+                "driver_slimevr": {"enable": False},
+            },
+        )
+        appconfig_file = self._write_json(
+            steamvr_cfg / "appconfig.json",
+            {
+                "manifest_paths": [
+                    str(app_dash),
+                    str(portable_dash),
+                    str(portable_server),
+                    str(nested_oyasumi),
+                    str(nested_slimevr),
+                    str(symlink_outside_manifest),
+                    str(symlink_exe_server),
+                ]
+            },
+        )
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        vrcfg_dash = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.dashboard.vrappconfig", {"autolaunch": True})
+        vrcfg_server = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{portable_exe}\" --minimized\n",
+            encoding="utf-8",
+        )
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        # Direct drivers for app_dir (unversioned + versioned build) removed; nested portable + outside symlink preserved.
+        vrpath_after = json.loads(vrpath_file.read_text(encoding="utf-8"))
+        self.assertEqual(vrpath_after["external_drivers"], [str(portable_drv), str(symlink_outside_drv)])
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertTrue(settings_after["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr"]["enable"])
+
+        # Only app_dir's own managed dashboard manifest removed; nested portable, third-party, and outside symlinks survive.
+        appcfg_after = json.loads(appconfig_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            appcfg_after["manifest_paths"],
+            [
+                str(portable_dash),
+                str(portable_server),
+                str(nested_oyasumi),
+                str(nested_slimevr),
+                str(symlink_outside_manifest),
+                str(symlink_exe_server),
+            ],
+        )
+        self.assertTrue(vrcfg_dash.is_file())
+        self.assertTrue(vrcfg_server.is_file())
+        self.assertTrue(desktop_file.is_file())
+
+        # Also verify XDG autostart pointing to the symlink inside <app_dir> resolving outside survives.
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{symlink_outside_exe}\"\n",
+            encoding="utf-8",
+        )
+        res2 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+        self.assertTrue(desktop_file.is_file())
+
+    def test_uninstall_vrappconfig_requires_positive_evidence_and_local_live_veto(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app1_exe = self._create_fake_exe(self.tmp / "app1" / "DangoFBT")
+        app2_exe = self._create_fake_exe(self.tmp / "app2" / "DangoFBT")
+        self._write_json(
+            vrpath_file,
+            {"config": [str(steamvr_cfg)], "runtime": [], "external_drivers": []},
+        )
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        vrcfg_server = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        vrcfg_legacy = self._write_json(vrapp_dir / "io.slimevr-rust.server.vrappconfig", {"autolaunch": True})
+        vrcfg_bindings = self._write_json(
+            vrapp_dir / "dev.dangovr.dangofbt.bindings-provider.vrappconfig", {"autolaunch": False}
+        )
+        appconfig_file = steamvr_cfg / "appconfig.json"
+
+        # Case 1: missing, empty, {}, and manifest_paths:[] appconfig.json with no local manifest preserve all vrappconfigs.
+        for label, content in (
+            ("missing", None),
+            ("empty", ""),
+            ("empty-obj", "{}\n"),
+            ("empty-list", '{"manifest_paths": []}\n'),
+        ):
+            with self.subTest(appconfig=label):
+                if content is None:
+                    appconfig_file.unlink(missing_ok=True)
+                else:
+                    appconfig_file.write_text(content, encoding="utf-8")
+                res = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+                    openvrpaths=vrpath_file,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                self.assertTrue(vrcfg_server.is_file())
+                self.assertTrue(vrcfg_legacy.is_file())
+                self.assertTrue(vrcfg_bindings.is_file())
+
+        # Case 2: local steamvr-app.vrmanifest points to live app2 -> vetoes deleting server & bindings vrappconfig
+        # even when appconfig.json removes an old app1 server manifest.
+        local_manifest = self._create_vrmanifest(
+            cfg_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app2_exe),
+        )
+        stale_app1_server = self._create_vrmanifest(
+            self.tmp / "old-cfg" / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        # Real bindings-provider manifest has no binary_path_linux.
+        cfg_bindings = self._create_vrmanifest(
+            cfg_dir / "bindings-provider" / "manifest.vrmanifest",
+            "dev.dangovr.dangofbt.bindings-provider",
+        )
+        self._write_json(appconfig_file, {"manifest_paths": [str(stale_app1_server), str(cfg_bindings)]})
+
+        res_veto = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res_veto.returncode, 0, res_veto.stderr + res_veto.stdout)
+        self.assertTrue(local_manifest.is_file())
+        self.assertEqual(json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"], [str(cfg_bindings)])
+        self.assertTrue(vrcfg_server.is_file())
+        self.assertTrue(vrcfg_bindings.is_file())
+        self.assertTrue(vrcfg_legacy.is_file())
+
+        # Case 3: matching local manifest with empty appconfig.json deletes only server vrappconfig, preserving legacy.
+        self._create_vrmanifest(
+            local_manifest,
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        appconfig_file.write_text("", encoding="utf-8")
+        res_local = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res_local.returncode, 0, res_local.stderr + res_local.stdout)
+        self.assertFalse(local_manifest.exists())
+        self.assertFalse(vrcfg_server.exists())
+        self.assertTrue(vrcfg_legacy.is_file())
+        self.assertTrue(vrcfg_bindings.is_file())
+
+    def test_uninstall_corrupt_openvrpaths_and_vrsettings_preserved_and_cleans_local(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+        app_exe = self._create_fake_exe(self.tmp / "app" / "DangoFBT")
+        settings_file = steamvr_cfg / "steamvr.vrsettings"
+        local_manifest = cfg_dir / "steamvr-app.vrmanifest"
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+
+        cases = [
+            (
+                "non-string-runtime-and-corrupt-vrsettings",
+                json.dumps({"runtime": [123], "config": [str(steamvr_cfg)], "external_drivers": [456]}) + "\n",
+                "{corrupt-settings-json\n",
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            ),
+            (
+                "whitespace-vrsettings",
+                json.dumps({"runtime": [123], "config": [str(steamvr_cfg)], "external_drivers": []}) + "\n",
+                "   \n\t\n",
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            ),
+            (
+                "invalid-openvrpaths-json",
+                "{{{not-valid-json\n",
+                '{"driver_dangofbt": {"enable": true}}\n',
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            ),
+            (
+                "invalid-openvrpaths-json-keep-driver",
+                "{{{not-valid-json\n",
+                '{"driver_dangofbt": {"enable": true}}\n',
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+            ),
+            (
+                "scalar-string-collections",
+                json.dumps({"runtime": "/opt/steamvr", "config": str(steamvr_cfg), "external_drivers": "/opt/drv"}) + "\n",
+                '{"driver_dangofbt": {"enable": true}}\n',
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            ),
+        ]
+
+        for label, vrpath_bytes, settings_bytes, args in cases:
+            with self.subTest(case=label):
+                vrpath_file.parent.mkdir(parents=True, exist_ok=True)
+                vrpath_file.write_text(vrpath_bytes, encoding="utf-8")
+                settings_file.parent.mkdir(parents=True, exist_ok=True)
+                settings_file.write_text(settings_bytes, encoding="utf-8")
+                self._create_vrmanifest(local_manifest, "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+                desktop_file.parent.mkdir(parents=True, exist_ok=True)
+                desktop_file.write_text(
+                    f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{app_exe}\"\n",
+                    encoding="utf-8",
+                )
+
+                res = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    args,
+                    openvrpaths=vrpath_file,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                self.assertEqual(vrpath_file.read_text(encoding="utf-8"), vrpath_bytes)
+                self.assertEqual(settings_file.read_text(encoding="utf-8"), settings_bytes)
+                self.assertNotIn("Updated SteamVR driver settings.", res.stdout)
+                self.assertFalse(local_manifest.exists())
+                self.assertFalse(desktop_file.exists())
+
+    def test_uninstall_atomic_writes_preserve_symlinks(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        real_dir = self.tmp / "real-configs"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        openvr_dir = self.tmp / "openvr"
+        cfg_dir = self.tmp / "cfg"
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        official_drv = self._create_driver_dir(self.tmp / "slimevr" / "drivers" / "slimevr", "slimevr")
+        app_dash = self._create_vrmanifest(
+            app_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        oyasumi = self._create_vrmanifest(
+            self.tmp / "oyasumi" / "manifest.vrmanifest",
+            "co.raphii.oyasumivr",
+            binary_linux="/opt/oyasumi",
+        )
+
+        real_vrpath = self._write_json(
+            real_dir / "openvrpaths.vrpath",
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [],
+                "external_drivers": [str(app_drv), str(official_drv)],
+            },
+        )
+        real_settings = self._write_json(
+            real_dir / "steamvr.vrsettings",
+            {
+                "driver_dangofbt": {"enable": True},
+                "driver_slimevr": {"enable": False},
+            },
+        )
+        real_appconfig = self._write_json(
+            real_dir / "appconfig.json",
+            {"manifest_paths": [str(oyasumi), str(app_dash)]},
+        )
+
+        openvr_dir.mkdir(parents=True, exist_ok=True)
+        steamvr_cfg.mkdir(parents=True, exist_ok=True)
+        vrpath_link = openvr_dir / "openvrpaths.vrpath"
+        settings_link = steamvr_cfg / "steamvr.vrsettings"
+        appconfig_link = steamvr_cfg / "appconfig.json"
+        os.symlink(real_vrpath, vrpath_link)
+        os.symlink(real_settings, settings_link)
+        os.symlink(real_appconfig, appconfig_link)
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=vrpath_link,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        for link, target in (
+            (vrpath_link, real_vrpath),
+            (settings_link, real_settings),
+            (appconfig_link, real_appconfig),
+        ):
+            self.assertTrue(link.is_symlink(), f"{link.name} symlink was replaced by a regular file")
+            self.assertEqual(os.readlink(link), str(target))
+
+        self.assertEqual(json.loads(real_vrpath.read_text(encoding="utf-8"))["external_drivers"], [str(official_drv)])
+        settings_after = json.loads(real_settings.read_text(encoding="utf-8"))
+        self.assertFalse(settings_after["driver_dangofbt"]["enable"])
+        self.assertTrue(settings_after["driver_slimevr"]["enable"])
+        self.assertEqual(json.loads(real_appconfig.read_text(encoding="utf-8"))["manifest_paths"], [str(oyasumi)])
+
+    def test_uninstall_failing_executable_vrpathreg_triggers_python_fallback(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_rt = self.tmp / "steamvr-runtime"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        vrpathreg_log = self.tmp / "vrpathreg-fail.log"
+        cfg_dir = self.tmp / "cfg"
+
+        vrpathreg = steamvr_rt / "bin" / "linux64" / "vrpathreg"
+        vrpathreg.parent.mkdir(parents=True, exist_ok=True)
+        write_stub_executable(
+            vrpathreg,
+            f"""#!/usr/bin/env bash
+printf '%s\\n' "$*" >> {str(vrpathreg_log)!r}
+exit 1
+""",
+        )
+        self.assertTrue(os.access(vrpathreg, os.X_OK))
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        official_drv = self._create_driver_dir(self.tmp / "slimevr" / "drivers" / "slimevr", "slimevr")
+
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [str(steamvr_rt)],
+                "external_drivers": [str(app_drv), str(official_drv)],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {"driver_dangofbt": {"enable": True}, "driver_slimevr": {"enable": False}},
+        )
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(vrpathreg_log.read_text(encoding="utf-8").strip(), f"removedriver {app_drv}")
+        self.assertIn("falling back to openvrpaths.vrpath edit", res.stderr)
+        self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [str(official_drv)])
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertFalse(settings_after["driver_dangofbt"]["enable"])
+        self.assertTrue(settings_after["driver_slimevr"]["enable"])
+
+    def test_uninstall_xdg_exec_quoting_and_env_variants(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        missing_vrpath = self.tmp / "no-steamvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app1_dir = self.tmp / "app1"
+        app1_exe = self._create_fake_exe(app1_dir / "DangoFBT")
+        app_special_dir = self.tmp / 'App $1 "Q" \\ B'
+        app_special_exe = self._create_fake_exe(app_special_dir / "DangoFBT")
+        other_space_exe = self._create_fake_exe(self.tmp / "Other Dango FBT" / "DangoFBT")
+        other_bin_exe = self._create_fake_exe(self.tmp / "other-bin" / "DangoFBT")
+        other_plain_exe = self._create_fake_exe(self.tmp / "other-plain" / "DangoFBT")
+        other_rel_bin_exe = self._create_fake_exe(self.tmp / "other-rel" / "bin" / "DangoFBT")
+
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+
+        preserved_execs = [
+            ("quoted-spaces", f'"{other_space_exe}" --minimized'),
+            ("env-path-override", f"env PATH={other_bin_exe.parent} DangoFBT --minimized"),
+            ("env-unset-short", f"env -u FOO {other_plain_exe} --minimized"),
+            ("env-unset-long", f"env --unset=FOO {other_plain_exe}"),
+            ("env-ignore-with-path", f"env -i PATH={other_bin_exe.parent} DangoFBT"),
+            ("env-chdir-relative", f"env -C {other_plain_exe.parent} ./DangoFBT"),
+            ("env-chdir-relative-dot-path", f"env -C {other_plain_exe.parent} PATH=. DangoFBT"),
+            ("env-chdir-relative-subpath", f"env --chdir={other_rel_bin_exe.parent.parent} PATH=./bin DangoFBT"),
+            ("env-relative-path-no-chdir", "env PATH=. DangoFBT"),
+            ("env-split-string", f'env -S "PATH={other_bin_exe.parent} DangoFBT --minimized"'),
+            ("env-unknown-flag", f"env --unknown-flag {app1_exe}"),
+            ("malformed-quote", f'"{app1_exe} --minimized'),
+            ("single-quote-non-spec", f"'{app1_exe}' --minimized"),
+            ("invalid-desktop-escape", f'"{app1_dir}/\\x/DangoFBT"'),
+            ("unescaped-dollar-in-quotes", f'"{app1_dir}/$DangoFBT"'),
+            ("unresolvable-bare-cmd", "DangoFBT-not-on-path --minimized"),
+        ]
+        for label, exec_line in preserved_execs:
+            with self.subTest(preserved=label):
+                desktop_file.write_text(
+                    f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec={exec_line}\n",
+                    encoding="utf-8",
+                )
+                # Run with cwd=app1_dir so relative PATH="." would falsely match app1 if resolved against uninstall cwd.
+                res = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    ["--target-exe", str(app1_exe), "--config-dir", str(cfg_dir)],
+                    openvrpaths=missing_vrpath,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                    cwd=app1_dir,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                self.assertTrue(desktop_file.is_file(), f"{label} should have preserved desktop file")
+
+        # Matching-target deletion counterparts (including env -S, env -C, env -C + relative PATH, and Desktop Entry escapes).
+        desktop_escaped_special = (
+            str(app_special_exe)
+            .replace("\\", "\\\\\\\\")
+            .replace('"', '\\\\"')
+            .replace("$", "\\\\$")
+            .replace(" ", "\\s")
+        )
+        matching_cases = [
+            ("env-unset-path", f"env -u FOO PATH={app1_dir} DangoFBT --minimized", app1_exe, other_plain_exe.parent),
+            ("env-split-string-match", f'env -S "PATH={app1_dir} DangoFBT --minimized"', app1_exe, other_plain_exe.parent),
+            ("env-chdir-short-match", f"env -C {app1_dir} ./DangoFBT", app1_exe, other_plain_exe.parent),
+            ("env-chdir-long-match", f"env --chdir={app1_dir} ./DangoFBT", app1_exe, other_plain_exe.parent),
+            ("env-chdir-dot-path-match", f"env -C {app1_dir} PATH=. DangoFBT", app1_exe, other_plain_exe.parent),
+            ("env-split-chdir-match", f'env -S "-C {app1_dir} PATH=. DangoFBT"', app1_exe, other_plain_exe.parent),
+            ("desktop-entry-escapes-match", f'"{desktop_escaped_special}" --minimized', app_special_exe, REPO_ROOT),
+        ]
+        for label, exec_line, target, run_cwd in matching_cases:
+            with self.subTest(matched=label):
+                desktop_file.write_text(
+                    f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec={exec_line}\n",
+                    encoding="utf-8",
+                )
+                res_match = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    ["--target-exe", str(target), "--config-dir", str(cfg_dir)],
+                    openvrpaths=missing_vrpath,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                    cwd=run_cwd,
+                )
+                self.assertEqual(res_match.returncode, 0, res_match.stderr + res_match.stdout)
+                self.assertFalse(desktop_file.exists(), f"{label} should have removed desktop file")
+
+    def test_uninstall_rejects_missing_option_values_without_touching_driver(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_drv = self._create_driver_dir(app_dir / "drivers" / "dangofbt", "dangofbt")
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [],
+                "external_drivers": [str(app_drv)],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {"driver_dangofbt": {"enable": True}, "driver_slimevr": {"enable": False}},
+        )
+
+        for bad_args, expected_flag in (
+            (["--config-dir", "--keep-driver"], "--config-dir"),
+            (["--target-exe", "--restore-official"], "--target-exe"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                res = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    bad_args,
+                    openvrpaths=vrpath_file,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                )
+                self.assertEqual(res.returncode, 2)
+                self.assertIn(expected_flag, res.stderr)
+                self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [str(app_drv)])
+                self.assertTrue(json.loads(settings_file.read_text(encoding="utf-8"))["driver_dangofbt"]["enable"])
+
+        # Equals syntax still permits paths beginning with '-'.
+        dash_cfg_dir = self.tmp / "-dash-config"
+        local_manifest = self._create_vrmanifest(
+            dash_cfg_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app_exe),
+        )
+        res_eq = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            [
+                "--target-exe",
+                str(app_exe),
+                "--config-dir=-dash-config",
+                "--keep-driver",
+            ],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+            cwd=self.tmp,
+        )
+        self.assertEqual(res_eq.returncode, 0, res_eq.stderr + res_eq.stdout)
+        self.assertFalse(local_manifest.exists())
+        self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [str(app_drv)])
+
+    def test_uninstall_unreadable_and_malformed_manifests_veto_vrappconfig(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg1_dir = self.tmp / "cfg1"
+
+        app1_dir = self.tmp / "app1"
+        app1_exe = self._create_fake_exe(app1_dir / "DangoFBT")
+        app1_dash = self._create_vrmanifest(
+            app1_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        app1_server = self._create_vrmanifest(
+            cfg1_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        app1_bindings = self._create_vrmanifest(
+            cfg1_dir / "bindings-provider" / "manifest.vrmanifest",
+            "dev.dangovr.dangofbt.bindings-provider",
+            binary_linux=str(app1_exe),
+        )
+
+        # Surviving unreadable/malformed manifests in another location must veto vrappconfig deletions.
+        other_unreadable_server = self._create_vrmanifest(
+            self.tmp / "other-unreadable" / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        other_corrupt_dash = self.tmp / "other-corrupt" / "dashboard.vrmanifest"
+        other_corrupt_dash.parent.mkdir(parents=True, exist_ok=True)
+        other_corrupt_dash.write_text("{{{corrupt-json\n", encoding="utf-8")
+        other_bad_apps_bindings = self._write_json(
+            self.tmp / "other-bad-apps" / "bindings-provider" / "manifest.vrmanifest",
+            {"source": "builtin", "applications": "not-a-list"},
+        )
+
+        self._write_json(
+            vrpath_file,
+            {"config": [str(steamvr_cfg)], "runtime": [], "external_drivers": []},
+        )
+        appconfig_file = self._write_json(
+            steamvr_cfg / "appconfig.json",
+            {
+                "manifest_paths": [
+                    str(app1_server),
+                    str(app1_dash),
+                    str(app1_bindings),
+                    str(other_unreadable_server),
+                    str(other_corrupt_dash),
+                    str(other_bad_apps_bindings),
+                ]
+            },
+        )
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        vrcfg_server = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        vrcfg_legacy = self._write_json(vrapp_dir / "io.slimevr-rust.server.vrappconfig", {"autolaunch": True})
+        vrcfg_dash = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.dashboard.vrappconfig", {"autolaunch": True})
+        vrcfg_bindings = self._write_json(
+            vrapp_dir / "dev.dangovr.dangofbt.bindings-provider.vrappconfig", {"autolaunch": False}
+        )
+
+        # Make server manifest unreadable (or corrupt when running as root where chmod 000 stays readable).
+        is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+        if is_root:
+            other_unreadable_server.write_text("{{{unparseable\n", encoding="utf-8")
+        else:
+            other_unreadable_server.chmod(0o000)
+        try:
+            res = self._run_uninstall(
+                STEAMVR_DRIVER_SH,
+                ["--target-exe", str(app1_exe), "--config-dir", str(cfg1_dir), "--keep-driver"],
+                openvrpaths=vrpath_file,
+                xdg_config_home=xdg_cfg,
+                home_dir=home,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertEqual(
+                json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"],
+                [
+                    str(other_unreadable_server),
+                    str(other_corrupt_dash),
+                    str(other_bad_apps_bindings),
+                ],
+            )
+            self.assertTrue(vrcfg_server.is_file())
+            self.assertTrue(vrcfg_legacy.is_file())
+            self.assertTrue(vrcfg_dash.is_file())
+            self.assertTrue(vrcfg_bindings.is_file())
+        finally:
+            if not is_root:
+                other_unreadable_server.chmod(0o644)
+
+        # Malformed non-string binary fields (e.g. binary_path_linux: 123) must never be treated as binary-less.
+        cfg_bad = self.tmp / "cfg-bad-bin"
+        bad_bindings = self._write_json(
+            cfg_bad / "bindings-provider" / "manifest.vrmanifest",
+            {
+                "source": "builtin",
+                "applications": [
+                    {
+                        "app_key": "dev.dangovr.dangofbt.bindings-provider",
+                        "binary_path_linux": 123,
+                    }
+                ],
+            },
+        )
+        bad_dash = self._write_json(
+            app1_dir / "dashboard.vrmanifest",
+            {
+                "source": "builtin",
+                "applications": [
+                    {
+                        "app_key": "dev.dangovr.dangofbt.dashboard",
+                        "binary_path_linux": [],
+                    }
+                ],
+            },
+        )
+        bad_local_server = self._write_json(
+            cfg_bad / "steamvr-app.vrmanifest",
+            {
+                "source": "builtin",
+                "applications": [
+                    {
+                        "app_key": "dev.dangovr.dangofbt.server",
+                        "binary_path_windows": {"bad": True},
+                    }
+                ],
+            },
+        )
+        stale_app1_server = self._create_vrmanifest(
+            self.tmp / "stale-app1" / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app1_exe),
+        )
+        self._write_json(
+            appconfig_file,
+            {"manifest_paths": [str(stale_app1_server), str(bad_bindings), str(bad_dash)]},
+        )
+
+        res_bad_bin = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app1_exe), "--config-dir", str(cfg_bad), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res_bad_bin.returncode, 0, res_bad_bin.stderr + res_bad_bin.stdout)
+        self.assertTrue(bad_local_server.is_file())
+        self.assertEqual(
+            json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"],
+            [str(bad_bindings), str(bad_dash)],
+        )
+        self.assertTrue(vrcfg_server.is_file())
+        self.assertTrue(vrcfg_legacy.is_file())
+        self.assertTrue(vrcfg_dash.is_file())
+        self.assertTrue(vrcfg_bindings.is_file())
+
+    def test_uninstall_failed_appconfig_write_skips_vrappconfig_and_continues(self) -> None:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("chmod read-only enforcement requires non-root user")
+
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        app_dash = self._create_vrmanifest(
+            app_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+        local_server = self._create_vrmanifest(
+            cfg_dir / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=str(app_exe),
+        )
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{app_exe}\"\n",
+            encoding="utf-8",
+        )
+
+        # Dir A: appconfig.json parent is read-only (atomic write fails) while vrappconfig/ stays writable.
+        cfg_ro = self.tmp / "steamvr-cfg-ro"
+        appcfg_ro = self._write_json(cfg_ro / "appconfig.json", {"manifest_paths": [str(local_server)]})
+        vrcfg_ro_server = self._write_json(
+            cfg_ro / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig",
+            {"autolaunch": True},
+        )
+        # Dir B: writable config dir that must still be cleaned.
+        cfg_rw = self.tmp / "steamvr-cfg-rw"
+        appcfg_rw = self._write_json(cfg_rw / "appconfig.json", {"manifest_paths": [str(app_dash)]})
+        vrcfg_rw_dash = self._write_json(
+            cfg_rw / "vrappconfig" / "dev.dangovr.dangofbt.dashboard.vrappconfig",
+            {"autolaunch": True},
+        )
+        self._write_json(
+            vrpath_file,
+            {"config": [str(cfg_ro), str(cfg_rw)], "runtime": [], "external_drivers": []},
+        )
+
+        cfg_ro.chmod(0o555)
+        try:
+            res = self._run_uninstall(
+                STEAMVR_DRIVER_SH,
+                ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+                openvrpaths=vrpath_file,
+                xdg_config_home=xdg_cfg,
+                home_dir=home,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("could not write", res.stderr)
+            self.assertEqual(
+                json.loads(appcfg_ro.read_text(encoding="utf-8"))["manifest_paths"],
+                [str(local_server)],
+            )
+            self.assertTrue(vrcfg_ro_server.is_file())
+            self.assertEqual(json.loads(appcfg_rw.read_text(encoding="utf-8"))["manifest_paths"], [])
+            self.assertFalse(vrcfg_rw_dash.exists())
+            self.assertFalse(local_server.exists())
+            self.assertFalse(desktop_file.exists())
+        finally:
+            cfg_ro.chmod(0o755)
+
+    def test_uninstall_env_override_precedence(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        app_exe = self._create_fake_exe(self.tmp / "app" / "DangoFBT")
+
+        cfg_cli = self.tmp / "cfg-cli"
+        cfg_dango = self.tmp / "cfg-dango"
+        cfg_slime = self.tmp / "cfg-slime"
+        cfg_default = xdg_cfg / "dangofbt"
+        m_cli = self._create_vrmanifest(cfg_cli / "steamvr-app.vrmanifest", "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+        m_dango = self._create_vrmanifest(cfg_dango / "steamvr-app.vrmanifest", "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+        m_slime = self._create_vrmanifest(cfg_slime / "steamvr-app.vrmanifest", "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+        m_default = self._create_vrmanifest(cfg_default / "steamvr-app.vrmanifest", "dev.dangovr.dangofbt.server", binary_linux=str(app_exe))
+
+        svr_dango = self.tmp / "svr-dango"
+        svr_slime = self.tmp / "svr-slime"
+        svr_vrpath = self.tmp / "svr-vrpath"
+        v_dango = self._write_json(svr_dango / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        v_slime = self._write_json(svr_slime / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        v_vrpath = self._write_json(svr_vrpath / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        self._write_json(
+            vrpath_file,
+            {"config": [str(svr_vrpath)], "runtime": [], "external_drivers": []},
+        )
+
+        # Step 1: --config-dir beats env; DANGOFBT_STEAMVR_CONFIG_DIR beats SLIMEVR_STEAMVR_CONFIG_DIR and openvrpaths.
+        res1 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_cli), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+            extra_env={
+                "DANGOFBT_CONFIG_DIR": str(cfg_dango),
+                "SLIMEVR_CONFIG_DIR": str(cfg_slime),
+                "DANGOFBT_STEAMVR_CONFIG_DIR": str(svr_dango),
+                "SLIMEVR_STEAMVR_CONFIG_DIR": str(svr_slime),
+            },
+        )
+        self.assertEqual(res1.returncode, 0, res1.stderr + res1.stdout)
+        self.assertFalse(m_cli.exists())
+        self.assertTrue(m_dango.is_file())
+        self.assertTrue(m_slime.is_file())
+        self.assertTrue(m_default.is_file())
+        self.assertFalse(v_dango.exists())
+        self.assertTrue(v_slime.is_file())
+        self.assertTrue(v_vrpath.is_file())
+
+        # Step 2: DANGOFBT_CONFIG_DIR beats SLIMEVR_CONFIG_DIR; whitespace DANGOFBT_STEAMVR_CONFIG_DIR falls back to SLIMEVR_STEAMVR_CONFIG_DIR.
+        res2 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+            extra_env={
+                "DANGOFBT_CONFIG_DIR": str(cfg_dango),
+                "SLIMEVR_CONFIG_DIR": str(cfg_slime),
+                "DANGOFBT_STEAMVR_CONFIG_DIR": "   ",
+                "SLIMEVR_STEAMVR_CONFIG_DIR": str(svr_slime),
+            },
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+        self.assertFalse(m_dango.exists())
+        self.assertTrue(m_slime.is_file())
+        self.assertTrue(m_default.is_file())
+        self.assertFalse(v_slime.exists())
+        self.assertTrue(v_vrpath.is_file())
+
+        # Step 3: whitespace DANGOFBT_CONFIG_DIR falls back to SLIMEVR_CONFIG_DIR; blank SteamVR overrides fall back to openvrpaths.
+        res3 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+            extra_env={
+                "DANGOFBT_CONFIG_DIR": "  ",
+                "SLIMEVR_CONFIG_DIR": str(cfg_slime),
+                "DANGOFBT_STEAMVR_CONFIG_DIR": "",
+                "SLIMEVR_STEAMVR_CONFIG_DIR": "  ",
+            },
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr + res3.stdout)
+        self.assertFalse(m_slime.exists())
+        self.assertTrue(m_default.is_file())
+        self.assertFalse(v_vrpath.exists())
+
+        # Step 4: blank config env vars fall back to XDG_CONFIG_HOME/dangofbt.
+        res4 = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--keep-driver"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+            extra_env={"DANGOFBT_CONFIG_DIR": "", "SLIMEVR_CONFIG_DIR": "  "},
+        )
+        self.assertEqual(res4.returncode, 0, res4.stderr + res4.stdout)
+        self.assertFalse(m_default.exists())
+
+    def test_uninstall_two_steamvr_config_dirs_do_not_leak_local_removed_keys(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+        app_exe = self._create_fake_exe(self.tmp / "app" / "DangoFBT")
+        oyasumi = self._create_vrmanifest(
+            self.tmp / "oyasumi" / "manifest.vrmanifest",
+            "co.raphii.oyasumivr",
+            binary_linux="/opt/oyasumi",
+        )
+
+        dir_a = self.tmp / "steamvr-dir-a"
+        dir_b = self.tmp / "steamvr-dir-b"
+        self._write_json(
+            vrpath_file,
+            {"config": [str(dir_a), str(dir_b)], "runtime": [], "external_drivers": []},
+        )
+
+        for label, a_manifests, b_manifests, expect_a_removed, expect_b_removed in (
+            ("dir-a-matched-dir-b-unrelated", True, "unrelated", True, False),
+            ("dir-a-matched-dir-b-missing-appconfig", True, None, True, False),
+            ("dir-a-missing-appconfig-dir-b-matched", None, True, False, True),
+        ):
+            with self.subTest(case=label):
+                local_manifest = self._create_vrmanifest(
+                    cfg_dir / "steamvr-app.vrmanifest",
+                    "dev.dangovr.dangofbt.server",
+                    binary_linux=str(app_exe),
+                )
+                for d, spec in ((dir_a, a_manifests), (dir_b, b_manifests)):
+                    ac = d / "appconfig.json"
+                    if spec is None:
+                        ac.unlink(missing_ok=True)
+                    elif spec is True:
+                        self._write_json(ac, {"manifest_paths": [str(local_manifest)]})
+                    else:
+                        self._write_json(ac, {"manifest_paths": [str(oyasumi)]})
+                vrcfg_a = self._write_json(
+                    dir_a / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig",
+                    {"autolaunch": True},
+                )
+                vrcfg_b = self._write_json(
+                    dir_b / "vrappconfig" / "dev.dangovr.dangofbt.server.vrappconfig",
+                    {"autolaunch": True},
+                )
+
+                res = self._run_uninstall(
+                    STEAMVR_DRIVER_SH,
+                    ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--keep-driver"],
+                    openvrpaths=vrpath_file,
+                    xdg_config_home=xdg_cfg,
+                    home_dir=home,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                self.assertFalse(local_manifest.exists())
+                self.assertEqual(not vrcfg_a.exists(), expect_a_removed)
+                self.assertEqual(not vrcfg_b.exists(), expect_b_removed)
+
+    def test_uninstall_symlink_dotdot_traversal_resolves_in_filesystem_order(self) -> None:
+        home = self.tmp / "home"
+        xdg_cfg = self.tmp / "xdg-config"
+        steamvr_cfg = self.tmp / "steamvr-config"
+        vrpath_file = self.tmp / "openvr" / "openvrpaths.vrpath"
+        cfg_dir = self.tmp / "cfg"
+
+        app_dir = self.tmp / "app"
+        app_exe = self._create_fake_exe(app_dir / "DangoFBT")
+        (app_dir / "drivers").mkdir(parents=True, exist_ok=True)
+
+        other_dir = self.tmp / "other"
+        other_exe = self._create_fake_exe(other_dir / "DangoFBT")
+        other_sub = other_dir / "subdir"
+        other_sub.mkdir(parents=True, exist_ok=True)
+        other_drv = self._create_driver_dir(other_dir / "drivers" / "dangofbt", "dangofbt")
+        other_drv_sub = other_dir / "drivers" / "subdir"
+        other_drv_sub.mkdir(parents=True, exist_ok=True)
+        self._create_vrmanifest(
+            other_dir / "dashboard.vrmanifest",
+            "dev.dangovr.dangofbt.dashboard",
+            binary_linux="DangoFBT",
+        )
+
+        # /app/link -> /other/subdir so /app/link/../DangoFBT resolves to /other/DangoFBT (NOT /app/DangoFBT).
+        os.symlink(other_sub, app_dir / "link")
+        os.symlink(other_drv_sub, app_dir / "drivers" / "link")
+
+        tricky_exe = f"{app_dir}/link/../DangoFBT"
+        tricky_drv = f"{app_dir}/drivers/link/../dangofbt"
+        tricky_dash = f"{app_dir}/link/../dashboard.vrmanifest"
+        tricky_server = self._create_vrmanifest(
+            self.tmp / "other-cfg" / "steamvr-app.vrmanifest",
+            "dev.dangovr.dangofbt.server",
+            binary_linux=tricky_exe,
+        )
+
+        self._write_json(
+            vrpath_file,
+            {
+                "config": [str(steamvr_cfg)],
+                "runtime": [],
+                "external_drivers": [tricky_drv],
+            },
+        )
+        settings_file = self._write_json(
+            steamvr_cfg / "steamvr.vrsettings",
+            {"driver_dangofbt": {"enable": True}, "driver_slimevr": {"enable": False}},
+        )
+        appconfig_file = self._write_json(
+            steamvr_cfg / "appconfig.json",
+            {"manifest_paths": [tricky_dash, str(tricky_server)]},
+        )
+        vrapp_dir = steamvr_cfg / "vrappconfig"
+        vrcfg_dash = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.dashboard.vrappconfig", {"autolaunch": True})
+        vrcfg_server = self._write_json(vrapp_dir / "dev.dangovr.dangofbt.server.vrappconfig", {"autolaunch": True})
+        desktop_file = xdg_cfg / "autostart" / "dev.dangovr.dangofbt.desktop"
+        desktop_file.parent.mkdir(parents=True, exist_ok=True)
+        desktop_file.write_text(
+            f"[Desktop Entry]\nType=Application\nName=DangoFBT\nExec=\"{tricky_exe}\" --minimized\n",
+            encoding="utf-8",
+        )
+
+        res = self._run_uninstall(
+            STEAMVR_DRIVER_SH,
+            ["--target-exe", str(app_exe), "--config-dir", str(cfg_dir), "--restore-official"],
+            openvrpaths=vrpath_file,
+            xdg_config_home=xdg_cfg,
+            home_dir=home,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(json.loads(vrpath_file.read_text(encoding="utf-8"))["external_drivers"], [tricky_drv])
+        settings_after = json.loads(settings_file.read_text(encoding="utf-8"))
+        self.assertTrue(settings_after["driver_dangofbt"]["enable"])
+        self.assertFalse(settings_after["driver_slimevr"]["enable"])
+        self.assertEqual(
+            json.loads(appconfig_file.read_text(encoding="utf-8"))["manifest_paths"],
+            [tricky_dash, str(tricky_server)],
+        )
+        self.assertTrue(vrcfg_dash.is_file())
+        self.assertTrue(vrcfg_server.is_file())
+        self.assertTrue(desktop_file.is_file())
+        self.assertTrue(other_exe.is_file())
+        self.assertTrue(other_drv.is_dir())
 
 
 if __name__ == "__main__":
