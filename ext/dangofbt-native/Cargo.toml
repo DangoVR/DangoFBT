@@ -129,8 +129,9 @@ nsh-base = { version = "=0.11.1", default-features = false, optional = true }
 # (`network?` in nsh-engine) and installing an extension fails with
 # "this build runs no extension packages". `websocket`: the `websocket` module
 # extensions use to reach a companion app on loopback (`docs/PLUGINS.md`).
+# `crypto`: enables WebCrypto (`crypto.subtle`) for Ed25519 verification in TSX.
 nsh-windows-app = { version = "=0.11.1", default-features = false, optional = true, features = [
-    "js", "svg", "media", "webp", "updater", "net", "websocket",
+    "js", "svg", "media", "webp", "updater", "net", "websocket", "crypto",
 ] }
 nsh-platform-windows = { version = "=0.11.1", default-features = false, optional = true }
 windows = { version = "0.62", default-features = false, features = [

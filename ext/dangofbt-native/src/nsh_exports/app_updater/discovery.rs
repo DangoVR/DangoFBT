@@ -1,4 +1,8 @@
 use std::cmp::Ordering;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::fs;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::path::Path;
 use std::time::Duration;
 
 use dangofbt_native_core::ui_prefs::default_update_channel_for_version;
@@ -12,6 +16,13 @@ use ureq::config::AutoHeaderValue;
 use ureq::tls::{RootCerts, TlsConfig};
 
 use super::ownership::{DistributionKind, InstallProbe, TargetOs};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::ownership::{UPDATER_CONFIG_ASSET, resources_dir_for_exe_dir};
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const DEFAULT_UPDATER_URL: &str = env!("DANGOFBT_UPDATER_URL");
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const DEFAULT_UPDATER_PUBLIC_KEY: &str = env!("DANGOFBT_UPDATER_PUBLIC_KEY");
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -111,6 +122,81 @@ pub(in crate::nsh_exports) fn validate_update_url(
             "update URL must use https:// (got {safe_display:?})"
         ))
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn derive_announcements_url(updater_url: &str) -> Option<String> {
+    let trimmed = updater_url.trim();
+    let without_query = trimmed.split(['?', '#']).next()?;
+    let (scheme, rest) = without_query.split_once("://")?;
+    let first_slash = rest.find('/')?;
+    let authority = &rest[..first_slash];
+    let path = &rest[first_slash..];
+    if scheme.is_empty() || authority.is_empty() {
+        return None;
+    }
+    let without_manifest = path.strip_suffix("/latest.json")?;
+    let channel_slash = without_manifest.rfind('/')?;
+    let channel_segment = &without_manifest[channel_slash + 1..];
+    if channel_segment.is_empty() {
+        return None;
+    }
+    let base_path = &without_manifest[..channel_slash];
+    Some(format!(
+        "{scheme}://{authority}{base_path}/announcements/latest.json"
+    ))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn resolve_announcements_endpoint_from(
+    exe_dir: Option<&Path>,
+    expected_app_id: &str,
+    fallback_updater_url: &str,
+    fallback_public_key: &str,
+) -> Option<(String, String)> {
+    if let Some(dir) = exe_dir {
+        let config_path = resources_dir_for_exe_dir(TargetOs::current(), dir)
+            .join("assets")
+            .join(UPDATER_CONFIG_ASSET);
+        if config_path.is_file() {
+            let bytes = fs::read(&config_path).ok()?;
+            let config = nsh_updater::Config::parse(&bytes).ok()?;
+            if config.id != expected_app_id || !config.has_source() {
+                return None;
+            }
+            let public_key = config.public_key.as_deref()?.trim().to_owned();
+            if public_key.is_empty() {
+                return None;
+            }
+            let feed_url = derive_announcements_url(&config.manifest_url())?;
+            let allow_loopback = is_loopback_http_url(&feed_url);
+            validate_update_url(&feed_url, allow_loopback).ok()?;
+            return Some((feed_url, public_key));
+        }
+    }
+
+    let public_key = fallback_public_key.trim();
+    let fallback_url = fallback_updater_url.trim();
+    if public_key.is_empty() || fallback_url.is_empty() {
+        return None;
+    }
+    let feed_url = derive_announcements_url(fallback_url)?;
+    let allow_loopback = is_loopback_http_url(&feed_url);
+    validate_update_url(&feed_url, allow_loopback).ok()?;
+    Some((feed_url, public_key.to_owned()))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(in crate::nsh_exports) fn resolve_current_announcements_endpoint() -> Option<(String, String)> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    resolve_announcements_endpoint_from(
+        exe_dir.as_deref(),
+        super::APP_ID,
+        DEFAULT_UPDATER_URL,
+        DEFAULT_UPDATER_PUBLIC_KEY,
+    )
 }
 
 pub(super) fn resolve_redirect_url(

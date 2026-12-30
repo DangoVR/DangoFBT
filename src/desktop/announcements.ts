@@ -25,15 +25,19 @@ export interface AnnouncementsSnapshot {
   readonly items: readonly AnnouncementItem[];
 }
 
-export interface NativeAnnouncementsSessionAdapter {
+export interface AnnouncementsSessionAdapter {
   announcementsSnapshot(locale: string, channel: string): Promise<unknown>;
   announcementsRefresh(locale: string, channel: string): Promise<unknown>;
   announcementsMarkRead(id: string, locale: string, channel: string): Promise<unknown>;
   announcementsMarkAllRead(locale: string, channel: string): Promise<unknown>;
+  announcementsClearReadState?(locale: string, channel: string): Promise<unknown>;
 }
 
+/** Backwards-compatible alias for `AnnouncementsSessionAdapter`. */
+export type NativeAnnouncementsSessionAdapter = AnnouncementsSessionAdapter;
+
 export interface AnnouncementsControllerOptions {
-  session: NativeAnnouncementsSessionAdapter;
+  session: AnnouncementsSessionAdapter;
   locale: () => string;
   channel: () => UpdateChannel;
   desktopSupported?: boolean;
@@ -55,6 +59,7 @@ export interface AnnouncementsController {
   refresh(options?: { background?: boolean }): Promise<boolean>;
   markRead(id: string): Promise<boolean>;
   markAllRead(): Promise<boolean>;
+  clearReadState(): Promise<void>;
   retryError(): Promise<boolean>;
   maybeStartBackgroundRefresh(): void;
   dispose(): void;
@@ -323,6 +328,44 @@ export function createAnnouncementsController(
     );
   }
 
+  async function clearReadState(): Promise<void> {
+    if (disposed || !desktopSupported || !options.session.announcementsClearReadState) return;
+    const reqLocale = untracked(() => options.locale());
+    const reqChannel = untracked(() => options.channel());
+    const startMutGen = ++mutationGen;
+    mutatingCount += 1;
+    mutating.set(true);
+    try {
+      const raw = await options.session.announcementsClearReadState(reqLocale, reqChannel);
+      if (disposed) return;
+      clearError("action");
+      if (!contextMatches(reqLocale, reqChannel) || mutationGen !== startMutGen) {
+        await loadCached();
+        return;
+      }
+      loadGen += 1;
+      mutationGen += 1;
+      applySnapshot(parseAnnouncementsSnapshot(raw));
+    } catch (cause) {
+      if (!disposed) {
+        setErrorState("action", formatError(cause), async () => {
+          try {
+            await clearReadState();
+            return !disposed;
+          } catch {
+            return false;
+          }
+        });
+      }
+      throw cause;
+    } finally {
+      mutatingCount = Math.max(0, mutatingCount - 1);
+      if (!disposed && mutatingCount === 0) {
+        mutating.set(false);
+      }
+    }
+  }
+
   async function retryError(): Promise<boolean> {
     if (disposed || !desktopSupported) return false;
     const action = retryAction;
@@ -397,6 +440,7 @@ export function createAnnouncementsController(
     refresh,
     markRead,
     markAllRead,
+    clearReadState,
     retryError,
     maybeStartBackgroundRefresh,
     dispose,

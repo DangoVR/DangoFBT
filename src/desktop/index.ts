@@ -7,9 +7,23 @@ export {
   type AnnouncementItem,
   type AnnouncementsController,
   type AnnouncementsControllerOptions,
+  type AnnouncementsSessionAdapter,
   type AnnouncementsSnapshot,
   type NativeAnnouncementsSessionAdapter,
 } from "./announcements";
+export {
+  ANNOUNCEMENTS_CACHE_STORAGE_KEY,
+  ANNOUNCEMENTS_READ_IDS_STORAGE_KEY,
+  ANNOUNCEMENTS_SCHEMA_VERSION,
+  createAnnouncementsFeedClient,
+  deriveAnnouncementsUrl,
+  parseAnnouncementsEndpoint,
+  type AnnouncementsEndpoint,
+  type AnnouncementsFeedClient,
+  type AnnouncementsFeedClientOptions,
+  type AnnouncementsFetch,
+  type AnnouncementsStorageAdapter,
+} from "./announcementsFeed";
 export {
   createAudioController,
   createResetFeedbackObserver,

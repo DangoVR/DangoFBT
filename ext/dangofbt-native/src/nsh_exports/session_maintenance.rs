@@ -31,6 +31,99 @@ use super::wire::{WireTrackerKey, overview_json, parse_command, receipt_json, wi
 #[cfg(target_os = "linux")]
 use super::os_dialogs::has_tracker_udev_rules_in;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const LEGACY_ANNOUNCEMENTS_STATE_FILE: &str = "announcements-state.json";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const LEGACY_ANNOUNCEMENTS_CACHE_FILE: &str = "announcements-cache.json";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_LEGACY_ANNOUNCEMENTS_STATE_BYTES: u64 = 128 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_LEGACY_ANNOUNCEMENTS_CACHE_BYTES: u64 = 256 * 1024 * 2 + 4096 * 2 + 4096;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+enum LegacyFileRead {
+    Missing,
+    Content(String),
+    Invalid,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn read_legacy_file_bounded(path: &std::path::Path, max_bytes: u64) -> LegacyFileRead {
+    use std::io::Read as _;
+
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return LegacyFileRead::Missing,
+        Err(_) => return LegacyFileRead::Invalid,
+    };
+    let mut buf = Vec::new();
+    if file
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .is_err()
+        || buf.len() as u64 > max_bytes
+    {
+        return LegacyFileRead::Invalid;
+    }
+    match String::from_utf8(buf) {
+        Ok(text) => LegacyFileRead::Content(text),
+        Err(_) => LegacyFileRead::Invalid,
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn read_legacy_announcements_in(dir: &std::path::Path) -> JsonValue {
+    let state = read_legacy_file_bounded(
+        &dir.join(LEGACY_ANNOUNCEMENTS_STATE_FILE),
+        MAX_LEGACY_ANNOUNCEMENTS_STATE_BYTES,
+    );
+    let cache = read_legacy_file_bounded(
+        &dir.join(LEGACY_ANNOUNCEMENTS_CACHE_FILE),
+        MAX_LEGACY_ANNOUNCEMENTS_CACHE_BYTES,
+    );
+    if matches!(
+        (&state, &cache),
+        (LegacyFileRead::Missing, LegacyFileRead::Missing)
+    ) {
+        return JsonValue::Null;
+    }
+    let state_json = match state {
+        LegacyFileRead::Content(text) => Some(text),
+        LegacyFileRead::Missing | LegacyFileRead::Invalid => None,
+    };
+    let cache_json = match cache {
+        LegacyFileRead::Content(text) => Some(text),
+        LegacyFileRead::Missing | LegacyFileRead::Invalid => None,
+    };
+    json!({
+        "stateJson": state_json,
+        "cacheJson": cache_json,
+    })
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn retire_legacy_announcements_in(
+    dir: &std::path::Path,
+    state: bool,
+    cache: bool,
+) -> Result<(), String> {
+    for (enabled, name) in [
+        (state, LEGACY_ANNOUNCEMENTS_STATE_FILE),
+        (cache, LEGACY_ANNOUNCEMENTS_CACHE_FILE),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let path = dir.join(name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("failed removing {}: {err}", path.display())),
+        }
+    }
+    Ok(())
+}
+
 fn parse_min_log_level(min_level: Option<&str>) -> Result<Option<LogLevel>, String> {
     match min_level.map(str::trim).filter(|s| !s.is_empty()) {
         Some(level) => Ok(Some(
@@ -126,12 +219,24 @@ impl DangoFbtEngineSession {
 
     pub(super) fn build_info_impl() -> JsonValue {
         let build = env!("DANGOFBT_APP_BUILD").parse::<u64>().unwrap_or(0);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let (announcements_url, updater_public_key) =
+            match super::app_updater::discovery::resolve_current_announcements_endpoint() {
+                Some((url, key)) => (Some(url), Some(key)),
+                None => (None, None),
+            };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let (announcements_url, updater_public_key): (Option<String>, Option<String>) =
+            (None, None);
         json!({
             "name": env!("DANGOFBT_APP_NAME"),
+            "appId": env!("DANGOFBT_APP_ID"),
             "version": env!("DANGOFBT_APP_VERSION"),
             "build": build,
             "gitSha": env!("DANGOFBT_BUILD_GIT_SHA"),
             "buildTime": env!("DANGOFBT_BUILD_TIME_UTC"),
+            "announcementsUrl": announcements_url,
+            "updaterPublicKey": updater_public_key,
         })
     }
 
@@ -679,6 +784,33 @@ impl DangoFbtEngineSession {
         #[cfg(not(target_os = "linux"))]
         {
             true
+        }
+    }
+
+    pub(super) fn read_legacy_announcements_impl(&self) -> JsonValue {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            read_legacy_announcements_in(self.config.directory())
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            JsonValue::Null
+        }
+    }
+
+    pub(super) fn retire_legacy_announcements_impl(
+        &self,
+        state: bool,
+        cache: bool,
+    ) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            retire_legacy_announcements_in(self.config.directory(), state, cache)
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let _ = (state, cache);
+            Ok(())
         }
     }
 }

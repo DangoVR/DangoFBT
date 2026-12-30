@@ -613,12 +613,26 @@ fn load_preferences_ignores_and_strips_mismatched_or_corrupted_pending_app_updat
 fn build_info_includes_numeric_build_from_nsh_json() {
     let info = DangoFbtEngineSession::build_info();
     assert_eq!(info["name"], env!("DANGOFBT_APP_NAME"));
+    assert_eq!(info["appId"], env!("DANGOFBT_APP_ID"));
     assert_eq!(info["version"], env!("DANGOFBT_APP_VERSION"));
     assert_eq!(
         info["build"].as_u64(),
         Some(env!("DANGOFBT_APP_BUILD").parse::<u64>().unwrap())
     );
     assert!(info["build"].as_u64().unwrap() >= 1);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        assert_eq!(
+            info["announcementsUrl"].as_str(),
+            Some("https://updates.dangovr.dev/dangofbt/announcements/latest.json")
+        );
+        assert!(
+            !info["updaterPublicKey"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        );
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2525,5 +2539,204 @@ mod desktop_tests {
         let on_disk: Map<String, JsonValue> =
             serde_json::from_str(&config.load_ui_preferences().unwrap().unwrap()).unwrap();
         assert!(!on_disk.contains_key(PENDING_APP_UPDATE));
+    }
+
+    #[test]
+    fn announcements_endpoint_derivation_and_packaged_config_override() {
+        use crate::nsh_exports::app_updater::discovery::{
+            derive_announcements_url, resolve_announcements_endpoint_from,
+        };
+        use crate::nsh_exports::app_updater::ownership::resources_dir_for_exe_dir;
+
+        assert_eq!(
+            derive_announcements_url("https://updates.dangovr.dev/dangofbt/stable/latest.json")
+                .as_deref(),
+            Some("https://updates.dangovr.dev/dangofbt/announcements/latest.json")
+        );
+        assert_eq!(
+            derive_announcements_url(
+                "https://updates.dangovr.dev/dangofbt/nightly/latest.json?x=1"
+            )
+            .as_deref(),
+            Some("https://updates.dangovr.dev/dangofbt/announcements/latest.json")
+        );
+        assert_eq!(
+            derive_announcements_url("http://127.0.0.1:8080/beta/latest.json").as_deref(),
+            Some("http://127.0.0.1:8080/announcements/latest.json")
+        );
+        assert_eq!(
+            derive_announcements_url("https://updates.dangovr.dev/latest.json"),
+            None
+        );
+        assert_eq!(
+            derive_announcements_url("https://updates.dangovr.dev/dangofbt/stable/other.json"),
+            None
+        );
+
+        let dir = TempDir::new();
+        let exe_dir = if cfg!(target_os = "macos") {
+            dir.path().join("DangoFBT.app/Contents/MacOS")
+        } else {
+            dir.path().join("app")
+        };
+        fs::create_dir_all(&exe_dir).unwrap();
+
+        let fallback = resolve_announcements_endpoint_from(
+            Some(&exe_dir),
+            TEST_APP_ID,
+            "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+            TEST_PUBLIC_KEY,
+        )
+        .unwrap();
+        assert_eq!(
+            fallback,
+            (
+                "https://updates.dangovr.dev/dangofbt/announcements/latest.json".to_owned(),
+                TEST_PUBLIC_KEY.to_owned()
+            )
+        );
+
+        let assets_dir = resources_dir_for_exe_dir(TargetOs::current(), &exe_dir).join("assets");
+        fs::create_dir_all(&assets_dir).unwrap();
+        let packaged_pub = "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik=";
+        fs::write(
+            assets_dir.join("nsh-updater.json"),
+            json!({
+                "id": TEST_APP_ID,
+                "name": "DangoFBT",
+                "version": "26.12.0-nightly.1",
+                "build": 3,
+                "url": "https://mirror.example.com/app/stable/latest.json",
+                "publicKey": packaged_pub,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let packaged = resolve_announcements_endpoint_from(
+            Some(&exe_dir),
+            TEST_APP_ID,
+            "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+            TEST_PUBLIC_KEY,
+        )
+        .unwrap();
+        assert_eq!(
+            packaged,
+            (
+                "https://mirror.example.com/app/announcements/latest.json".to_owned(),
+                packaged_pub.to_owned()
+            )
+        );
+
+        // Missing publicKey in packaged nsh-updater.json disables announcements instead of falling back.
+        fs::write(
+            assets_dir.join("nsh-updater.json"),
+            json!({
+                "id": TEST_APP_ID,
+                "name": "DangoFBT",
+                "version": "26.12.0-nightly.1",
+                "build": 3,
+                "url": "https://mirror.example.com/app/stable/latest.json",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            resolve_announcements_endpoint_from(
+                Some(&exe_dir),
+                TEST_APP_ID,
+                "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+                TEST_PUBLIC_KEY,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn reset_settings_gui_removes_only_legacy_announcement_read_state() {
+        use dangofbt_state::ConfigStore;
+
+        use crate::engine_bridge::EngineBridge;
+        use crate::nsh_exports::DangoFbtEngineSession;
+        use crate::runtime_singleton::StartupFailure;
+
+        let dir = TempDir::new();
+        let state_file = dir.path().join("announcements-state.json");
+        let cache_file = dir.path().join("announcements-cache.json");
+        let cache_bytes = br#"{"schemaVersion":1,"items":[]}"#;
+        fs::write(&state_file, br#"{"schemaVersion":1,"readIds":["a"]}"#).unwrap();
+        fs::write(&cache_file, cache_bytes).unwrap();
+
+        let mut session = DangoFbtEngineSession::with_bridge(
+            EngineBridge::detached(),
+            Some(StartupFailure {
+                stage: "test".into(),
+                endpoint: String::new(),
+                addr_in_use: false,
+                message: "detached".into(),
+            }),
+            ConfigStore::new(dir.path()),
+        );
+        session.reset_settings("gui".into()).unwrap();
+        assert!(!state_file.exists());
+        assert!(cache_file.exists());
+        assert_eq!(fs::read(&cache_file).unwrap(), cache_bytes);
+    }
+
+    #[test]
+    fn legacy_announcements_read_and_retire_helpers_preserve_bounds_and_selectivity() {
+        use dangofbt_state::ConfigStore;
+
+        use crate::engine_bridge::EngineBridge;
+        use crate::nsh_exports::DangoFbtEngineSession;
+        use crate::runtime_singleton::StartupFailure;
+
+        let dir = TempDir::new();
+        let session = DangoFbtEngineSession::with_bridge(
+            EngineBridge::detached(),
+            Some(StartupFailure {
+                stage: "test".into(),
+                endpoint: String::new(),
+                addr_in_use: false,
+                message: "detached".into(),
+            }),
+            ConfigStore::new(dir.path()),
+        );
+
+        // Absent files return null without error.
+        assert_eq!(session.read_legacy_announcements(), JsonValue::Null);
+
+        let state_file = dir.path().join("announcements-state.json");
+        let cache_file = dir.path().join("announcements-cache.json");
+        let state_raw = r#"{"schemaVersion":1,"readIds":["a","b"]}"#;
+        let cache_raw = r#"{"schemaVersion":1,"fetchedAtMs":42,"feedJson":"{}","signature":"sig"}"#;
+        fs::write(&state_file, state_raw).unwrap();
+        fs::write(&cache_file, cache_raw).unwrap();
+
+        let read = session.read_legacy_announcements();
+        assert_eq!(read["stateJson"].as_str(), Some(state_raw));
+        assert_eq!(read["cacheJson"].as_str(), Some(cache_raw));
+
+        // Selective retirement deletes only the requested file.
+        session.retire_legacy_announcements(true, false).unwrap();
+        assert!(!state_file.exists());
+        assert!(cache_file.exists());
+        let after_state_retire = session.read_legacy_announcements();
+        assert!(after_state_retire["stateJson"].is_null());
+        assert_eq!(after_state_retire["cacheJson"].as_str(), Some(cache_raw));
+
+        // Oversize / invalid UTF-8 files are safely rejected without failing the sibling read.
+        fs::write(&state_file, vec![b'x'; 200 * 1024]).unwrap();
+        fs::write(&cache_file, [0xff, 0xfe, 0xfd]).unwrap();
+        let invalid = session.read_legacy_announcements();
+        assert!(invalid.is_object());
+        assert!(invalid["stateJson"].is_null());
+        assert!(invalid["cacheJson"].is_null());
+
+        // Retiring both removes both files and stays idempotent when already missing.
+        session.retire_legacy_announcements(true, true).unwrap();
+        assert!(!state_file.exists());
+        assert!(!cache_file.exists());
+        session.retire_legacy_announcements(true, true).unwrap();
+        assert_eq!(session.read_legacy_announcements(), JsonValue::Null);
     }
 }

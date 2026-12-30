@@ -1,6 +1,5 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
-mod announcements;
 mod app_updater;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod channel_backup;
@@ -28,7 +27,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Mutex;
 
@@ -93,7 +91,6 @@ pub struct DangoFbtEngineSession {
     motion: motion::MotionSession,
     pub(super) window_visible: bool,
     pub(super) window_focused: bool,
-    announcements: Arc<announcements::AnnouncementsStore>,
 }
 
 fn device_input<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T, String> {
@@ -150,7 +147,9 @@ impl DangoFbtEngineSession {
         self.retry_startup_impl()
     }
 
-    /// Returns build metadata (`name`, `version`, `build`, `gitSha`, `buildTime`) embedded at compile time.
+    /// Returns build metadata (`name`, `appId`, `version`, `build`, `gitSha`, `buildTime`,
+    /// `announcementsUrl`, `updaterPublicKey`) embedded at compile time or overridden by
+    /// packaged updater configuration.
     pub fn build_info() -> JsonValue {
         Self::build_info_impl()
     }
@@ -1621,45 +1620,20 @@ impl DangoFbtEngineSession {
         self.clear_app_update_failure_log_impl()
     }
 
-    /// Loads cached signed announcements and read state off the UI thread,
-    /// projecting localized items for `locale` and `channel`.
-    pub async fn announcements_snapshot(
-        this: Instance<Self>,
-        locale: String,
-        channel: String,
-    ) -> Result<JsonValue, String> {
-        Self::announcements_snapshot_impl(this, locale, channel).await
+    /// Reads legacy on-disk announcements files (`announcements-state.json` and
+    /// `announcements-cache.json`) for one-time migration into NSH `Storage`.
+    /// Returns `null` when neither file exists.
+    pub fn read_legacy_announcements(&self) -> JsonValue {
+        self.read_legacy_announcements_impl()
     }
 
-    /// Fetches and verifies the signed announcements feed off the UI thread,
-    /// updates the verified local disk cache, and returns the updated snapshot.
-    pub async fn announcements_refresh(
-        this: Instance<Self>,
-        locale: String,
-        channel: String,
-    ) -> Result<JsonValue, String> {
-        Self::announcements_refresh_impl(this, locale, channel).await
-    }
-
-    /// Marks one announcement ID as read, persists read state off the UI thread,
-    /// and returns the updated snapshot.
-    pub async fn announcements_mark_read(
-        this: Instance<Self>,
-        id: String,
-        locale: String,
-        channel: String,
-    ) -> Result<JsonValue, String> {
-        Self::announcements_mark_read_impl(this, id, locale, channel).await
-    }
-
-    /// Marks all currently visible announcements for `channel` as read,
-    /// persists read state off the UI thread, and returns the updated snapshot.
-    pub async fn announcements_mark_all_read(
-        this: Instance<Self>,
-        locale: String,
-        channel: String,
-    ) -> Result<JsonValue, String> {
-        Self::announcements_mark_all_read_impl(this, locale, channel).await
+    /// Removes legacy on-disk announcements files (`announcements-state.json` and/or
+    /// `announcements-cache.json`) after NSH `Storage` persistence succeeds.
+    ///
+    /// # Errors
+    /// Throws if an existing legacy file cannot be removed.
+    pub fn retire_legacy_announcements(&self, state: bool, cache: bool) -> Result<(), String> {
+        self.retire_legacy_announcements_impl(state, cache)
     }
 
     /// Whether startup succeeded and this session can submit commands.

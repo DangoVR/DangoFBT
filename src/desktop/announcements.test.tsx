@@ -566,3 +566,132 @@ test("createAnnouncementsController prevents stale refresh from overwriting conc
   controller.dispose();
 });
 
+test("createAnnouncementsController clearReadState resets unread counts through adapter", async () => {
+  const locale = signal("en");
+  const channel = signal<UpdateChannel>("stable");
+  const readIds = new Set<string>(["item-a"]);
+
+  const makeSnap = () => ({
+    supported: true,
+    fetchedAtMs: 5000,
+    unreadCount: readIds.has("item-a") ? 0 : 1,
+    items: [
+      {
+        id: "item-a",
+        category: "notice",
+        publishedAt: "2026-12-21T16:00:00Z",
+        pinned: false,
+        read: readIds.has("item-a"),
+        title: "Notice",
+        body: "Body",
+      },
+    ],
+  });
+
+  const controller = createAnnouncementsController({
+    session: {
+      announcementsSnapshot: async () => makeSnap(),
+      announcementsRefresh: async () => makeSnap(),
+      announcementsMarkRead: async (id) => {
+        readIds.add(id);
+        return makeSnap();
+      },
+      announcementsMarkAllRead: async () => {
+        readIds.add("item-a");
+        return makeSnap();
+      },
+      announcementsClearReadState: async () => {
+        readIds.clear();
+        return makeSnap();
+      },
+    },
+    locale,
+    channel,
+    desktopSupported: true,
+    scheduleDelayed: () => () => {},
+  });
+
+  await controller.loadCached();
+  expect(controller.unreadCount()).toBe(0);
+
+  await controller.clearReadState();
+  expect(controller.unreadCount()).toBe(1);
+  expect(controller.items()[0]?.read).toBe(false);
+
+  controller.dispose();
+});
+
+test("createAnnouncementsController clearReadState propagates Storage failures and supports retryError recovery", async () => {
+  const locale = signal("en");
+  const channel = signal<UpdateChannel>("stable");
+  const readIds = new Set<string>(["item-a"]);
+  let failClear = true;
+
+  const makeSnap = () => ({
+    supported: true,
+    fetchedAtMs: 5000,
+    unreadCount: readIds.has("item-a") ? 0 : 1,
+    items: [
+      {
+        id: "item-a",
+        category: "notice",
+        publishedAt: "2026-12-21T16:00:00Z",
+        pinned: false,
+        read: readIds.has("item-a"),
+        title: "Notice",
+        body: "Body",
+      },
+    ],
+  });
+
+  const controller = createAnnouncementsController({
+    session: {
+      announcementsSnapshot: async () => makeSnap(),
+      announcementsRefresh: async () => makeSnap(),
+      announcementsMarkRead: async (id) => {
+        readIds.add(id);
+        return makeSnap();
+      },
+      announcementsMarkAllRead: async () => {
+        readIds.add("item-a");
+        return makeSnap();
+      },
+      announcementsClearReadState: async () => {
+        if (failClear) {
+          failClear = false;
+          throw new Error("storage remove refused");
+        }
+        readIds.clear();
+        return makeSnap();
+      },
+    },
+    locale,
+    channel,
+    desktopSupported: true,
+    scheduleDelayed: () => () => {},
+  });
+
+  await controller.loadCached();
+  expect(controller.unreadCount()).toBe(0);
+
+  let caught: unknown = null;
+  try {
+    await controller.clearReadState();
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught instanceof Error).toBe(true);
+  expect((caught as Error).message).toBe("storage remove refused");
+  expect(controller.error()).toBe("storage remove refused");
+  expect(controller.errorKind()).toBe("action");
+  expect(controller.unreadCount()).toBe(0);
+
+  expect(await controller.retryError()).toBe(true);
+  expect(controller.error()).toBeNull();
+  expect(controller.errorKind()).toBeNull();
+  expect(controller.unreadCount()).toBe(1);
+  expect(controller.items()[0]?.read).toBe(false);
+
+  controller.dispose();
+});
+

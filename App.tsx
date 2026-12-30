@@ -51,7 +51,7 @@ import {
   type VqfDrift,
   type VqfReplaySnapshot,
 } from "./src/store";
-import { CloseConfirmDialog, createAnnouncementsController, createAppUpdateController, createAudioController, createExtensionRevocationsController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
+import { CloseConfirmDialog, createAnnouncementsController, createAnnouncementsFeedClient, createAppUpdateController, createAudioController, createExtensionRevocationsController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, parseActivityBlockers, parseAnnouncementsEndpoint, readShellInfo, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type AnnouncementsController, type AppUpdateController, type DangoFbtAudioController, type DesktopIntegrationHandle } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout, SIDEBAR_DEFAULT_WIDTH } from "./src/pages/shell";
 import { createMotionSession, RECORDING_EXTENSION, RecordingsPage } from "./src/pages/shell/MotionSession";
@@ -574,6 +574,7 @@ export function App(props: AppProps) {
     : undefined;
   let desktopRef: DesktopIntegrationHandle | null = null;
   let updatesRef: AppUpdateController | undefined;
+  let announcementsRef: AnnouncementsController | undefined;
   const settings = nativeHandle
     ? createNativeSettingsBackend({
         store,
@@ -712,7 +713,13 @@ export function App(props: AppProps) {
           ? () => nativeHandle.session.openMaintenanceTools()
           : undefined,
         readRawConfig: () => nativeHandle.session.readRawConfig(),
-        resetSettings: (scope) => nativeHandle.session.resetSettings(scope),
+        resetSettings: async (scope) => {
+          const result = nativeHandle.session.resetSettings(scope);
+          if (scope === "gui" || scope === "all") {
+            await announcementsRef?.clearReadState();
+          }
+          return result;
+        },
         getUserProportions: () => nativeHandle.session.getUserProportions(),
         setUserHeight: (standingHeightMetres, epoch) =>
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
@@ -853,7 +860,14 @@ export function App(props: AppProps) {
     mainWindow.on("closePress", () => desktop.handleWindowCloseRequest());
   }
 
-  const buildInfo = parseBuildInfo(DangoFbtEngineSession.buildInfo());
+  const rawBuildInfo = DangoFbtEngineSession.buildInfo();
+  const buildInfo = parseBuildInfo(rawBuildInfo);
+  const announcementsAppId = rawBuildInfo !== null
+    && typeof rawBuildInfo === "object"
+    && typeof (rawBuildInfo as Record<string, unknown>).appId === "string"
+    && ((rawBuildInfo as Record<string, unknown>).appId as string).trim().length > 0
+    ? ((rawBuildInfo as Record<string, unknown>).appId as string).trim()
+    : (appInfo().id ?? "dev.dangovr.dangofbt");
   const updates = nativeHandle && capabilities.appUpdateCheck
     ? createAppUpdateController({
         session: nativeHandle.session,
@@ -896,12 +910,23 @@ export function App(props: AppProps) {
 
   const announcements = nativeHandle
     ? createAnnouncementsController({
-        session: nativeHandle.session,
+        session: createAnnouncementsFeedClient({
+          endpoint: parseAnnouncementsEndpoint(rawBuildInfo),
+          expectedAppId: announcementsAppId,
+          appVersion: buildInfo.version,
+          legacyStore: {
+            read: async () => nativeHandle.session.readLegacyAnnouncements(),
+            retire: async ({ state, cache }) => {
+              nativeHandle.session.retireLegacyAnnouncements(state, cache);
+            },
+          },
+        }),
         desktopSupported: capabilities.desktopSelfUpdate,
         locale: () => store.locale(),
         channel: () => settings?.values?.()?.updateChannel ?? "stable",
       })
     : undefined;
+  announcementsRef = announcements;
   announcements?.maybeStartBackgroundRefresh();
   extensionRevocations?.maybeStartBackgroundSync();
 

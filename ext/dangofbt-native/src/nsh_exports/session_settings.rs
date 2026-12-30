@@ -123,7 +123,6 @@ impl DangoFbtEngineSession {
             motion: Default::default(),
             window_visible: true,
             window_focused: true,
-            announcements: std::sync::Arc::new(super::announcements::AnnouncementsStore::new()),
         }
     }
 
@@ -1828,6 +1827,14 @@ impl DangoFbtEngineSession {
             self.preferences = next;
             self.apply_preferences(None);
             self.post_ui_state();
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let _ = super::session_maintenance::retire_legacy_announcements_in(
+                    self.config.directory(),
+                    true,
+                    false,
+                );
+            }
         }
         Ok(json!({
             "preferences": JsonValue::Object(self.preferences.clone()),

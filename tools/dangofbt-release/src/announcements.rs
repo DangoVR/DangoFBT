@@ -33,7 +33,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Serialized announcement feed document (`announcements/latest.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnnouncementFeed {
     /// Schema version (must equal [`ANNOUNCEMENTS_SCHEMA_VERSION`]).
     pub schema_version: u32,
@@ -48,7 +48,7 @@ pub struct AnnouncementFeed {
 
 /// Single announcement item in [`AnnouncementFeed`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnnouncementFeedItem {
     /// Stable ASCII identifier (`[A-Za-z0-9._-]`, unique across the feed).
     pub id: String,
@@ -757,4 +757,103 @@ pub fn verify_announcements(
         id: validated.id,
         item_count: validated.items.len(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestTempDir(PathBuf);
+
+    impl TestTempDir {
+        fn new(label: &str) -> Self {
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "dangofbt-release-ann-{label}-{}-{seq}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_fields_including_unsupported_starts_at_and_expires_at() {
+        const APP_ID: &str = "dev.dangovr.dangofbt";
+        // Deterministic Ed25519 test seed `[1u8; 32]` (never used for releases).
+        const TEST_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+        const TEST_PUBLIC_KEY: &str = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
+
+        let tmp = TestTempDir::new("deny-unknown");
+        for (field, draft) in [
+            (
+                "startsAt",
+                serde_json::json!({
+                    "schemaVersion": 1,
+                    "id": APP_ID,
+                    "items": [{
+                        "id": "scheduled-1",
+                        "category": "notice",
+                        "publishedAt": "2026-12-21T16:00:00Z",
+                        "startsAt": "2026-12-22T00:00:00Z",
+                        "title": { "en": "Scheduled" },
+                        "body": { "en": "Body" }
+                    }]
+                }),
+            ),
+            (
+                "expiresAt",
+                serde_json::json!({
+                    "schemaVersion": 1,
+                    "id": APP_ID,
+                    "items": [{
+                        "id": "expiring-1",
+                        "category": "notice",
+                        "publishedAt": "2026-12-21T16:00:00Z",
+                        "expiresAt": "2026-12-31T23:59:59Z",
+                        "title": { "en": "Expiring" },
+                        "body": { "en": "Body" }
+                    }]
+                }),
+            ),
+            (
+                "unsupportedFeedField",
+                serde_json::json!({
+                    "schemaVersion": 1,
+                    "id": APP_ID,
+                    "unsupportedFeedField": true,
+                    "items": []
+                }),
+            ),
+        ] {
+            let raw = draft.to_string();
+            let err = serde_json::from_str::<AnnouncementFeed>(&raw)
+                .expect_err("unknown field must fail deserialization");
+            assert!(
+                err.to_string().contains(field),
+                "expected error mentioning {field}, got: {err}"
+            );
+
+            let input_path = tmp.0.join(format!("draft-{field}.json"));
+            fs::write(&input_path, raw).unwrap();
+            let sign_err = sign_announcements(&SignAnnouncementsOptions {
+                input_path,
+                expected_id: APP_ID.to_owned(),
+                secret_key: TEST_SECRET_KEY.to_owned(),
+                expected_public_key: TEST_PUBLIC_KEY.to_owned(),
+                out_dir: tmp.0.join(format!("out-{field}")),
+            })
+            .expect_err("sign_announcements must reject unknown draft fields");
+            assert!(
+                sign_err.to_string().contains(field),
+                "expected sign error mentioning {field}, got: {sign_err}"
+            );
+        }
+    }
 }
