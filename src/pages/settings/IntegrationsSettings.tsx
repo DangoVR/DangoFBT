@@ -1,5 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { DOCS_LINKS } from "../../brand";
+import { MocapSettings } from "./MocapSettings";
 import { formatAvatarDisplay, MAX_GAME_AVATAR_NAME_CHARS } from "../../lib/avatarDisplay";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { AppRouter, Bone, Translate } from "../../store";
@@ -1643,7 +1644,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
   );
 }
 
-export function VmcSettings(props: IntegrationProps) {
+export function VmcSettings(props: IntegrationProps & { chooseBvhPath?: () => Promise<string | null> }) {
   const form = createSettingsForm(props);
   const vrmAction = createAction();
   const t = props.store.t;
@@ -1679,9 +1680,11 @@ export function VmcSettings(props: IntegrationProps) {
   }
   return (
     <View class="gap-5 pb-6">
-      <Text testID="settings-vmc-description" class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
-
-      <SettingsGroup title={t("settings-osc-vmc-output_group")}>
+      <MocapSettings store={props.store} settings={props.settings} chooseBvhPath={props.chooseBvhPath} />
+      <SettingsGroup
+        title={t("settings-osc-vmc-output_group")}
+        details={<Text testID="settings-vmc-description" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>}
+      >
         <SettingSwitch
           form={form}
           name="vmcEnabled"

@@ -170,7 +170,7 @@ test("Desktop pickers keep localized titles and file filters, and cancel without
   expect(app.shows("id:motion-viewport")).toBe(false);
 
   await app.press("id:nav-/settings");
-  await app.press("id:settings-nav--settings-behavior");
+  await app.press("id:settings-nav--settings-osc-vmc");
   await app.press("id:behavior-bvh-directory-browse");
   await app.waitUntil(() => app.value("id:behavior-bvh-directory-input") === "/tmp/captures");
   await app.press("id:behavior-bvh-directory-browse");
@@ -190,7 +190,7 @@ test("Desktop pickers keep localized titles and file filters, and cancel without
   ]);
 });
 
-test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated Developer Mode sub-toggles", async () => {
+test("Settings shows privacy under Behavior, BVH with VMC, OSC status and Developer Mode controls", async () => {
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   const pickLabel = (en: string, zh: string) => (app.shows(`label:${en}`) ? `label:${en}` : `label:${zh}`);
 
@@ -198,15 +198,13 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
   await app.press("id:nav-/settings");
   await app.waitFor("id:settings-layout");
 
-  // 1. Behavior settings: BVH folder input/browse + unconfigured error reporting switch
   await app.press("id:settings-nav--settings-behavior");
-  await app.waitFor("id:behavior-bvh-directory-input");
-  expect(app.shows("id:behavior-bvh-directory-browse")).toBe(true);
+  await app.waitUntil(() => app.shows("label:Send errors to developers") || app.shows("label:向开发人员发送错误信息"));
+  expect(app.shows("id:behavior-bvh-directory-input")).toBe(false);
   const errToggle = pickLabel("Send errors to developers", "向开发人员发送错误信息");
   expect(app.shows(errToggle)).toBe(true);
   expect(app.enabled(errToggle)).toBe(false);
 
-  // 2. VRChat OSC & VMC status cards
   await app.press("id:settings-nav--settings-osc-vrchat");
   await app.waitFor("id:vrc-osc-status-card");
   const osc = pickLabel("OSC trackers", "OSC 追踪器");
@@ -228,8 +226,8 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
   expect(app.accessibility(info)?.checked).toBe("true");
   await app.press("id:settings-nav--settings-osc-vmc");
   await app.waitFor("id:vmc-status-card");
-
-  // 3. Advanced settings: Developer mode gates sub-toggles
+  expect(app.shows("id:behavior-bvh-directory-input")).toBe(true);
+  expect(app.shows("id:behavior-bvh-directory-browse")).toBe(true);
   await app.press("id:settings-nav--settings-advanced");
   // Wait for either locale's label before choosing; deciding first races the page render.
   await app.waitUntil(() => app.shows("label:Developer mode") || app.shows("label:开发者模式"));
@@ -327,7 +325,7 @@ test("SETTINGS_SEARCH_DESTINATIONS indexes Developer Mode sub-toggles and per-pa
     expect(hits.some((entry) => entry.route === "/settings/advanced")).toBe(true);
   }
   expect(
-    filterIndexedDestinations(indexed, "bvh").some((entry) => entry.route === "/settings/behavior"),
+    filterIndexedDestinations(indexed, "bvh").some((entry) => entry.route === "/settings/osc/vmc"),
   ).toBe(true);
   expect(
     filterIndexedDestinations(indexed, "discord").some((entry) => entry.route === "/settings/behavior"),

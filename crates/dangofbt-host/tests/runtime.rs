@@ -1435,6 +1435,31 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     server.shutdown().unwrap();
 }
 
+fn receive_osc(socket: &UdpSocket) -> OscPacket {
+    let mut buf = [0; 8192];
+    let n = socket.recv(&mut buf).unwrap();
+    osc::decode(&buf[..n]).unwrap()
+}
+
+fn vmc_since(socket: &UdpSocket, since: PoseTime) -> VmcFrame {
+    eventually("VMC transforms for this phase", || {
+        let packet = receive_osc(socket);
+        let OscPacket::Bundle(bundle) = &packet else {
+            return None;
+        };
+        let fresh = bundle.contents.iter().any(|p| matches!(p,
+            OscPacket::Message(m) if m.address == "/VMC/Ext/T"
+                && matches!(m.args.as_slice(), [OscArg::Float(t)] if *t >= since.0.as_duration().as_secs_f32())
+        ));
+        if !fresh {
+            return None;
+        }
+        let mut frame = VmcFrame::new();
+        frame.ingest(&packet);
+        Some(frame)
+    })
+}
+
 #[test]
 fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
     use dangofbt_domain::{BindingOffset, Metres};
@@ -1482,39 +1507,18 @@ fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
     let engine = server.handle();
     let mut ws = solarxr_client::connect_ws(server.solarxr_ws_addr().unwrap());
 
-    let receive = |socket: &UdpSocket| {
-        let mut buf = [0; 8192];
-        let n = socket.recv(&mut buf).unwrap();
-        osc::decode(&buf[..n]).unwrap()
-    };
     let vmc_legs = |since: PoseTime| {
-        eventually("VMC leg transforms for this phase", || {
-            let packet = receive(&vmc);
-            let OscPacket::Bundle(bundle) = &packet else {
-                return None;
-            };
-            let fresh = bundle.contents.iter().any(|p| matches!(p,
-                OscPacket::Message(m) if m.address == "/VMC/Ext/T"
-                    && matches!(m.args.as_slice(), [OscArg::Float(t)] if *t >= since.0.as_duration().as_secs_f32())
-            ));
-            if !fresh {
-                return None;
-            }
-            let mut frame = VmcFrame::new();
-            frame.ingest(&packet);
-            Some(
-                [
-                    UnityBone::LeftLowerLeg,
-                    UnityBone::RightLowerLeg,
-                    UnityBone::LeftFoot,
-                    UnityBone::LeftToes,
-                ]
-                .map(|bone| frame.bone(bone).unwrap()),
-            )
-        })
+        let frame = vmc_since(&vmc, since);
+        [
+            UnityBone::LeftLowerLeg,
+            UnityBone::RightLowerLeg,
+            UnityBone::LeftFoot,
+            UnityBone::LeftToes,
+        ]
+        .map(|bone| frame.bone(bone).unwrap())
     };
     let next_bundle = || {
-        let OscPacket::Bundle(bundle) = receive(&vrc) else {
+        let OscPacket::Bundle(bundle) = receive_osc(&vrc) else {
             panic!("expected VRChat tracking bundle")
         };
         bundle
@@ -1683,6 +1687,122 @@ fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
     }
 }
 
+fn send_head_pose(socket: &UdpSocket, target: SocketAddr, x: f32) {
+    let mut input = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: "/tracking/vrsystem/head/pose".into(),
+            args: [x, 1.6, 0.1, 0.0, 0.0, 0.0].map(OscArg::Float).into(),
+        }),
+        &mut input,
+    )
+    .unwrap();
+    socket.send_to(&input, target).unwrap();
+}
+
+#[test]
+fn vmc_hip_anchor_does_not_freeze_bvh_head_motion() {
+    use dangofbt_state::SettingsProfile;
+
+    for (enabled, anchor, mocap) in [
+        (true, true, true),
+        (true, false, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let dir = TempDir::new();
+        let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let (vrc, vmc, input) = (socket(), socket(), socket());
+        vmc.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let settings = SettingsProfile::from_json(&format!(
+            r#"{{
+                "skeletonConfig":{{"toggles":{{"mocapMode":{mocap}}}}},
+                "boneRoutingConfig":{{"automatic":false,"manualRoutes":{{"HIP":["VMC"]}}}},
+                "vmcConfig":{{"enabled":{enabled},"anchorAtHips":{anchor},"portIn":{},"portOut":{}}}
+            }}"#,
+            input.local_addr().unwrap().port(),
+            vmc.local_addr().unwrap().port(),
+        ))
+        .unwrap();
+        let snapshot = PersistentSnapshot::from_profiles(
+            Revision(0),
+            Default::default(),
+            settings,
+            Default::default(),
+            Default::default(),
+        );
+        ConfigStore::new(dir.path()).save(&snapshot).unwrap();
+        drop(input);
+        let mut server = RunningServer::start(dir.options()).unwrap();
+        let target = server
+            .start_vrchat_osc((Ipv4Addr::LOCALHOST, 0).into(), vrc.local_addr().unwrap())
+            .unwrap();
+        let engine = server.handle();
+        let path = dir.path().join("movement.bvh");
+        let submit = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+        let move_head = |x: f32| {
+            send_head_pose(&vrc, target, x);
+            eventually("measured horizontal head position", || {
+                engine.with_latest_pose(|pose| {
+                    let pose = pose?;
+                    ((pose.head_position?.0[0] - x).abs() < 0.005).then_some(pose.solved_at)
+                })
+            })
+        };
+        let capture = |since: PoseTime| {
+            let at = eventually("BVH sample at the new position", || {
+                engine.with_latest_pose(|pose| {
+                    let at = pose?.solved_at;
+                    at.0.checked_since(since.0)
+                        .is_some_and(|dt| dt >= Duration::from_millis(20))
+                        .then_some(at)
+                })
+            });
+            enabled.then(|| vmc_since(&vmc, at).bone(UnityBone::Hips).unwrap().position)
+        };
+        move_head(0.2);
+        submit(Command::StartBvhRecording { path: path.clone() });
+        let before = capture(engine.with_latest_pose(|pose| pose.unwrap().solved_at));
+        let after = capture(move_head(0.6));
+        submit(Command::StopBvhRecording);
+        server.shutdown().unwrap();
+
+        if let (Some(start), Some(end)) = (before, after) {
+            if anchor {
+                assert_eq!(start, end);
+            } else {
+                let dx = end.0[0] - start.0[0];
+                assert!((dx - 0.4).abs() < 0.01, "unanchored VMC dx={dx}");
+            }
+        } else {
+            vmc.set_nonblocking(true).unwrap();
+            assert_eq!(
+                vmc.recv(&mut [0]).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+        let bvh = fs::read_to_string(path).unwrap();
+        let mut lines = bvh.split_once("MOTION\nFrames: ").unwrap().1.lines();
+        let count = lines.next().unwrap().trim().parse::<usize>().unwrap();
+        assert!(lines.next().unwrap().starts_with("Frame Time: "));
+        assert_eq!(lines.clone().count(), count);
+        let _t_pose = lines.next().unwrap();
+        let root_x = |row: &str| {
+            row.split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<f32>()
+                .unwrap()
+        };
+        let start = root_x(lines.next().unwrap());
+        let dx = root_x(lines.next_back().unwrap()) - start;
+        assert!(
+            (dx - 0.4).abs() < 0.01,
+            "VMC={enabled}, anchor={anchor}, BVH dx={dx}"
+        );
+    }
+}
+
 #[test]
 fn vrchat_and_vmc_ingress_produce_udp_pose_output() {
     let dir = TempDir::new();
@@ -1696,17 +1816,8 @@ fn vrchat_and_vmc_ingress_produce_udp_pose_output() {
         .start_vrchat_osc(from, vrc.local_addr().unwrap())
         .unwrap();
     let vmc_in = server.start_vmc(from, vmc.local_addr().unwrap()).unwrap();
+    send_head_pose(&vrc, vrc_in, 0.2);
     let mut input = Vec::new();
-    osc::encode(
-        &OscPacket::Message(OscMessage {
-            address: "/tracking/vrsystem/head/pose".into(),
-            args: [0.2, 1.6, 0.1, 0.0, 0.0, 0.0].map(OscArg::Float).into(),
-        }),
-        &mut input,
-    )
-    .unwrap();
-    vrc.send_to(&input, vrc_in).unwrap();
-    input.clear();
     VmcMessage::Bone {
         bone: UnityBone::Hips,
         transform: VmcTransform {

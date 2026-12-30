@@ -1867,6 +1867,7 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           settings={settings}
+          chooseBvhPath={chooseBvhPath}
           buildInfo={buildInfo}
           updates={updates}
           onPreviewResetSound={() => audio.playResetEnd("full")}

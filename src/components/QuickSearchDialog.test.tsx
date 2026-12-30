@@ -47,6 +47,24 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
   expect(destinations.some((entry) => (entry.route as string) === "/settings/game-offsets")).toBe(false);
 });
 
+test("QuickSearch opens mocap controls before pages that only mention VMC", () => {
+  for (const caps of [getPlatformCapabilities("windows", "desktop"), getPlatformCapabilities("android", "phone")]) {
+    const destinations = getSettingsSearchDestinations(caps);
+    for (const locale of ["en", "zh-Hans"]) {
+      const t = (key: string) => NativeI18n.format(locale, key);
+      const indexed = buildSearchDestinationsIndex(destinations, t);
+      for (const query of [locale === "en" ? "mocap" : "动捕", "BVH", "VMC"]) {
+        expect(filterIndexedDestinations(indexed, query)[0]?.route).toBe("/settings/osc/vmc");
+      }
+      for (const key of ["settings-general-fk_settings-self_localization-title", "settings-interface-behavior-bvh_directory"]) {
+        const hit = filterIndexedDestinations(indexed, t(key))[0];
+        expect(hit?.route).toBe("/settings/osc/vmc");
+        expect(hit?.highlightLabel).toBe(t(key));
+      }
+    }
+  }
+});
+
 test("QuickSearch matches device aliases independently of the display language", () => {
   const destinations = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
   const cases = [

@@ -35,6 +35,7 @@ export interface SettingsRouterProps {
   router: AppRouter;
   store: EngineStore;
   settings?: SettingsBackend;
+  chooseBvhPath?: () => Promise<string | null>;
   onPreviewResetSound?: () => void;
   onPreviewSoundSlot?: (slot: CustomSoundSlot) => void;
   androidNotificationPermission?: () => AndroidNotificationPermission;
@@ -74,7 +75,9 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "routing": return <RoutingSettings store={props.store} settings={props.settings} router={props.router} />;
     case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
-    case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
+    case "osc/vmc": return (
+      <VmcSettings store={props.store} settings={props.settings} router={props.router} chooseBvhPath={props.chooseBvhPath} />
+    );
     case "vrc-warnings": return <VrcWarningsSettings store={props.store} settings={props.settings} />;
     case "maintenance": return <MaintenanceSettings store={props.store} settings={props.settings} />;
     case "plugins": return <PluginsSettings store={props.store} settings={props.settings} />;
@@ -409,6 +412,7 @@ export function SettingsRouter(props: SettingsRouterProps) {
           pendingWheelIdleAfterSwitch = false;
           return (
             <SettingsContent store={props.store} router={props.router} settings={props.settings}
+              chooseBvhPath={props.chooseBvhPath}
               onPreviewResetSound={props.onPreviewResetSound}
               onPreviewSoundSlot={props.onPreviewSoundSlot}
               androidNotificationPermission={props.androidNotificationPermission}

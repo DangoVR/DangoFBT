@@ -626,10 +626,8 @@ export function BehaviorSettings(
   const t = props.store.t;
   const capabilities = props.capabilities ?? getPlatformCapabilities();
   const notifBusy = signal(false);
-  const bvhDraft = signal<string | null>(null);
   const errorDetailsOpen = signal(false);
   const errorReportingConfigured = () => props.settings?.errorReportingConfigured?.() === true;
-  const bvhValue = () => bvhDraft() ?? form.value("bvhDirectory") ?? "";
   let prevVolume = untracked(() => form.value("resetVolumePercent"));
   effect(() => {
     const next = form.value("resetVolumePercent");
@@ -638,38 +636,6 @@ export function BehaviorSettings(
     }
     prevVolume = next;
   });
-
-  function commitBvhDirectory() {
-    const next = bvhDraft();
-    if (next === null) return;
-    bvhDraft.set(null);
-    const trimmed = next.trim();
-    if (trimmed !== (form.value("bvhDirectory") ?? "")) {
-      form.set("bvhDirectory", trimmed);
-    }
-  }
-
-  function clearBvhDirectory() {
-    bvhDraft.set(null);
-    if (form.value("bvhDirectory")) {
-      form.set("bvhDirectory", "");
-    }
-  }
-
-  async function browseBvhDirectory() {
-    const pick = props.settings?.pickBvhDirectory;
-    if (!pick || form.disabled("bvhDirectory")) return;
-    await form.run(async () => {
-      const picked = await pick();
-      if (picked === null) return;
-      const trimmed = picked.trim();
-      bvhDraft.set(null);
-      const save = props.settings?.set;
-      if (save && form.value("bvhDirectory") !== trimmed) {
-        await save("bvhDirectory", trimmed, props.store.profileEpoch());
-      }
-    });
-  }
 
   return (
     <View class="gap-5 pb-6">
@@ -817,50 +783,7 @@ export function BehaviorSettings(
           />
         </If>
       </SettingsGroup>
-      <If when={capabilities.desktopLifecycle} else={(
-        <SettingsGroup title={t("settings-interface-behavior-bvh_directory")}>
-          <SettingsField
-            label={t("settings-interface-behavior-bvh_directory")}
-            description={t("settings-interface-behavior-bvh_directory-description")}
-            resetControl={(
-              <SettingResetButton
-                modified={Boolean(form.value("bvhDirectory"))}
-                disabled={form.disabled("bvhDirectory")}
-                label={form.resetLabel()}
-                onReset={clearBvhDirectory}
-              />
-            )}
-            below={(
-              <View class="flex-row flex-wrap items-center gap-2 pt-1">
-                <Input
-                  testID="behavior-bvh-directory-input"
-                  class="min-w-48 flex-1"
-                  value={bvhValue()}
-                  placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
-                  accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="done"
-                  disabled={form.disabled("bvhDirectory")}
-                  onChange={({ value }) => bvhDraft.set(value)}
-                  onSubmit={commitBvhDirectory}
-                  onBlur={commitBvhDirectory}
-                />
-                <If when={Boolean(bvhValue())}>
-                  <Button
-                    testID="behavior-bvh-directory-clear"
-                    variant="ghost"
-                    size="sm"
-                    label={t("settings-interface-behavior-bvh_directory-clear")}
-                    disabled={form.disabled("bvhDirectory")}
-                    onPress={clearBvhDirectory}
-                  />
-                </If>
-              </View>
-            )}
-          />
-        </SettingsGroup>
-      )}>
+      <If when={capabilities.desktopLifecycle}>
         <SettingsGroup title={t("settings-interface-behavior-desktop_group")}>
           <SettingSelect
             form={form}
@@ -948,54 +871,6 @@ export function BehaviorSettings(
             defaultValue={false}
             label={t("settings-general-interface-discord_presence")}
             description={t("settings-general-interface-discord_presence-description")}
-          />
-          <SettingsField
-            label={t("settings-interface-behavior-bvh_directory")}
-            description={t("settings-interface-behavior-bvh_directory-description")}
-            resetControl={(
-              <SettingResetButton
-                modified={Boolean(form.value("bvhDirectory"))}
-                disabled={form.disabled("bvhDirectory")}
-                label={form.resetLabel()}
-                onReset={clearBvhDirectory}
-              />
-            )}
-            below={(
-              <View class="flex-row flex-wrap items-center gap-2 pt-1">
-                <Input
-                  testID="behavior-bvh-directory-input"
-                  class="min-w-48 flex-1"
-                  value={bvhValue()}
-                  placeholder={t("settings-interface-behavior-bvh_directory-placeholder")}
-                  accessibilityLabel={t("settings-interface-behavior-bvh_directory-label")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="done"
-                  disabled={form.disabled("bvhDirectory")}
-                  onChange={({ value }) => bvhDraft.set(value)}
-                  onSubmit={commitBvhDirectory}
-                  onBlur={commitBvhDirectory}
-                />
-                <Button
-                  testID="behavior-bvh-directory-browse"
-                  variant="secondary"
-                  size="sm"
-                  label={t("settings-interface-behavior-bvh_directory-browse")}
-                  disabled={!props.settings?.pickBvhDirectory || form.disabled("bvhDirectory")}
-                  onPress={() => { void browseBvhDirectory(); }}
-                />
-                <If when={Boolean(bvhValue())}>
-                  <Button
-                    testID="behavior-bvh-directory-clear"
-                    variant="ghost"
-                    size="sm"
-                    label={t("settings-interface-behavior-bvh_directory-clear")}
-                    disabled={form.disabled("bvhDirectory")}
-                    onPress={clearBvhDirectory}
-                  />
-                </If>
-              </View>
-            )}
           />
         </SettingsGroup>
       </If>

@@ -56,7 +56,6 @@ function buildSettingsMessages(
         "settings-general-fk_settings-leg_tweak-toe_snap",
         "settings-general-fk_settings-position_group",
         "settings-general-fk_settings-ik",
-        "settings-general-fk_settings-self_localization-title",
         "settings-general-fk_settings-constraints_group",
         "settings-general-fk_settings-enforce_joint_constraints",
         "settings-general-fk_settings-constraint_mode",
@@ -190,7 +189,6 @@ function buildSettingsMessages(
           ] : []),
           "settings-general-interface-discord_presence",
         ] : []),
-        "settings-interface-behavior-bvh_directory",
         "settings-interface-behavior-performance",
         "settings-interface-behavior-fast_mode",
         "settings-interface-behavior-privacy_group",
@@ -285,8 +283,13 @@ function buildSettingsMessages(
     ],
     "/settings/osc/vmc": [
       "settings-sidebar-osc_vmc",
-      "settings-osc-vmc-network-description",
+      "settings-osc-vmc-description",
       [
+        "settings-mocap-position_group",
+        "settings-general-fk_settings-self_localization-title",
+        "preview-recenter_mocap",
+        "settings-mocap-bvh_group",
+        "settings-interface-behavior-bvh_directory",
         "settings-osc-vmc-enable",
         "settings-osc-vmc-status-title",
         "settings-osc-vmc-vrm",
@@ -570,7 +573,10 @@ export function filterIndexedDestinations(
   const normalized = query.normalize("NFKC").toLowerCase().trim();
   if (!normalized) return indexed;
   const terms = normalized.split(/\s+/);
-  return indexed.filter((result) => terms.every((term) => result.searchText.includes(term)));
+  const matches = indexed.filter((result) => terms.every((term) => result.searchText.includes(term)));
+  const titleMatch = matches.findIndex((result) => result.title.normalize("NFKC").toLowerCase().includes(normalized));
+  if (titleMatch > 0) matches.unshift(...matches.splice(titleMatch, 1));
+  return matches;
 }
 
 export interface QuickSearchDialogProps {

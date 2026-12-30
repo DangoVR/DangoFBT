@@ -1,6 +1,7 @@
 import { computed, Text, View } from "nsh";
 import { AppSettings } from "nsh/mobile";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { MocapModeSwitch } from "./MocapSettings";
 import { Button, Card, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createSettingsForm,
@@ -83,11 +84,7 @@ export function TrackingSettings(props: SettingsFormProps) {
           label={t("settings-general-fk_settings-ik")}
           description={t("settings-general-fk_settings-ik-use_position-description")}
         />
-        <SettingSwitch
-          form={form} name="mocapMode" defaultValue={false}
-          label={t("settings-general-fk_settings-self_localization-title")}
-          description={t("settings-general-fk_settings-self_localization-description")}
-        />
+        <MocapModeSwitch form={form} t={t} />
       </SettingsGroup>
       <SettingsAdvancedBox title={t("settings-advanced_section")}>
         <SettingsGroup title={t("settings-general-fk_settings-constraints_group")}>
