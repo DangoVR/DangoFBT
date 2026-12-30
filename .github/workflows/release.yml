@@ -4,14 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Target release channel (stable rejects prereleases; beta rejects nightly; nightly rejects beta)
+        description: Target release channel (a main CI run always selects nightly)
         type: choice
-        required: true
+        required: false
         default: beta
         options:
           - nightly
           - beta
           - stable
+      ci_run_id:
+        description: Successful main CI push run for a preview (ref must be its full SHA)
+        type: string
+        required: false
+        default: ""
       ref:
         description: Reviewed git ref or commit SHA to build (defaults to triggering ref)
         type: string
@@ -43,7 +48,7 @@ on:
         required: false
         default: true
       build_android:
-        description: Build and sign Android APK (requires Android keystore secrets in release-sign)
+        description: Build and sign Android APK (requires Android keystore secrets in the signing environment)
         type: boolean
         required: false
         default: true
@@ -53,12 +58,12 @@ on:
         required: false
         default: true
       create_github_draft:
-        description: Stage artifacts on a GitHub Draft Release
+        description: Stage a GitHub draft for Beta or Stable
         type: boolean
         required: false
         default: true
       promote:
-        description: Promote verified candidate to static HTTPS channel after release-promote approval
+        description: Publish the verified candidate (automatic for Main, approval required for Beta and Stable)
         type: boolean
         required: false
         default: false
@@ -70,12 +75,13 @@ on:
   push:
     tags:
       - "v*"
+      - "!v*-main.*"
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.channel || 'tag' }}-${{ inputs.promote_run_id || 'build' }}
+  group: release-${{ github.ref }}-${{ inputs.ci_run_id || inputs.channel || 'tag' }}-${{ inputs.promote_run_id || 'build' }}
   cancel-in-progress: false
 
 env:
@@ -93,27 +99,39 @@ env:
 
 jobs:
   # ============================================================================
-  # Untrusted build & validation jobs (NO production signing secrets)
+  # Reserve the build from the trusted workflow checkout. Never execute the source checkout here.
   # ============================================================================
   validate:
     name: Validate release inputs
-    if: github.event_name == 'push' || inputs.promote_run_id == ''
+    if: github.event_name == 'push' || (inputs.promote_run_id == '' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
     outputs:
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
-      short_sha: ${{ steps.meta.outputs.short_sha }}
       build_time_utc: ${{ steps.meta.outputs.build_time_utc }}
       app_id: ${{ steps.meta.outputs.app_id }}
       version: ${{ steps.meta.outputs.version }}
       build: ${{ steps.meta.outputs.build }}
       channel: ${{ steps.meta.outputs.channel }}
+      # A successor key changes which updates the installed app trusts.
+      sign_environment: ${{ steps.meta.outputs.channel == 'nightly' && inputs.embedded_public_key == '' && 'main-sign' || 'release-sign' }}
       archive_public_key: ${{ steps.meta.outputs.archive_public_key }}
     steps:
-      - name: Checkout reviewed revision
+      - name: Checkout release tooling with main history and tags
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ inputs.ref != '' && inputs.ref || github.ref }}
-          fetch-depth: 1
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout requested source separately
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: release-source
+          persist-credentials: false
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -126,6 +144,11 @@ jobs:
       - name: Resolve release metadata and validate inputs
         id: meta
         env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          CI_SHA: ${{ inputs.ref }}
+          PREVIEWS: ${{ vars.DANGOFBT_MAIN_PREVIEWS }}
+          UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
           INPUT_CHANNEL: ${{ inputs.channel || '' }}
           INPUT_PREV_VERSION: ${{ inputs.previous_version || '' }}
           INPUT_PREV_BUILD: ${{ inputs.previous_build || '' }}
@@ -135,32 +158,30 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          commit_sha="$(git rev-parse HEAD)"
-          short_sha="$(git rev-parse --short HEAD)"
-          build_time_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-          app_id="$(python3 -c 'import json; print(json.load(open("nsh.json"))["id"])')"
-          version="$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')"
-          build="$(python3 -c 'import json; print(json.load(open("nsh.json"))["build"])')"
-
-          expected_args=()
-          if [ "$EVENT_NAME" = "push" ]; then
-            tag_version="${REF_NAME#v}"
-            expected_args+=(--version "$tag_version")
-            if [[ "$tag_version" == *-nightly.* ]]; then
-              channel="nightly"
-            elif [[ "$tag_version" == *-beta.* ]]; then
-              channel="beta"
-            else
-              channel="stable"
-            fi
-          else
-            channel="$INPUT_CHANNEL"
+          commit_sha="$(git -C release-source rev-parse HEAD)"
+          tools=tools/dangofbt-release
+          bin="$tools/target/release/dangofbt-release"
+          app_id="$(jq -er .id nsh.json)"
+          version="$(jq -er .version release-source/nsh.json)"
+          build="$(jq -er .build release-source/nsh.json)"
+          channel="$INPUT_CHANNEL"
+          if [[ "$EVENT_NAME" == push ]]; then
+            test "$version" = "${REF_NAME#v}"
+            case "$version" in
+              *-beta.*) channel=beta ;;
+              *) channel=stable ;;
+            esac
           fi
-
-          notes_args=()
-          if [ "$channel" = "nightly" ]; then
-            notes_args+=(--allow-unreleased)
+          if [[ -n "$CI_RUN_ID" ]]; then
+            [[ "$GITHUB_REPOSITORY" == DangoVR/DangoFBT && "$PREVIEWS" == true && "$CI_SHA" == "$commit_sha" ]]
+            channel=nightly
+            source_args=(--ci-run-id "$CI_RUN_ID")
+          else
+            if [[ "$channel" == nightly || "$version" == *-main.* ]]; then
+              echo 'Main previews require the successful CI run and full SHA' >&2
+              exit 1
+            fi
+            source_args=(--version "$version" --build "$build")
           fi
 
           prev_args=()
@@ -177,18 +198,39 @@ jobs:
             exit 1
           fi
 
-          tools/dangofbt-release/target/release/dangofbt-release check-inputs \
-            --repo-root . \
-            --channel "$channel" \
-            "${expected_args[@]}" \
-            "${prev_args[@]}" \
-            "${notes_args[@]}" \
-            --require-notes \
-            --out-notes-dir dist/notes
+          if [[ -z "$CI_RUN_ID" ]]; then
+            "$bin" check-inputs --repo-root release-source --version "$version" --channel "$channel" --require-notes
+          fi
+          identity="$(python3 "$tools/release_plan.py" prepare \
+            --origin "$UPDATES_ORIGIN" --release-bin "$bin" --public-key "$DEFAULT_PUBLIC_KEY" \
+            --app-id "$app_id" --channel "$channel" --sha "$commit_sha" \
+            --owner-run-id "$GITHUB_RUN_ID" "${source_args[@]}")"
+          if [[ "$identity" == null ]]; then
+            echo 'No eligible source ahead of all published channels.'
+            exit 0
+          fi
+          owner=$(jq -er .ownerRunId <<<"$identity")
+          if [[ -n "$CI_RUN_ID" && "$owner" != "$GITHUB_RUN_ID" ]]; then
+            echo "Already reserved by Release run $owner. Retry that run instead."
+            exit 0
+          fi
+          version=$(jq -er .version <<<"$identity")
+          build=$(jq -er .build <<<"$identity")
+          build_time_utc=$(jq -er .buildTimeUtc <<<"$identity")
+          python3 "$tools/preview_stamp.py" --repo-root release-source --version "$version" --build "$build"
+          if [[ -n "$CI_RUN_ID" ]]; then
+            python3 "$tools/preview_notes.py" --repo-root . \
+              --base-sha "$(jq -er .baseSha <<<"$identity")" --head-sha "$commit_sha" \
+              --base-kind "$(jq -er .baseKind <<<"$identity")" --out dist/notes
+            notes_args=()
+          else
+            notes_args=(--require-notes --out-notes-dir dist/notes)
+          fi
+          "$bin" check-inputs --repo-root release-source --channel "$channel" \
+            --version "$version" "${prev_args[@]}" "${notes_args[@]}"
 
           {
             echo "commit_sha=$commit_sha"
-            echo "short_sha=$short_sha"
             echo "build_time_utc=$build_time_utc"
             echo "app_id=$app_id"
             echo "version=$version"
@@ -197,10 +239,28 @@ jobs:
             echo "archive_public_key=$archive_public_key"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Share the exact validated manifests with every platform
+        if: steps.meta.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-inputs
+          path: |
+            release-source/nsh.json
+            release-source/nsh.lock
+            release-source/Cargo.toml
+            release-source/Cargo.lock
+            release-source/ext/*/Cargo.toml
+            release-source/ext/*/Cargo.lock
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
       - name: Upload extracted release notes
+        if: steps.meta.outputs.version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
+          overwrite: true
           path: dist/notes/
           if-no-files-found: error
           retention-days: 7
@@ -208,6 +268,7 @@ jobs:
   build-windows:
     name: Build Windows x86_64 (unsigned staging)
     needs: [validate]
+    if: needs.validate.outputs.version != ''
     runs-on: windows-latest
     steps:
       - name: Checkout exact validated commit
@@ -215,6 +276,12 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply validated release inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -312,7 +379,7 @@ jobs:
       - name: Package unsigned Windows staging outputs
         shell: powershell
         env:
-          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
@@ -346,6 +413,7 @@ jobs:
   build-linux:
     name: Build Linux x86_64 (tar.gz + optional Flatpak)
     needs: [validate]
+    if: needs.validate.outputs.version != ''
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout exact validated commit
@@ -353,6 +421,12 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply validated release inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
 
       - name: Install Linux packaging dependencies
         env:
@@ -460,7 +534,7 @@ jobs:
 
       - name: Package Linux standalone archive and inspect
         env:
-          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
@@ -488,7 +562,7 @@ jobs:
       - name: Package Linux Flatpak and verify managed layout
         if: github.event_name == 'push' || inputs.build_flatpak
         env:
-          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
@@ -523,7 +597,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 (ad-hoc .app, cross-compiled on macos-15-intel)
     needs: [validate]
-    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)
+    if: needs.validate.outputs.version != '' && (github.event_name == 'push' || inputs.build_macos)
     runs-on: macos-15-intel
     steps:
       - name: Checkout exact validated commit
@@ -531,6 +605,12 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply validated release inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
 
       - name: Install pinned Rust toolchain with Apple Silicon target
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -621,7 +701,7 @@ jobs:
 
       - name: Build ad-hoc macOS .app archive
         env:
-          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
           DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
@@ -647,7 +727,7 @@ jobs:
   build-android:
     name: Build Android APK (unsigned)
     needs: [validate]
-    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_android)
+    if: needs.validate.outputs.version != '' && (github.event_name == 'push' || inputs.build_android)
     runs-on: windows-latest
     steps:
       - name: Checkout exact validated commit
@@ -655,6 +735,12 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply validated release inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
 
       - name: Install pinned Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -799,11 +885,15 @@ jobs:
       - name: Package unsigned Android APK
         shell: powershell
         env:
-          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.short_sha }}
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
           DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
+          DANGOFBT_UPDATER_URL: ${{ vars.DANGOFBT_UPDATER_URL || 'https://updates.dangovr.dev/dangofbt/stable/latest.json' }}
+          DANGOFBT_UPDATER_BETA_URL: ${{ vars.DANGOFBT_UPDATER_BETA_URL || 'https://updates.dangovr.dev/dangofbt/beta/latest.json' }}
+          DANGOFBT_UPDATER_NIGHTLY_URL: ${{ vars.DANGOFBT_UPDATER_NIGHTLY_URL || 'https://updates.dangovr.dev/dangofbt/nightly/latest.json' }}
         run: |
           $ErrorActionPreference = "Stop"
-          .\scripts\package-android.ps1 -Format apk
+          .\scripts\package-android.ps1 -Format apk -ReleaseUpdates
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path "dist\android-unsigned" -Force | Out-Null
           $apk = Get-ChildItem -LiteralPath ".nsh\out" -Filter "*.apk" | Select-Object -First 1
@@ -821,7 +911,7 @@ jobs:
   build-server:
     name: Build headless dangofbt-server (optional)
     needs: [validate]
-    if: github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_server)
+    if: needs.validate.outputs.version != '' && (github.event_name == 'push' || inputs.build_server)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout exact validated commit
@@ -829,6 +919,12 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply validated release inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
 
       - name: Install udev development headers
         run: |
@@ -895,6 +991,9 @@ jobs:
             huacnlee-cargo-linux-v2-
 
       - name: Package headless server archive
+        env:
+          DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+          DANGOFBT_BUILD_TIME_UTC: ${{ needs.validate.outputs.build_time_utc }}
         run: scripts/package-server.sh --out dist/server
 
       - name: Upload headless server artifact
@@ -906,26 +1005,36 @@ jobs:
           retention-days: 7
 
   # ============================================================================
-  # Protected signing jobs (`environment: release-sign`, trusted checkout ONLY)
-  # Require reviewer approval on `release-sign` before any signing secret runs.
-  # Optional Windows/macOS signing jobs run only when their repository toggle
-  # variables (`DANGOFBT_WIN_SIGN_ENABLED` / `DANGOFBT_MACOS_SIGN_ENABLED`) are
-  # `'true'`; otherwise `stage-release` inspects unsigned/ad-hoc artifacts,
-  # signs Android and the Ed25519 manifest, and stages the draft in a single
-  # `release-sign` approval.
+  # Only the trusted workflow checkout runs with signing credentials.
   # ============================================================================
   sign-windows:
     name: Sign and inspect Windows artifacts
     needs: [validate, build-windows]
     if: (github.event_name == 'push' || inputs.promote_run_id == '') && vars.DANGOFBT_WIN_SIGN_ENABLED == 'true'
     runs-on: windows-latest
-    environment: release-sign
+    environment: ${{ needs.validate.outputs.sign_environment }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout trusted workflow commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject superseded main previews before Windows signing
+        if: inputs.ci_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          HEAD_SHA: ${{ needs.validate.outputs.commit_sha }}
+        run: |
+          selected=$(python tools/dangofbt-release/preview_source.py --repo "$GITHUB_REPOSITORY" \
+            --repo-root . --ci-run-id "$CI_RUN_ID" --sha "$HEAD_SHA" | tr -d '\r')
+          test "$selected" = true
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -956,7 +1065,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
-            throw "DANGOFBT_WIN_SIGN_ENABLED is 'true' but secret DANGOFBT_WIN_SIGN_TOOL is not configured in environment release-sign."
+            throw "DANGOFBT_WIN_SIGN_ENABLED is 'true' but DANGOFBT_WIN_SIGN_TOOL is missing from the signing environment."
           }
 
           $stage = (Resolve-Path -LiteralPath "staging\win").Path
@@ -1205,13 +1314,28 @@ jobs:
     needs: [validate, build-macos]
     if: (github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)) && vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true'
     runs-on: macos-15-intel
-    environment: release-sign
+    environment: ${{ needs.validate.outputs.sign_environment }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout trusted workflow commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject superseded main previews before macOS signing
+        if: inputs.ci_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          HEAD_SHA: ${{ needs.validate.outputs.commit_sha }}
+        run: |
+          selected=$(python3 tools/dangofbt-release/preview_source.py --repo "$GITHUB_REPOSITORY" \
+            --repo-root . --ci-run-id "$CI_RUN_ID" --sha "$HEAD_SHA")
+          test "$selected" = true
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -1233,7 +1357,7 @@ jobs:
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "${MACOS_CERT_P12_BASE64:-}" || { echo "DANGOFBT_MACOS_SIGN_ENABLED is 'true' but secret MACOS_CERT_P12_BASE64 is not configured in environment release-sign." >&2; exit 1; }
+          test -n "${MACOS_CERT_P12_BASE64:-}" || { echo "DANGOFBT_MACOS_SIGN_ENABLED is 'true' but MACOS_CERT_P12_BASE64 is missing from the signing environment." >&2; exit 1; }
           test -n "${MACOS_CERT_PASSWORD:-}" || { echo "MACOS_CERT_PASSWORD secret is required when MACOS_CERT_P12_BASE64 is set" >&2; exit 1; }
           keychain="$RUNNER_TEMP/dangofbt-signing.keychain-db"
           keychain_pw="$(openssl rand -base64 32)"
@@ -1318,7 +1442,7 @@ jobs:
           retention-days: 7
 
   stage-release:
-    name: Sign manifest and stage draft candidate
+    name: Sign manifest and stage candidate
     needs:
       - validate
       - build-windows
@@ -1352,15 +1476,28 @@ jobs:
       (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
       (needs.build-server.result == 'success' || needs.build-server.result == 'skipped')
     runs-on: ubuntu-24.04
-    environment: release-sign
+    environment: ${{ needs.validate.outputs.sign_environment }}
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Checkout trusted workflow commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject superseded main previews before signing
+        if: inputs.ci_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          HEAD_SHA: ${{ needs.validate.outputs.commit_sha }}
+        run: |
+          selected=$(python3 tools/dangofbt-release/preview_source.py --repo "$GITHUB_REPOSITORY" \
+            --repo-root . --ci-run-id "$CI_RUN_ID" --sha "$HEAD_SHA")
+          test "$selected" = true
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -1431,6 +1568,7 @@ jobs:
           DANGOFBT_ANDROID_KEY_ALIAS: ${{ secrets.DANGOFBT_ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
           VERSION: ${{ needs.validate.outputs.version }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
         run: |
           set -euo pipefail
           test -n "${DANGOFBT_ANDROID_KEYSTORE_B64:-}" || { echo "DANGOFBT_ANDROID_KEYSTORE_B64 secret is required" >&2; exit 1; }
@@ -1455,6 +1593,11 @@ jobs:
             --out "$final_apk" \
             "$aligned"
           "$build_tools/apksigner" verify --verbose "$final_apk"
+          apk_build="$("$build_tools/aapt" dump badging "$final_apk" | sed -n "s/^package: .*versionCode='\\([0-9]*\\)'.*/\\1/p")"
+          if [ "$apk_build" != "$BUILD_NUM" ]; then
+            echo "APK versionCode '$apk_build' differs from build $BUILD_NUM" >&2
+            exit 1
+          fi
 
       - name: Assemble allowlisted bundle, sign manifest, and record checksums
         env:
@@ -1554,9 +1697,13 @@ jobs:
             --require-platform windows-x86_64-setup
             --require-platform linux-x86_64
             --expected-build "$BUILD_NUM"
+            --commit-sha "$COMMIT_SHA"
             --out staging/bundle
           )
 
+          if [[ "$CHANNEL" != nightly ]]; then
+            args+=(--release-page "https://github.com/DangoVR/DangoFBT/releases/tag/v${VERSION}")
+          fi
           if [ -n "$EMBEDDED_PUBLIC_KEY" ]; then
             args+=(--embedded-public-key "$EMBEDDED_PUBLIC_KEY")
           fi
@@ -1589,100 +1736,57 @@ jobs:
             sha256sum "${sum_files[@]}" > SHA256SUMS.txt
           )
 
-          python3 - staging/bundle/metadata.json <<'PY'
-          import json, os, sys
-          meta = {
-              "id": os.environ["APP_ID"],
-              "version": os.environ["VERSION"],
-              "build": int(os.environ["BUILD_NUM"]),
-              "channel": os.environ["CHANNEL"],
-              "commitSha": os.environ["COMMIT_SHA"],
-          }
-          with open(sys.argv[1], "w", encoding="utf-8") as f:
-              json.dump(meta, f, indent=2)
-              f.write("\n")
-          PY
+          jq '{id, version, build, commitSha}' staging/bundle/latest.json > staging/bundle/metadata.json
 
       - name: Upload staged release candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staged-release-candidate
           path: staging/bundle/
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
-      - name: Create or update GitHub Draft Release (refuse overwriting published or mismatched commit)
-        if: github.event_name == 'push' || inputs.create_github_draft
+      - name: Stage GitHub draft or verify an exact public replay
+        if: needs.validate.outputs.channel != 'nightly' && (github.event_name == 'push' || inputs.create_github_draft)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.validate.outputs.version }}
-          CHANNEL: ${{ needs.validate.outputs.channel }}
-          COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          tag="v${VERSION}"
-          files=(staging/bundle/*)
-          prerelease_flag=()
-          if [ "$CHANNEL" = "beta" ] || [ "$CHANNEL" = "nightly" ]; then
-            prerelease_flag+=(--prerelease)
-          fi
-
-          if existing_json="$(gh release view "$tag" --json isDraft,targetCommitish 2>/dev/null)"; then
-            read -r is_draft existing_target < <(python3 -c '
-          import json, sys
-          d = json.loads(sys.argv[1])
-          print("true" if d.get("isDraft") else "false", d.get("targetCommitish", ""))
-          ' "$existing_json")
-            if [ "$is_draft" != "true" ]; then
-              echo "Refusing to overwrite already-published GitHub release $tag" >&2
-              exit 1
-            fi
-            if [ "$existing_target" != "$COMMIT_SHA" ]; then
-              echo "Refusing to overwrite draft release $tag targeting $existing_target with $COMMIT_SHA" >&2
-              exit 1
-            fi
-            gh release upload "$tag" "${files[@]}" --clobber
-          else
-            gh release create "$tag" \
-              "${files[@]}" \
-              --draft \
-              "${prerelease_flag[@]}" \
-              --target "$COMMIT_SHA" \
-              --title "DangoFBT ${VERSION}" \
-              --notes-file artifacts/notes/notes.en.md
-          fi
+        run: python3 tools/dangofbt-release/release_page.py staging/bundle --stage artifacts/notes/notes.en.md
 
   # ============================================================================
-  # Protected promotion job (`environment: release-promote`, zero rebuilds)
-  # Supports both single-run gated promotion and zero-rebuild `promote_run_id`.
+  # Main and reviewed releases share one lock, but not webhook credentials.
   # ============================================================================
   promote-channel:
     name: Promote verified candidate to static HTTPS channel
     needs: [validate, stage-release]
     if: >-
       always() &&
+      !cancelled() &&
+      github.repository == 'DangoVR/DangoFBT' &&
       github.event_name == 'workflow_dispatch' &&
-      inputs.promote == true &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.promote || needs.validate.outputs.channel == 'nightly') &&
+      ((needs.validate.outputs.channel || inputs.channel) != 'nightly' || vars.DANGOFBT_MAIN_PREVIEWS == 'true') &&
       (
         (inputs.promote_run_id != '' && needs.validate.result == 'skipped' && needs.stage-release.result == 'skipped') ||
         (inputs.promote_run_id == '' && needs.validate.result == 'success' && needs.stage-release.result == 'success')
       )
     runs-on: ubuntu-24.04
-    environment: release-promote
+    environment: ${{ (needs.validate.outputs.channel || inputs.channel) == 'nightly' && 'main-promote' || 'release-promote' }}
     concurrency:
       group: release-promote-production
-      cancel-in-progress: false
+      # A Main build must not replace a queued Beta or Stable release.
+      queue: max
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - name: Checkout trusted workflow commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -1703,16 +1807,16 @@ jobs:
           set -euo pipefail
           [[ "$PROMOTE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "promote_run_id must be numeric, got: $PROMOTE_RUN_ID" >&2; exit 1; }
           run_json="$(gh api "repos/${GH_REPO}/actions/runs/${PROMOTE_RUN_ID}")"
-          jobs_json="$(gh api "repos/${GH_REPO}/actions/runs/${PROMOTE_RUN_ID}/jobs?per_page=100")"
-          head_sha="$(python3 - "$GH_REPO" "$DEFAULT_BRANCH" "$run_json" "$jobs_json" <<'PY'
+          gh api --paginate "repos/${GH_REPO}/actions/runs/${PROMOTE_RUN_ID}/jobs?filter=all&per_page=100" |
+            jq -es '[.[].jobs[] | select(.name == "Sign manifest and stage candidate" and .conclusion != "skipped")]
+                    | max_by(.run_attempt, .id).conclusion == "success"'
+          head_sha="$(python3 - "$GH_REPO" "$DEFAULT_BRANCH" "$run_json" <<'PY'
           import json, re, sys
-          repo, default_branch, run_raw, jobs_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+          repo, default_branch, run_raw = sys.argv[1:]
           run = json.loads(run_raw)
-          jobs = json.loads(jobs_raw).get("jobs", [])
           assert run.get("repository", {}).get("full_name") == repo, "run repository mismatch"
           assert run.get("path") == ".github/workflows/release.yml", f"unexpected workflow path: {run.get('path')}"
           assert run.get("status") == "completed", f"run not completed: {run.get('status')}"
-          assert run.get("conclusion") == "success", f"run did not succeed: {run.get('conclusion')}"
           head_sha = run.get("head_sha") or ""
           assert re.fullmatch(r"[0-9a-f]{40}", head_sha), f"invalid head_sha: {head_sha}"
           event = run.get("event")
@@ -1726,21 +1830,11 @@ jobs:
               assert head_branch.startswith("v"), f"push run was not a v* tag: {head_branch!r}"
           else:
               raise AssertionError(f"unexpected trigger event: {event!r}")
-          stage_jobs = [j for j in jobs if j.get("name") == "Sign manifest and stage draft candidate"]
-          assert stage_jobs and stage_jobs[0].get("conclusion") == "success", "stage-release job did not succeed in promote_run_id"
           print(head_sha)
           PY
           )"
-          compare_json="$(gh api "repos/${GH_REPO}/compare/${head_sha}...${DEFAULT_BRANCH}")"
-          python3 - "$head_sha" "$DEFAULT_BRANCH" "$compare_json" <<'PY'
-          import json, sys
-          head_sha, default_branch, raw = sys.argv[1], sys.argv[2], sys.argv[3]
-          status = json.loads(raw).get("status")
-          assert status in ("identical", "ahead"), (
-              f"source commit {head_sha} is not an ancestor of {default_branch!r} (compare status={status!r})"
-          )
-          print(f"Verified promote_run_id ancestry: {head_sha} is ancestor of {default_branch} ({status})")
-          PY
+          status="$(gh api "repos/${GH_REPO}/compare/${head_sha}...${DEFAULT_BRANCH}" --jq .status)"
+          [[ "$status" == identical || "$status" == ahead ]]
 
       - name: Download staged release candidate (current run)
         if: inputs.promote_run_id == ''
@@ -1758,84 +1852,50 @@ jobs:
           github-token: ${{ github.token }}
           path: candidate
 
-      - name: Validate staged candidate commit ancestry
+      - name: Verify signed candidate and source ancestry
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          candidate_sha="$(python3 - candidate/metadata.json <<'PY'
-          import json, re, sys
-          meta = json.load(open(sys.argv[1], encoding="utf-8"))
-          sha = meta.get("commitSha") or ""
-          assert re.fullmatch(r"[0-9a-f]{40}", sha), f"invalid candidate commitSha: {sha!r}"
-          print(sha)
-          PY
-          )"
-          compare_json="$(gh api "repos/${GH_REPO}/compare/${candidate_sha}...${DEFAULT_BRANCH}")"
-          python3 - "$candidate_sha" "$DEFAULT_BRANCH" "$compare_json" <<'PY'
-          import json, sys
-          sha, default_branch, raw = sys.argv[1], sys.argv[2], sys.argv[3]
-          status = json.loads(raw).get("status")
-          assert status in ("identical", "ahead"), (
-              f"candidate build commit {sha} is not an ancestor of {default_branch!r} (compare status={status!r})"
-          )
-          print(f"Verified staged candidate commitSha ancestry: {sha} is ancestor of {default_branch} ({status})")
-          PY
-
-      - name: Verify candidate against live channels and promote allowlist idempotently
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.DANGOFBT_UPDATES_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.DANGOFBT_UPDATES_AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ vars.DANGOFBT_UPDATES_S3_REGION || 'auto' }}
-          S3_ENDPOINT_URL: ${{ vars.DANGOFBT_UPDATES_S3_ENDPOINT_URL || '' }}
-          S3_BUCKET: ${{ vars.DANGOFBT_UPDATES_S3_BUCKET || '' }}
-          S3_PREFIX: ${{ vars.DANGOFBT_UPDATES_S3_PREFIX || 'dangofbt' }}
-          UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
-          EMBEDDED_PUBLIC_KEY: ${{ inputs.embedded_public_key || '' }}
-          TARGET_CHANNEL: ${{ inputs.channel }}
+          TARGET_CHANNEL: ${{ needs.validate.outputs.channel || inputs.channel }}
         run: |
           set -euo pipefail
-          release_bin="tools/dangofbt-release/target/release/dangofbt-release"
-
-          if [ -z "$S3_BUCKET" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-            echo "Static hosting promotion credentials (DANGOFBT_UPDATES_S3_BUCKET and AWS access keys) are not configured." >&2
-            exit 1
-          fi
-
-          # 1. Verify signed manifest + local manifest assets FIRST using trusted app ID and public key.
-          APP_ID="$(python3 -c 'import json; print(json.load(open("nsh.json", encoding="utf-8"))["id"])')"
-          "$release_bin" verify-feed \
+          tools/dangofbt-release/target/release/dangofbt-release verify-feed \
             --feed-dir candidate \
             --assets-dir candidate \
-            --expected-id "$APP_ID" \
+            --expected-id "$(jq -er .id nsh.json)" \
             --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
             --channel "$TARGET_CHANNEL" \
             --require-platform windows-x86_64 \
             --require-platform windows-x86_64-setup \
             --require-platform linux-x86_64
 
-          # 2. Derive VERSION and BUILD_NUM solely from verified signed manifest + SHA-256-verified archives.
-          read -r VERSION BUILD_NUM < <(python3 - <<'PY'
-          import json, tarfile, zipfile
-          manifest = json.load(open("candidate/latest.json", encoding="utf-8"))
-          ver = manifest["version"]
-          win_zip = f"candidate/DangoFBT-{ver}-windows-x86_64.zip"
-          linux_tar = f"candidate/DangoFBT-{ver}-linux-x86_64.tar.gz"
-          with zipfile.ZipFile(win_zip) as zf:
-              win_upd = json.loads(zf.read("DangoFBT/nsh/assets/nsh-updater.json"))
-          with tarfile.open(linux_tar, "r:gz") as tf:
-              f = tf.extractfile("DangoFBT/nsh/assets/nsh-updater.json")
-              assert f is not None, "missing nsh-updater.json in linux tar"
-              linux_upd = json.loads(f.read())
-          win_build = int(win_upd["build"])
-          linux_build = int(linux_upd["build"])
-          assert win_build == linux_build and 1 <= win_build <= 65535, f"build mismatch: win={win_build} linux={linux_build}"
-          print(ver, win_build)
-          PY
-          )
+          candidate_sha="$(jq -er '.commitSha // error("Restage with a signed build and commitSha")' candidate/latest.json)"
+          status="$(gh api "repos/${GH_REPO}/compare/${candidate_sha}...${DEFAULT_BRANCH}" --jq .status)"
+          [[ "$status" == identical || "$status" == ahead ]]
+
+      - name: Publish the signed candidate and verify public update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEWS: ${{ vars.DANGOFBT_MAIN_PREVIEWS }}
+          OWNER_RUN_ID: ${{ inputs.promote_run_id || github.run_id }}
+          DANGOFBT_PROMOTION_URL: ${{ vars.DANGOFBT_PROMOTION_URL }}
+          DANGOFBT_PROMOTION_SECRET: ${{ secrets.DANGOFBT_PROMOTION_SECRET }}
+          UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
+          DANGOFBT_UPDATER_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
+          EMBEDDED_PUBLIC_KEY: ${{ inputs.embedded_public_key || '' }}
+          TARGET_CHANNEL: ${{ needs.validate.outputs.channel || inputs.channel }}
+        run: |
+          set -euo pipefail
+          release_bin="tools/dangofbt-release/target/release/dangofbt-release"
+
+          python3 tools/dangofbt-release/promotion.py --check-config
+          promotion_secret=$DANGOFBT_PROMOTION_SECRET
+          unset DANGOFBT_PROMOTION_SECRET
+          APP_ID="$(jq -er .id nsh.json)"
+          VERSION="$(jq -er .version candidate/latest.json)"
+          BUILD_NUM="$(jq -er .build candidate/latest.json)"
 
           archive_pk="${EMBEDDED_PUBLIC_KEY:-$DANGOFBT_UPDATER_PUBLIC_KEY}"
           "$release_bin" inspect-archive \
@@ -1856,13 +1916,9 @@ jobs:
             --require-updater
 
           origin="${UPDATES_ORIGIN%/}"
-          prefix="${S3_PREFIX%/}"
-          aws_args=()
-          if [ -n "$S3_ENDPOINT_URL" ]; then
-            aws_args+=(--endpoint-url "$S3_ENDPOINT_URL")
-          fi
-
-          # 3. Fetch live stable, beta, and nightly feeds; whenever a live feed exists, require valid metadata.json.
+          lock_owner="actions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          python3 tools/dangofbt-release/release_plan.py lock --owner "$lock_owner"
+          trap 'python3 tools/dangofbt-release/release_plan.py unlock --owner "$lock_owner"' EXIT
           mkdir -p live-state
           promo_args=(
             check-promotion
@@ -1878,29 +1934,29 @@ jobs:
           )
 
           recover_beta_switch="false"
-          recover_nightly_switch="false"
           for ch in stable beta nightly; do
             code="$(curl -sS -o "live-state/${ch}.json" -w '%{http_code}' "${origin}/${ch}/latest.json")"
             if [ "$code" = "200" ]; then
               sig_code="$(curl -sS -o "live-state/${ch}.json.sig" -w '%{http_code}' "${origin}/${ch}/latest.json.sig")"
-              if [ "$sig_code" != "200" ] && [ "$sig_code" != "404" ]; then
+              if [ "$sig_code" != "200" ]; then
                 echo "Unexpected HTTP ${sig_code} fetching live ${ch} signature" >&2
                 exit 1
               fi
-              # Detect an interrupted channel switch for this exact verified candidate:
-              # live latest.json matches candidate byte-for-byte, but .sig is missing or mismatched.
-              if cmp -s candidate/latest.json "live-state/${ch}.json" && \
-                 { [ "$sig_code" != "200" ] || ! cmp -s candidate/latest.json.sig "live-state/${ch}.json.sig"; }; then
-                echo "Recovering interrupted channel switch on ${ch} (live latest.json matches candidate; .sig missing or mismatched)"
+              if { [[ "$ch" == "$TARGET_CHANNEL" ]] || [[ "$TARGET_CHANNEL" == stable && "$ch" == beta ]]; } && \
+                 cmp -s candidate/latest.json "live-state/${ch}.json"; then
+                cmp candidate/latest.json.sig "live-state/${ch}.json.sig"
+                echo "Resuming the same signed candidate on $ch"
                 if [ "$ch" = "beta" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
                   recover_beta_switch="true"
-                elif [ "$ch" = "nightly" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
-                  recover_nightly_switch="true"
                 fi
                 continue
               fi
 
               promo_args+=(--live-${ch}-manifest "live-state/${ch}.json")
+              if jq -e 'has("build")' "live-state/${ch}.json" >/dev/null; then
+                continue
+              fi
+              [[ "$ch" != nightly ]]
               live_ver="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "live-state/${ch}.json")"
               mcode="$(curl -sS -o "live-state/${ch}-meta.json" -w '%{http_code}' "${origin}/releases/v${live_ver}/metadata.json")"
               if [ "$mcode" != "200" ]; then
@@ -1927,143 +1983,25 @@ jobs:
           promo_out="$("$release_bin" "${promo_args[@]}")"
           echo "$promo_out"
           advance_beta="$(printf '%s\n' "$promo_out" | sed -n 's/.*advance_beta=\(true\|false\).*/\1/p')"
-          advance_nightly="$(printf '%s\n' "$promo_out" | sed -n 's/.*advance_nightly=\(true\|false\).*/\1/p')"
-          if [ "$recover_beta_switch" = "true" ]; then
-            advance_beta="true"
+          [[ "$advance_beta" =~ ^(true|false)$ ]]
+          channels=("$TARGET_CHANNEL")
+          if [[ "$advance_beta" == true || "$recover_beta_switch" == true ]]; then channels+=(beta); fi
+
+          if [[ "$TARGET_CHANNEL" == nightly ]]; then
+            test "$PREVIEWS" = true
+          else
+            python3 tools/dangofbt-release/release_plan.py require-current candidate/latest.json --owner-run-id "$OWNER_RUN_ID"
+            python3 tools/dangofbt-release/release_page.py candidate --publish
+            python3 tools/dangofbt-release/release_plan.py require-current candidate/latest.json --owner-run-id "$OWNER_RUN_ID"
           fi
-          if [ "$recover_nightly_switch" = "true" ]; then
-            advance_nightly="true"
-          fi
+          DANGOFBT_PROMOTION_SECRET="$promotion_secret" python3 tools/dangofbt-release/promotion.py --owner "$lock_owner" "${channels[@]}"
 
-          # 4. Build an explicit allowlist of verified files to publish (never recursive S3 sync).
-          rm -rf publish-stage
-          mkdir -p publish-stage
-
-          python3 - "$APP_ID" "$VERSION" "$BUILD_NUM" "$TARGET_CHANNEL" <<'PY'
-          import hashlib, json, os, shutil, sys
-
-          app_id, ver, build_num, channel = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-          manifest = json.load(open("candidate/latest.json", encoding="utf-8"))
-
-          allowlist = ["latest.json", "latest.json.sig"]
-          for entry in manifest.get("localizedNotes", {}).values():
-              allowlist.append(entry["url"].split("?", 1)[0].rsplit("/", 1)[-1])
-          for asset in manifest.get("platforms", {}).values():
-              if asset.get("sha256") is not None:
-                  allowlist.append(asset["url"].split("?", 1)[0].rsplit("/", 1)[-1])
-
-          # Optional allowlisted extra release files verified via SHA256SUMS.txt.
-          expected_sums = {}
-          sums_path = "candidate/SHA256SUMS.txt"
-          assert os.path.isfile(sums_path), "missing candidate/SHA256SUMS.txt"
-          for raw in open(sums_path, encoding="utf-8"):
-              line = raw.strip()
-              if not line:
-                  continue
-              digest, fname = line.split(None, 1)
-              fname = fname.lstrip("*")
-              assert "/" not in fname and "\\" not in fname and fname != "..", f"unsafe filename in SHA256SUMS.txt: {fname}"
-              expected_sums[fname] = digest.lower()
-
-          optional_extras = [
-              f"DangoFBT-{ver}-linux-x86_64.flatpak",
-              f"DangoFBT-{ver}-android.apk",
-              f"dangofbt-server-{ver}-linux-x86_64.tar.gz",
-          ]
-          # If android link is in the signed manifest, the APK must exist and pass checksum verification.
-          if "android" in manifest.get("platforms", {}):
-              apk_name = f"DangoFBT-{ver}-android.apk"
-              assert os.path.isfile(os.path.join("candidate", apk_name)), f"manifest links android but {apk_name} missing"
-          for extra in optional_extras:
-              if os.path.isfile(os.path.join("candidate", extra)):
-                  assert extra in expected_sums, f"extra hosted artifact {extra} missing from SHA256SUMS.txt"
-                  allowlist.append(extra)
-
-          # Copy verified allowlisted files and verify every entry against SHA256SUMS.txt.
-          dedup = []
-          for name in allowlist:
-              if name not in dedup:
-                  dedup.append(name)
-                  src = os.path.join("candidate", name)
-                  dst = os.path.join("publish-stage", name)
-                  shutil.copy2(src, dst)
-                  h = hashlib.sha256(open(dst, "rb").read()).hexdigest()
-                  if name in expected_sums:
-                      assert h == expected_sums[name], f"SHA256SUMS.txt mismatch for {name}: {h} != {expected_sums[name]}"
-
-          shutil.copy2(sums_path, os.path.join("publish-stage", "SHA256SUMS.txt"))
-          dedup.append("SHA256SUMS.txt")
-
-          # Regenerate metadata.json strictly from verified signed manifest + verified archives.
-          meta = {"id": app_id, "version": ver, "build": build_num, "channel": channel}
-          with open(os.path.join("publish-stage", "metadata.json"), "w", encoding="utf-8") as f:
-              json.dump(meta, f, indent=2)
-              f.write("\n")
-          dedup.append("metadata.json")
-
-          with open("publish-stage/.allowlist", "w", encoding="utf-8") as f:
-              for name in dedup:
-                  f.write(f"{name}\n")
-          PY
-
-          # 5. Idempotent immutable upload: reject foreign keys or byte mismatches; resume missing files.
-          release_prefix="${prefix}/releases/v${VERSION}/"
-          release_s3="s3://${S3_BUCKET}/${prefix}/releases/v${VERSION}"
-          mapfile -t publish_files < publish-stage/.allowlist
-
-          existing_keys_json="$(aws "${aws_args[@]}" s3api list-objects-v2 \
-            --bucket "$S3_BUCKET" \
-            --prefix "$release_prefix" \
-            --output json)"
-          python3 - "$release_prefix" "$existing_keys_json" publish-stage/.allowlist <<'PY'
-          import json, sys
-          prefix, raw, allow_path = sys.argv[1], sys.argv[2], sys.argv[3]
-          allowed = {line.strip() for line in open(allow_path, encoding="utf-8") if line.strip()}
-          contents = json.loads(raw).get("Contents") or []
-          for obj in contents:
-              key = obj["Key"]
-              rel = key[len(prefix):] if key.startswith(prefix) else key
-              assert rel in allowed, f"unexpected foreign object under {prefix}: {rel}"
-          PY
-
-          mkdir -p remote-check
-          for fname in "${publish_files[@]}"; do
-            local_file="publish-stage/${fname}"
-            s3_key="${release_prefix}${fname}"
-            set +e
-            head_err="$(aws "${aws_args[@]}" s3api head-object --bucket "$S3_BUCKET" --key "$s3_key" 2>&1 >/dev/null)"
-            head_rc=$?
-            set -e
-            if [ "$head_rc" -eq 0 ]; then
-              aws "${aws_args[@]}" s3 cp "s3://${S3_BUCKET}/${s3_key}" "remote-check/${fname}" --quiet
-              local_sha="$(sha256sum "$local_file" | awk '{print $1}')"
-              remote_sha="$(sha256sum "remote-check/${fname}" | awk '{print $1}')"
-              if [ "$local_sha" != "$remote_sha" ]; then
-                echo "Refusing to overwrite immutable object ${s3_key}: remote SHA-256 (${remote_sha}) != verified local (${local_sha})" >&2
-                exit 1
-              fi
-              echo "Verified existing immutable object (idempotent retry): ${s3_key}"
-            elif grep -qE '(404|Not Found|NoSuchKey)' <<<"$head_err"; then
-              aws "${aws_args[@]}" s3 cp "$local_file" "${release_s3}/${fname}" \
-                --cache-control "public, max-age=31536000, immutable"
-            else
-              echo "Error probing immutable object ${s3_key} (exit ${head_rc}); refusing to assume absence: ${head_err}" >&2
-              exit 1
-            fi
+          mkdir verify-live
+          for file in candidate/*; do
+            name="${file##*/}"
+            curl -fsSL --proto '=https' --max-time 300 "${origin}/releases/v${VERSION}/${name}" -o "verify-live/$name"
+            cmp "$file" "verify-live/$name"
           done
-
-          # 6. Download EVERY allowlisted immutable file anonymously over HTTPS and verify exact digests.
-          mkdir -p verify-live
-          for fname in "${publish_files[@]}"; do
-            curl -fsSL "${origin}/releases/v${VERSION}/${fname}" -o "verify-live/${fname}"
-            local_sha="$(sha256sum "publish-stage/${fname}" | awk '{print $1}')"
-            live_sha="$(sha256sum "verify-live/${fname}" | awk '{print $1}')"
-            if [ "$local_sha" != "$live_sha" ]; then
-              echo "Anonymous HTTPS verification mismatch for ${fname}: live=${live_sha} local=${local_sha}" >&2
-              exit 1
-            fi
-          done
-
           "$release_bin" verify-feed \
             --feed-dir verify-live \
             --assets-dir verify-live \
@@ -2074,45 +2012,3 @@ jobs:
             --require-platform windows-x86_64 \
             --require-platform windows-x86_64-setup \
             --require-platform linux-x86_64
-
-          # 7. Switch target channel pointer (tightly coupled latest.json + .sig) and verify both together.
-          publish_channel() {
-            local ch="$1"
-            local ch_s3="s3://${S3_BUCKET}/${prefix}/${ch}"
-            aws "${aws_args[@]}" s3 cp publish-stage/latest.json "${ch_s3}/latest.json" \
-              --content-type "application/json; charset=utf-8" \
-              --cache-control "public, max-age=60, must-revalidate"
-            aws "${aws_args[@]}" s3 cp publish-stage/latest.json.sig "${ch_s3}/latest.json.sig" \
-              --content-type "text/plain; charset=utf-8" \
-              --cache-control "public, max-age=60, must-revalidate"
-
-            mkdir -p "verify-channel-${ch}"
-            curl -fsSL "${origin}/${ch}/latest.json" -o "verify-channel-${ch}/latest.json"
-            curl -fsSL "${origin}/${ch}/latest.json.sig" -o "verify-channel-${ch}/latest.json.sig"
-            cmp -s publish-stage/latest.json "verify-channel-${ch}/latest.json"
-            cmp -s publish-stage/latest.json.sig "verify-channel-${ch}/latest.json.sig"
-
-            "$release_bin" verify-feed \
-              --feed-dir "verify-channel-${ch}" \
-              --assets-dir verify-live \
-              --expected-id "$APP_ID" \
-              --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
-              --channel "$ch" \
-              --expected-version "$VERSION" \
-              --require-platform windows-x86_64 \
-              --require-platform windows-x86_64-setup \
-              --require-platform linux-x86_64
-          }
-
-          publish_channel "$TARGET_CHANNEL"
-
-          # 8. When promoting stable, advance strictly older live beta and nightly feeds
-          #    using the exact same signed latest.json + latest.json.sig pair.
-          if [ "$TARGET_CHANNEL" = "stable" ] && [ "$advance_beta" = "true" ]; then
-            echo "Advancing beta channel to newer stable release ${VERSION}"
-            publish_channel beta
-          fi
-          if [ "$TARGET_CHANNEL" = "stable" ] && [ "$advance_nightly" = "true" ]; then
-            echo "Advancing nightly channel to newer stable release ${VERSION}"
-            publish_channel nightly
-          fi

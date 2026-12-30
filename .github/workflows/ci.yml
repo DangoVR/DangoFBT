@@ -56,6 +56,9 @@ jobs:
             cargo fmt --manifest-path "$manifest" --check
           done
 
+      - name: Check release planning and promotion rules
+        run: python3 -m unittest discover -s tools/dangofbt-release
+
       - name: Run crate boundary checks
         run: |
           set -euo pipefail
@@ -242,7 +245,7 @@ jobs:
       - name: Package unsigned Linux tar.gz, headless server & inspect archive
         run: |
           set -euo pipefail
-          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
+          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse HEAD)"
           export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
 
@@ -455,7 +458,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse --short HEAD).Trim()
+          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse HEAD).Trim()
           $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
           $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
 
@@ -674,7 +677,7 @@ jobs:
           ANDROID_ABI: ${{ matrix.abi }}
         run: |
           $ErrorActionPreference = "Stop"
-          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse --short HEAD).Trim()
+          $env:DANGOFBT_BUILD_GIT_SHA = (git rev-parse HEAD).Trim()
           $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
           $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
 
@@ -817,7 +820,7 @@ jobs:
       - name: Package ad-hoc macOS arm64 archive and inspect
         run: |
           set -euo pipefail
-          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse --short HEAD)"
+          export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse HEAD)"
           export DANGOFBT_BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           read -r app_id version build_num pubkey < <(python3 -c 'import json; m=json.load(open("nsh.json")); print(m["id"], m["version"], m["build"], m["updater"]["publicKey"])')
 
