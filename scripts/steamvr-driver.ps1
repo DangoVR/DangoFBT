@@ -12,6 +12,9 @@ param(
     [string]$DriverDir = "",
     [switch]$KeepOfficialEnabled,
     [switch]$RestoreOfficial,
+    [switch]$SkipRestoreOfficial,
+    [switch]$ScopeDriverToTarget,
+    [switch]$FailOnCleanupError,
     [string]$OpenVrPathsFile = "",
     [string]$SteamVrSettingsFile = "",
     [switch]$NoHttpApi,
@@ -825,6 +828,7 @@ function Remove-SteamVrAppRegistrations {
         [string]$ConfigRootDir
     )
 
+    $hadErrors = $false
     $localManifestPath = if (-not [string]::IsNullOrWhiteSpace($ConfigRootDir)) {
         Normalize-FullPath ([IO.Path]::Combine($ConfigRootDir, "steamvr-app.vrmanifest"))
     } else {
@@ -918,6 +922,7 @@ function Remove-SteamVrAppRegistrations {
             } catch {
                 Write-Warning "Skipping SteamVR appconfig cleanup: could not parse $appConfigPath"
                 $appConfigOk = $false
+                $hadErrors = $true
             }
 
             if ($appConfigOk -and $null -ne $appConfig -and
@@ -1006,6 +1011,7 @@ function Remove-SteamVrAppRegistrations {
                     } catch {
                         Write-Warning "Skipping SteamVR vrappconfig cleanup ($cfgDir): could not write ${appConfigPath}: $($_.Exception.Message)"
                         $appConfigOk = $false
+                        $hadErrors = $true
                     }
                 }
             }
@@ -1023,6 +1029,7 @@ function Remove-SteamVrAppRegistrations {
                             [IO.File]::Delete($vrAppCfg)
                         } catch {
                             Write-Warning "Could not remove SteamVR app config ($vrAppCfg): $($_.Exception.Message)"
+                            $hadErrors = $true
                         }
                     }
                 }
@@ -1035,17 +1042,91 @@ function Remove-SteamVrAppRegistrations {
             [IO.File]::Delete($localManifestPath)
         } catch {
             Write-Warning "Could not remove local SteamVR manifest ($localManifestPath): $($_.Exception.Message)"
+            $hadErrors = $true
         }
     }
+
+    return $hadErrors
+}
+
+function Test-DriverPathBelongsToAppRoot {
+    param(
+        [string]$DriverPath,
+        [string]$AppRootDir
+    )
+    if ([string]::IsNullOrWhiteSpace($DriverPath) -or [string]::IsNullOrWhiteSpace($AppRootDir)) {
+        return $false
+    }
+    $normDriver = Normalize-FullPath $DriverPath
+    $normAppRoot = Normalize-FullPath $AppRootDir
+    if ([string]::IsNullOrWhiteSpace($normDriver) -or [string]::IsNullOrWhiteSpace($normAppRoot)) {
+        return $false
+    }
+    $appRootPrefix = $normAppRoot.TrimEnd('\') + '\'
+    if (-not $normDriver.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    $rel = $normDriver.Substring($appRootPrefix.Length)
+    $parts = @($rel -split '\\')
+    if ($parts.Count -lt 2 -or -not $parts[0].Equals("drivers", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    if ($parts.Count -eq 2) {
+        return ($parts[1].Equals($BundledDriverId, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $parts[1].Equals($LegacyDriverId, [System.StringComparison]::OrdinalIgnoreCase))
+    }
+    if ($parts.Count -eq 3) {
+        return (($parts[1] -match '^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$') -and
+            ($parts[2].Equals($BundledDriverId, [System.StringComparison]::OrdinalIgnoreCase) -or
+             $parts[2].Equals($LegacyDriverId, [System.StringComparison]::OrdinalIgnoreCase)))
+    }
+    return $false
+}
+
+function Get-LiveManagedDriverId {
+    param([string]$DriverPath)
+    if ([string]::IsNullOrWhiteSpace($DriverPath)) { return $null }
+    $norm = Normalize-FullPath $DriverPath
+    if ([string]::IsNullOrWhiteSpace($norm) -or -not [IO.Directory]::Exists($norm)) {
+        return $null
+    }
+    $name = Get-ManifestDriverName -Dir $norm
+    if ([string]::IsNullOrWhiteSpace($name)) {
+        return $null
+    }
+    if ($name.Equals($BundledDriverId, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ([IO.File]::Exists([IO.Path]::Combine($norm, "bin\win64\driver_$BundledDriverId.dll"))) {
+            return $BundledDriverId
+        }
+        return $null
+    }
+    if ($name.Equals($LegacyDriverId, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ([IO.File]::Exists([IO.Path]::Combine($norm, "bin\win64\driver_$LegacyDriverId.dll"))) {
+            return $LegacyDriverId
+        }
+        return $null
+    }
+    return $null
+}
+
+function Test-IsLiveManagedDriverPath {
+    param([string]$DriverPath)
+    return ($null -ne (Get-LiveManagedDriverId -DriverPath $DriverPath))
 }
 
 function Set-ExternalDrivers {
-    param([string]$Target)
+    param(
+        [string]$Target,
+        [string]$ScopeAppRoot = ""
+    )
     $managed = $drivers.DangoPaths + $drivers.LegacyRustPaths
     $add = [bool]$Target
     $existingDrivers = if ($null -ne $pathsData.external_drivers) { @($pathsData.external_drivers) } else { @() }
     $expected = @(foreach ($path in $existingDrivers) {
         if ($managed -notcontains $path) {
+            $path
+        } elseif (-not [string]::IsNullOrWhiteSpace($ScopeAppRoot) -and
+            -not (Test-DriverPathBelongsToAppRoot -DriverPath $path -AppRootDir $ScopeAppRoot)) {
             $path
         } elseif ($Target -and $path.TrimEnd('\', '/').Replace('/', '\') -eq $Target) {
             if ($add) { $path; $add = $false }
@@ -1064,45 +1145,100 @@ function Set-ExternalDrivers {
 }
 
 if ($isUninstall) {
+    $uninstallHadErrors = $false
+    $failOnCleanupErrorEffective = $ScopeDriverToTarget.IsPresent -or $FailOnCleanupError.IsPresent
+
     $pathsData = $null
     try {
         $pathsData = Get-OpenVrPathsData
     } catch {
         Write-Warning "Skipping unreadable or corrupt OpenVR paths file ($OpenVrPathsFile): $($_.Exception.Message)"
         $pathsData = $null
+        $uninstallHadErrors = $true
     }
 
     $uninstallTargets = Resolve-UninstallTargets `
         -ExplicitTargetExe $TargetExe `
         -ExplicitConfigDir $ConfigDir
 
-    Remove-SteamVrAppRegistrations `
+    $appRegHadErrors = Remove-SteamVrAppRegistrations `
         -PathsData $pathsData `
         -TargetExePath $uninstallTargets.TargetExe `
         -AppRootDir $uninstallTargets.AppRoot `
         -ConfigRootDir $uninstallTargets.ConfigDir
+    if ($appRegHadErrors) {
+        $uninstallHadErrors = $true
+    }
 
     if ([IO.File]::Exists($keep)) {
+        if ($failOnCleanupErrorEffective -and $uninstallHadErrors) { exit 1 }
         exit 0
     }
 
     if ($null -eq $pathsData) {
         if ([IO.File]::Exists($pending)) {
-            try { [IO.File]::Delete($pending) } catch { Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)" }
+            try {
+                [IO.File]::Delete($pending)
+            } catch {
+                Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)"
+                $uninstallHadErrors = $true
+            }
         }
+        if ($failOnCleanupErrorEffective -and $uninstallHadErrors) { exit 1 }
         exit 0
     }
 
     $settingsPath = Get-SteamVrSettingsPath -PathsData $pathsData
     $drivers = Get-RegisteredDrivers -PathsData $pathsData
     Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $false -AllowLegacy $true
+    $scopeRoot = if ($ScopeDriverToTarget) { $uninstallTargets.AppRoot } else { "" }
     try {
-        Set-ExternalDrivers
+        Set-ExternalDrivers -ScopeAppRoot $scopeRoot
     } catch {
         Write-Warning "Skipping OpenVR driver unregistration ($OpenVrPathsFile): $($_.Exception.Message)"
+        $uninstallHadErrors = $true
     }
-    $changes = [ordered]@{ $BundledDriverId = $false; $LegacyDriverId = $false; slimevr = $true }
-    if (-not [string]::IsNullOrWhiteSpace($settingsPath) -and [IO.File]::Exists($settingsPath)) {
+
+    $hasSurvivingLiveDango = $false
+    $hasSurvivingLiveLegacy = $false
+    if ($ScopeDriverToTarget) {
+        $survivingDrivers = if ($null -ne $pathsData.external_drivers) { @($pathsData.external_drivers) } else { @() }
+        foreach ($entry in $survivingDrivers) {
+            if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+            if (Test-DriverPathBelongsToAppRoot -DriverPath $entry -AppRootDir $uninstallTargets.AppRoot) {
+                continue
+            }
+            $liveDriverId = Get-LiveManagedDriverId -DriverPath $entry
+            if ($liveDriverId -eq $BundledDriverId) {
+                $hasSurvivingLiveDango = $true
+            } elseif ($liveDriverId -eq $LegacyDriverId) {
+                $hasSurvivingLiveLegacy = $true
+            }
+            if ($hasSurvivingLiveDango -and $hasSurvivingLiveLegacy) {
+                break
+            }
+        }
+    }
+
+    if ($hasSurvivingLiveDango) {
+        Write-Host "Preserved '$BundledDriverId' SteamVR driver setting because another live '$BundledDriverId' installation remains registered."
+    }
+    if ($hasSurvivingLiveLegacy) {
+        Write-Host "Preserved '$LegacyDriverId' SteamVR driver setting because another live '$LegacyDriverId' installation remains registered."
+    }
+
+    $changes = [ordered]@{}
+    if (-not $hasSurvivingLiveDango) {
+        $changes[$BundledDriverId] = $false
+    }
+    if (-not $hasSurvivingLiveLegacy) {
+        $changes[$LegacyDriverId] = $false
+    }
+    if (-not $hasSurvivingLiveDango -and -not $hasSurvivingLiveLegacy -and -not $SkipRestoreOfficial) {
+        $changes.slimevr = $true
+    }
+
+    if ($changes.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($settingsPath) -and [IO.File]::Exists($settingsPath)) {
         try {
             Set-SteamVrDrivers $changes
             foreach ($id in $changes.Keys) {
@@ -1110,13 +1246,23 @@ if ($isUninstall) {
             }
         } catch {
             Write-Warning "Skipping unreadable or corrupt SteamVR settings ($settingsPath): $($_.Exception.Message)"
+            $uninstallHadErrors = $true
         }
     }
+
     if ([IO.File]::Exists($pending)) {
-        try { [IO.File]::Delete($pending) } catch { Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)" }
+        try {
+            [IO.File]::Delete($pending)
+        } catch {
+            Write-Warning "Could not remove pending marker ($pending): $($_.Exception.Message)"
+            $uninstallHadErrors = $true
+        }
     }
     if (Test-SteamVrRunning) {
         Write-Host "Note: Restart SteamVR for driver changes to take effect."
+    }
+    if ($failOnCleanupErrorEffective -and $uninstallHadErrors) {
+        exit 1
     }
     exit 0
 }

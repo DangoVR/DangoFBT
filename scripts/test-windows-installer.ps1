@@ -1183,6 +1183,503 @@ try {
 
     Write-Host "SteamVR U2 driver/task matrix passed (6/6 scenarios)." -ForegroundColor Green
 
+    Write-Host "`n== 3b. Verify Windows portable toolbox [9] pre-uninstall cleanup" -ForegroundColor Cyan
+    $toolsMenuSrc = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "windows-tools-menu.ps1")).ProviderPath
+    $menuTokens = $null
+    $menuParseErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile($toolsMenuSrc, [ref]$menuTokens, [ref]$menuParseErrors)
+    Assert-Condition (-not $menuParseErrors -or $menuParseErrors.Count -eq 0) "windows-tools-menu.ps1 must have zero PowerShell syntax errors"
+    $toolsMenuText = [IO.File]::ReadAllText($toolsMenuSrc, $utf8NoBomTest)
+    Assert-Condition ($toolsMenuText.Contains('[9]')) "windows-tools-menu.ps1 must expose menu option [9]"
+    Assert-Condition ($toolsMenuText.Contains('"cleanup"')) "windows-tools-menu.ps1 must support -Action cleanup"
+    Assert-Condition ($toolsMenuText.Contains('SkipRestoreOfficial') -and $toolsMenuText.Contains('ScopeDriverToTarget')) "windows-tools-menu.ps1 must pass -SkipRestoreOfficial and -ScopeDriverToTarget to steamvr-driver.ps1"
+    $zhFwDisclosure = [regex]::Unescape('\u672c\u673a\u4e0a\u6240\u6709 DangoFBT \u53ca\u65e7\u7248 SlimeVR-Rust \u9632\u706b\u5899\u89c4\u5219')
+    $zhSafeDelete = [regex]::Unescape('\u5b89\u5168\u5220\u9664')
+    $zhMoveOrBackup = [regex]::Unescape('\u79fb\u8d70\u6216\u5907\u4efd')
+    $zhPartialCleanup = [regex]::Unescape('\u672a\u5b8c\u5168\u5b8c\u6210')
+    $zhCustomConfigOnlyDango = [regex]::Unescape('\u4ec5\u624b\u52a8\u79fb\u9664\u8be5\u76ee\u5f55\u5185\u5c5e\u4e8e DangoFBT \u7684\u6587\u4ef6')
+    $zhManualDeleteHeader = [regex]::Unescape('\u624b\u52a8\u5220\u9664\uff1a')
+    $zhConfigDirLabel = [regex]::Unescape('\u914d\u7f6e\u4e0e\u6821\u51c6\u76ee\u5f55\uff1a')
+    Assert-Condition ($toolsMenuText.Contains('ALL DangoFBT and legacy SlimeVR-Rust firewall rules on this PC') -and $toolsMenuText.Contains($zhFwDisclosure)) "windows-tools-menu.ps1 must disclose global firewall removal scope in EN and ZH prompts"
+
+    $menuHelperSource = Import-PureHelpersFromScript -ScriptPath $toolsMenuSrc -FunctionNames @(
+        'Test-IsRootedAbsoluteWindowsPath',
+        'ConvertTo-NormalizedWindowsPath',
+        'Resolve-FinalWindowsPath',
+        'Resolve-CanonicalWindowsPath',
+        'Test-PathIsEqualOrInsideDir',
+        'ConvertTo-RegistryProviderPath',
+        'Test-PathHasParentTraversal',
+        'Get-LeftToRightWhitespacePrefixes',
+        'Resolve-ExistingExecutablePrefix',
+        'Test-NormalizedExecutableMatchesTarget',
+        'Get-CommandExecutablePath',
+        'Test-RunCommandMatchesExecutable',
+        'Resolve-EffectiveConfigDir',
+        'Test-OfficialSlimeVrDriverPresent'
+    )
+    . ([scriptblock]::Create($menuHelperSource))
+
+    # 3b-i. Pure helper checks: config dir override precedence, relative rejection, Run path matching.
+    $cfgDefault = Resolve-EffectiveConfigDir -ExplicitConfigDir "" -DangoConfigEnv "" -SlimeVrConfigEnv "" -AppDataDir "C:\Users\Test\AppData\Roaming"
+    Assert-Condition ($cfgDefault.Path -eq "C:\Users\Test\AppData\Roaming\dangofbt" -and $null -eq $cfgDefault.RejectedOverride -and $cfgDefault.IsCustomOverride -eq $false) "Default config dir must resolve to APPDATA\dangofbt with IsCustomOverride=false"
+    $cfgSlime = Resolve-EffectiveConfigDir -ExplicitConfigDir "" -DangoConfigEnv "   " -SlimeVrConfigEnv "D:\SlimeCfg\" -AppDataDir "C:\Users\Test\AppData\Roaming"
+    Assert-Condition ($cfgSlime.Path -eq "D:\SlimeCfg" -and $cfgSlime.Source -eq "SLIMEVR_CONFIG_DIR" -and $cfgSlime.IsCustomOverride -eq $true) "SLIMEVR_CONFIG_DIR must apply when DANGOFBT_CONFIG_DIR is blank with IsCustomOverride=true"
+    $cfgDango = Resolve-EffectiveConfigDir -ExplicitConfigDir "" -DangoConfigEnv "D:/DangoCfg/" -SlimeVrConfigEnv "D:\SlimeCfg" -AppDataDir "C:\Users\Test\AppData\Roaming"
+    Assert-Condition ($cfgDango.Path -eq "D:\DangoCfg" -and $cfgDango.Source -eq "DANGOFBT_CONFIG_DIR" -and $cfgDango.IsCustomOverride -eq $true) "DANGOFBT_CONFIG_DIR must beat SLIMEVR_CONFIG_DIR with IsCustomOverride=true"
+    $cfgExplicit = Resolve-EffectiveConfigDir -ExplicitConfigDir "E:\ExplicitCfg" -DangoConfigEnv "D:\DangoCfg" -SlimeVrConfigEnv "D:\SlimeCfg" -AppDataDir "C:\Users\Test\AppData\Roaming"
+    Assert-Condition ($cfgExplicit.Path -eq "E:\ExplicitCfg" -and $cfgExplicit.Source -eq "-ConfigDir" -and $cfgExplicit.IsCustomOverride -eq $true) "Explicit -ConfigDir must beat env overrides with IsCustomOverride=true"
+    $cfgUnc = Resolve-EffectiveConfigDir -ExplicitConfigDir "\\server\share\dangofbt" -DangoConfigEnv "" -SlimeVrConfigEnv "" -AppDataDir "C:\Users\Test\AppData\Roaming"
+    Assert-Condition ($cfgUnc.Path -eq "\\server\share\dangofbt" -and $null -eq $cfgUnc.RejectedOverride -and $cfgUnc.IsCustomOverride -eq $true) "UNC config dir must be accepted with IsCustomOverride=true"
+    foreach ($badCfg in @(".", "..\cfg", "relative\cfg", "\drive-relative", "C:drive-relative", "\\?\C:\prefixed")) {
+        $cfgBad = Resolve-EffectiveConfigDir -ExplicitConfigDir "" -DangoConfigEnv $badCfg -SlimeVrConfigEnv "D:\SlimeCfg" -AppDataDir "C:\Users\Test\AppData\Roaming"
+        Assert-Condition ($cfgBad.Path -eq "C:\Users\Test\AppData\Roaming\dangofbt" -and $cfgBad.RejectedOverride -eq $badCfg -and $cfgBad.IsCustomOverride -eq $false) "Non-absolute config override '$badCfg' must be rejected and fall back to default with IsCustomOverride=false"
+    }
+
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command '"C:\Portable Folder\DangoFBT.exe" --minimized' -TargetExe 'c:\portable folder\dangofbt.exe') "Quoted Run command with spaces and args must match case-insensitively"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command 'C:\Portable\DangoFBT.exe --tray' -TargetExe 'C:\Portable\DangoFBT.exe') "Unquoted Run command with args must match"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command 'C:\Portable Folder\DangoFBT.exe' -TargetExe 'C:\Portable Folder\DangoFBT.exe') "Unquoted Run command with spaces and no args must match"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command 'C:\Portable Folder\DangoFBT.exe --minimized' -TargetExe 'c:\portable folder\dangofbt.exe') "Unquoted Run command with spaces and args must match"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command 'C:\Portable Folder\DangoFBT.exe --tray --arg "hello world"' -TargetExe 'C:\Portable Folder\DangoFBT.exe') "Unquoted Run command with spaces and multiple args must match"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command '\\?\C:\Portable\DangoFBT.exe' -TargetExe 'C:\Portable\DangoFBT.exe') "Win32 device-prefixed Run command must match"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command '"%TEMP%\DangoFBT\DangoFBT.exe" --minimized' -TargetExe (Join-Path $env:TEMP "DangoFBT\DangoFBT.exe")) "Environment variable in Run command must expand and match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command '"C:\Installed\DangoFBT.exe" --minimized' -TargetExe 'C:\Portable\DangoFBT.exe')) "Run command pointing to another installation must NOT match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command '"C:\Portable\DangoFBT.exe.bak"' -TargetExe 'C:\Portable\DangoFBT.exe')) "Run command with different filename suffix must NOT match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command 'C:\Portable Folder\DangoFBT.exe.bak --minimized' -TargetExe 'C:\Portable Folder\DangoFBT.exe')) "Unquoted Run command with different suffix must NOT match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command 'C:\Portable Folder\DangoFBT.exe--minimized' -TargetExe 'C:\Portable Folder\DangoFBT.exe')) "Unquoted Run command without whitespace boundary must NOT match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command 'C:\Other\launcher.exe C:\Portable Folder\DangoFBT.exe' -TargetExe 'C:\Portable Folder\DangoFBT.exe')) "Run command passing target exe only as an argument must NOT match"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command 'DangoFBT.exe --minimized' -TargetExe 'C:\Portable\DangoFBT.exe')) "Relative Run command must NOT match"
+
+    # CreateProcessW left-to-right prefix precedence with real files on disk (prevents `..` arg spoofing).
+    $runPrefixDir = Join-Path $sandbox "run-prefix-test"
+    New-Item -ItemType Directory -Path $runPrefixDir -Force | Out-Null
+    $runPrefixLauncher = Join-Path $runPrefixDir "launcher.exe"
+    $runPrefixTarget = Join-Path $runPrefixDir "DangoFBT.exe"
+    [IO.File]::WriteAllText($runPrefixLauncher, "dummy-launcher", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($runPrefixTarget, "dummy-dango", [Text.Encoding]::ASCII)
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command "$runPrefixLauncher sub\..\DangoFBT.exe" -TargetExe $runPrefixTarget)) "Existing left-most launcher.exe must stop prefix scan and NOT match target via .. argument traversal"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command "$(Join-Path $runPrefixDir 'launcher') sub\..\DangoFBT.exe" -TargetExe $runPrefixTarget)) "Existing extensionless left-most launcher (.exe) must stop prefix scan and NOT match target via .. traversal"
+    Assert-Condition (-not (Test-RunCommandMatchesExecutable -Command "$(Join-Path $runPrefixDir 'missing_launcher.exe') sub\..\DangoFBT.exe" -TargetExe $runPrefixTarget)) "Non-existent launcher with .. traversal argument must NOT spoof match against target exe"
+    Assert-Condition (Test-RunCommandMatchesExecutable -Command "$(Join-Path $runPrefixDir 'DangoFBT') --minimized" -TargetExe $runPrefixTarget) "Extensionless unquoted Run command resolving to existing target .exe must match"
+
+    Assert-Condition (Test-PathIsEqualOrInsideDir -Path 'C:\Portable Folder' -ContainerDir 'c:\portable folder\') "Equal directory path must count as inside portable dir"
+    Assert-Condition (Test-PathIsEqualOrInsideDir -Path 'C:\Portable Folder\config' -ContainerDir 'C:\Portable Folder') "Subdirectory path must count as inside portable dir"
+    Assert-Condition (-not (Test-PathIsEqualOrInsideDir -Path 'C:\Portable Folder-config' -ContainerDir 'C:\Portable Folder')) "Sibling directory sharing prefix must NOT count as inside portable dir"
+    Assert-Condition (-not (Test-PathIsEqualOrInsideDir -Path 'C:\Users\Test\AppData\Roaming\dangofbt' -ContainerDir 'C:\Portable Folder')) "External config dir must NOT count as inside portable dir"
+
+    # 3b-ii. End-to-end sandboxed portable pre-uninstall cleanup test.
+    $s7 = Join-Path $sandbox "s7-portable-cleanup"
+    $s7Portable = Join-Path $s7 "DangoFBT Portable"
+    $s7PortableTools = Join-Path $s7Portable "tools"
+    $s7PortableDriver = Join-Path $s7Portable "drivers\dangofbt"
+    $s7PortableExe = Join-Path $s7Portable "DangoFBT.exe"
+    $s7PortableDashboard = Join-Path $s7Portable "dashboard.vrmanifest"
+    $s7PortableConfig = Join-Path $s7 "portable-config"
+    $s7PortableServer = Join-Path $s7PortableConfig "steamvr-app.vrmanifest"
+
+    $s7OtherApp = Join-Path $s7 "other-install"
+    $s7OtherExe = Join-Path $s7OtherApp "DangoFBT.exe"
+    $s7OtherServer = Join-Path $s7 "other-config\steamvr-app.vrmanifest"
+    $s7Oyasumi = Join-Path $s7 "thirdparty\OyasumiVR\manifest.vrmanifest"
+    $s7FwLog = Join-Path $s7 "firewall-stub.log"
+
+    New-Item -ItemType Directory -Path $s7PortableTools -Force | Out-Null
+    New-Item -ItemType Directory -Path (Split-Path -Parent $s7PortableDriver) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $s7PortableConfig "settings") -Force | Out-Null
+    New-Item -ItemType Directory -Path $s7OtherApp -Force | Out-Null
+
+    Copy-Item -LiteralPath $srcA -Destination (Split-Path -Parent $s7PortableDriver) -Recurse
+    Copy-Item -LiteralPath $driverScriptSrc -Destination (Join-Path $s7Portable "steamvr-driver.ps1")
+    Copy-Item -LiteralPath $toolsMenuSrc -Destination (Join-Path $s7PortableTools "windows-tools-menu.ps1")
+    $s7FwStub = @"
+param(
+    [string]`$Action = "",
+    [string]`$AppExe = "",
+    [string]`$GroupName = "DangoFBT",
+    [switch]`$NoElevate
+)
+[IO.File]::WriteAllText("$($s7FwLog.Replace('"', '""'))", "`$Action|`$AppExe", [Text.UTF8Encoding]::new(`$false))
+exit 0
+"@
+    [IO.File]::WriteAllText((Join-Path $s7PortableTools "windows-firewall.ps1"), $s7FwStub, $utf8NoBomTest)
+
+    [IO.File]::WriteAllText($s7PortableExe, "dummy-portable", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($s7OtherExe, "dummy-other", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $s7PortableConfig "global.json"), '{"keep":"calibration"}', $utf8NoBomTest)
+    [IO.File]::WriteAllText((Join-Path $s7PortableConfig "devices.json"), '{"devices":[]}', $utf8NoBomTest)
+    [IO.File]::WriteAllText((Join-Path $s7PortableConfig "settings\profile.json"), '{"profile":"main"}', $utf8NoBomTest)
+
+    Write-VrManifestFile -Path $s7PortableDashboard -AppKey "dev.dangovr.dangofbt.dashboard" -BinaryPathWindows "DangoFBT.exe"
+    Write-VrManifestFile -Path $s7PortableServer -AppKey "dev.dangovr.dangofbt.server" -BinaryPathWindows $s7PortableExe
+    Write-VrManifestFile -Path $s7OtherServer -AppKey "dev.dangovr.dangofbt.server" -BinaryPathWindows $s7OtherExe
+    Write-VrManifestFile -Path $s7Oyasumi -AppKey "co.raphii.oyasumi" -BinaryPathWindows (Join-Path $s7 "thirdparty\OyasumiVR\OyasumiVR.exe")
+
+    $s7Ovr = New-IsolatedOpenVrState -RootDir $s7 -ExternalDrivers @($s7PortableDriver, $officialDriver) -Settings @{
+        driver_dangofbt = @{ enable = $true }
+        driver_slimevr  = @{ enable = $false }
+    }
+    Assert-Condition (Test-OfficialSlimeVrDriverPresent -OpenVrPathsFile $s7Ovr.PathsFile) "Test-OfficialSlimeVrDriverPresent must detect official slimevr driver in sandbox openvrpaths.vrpath"
+    Assert-Condition (-not (Test-OfficialSlimeVrDriverPresent -OpenVrPathsFile (Join-Path $s7 "missing-openvr.vrpath"))) "Test-OfficialSlimeVrDriverPresent must return false when file is missing"
+
+    [IO.File]::WriteAllText((Join-Path $s7 "appconfig.json"), (ConvertTo-Json -InputObject ([ordered]@{
+        jsonid         = "AppConfig"
+        manifest_paths = @($s7Oyasumi, $s7OtherServer, $s7PortableServer, $s7PortableDashboard)
+    }) -Depth 10), $utf8NoBomTest)
+    $s7VrAppCfgDir = Join-Path $s7 "vrappconfig"
+    New-Item -ItemType Directory -Path $s7VrAppCfgDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $s7VrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig"), '{"autolaunch":true}', $utf8NoBomTest)
+    [IO.File]::WriteAllText((Join-Path $s7VrAppCfgDir "dev.dangovr.dangofbt.dashboard.vrappconfig"), '{"autolaunch":false}', $utf8NoBomTest)
+    [IO.File]::WriteAllText((Join-Path $s7VrAppCfgDir "co.raphii.oyasumi.vrappconfig"), '{"autolaunch":true}', $utf8NoBomTest)
+
+    $s7RegId = [Guid]::NewGuid().ToString("N").Substring(0, 10)
+    $s7RegRoot = "HKCU:\Software\DangoFBT-Test-$s7RegId"
+    $s7RunRegPath = "$s7RegRoot\Run"
+    $s7MenuScript = Join-Path $s7PortableTools "windows-tools-menu.ps1"
+    $s7PrevAppData = $env:APPDATA
+    $s7PrevCfgEnv = $env:DANGOFBT_CONFIG_DIR
+    try {
+        New-Item -Path $s7RunRegPath -Force | Out-Null
+        Set-ItemProperty -LiteralPath $s7RunRegPath -Name "dev.dangovr.dangofbt" -Value "`"$s7PortableExe`" --minimized"
+        Set-ItemProperty -LiteralPath $s7RunRegPath -Name "io.slimevr-rust" -Value "`"$s7OtherExe`" --minimized"
+        Set-ItemProperty -LiteralPath $s7RunRegPath -Name "UnrelatedApp" -Value "`"C:\Windows\notepad.exe`""
+
+        # Pass 1: default non-interactive cleanup (no -RemoveFirewall).
+        $s7Out1 = ((& $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 1 must exit 0"
+
+        # SteamVR cleanup: portable driver & manifests removed, second live instance & OyasumiVR preserved,
+        # and official SlimeVR stays disabled when -RestoreOfficial is omitted.
+        $s7PathsAfter = Get-Content -LiteralPath $s7Ovr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7PathsAfter.external_drivers -is [array] -and $s7PathsAfter.external_drivers.Count -eq 1 -and $s7PathsAfter.external_drivers[0] -eq $officialDriver) "Portable cleanup must unregister dangofbt driver while keeping official SlimeVR driver"
+        $s7SettingsAfter1 = Get-Content -LiteralPath $s7Ovr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7SettingsAfter1.driver_dangofbt.enable -eq $false) "Portable cleanup pass 1 must disable driver_dangofbt when no other live dangofbt driver survives"
+        Assert-Condition ($s7SettingsAfter1.driver_slimevr.enable -eq $false) "Portable cleanup pass 1 must keep driver_slimevr disabled when -RestoreOfficial is omitted"
+        Assert-Condition (-not (Test-Path -LiteralPath $s7PortableServer)) "Portable cleanup must remove portable steamvr-app.vrmanifest"
+        Assert-Condition (Test-Path -LiteralPath $s7OtherServer) "Portable cleanup must preserve second live instance's manifest on disk"
+        $s7AppCfgAfter = Get-Content -LiteralPath (Join-Path $s7 "appconfig.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7AppCfgAfter.manifest_paths -is [array] -and $s7AppCfgAfter.manifest_paths.Count -eq 2) "Portable cleanup must remove portable server & dashboard manifests from appconfig.json"
+        Assert-Condition (($s7AppCfgAfter.manifest_paths -contains $s7Oyasumi) -and ($s7AppCfgAfter.manifest_paths -contains $s7OtherServer)) "Portable cleanup must preserve OyasumiVR and second live instance in appconfig.json"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7VrAppCfgDir "dev.dangovr.dangofbt.server.vrappconfig")) "Portable cleanup must preserve shared server vrappconfig while second live instance survives"
+        Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $s7VrAppCfgDir "dev.dangovr.dangofbt.dashboard.vrappconfig"))) "Portable cleanup must remove dashboard vrappconfig when no other dashboard survives"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7VrAppCfgDir "co.raphii.oyasumi.vrappconfig")) "Portable cleanup must preserve OyasumiVR vrappconfig"
+
+        # Sandboxed Run registry: matching portable entry removed, other-install & unrelated entries preserved.
+        $s7RunProps1 = Get-ItemProperty -LiteralPath $s7RunRegPath
+        Assert-Condition ($null -eq $s7RunProps1.PSObject.Properties["dev.dangovr.dangofbt"]) "Portable cleanup must remove Run entry targeting this portable DangoFBT.exe"
+        Assert-Condition ($s7RunProps1."io.slimevr-rust" -eq "`"$s7OtherExe`" --minimized") "Portable cleanup must preserve Run entry targeting a different DangoFBT.exe"
+        Assert-Condition ($s7RunProps1.UnrelatedApp -eq "`"C:\Windows\notepad.exe`"") "Portable cleanup must preserve unrelated Run entries"
+
+        # Firewall skipped by default in non-interactive mode.
+        Assert-Condition (-not (Test-Path -LiteralPath $s7FwLog)) "Portable cleanup must not invoke windows-firewall.ps1 unless -RemoveFirewall is specified"
+
+        # User config files preserved and config dir / NSH data dir printed clearly.
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7PortableConfig "global.json") -PathType Leaf) "Portable cleanup must NOT delete global.json"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7PortableConfig "devices.json") -PathType Leaf) "Portable cleanup must NOT delete devices.json"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7PortableConfig "settings\profile.json") -PathType Leaf) "Portable cleanup must NOT delete settings\profile.json"
+        Assert-Condition ($s7Out1.Contains($s7Portable)) "Portable cleanup output must print the portable folder path"
+        Assert-Condition ($s7Out1.Contains($s7PortableConfig)) "Portable cleanup output must clearly print the effective config directory path"
+        Assert-Condition ($s7Out1.Contains("dev.dangovr.dangofbt")) "Portable cleanup output must clearly print the NSH data directory path"
+        Assert-Condition ($s7Out1.Contains("delete only DangoFBT-specific files") -or $s7Out1.Contains($zhCustomConfigOnlyDango)) "Custom -ConfigDir override must advise removing only DangoFBT-specific files rather than deleting the entire directory"
+        Assert-Condition ((-not $s7Out1.Contains("Config & profiles: $s7PortableConfig")) -and (-not $s7Out1.Contains("$zhConfigDirLabel$s7PortableConfig"))) "Custom -ConfigDir override must NOT be listed as a full-wipe delete target"
+        $s7Out1AfterManualDelete = if ($s7Out1.Contains("manually delete:")) {
+            $s7Out1.Substring($s7Out1.IndexOf("manually delete:"))
+        } elseif ($s7Out1.Contains($zhManualDeleteHeader)) {
+            $s7Out1.Substring($s7Out1.IndexOf($zhManualDeleteHeader))
+        } else {
+            ""
+        }
+        Assert-Condition (-not [string]::IsNullOrEmpty($s7Out1AfterManualDelete) -and (-not $s7Out1AfterManualDelete.Contains($s7PortableConfig))) "Custom -ConfigDir path must not appear under the manual full-wipe deletion list"
+
+        # Pass 2: Run entry for dev.dangovr.dangofbt pointing to another install is preserved,
+        # legacy io.slimevr-rust targeting portable exe is removed (also exercising HKCU\... without colon),
+        # and -RemoveFirewall invokes firewall script.
+        Set-ItemProperty -LiteralPath $s7RunRegPath -Name "dev.dangovr.dangofbt" -Value "`"$s7OtherExe`" --minimized"
+        Set-ItemProperty -LiteralPath $s7RunRegPath -Name "io.slimevr-rust" -Value "`"$($s7PortableExe.Replace('\', '/'))`" --minimized"
+        $s7RunRegPathNoColon = "HKCU\Software\DangoFBT-Test-$s7RegId\Run"
+        $null = & $s7MenuScript -Action cleanup -NonInteractive -RestoreOfficial -RemoveFirewall -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPathNoColon -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 2 must exit 0"
+
+        $s7RunProps2 = Get-ItemProperty -LiteralPath $s7RunRegPath
+        Assert-Condition ($s7RunProps2."dev.dangovr.dangofbt" -eq "`"$s7OtherExe`" --minimized") "Portable cleanup must preserve dev.dangovr.dangofbt Run entry pointing to another DangoFBT.exe"
+        Assert-Condition ($null -eq $s7RunProps2.PSObject.Properties["io.slimevr-rust"]) "Portable cleanup must remove legacy io.slimevr-rust Run entry targeting this portable DangoFBT.exe"
+        $s7SettingsAfter2 = Get-Content -LiteralPath $s7Ovr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7SettingsAfter2.driver_slimevr.enable -eq $true) "Portable cleanup pass 2 must re-enable driver_slimevr when -RestoreOfficial is passed"
+        Assert-Condition (Test-Path -LiteralPath $s7FwLog -PathType Leaf) "Portable cleanup with -RemoveFirewall must invoke windows-firewall.ps1"
+        Assert-Condition (([IO.File]::ReadAllText($s7FwLog, $utf8NoBomTest)) -eq "remove|$s7PortableExe") "Portable cleanup must invoke windows-firewall.ps1 -Action remove -AppExe <portableExe>"
+
+        # Pass 3: Relative DANGOFBT_CONFIG_DIR override is rejected and falls back to sandboxed %APPDATA%\dangofbt.
+        $s7FakeAppData = Join-Path $s7 "fake-appdata"
+        $s7FakeDefaultCfg = Join-Path $s7FakeAppData "dangofbt"
+        New-Item -ItemType Directory -Path $s7FakeDefaultCfg -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $s7FakeDefaultCfg "global.json"), '{"keep":"default"}', $utf8NoBomTest)
+        $env:APPDATA = $s7FakeAppData
+        $env:DANGOFBT_CONFIG_DIR = "."
+        $s7Out3 = ((& $s7MenuScript -Action cleanup -NonInteractive -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+        $env:DANGOFBT_CONFIG_DIR = $s7PrevCfgEnv
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 3 with relative DANGOFBT_CONFIG_DIR must exit 0"
+        Assert-Condition ($s7Out3.Contains("'.'")) "Relative DANGOFBT_CONFIG_DIR must emit a warning naming the rejected override"
+        Assert-Condition ($s7Out3.Contains($s7FakeDefaultCfg)) "Relative DANGOFBT_CONFIG_DIR must fall back to printing default %APPDATA%\dangofbt"
+        Assert-Condition ($s7Out3.Contains("Config & profiles: $s7FakeDefaultCfg") -or $s7Out3.Contains("$zhConfigDirLabel$s7FakeDefaultCfg")) "Default config directory fallback must still be listed under full-wipe deletion targets"
+        Assert-Condition ($s7Out3.Contains((Join-Path $s7FakeAppData "dev.dangovr.dangofbt"))) "Output must print NSH data directory under %APPDATA%\dev.dangovr.dangofbt"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7FakeDefaultCfg "global.json") -PathType Leaf) "Default config dir files must remain untouched"
+
+        # Pass 3b: Valid DANGOFBT_CONFIG_DIR custom override warns to remove only DangoFBT-specific files
+        #          and does NOT place the custom directory under the full-wipe manual-delete list.
+        $s7CustomEnvCfg = Join-Path $s7 "shared-custom-env-cfg"
+        New-Item -ItemType Directory -Path $s7CustomEnvCfg -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $s7CustomEnvCfg "unrelated-notes.txt"), "keep-me", $utf8NoBomTest)
+        $env:DANGOFBT_CONFIG_DIR = $s7CustomEnvCfg
+        $s7Out3b = ((& $s7MenuScript -Action cleanup -NonInteractive -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+        $env:DANGOFBT_CONFIG_DIR = $s7PrevCfgEnv
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 3b (custom DANGOFBT_CONFIG_DIR) must exit 0"
+        Assert-Condition ($s7Out3b.Contains($s7CustomEnvCfg)) "Custom DANGOFBT_CONFIG_DIR output must print the custom config path"
+        Assert-Condition ($s7Out3b.Contains("DANGOFBT_CONFIG_DIR")) "Custom DANGOFBT_CONFIG_DIR output must identify the override source"
+        Assert-Condition ($s7Out3b.Contains("delete only DangoFBT-specific files") -or $s7Out3b.Contains($zhCustomConfigOnlyDango)) "Custom DANGOFBT_CONFIG_DIR output must advise removing only DangoFBT-specific files"
+        $s7Out3bAfterManualDelete = if ($s7Out3b.Contains("manually delete:")) {
+            $s7Out3b.Substring($s7Out3b.IndexOf("manually delete:"))
+        } elseif ($s7Out3b.Contains($zhManualDeleteHeader)) {
+            $s7Out3b.Substring($s7Out3b.IndexOf($zhManualDeleteHeader))
+        } else {
+            ""
+        }
+        Assert-Condition (-not [string]::IsNullOrEmpty($s7Out3bAfterManualDelete) -and (-not $s7Out3bAfterManualDelete.Contains($s7CustomEnvCfg))) "Custom DANGOFBT_CONFIG_DIR must NOT appear under the manual full-wipe deletion list"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7CustomEnvCfg "unrelated-notes.txt") -PathType Leaf) "Custom DANGOFBT_CONFIG_DIR contents must remain untouched"
+
+        # Pass 4: Multi-instance driver safety -- another live dangofbt driver outside portable root survives,
+        # only the portable driver entry is removed, and driver_dangofbt=true / driver_slimevr=false stay intact.
+        $s7OtherDriver = Join-Path $s7OtherApp "drivers\$buildB\dangofbt"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $s7OtherDriver) -Force | Out-Null
+        Copy-Item -LiteralPath $srcB -Destination (Split-Path -Parent $s7OtherDriver) -Recurse
+        $s7MultiOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "multi-driver-ovr") -ExternalDrivers @($s7PortableDriver, $s7OtherDriver, $officialDriver) -Settings @{
+            driver_dangofbt = @{ enable = $true }
+            driver_slimevr  = @{ enable = $false }
+        }
+        $null = & $s7MenuScript -Action cleanup -NonInteractive -RestoreOfficial -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7MultiOvr.PathsFile -SteamVrSettingsFile $s7MultiOvr.SettingsFile -NoHttpApi *>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 4a (multi-instance drivers) must exit 0"
+        $s7MultiPathsAfter = Get-Content -LiteralPath $s7MultiOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7MultiPathsAfter.external_drivers -is [array] -and $s7MultiPathsAfter.external_drivers.Count -eq 2) "Multi-instance cleanup must remove ONLY portable driver entry and keep other live dangofbt + official drivers"
+        Assert-Condition (($s7MultiPathsAfter.external_drivers -notcontains $s7PortableDriver) -and ($s7MultiPathsAfter.external_drivers -contains $s7OtherDriver) -and ($s7MultiPathsAfter.external_drivers -contains $officialDriver)) "Multi-instance cleanup must preserve other live dangofbt driver and official SlimeVR driver"
+        $s7MultiSettingsAfter = Get-Content -LiteralPath $s7MultiOvr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7MultiSettingsAfter.driver_dangofbt.enable -eq $true -and $s7MultiSettingsAfter.driver_slimevr.enable -eq $false) "Multi-instance cleanup must keep driver_dangofbt enabled and driver_slimevr disabled when another live dangofbt driver survives"
+
+        # Pass 4b: Portable driver absent from external_drivers while only other live dangofbt driver is registered.
+        $null = & $s7MenuScript -Action cleanup -NonInteractive -RestoreOfficial -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7MultiOvr.PathsFile -SteamVrSettingsFile $s7MultiOvr.SettingsFile -NoHttpApi *>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 4b (other live driver only) must exit 0"
+        $s7MultiPathsAfter2 = Get-Content -LiteralPath $s7MultiOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7MultiPathsAfter2.external_drivers -is [array] -and $s7MultiPathsAfter2.external_drivers.Count -eq 2 -and ($s7MultiPathsAfter2.external_drivers -contains $s7OtherDriver)) "Cleanup without portable driver entry must leave other live dangofbt driver registered"
+        $s7MultiSettingsAfter2 = Get-Content -LiteralPath $s7MultiOvr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7MultiSettingsAfter2.driver_dangofbt.enable -eq $true -and $s7MultiSettingsAfter2.driver_slimevr.enable -eq $false) "Cleanup without portable driver entry must preserve driver_dangofbt=true and driver_slimevr=false for surviving live install"
+
+        # Pass 4c: Live external legacy slimevr_rust driver survives and stays enabled, while portable dangofbt is
+        #          unregistered/disabled and official slimevr is NOT re-enabled even with -RestoreOfficial.
+        $s7LiveLegacyDriver = Join-Path $s7 "legacy-live\drivers\slimevr_rust"
+        New-Item -ItemType Directory -Path (Join-Path $s7LiveLegacyDriver "bin\win64") -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $s7LiveLegacyDriver "driver.vrdrivermanifest"), '{"name":"slimevr_rust"}', $utf8NoBomTest)
+        [IO.File]::WriteAllText((Join-Path $s7LiveLegacyDriver "bin\win64\driver_slimevr_rust.dll"), "legacy-dll-payload", [Text.Encoding]::ASCII)
+        $s7LegacyLiveOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "legacy-live-ovr") -ExternalDrivers @($s7PortableDriver, $s7LiveLegacyDriver, $officialDriver) -Settings @{
+            driver_dangofbt     = @{ enable = $true }
+            driver_slimevr_rust = @{ enable = $true }
+            driver_slimevr      = @{ enable = $false }
+        }
+        $null = & $s7MenuScript -Action cleanup -NonInteractive -RestoreOfficial -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7LegacyLiveOvr.PathsFile -SteamVrSettingsFile $s7LegacyLiveOvr.SettingsFile -NoHttpApi *>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 4c (surviving live slimevr_rust) must exit 0"
+        $s7LegacyLivePathsAfter = Get-Content -LiteralPath $s7LegacyLiveOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7LegacyLivePathsAfter.external_drivers -is [array] -and $s7LegacyLivePathsAfter.external_drivers.Count -eq 2 -and ($s7LegacyLivePathsAfter.external_drivers -notcontains $s7PortableDriver) -and ($s7LegacyLivePathsAfter.external_drivers -contains $s7LiveLegacyDriver) -and ($s7LegacyLivePathsAfter.external_drivers -contains $officialDriver)) "Pass 4c must remove portable dangofbt driver while keeping live external slimevr_rust and official SlimeVR drivers"
+        $s7LegacyLiveSettingsAfter = Get-Content -LiteralPath $s7LegacyLiveOvr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7LegacyLiveSettingsAfter.driver_dangofbt.enable -eq $false) "Pass 4c must disable driver_dangofbt when no other live dangofbt driver survives"
+        Assert-Condition ($s7LegacyLiveSettingsAfter.driver_slimevr_rust.enable -eq $true) "Pass 4c must keep driver_slimevr_rust enabled when a live external slimevr_rust driver survives"
+        Assert-Condition ($s7LegacyLiveSettingsAfter.driver_slimevr.enable -eq $false) "Pass 4c must NOT re-enable driver_slimevr while a live external slimevr_rust driver survives"
+
+        # Pass 4d: Dangling external slimevr_rust paths (missing dir and manifest without DLL) do NOT block cleanup
+        #          or prevent disabling driver_slimevr_rust / restoring official driver_slimevr.
+        $s7DanglingLegacyMissing = Join-Path $s7 "legacy-dangling-missing\drivers\slimevr_rust"
+        $s7DanglingLegacyNoDll = Join-Path $s7 "legacy-dangling-nodll\drivers\slimevr_rust"
+        New-Item -ItemType Directory -Path $s7DanglingLegacyNoDll -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $s7DanglingLegacyNoDll "driver.vrdrivermanifest"), '{"name":"slimevr_rust"}', $utf8NoBomTest)
+        $s7LegacyDanglingOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "legacy-dangling-ovr") -ExternalDrivers @($s7PortableDriver, $s7DanglingLegacyMissing, $s7DanglingLegacyNoDll, $officialDriver) -Settings @{
+            driver_dangofbt     = @{ enable = $true }
+            driver_slimevr_rust = @{ enable = $true }
+            driver_slimevr      = @{ enable = $false }
+        }
+        $null = & $s7MenuScript -Action cleanup -NonInteractive -RestoreOfficial -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7LegacyDanglingOvr.PathsFile -SteamVrSettingsFile $s7LegacyDanglingOvr.SettingsFile -NoHttpApi *>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 4d (dangling slimevr_rust) must exit 0"
+        $s7LegacyDanglingPathsAfter = Get-Content -LiteralPath $s7LegacyDanglingOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7LegacyDanglingPathsAfter.external_drivers -notcontains $s7PortableDriver) "Pass 4d must still unregister portable dangofbt driver"
+        $s7LegacyDanglingSettingsAfter = Get-Content -LiteralPath $s7LegacyDanglingOvr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert-Condition ($s7LegacyDanglingSettingsAfter.driver_dangofbt.enable -eq $false -and $s7LegacyDanglingSettingsAfter.driver_slimevr_rust.enable -eq $false -and $s7LegacyDanglingSettingsAfter.driver_slimevr.enable -eq $true) "Pass 4d dangling slimevr_rust paths must NOT block disabling driver_dangofbt/driver_slimevr_rust or re-enabling driver_slimevr"
+
+        # Pass 5: ConfigDir inside (or equal to) portable folder warns to back up/move BEFORE deleting portable folder.
+        $s7InsideConfig = Join-Path $s7Portable "config"
+        New-Item -ItemType Directory -Path $s7InsideConfig -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $s7InsideConfig "global.json"), '{"keep":"inside"}', $utf8NoBomTest)
+        $s7Out5a = ((& $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7InsideConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 5a (config inside portable folder) must exit 0"
+        Assert-Condition ((-not $s7Out5a.Contains("safely delete")) -and (-not $s7Out5a.Contains($zhSafeDelete))) "Config inside portable folder must NOT tell the user it is safe to delete the portable folder directly"
+        Assert-Condition ($s7Out5a.Contains("Move or back up") -or $s7Out5a.Contains($zhMoveOrBackup)) "Config inside portable folder must warn user to move or back up config before deleting portable folder"
+        Assert-Condition ($s7Out5a.Contains($s7InsideConfig)) "Config inside portable folder warning must print the inside config path"
+        Assert-Condition (Test-Path -LiteralPath (Join-Path $s7InsideConfig "global.json") -PathType Leaf) "Config inside portable folder must still be preserved on disk"
+
+        $s7Out5b = ((& $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7Portable -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+        Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 5b (config equals portable folder) must exit 0"
+        Assert-Condition ((-not $s7Out5b.Contains("safely delete")) -and (-not $s7Out5b.Contains($zhSafeDelete))) "Config equal to portable folder must NOT tell the user it is safe to delete the portable folder directly"
+        Assert-Condition ($s7Out5b.Contains("Move or back up") -or $s7Out5b.Contains($zhMoveOrBackup)) "Config equal to portable folder must warn user to move or back up before deleting"
+
+        # Pass 6: Failing firewall stub exits non-zero and prints partial-completion warning instead of green success.
+        $s7FailingFwStub = @"
+param(
+    [string]`$Action = "",
+    [string]`$AppExe = "",
+    [string]`$GroupName = "DangoFBT",
+    [switch]`$NoElevate
+)
+Write-Warning "Simulated UAC cancellation / firewall failure"
+exit 1
+"@
+        [IO.File]::WriteAllText((Join-Path $s7PortableTools "windows-firewall.ps1"), $s7FailingFwStub, $utf8NoBomTest)
+        try {
+            $s7Out6 = ((& $s7MenuScript -Action cleanup -NonInteractive -RemoveFirewall -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7Ovr.PathsFile -SteamVrSettingsFile $s7Ovr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+            $s7Exit6 = $LASTEXITCODE
+            Assert-Condition ($s7Exit6 -ne 0) "Portable toolbox cleanup with failing firewall stub must exit non-zero (got $s7Exit6)"
+            Assert-Condition ((-not $s7Out6.Contains("safely delete")) -and (-not $s7Out6.Contains($zhSafeDelete))) "Partial/failed cleanup must NOT print safe-to-delete success message"
+            Assert-Condition ($s7Out6.Contains("completed with errors") -or $s7Out6.Contains($zhPartialCleanup)) "Partial/failed cleanup must print partial-completion warning"
+            Assert-Condition ($s7Out6.Contains("windows-firewall.ps1")) "Partial/failed cleanup warning must identify the failed firewall step"
+        } finally {
+            [IO.File]::WriteAllText((Join-Path $s7PortableTools "windows-firewall.ps1"), $s7FwStub, $utf8NoBomTest)
+        }
+
+        # Pass 6b: Read-only openvrpaths.vrpath during portable cleanup must exit non-zero and print partial-completion warning.
+        $s7RoOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "readonly-ovr") -ExternalDrivers @($s7PortableDriver, $officialDriver) -Settings @{
+            driver_dangofbt = @{ enable = $true }
+            driver_slimevr  = @{ enable = $false }
+        }
+        $s7RoPrevAttr = [IO.File]::GetAttributes($s7RoOvr.PathsFile)
+        [IO.File]::SetAttributes($s7RoOvr.PathsFile, ($s7RoPrevAttr -bor [IO.FileAttributes]::ReadOnly))
+        try {
+            $s7Out6b = ((& $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7RoOvr.PathsFile -SteamVrSettingsFile $s7RoOvr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+            $s7Exit6b = $LASTEXITCODE
+            Assert-Condition ($s7Exit6b -ne 0) "Portable toolbox cleanup with read-only openvrpaths.vrpath must exit non-zero (got $s7Exit6b)"
+            Assert-Condition ((-not $s7Out6b.Contains("safely delete")) -and (-not $s7Out6b.Contains($zhSafeDelete))) "Read-only openvrpaths.vrpath cleanup failure must NOT print safe-to-delete success message"
+            Assert-Condition ($s7Out6b.Contains("completed with errors") -or $s7Out6b.Contains($zhPartialCleanup)) "Read-only openvrpaths.vrpath cleanup failure must print partial-completion warning"
+            Assert-Condition ($s7Out6b.Contains("steamvr-driver.ps1")) "Read-only openvrpaths.vrpath partial-completion warning must identify steamvr-driver.ps1"
+        } finally {
+            [IO.File]::SetAttributes($s7RoOvr.PathsFile, $s7RoPrevAttr)
+        }
+
+        # Pass 6c: Exclusively locked openvrpaths.vrpath during portable cleanup must also exit non-zero and print partial-completion warning.
+        $s7LockOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "locked-ovr") -ExternalDrivers @($s7PortableDriver, $officialDriver) -Settings @{
+            driver_dangofbt = @{ enable = $true }
+            driver_slimevr  = @{ enable = $false }
+        }
+        $s7LockStream = [IO.File]::Open($s7LockOvr.PathsFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $s7Out6c = ((& $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7LockOvr.PathsFile -SteamVrSettingsFile $s7LockOvr.SettingsFile -NoHttpApi *>&1 | ForEach-Object { "$_" }) -join "`n")
+            $s7Exit6c = $LASTEXITCODE
+            Assert-Condition ($s7Exit6c -ne 0) "Portable toolbox cleanup with locked openvrpaths.vrpath must exit non-zero (got $s7Exit6c)"
+            Assert-Condition ((-not $s7Out6c.Contains("safely delete")) -and (-not $s7Out6c.Contains($zhSafeDelete))) "Locked openvrpaths.vrpath cleanup failure must NOT print safe-to-delete success message"
+            Assert-Condition ($s7Out6c.Contains("completed with errors") -or $s7Out6c.Contains($zhPartialCleanup)) "Locked openvrpaths.vrpath cleanup failure must print partial-completion warning"
+            Assert-Condition ($s7Out6c.Contains("steamvr-driver.ps1")) "Locked openvrpaths.vrpath partial-completion warning must identify steamvr-driver.ps1"
+        } finally {
+            $s7LockStream.Dispose()
+        }
+
+        # Pass 7: Unquoted Run paths with spaces + args AND real NTFS junction (mklink /J) Run/driver/config matching.
+        $s7JunctionPortable = Join-Path $s7 "Junction Portable"
+        $s7MklinkOut = & cmd.exe /c "mklink /J `"$s7JunctionPortable`" `"$s7Portable`"" 2>&1
+        Assert-Condition ($LASTEXITCODE -eq 0) "Pass 7 failed to create test NTFS directory junction: $($s7MklinkOut -join ' ')"
+        try {
+            $s7JunctionExe = Join-Path $s7JunctionPortable "DangoFBT.exe"
+            $s7JunctionDriver = Join-Path $s7JunctionPortable "drivers\dangofbt"
+            Assert-Condition (Test-PathIsEqualOrInsideDir -Path (Join-Path $s7JunctionPortable "config") -ContainerDir $s7Portable) "Junction alias config dir must be detected as inside portable root"
+
+            # 7a: Unquoted Run path with spaces + args AND unquoted NTFS junction Run path + args,
+            #     plus junction driver entry removed while other live dangofbt driver survives.
+            $s7JunctionOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "junction-ovr") -ExternalDrivers @($s7JunctionDriver, $s7OtherDriver) -Settings @{
+                driver_dangofbt = @{ enable = $true }
+                driver_slimevr  = @{ enable = $false }
+            }
+            Set-ItemProperty -LiteralPath $s7RunRegPath -Name "dev.dangovr.dangofbt" -Value "$s7PortableExe --minimized"
+            Set-ItemProperty -LiteralPath $s7RunRegPath -Name "io.slimevr-rust" -Value "$s7JunctionExe --tray"
+            $null = & $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7JunctionOvr.PathsFile -SteamVrSettingsFile $s7JunctionOvr.SettingsFile -NoHttpApi *>&1
+            Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 7a (unquoted spaces + junction Run/driver) must exit 0"
+            $s7RunProps7a = Get-ItemProperty -LiteralPath $s7RunRegPath
+            Assert-Condition ($null -eq $s7RunProps7a.PSObject.Properties["dev.dangovr.dangofbt"]) "Cleanup must remove unquoted Run entry with spaces and args ($s7PortableExe --minimized)"
+            Assert-Condition ($null -eq $s7RunProps7a.PSObject.Properties["io.slimevr-rust"]) "Cleanup must remove unquoted NTFS junction Run entry with spaces and args ($s7JunctionExe --tray)"
+            $s7JunctionPathsAfter = Get-Content -LiteralPath $s7JunctionOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert-Condition ($s7JunctionPathsAfter.external_drivers -is [array] -and $s7JunctionPathsAfter.external_drivers.Count -eq 1 -and $s7JunctionPathsAfter.external_drivers[0] -eq $s7OtherDriver) "Scoped cleanup must remove NTFS junction driver entry targeting portable root while keeping other live driver"
+
+            # 7b: Quoted NTFS junction Run entry removed while unquoted other-install Run entry is preserved.
+            Set-ItemProperty -LiteralPath $s7RunRegPath -Name "dev.dangovr.dangofbt" -Value "$s7OtherExe --minimized"
+            Set-ItemProperty -LiteralPath $s7RunRegPath -Name "io.slimevr-rust" -Value "`"$s7JunctionExe`" --minimized"
+            $null = & $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7JunctionOvr.PathsFile -SteamVrSettingsFile $s7JunctionOvr.SettingsFile -NoHttpApi *>&1
+            Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 7b (quoted junction Run entry) must exit 0"
+            $s7RunProps7b = Get-ItemProperty -LiteralPath $s7RunRegPath
+            Assert-Condition ($s7RunProps7b."dev.dangovr.dangofbt" -eq "$s7OtherExe --minimized") "Cleanup must preserve unquoted Run entry targeting another installation"
+            Assert-Condition ($null -eq $s7RunProps7b.PSObject.Properties["io.slimevr-rust"]) "Cleanup must remove quoted NTFS junction Run entry targeting this portable build"
+
+            # 7c: Reverse NTFS junction (portableRev\drivers -> otherApp\drivers) must NOT unregister otherApp's driver
+            #     because canonical driver path lies under otherApp, not portableRev.
+            $s7RevPortable = Join-Path $s7 "Reverse Junction Portable"
+            $s7RevPortableTools = Join-Path $s7RevPortable "tools"
+            $s7RevPortableExe = Join-Path $s7RevPortable "DangoFBT.exe"
+            $s7RevDriversJunc = Join-Path $s7RevPortable "drivers"
+            New-Item -ItemType Directory -Path $s7RevPortableTools -Force | Out-Null
+            Copy-Item -LiteralPath $driverScriptSrc -Destination (Join-Path $s7RevPortable "steamvr-driver.ps1")
+            Copy-Item -LiteralPath $toolsMenuSrc -Destination (Join-Path $s7RevPortableTools "windows-tools-menu.ps1")
+            [IO.File]::WriteAllText($s7RevPortableExe, "dummy-rev-portable", [Text.Encoding]::ASCII)
+            $s7RevMklinkOut = & cmd.exe /c "mklink /J `"$s7RevDriversJunc`" `"$(Join-Path $s7OtherApp 'drivers')`"" 2>&1
+            Assert-Condition ($LASTEXITCODE -eq 0) "Pass 7c failed to create reverse drivers junction: $($s7RevMklinkOut -join ' ')"
+            try {
+                $s7RevOvr = New-IsolatedOpenVrState -RootDir (Join-Path $s7 "reverse-junction-ovr") -ExternalDrivers @($s7OtherDriver, $officialDriver) -Settings @{
+                    driver_dangofbt = @{ enable = $true }
+                    driver_slimevr  = @{ enable = $false }
+                }
+                $null = & (Join-Path $s7RevPortableTools "windows-tools-menu.ps1") -Action cleanup -NonInteractive -RestoreOfficial -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7RevOvr.PathsFile -SteamVrSettingsFile $s7RevOvr.SettingsFile -NoHttpApi *>&1
+                Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 7c (reverse drivers junction) must exit 0"
+                $s7RevPathsAfter = Get-Content -LiteralPath $s7RevOvr.PathsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                Assert-Condition ($s7RevPathsAfter.external_drivers -is [array] -and $s7RevPathsAfter.external_drivers.Count -eq 2 -and ($s7RevPathsAfter.external_drivers -contains $s7OtherDriver) -and ($s7RevPathsAfter.external_drivers -contains $officialDriver)) "Reverse junction portable\drivers -> other\drivers must NOT unregister otherApp's driver"
+                $s7RevSettingsAfter = Get-Content -LiteralPath $s7RevOvr.SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                Assert-Condition ($s7RevSettingsAfter.driver_dangofbt.enable -eq $true -and $s7RevSettingsAfter.driver_slimevr.enable -eq $false) "Reverse junction portable\drivers -> other\drivers must preserve driver_dangofbt=true and driver_slimevr=false"
+            } finally {
+                if ([IO.Directory]::Exists($s7RevDriversJunc)) {
+                    [IO.Directory]::Delete($s7RevDriversJunc, $false)
+                }
+            }
+
+            # 7d: End-to-end Run registry negative test for CreateProcessW left-to-right prefix order:
+            #     existing launcher.exe followed by `sub\..\DangoFBT.exe` must NOT match and MUST be preserved.
+            $s7LauncherExe = Join-Path $s7Portable "launcher.exe"
+            $s7LauncherNoExt = Join-Path $s7Portable "launcher"
+            [IO.File]::WriteAllText($s7LauncherExe, "dummy-launcher", [Text.Encoding]::ASCII)
+            try {
+                $s7SpoofCmd1 = "$s7LauncherExe sub\..\DangoFBT.exe"
+                $s7SpoofCmd2 = "$s7LauncherNoExt sub\..\DangoFBT.exe"
+                Set-ItemProperty -LiteralPath $s7RunRegPath -Name "dev.dangovr.dangofbt" -Value $s7SpoofCmd1
+                Set-ItemProperty -LiteralPath $s7RunRegPath -Name "io.slimevr-rust" -Value $s7SpoofCmd2
+                $null = & $s7MenuScript -Action cleanup -NonInteractive -ConfigDir $s7PortableConfig -RunRegPath $s7RunRegPath -OpenVrPathsFile $s7JunctionOvr.PathsFile -SteamVrSettingsFile $s7JunctionOvr.SettingsFile -NoHttpApi *>&1
+                Assert-Condition ($LASTEXITCODE -eq 0) "Portable toolbox cleanup pass 7d (CreateProcessW prefix preservation) must exit 0"
+                $s7RunProps7d = Get-ItemProperty -LiteralPath $s7RunRegPath
+                Assert-Condition ($s7RunProps7d."dev.dangovr.dangofbt" -eq $s7SpoofCmd1) "Pass 7d must preserve Run entry where existing launcher.exe precedes sub\..\DangoFBT.exe"
+                Assert-Condition ($s7RunProps7d."io.slimevr-rust" -eq $s7SpoofCmd2) "Pass 7d must preserve Run entry where extensionless existing launcher precedes sub\..\DangoFBT.exe"
+            } finally {
+                if (Test-Path -LiteralPath $s7LauncherExe) {
+                    Remove-Item -LiteralPath $s7LauncherExe -Force
+                }
+            }
+        } finally {
+            if ([IO.Directory]::Exists($s7JunctionPortable)) {
+                [IO.Directory]::Delete($s7JunctionPortable, $false)
+            }
+        }
+    } finally {
+        $env:APPDATA = $s7PrevAppData
+        $env:DANGOFBT_CONFIG_DIR = $s7PrevCfgEnv
+        if (Test-Path -LiteralPath $s7RegRoot) {
+            Remove-Item -LiteralPath $s7RegRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Write-Host "Windows portable toolbox [9] pre-uninstall cleanup passed." -ForegroundColor Green
+
     if ($RunLiveSetup) {
         Write-Host "`n== 4. Run isolated live Inno Setup A->B /APPUPDATE=1 & rollback verification" -ForegroundColor Cyan
         $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue
