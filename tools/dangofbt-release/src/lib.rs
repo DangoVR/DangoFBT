@@ -111,7 +111,7 @@ impl Error {
 /// Release channel targeted by an update feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
-    /// Continuous development channel (`nightly`); accepts nightly and stable versions (rejects beta).
+    /// Continuous development channel (`nightly`); accepts only main previews.
     Nightly,
     /// Pre-release channel (`beta`); accepts both beta and stable versions.
     Beta,
@@ -216,14 +216,14 @@ pub enum ReleaseTrack {
         /// Continuous beta counter across month boundaries (`>= 1`).
         counter: u64,
     },
-    /// Nightly prerelease version (`YY.M.PATCH-nightly.<N>`, `N >= 1`).
-    Nightly {
-        /// Continuous nightly counter across month boundaries (`>= 1`).
-        counter: u64,
+    /// Main branch preview (`YY.M.PATCH-main.B`).
+    Preview {
+        /// Signed release build number.
+        build: u16,
     },
 }
 
-/// Validated DangoFBT calendar version (`YY.M.PATCH` with optional `-beta.N` or `-nightly.N`).
+/// Validated DangoFBT calendar version and its [`ReleaseTrack`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalVer {
     /// Two-digit UTC year (`10..=99`).
@@ -241,8 +241,7 @@ pub struct CalVer {
 }
 
 impl CalVer {
-    /// Parses and validates a DangoFBT CalVer string
-    /// (`YY.M.PATCH`, `YY.M.PATCH-beta.N`, or `YY.M.PATCH-nightly.N`).
+    /// Parses `YY.M.PATCH` with an optional `-beta.N` or `-main.B` suffix.
     pub fn parse(raw: &str) -> Result<Self, Error> {
         if raw.is_empty() {
             return Err(Error::Validation("version must not be empty".into()));
@@ -258,14 +257,14 @@ impl CalVer {
             None => (raw, None),
         };
 
-        let parts: Vec<&str> = core.split('.').collect();
-        if parts.len() != 3 {
+        let mut parts = core.split('.');
+        let (Some(yy_str), Some(month_str), Some(patch_str), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err(Error::Validation(format!(
-                "version {raw:?} must match YY.M.PATCH[-beta.N | -nightly.N]"
+                "version {raw:?} must match YY.M.PATCH[-beta.N | -main.B]"
             )));
-        }
-
-        let (yy_str, month_str, patch_str) = (parts[0], parts[1], parts[2]);
+        };
         if yy_str.len() != 2
             || !yy_str.bytes().all(|b| b.is_ascii_digit())
             || yy_str.starts_with('0')
@@ -311,22 +310,23 @@ impl CalVer {
 
         let track = match pre {
             None => ReleaseTrack::Stable,
-            Some(prerelease) => {
-                let segs: Vec<&str> = prerelease.split('.').collect();
-                match segs.as_slice() {
-                    ["beta", n_str] => ReleaseTrack::Beta {
-                        counter: parse_unpadded_positive_u64(raw, "beta counter", n_str)?,
-                    },
-                    ["nightly", n_str] => ReleaseTrack::Nightly {
-                        counter: parse_unpadded_positive_u64(raw, "nightly counter", n_str)?,
-                    },
-                    _ => {
-                        return Err(Error::Validation(format!(
-                            "version {raw:?} prerelease must be `-beta.N` or `-nightly.N`, got {prerelease:?}"
-                        )));
-                    }
+            Some(prerelease) => match prerelease.split_once('.') {
+                Some(("main", b)) => ReleaseTrack::Preview {
+                    build: validate_build_number(parse_unpadded_positive_u64(
+                        raw,
+                        "preview build",
+                        b,
+                    )?)?,
+                },
+                Some(("beta", n_str)) => ReleaseTrack::Beta {
+                    counter: parse_unpadded_positive_u64(raw, "beta counter", n_str)?,
+                },
+                _ => {
+                    return Err(Error::Validation(format!(
+                        "version {raw:?} prerelease must be `-beta.N` or `-main.B`, got {prerelease:?}"
+                    )));
                 }
-            }
+            },
         };
 
         let semver = semver::Version::parse(raw)
@@ -348,13 +348,32 @@ impl CalVer {
         matches!(self.track, ReleaseTrack::Beta { .. })
     }
 
-    /// Returns `true` when this version is on the `nightly` track (`-nightly.N`).
+    /// Returns `true` for main branch previews.
     #[must_use]
     pub const fn is_nightly(&self) -> bool {
-        matches!(self.track, ReleaseTrack::Nightly { .. })
+        matches!(self.track, ReleaseTrack::Preview { .. })
     }
 
-    /// Returns `true` when this version has any prerelease suffix (`-beta.N` or `-nightly.N`).
+    fn preview_build(&self) -> Option<u64> {
+        match self.track {
+            ReleaseTrack::Preview { build } => Some(u64::from(build)),
+            _ => None,
+        }
+    }
+
+    fn validate_build(&self, build: u64) -> Result<u16, Error> {
+        if let Some(expected) = self.preview_build()
+            && expected != build
+        {
+            return Err(Error::Validation(format!(
+                "preview version {} requires build {expected}, got {build}",
+                self.raw
+            )));
+        }
+        validate_build_number(build)
+    }
+
+    /// Returns `true` when this version has any prerelease suffix.
     #[must_use]
     pub const fn is_prerelease(&self) -> bool {
         !matches!(self.track, ReleaseTrack::Stable)
@@ -365,76 +384,59 @@ impl CalVer {
     pub const fn beta_counter(&self) -> Option<u64> {
         match self.track {
             ReleaseTrack::Beta { counter } => Some(counter),
-            ReleaseTrack::Stable | ReleaseTrack::Nightly { .. } => None,
+            _ => None,
         }
     }
 
-    /// Returns the nightly counter `N` when this version is on the `nightly` track (`-nightly.N`).
-    #[must_use]
-    pub const fn nightly_counter(&self) -> Option<u64> {
-        match self.track {
-            ReleaseTrack::Nightly { counter } => Some(counter),
-            ReleaseTrack::Stable | ReleaseTrack::Beta { .. } => None,
-        }
-    }
-
-    /// Rejects publishing an incompatible prerelease version to `channel`.
+    /// Rejects publishing an incompatible version to `channel`.
     pub fn ensure_channel_allowed(&self, channel: Channel) -> Result<(), Error> {
         match (channel, self.track) {
-            (Channel::Stable, ReleaseTrack::Beta { .. } | ReleaseTrack::Nightly { .. }) => {
-                Err(Error::Validation(format!(
-                    "cannot publish prerelease version {} to the stable channel",
-                    self.raw
-                )))
-            }
-            (Channel::Beta, ReleaseTrack::Nightly { .. }) => Err(Error::Validation(format!(
-                "cannot publish nightly version {} to the beta channel",
+            (Channel::Stable | Channel::Beta, ReleaseTrack::Stable)
+            | (Channel::Beta, ReleaseTrack::Beta { .. })
+            | (Channel::Nightly, ReleaseTrack::Preview { .. }) => Ok(()),
+            (Channel::Stable, _) => Err(Error::Validation(format!(
+                "cannot publish prerelease version {} to the stable channel",
                 self.raw
             ))),
-            (Channel::Nightly, ReleaseTrack::Beta { .. }) => Err(Error::Validation(format!(
-                "cannot publish beta version {} to the nightly channel",
+            (Channel::Beta, _) => Err(Error::Validation(format!(
+                "cannot publish main preview {} to the beta channel",
                 self.raw
             ))),
-            (Channel::Stable, ReleaseTrack::Stable)
-            | (Channel::Beta, ReleaseTrack::Stable | ReleaseTrack::Beta { .. })
-            | (Channel::Nightly, ReleaseTrack::Stable | ReleaseTrack::Nightly { .. }) => Ok(()),
+            (Channel::Nightly, _) => Err(Error::Validation(format!(
+                "nightly requires a main preview, got {}",
+                self.raw
+            ))),
         }
     }
 
-    /// Verifies that `self` strictly advances beyond `previous` under SemVer
-    /// precedence and preserves continuous beta/nightly counters across month
-    /// boundaries.
+    /// Main and beta advance independently on the same calendar core.
     pub fn ensure_newer_than(&self, previous: &Self) -> Result<(), Error> {
+        if self.is_beta()
+            && previous.is_nightly()
+            && (self.yy, self.month, self.patch) == (previous.yy, previous.month, previous.patch)
+        {
+            return Ok(());
+        }
         if self.semver <= previous.semver {
             return Err(Error::Validation(format!(
                 "version {} is not strictly newer than previous version {}",
                 self.raw, previous.raw
             )));
         }
-        match (previous.track, self.track) {
-            (ReleaseTrack::Beta { counter: prev_b }, ReleaseTrack::Beta { counter: cur_b })
-                if cur_b <= prev_b =>
-            {
-                return Err(Error::Validation(format!(
-                    "beta counter in {} must continue increasing past {} (beta.{cur_b} <= beta.{prev_b})",
-                    self.raw, previous.raw
-                )));
-            }
-            (
-                ReleaseTrack::Nightly { counter: prev_n },
-                ReleaseTrack::Nightly { counter: cur_n },
-            ) if cur_n <= prev_n => {
-                return Err(Error::Validation(format!(
-                    "nightly counter in {} must continue increasing past {} (nightly.{cur_n} <= nightly.{prev_n})",
-                    self.raw, previous.raw
-                )));
-            }
-            (ReleaseTrack::Stable, _)
-            | (_, ReleaseTrack::Stable)
-            | (ReleaseTrack::Beta { .. }, ReleaseTrack::Beta { .. })
-            | (ReleaseTrack::Nightly { .. }, ReleaseTrack::Nightly { .. })
-            | (ReleaseTrack::Beta { .. }, ReleaseTrack::Nightly { .. })
-            | (ReleaseTrack::Nightly { .. }, ReleaseTrack::Beta { .. }) => {}
+        if let (Some(prev_b), Some(cur_b)) = (previous.beta_counter(), self.beta_counter())
+            && cur_b <= prev_b
+        {
+            return Err(Error::Validation(format!(
+                "beta counter in {} must continue increasing past {} (beta.{cur_b} <= beta.{prev_b})",
+                self.raw, previous.raw
+            )));
+        }
+        if let (Some(build), Some(prev)) = (self.preview_build(), previous.preview_build())
+            && build <= prev
+        {
+            return Err(Error::Validation(format!(
+                "preview build {build} must exceed previous build {prev}"
+            )));
         }
         Ok(())
     }
@@ -474,6 +476,10 @@ pub fn validate_build_number(build: u64) -> Result<u16, Error> {
 /// Validates that `url` uses HTTPS (or loopback HTTP for local tests) without
 /// embedded credentials or backslashes.
 pub fn validate_https_url(url: &str, label: &str) -> Result<(), Error> {
+    https_host(url, label).map(|_| ())
+}
+
+fn https_host<'a>(url: &'a str, label: &str) -> Result<&'a str, Error> {
     let Some((scheme, rest)) = url.split_once("://") else {
         return Err(Error::Validation(format!(
             "{label}: {url:?} is not an https:// URL"
@@ -491,14 +497,13 @@ pub fn validate_https_url(url: &str, label: &str) -> Result<(), Error> {
             "{label}: {url:?} must not contain credentials"
         )));
     }
-    let scheme_lower = scheme.to_ascii_lowercase();
-    let authority_lower = authority.to_ascii_lowercase();
-    let host = extract_host(&authority_lower).ok_or_else(|| {
+    let host = extract_host(authority).ok_or_else(|| {
         Error::Validation(format!("{label}: {url:?} has an invalid host or port"))
     })?;
-    let loopback = scheme_lower == "http" && matches!(host, "127.0.0.1" | "localhost" | "[::1]");
-    if scheme_lower == "https" || loopback {
-        Ok(())
+    let loopback = scheme.eq_ignore_ascii_case("http")
+        && (matches!(host, "127.0.0.1" | "[::1]") || host.eq_ignore_ascii_case("localhost"));
+    if scheme.eq_ignore_ascii_case("https") || loopback {
+        Ok(host)
     } else {
         Err(Error::Validation(format!(
             "{label}: {url:?} must use https:// (plain http:// is allowed only for loopback tests)"

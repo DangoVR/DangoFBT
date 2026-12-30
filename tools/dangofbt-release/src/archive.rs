@@ -149,7 +149,7 @@ pub fn validate_updater_config(
     let build = config
         .build
         .ok_or_else(|| Error::Archive("nsh-updater.json is missing integer \"build\"".into()))?;
-    validate_build_number(build)?;
+    CalVer::parse(expected_version)?.validate_build(build)?;
     if let Some(expected) = expected_build
         && build != expected
     {
@@ -194,9 +194,9 @@ pub fn validate_updater_config(
 /// Inspects a `.zip`, `.tar.gz`, or extracted directory against DangoFBT's
 /// packaging, updater, standalone inventory, and SteamVR resource requirements.
 pub fn inspect_archive(opts: &InspectArchiveOptions) -> Result<InspectArchiveReport, Error> {
-    CalVer::parse(&opts.expected_version)?;
+    let version = CalVer::parse(&opts.expected_version)?;
     if let Some(build) = opts.expected_build {
-        validate_build_number(build)?;
+        version.validate_build(build)?;
     }
     if let Some(pk) = &opts.expected_public_key {
         validate_public_key(pk)?;
@@ -386,6 +386,10 @@ pub fn inspect_archive(opts: &InspectArchiveOptions) -> Result<InspectArchiveRep
                 "could not determine integer build number from {app_json_rel}, {updater_rel}, or {inventory_rel}"
             ))
         })?;
+
+    if opts.expected_build.is_none() {
+        version.validate_build(resolved_build)?;
+    }
 
     // 5. Validate SteamVR overlay, dashboard manifest, input bindings, driver,
     // and render models on Windows and Linux.

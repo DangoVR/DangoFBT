@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{CalVer, Channel, Error, validate_build_number};
+use crate::{CalVer, Channel, Error};
 
 /// Independent workspace crates that keep their own release cadence and must
 /// not inherit `[workspace.package].version`.
@@ -26,7 +26,7 @@ pub struct CheckInputsOptions {
     pub channel: Option<Channel>,
     /// Optional expected release version string (for example from a tag `v<version>`).
     pub expected_version: Option<String>,
-    /// Optional previous published version to enforce strict SemVer & prerelease counter progression.
+    /// Previous published version for calendar and track progression checks.
     pub previous_version: Option<String>,
     /// Optional previous published integer build number to enforce monotonicity.
     pub previous_build: Option<u64>,
@@ -124,16 +124,23 @@ pub fn check_inputs(opts: &CheckInputsOptions) -> Result<CheckInputsReport, Erro
     if let Some(channel) = opts.channel {
         calver.ensure_channel_allowed(channel)?;
     }
+    let mut previous_build = opts.previous_build;
     if let Some(prev_str) = &opts.previous_version {
         let prev = CalVer::parse(prev_str)?;
         calver.ensure_newer_than(&prev)?;
+        if let Some(build) = prev.preview_build() {
+            if let Some(supplied) = previous_build {
+                prev.validate_build(supplied)?;
+            }
+            previous_build = Some(build);
+        }
     }
 
     let raw_build = nsh_manifest
         .build
         .ok_or_else(|| Error::Validation("nsh.json is missing integer \"build\" field".into()))?;
-    let build = validate_build_number(raw_build)?;
-    if let Some(prev_build) = opts.previous_build
+    let build = calver.validate_build(raw_build)?;
+    if let Some(prev_build) = previous_build
         && u64::from(build) <= prev_build
     {
         return Err(Error::Validation(format!(

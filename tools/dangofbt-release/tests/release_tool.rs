@@ -20,6 +20,8 @@ use dangofbt_release::{
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
+const SOURCE_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const RELEASE_PAGE: &str = "https://github.com/DangoVR/DangoFBT/releases/tag/v27.1.0";
 
 struct TempDir {
     path: PathBuf,
@@ -499,47 +501,147 @@ fn calver_unpadded_january_rollover_and_cross_month_beta() {
     assert!(dec_beta.ensure_newer_than(&jan_beta_ok).is_err());
 
     // Channel policy (including nightly).
-    let dec_nightly = CalVer::parse("26.12.0-nightly.1").expect("dec nightly");
-    let jan_nightly_ok = CalVer::parse("27.1.0-nightly.2").expect("jan nightly 2");
     assert_eq!(jan_stable.track, ReleaseTrack::Stable);
     assert_eq!(jan_stable.beta_counter(), None);
-    assert_eq!(jan_stable.nightly_counter(), None);
     assert_eq!(dec_beta.track, ReleaseTrack::Beta { counter: 2 });
     assert_eq!(dec_beta.beta_counter(), Some(2));
-    assert_eq!(dec_beta.nightly_counter(), None);
-    assert_eq!(dec_nightly.track, ReleaseTrack::Nightly { counter: 1 });
-    assert_eq!(dec_nightly.beta_counter(), None);
-    assert_eq!(dec_nightly.nightly_counter(), Some(1));
-    assert!(dec_nightly.is_nightly());
-    assert!(dec_nightly.is_prerelease());
-    assert!(dec_nightly.ensure_newer_than(&dec_beta).is_ok());
-    assert!(dec_stable.ensure_newer_than(&dec_nightly).is_ok());
-    assert!(jan_nightly_ok.ensure_newer_than(&dec_nightly).is_ok());
-    assert!(
-        CalVer::parse("27.1.0-nightly.1")
-            .expect("nightly reset")
-            .ensure_newer_than(&dec_nightly)
-            .is_err()
-    );
-    assert!(CalVer::parse("27.1.0-nightly.0").is_err());
-    assert!(CalVer::parse("27.1.0-nightly.01").is_err());
-    assert!(CalVer::parse("27.1.0-beta.1.nightly.1").is_err());
-    assert!(CalVer::parse("27.1.0-beta.0.nightly.1").is_err());
-    assert!(dec_nightly.ensure_channel_allowed(Channel::Nightly).is_ok());
-    assert!(dec_nightly.ensure_channel_allowed(Channel::Beta).is_err());
-    assert!(dec_nightly.ensure_channel_allowed(Channel::Stable).is_err());
     assert!(dec_beta.ensure_channel_allowed(Channel::Nightly).is_err());
     assert!(dec_beta.ensure_channel_allowed(Channel::Beta).is_ok());
     assert!(dec_beta.ensure_channel_allowed(Channel::Stable).is_err());
     assert!(jan_stable.ensure_channel_allowed(Channel::Stable).is_ok());
     assert!(jan_stable.ensure_channel_allowed(Channel::Beta).is_ok());
-    assert!(jan_stable.ensure_channel_allowed(Channel::Nightly).is_ok());
+    assert!(jan_stable.ensure_channel_allowed(Channel::Nightly).is_err());
 
     // Build number 16-bit FILEVERSION range.
     assert!(validate_build_number(0).is_err());
     assert_eq!(validate_build_number(1).expect("min build"), 1);
     assert_eq!(validate_build_number(65535).expect("max build"), 65535);
     assert!(validate_build_number(65536).is_err());
+}
+
+#[test]
+fn main_preview_uses_the_build_independently_of_the_beta_counter() {
+    let parse = |s: &str| CalVer::parse(s).unwrap();
+    let max = parse("27.1.0-main.65535");
+    assert_eq!(max.track, ReleaseTrack::Preview { build: 65535 });
+    assert!(max.is_prerelease() && max.is_nightly() && !max.is_beta());
+    assert_eq!(max.beta_counter(), None);
+    max.ensure_channel_allowed(Channel::Nightly).unwrap();
+    assert!(max.ensure_channel_allowed(Channel::Beta).is_err());
+    assert!(max.ensure_channel_allowed(Channel::Stable).is_err());
+    for invalid in [
+        "26.12.0-beta.9+main.21",
+        "27.1.0-main.0",
+        "27.1.0-main.01",
+        "27.1.0-main.65536",
+        "27.1.0-main.1.2",
+        "27.1.0-main.1+abc",
+        "27.1.0-nightly.1",
+        "27.1.0-beta.1.nightly.2",
+    ] {
+        assert!(CalVer::parse(invalid).is_err(), "{invalid}");
+    }
+
+    let preview = parse("26.12.0-main.21");
+    for previous in ["26.11.0-main.20", "26.12.0-beta.99", "26.12.0-main.20"] {
+        preview.ensure_newer_than(&parse(previous)).unwrap();
+    }
+    for previous in [
+        "26.12.0-main.21",
+        "26.12.0-main.22",
+        "26.11.0-main.21",
+        "26.12.0",
+        "27.1.0-main.2",
+    ] {
+        assert!(
+            preview.ensure_newer_than(&parse(previous)).is_err(),
+            "{previous}"
+        );
+    }
+    parse("26.12.0-beta.1").ensure_newer_than(&preview).unwrap();
+    parse("26.12.0").ensure_newer_than(&preview).unwrap();
+}
+
+#[test]
+fn preview_inputs_and_packages_require_the_build_in_the_suffix() {
+    let tmp = TempDir::new("preview");
+    let version = "27.1.0-main.21";
+    let mut inputs = CheckInputsOptions {
+        repo_root: tmp.path().join("repo"),
+        channel: Some(Channel::Nightly),
+        expected_version: Some(version.into()),
+        previous_version: Some("27.1.0-main.20".into()),
+        previous_build: Some(20),
+        require_notes: false,
+        allow_unreleased: false,
+        out_notes_dir: None,
+    };
+    create_synthetic_repo(
+        &inputs.repo_root,
+        version,
+        21,
+        "26.12.0",
+        "# English",
+        "# 中文",
+    );
+    let report = check_inputs(&inputs).unwrap();
+    assert_eq!((report.notes_en, report.notes_zh_hans), (None, None));
+    inputs.require_notes = true;
+    assert!(check_inputs(&inputs).is_err());
+    inputs.require_notes = false;
+    create_synthetic_repo(&inputs.repo_root, version, 22, "26.12.0", "", "");
+    assert!(check_inputs(&inputs).is_err());
+    inputs.previous_version = inputs.expected_version.take();
+    inputs.channel = Some(Channel::Beta);
+    create_synthetic_repo(&inputs.repo_root, "27.1.0-beta.1", 21, "26.12.0", "", "");
+    assert!(check_inputs(&inputs).is_err());
+    inputs.previous_build = None;
+    assert!(check_inputs(&inputs).is_err());
+    create_synthetic_repo(&inputs.repo_root, "27.1.0-beta.1", 22, "26.12.0", "", "");
+    assert_eq!(check_inputs(&inputs).unwrap().build, 22);
+
+    let (_, public) = test_keypair(31);
+    let id = "dev.dangovr.dangofbt";
+    let package = InspectArchiveOptions {
+        path: tmp.path().join("preview.zip"),
+        platform: Platform::WindowsX86_64,
+        expected_id: id.into(),
+        expected_version: version.into(),
+        expected_build: None,
+        expected_public_key: None,
+        managed: false,
+        require_updater: false,
+        app_name: "DangoFBT".into(),
+    };
+    for build in [21, 22] {
+        let config = make_updater_json(id, version, build, &public, false, false);
+        assert_eq!(
+            validate_updater_config(&config, id, version, None, None, true).is_ok(),
+            build == 21
+        );
+        let files = base_package_files(package.platform, id, version, build, None, true);
+        write_zip(&package.path, "DangoFBT", &files, &[]);
+        assert_eq!(inspect_archive(&package).is_ok(), build == 21);
+    }
+}
+
+#[test]
+fn preview_announcement_range_uses_numeric_semver_order() {
+    let id = "dev.dangovr.dangofbt";
+    let mut feed: dangofbt_release::AnnouncementFeed = serde_json::from_value(json!({
+        "schemaVersion": 1, "id": id,
+        "items": [{
+            "id": "preview", "category": "update", "channels": ["nightly"],
+            "publishedAt": "2026-12-21T16:00:00Z",
+            "minVersion": "26.12.0-main.21",
+            "maxVersion": "26.12.0-main.100",
+            "title": {"en": "Preview"}, "body": {"en": "Release notes"}
+        }]
+    }))
+    .unwrap();
+    dangofbt_release::validate_announcement_feed(&feed, id).unwrap();
+    feed.items[0].max_version = Some("26.12.0-main.9".into());
+    assert!(dangofbt_release::validate_announcement_feed(&feed, id).is_err());
 }
 
 // ============================================================================
@@ -1368,7 +1470,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
     let feed_dir = tmp.path().join("feed");
     let base_url = format!("https://updates.dangovr.dev/dangofbt/releases/v{ver}");
 
-    let built = build_manifest(&BuildManifestOptions {
+    let options = BuildManifestOptions {
         id: id.into(),
         version: ver.into(),
         channel: Channel::Stable,
@@ -1393,10 +1495,28 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             "linux-x86_64".into(),
         ],
         out_dir: feed_dir.clone(),
-        expected_build: Some(build),
-        skip_archive_inspect: false,
-    })
-    .expect("build-manifest round-trip should succeed");
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: Some(RELEASE_PAGE.into()),
+    };
+    for invalid in [
+        BuildManifestOptions {
+            expected_build: build + 1,
+            ..options.clone()
+        },
+        BuildManifestOptions {
+            commit_sha: SOURCE_SHA[..8].into(),
+            ..options.clone()
+        },
+        BuildManifestOptions {
+            release_page: Some(format!("{RELEASE_PAGE}-beta.1")),
+            ..options.clone()
+        },
+    ] {
+        assert!(build_manifest(&invalid).is_err());
+        assert!(!feed_dir.join("latest.json.sig").exists());
+    }
+    let built = build_manifest(&options).expect("build-manifest round-trip should succeed");
 
     assert_eq!(
         built.platforms,
@@ -1410,7 +1530,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
     assert!(feed_dir.join("notes.zh-Hans.md").is_file());
 
     // Full verify-feed with local assets check.
-    let verified = verify_feed(&VerifyFeedOptions {
+    let verify_options = VerifyFeedOptions {
         feed_dir: feed_dir.clone(),
         expected_id: id.into(),
         expected_public_key: pub_a.clone(),
@@ -1422,8 +1542,44 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             "linux-x86_64".into(),
         ],
         expected_version: Some(ver.into()),
+    };
+    let verified = verify_feed(&verify_options).expect("verify-feed with assets should pass");
+    assert_eq!(verified.build, Some(build));
+    assert_eq!(verified.commit_sha.as_deref(), Some(SOURCE_SHA));
+    assert_eq!(verified.release_page.as_deref(), Some(RELEASE_PAGE));
+    let beta = verify_feed(&VerifyFeedOptions {
+        channel: Channel::Beta,
+        ..verify_options.clone()
     })
-    .expect("verify-feed with assets should pass");
+    .unwrap();
+    assert_eq!(beta, verified);
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            channel: Channel::Nightly,
+            ..verify_options.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            expected_id: "dev.dangovr.other".into(),
+            ..verify_options.clone()
+        })
+        .is_err()
+    );
+
+    let original = fs::read_to_string(&built.manifest_path).unwrap();
+    for modified in [
+        original.replace("\"build\": 7", "\"build\": 8"),
+        original.replace(SOURCE_SHA, &"f".repeat(40)),
+    ] {
+        write_file(&built.manifest_path, modified.as_bytes());
+        assert!(matches!(
+            verify_feed(&verify_options),
+            Err(dangofbt_release::Error::Updater(_))
+        ));
+    }
+    write_file(&built.manifest_path, original.as_bytes());
     assert_eq!(verified.verified_local_assets, 3);
     assert_eq!(verified.localized_locales, vec!["zh-Hans"]);
 
@@ -1490,8 +1646,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("bad-stable-beta"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1512,8 +1669,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
         embedded_public_key: None,
         require_platforms: vec!["windows-x86_64-setup".into()],
         out_dir: beta_feed_dir.clone(),
-        expected_build: None,
-        skip_archive_inspect: true,
+        expected_build: 15,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     })
     .expect("beta manifest builds on beta channel");
     assert!(
@@ -1545,8 +1703,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("bad-key"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1569,8 +1728,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("bad-notes"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1591,8 +1751,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
             out_dir: tmp.path().join("incomplete-platforms"),
-            expected_build: Some(build),
-            skip_archive_inspect: false,
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1618,8 +1779,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec!["windows-x86_64".into()],
             out_dir: tmp.path().join("zip-no-updater"),
-            expected_build: Some(build),
-            skip_archive_inspect: false,
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1640,8 +1802,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("bad-setup-ext"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1662,8 +1825,9 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("bad-http"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -1697,6 +1861,10 @@ fn cli_end_to_end_sign_and_verify() {
     let out_dir = tmp.path().join("out");
     let build_args: Vec<String> = [
         "build-manifest",
+        "--commit-sha",
+        SOURCE_SHA,
+        "--release-page",
+        RELEASE_PAGE,
         "--id",
         id,
         "--version",
@@ -1754,6 +1922,35 @@ fn cli_end_to_end_sign_and_verify() {
     .collect();
     let verify_out = cli::run(&verify_args).expect("cli verify-feed");
     assert!(verify_out.contains("local_assets=2"));
+
+    let feed = out_dir.join("latest.json");
+    let signed = fs::read(&feed).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_slice(&signed).unwrap();
+    let fields = legacy.as_object_mut().unwrap();
+    assert_eq!(fields.remove("build"), Some(json!(9)));
+    assert_eq!(fields.remove("commitSha"), Some(json!(SOURCE_SHA)));
+    assert_eq!(fields.remove("releasePage"), Some(json!(RELEASE_PAGE)));
+    let old_manifest: nsh_updater::Manifest = serde_json::from_slice(&signed).unwrap();
+    let mut old_bytes = serde_json::to_vec_pretty(&old_manifest).unwrap();
+    old_bytes.push(b'\n');
+    assert!(signed.len() <= old_bytes.len() + 512);
+    let signature = nsh_updater::sign(&secret, &old_bytes).unwrap();
+    write_file(&feed, &old_bytes);
+    write_file(&out_dir.join("latest.json.sig"), signature.as_bytes());
+    cli::run(&verify_args).expect("legacy signed feed");
+    let report = verify_feed(&VerifyFeedOptions {
+        feed_dir: out_dir,
+        expected_id: id.into(),
+        expected_public_key: public,
+        channel: Channel::Stable,
+        assets_dir: None,
+        require_platforms: vec![],
+        expected_version: Some(ver.into()),
+    })
+    .unwrap();
+    assert_eq!(report.build, None);
+    assert_eq!(report.commit_sha, None);
+    assert_eq!(report.release_page, None);
 }
 
 #[test]
@@ -1776,8 +1973,9 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
         embedded_public_key: None,
         require_platforms: vec![],
         out_dir: tmp.path().join("out"),
-        expected_build: None,
-        skip_archive_inspect: false,
+        expected_build: 7,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     };
     let debug_text = format!("{opts:?}");
     assert!(!debug_text.contains(&secret));
@@ -1963,8 +2161,9 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join("dup-plat"),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
@@ -2188,8 +2387,9 @@ fn desktop_link_and_invalid_desktop_digests_are_rejected() {
             embedded_public_key: None,
             require_platforms: vec![],
             out_dir: tmp.path().join(format!("link-{desktop}")),
-            expected_build: None,
-            skip_archive_inspect: true,
+            expected_build: 7,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .expect_err("desktop --link must fail");
         assert!(err.to_string().contains("mobile/store"));
@@ -2311,8 +2511,9 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
         embedded_public_key: Some(new_pub),
         require_platforms: vec!["windows-x86_64".into()],
         out_dir: out_ok.clone(),
-        expected_build: Some(build),
-        skip_archive_inspect: false,
+        expected_build: build,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     })
     .expect("bridge release should succeed");
     assert_eq!(built.platforms, vec!["windows-x86_64"]);
@@ -2347,11 +2548,290 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
             embedded_public_key: Some(third_pub),
             require_platforms: vec!["windows-x86_64".into()],
             out_dir: tmp.path().join("bridge-bad"),
-            expected_build: Some(build),
-            skip_archive_inspect: false,
+            expected_build: build,
+            commit_sha: SOURCE_SHA.into(),
+            release_page: None,
         })
         .is_err()
     );
+}
+
+fn live_manifest(id: &str, version: &str, build: u64) -> Vec<u8> {
+    let mut manifest = json!({
+        "id": id, "version": version, "platforms": {},
+        "build": build, "commitSha": SOURCE_SHA,
+    });
+    if version.contains("-main.") {
+        let base = format!("https://example.org/releases/v{version}");
+        manifest["releasePage"] = json!(format!("{base}/index.html"));
+        manifest["platforms"]["windows-x86_64-setup"] = json!({
+            "url": format!("{base}/setup.exe"), "size": 5, "sha256": "a".repeat(64)
+        });
+    }
+    serde_json::to_vec(&manifest).unwrap()
+}
+
+#[test]
+fn signed_previews_require_a_matching_build_and_source_before_promotion() {
+    let tmp = TempDir::new("preview-feed");
+    let (secret, public) = test_keypair(32);
+    let id = "dev.dangovr.dangofbt";
+    let notes = tmp.path().join("notes.md");
+    write_file(&notes, b"Preview notes");
+    let version = "27.1.0-main.21";
+    let setup = tmp.path().join("setup.exe");
+    write_file(&setup, b"setup");
+    let base = |version: &str| format!("https://example.org/releases/v{version}");
+    let mut candidate = BuildManifestOptions {
+        id: id.into(),
+        version: version.into(),
+        channel: Channel::Nightly,
+        base_url: format!("{}/", base(version)),
+        notes_path: notes,
+        localized_notes: vec![],
+        assets: vec![("windows-x86_64-setup".into(), setup)],
+        links: vec![("android".into(), "https://example.org/test.apk".into())],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["android".into()],
+        out_dir: tmp.path().join("candidate"),
+        expected_build: 20,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
+    };
+    assert!(build_manifest(&candidate).is_err());
+    candidate.expected_build = 21;
+    for base_url in [
+        base("27.1.0-main.20"),
+        "https://example.org/releases".into(),
+        format!("https://github.com/DangoVR/DangoFBT/releases/v{version}"),
+    ] {
+        assert!(
+            build_manifest(&BuildManifestOptions {
+                base_url,
+                ..candidate.clone()
+            })
+            .is_err()
+        );
+    }
+    let page = "https://example.org/releases/v27.1.0-main.21/index.html";
+    let github = format!("https://github.com/DangoVR/DangoFBT/releases/tag/v{version}");
+    for release_page in [github.clone(), page.replace("example.org", "other.org")] {
+        assert!(
+            build_manifest(&BuildManifestOptions {
+                release_page: Some(release_page),
+                ..candidate.clone()
+            })
+            .is_err()
+        );
+    }
+    build_manifest(&BuildManifestOptions {
+        release_page: Some(page.into()),
+        ..candidate.clone()
+    })
+    .unwrap();
+    let built = build_manifest(&candidate).unwrap();
+    let verify = VerifyFeedOptions {
+        feed_dir: candidate.out_dir.clone(),
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: None,
+        require_platforms: vec!["android".into()],
+        expected_version: Some(version.into()),
+    };
+    let report = verify_feed(&verify).unwrap();
+    assert_eq!(report.build, Some(21));
+    assert_eq!(report.commit_sha.as_deref(), Some(SOURCE_SHA));
+    assert_eq!(report.release_page.as_deref(), Some(page));
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            channel: Channel::Beta,
+            ..verify.clone()
+        })
+        .is_err()
+    );
+
+    let bytes = fs::read(&built.manifest_path).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for wrong_page in [
+        json!(github),
+        json!(page.replace("example.org", "other.org")),
+        json!(page.replace("main.21", "main.22")),
+        serde_json::Value::Null,
+    ] {
+        manifest["releasePage"] = wrong_page;
+        let invalid = serde_json::to_vec(&manifest).unwrap();
+        write_file(&built.manifest_path, &invalid);
+        write_file(
+            &built.signature_path,
+            nsh_updater::sign(&secret, &invalid).unwrap().as_bytes(),
+        );
+        assert!(verify_feed(&verify).is_err());
+    }
+    manifest["releasePage"] = json!(page);
+    manifest["build"] = json!(22);
+    for with_identity in [true, false] {
+        if !with_identity {
+            manifest.as_object_mut().unwrap().remove("build");
+            manifest.as_object_mut().unwrap().remove("commitSha");
+        }
+        let invalid = serde_json::to_vec(&manifest).unwrap();
+        write_file(&built.manifest_path, &invalid);
+        write_file(
+            &built.signature_path,
+            nsh_updater::sign(&secret, &invalid).unwrap().as_bytes(),
+        );
+        assert!(verify_feed(&verify).is_err());
+    }
+    write_file(&built.manifest_path, &bytes);
+    assert!(verify_feed(&verify).is_err());
+
+    let live_nightly = tmp.path().join("nightly.json");
+    let live_beta = tmp.path().join("beta.json");
+    let live = |path: &Path, version: &str, build: u64| {
+        let body = live_manifest(id, version, build);
+        write_file(path, &body);
+        write_file(
+            &path.with_added_extension("sig"),
+            nsh_updater::sign(&secret, &body).unwrap().as_bytes(),
+        );
+    };
+    let mut promotion = CheckPromotionOptions {
+        candidate_feed_dir: candidate.out_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public,
+        channel: Channel::Nightly,
+        require_platforms: vec!["android".into()],
+        candidate_build: None,
+        live_stable_manifest: None,
+        live_stable_build: None,
+        live_beta_manifest: Some(live_beta.clone()),
+        live_beta_build: None,
+        live_nightly_manifest: Some(live_nightly.clone()),
+        live_nightly_build: None,
+    };
+    live(&live_nightly, "26.12.0-main.20", 20);
+    live(&live_beta, "26.12.0-beta.9", 19);
+    assert!(check_promotion(&promotion).is_err());
+    build_manifest(&candidate).unwrap();
+    check_promotion(&promotion).unwrap();
+    live(&live_nightly, "27.1.0-main.20", 20);
+    check_promotion(&promotion).unwrap();
+    let mut old_beta: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    old_beta["version"] = json!("27.1.0-beta.9");
+    old_beta.as_object_mut().unwrap().remove("build");
+    old_beta.as_object_mut().unwrap().remove("commitSha");
+    old_beta.as_object_mut().unwrap().remove("releasePage");
+    let old_bytes = serde_json::to_vec(&old_beta).unwrap();
+    let beta_dir = tmp.path().join("old-beta");
+    let beta_file = beta_dir.join("latest.json");
+    write_file(&beta_file, &old_bytes);
+    write_file(
+        &beta_file.with_added_extension("sig"),
+        nsh_updater::sign(&secret, &old_bytes).unwrap().as_bytes(),
+    );
+    let old = verify_feed(&VerifyFeedOptions {
+        channel: Channel::Beta,
+        expected_version: Some("27.1.0-beta.9".into()),
+        feed_dir: beta_dir.clone(),
+        ..verify.clone()
+    })
+    .unwrap();
+    assert_eq!((old.build, old.commit_sha), (None, None));
+    let mut first = CheckPromotionOptions {
+        live_beta_manifest: Some(beta_file),
+        live_nightly_manifest: None,
+        channel: Channel::Beta,
+        ..promotion.clone()
+    };
+    build_manifest(&BuildManifestOptions {
+        channel: Channel::Beta,
+        version: "27.1.0-beta.10".into(),
+        ..candidate.clone()
+    })
+    .unwrap();
+    assert!(check_promotion(&first).is_err());
+    first.live_beta_build = Some(20);
+    check_promotion(&first).unwrap();
+    first.live_beta_build = Some(21);
+    assert!(check_promotion(&first).is_err());
+    first.candidate_feed_dir = beta_dir;
+    first.candidate_build = Some(22);
+    first.live_beta_manifest = None;
+    assert!(check_promotion(&first).is_err());
+    build_manifest(&candidate).unwrap();
+    live(&live_nightly, version, 21);
+    assert!(check_promotion(&promotion).is_err());
+    live(&live_beta, "27.1.0-beta.10", 22);
+    candidate.version = "27.1.0-main.22".into();
+    candidate.base_url = base(&candidate.version);
+    candidate.expected_build = 22;
+    build_manifest(&candidate).unwrap();
+    assert!(check_promotion(&promotion).is_err());
+    candidate.expected_build = 23;
+    candidate.version = "27.1.0-main.23".into();
+    candidate.base_url = base(&candidate.version);
+    build_manifest(&candidate).unwrap();
+    check_promotion(&promotion).unwrap();
+    live(&live_nightly, &candidate.version, 23);
+    candidate.version = "27.1.0-main.24".into();
+    candidate.base_url = base(&candidate.version);
+    candidate.expected_build = 24;
+    build_manifest(&candidate).unwrap();
+    check_promotion(&promotion).unwrap();
+    live(&live_nightly, "27.1.0-main.23", 22);
+    assert!(check_promotion(&promotion).is_err());
+    live(&live_nightly, &candidate.version, 24);
+    promotion.channel = Channel::Beta;
+    candidate.channel = Channel::Beta;
+    candidate.version = "27.1.0-beta.10".into();
+    candidate.expected_build = 25;
+    live(&live_beta, "27.1.0-beta.9", 22);
+    build_manifest(&candidate).unwrap();
+    check_promotion(&promotion).unwrap();
+    live(&live_beta, "27.1.0-beta.10", 22);
+    assert!(check_promotion(&promotion).is_err());
+
+    for (channel, next) in [
+        (Channel::Beta, "27.1.0-beta.11"),
+        (Channel::Stable, "27.1.0"),
+    ] {
+        promotion.channel = channel;
+        candidate.channel = channel;
+        candidate.version = next.into();
+        candidate.expected_build = 24;
+        build_manifest(&candidate).unwrap();
+        assert!(check_promotion(&promotion).is_err());
+        candidate.expected_build = 25;
+        build_manifest(&candidate).unwrap();
+        let promoted = check_promotion(&promotion).unwrap();
+        assert_eq!(promoted.advance_beta, channel == Channel::Stable);
+    }
+
+    let stable = tmp.path().join("stable.json");
+    promotion.live_stable_manifest = Some(stable.clone());
+    let copy_feed = |path: &Path| {
+        fs::copy(&built.manifest_path, path).unwrap();
+        fs::copy(&built.signature_path, path.with_added_extension("sig")).unwrap();
+    };
+    copy_feed(&stable);
+    let after_stable = check_promotion(&promotion).unwrap();
+    assert!(after_stable.advance_beta);
+    copy_feed(&live_beta);
+    assert!(!check_promotion(&promotion).unwrap().advance_beta);
+    copy_feed(&live_nightly);
+    assert!(check_promotion(&promotion).is_err());
+
+    live(&live_nightly, "27.1.1-main.26", 26);
+    assert!(!check_promotion(&promotion).unwrap().advance_beta);
+    write_file(&candidate.notes_path, b"Changed after first promotion");
+    build_manifest(&candidate).unwrap();
+    promotion.live_stable_manifest = None;
+    promotion.live_nightly_manifest = None;
+    assert!(check_promotion(&promotion).is_err());
 }
 
 #[test]
@@ -2379,10 +2859,42 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         embedded_public_key: None,
         require_platforms: vec!["windows-x86_64-setup".into()],
         out_dir: cand_dir.clone(),
-        expected_build: None,
-        skip_archive_inspect: true,
+        expected_build: 15,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     })
     .expect("build candidate");
+
+    let live_dir = tmp.path().join("live");
+    fs::create_dir(&live_dir).unwrap();
+    let live_path = live_dir.join("latest.json");
+    let promo = CheckPromotionOptions {
+        candidate_feed_dir: cand_dir.clone(),
+        candidate_assets_dir: None,
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Stable,
+        require_platforms: vec![],
+        candidate_build: None,
+        live_stable_manifest: Some(live_path.clone()),
+        live_stable_build: Some(1),
+        live_beta_manifest: None,
+        live_beta_build: None,
+        live_nightly_manifest: None,
+        live_nightly_build: None,
+    };
+    for build in [14, 15] {
+        let live = serde_json::to_vec(&json!({
+            "id": id, "version": "26.12.0", "platforms": {},
+            "commitSha": SOURCE_SHA, "build": build
+        }))
+        .unwrap();
+        write_file(&live_path, &live);
+        assert!(check_promotion(&promo).is_err());
+        let sig = nsh_updater::sign(&secret, &live).unwrap();
+        write_file(&live_dir.join("latest.json.sig"), sig.as_bytes());
+        assert_eq!(check_promotion(&promo).is_ok(), build < 15);
+    }
 
     let live_stable_old = tmp.path().join("live-stable.json");
     let live_beta_old = tmp.path().join("live-beta-old.json");
@@ -2400,18 +2912,20 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-beta.1","platforms":{}}"#,
     );
 
-    let live_nightly_old = tmp.path().join("live-nightly-old.json");
-    write_file(
-        &live_nightly_old,
-        br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.4","platforms":{}}"#,
-    );
-    let live_nightly_newer = tmp.path().join("live-nightly-newer.json");
-    write_file(
-        &live_nightly_newer,
-        br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-nightly.5","platforms":{}}"#,
-    );
+    let main_feed = |core: &str, build: u64| {
+        let path = tmp.path().join(format!("live-{core}-main.{build}.json"));
+        let bytes = live_manifest(id, &format!("{core}-main.{build}"), build);
+        write_file(&path, &bytes);
+        write_file(
+            &path.with_added_extension("sig"),
+            nsh_updater::sign(&secret, &bytes).unwrap().as_bytes(),
+        );
+        path
+    };
+    let live_nightly_old = main_feed("27.1.0", 14);
+    let live_nightly_newer = main_feed("27.2.0", 14);
 
-    // 1. Newer stable advances older live beta and older live nightly (27.1.0 > 27.1.0-nightly.4 > 27.1.0-beta.3).
+    // A stable release advances an older beta on its core.
     let rep = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: cand_dir.clone(),
         candidate_assets_dir: Some(tmp.path().to_path_buf()),
@@ -2429,7 +2943,6 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     })
     .expect("stable newer than live stable, beta, and nightly passes");
     assert!(rep.advance_beta);
-    assert!(rep.advance_nightly);
 
     // 2. Stable older than live beta / live nightly does NOT overwrite newer prerelease feeds.
     let rep2 = check_promotion(&CheckPromotionOptions {
@@ -2443,13 +2956,12 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_stable_manifest: Some(live_stable_old.clone()),
         live_stable_build: Some(10),
         live_beta_manifest: Some(live_beta_newer),
-        live_beta_build: Some(16),
+        live_beta_build: Some(13),
         live_nightly_manifest: Some(live_nightly_newer),
-        live_nightly_build: Some(17),
+        live_nightly_build: Some(14),
     })
     .expect("stable newer than live stable passes without downgrading newer beta/nightly");
     assert!(!rep2.advance_beta);
-    assert!(!rep2.advance_nightly);
 
     // 3. Reject non-increasing build number against live stable.
     assert!(
@@ -2460,9 +2972,9 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             expected_public_key: public.clone(),
             channel: Channel::Stable,
             require_platforms: vec![],
-            candidate_build: Some(10),
+            candidate_build: None,
             live_stable_manifest: Some(live_stable_old),
-            live_stable_build: Some(10),
+            live_stable_build: Some(15),
             live_beta_manifest: None,
             live_beta_build: None,
             live_nightly_manifest: None,
@@ -2485,7 +2997,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             expected_public_key: public.clone(),
             channel: Channel::Stable,
             require_platforms: vec![],
-            candidate_build: Some(16),
+            candidate_build: Some(15),
             live_stable_manifest: Some(live_stable_same),
             live_stable_build: Some(15),
             live_beta_manifest: Some(live_beta_old.clone()),
@@ -2496,7 +3008,6 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         .is_err()
     );
 
-    // 5. Unpublished nightly leaves advance_nightly=false on stable promotion.
     let rep_no_nightly = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: cand_dir,
         candidate_assets_dir: None,
@@ -2514,10 +3025,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     })
     .expect("unpublished nightly stays unpublished");
     assert!(rep_no_nightly.advance_beta);
-    assert!(!rep_no_nightly.advance_nightly);
 
-    // 6. Beta promotion stays independent of nightly: never advances nightly and does not fail on
-    //    live_nightly version or build.
+    // Beta never advances nightly but must exceed its build.
     let beta_cand_dir = tmp.path().join("beta-cand");
     let beta_setup = tmp
         .path()
@@ -2537,8 +3046,9 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         embedded_public_key: None,
         require_platforms: vec!["windows-x86_64-setup".into()],
         out_dir: beta_cand_dir.clone(),
-        expected_build: Some(16),
-        skip_archive_inspect: false,
+        expected_build: 16,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     })
     .unwrap();
 
@@ -2547,23 +3057,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         &live_beta_prev,
         br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-beta.3","platforms":{}}"#,
     );
-    let live_nightly_older = tmp.path().join("live-nightly-older.json");
-    write_file(
-        &live_nightly_older,
-        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-nightly.2","platforms":{}}"#,
-    );
-    let live_nightly_higher = tmp.path().join("live-nightly-higher.json");
-    write_file(
-        &live_nightly_higher,
-        br#"{"id":"dev.dangovr.dangofbt","version":"27.2.0-nightly.9","platforms":{}}"#,
-    );
-    let live_nightly_beta8 = tmp.path().join("live-nightly-beta8.json");
-    write_file(
-        &live_nightly_beta8,
-        br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-beta.8","platforms":{}}"#,
-    );
+    let live_nightly_older = main_feed("26.12.0", 12);
 
-    // 6a-0. Beta with unpublished nightly keeps advance_nightly=false.
     let rep_beta_no_nightly = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: beta_cand_dir.clone(),
         candidate_assets_dir: None,
@@ -2581,9 +3076,8 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     })
     .expect("beta with unpublished nightly leaves nightly unpublished");
     assert!(!rep_beta_no_nightly.advance_beta);
-    assert!(!rep_beta_no_nightly.advance_nightly);
 
-    // 6a. Beta newer than live nightly (27.1.0-beta.4 > 26.12.0-nightly.2) NEVER advances nightly.
+    // Beta never advances a live main preview.
     let rep_beta_no_cascade = check_promotion(&CheckPromotionOptions {
         candidate_feed_dir: beta_cand_dir.clone(),
         candidate_assets_dir: None,
@@ -2601,76 +3095,55 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
     })
     .expect("beta newer than live nightly passes without cascading");
     assert!(!rep_beta_no_cascade.advance_beta);
-    assert!(!rep_beta_no_cascade.advance_nightly);
 
-    // 6b. Beta does not fail on live_nightly version or equal/higher live_nightly_build.
-    for (label, nightly_path, cand_build, nightly_build) in [
-        (
-            "older nightly with equal build",
-            live_nightly_older.clone(),
-            16,
-            16,
-        ),
-        (
-            "older nightly with higher build",
-            live_nightly_older,
-            16,
-            20,
-        ),
-        (
-            "newer nightly with higher build",
-            live_nightly_old.clone(),
-            16,
-            18,
-        ),
-        ("farther nightly version", live_nightly_higher, 16, 30),
-        ("higher beta counter on nightly", live_nightly_beta8, 16, 25),
+    // A new beta cannot reuse or regress the global build.
+    for (core, nightly_build) in [
+        ("26.12.0", 16),
+        ("26.12.0", 20),
+        ("27.1.0", 18),
+        ("27.2.0", 30),
     ] {
-        let rep_indep = check_promotion(&CheckPromotionOptions {
+        let outcome = check_promotion(&CheckPromotionOptions {
             candidate_feed_dir: beta_cand_dir.clone(),
             candidate_assets_dir: None,
             expected_id: id.into(),
             expected_public_key: public.clone(),
             channel: Channel::Beta,
             require_platforms: vec![],
-            candidate_build: Some(cand_build),
+            candidate_build: Some(16),
             live_stable_manifest: None,
             live_stable_build: None,
             live_beta_manifest: Some(live_beta_prev.clone()),
             live_beta_build: Some(10),
-            live_nightly_manifest: Some(nightly_path),
-            live_nightly_build: Some(nightly_build),
-        })
-        .unwrap_or_else(|e| panic!("beta should stay independent of {label}: {e}"));
-        assert!(!rep_indep.advance_beta);
-        assert!(
-            !rep_indep.advance_nightly,
-            "must not advance nightly on {label}"
-        );
+            live_nightly_manifest: Some(main_feed(core, nightly_build)),
+            live_nightly_build: None,
+        });
+        assert!(outcome.is_err(), "{core}-main.{nightly_build}");
     }
 
     // 7. Direct Channel::Nightly promotion validates version & build against all three live channels.
     let nightly_cand_dir = tmp.path().join("nightly-cand");
     let nightly_setup = tmp
         .path()
-        .join("DangoFBT-27.1.0-nightly.5-windows-x86_64-setup.exe");
-    write_file(&nightly_setup, b"setup-nightly-5");
+        .join("DangoFBT-27.1.0-main.20-windows-x86_64-setup.exe");
+    write_file(&nightly_setup, b"setup-main-20");
     build_manifest(&BuildManifestOptions {
         id: id.into(),
-        version: "27.1.0-nightly.5".into(),
+        version: "27.1.0-main.20".into(),
         channel: Channel::Nightly,
-        base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-nightly.5".into(),
+        base_url: "https://updates.dangovr.dev/dangofbt/releases/v27.1.0-main.20".into(),
         notes_path: notes_en,
         localized_notes: vec![],
         assets: vec![("windows-x86_64-setup".into(), nightly_setup)],
         links: vec![],
-        secret_key: secret,
+        secret_key: secret.clone(),
         expected_public_key: public.clone(),
         embedded_public_key: None,
         require_platforms: vec!["windows-x86_64-setup".into()],
         out_dir: nightly_cand_dir.clone(),
-        expected_build: Some(20),
-        skip_archive_inspect: false,
+        expected_build: 20,
+        commit_sha: SOURCE_SHA.into(),
+        release_page: None,
     })
     .unwrap();
 
@@ -2691,14 +3164,13 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         live_stable_build: Some(10),
         live_beta_manifest: Some(live_beta_prev.clone()),
         live_beta_build: Some(12),
-        live_nightly_manifest: Some(live_nightly_old.clone()),
-        live_nightly_build: Some(19),
+        live_nightly_manifest: Some(main_feed("27.1.0", 19)),
+        live_nightly_build: None,
     })
     .expect("nightly strictly newer than stable, beta, and nightly passes");
     assert!(!rep_nightly_ok.advance_beta);
-    assert!(!rep_nightly_ok.advance_nightly);
 
-    // 7a. Nightly rejects version regression vs live stable (27.1.0-nightly.5 < 27.1.0).
+    // A stable core cannot be reopened by a preview.
     let live_stable_271 = tmp.path().join("live-stable-271.json");
     write_file(
         &live_stable_271,
@@ -2712,7 +3184,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             expected_public_key: public.clone(),
             channel: Channel::Nightly,
             require_platforms: vec![],
-            candidate_build: Some(25),
+            candidate_build: Some(20),
             live_stable_manifest: Some(live_stable_271),
             live_stable_build: Some(18),
             live_beta_manifest: None,
@@ -2723,7 +3195,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         .is_err()
     );
 
-    // 7b. Nightly rejects version regression vs live beta (27.1.0-nightly.5 < 27.2.0-beta.1).
+    // A new preview cannot move behind the live beta's calendar core.
     let live_beta_272 = tmp.path().join("live-beta-272.json");
     write_file(
         &live_beta_272,
@@ -2737,7 +3209,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             expected_public_key: public.clone(),
             channel: Channel::Nightly,
             require_platforms: vec![],
-            candidate_build: Some(25),
+            candidate_build: Some(20),
             live_stable_manifest: None,
             live_stable_build: None,
             live_beta_manifest: Some(live_beta_272),
@@ -2748,50 +3220,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         .is_err()
     );
 
-    // 7c. Nightly rejects version and counter regressions vs live nightly.
-    for (label, live_ver_json) in [
-        (
-            "equal nightly",
-            br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.5","platforms":{}}"#
-                .as_slice(),
-        ),
-        (
-            "newer nightly",
-            br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-nightly.6","platforms":{}}"#
-                .as_slice(),
-        ),
-        (
-            "cross-month nightly counter regression",
-            br#"{"id":"dev.dangovr.dangofbt","version":"26.12.0-nightly.8","platforms":{}}"#
-                .as_slice(),
-        ),
-    ] {
-        let p = tmp
-            .path()
-            .join(format!("live-nightly-reg-{}.json", label.replace(' ', "-")));
-        write_file(&p, live_ver_json);
-        assert!(
-            check_promotion(&CheckPromotionOptions {
-                candidate_feed_dir: nightly_cand_dir.clone(),
-                candidate_assets_dir: None,
-                expected_id: id.into(),
-                expected_public_key: public.clone(),
-                channel: Channel::Nightly,
-                require_platforms: vec![],
-                candidate_build: Some(25),
-                live_stable_manifest: None,
-                live_stable_build: None,
-                live_beta_manifest: None,
-                live_beta_build: None,
-                live_nightly_manifest: Some(p),
-                live_nightly_build: Some(18),
-            })
-            .is_err(),
-            "nightly must reject {label}"
-        );
-    }
-
-    // 7d. Nightly rejects equal AND strictly lower build against live nightly,
+    // Nightly rejects equal AND strictly lower build against live nightly,
     // different-core live beta, or live stable.
     for (sb, bb, nb) in [
         (20, 12, 19),
@@ -2814,43 +3243,21 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
                 live_stable_build: Some(sb),
                 live_beta_manifest: Some(live_beta_prev.clone()),
                 live_beta_build: Some(bb),
-                live_nightly_manifest: Some(live_nightly_old.clone()),
-                live_nightly_build: Some(nb),
+                live_nightly_manifest: Some(main_feed("27.1.0", nb)),
+                live_nightly_build: None,
             })
             .is_err(),
             "nightly must reject candidate_build (20) <= live build ({sb}, {bb}, {nb})"
         );
     }
 
-    // 7e. Paired same-core nightly + beta builds from the same commit may share
-    // the exact same integer build number (allowing beta -> nightly or nightly -> beta
-    // promotion in either order), while still rejecting strictly lower builds.
     let live_beta_same_core = tmp.path().join("live-beta-same-core.json");
     write_file(
         &live_beta_same_core,
         br#"{"id":"dev.dangovr.dangofbt","version":"27.1.0-beta.4","platforms":{}}"#,
     );
-    let rep_paired_ok = check_promotion(&CheckPromotionOptions {
-        candidate_feed_dir: nightly_cand_dir.clone(),
-        candidate_assets_dir: None,
-        expected_id: id.into(),
-        expected_public_key: public.clone(),
-        channel: Channel::Nightly,
-        require_platforms: vec![],
-        candidate_build: Some(20),
-        live_stable_manifest: Some(live_stable_prev.clone()),
-        live_stable_build: Some(10),
-        live_beta_manifest: Some(live_beta_same_core.clone()),
-        live_beta_build: Some(20),
-        live_nightly_manifest: Some(live_nightly_old.clone()),
-        live_nightly_build: Some(19),
-    })
-    .expect("paired same-core nightly with equal build to live beta passes");
-    assert!(!rep_paired_ok.advance_beta);
-    assert!(!rep_paired_ok.advance_nightly);
-
-    assert!(
-        check_promotion(&CheckPromotionOptions {
+    for build in [19, 20, 21] {
+        let result = check_promotion(&CheckPromotionOptions {
             candidate_feed_dir: nightly_cand_dir.clone(),
             candidate_assets_dir: None,
             expected_id: id.into(),
@@ -2858,16 +3265,15 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
             channel: Channel::Nightly,
             require_platforms: vec![],
             candidate_build: Some(20),
-            live_stable_manifest: Some(live_stable_prev),
-            live_stable_build: Some(10),
-            live_beta_manifest: Some(live_beta_same_core),
-            live_beta_build: Some(21),
-            live_nightly_manifest: Some(live_nightly_old),
-            live_nightly_build: Some(19),
-        })
-        .is_err(),
-        "paired same-core nightly must still reject candidate_build < live_beta_build"
-    );
+            live_stable_manifest: None,
+            live_stable_build: None,
+            live_beta_manifest: Some(live_beta_same_core.clone()),
+            live_beta_build: Some(build),
+            live_nightly_manifest: None,
+            live_nightly_build: None,
+        });
+        assert_eq!(result.is_ok(), build < 20);
+    }
 }
 
 #[test]
@@ -3341,7 +3747,7 @@ fn sign_and_verify_announcements_roundtrip_and_tamper_rejection() {
                     "publishedAt": "2026-12-21T16:00:00Z",
                     "pinned": true,
                     "channels": ["nightly", "beta"],
-                    "minVersion": "26.12.0-nightly.1",
+                    "minVersion": "26.12.0-main.1",
                     "title": { "en": "Welcome", "zh-Hans": "欢迎" },
                     "body": { "en": "Hello **DangoFBT**.", "zh-Hans": "你好 **DangoFBT**。" }
                 }

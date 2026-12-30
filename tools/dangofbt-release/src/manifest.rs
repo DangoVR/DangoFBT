@@ -24,12 +24,89 @@ const DESKTOP_PLATFORMS: [&str; 5] = [
 
 const MOBILE_LINK_PLATFORMS: [&str; 3] = ["android", "ios", "harmonyos"];
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseManifest {
+    #[serde(flatten)]
+    manifest: Manifest,
+    build: Option<u64>,
+    commit_sha: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_page: Option<String>,
+}
+
+impl ReleaseManifest {
+    fn validate_identity(&self, version: &CalVer) -> Result<(), Error> {
+        match (self.build, self.commit_sha.as_deref()) {
+            (None, None) if self.release_page.is_none() && version.preview_build().is_none() => {
+                return Ok(());
+            }
+            (Some(build), Some(sha))
+                if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                version.validate_build(build)?;
+            }
+            _ => {
+                return Err(Error::Manifest(
+                    "expected build and full 40-digit hexadecimal commitSha".into(),
+                ));
+            }
+        }
+        if version.is_nightly() {
+            return self.validate_main_page();
+        }
+        if let Some(page) = &self.release_page {
+            let version = &self.manifest.version;
+            let expected = format!("https://github.com/DangoVR/DangoFBT/releases/tag/v{version}");
+            if page != &expected {
+                return Err(Error::Manifest(format!("expected releasePage {expected}")));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_main_page(&self) -> Result<(), Error> {
+        let base = self
+            .release_page
+            .as_deref()
+            .and_then(|page| page.strip_suffix("/index.html"))
+            .ok_or_else(|| Error::Manifest("main releasePage must end in /index.html".into()))?;
+        let host = crate::https_host(base, "releasePage")?.trim_end_matches('.');
+        let suffix = format!("/releases/v{}", self.manifest.version);
+        if !base.ends_with(&suffix)
+            || base.contains(['?', '#', '\\'])
+            || host.eq_ignore_ascii_case("github.com")
+            || host.to_ascii_lowercase().ends_with(".github.com")
+        {
+            return Err(Error::Manifest(format!(
+                "main releasePage must use the update server at {suffix}/index.html"
+            )));
+        }
+        let mut has_desktop = false;
+        for (platform, asset) in &self.manifest.platforms {
+            if !is_desktop_platform(platform) {
+                continue;
+            }
+            has_desktop = true;
+            if asset.url.rsplit_once('/') != Some((base, url_basename(&asset.url)?)) {
+                return Err(Error::Manifest(format!(
+                    "main releasePage must share the {platform} asset directory"
+                )));
+            }
+        }
+        if !has_desktop {
+            return Err(Error::Manifest("main requires a desktop asset".into()));
+        }
+        Ok(())
+    }
+}
+
 /// Options for [`build_manifest`].
 #[derive(Clone)]
 pub struct BuildManifestOptions {
     /// Application identifier (e.g. `dev.dangovr.dangofbt`).
     pub id: String,
-    /// Release version (`YY.M.PATCH[-(beta|nightly).N]`).
+    /// Release version (`YY.M.PATCH`, `YY.M.PATCH-beta.N`, or `YY.M.PATCH-main.B`).
     pub version: String,
     /// Target channel (`nightly`, `beta`, or `stable`).
     pub channel: Channel,
@@ -54,10 +131,12 @@ pub struct BuildManifestOptions {
     pub require_platforms: Vec<String>,
     /// Output directory where `latest.json`, `latest.json.sig`, and `notes.<locale>.md` are written.
     pub out_dir: PathBuf,
-    /// Optional build number verified during archive inspection.
-    pub expected_build: Option<u64>,
-    /// Skip inspecting `.zip`/`.tar.gz` archives before signing (defaults to `false`).
-    pub skip_archive_inspect: bool,
+    /// Build number shared by the signed manifest and packaged archives.
+    pub expected_build: u64,
+    /// Full commit of the packaged source checkout.
+    pub commit_sha: String,
+    /// Optional GitHub tag page for stable or beta. Main defaults to `base_url/index.html`.
+    pub release_page: Option<String>,
 }
 
 impl fmt::Debug for BuildManifestOptions {
@@ -77,7 +156,8 @@ impl fmt::Debug for BuildManifestOptions {
             .field("require_platforms", &self.require_platforms)
             .field("out_dir", &self.out_dir)
             .field("expected_build", &self.expected_build)
-            .field("skip_archive_inspect", &self.skip_archive_inspect)
+            .field("commit_sha", &self.commit_sha)
+            .field("release_page", &self.release_page)
             .finish()
     }
 }
@@ -106,7 +186,7 @@ pub struct VerifyFeedOptions {
     pub expected_id: String,
     /// Expected Ed25519 public key (base64).
     pub expected_public_key: String,
-    /// Target channel (`nightly`, `beta`, or `stable`); rejects prereleases on `stable`, nightlies on `beta`, and betas on `nightly`.
+    /// Target channel. Only main previews are valid on `nightly`.
     pub channel: Channel,
     /// Optional local directory containing the referenced release asset files.
     pub assets_dir: Option<PathBuf>,
@@ -123,6 +203,9 @@ pub struct VerifyFeedReport {
     pub id: String,
     /// Verified manifest version.
     pub version: String,
+    pub build: Option<u64>,
+    pub commit_sha: Option<String>,
+    pub release_page: Option<String>,
     /// Verified platform keys.
     pub platforms: Vec<String>,
     /// Verified localized notes locales.
@@ -204,9 +287,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
         }
         validate_platform_asset_extension(platform, &filename)?;
 
-        if !opts.skip_archive_inspect
-            && let Ok(archive_platform) = Platform::from_str(platform)
-        {
+        if let Ok(archive_platform) = Platform::from_str(platform) {
             let lower = filename.to_ascii_lowercase();
             if lower.ends_with(".zip") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
                 inspect_archive(&InspectArchiveOptions {
@@ -214,7 +295,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
                     platform: archive_platform,
                     expected_id: opts.id.clone(),
                     expected_version: opts.version.clone(),
-                    expected_build: opts.expected_build,
+                    expected_build: Some(opts.expected_build),
                     expected_public_key: Some(archive_expected_pk.clone()),
                     managed: false,
                     require_updater: true,
@@ -285,6 +366,17 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
     manifest.notes = Some(default_notes);
     manifest.localized_notes = localized_notes_map;
     manifest.platforms = platforms;
+    let manifest = ReleaseManifest {
+        manifest,
+        build: Some(opts.expected_build),
+        commit_sha: Some(opts.commit_sha.clone()),
+        release_page: opts.release_page.clone().or_else(|| {
+            calver
+                .is_nightly()
+                .then(|| format!("{base_url}/index.html"))
+        }),
+    };
+    manifest.validate_identity(&calver)?;
 
     // Serialize once and sign those exact bytes.
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)
@@ -323,6 +415,12 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
 /// localized notes hashes, channel policy, `Config::check` simulation, and
 /// optional local asset digests).
 pub fn verify_feed(opts: &VerifyFeedOptions) -> Result<VerifyFeedReport, Error> {
+    verify_feed_bytes(opts).map(|(report, _, _)| report)
+}
+
+fn verify_feed_bytes(
+    opts: &VerifyFeedOptions,
+) -> Result<(VerifyFeedReport, CalVer, Vec<u8>), Error> {
     let expected_pk = validate_public_key(&opts.expected_public_key)?;
 
     let manifest_path = opts.feed_dir.join(nsh_updater::MANIFEST);
@@ -332,8 +430,11 @@ pub fn verify_feed(opts: &VerifyFeedOptions) -> Result<VerifyFeedReport, Error> 
 
     verify(&expected_pk, &manifest_bytes, &sig_bytes)?;
 
-    let manifest: Manifest =
+    let release: ReleaseManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|e| Error::json(&manifest_path, e))?;
+    let calver = CalVer::parse(&release.manifest.version)?;
+    release.validate_identity(&calver)?;
+    let manifest = release.manifest;
     if manifest.id != opts.expected_id {
         return Err(Error::Manifest(format!(
             "manifest id {:?} does not match expected {:?}",
@@ -341,7 +442,6 @@ pub fn verify_feed(opts: &VerifyFeedOptions) -> Result<VerifyFeedReport, Error> 
         )));
     }
 
-    let calver = CalVer::parse(&manifest.version)?;
     calver.ensure_channel_allowed(opts.channel)?;
     if let Some(expected_ver) = &opts.expected_version
         && &manifest.version != expected_ver
@@ -469,13 +569,20 @@ pub fn verify_feed(opts: &VerifyFeedOptions) -> Result<VerifyFeedReport, Error> 
         localized_locales.push(locale.clone());
     }
 
-    Ok(VerifyFeedReport {
-        id: manifest.id,
-        version: manifest.version,
-        platforms: manifest.platforms.keys().cloned().collect(),
-        localized_locales,
-        verified_local_assets,
-    })
+    Ok((
+        VerifyFeedReport {
+            id: manifest.id,
+            version: manifest.version,
+            build: release.build,
+            commit_sha: release.commit_sha,
+            release_page: release.release_page,
+            platforms: manifest.platforms.keys().cloned().collect(),
+            localized_locales,
+            verified_local_assets,
+        },
+        calver,
+        manifest_bytes,
+    ))
 }
 
 fn read_non_empty_utf8(path: &Path, label: &str) -> Result<String, Error> {
@@ -554,11 +661,11 @@ pub struct CheckPromotionOptions {
     pub candidate_build: Option<u64>,
     /// Optional path to the currently live `latest.json` on `stable` (if published).
     pub live_stable_manifest: Option<PathBuf>,
-    /// Optional live build number currently on `stable`.
+    /// Required for a live stable manifest without a signed build.
     pub live_stable_build: Option<u64>,
     /// Optional path to the currently live `latest.json` on `beta` (if published).
     pub live_beta_manifest: Option<PathBuf>,
-    /// Optional live build number currently on `beta`.
+    /// Required for a live beta manifest without a signed build.
     pub live_beta_build: Option<u64>,
     /// Optional path to the currently live `latest.json` on `nightly` (if published).
     pub live_nightly_manifest: Option<PathBuf>,
@@ -576,23 +683,19 @@ pub struct CheckPromotionReport {
     /// `true` when promoting `stable` and the live `beta` feed exists with an older SemVer,
     /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `beta`.
     pub advance_beta: bool,
-    /// `true` when promoting `stable` and the live `nightly` feed exists with an older SemVer,
-    /// meaning the exact same signed `latest.json` + `.sig` pair should also be promoted to `nightly`.
-    pub advance_nightly: bool,
     /// Verified feed details.
     pub feed: VerifyFeedReport,
 }
 
 /// Validates that a staged candidate may safely promote to `opts.channel`
 /// without version/build regression across channels, and reports whether a
-/// `stable` promotion should also advance strictly older live `beta` / `nightly`
-/// channels (`beta` never advances `nightly`).
+/// `stable` promotion should also advance an older live `beta` feed.
 pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionReport, Error> {
     if let Some(build) = opts.candidate_build {
         validate_build_number(build)?;
     }
 
-    let feed = verify_feed(&VerifyFeedOptions {
+    let (feed, candidate_ver, candidate_bytes) = verify_feed_bytes(&VerifyFeedOptions {
         feed_dir: opts.candidate_feed_dir.clone(),
         expected_id: opts.expected_id.clone(),
         expected_public_key: opts.expected_public_key.clone(),
@@ -601,159 +704,108 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
         require_platforms: opts.require_platforms.clone(),
         expected_version: None,
     })?;
-    let candidate_ver = CalVer::parse(&feed.version)?;
-
-    let live_stable_ver = read_live_manifest_version(opts.live_stable_manifest.as_deref())?;
-    let live_beta_ver = read_live_manifest_version(opts.live_beta_manifest.as_deref())?;
-    let live_nightly_ver = read_live_manifest_version(opts.live_nightly_manifest.as_deref())?;
-
-    match opts.channel {
-        Channel::Stable => {
-            if let Some(prev_stable) = &live_stable_ver {
-                candidate_ver.ensure_newer_than(prev_stable)?;
-            }
-            if let (Some(cand_build), Some(prev_build)) =
-                (opts.candidate_build, opts.live_stable_build)
-                && cand_build <= prev_build
-            {
-                return Err(Error::Manifest(format!(
-                    "candidate build {cand_build} is not strictly greater than live stable build {prev_build}"
-                )));
-            }
-            let advance_beta = live_beta_ver
-                .as_ref()
-                .is_some_and(|beta_ver| candidate_ver.semver > beta_ver.semver);
-            if advance_beta
-                && let (Some(cand_build), Some(prev_beta_build)) =
-                    (opts.candidate_build, opts.live_beta_build)
-                && cand_build <= prev_beta_build
-            {
-                return Err(Error::Manifest(format!(
-                    "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
-                )));
-            }
-            let advance_nightly = match &live_nightly_ver {
-                Some(nightly_ver) if candidate_ver.semver > nightly_ver.semver => {
-                    candidate_ver.ensure_newer_than(nightly_ver)?;
-                    true
-                }
-                _ => false,
-            };
-            if advance_nightly
-                && let (Some(cand_build), Some(prev_nightly_build)) =
-                    (opts.candidate_build, opts.live_nightly_build)
-                && cand_build <= prev_nightly_build
-            {
-                return Err(Error::Manifest(format!(
-                    "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
-                )));
-            }
-            Ok(CheckPromotionReport {
-                version: feed.version.clone(),
-                channel: opts.channel,
-                advance_beta,
-                advance_nightly,
-                feed,
-            })
-        }
-        Channel::Beta => {
-            if let Some(prev_beta) = &live_beta_ver {
-                candidate_ver.ensure_newer_than(prev_beta)?;
-            }
-            if let Some(prev_stable) = &live_stable_ver {
-                candidate_ver.ensure_newer_than(prev_stable)?;
-            }
-            if let Some(cand_build) = opts.candidate_build {
-                if let Some(prev_beta_build) = opts.live_beta_build
-                    && cand_build <= prev_beta_build
-                {
-                    return Err(Error::Manifest(format!(
-                        "candidate build {cand_build} is not strictly greater than live beta build {prev_beta_build}"
-                    )));
-                }
-                if let Some(prev_stable_build) = opts.live_stable_build
-                    && cand_build <= prev_stable_build
-                {
-                    return Err(Error::Manifest(format!(
-                        "candidate build {cand_build} is not strictly greater than live stable build {prev_stable_build}"
-                    )));
-                }
-            }
-            Ok(CheckPromotionReport {
-                version: feed.version.clone(),
-                channel: opts.channel,
-                advance_beta: false,
-                advance_nightly: false,
-                feed,
-            })
-        }
-        Channel::Nightly => {
-            if let Some(prev_nightly) = &live_nightly_ver {
-                candidate_ver.ensure_newer_than(prev_nightly)?;
-            }
-            if let Some(prev_beta) = &live_beta_ver {
-                candidate_ver.ensure_newer_than(prev_beta)?;
-            }
-            if let Some(prev_stable) = &live_stable_ver {
-                candidate_ver.ensure_newer_than(prev_stable)?;
-            }
-            if let Some(cand_build) = opts.candidate_build {
-                if let Some(prev_nightly_build) = opts.live_nightly_build
-                    && cand_build <= prev_nightly_build
-                {
-                    return Err(Error::Manifest(format!(
-                        "candidate build {cand_build} is not strictly greater than live nightly build {prev_nightly_build}"
-                    )));
-                }
-                if let Some(prev_beta_build) = opts.live_beta_build {
-                    let same_core_paired_prerelease = candidate_ver.is_nightly()
-                        && live_beta_ver.as_ref().is_some_and(|beta_ver| {
-                            beta_ver.is_beta()
-                                && (beta_ver.yy, beta_ver.month, beta_ver.patch)
-                                    == (candidate_ver.yy, candidate_ver.month, candidate_ver.patch)
-                        });
-                    let regressed = if same_core_paired_prerelease {
-                        cand_build < prev_beta_build
-                    } else {
-                        cand_build <= prev_beta_build
-                    };
-                    if regressed {
-                        let cmp = if same_core_paired_prerelease {
-                            "less than"
-                        } else {
-                            "not strictly greater than"
-                        };
-                        return Err(Error::Manifest(format!(
-                            "candidate build {cand_build} is {cmp} live beta build {prev_beta_build}"
-                        )));
-                    }
-                }
-                if let Some(prev_stable_build) = opts.live_stable_build
-                    && cand_build <= prev_stable_build
-                {
-                    return Err(Error::Manifest(format!(
-                        "candidate build {cand_build} is not strictly greater than live stable build {prev_stable_build}"
-                    )));
-                }
-            }
-            Ok(CheckPromotionReport {
-                version: feed.version.clone(),
-                channel: opts.channel,
-                advance_beta: false,
-                advance_nightly: false,
-                feed,
-            })
-        }
+    let candidate_build = feed
+        .build
+        .ok_or_else(|| Error::Manifest("promotion requires a signed build and commitSha".into()))?;
+    if let Some(expected) = opts.candidate_build
+        && candidate_build != expected
+    {
+        return Err(Error::Manifest(format!(
+            "signed build {candidate_build} differs from candidate build {expected}"
+        )));
     }
+
+    let mut advance_beta = false;
+    let mut resumed = false;
+    let mut highest_build = 0;
+    for (channel, path, legacy_build) in [
+        (
+            Channel::Stable,
+            &opts.live_stable_manifest,
+            opts.live_stable_build,
+        ),
+        (
+            Channel::Beta,
+            &opts.live_beta_manifest,
+            opts.live_beta_build,
+        ),
+        (
+            Channel::Nightly,
+            &opts.live_nightly_manifest,
+            opts.live_nightly_build,
+        ),
+    ] {
+        let build = if let Some(path) = path {
+            let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
+            let release = read_live(path, &bytes, opts)?;
+            // A retry must match the signed assets and notes, not just the version and build.
+            if bytes == candidate_bytes {
+                candidate_ver.ensure_channel_allowed(channel)?;
+                resumed |= channel == opts.channel || opts.channel == Channel::Stable;
+                continue;
+            }
+            let version = CalVer::parse(&release.manifest.version)?;
+            version.ensure_channel_allowed(channel)?;
+            release.validate_identity(&version)?;
+            let build = release.build.or(legacy_build).ok_or_else(|| {
+                Error::Manifest(format!(
+                    "missing live {channel} build; supply --live-{channel}-build"
+                ))
+            })?;
+            match (opts.channel, channel) {
+                (Channel::Stable, Channel::Beta) => {
+                    advance_beta = candidate_ver.semver > version.semver && build < candidate_build;
+                }
+                (Channel::Stable | Channel::Beta, Channel::Nightly) => {}
+                _ => candidate_ver.ensure_newer_than(&version)?,
+            }
+            build
+        } else if let Some(build) = legacy_build {
+            build
+        } else {
+            continue;
+        };
+        validate_build_number(build)?;
+        if build == candidate_build || (channel == opts.channel && build > candidate_build) {
+            return Err(Error::Manifest(format!(
+                "candidate build {candidate_build} must exceed live {channel} build {build}"
+            )));
+        }
+        highest_build = highest_build.max(build);
+    }
+    if !resumed && candidate_build < highest_build {
+        return Err(Error::Manifest(format!(
+            "candidate build {candidate_build} is below live build {highest_build}"
+        )));
+    }
+
+    Ok(CheckPromotionReport {
+        version: feed.version.clone(),
+        channel: opts.channel,
+        advance_beta,
+        feed,
+    })
 }
 
-fn read_live_manifest_version(path: Option<&Path>) -> Result<Option<CalVer>, Error> {
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
-    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|e| Error::json(path, e))?;
-    Ok(Some(CalVer::parse(&manifest.version)?))
+fn read_live(
+    path: &Path,
+    bytes: &[u8],
+    opts: &CheckPromotionOptions,
+) -> Result<ReleaseManifest, Error> {
+    let release: ReleaseManifest =
+        serde_json::from_slice(bytes).map_err(|e| Error::json(path, e))?;
+    let sig_path = path.with_added_extension("sig");
+    if release.build.is_some() || sig_path.exists() {
+        let sig = fs::read(&sig_path).map_err(|e| Error::io(&sig_path, e))?;
+        verify(&opts.expected_public_key, bytes, &sig)?;
+    }
+    if release.manifest.id != opts.expected_id {
+        return Err(Error::Manifest(format!(
+            "wrong app id in {}",
+            path.display()
+        )));
+    }
+    Ok(release)
 }
 
 fn is_desktop_platform(platform: &str) -> bool {

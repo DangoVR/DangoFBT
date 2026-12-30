@@ -35,7 +35,8 @@ OPTIONS:
   --repo-root <dir>          Repository root (defaults to current directory)
   --channel <nightly|beta|stable>  Validate version against target release channel
   --version <expected>       Require exact match with nsh.json version
-  --previous-version <v>     Require strictly newer SemVer & prerelease counter progression
+                             Nightly requires YY.M.PATCH-main.B, where B is the build
+  --previous-version <v>     Check calendar and track progression
   --previous-build <n>       Require strictly greater build number
   --require-notes            Require non-empty CHANGELOG.md & CHANGELOG.zh.md sections
   --allow-unreleased         Fall back to Unreleased/未发布 heading for dry-run checks
@@ -60,14 +61,17 @@ OPTIONS:
 const BUILD_MANIFEST_USAGE: &str = "\
 USAGE:
   dangofbt-release build-manifest --id <id> --version <v> --channel <nightly|beta|stable> \\
+    --expected-build <n> --commit-sha <sha> [--release-page <url>] \\
     --base-url <https://...> --notes <en-file> --expected-public-key <b64> \\
     (--secret-key-env <ENV> | --secret-key-file <path>) --out <dir> [OPTIONS]
 
 OPTIONS:
   --id <id>                         Application identifier
-  --version <v>                     Release version
+  --version <v>                     YY.M.PATCH, YY.M.PATCH-beta.N, or YY.M.PATCH-main.B
   --channel <nightly|beta|stable>   Target release channel
-  --base-url <https://...>          Immutable release base URL
+  --base-url <https://...>          Immutable release base URL. For main previews, use the update
+                                    server directory ending in /releases/v<version> and include
+                                    at least one desktop asset.
   --notes <en-file>                 Default English release notes Markdown file
   --localized-notes <locale>=<file> Additional localized notes (repeatable)
   --asset <platform>=<path>         Versioned asset file (repeatable)
@@ -77,8 +81,11 @@ OPTIONS:
   --expected-public-key <b64>       Expected Ed25519 signing public key (base64)
   --embedded-public-key <b64>       Optional successor public key embedded in archives (bridge release)
   --require-platform <p>            Require platform key in manifest (repeatable)
-  --expected-build <n>              Optional build number checked during archive inspect
-  --skip-archive-inspect            Skip inspecting ZIP/tar.gz archives before signing
+  --expected-build <n>              Signed build (1..65535), also B in -main.B
+  --commit-sha <sha>                Full 40-digit Git commit of the packaged source
+  --release-page <url>              Main previews automatically use <base-url>/index.html.
+                                    Stable and beta optionally accept
+                                    https://github.com/DangoVR/DangoFBT/releases/tag/v<version>
   --out <dir>                       Output directory for latest.json, .sig, and notes";
 
 const VERIFY_FEED_USAGE: &str = "\
@@ -107,13 +114,17 @@ OPTIONS:
   --expected-public-key <b64>   Expected Ed25519 public key (base64)
   --channel <nightly|beta|stable> Target channel being promoted
   --require-platform <p>        Require platform key in feed (repeatable)
-  --candidate-build <n>         Optional integer build number of the candidate
+  --candidate-build <n>         Require this exact signed candidate build
   --live-stable-manifest <file> Currently live stable/latest.json (if published)
   --live-stable-build <n>       Currently live stable integer build (if known)
   --live-beta-manifest <file>   Currently live beta/latest.json (if published)
   --live-beta-build <n>         Currently live beta integer build (if known)
   --live-nightly-manifest <f>   Currently live nightly/latest.json (if published)
-  --live-nightly-build <n>      Currently live nightly integer build (if known)";
+  --live-nightly-build <n>      Currently live nightly integer build (if known)
+
+Place each live signature beside its manifest as <file>.sig.
+Supply the live build for any older stable or beta manifest without a signed build.
+New releases must exceed every live build. An identical signed feed can resume promotion.";
 
 const SIGN_ANNOUNCEMENTS_USAGE: &str = "\
 USAGE:
@@ -330,7 +341,8 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
     let mut embedded_public_key = None;
     let mut require_platforms = Vec::new();
     let mut expected_build = None;
-    let mut skip_archive_inspect = false;
+    let mut commit_sha = None;
+    let mut release_page = None;
     let mut out_dir = None;
 
     let mut i = 0;
@@ -381,7 +393,8 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
                 let raw = next_val(args, &mut i, "--expected-build")?;
                 expected_build = Some(parse_u64(&raw, "--expected-build")?);
             }
-            "--skip-archive-inspect" => skip_archive_inspect = true,
+            "--commit-sha" => commit_sha = Some(next_val(args, &mut i, "--commit-sha")?),
+            "--release-page" => release_page = Some(next_val(args, &mut i, "--release-page")?),
             "--out" => out_dir = Some(PathBuf::from(next_val(args, &mut i, "--out")?)),
             flag => {
                 return Err(Error::InvalidArgument(format!(
@@ -425,8 +438,9 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
         embedded_public_key,
         require_platforms,
         out_dir: required_opt(out_dir, "--out")?,
-        expected_build,
-        skip_archive_inspect,
+        expected_build: required_opt(expected_build, "--expected-build")?,
+        commit_sha: required_opt(commit_sha, "--commit-sha")?,
+        release_page,
     })?;
 
     Ok(format!(
@@ -614,12 +628,8 @@ fn run_check_promotion(args: &[String]) -> Result<String, Error> {
     })?;
 
     Ok(format!(
-        "check-promotion ok: version={} channel={} advance_beta={} advance_nightly={} local_assets={}",
-        report.version,
-        report.channel,
-        report.advance_beta,
-        report.advance_nightly,
-        report.feed.verified_local_assets,
+        "check-promotion ok: version={} channel={} advance_beta={} local_assets={}",
+        report.version, report.channel, report.advance_beta, report.feed.verified_local_assets,
     ))
 }
 
