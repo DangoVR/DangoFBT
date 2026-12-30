@@ -54,6 +54,8 @@ class PreviewSourceTests(unittest.TestCase):
         cls.merge = commit("merge", cls.beta, cls.side)
         cls.tip = commit("latest", cls.merge)
         git("update-ref", "refs/remotes/origin/main", cls.tip)
+        git("tag", "-a", "v26.12.0-beta.9", "-m", "Legacy beta", cls.beta)
+        git("tag", "v26.11.0", cls.old)
 
     def selected(self, run, *pages, sha=None):
         responses = [run, *({"workflow_runs": page} for page in pages)]
@@ -116,6 +118,15 @@ class PreviewSourceTests(unittest.TestCase):
         self.assertEqual(baseline(self.root, live, self.tip), (self.beta, "beta"))
         live["beta"] = published("26.12.0-beta.9", self.abandoned, 11)
         self.assertEqual(baseline(self.root, live, self.tip), (self.old, "stable"))
+
+    def test_first_preview_after_legacy_release_uses_its_tag_only_without_a_signed_commit(self):
+        beta = published("26.12.0-beta.9", "", 20)
+        stable = published("26.11.0", "", 10)
+        self.assertEqual(baseline(self.root, {"beta": beta}, self.tip), (self.beta, "beta"))
+        self.assertEqual(baseline(self.root, {"stable": stable}, self.tip), (self.old, "stable"))
+        self.assertIsNone(baseline(self.root, {"beta": beta}, self.beta))
+        beta["commitSha"] = self.merge
+        self.assertEqual(baseline(self.root, {"beta": beta}, self.tip), (self.merge, "beta"))
 
     def test_stable_promoted_to_beta_keeps_its_label(self):
         live = {"beta": published("27.1.0", self.merge, 26)}

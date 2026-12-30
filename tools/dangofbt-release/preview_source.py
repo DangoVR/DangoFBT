@@ -62,11 +62,14 @@ def eligible(repo, repo_root, ci_run_id, sha) -> bool:
         page += 1
 
 
-def _published_commit(repo_root, feed):
+def _published_commit(repo_root, channel, feed):
     ref = feed["commitSha"]
     if not ref:
-        return None
-    if not SHA.fullmatch(ref):
+        if channel == "nightly":
+            return None
+        # Legacy releases signed the version but not the commit in metadata.json.
+        ref = f"refs/tags/v{feed['version']}"
+    elif not SHA.fullmatch(ref):
         raise ValueError("Invalid published commitSha")
     result = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
@@ -94,7 +97,7 @@ def baseline(repo_root, live, sha) -> tuple[str, str] | None:
         feed = live.get(channel)
         if not feed:
             continue
-        commit = _published_commit(repo_root, feed)
+        commit = _published_commit(repo_root, channel, feed)
         if not commit:
             continue
         if commit == sha or _ancestor(repo_root, sha, commit):
