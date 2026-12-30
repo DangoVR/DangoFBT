@@ -2387,8 +2387,15 @@ fn fallback_shell_host_profile(
     let mut profile = HostProfile::new(nsh_package::RUNTIME_VERSION)
         .link(LinkedNshm::new("dangofbt-native", shell_version))
         .link(LinkedNshm::new("dangofbt-viewport-nshm", shell_version))
+        .link(LinkedNshm::new("dangofbt-devices-nshm", shell_version))
         .part("websocket")
         .part("crypto");
+    let has_mobile_platform = platforms.keys().any(|p| is_mobile_link_platform(p));
+    if !has_mobile_platform {
+        profile = profile
+            .link(LinkedNshm::new("dangofbt-devtools-nshm", shell_version))
+            .link(LinkedNshm::new("dangofbt-desktop-nshm", shell_version));
+    }
     let has_non_steamvr_platform = platforms
         .keys()
         .any(|p| p.starts_with("macos-") || is_mobile_link_platform(p));

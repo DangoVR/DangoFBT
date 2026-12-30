@@ -29,36 +29,14 @@ fn launch_path(launcher: &str, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn discover_app_directory() -> Option<std::path::PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-}
-
-pub(super) fn discover_maintenance_tools_launcher() -> Option<std::path::PathBuf> {
-    let dir = discover_app_directory()?;
-    let primary = format!("{}-Tools.cmd", env!("DANGOFBT_APP_NAME"));
-    for name in [
-        primary.as_str(),
-        "DangoFBT-Tools.cmd",
-        "SlimeVR-Rust-Tools.cmd",
-    ] {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
-}
-
-pub(super) fn open_file_in_os(file: &Path) -> Result<(), String> {
+pub(crate) fn open_file_in_os(file: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Err(format!("file not found: {}", file.display()));
     }
     launch_path(os_launcher()?, file)
 }
 
-pub(super) fn open_directory_in_os(directory: &Path) -> Result<(), String> {
+pub(crate) fn open_directory_in_os(directory: &Path) -> Result<(), String> {
     let launcher = os_launcher()?;
     fs::create_dir_all(directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
@@ -80,35 +58,10 @@ fn recording_directory(path: &Path) -> Result<&Path, String> {
     Ok(directory)
 }
 
-pub(super) async fn open_recording_directory(path: String) -> Result<(), String> {
+pub(crate) async fn reveal_recording_directory(path: String) -> Result<(), String> {
     blocking(move || launch_path(os_launcher()?, recording_directory(Path::new(&path))?))
         .await
         .map_err(|err| err.to_string())?
-}
-
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "used on Linux and in unit tests")
-)]
-pub(super) fn has_tracker_udev_rules_in(dirs: &[&std::path::Path]) -> bool {
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let lower = name.to_string_lossy().to_ascii_lowercase();
-            if (lower.contains("dangofbt")
-                || lower.contains("dangovr")
-                || lower.contains("slimevr")
-                || lower.contains("slimenrf"))
-                && lower.ends_with(".rules")
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -117,8 +70,10 @@ mod tests {
 
     #[test]
     fn recording_directory_requires_only_the_existing_parent() -> std::io::Result<()> {
-        let directory =
-            std::env::temp_dir().join(format!("dangofbt recordings {}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!(
+            "dangofbt desktop recordings {}",
+            std::process::id()
+        ));
         let path = directory.join("walk.dangofbt_rec");
         fs::create_dir(&directory)?;
         fs::write(&path, [])?;

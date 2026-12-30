@@ -113,7 +113,7 @@ rm -rf "$win_mirror/target/nsh-reactivity" "$win_mirror/target/nsh-reactivity.to
 
 step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
-  \$extManifests = @('ext\\dangofbt-native\\Cargo.toml', 'ext\\dangofbt-viewport-nshm\\Cargo.toml', 'ext\\dangofbt-steamvr-nshm\\Cargo.toml')
+  \$extManifests = @('ext\\dangofbt-native\\Cargo.toml', 'ext\\dangofbt-viewport-nshm\\Cargo.toml', 'ext\\dangofbt-steamvr-nshm\\Cargo.toml', 'ext\\dangofbt-devices-nshm\\Cargo.toml', 'ext\\dangofbt-devtools-nshm\\Cargo.toml', 'ext\\dangofbt-desktop-nshm\\Cargo.toml')
   cargo.exe clippy --workspace --all-targets -- -D warnings
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   foreach (\$manifest in \$extManifests) {

@@ -695,7 +695,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'ext/dangofbt-devtools-nshm/Cargo.lock', 'ext/dangofbt-desktop-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             huacnlee-cargo-macos-v2-
 
@@ -818,7 +818,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-android-arm64-v8a-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'rust-toolchain.toml') }}
+          key: huacnlee-cargo-android-arm64-v8a-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             huacnlee-cargo-android-arm64-v8a-v2-
 

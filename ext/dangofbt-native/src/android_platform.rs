@@ -192,6 +192,26 @@ impl dangofbt_native_core::hooks::MobilePlatformHooks for AndroidMobileHooks {
         let usb_otg = (!disable_hid).then(|| AndroidUsbOtgSupervisor::start(server));
         Some(Box::new(AndroidPlatformGuard { usb_otg }))
     }
+
+    fn local_network_granted(&self) -> bool {
+        local_network_granted()
+    }
+
+    fn battery_optimization_ignored(&self) -> bool {
+        battery_optimization_ignored()
+    }
+
+    fn foreground_service_running(&self) -> bool {
+        foreground_service_running()
+    }
+
+    fn request_battery_optimization_on_main_thread(&self) -> Result<(), String> {
+        request_battery_optimization_on_main_thread()
+    }
+
+    fn forwarding_window_on_main_thread(&self, keep_awake: Option<bool>) -> Result<(), String> {
+        forwarding_window_on_main_thread(keep_awake)
+    }
 }
 
 pub(crate) fn register_mobile_hooks() {
@@ -323,57 +343,49 @@ pub(crate) fn foreground_service_running() -> bool {
     .unwrap_or(false)
 }
 
-pub(crate) async fn request_battery_optimization() -> Result<(), String> {
-    nsh_core::element::run_on_main_thread(move || {
-        nsh_platform_android::with_env(|env| {
-            let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
-                nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
-            )?;
-            let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
-            env.call_static_method(
-                &class,
-                "requestIgnoreBatteryOptimizations",
-                "(Landroid/app/Activity;)V",
-                &[JValue::Object(activity.as_obj())],
-            )?;
-            Ok(())
-        })
-        .map_err(|err| err.to_string())
+fn request_battery_optimization_on_main_thread() -> Result<(), String> {
+    nsh_platform_android::with_env(|env| {
+        let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
+            nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+        )?;
+        let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
+        env.call_static_method(
+            &class,
+            "requestIgnoreBatteryOptimizations",
+            "(Landroid/app/Activity;)V",
+            &[JValue::Object(activity.as_obj())],
+        )?;
+        Ok(())
     })
-    .await
-    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())
 }
 
 /// NSH exposes the presenting Activity only inside a main-thread operation.
-pub(crate) async fn forwarding_window(keep_awake: Option<bool>) -> Result<(), String> {
-    nsh_core::element::run_on_main_thread(move || {
-        nsh_platform_android::with_env(|env| {
-            let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
-                nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+fn forwarding_window_on_main_thread(keep_awake: Option<bool>) -> Result<(), String> {
+    nsh_platform_android::with_env(|env| {
+        let activity = nsh_platform_android::presenting_activity(env)?.ok_or(
+            nsh_platform_android::jni::errors::Error::NullPtr("missing Android activity"),
+        )?;
+        let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
+        let activity = JValue::Object(activity.as_obj());
+        if let Some(on) = keep_awake {
+            env.call_static_method(
+                &class,
+                "keepScreenOn",
+                "(Landroid/app/Activity;Z)V",
+                &[activity, JValue::Bool(on.into())],
             )?;
-            let class = load_app_class(env, activity.as_obj(), SERVICE_CLASS)?;
-            let activity = JValue::Object(activity.as_obj());
-            if let Some(on) = keep_awake {
-                env.call_static_method(
-                    &class,
-                    "keepScreenOn",
-                    "(Landroid/app/Activity;Z)V",
-                    &[activity, JValue::Bool(on.into())],
-                )?;
-            } else {
-                env.call_static_method(
-                    &class,
-                    "requestLocalNetwork",
-                    "(Landroid/app/Activity;)V",
-                    &[activity],
-                )?;
-            }
-            Ok(())
-        })
-        .map_err(|err| err.to_string())
+        } else {
+            env.call_static_method(
+                &class,
+                "requestLocalNetwork",
+                "(Landroid/app/Activity;)V",
+                &[activity],
+            )?;
+        }
+        Ok(())
     })
-    .await
-    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())
 }
 
 /// Stops the Android `TrackingForegroundService` and releases its locks.

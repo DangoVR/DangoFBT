@@ -1,8 +1,10 @@
 //! Process-wide host shared by Native Shell sessions, the native viewport, and SteamVR helpers.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
@@ -65,8 +67,62 @@ enum ServerState {
     ShuttingDown,
 }
 
+type RuntimeChangeListener = Arc<dyn Fn() + Send + Sync>;
+
+struct RuntimeChangeListeners {
+    next_id: u64,
+    entries: BTreeMap<u64, RuntimeChangeListener>,
+}
+
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 static SHUTDOWN_DONE: Condvar = Condvar::new();
+static RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(0);
+static RUNTIME_CHANGE_LISTENERS: Mutex<RuntimeChangeListeners> =
+    Mutex::new(RuntimeChangeListeners {
+        next_id: 0,
+        entries: BTreeMap::new(),
+    });
+
+/// Registers a callback invoked whenever the shared runtime enters `Running` or `ShuttingDown`.
+///
+/// Listeners run outside the runtime mutex so they may inspect
+/// [`running_engine_with_generation`] or unregister themselves without deadlocking.
+#[must_use]
+pub fn register_runtime_change_listener(cb: Arc<dyn Fn() + Send + Sync>) -> u64 {
+    let mut guard = RUNTIME_CHANGE_LISTENERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.next_id = guard.next_id.wrapping_add(1);
+    if guard.next_id == 0 {
+        guard.next_id = 1;
+    }
+    let id = guard.next_id;
+    guard.entries.insert(id, cb);
+    id
+}
+
+/// Unregisters a previously registered runtime-change listener.
+pub fn unregister_runtime_change_listener(id: u64) {
+    let removed = RUNTIME_CHANGE_LISTENERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entries
+        .remove(&id);
+    drop(removed);
+}
+
+fn notify_runtime_change_listeners() {
+    let listeners: Vec<RuntimeChangeListener> = RUNTIME_CHANGE_LISTENERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entries
+        .values()
+        .cloned()
+        .collect();
+    for listener in listeners {
+        listener();
+    }
+}
 
 /// Forwards updated overlay feature toggles and locale to the active overlay supervisor, if any.
 pub fn update_overlay_preferences(preferences: OverlayPreferences) {
@@ -131,17 +187,30 @@ fn acquire_engine_handle(
     retry_failed: bool,
     starter: impl FnOnce() -> ServerState,
 ) -> Result<EngineHandle, StartupFailure> {
-    let mut guard = wait_for_shutdown(SERVER.lock().expect("runtime server lock poisoned"));
-    let should_start =
-        guard.is_none() || (retry_failed && matches!(guard.as_ref(), Some(ServerState::Failed(_))));
-    if should_start {
-        *guard = Some(starter());
+    let (result, became_running) = {
+        let mut guard = wait_for_shutdown(SERVER.lock().expect("runtime server lock poisoned"));
+        let should_start = guard.is_none()
+            || (retry_failed && matches!(guard.as_ref(), Some(ServerState::Failed(_))));
+        let mut became_running = false;
+        if should_start {
+            let next_state = starter();
+            if matches!(next_state, ServerState::Running { .. }) {
+                RUNTIME_GENERATION.fetch_add(1, Ordering::AcqRel);
+                became_running = true;
+            }
+            *guard = Some(next_state);
+        }
+        let result = match guard.as_ref().expect("server state initialized") {
+            ServerState::Running { server, .. } => Ok(server.handle()),
+            ServerState::Failed(error) => Err(error.clone()),
+            ServerState::ShuttingDown => unreachable!("wait_for_shutdown cleared ShuttingDown"),
+        };
+        (result, became_running)
+    };
+    if became_running {
+        notify_runtime_change_listeners();
     }
-    match guard.as_ref().expect("server state initialized") {
-        ServerState::Running { server, .. } => Ok(server.handle()),
-        ServerState::Failed(error) => Err(error.clone()),
-        ServerState::ShuttingDown => unreachable!("wait_for_shutdown cleared ShuttingDown"),
-    }
+    result
 }
 
 /// Starts the in-process server on demand and returns a handle to its engine.
@@ -169,11 +238,59 @@ pub fn retry_shared_engine_handle() -> Result<EngineHandle, StartupFailure> {
 /// Returns the engine handle only if another caller has already started the host.
 #[must_use]
 pub fn try_shared_engine_handle() -> Option<EngineHandle> {
+    running_engine_with_generation().map(|(_, handle)| handle)
+}
+
+/// Read-only alias for [`try_shared_engine_handle`] used by sibling `nshm` modules.
+#[must_use]
+pub fn running_engine_handle() -> Option<EngineHandle> {
+    try_shared_engine_handle()
+}
+
+/// Returns the monotonic runtime generation and engine handle if the host is currently running.
+#[must_use]
+pub fn running_engine_with_generation() -> Option<(u64, EngineHandle)> {
     let guard = SERVER.lock().ok()?;
     match guard.as_ref()? {
-        ServerState::Running { server, .. } => Some(server.handle()),
+        ServerState::Running { server, .. } => {
+            Some((RUNTIME_GENERATION.load(Ordering::Acquire), server.handle()))
+        }
         ServerState::Failed(_) | ServerState::ShuttingDown => None,
     }
+}
+
+/// Returns the running host's configuration directory, or falls back to [`config_dir`].
+#[must_use]
+pub fn active_config_dir() -> PathBuf {
+    running_engine_handle()
+        .map(|handle| handle.config_dir().to_path_buf())
+        .unwrap_or_else(config_dir)
+}
+
+/// Returns the directory containing the currently running executable, when resolvable.
+#[must_use]
+pub fn discover_app_directory() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// Searches beside the running executable for the bundled interactive maintenance tools script.
+#[must_use]
+pub fn discover_maintenance_tools_launcher() -> Option<PathBuf> {
+    let dir = discover_app_directory()?;
+    let primary = format!("{APP_NAME}-Tools.cmd");
+    for name in [
+        primary.as_str(),
+        "DangoFBT-Tools.cmd",
+        "SlimeVR-Rust-Tools.cmd",
+    ] {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
 }
 
 /// Takes the shared running server out of process state and awaits a clean shutdown.
@@ -189,6 +306,7 @@ pub fn shutdown_runtime() -> Result<(), String> {
         let mut guard = wait_for_shutdown(SERVER.lock().expect("runtime server lock poisoned"));
         match guard.take() {
             Some(running @ ServerState::Running { .. }) => {
+                RUNTIME_GENERATION.fetch_add(1, Ordering::AcqRel);
                 *guard = Some(ServerState::ShuttingDown);
                 Some(running)
             }
@@ -215,6 +333,7 @@ pub fn shutdown_runtime() -> Result<(), String> {
             }
         }
         let _reset_guard = ShutdownResetGuard;
+        notify_runtime_change_listeners();
         drop(overlay);
         if let Some(mobile) = mobile {
             mobile.shutdown();
@@ -577,5 +696,95 @@ mod tests {
 
             *super::SERVER.lock().unwrap() = None;
         }
+    }
+
+    #[test]
+    fn runtime_generation_and_change_listeners_notify_outside_server_lock() {
+        use std::sync::atomic::Ordering;
+        use std::sync::{Arc, Mutex};
+
+        let _serial = TEST_SERVER_LOCK.lock().unwrap();
+        let _cleanup = ClearServerOnDrop;
+        let _ = super::shutdown_runtime();
+
+        let dir = std::env::temp_dir().join(format!(
+            "dangofbt-runtime-gen-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let start_loopback = |config_dir: &Path| {
+            let server = dangofbt_host::RunningServer::start(dangofbt_host::HostOptions {
+                config_dir: config_dir.to_path_buf(),
+                udp_tracker_port: 0,
+                solarxr_ws_port: None,
+                solarxr_ws_compat_port: None,
+                enable_desktop_ipc: false,
+                enable_hid: false,
+                auto_allow_unknown_udp: false,
+                enable_oscquery: false,
+                bindings_provider_auto_start: false,
+                bind_loopback_only: true,
+            })
+            .unwrap();
+            super::ServerState::Running {
+                overlay: None,
+                mobile: None,
+                server,
+            }
+        };
+
+        let observed = Arc::new(Mutex::new(Vec::<Option<u64>>::new()));
+        let observed_cb = Arc::clone(&observed);
+        let listener_id = super::register_runtime_change_listener(Arc::new(move || {
+            // Querying running_engine_with_generation() inside the listener verifies the
+            // runtime mutex is not held during notification.
+            let snapshot =
+                super::running_engine_with_generation().map(|(generation, _)| generation);
+            observed_cb.lock().unwrap().push(snapshot);
+        }));
+
+        let initial_gen = super::RUNTIME_GENERATION.load(Ordering::Acquire);
+        assert!(super::running_engine_with_generation().is_none());
+
+        assert!(
+            super::acquire_engine_handle(false, || {
+                super::ServerState::Failed(super::StartupFailure::invalid_env(
+                    "TEST",
+                    "failed first".to_owned(),
+                ))
+            })
+            .is_err()
+        );
+        assert!(observed.lock().unwrap().is_empty());
+        assert!(super::running_engine_with_generation().is_none());
+
+        assert!(super::acquire_engine_handle(true, || start_loopback(&dir)).is_ok());
+        let (gen1, _) = super::running_engine_with_generation().unwrap();
+        assert!(gen1 > initial_gen);
+        assert_eq!(*observed.lock().unwrap(), vec![Some(gen1)]);
+
+        super::shutdown_runtime().unwrap();
+        let after_shutdown_gen = super::RUNTIME_GENERATION.load(Ordering::Acquire);
+        assert!(after_shutdown_gen > gen1);
+        assert!(super::running_engine_with_generation().is_none());
+        assert_eq!(*observed.lock().unwrap(), vec![Some(gen1), None]);
+
+        assert!(super::acquire_engine_handle(false, || start_loopback(&dir)).is_ok());
+        let (gen2, _) = super::running_engine_with_generation().unwrap();
+        assert!(gen2 > after_shutdown_gen);
+        assert_eq!(
+            *observed.lock().unwrap(),
+            vec![Some(gen1), None, Some(gen2)]
+        );
+
+        super::unregister_runtime_change_listener(listener_id);
+        super::shutdown_runtime().unwrap();
+        assert_eq!(observed.lock().unwrap().len(), 3);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

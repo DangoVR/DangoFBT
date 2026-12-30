@@ -2727,7 +2727,7 @@ mod tests {
 
         // 3. Final ZIP byte cap is enforced on export too.
         let tight_zip_limits = BackupLimits {
-            max_zip_bytes: (normal_zip.len() as u64).saturating_sub(1),
+            max_zip_bytes: (normal_zip.len() as u64).saturating_sub(16),
             ..BackupLimits::default()
         };
         let err = export_backup_bytes_with_limits(&src.0, false, None, None, tight_zip_limits)

@@ -377,6 +377,7 @@ export function createAppRuntime(props: AppProps) {
     ? createAppSettingsBackend({
         store,
         session: nativeHandle.session,
+        desktopShell: nativeHandle.desktopShell,
         capabilities,
         canManageExtensionStore,
         currentRoute,
@@ -732,7 +733,7 @@ export function createAppRuntime(props: AppProps) {
       const message = enabled
         ? store.t("settings-general-interface-discord_presence-message", { amount })
         : null;
-      nativeHandle.session.syncDiscordPresence(enabled, message);
+      nativeHandle.desktopShell?.syncDiscordPresence(enabled, message);
     });
   }
 
@@ -757,12 +758,13 @@ export function createAppRuntime(props: AppProps) {
       const timer = setInterval(() => {
         if (gamepadBusy) return;
         if (settings?.values?.()?.gamepadNavigation === false) return;
-        const actions = nativeHandle.session.pollGamepadActions();
-        if (actions.length === 0) return;
+        const events = nativeHandle.desktopShell?.pollGamepadActions() ?? [];
+        if (events.length === 0) return;
         gamepadBusy = true;
         void (async () => {
           try {
-            for (const raw of actions) {
+            for (const event of events) {
+              const raw = event.action;
               if (!isGamepadAction(raw)) continue;
               await dispatchGamepadAction(raw, {
                 onBack: () => {

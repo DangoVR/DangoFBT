@@ -33,6 +33,9 @@ exclude = [
     "ext/dangofbt-native",
     "ext/dangofbt-viewport-nshm",
     "ext/dangofbt-steamvr-nshm",
+    "ext/dangofbt-devices-nshm",
+    "ext/dangofbt-devtools-nshm",
+    "ext/dangofbt-desktop-nshm",
 ]
 
 [workspace.package]

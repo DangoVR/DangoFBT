@@ -1,5 +1,6 @@
 import { FileDialog } from "nsh/desktop";
 import type { DangoFbtEngineSession } from "dangofbt-native";
+import type { DesktopShellHandle } from "../bridge/createNativeBridge";
 import { readStartOnBoot, syncStartOnBoot, type ExtensionRevocationsController } from "../desktop";
 import type { CustomSoundSlot } from "../desktop/audio";
 import { supportsSteamVrOutputs, type PlatformCapabilities } from "../lib/platformCapabilities";
@@ -9,6 +10,7 @@ import type { EngineStore, RouteId } from "../store";
 export interface CreateAppSettingsBackendOptions {
   readonly store: EngineStore;
   readonly session: DangoFbtEngineSession;
+  readonly desktopShell?: DesktopShellHandle | null;
   readonly capabilities: PlatformCapabilities;
   readonly canManageExtensionStore: boolean;
   readonly currentRoute: () => RouteId;
@@ -24,6 +26,7 @@ export function createAppSettingsBackend(options: CreateAppSettingsBackendOption
   const {
     store,
     session,
+    desktopShell,
     capabilities,
     canManageExtensionStore,
     currentRoute,
@@ -73,8 +76,8 @@ export function createAppSettingsBackend(options: CreateAppSettingsBackendOption
     clearLogs: () => session.clearLogs(),
     listLogFiles: () => session.listLogFiles(),
     readLogFile: (fileId) => session.readLogFile(fileId),
-    openLogsDirectory: capabilities.desktopFileDialogs
-      ? () => session.openLogsDirectory()
+    openLogsDirectory: desktopShell && capabilities.desktopFileDialogs
+      ? () => desktopShell.openLogsDirectory()
       : undefined,
     exportLogs: async (minimumLevel, exportOptions) =>
       typeof session.exportLogsFiltered === "function"
@@ -143,8 +146,8 @@ export function createAppSettingsBackend(options: CreateAppSettingsBackendOption
     serialStop: capabilities.desktopSerialAndFlash
       ? () => session.serialStop()
       : undefined,
-    openConfigDirectory: capabilities.desktopFileDialogs
-      ? () => session.openConfigDirectory()
+    openConfigDirectory: desktopShell && capabilities.desktopFileDialogs
+      ? () => desktopShell.openConfigDirectory()
       : undefined,
     maintenanceStatus: capabilities.steamvr
       ? () => session.maintenanceStatus()
@@ -158,11 +161,11 @@ export function createAppSettingsBackend(options: CreateAppSettingsBackendOption
     bindingsProviderAction: supportsSteamVrOutputs(capabilities)
       ? (action) => session.bindingsProviderAction(action)
       : undefined,
-    openAppDirectory: capabilities.desktopFileDialogs
-      ? () => session.openAppDirectory()
+    openAppDirectory: desktopShell && capabilities.desktopFileDialogs
+      ? () => desktopShell.openAppDirectory()
       : undefined,
-    openMaintenanceTools: capabilities.desktopFileDialogs && capabilities.steamvr
-      ? () => session.openMaintenanceTools()
+    openMaintenanceTools: desktopShell && capabilities.desktopFileDialogs && capabilities.steamvr
+      ? () => desktopShell.openMaintenanceTools()
       : undefined,
     exportConfigBackupToPath: capabilities.configBackupExport
       ? (path, includeMedia, nshStorageJson) =>

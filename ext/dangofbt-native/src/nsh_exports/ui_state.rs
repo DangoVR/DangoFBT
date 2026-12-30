@@ -12,7 +12,7 @@ use nsh_core::element::{Callback, timer};
 use serde::Serialize;
 use serde_json::Map;
 
-use crate::engine_bridge::{EngineBridge, OverviewRate, SubscriptionToken};
+use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, SubscriptionToken};
 
 use super::device_firmware::FirmwareCache;
 use super::wire::overview_json;
@@ -247,11 +247,22 @@ pub(super) struct PollWake {
 }
 
 pub(super) async fn sleep_or_wake(
-    interval: Duration,
+    interval: Option<Duration>,
     wake: &Rc<RefCell<PollWake>>,
     expected_seq: u64,
 ) {
     use std::future::Future as _;
+    let Some(interval) = interval else {
+        std::future::poll_fn(|cx| {
+            if wake.borrow().seq != expected_seq {
+                return std::task::Poll::Ready(());
+            }
+            wake.borrow_mut().waker = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        })
+        .await;
+        return;
+    };
     let mut sleeper = std::pin::pin!(timer(interval));
     std::future::poll_fn(|cx| {
         if wake.borrow().seq != expected_seq {
@@ -269,19 +280,31 @@ pub(super) async fn sleep_or_wake(
     .await;
 }
 
+pub(super) enum OverviewListener {
+    Callback(Callback<JsonValue>),
+    #[cfg(test)]
+    Test(Box<dyn Fn(JsonValue)>),
+}
+
+impl OverviewListener {
+    pub(super) fn post(&self, value: JsonValue) {
+        match self {
+            Self::Callback(cb) => cb.post(value),
+            #[cfg(test)]
+            Self::Test(cb) => cb(value),
+        }
+    }
+}
+
 // NSH callbacks are !Send. The bridge's listener writes snapshots to this outbox;
 // the NSH timer task drains it and posts callbacks on the engine thread.
 pub(crate) struct OverviewListeners {
     pub(super) bridge: EngineBridge,
     pub(super) firmware: FirmwareCache,
-    pub(super) device_mgmt: super::session_device_mgmt::Subscribers,
-    pub(super) remote_firmware: super::session_device_mgmt::RemoteFirmware,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) hid_console: super::session_devices::HidConsole,
-    pub(super) listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
+    pub(super) listeners: BTreeMap<u64, (OverviewListener, Option<SubscriptionToken>)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
-    #[cfg(not(target_os = "ios"))]
-    pub(super) hid: super::hid_forward::Subscribers,
     pub(super) poll_running: bool,
     pub(super) poll_wake: Rc<RefCell<PollWake>>,
     ui: Rc<RefCell<UiState>>,
@@ -301,14 +324,10 @@ impl OverviewListeners {
         Self {
             bridge,
             firmware: FirmwareCache::load(config.directory()),
-            device_mgmt: Default::default(),
-            remote_firmware: Default::default(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             hid_console: Default::default(),
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
-            #[cfg(not(target_os = "ios"))]
-            hid: Default::default(),
             poll_running: false,
             poll_wake: Rc::default(),
             ui,
@@ -330,16 +349,53 @@ impl OverviewListeners {
         }
     }
 
-    pub(super) fn subscribe(&mut self, id: u64, listener: Callback<JsonValue>) {
+    fn subscribe_bridge(&self, id: u64) -> SubscriptionToken {
         let outbox = Arc::clone(&self.outbox);
-        let token = self.bridge.subscribe(move |delta| {
+        self.bridge.subscribe(move |delta| {
             outbox
                 .lock()
                 .expect("overview outbox poisoned")
                 .push((id, overview_json(delta)));
-        });
-        self.listeners.insert(id, (listener, token));
+        })
+    }
+
+    pub(super) fn subscribe(&mut self, id: u64, listener: OverviewListener) {
+        if self.bridge.engine().is_some() {
+            let token = self.subscribe_bridge(id);
+            self.listeners.insert(id, (listener, Some(token)));
+            self.poll(true);
+        } else {
+            let baseline = OverviewDelta {
+                initial: true,
+                ..Default::default()
+            };
+            listener.post(overview_json(&baseline));
+            self.listeners.insert(id, (listener, None));
+        }
+    }
+
+    pub(super) fn unsubscribe(&mut self, id: u64) {
+        self.listeners.remove(&id);
+        if !self.has_observers() {
+            self.wake_poll();
+        }
+    }
+
+    pub(super) fn attach_bridge(&mut self, bridge: EngineBridge) {
+        self.outbox
+            .lock()
+            .expect("overview outbox poisoned")
+            .clear();
+        self.bridge = bridge;
+        let ids: Vec<u64> = self.listeners.keys().copied().collect();
+        for id in ids {
+            let token = self.subscribe_bridge(id);
+            if let Some((_, slot)) = self.listeners.get_mut(&id) {
+                *slot = Some(token);
+            }
+        }
         self.poll(true);
+        self.wake_poll();
     }
 
     fn sync_bvh_status(&mut self) {
@@ -393,10 +449,6 @@ impl OverviewListeners {
     }
 
     pub(super) fn has_observers(&self) -> bool {
-        #[cfg(not(target_os = "ios"))]
-        if !self.hid.listeners.is_empty() {
-            return true;
-        }
         !self.listeners.is_empty()
     }
 
@@ -405,8 +457,6 @@ impl OverviewListeners {
         self.sync_steamvr_lifecycle();
         let now = Instant::now();
         if let Some(engine) = self.bridge.engine() {
-            #[cfg(not(target_os = "ios"))]
-            self.hid.poll(engine, now, immediate);
             self.firmware.tick(
                 engine,
                 now,
@@ -441,8 +491,17 @@ impl OverviewListeners {
         }
     }
 
-    pub(super) fn interval(&self) -> Duration {
-        self.bridge.rate().interval()
+    pub(super) fn poll_interval(&self) -> Option<Duration> {
+        self.bridge
+            .engine()
+            .is_some()
+            .then(|| self.bridge.rate().interval())
+    }
+}
+
+impl Drop for OverviewListeners {
+    fn drop(&mut self) {
+        self.wake_poll();
     }
 }
 

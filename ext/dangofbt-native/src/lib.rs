@@ -2,7 +2,9 @@
 //!
 //! Overview callbacks carry only low-rate UI state. Native viewport rendering lives in
 //! `dangofbt-viewport-nshm`, SteamVR desktop overlay/driver integration lives in
-//! `dangofbt-steamvr-nshm`, and shared process-wide runtime state lives in
+//! `dangofbt-steamvr-nshm`, device management and HID forwarding live in `dangofbt-devices-nshm`,
+//! desktop developer raw tools live in `dangofbt-devtools-nshm`, desktop shell integrations live
+//! in `dangofbt-desktop-nshm`, and shared process-wide runtime state lives in
 //! `dangofbt-native-core`.
 
 #[cfg(target_os = "android")]
@@ -80,6 +82,9 @@ pub extern "C" fn dangofbt_main() -> i32 {
         registry,
         dangofbt_viewport_nshm::registry(),
         dangofbt_steamvr_nshm::registry(),
+        dangofbt_devices_nshm::registry(),
+        dangofbt_devtools_nshm::registry(),
+        dangofbt_desktop_nshm::registry(),
     ]);
     nsh_platform_windows::set_components(dangofbt_viewport_nshm::register_windows_components);
     let code = i32::from(nsh_windows_app::main() != std::process::ExitCode::SUCCESS);

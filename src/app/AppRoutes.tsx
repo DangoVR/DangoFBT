@@ -1,5 +1,4 @@
 import { ErrorBoundary, Scroll, Text, View, type JSX } from "nsh";
-import { DangoFbtEngineSession } from "dangofbt-native";
 import type { StartupFailure } from "../bridge/createNativeBridge";
 import { Viewport3D } from "../components/Viewport3D";
 import { defaultHomeLayout } from "../lib/platformCapabilities";
@@ -87,8 +86,8 @@ function renderStartupFailure(runtime: AppRuntime, failure: StartupFailure): JSX
             variant="secondary"
             label={store.t("websocket-error-logs")}
             onPress={() => {
-              if (nativeHandle) {
-                void nativeHandle.session.openLogsDirectory();
+              if (nativeHandle?.desktopShell) {
+                void nativeHandle.desktopShell.openLogsDirectory();
               } else {
                 router.navigate("/settings/logs");
               }
@@ -557,7 +556,9 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         ? <RecordingsPage session={motion} router={router} locale={store.locale}
             settings={settings} profileEpoch={store.profileEpoch}
             dateFormat={() => settings?.values?.()?.dateFormat}
-            openDirectory={(path) => DangoFbtEngineSession.openRecordingDirectory(path)} />
+            openDirectory={(path) => runtime.nativeHandle?.desktopShell
+              ? runtime.nativeHandle.desktopShell.revealRecordingDirectory(path)
+              : Promise.resolve()} />
         : <Text class="p-4 text-muted-foreground">{store.t("settings-routing-legend-unsupported")}</Text>;
     case "/checklist":
       return (

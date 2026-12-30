@@ -112,6 +112,39 @@ pub trait MobilePlatformHooks: Send + Sync {
         let _ = (server, disable_hid);
         None
     }
+
+    /// Returns whether Android's local-network permission is currently granted.
+    fn local_network_granted(&self) -> bool {
+        true
+    }
+
+    /// Returns whether the app is currently exempt from Android battery optimizations.
+    fn battery_optimization_ignored(&self) -> bool {
+        true
+    }
+
+    /// Returns whether the Android foreground tracking service is currently running.
+    fn foreground_service_running(&self) -> bool {
+        true
+    }
+
+    /// Requests Android battery optimization exemption on the platform main thread.
+    ///
+    /// # Errors
+    /// Returns an error string when the Android Activity or JNI call fails.
+    fn request_battery_optimization_on_main_thread(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Updates Android keep-screen-on (`Some(enabled)`) or requests local network permission
+    /// (`None`) on the platform main thread.
+    ///
+    /// # Errors
+    /// Returns an error string when the Android Activity or JNI call fails.
+    fn forwarding_window_on_main_thread(&self, keep_awake: Option<bool>) -> Result<(), String> {
+        let _ = keep_awake;
+        Ok(())
+    }
 }
 
 static OVERLAY_HOOKS: OnceLock<Arc<dyn OverlayRuntimeHooks>> = OnceLock::new();
@@ -268,6 +301,45 @@ pub fn simulated_hid_enabled() -> bool {
 #[must_use]
 pub fn mobile_system_locale_tag() -> Option<String> {
     mobile_hooks().and_then(|hooks| hooks.system_locale_tag())
+}
+
+/// Returns `(local_network_granted, battery_optimization_ignored, foreground_service_running)`
+/// for remote HID receiver forwarding status reporting.
+#[must_use]
+pub fn android_forwarding_permissions() -> (bool, bool, bool) {
+    match mobile_hooks() {
+        Some(hooks) => (
+            hooks.local_network_granted(),
+            hooks.battery_optimization_ignored(),
+            hooks.foreground_service_running(),
+        ),
+        None if cfg!(target_os = "android") => (false, false, false),
+        None => (true, true, true),
+    }
+}
+
+/// Invokes the registered mobile hook to request Android battery optimization exemption.
+/// Must be called on the Android main thread.
+///
+/// # Errors
+/// Returns an error string if the platform request fails.
+pub fn request_battery_optimization_on_main_thread() -> Result<(), String> {
+    match mobile_hooks() {
+        Some(hooks) => hooks.request_battery_optimization_on_main_thread(),
+        None => Ok(()),
+    }
+}
+
+/// Invokes the registered mobile hook to update Android keep-screen-on or request local network
+/// permission. Must be called on the Android main thread.
+///
+/// # Errors
+/// Returns an error string if the platform request fails.
+pub fn forwarding_window_on_main_thread(keep_awake: Option<bool>) -> Result<(), String> {
+    match mobile_hooks() {
+        Some(hooks) => hooks.forwarding_window_on_main_thread(keep_awake),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

@@ -2,8 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use std::sync::Mutex;
 
 use dangofbt_domain::{
     BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
@@ -12,8 +10,6 @@ use dangofbt_domain::{
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use dangofbt_host::{DiscordPresenceClient, GamepadPoller};
 use dangofbt_host::{
     LogLevel, discover_official_configs, import_official_config_from_path,
     import_official_config_from_str,
@@ -50,7 +46,6 @@ use super::media_storage::{
     is_safe_storage_id, is_valid_slot_sound_filename, load_vrm_library, save_vrm_library,
     vrm_display_name, vrm_library_dir,
 };
-use super::os_dialogs::open_directory_in_os;
 use super::ui_state::{
     ACTIVE_OVERVIEW, CHECKLIST_NAMES, OverviewListeners, UiCommand, UiState, configured_sentry_dsn,
     notify_active_overview, overview_rate,
@@ -98,12 +93,6 @@ impl DangoFbtEngineSession {
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();
         bridge.set_rate(overview_rate(ui.borrow().fast_mode, true, true));
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let discord = {
-            let discord = DiscordPresenceClient::default();
-            discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
-            discord
-        };
         let overview = Rc::new(RefCell::new(OverviewListeners::new(
             bridge,
             &config,
@@ -120,10 +109,6 @@ impl DangoFbtEngineSession {
             config,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             serial: SerialConsoleManager::default(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            discord,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            gamepad: Mutex::new(GamepadPoller::new()),
             cleared_external_logs: RefCell::default(),
             logs_clear_generation: Cell::new(0),
             preferences,
@@ -1996,10 +1981,6 @@ impl DangoFbtEngineSession {
         .map_err(|err| err.to_string())??;
         notify_active_overview();
         Ok(official_import_result_json(result))
-    }
-
-    pub(super) fn open_config_directory_impl(&self) -> Result<(), String> {
-        open_directory_in_os(self.config.directory())
     }
 
     pub(super) fn read_raw_config_impl(&self) -> Result<String, String> {

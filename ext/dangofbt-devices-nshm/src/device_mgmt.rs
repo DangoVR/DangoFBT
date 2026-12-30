@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, fs, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use dangofbt_host::FirmwareJobState;
@@ -9,26 +9,91 @@ use dangofbt_host::{
     FrozenTrackerTarget, SensorCalibrationKind, SourceChannel, TrackerAction, UnifiedFirmwareJob,
     Version, remote_sources,
 };
+use dangofbt_native_core::runtime_singleton::{
+    running_engine_handle, running_engine_with_generation,
+};
 use nsh_core::JsonValue;
-use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking, timer};
+use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::ui_state::OverviewListeners;
-use super::{DangoFbtEngineSession, device_input, device_json, with_device_engine};
+use crate::{
+    DeviceHubSession, DeviceHubState, JsonListener, PollWake, RuntimeChangeRegistration,
+    wait_for_due_or_wake,
+};
+
+pub(crate) fn device_input<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+pub(crate) fn device_json(value: impl serde::Serialize) -> Result<JsonValue, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+async fn with_device_engine<T: Send + 'static>(
+    this: Instance<DeviceHubSession>,
+    run: impl FnOnce(&EngineHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let _ = this;
+    let engine = running_engine_handle().ok_or("engine not attached")?;
+    blocking(move || run(&engine))
+        .await
+        .map_err(|error| error.to_string())?
+}
 
 #[derive(Default)]
-pub(super) struct Subscribers {
-    listeners: BTreeMap<u64, Callback<JsonValue>>,
+pub(crate) struct Subscribers {
+    pub(crate) listeners: BTreeMap<u64, JsonListener>,
     previous: Option<DeviceManagementSnapshot>,
+    attached_generation: Option<u64>,
     task: Option<u64>,
+    poll_wake: Arc<PollWake>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    usb: std::cell::OnceCell<std::sync::Arc<usb::Devices>>,
+    usb: std::cell::RefCell<Option<(u64, Arc<usb::Devices>)>>,
 }
 
 impl Subscribers {
-    fn publish(&mut self, snapshot: DeviceManagementSnapshot) {
-        if self.previous.as_ref() == Some(&snapshot) {
+    pub(crate) fn wake(&self) {
+        self.poll_wake.wake();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wake_handle(&self) -> Arc<PollWake> {
+        Arc::clone(&self.poll_wake)
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn usb_for_engine(
+        &self,
+        generation: u64,
+        engine: &EngineHandle,
+    ) -> Arc<usb::Devices> {
+        let mut cache = self.usb.borrow_mut();
+        match cache.as_ref() {
+            Some((cached_generation, devices)) if *cached_generation == generation => {
+                Arc::clone(devices)
+            }
+            _ => {
+                let devices = usb::Devices::new(engine);
+                *cache = Some((generation, Arc::clone(&devices)));
+                devices
+            }
+        }
+    }
+
+    #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+    pub(crate) fn has_cached_usb(&self) -> bool {
+        self.usb.borrow().is_some()
+    }
+
+    pub(crate) fn publish_for_generation(
+        &mut self,
+        generation: Option<u64>,
+        snapshot: DeviceManagementSnapshot,
+    ) {
+        let generation_changed = self.attached_generation != generation;
+        self.attached_generation = generation;
+        if !generation_changed && self.previous.as_ref() == Some(&snapshot) {
             return;
         }
         let value = json!(snapshot);
@@ -43,23 +108,38 @@ impl Subscribers {
     }
 }
 
-struct Devices {
+pub(crate) struct Devices {
+    generation: u64,
     engine: EngineHandle,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    usb: std::sync::Arc<usb::Devices>,
+    pub(crate) usb: Arc<usb::Devices>,
 }
 
 impl Devices {
-    fn attached(overview: &OverviewListeners) -> Option<Self> {
-        let engine = overview.bridge.engine()?;
-        Some(Self {
-            engine: engine.clone(),
+    fn attached(state: &DeviceHubState) -> Option<Self> {
+        Self::attached_for_engine(state, running_engine_with_generation())
+    }
+
+    pub(crate) fn attached_for_engine(
+        state: &DeviceHubState,
+        attached: Option<(u64, EngineHandle)>,
+    ) -> Option<Self> {
+        let Some((generation, engine)) = attached else {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            usb: overview
-                .device_mgmt
-                .usb
-                .get_or_init(|| usb::Devices::new(engine))
-                .clone(),
+            {
+                *state.device_mgmt.usb.borrow_mut() = None;
+            }
+            return None;
+        };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let usb = state.device_mgmt.usb_for_engine(generation, &engine);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = state;
+        Some(Self {
+            generation,
+            engine,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            usb,
         })
     }
 
@@ -124,11 +204,11 @@ impl Devices {
 }
 
 async fn with_devices<T: Send + 'static>(
-    this: Instance<DangoFbtEngineSession>,
+    this: Instance<DeviceHubSession>,
     run: impl FnOnce(Devices) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let devices = this
-        .with(|session| Devices::attached(&session.overview.borrow()))
+        .with(|session| Devices::attached(&session.state.borrow()))
         .ok_or("engine not attached")?;
     blocking(move || run(devices))
         .await
@@ -162,46 +242,61 @@ impl From<DfuTarget> for DeviceAction {
     }
 }
 
-impl DangoFbtEngineSession {
-    pub(super) fn on_device_management_impl(
+impl DeviceHubSession {
+    pub(crate) fn on_snapshot_impl(
         &mut self,
         listener: Callback<JsonValue>,
         cx: CallCx<'_>,
     ) -> Stop {
         let id = self.listener_id();
-        let start = {
-            let mut overview = self.overview.borrow_mut();
-            let detached = overview.bridge.engine().is_none();
-            let subscribers = &mut overview.device_mgmt;
+        let spawn_wake = {
+            let mut state = self.state.borrow_mut();
+            let detached = running_engine_with_generation().is_none();
+            let subscribers = &mut state.device_mgmt;
             if detached {
                 subscribers.previous = Some(DeviceManagementSnapshot::default());
+                subscribers.attached_generation = None;
             }
             if let Some(snapshot) = &subscribers.previous {
                 listener.post(json!(snapshot));
             }
             let first = subscribers.listeners.is_empty();
-            subscribers.listeners.insert(id, listener);
+            subscribers
+                .listeners
+                .insert(id, JsonListener::Callback(listener));
             if first {
                 subscribers.task = Some(id);
+                Some(Arc::clone(&subscribers.poll_wake))
+            } else {
+                None
             }
-            first
         };
-        let overview = Rc::downgrade(&self.overview);
-        if start {
-            let weak = overview.clone();
+        let state_weak = Rc::downgrade(&self.state);
+        if let Some(wake) = spawn_wake {
+            let weak = state_weak.clone();
+            let runtime_reg = RuntimeChangeRegistration::wake_on_change(&wake);
             cx.start(async move {
+                let _runtime_reg = runtime_reg;
                 loop {
-                    let devices = {
+                    let (devices, wake, seq) = {
                         let Some(state) = weak.upgrade() else { break };
                         let state = state.borrow();
                         if state.device_mgmt.task != Some(id) {
                             break;
                         }
-                        Devices::attached(&state)
+                        let wake = Arc::clone(&state.device_mgmt.poll_wake);
+                        let seq = wake.seq();
+                        (Devices::attached(&state), wake, seq)
                     };
-                    let snapshot = match devices {
-                        Some(devices) => blocking(move || devices.inspect()).await.ok(),
-                        None => Some(DeviceManagementSnapshot::default()),
+                    let (generation, snapshot) = match devices {
+                        Some(devices) => {
+                            let generation = devices.generation;
+                            (
+                                Some(generation),
+                                blocking(move || devices.inspect()).await.ok(),
+                            )
+                        }
+                        None => (None, Some(DeviceManagementSnapshot::default())),
                     };
                     {
                         let Some(state) = weak.upgrade() else { break };
@@ -210,32 +305,34 @@ impl DangoFbtEngineSession {
                             break;
                         }
                         if let Some(snapshot) = snapshot {
-                            subscribers.publish(snapshot);
+                            subscribers.publish_for_generation(generation, snapshot);
                         }
                     }
-                    timer(Duration::from_millis(500)).await;
+                    let due =
+                        generation.map(|_| std::time::Instant::now() + Duration::from_millis(500));
+                    wait_for_due_or_wake(due, &wake, seq).await;
                 }
             });
         }
         Stop::new(move || {
-            if let Some(state) = overview.upgrade() {
+            if let Some(state) = state_weak.upgrade() {
                 let subscribers = &mut state.borrow_mut().device_mgmt;
                 subscribers.listeners.remove(&id);
                 if subscribers.listeners.is_empty() {
                     subscribers.task = None;
                     subscribers.previous = None;
+                    subscribers.attached_generation = None;
+                    subscribers.poll_wake.wake();
                 }
             }
         })
     }
 
-    pub(super) async fn device_mgmt_inspect_impl(
-        this: Instance<Self>,
-    ) -> Result<JsonValue, String> {
+    pub(crate) async fn inspect_impl(this: Instance<Self>) -> Result<JsonValue, String> {
         with_devices(this, |devices| device_json(devices.inspect())).await
     }
 
-    pub(super) async fn device_mgmt_execute_action_impl(
+    pub(crate) async fn execute_action_impl(
         this: Instance<Self>,
         action: JsonValue,
     ) -> Result<JsonValue, String> {
@@ -249,7 +346,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_execute_batch_actions_impl(
+    pub(crate) async fn execute_batch_actions_impl(
         this: Instance<Self>,
         targets: JsonValue,
         action: JsonValue,
@@ -271,7 +368,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_start_calibration_impl(
+    pub(crate) async fn start_calibration_impl(
         this: Instance<Self>,
         target: JsonValue,
         kind: JsonValue,
@@ -285,7 +382,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_poll_calibration_impl(
+    pub(crate) async fn poll_calibration_impl(
         this: Instance<Self>,
         session_id: u64,
     ) -> Result<JsonValue, String> {
@@ -299,7 +396,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_stop_calibration_observation_impl(
+    pub(crate) async fn stop_calibration_observation_impl(
         this: Instance<Self>,
         session_id: u64,
     ) -> Result<JsonValue, String> {
@@ -313,7 +410,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_read_direct_tcal_dump_impl(
+    pub(crate) async fn read_direct_tcal_dump_impl(
         this: Instance<Self>,
         target: JsonValue,
     ) -> Result<String, String> {
@@ -332,7 +429,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_analyze_tcal_dump_impl(
+    pub(crate) async fn analyze_tcal_dump_impl(
         _this: Instance<Self>,
         text: String,
     ) -> Result<JsonValue, String> {
@@ -351,7 +448,7 @@ impl DangoFbtEngineSession {
         .map_err(|e| e.to_string())?
     }
 
-    pub(super) async fn device_mgmt_export_tcal_svg_impl(
+    pub(crate) async fn export_tcal_svg_impl(
         _this: Instance<Self>,
         text: String,
         path: String,
@@ -371,7 +468,7 @@ impl DangoFbtEngineSession {
         .map_err(|e| e.to_string())?
     }
 
-    pub(super) async fn device_mgmt_enter_dfu_impl(
+    pub(crate) async fn enter_dfu_impl(
         this: Instance<Self>,
         target: JsonValue,
     ) -> Result<JsonValue, String> {
@@ -388,17 +485,13 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) fn device_mgmt_has_active_firmware_jobs_impl(&self) -> bool {
-        self.overview
-            .borrow()
-            .bridge
-            .engine()
-            .is_some_and(EngineHandle::has_active_firmware_jobs)
+    pub(crate) fn has_active_firmware_jobs_impl(&self) -> bool {
+        running_engine_handle().is_some_and(|engine| engine.has_active_firmware_jobs())
     }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(super) mod usb {
+pub(crate) mod usb {
     use std::{
         collections::BTreeMap,
         sync::{Arc, Mutex, Weak, mpsc},
@@ -421,7 +514,7 @@ pub(super) mod usb {
     // Direct sessions have their own local IDs. Keep both namespaces exact in a JS number.
     pub(super) const SESSION_BIT: u64 = 1 << 52;
 
-    pub(super) struct Devices {
+    pub(crate) struct Devices {
         pub(super) provider: SlimeNrfProvider,
         ports: Arc<Ports>,
     }
@@ -433,7 +526,7 @@ pub(super) mod usb {
     }
 
     #[derive(Default)]
-    pub(in super::super) struct Inventory {
+    pub(crate) struct Inventory {
         generation: u64,
         trackers: Vec<DirectTracker>,
     }
@@ -551,7 +644,7 @@ pub(super) mod usb {
     }
 
     impl Inventory {
-        pub(in super::super) fn refresh(
+        pub(crate) fn refresh(
             &mut self,
             snapshot: &mut DeviceManagementSnapshot,
             ports: Vec<SerialPortInfo>,
@@ -635,7 +728,7 @@ pub(super) mod usb {
         }
     }
 
-    pub(in super::super) fn open_error(reason: String) -> Error {
+    pub(crate) fn open_error(reason: String) -> Error {
         if let Some((port, detail)) = reason
             .strip_prefix("cannot open ")
             .and_then(|s| s.split_once(": "))
@@ -913,7 +1006,7 @@ pub(super) mod usb {
 }
 
 #[derive(Default)]
-pub(super) struct RemoteFirmware {
+pub(crate) struct RemoteFirmware {
     versions: Vec<Version>,
     artifacts: Vec<Artifact>,
 }
@@ -929,7 +1022,7 @@ enum ChannelWire {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct FirmwareChannel(#[serde(with = "ChannelWire")] pub(super) SourceChannel);
+pub(crate) struct FirmwareChannel(#[serde(with = "ChannelWire")] pub(crate) SourceChannel);
 
 fn version_json(version: &Version) -> JsonValue {
     json!({
@@ -975,12 +1068,12 @@ fn read_firmware(path: &str, remaining: u64) -> Result<Vec<u8>, String> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct FirmwareSelection {
-    pub(super) candidate: FirmwareCandidateSnapshot,
-    pub(super) image_ref: String,
+pub(crate) struct FirmwareSelection {
+    pub(crate) candidate: FirmwareCandidateSnapshot,
+    pub(crate) image_ref: String,
 }
 
-pub(super) fn unified_job_json(job: &UnifiedFirmwareJob) -> JsonValue {
+pub(crate) fn unified_job_json(job: &UnifiedFirmwareJob) -> JsonValue {
     json!({"id": job.id, "candidate": job.candidate, "state": job.state})
 }
 
@@ -1024,7 +1117,7 @@ fn latest_uf2_batch(engine: &EngineHandle) -> Option<UnifiedFirmwareJob> {
 }
 
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
-pub(super) fn uf2_batch_json(state: FirmwareJobState) -> JsonValue {
+pub(crate) fn uf2_batch_json(state: FirmwareJobState) -> JsonValue {
     let active = matches!(
         state,
         FirmwareJobState::Preparing
@@ -1034,10 +1127,8 @@ pub(super) fn uf2_batch_json(state: FirmwareJobState) -> JsonValue {
     json!({"active": active, "state": state})
 }
 
-impl DangoFbtEngineSession {
-    pub(super) async fn device_mgmt_discover_firmware_impl(
-        this: Instance<Self>,
-    ) -> Result<JsonValue, String> {
+impl DeviceHubSession {
+    pub(crate) async fn discover_firmware_impl(this: Instance<Self>) -> Result<JsonValue, String> {
         with_device_engine(this, |engine| {
             let candidates = engine
                 .unified_firmware()
@@ -1048,7 +1139,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_refresh_firmware_impl(
+    pub(crate) async fn refresh_firmware_impl(
         this: Instance<Self>,
         receiver_serial: JsonValue,
     ) -> Result<JsonValue, String> {
@@ -1063,12 +1154,12 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_list_remote_versions_impl(
+    pub(crate) async fn list_remote_versions_impl(
         this: Instance<Self>,
         channel: JsonValue,
     ) -> Result<JsonValue, String> {
         let FirmwareChannel(channel) = device_input(channel)?;
-        let overview = this.with(|session| session.overview.clone());
+        let state = this.with(|session| Rc::clone(&session.state));
         let (versions, result) = with_device_engine(this, move |engine| {
             let versions =
                 remote_sources::list_versions(engine.unified_firmware().catalog(), channel)
@@ -1077,18 +1168,18 @@ impl DangoFbtEngineSession {
             Ok((versions, result))
         })
         .await?;
-        let cache = &mut overview.borrow_mut().remote_firmware;
+        let cache = &mut state.borrow_mut().remote_firmware;
         cache.versions.retain(|v| v.channel() != channel);
         cache.versions.extend(versions);
         Ok(result)
     }
 
-    pub(super) async fn device_mgmt_list_remote_artifacts_impl(
+    pub(crate) async fn list_remote_artifacts_impl(
         this: Instance<Self>,
         version: JsonValue,
     ) -> Result<JsonValue, String> {
-        let overview = this.with(|session| session.overview.clone());
-        let selected = overview
+        let state = this.with(|session| Rc::clone(&session.state));
+        let selected = state
             .borrow()
             .remote_firmware
             .versions
@@ -1111,7 +1202,7 @@ impl DangoFbtEngineSession {
             Ok((artifacts, result))
         })
         .await?;
-        let cache = &mut overview.borrow_mut().remote_firmware;
+        let cache = &mut state.borrow_mut().remote_firmware;
         cache
             .artifacts
             .retain(|a| a.version().channel() != channel || a.version().id() != id);
@@ -1119,15 +1210,15 @@ impl DangoFbtEngineSession {
         Ok(result)
     }
 
-    pub(super) async fn device_mgmt_download_remote_firmware_impl(
+    pub(crate) async fn download_remote_firmware_impl(
         this: Instance<Self>,
         artifact: JsonValue,
     ) -> Result<JsonValue, String> {
         let (selected, directory) = this.with(|session| -> Result<_, &str> {
-            let overview = session.overview.borrow();
-            let engine = overview.bridge.engine().ok_or("engine not attached")?;
+            let state = session.state.borrow();
+            let engine = running_engine_handle().ok_or("engine not attached")?;
             let catalog = engine.unified_firmware().catalog();
-            let selected = overview
+            let selected = state
                 .remote_firmware
                 .artifacts
                 .iter()
@@ -1137,17 +1228,14 @@ impl DangoFbtEngineSession {
                         && artifact_json(catalog, a) == artifact
                 })
                 .ok_or("Unknown remote firmware artifact")?;
-            Ok((
-                selected.clone(),
-                session.config.directory().join("firmware"),
-            ))
+            Ok((selected.clone(), engine.config_dir().join("firmware")))
         })?;
         blocking(move || download_firmware(&selected, &directory))
             .await
             .map_err(|e| e.to_string())?
     }
 
-    pub(super) async fn device_mgmt_stage_local_firmware_impl(
+    pub(crate) async fn stage_local_firmware_impl(
         this: Instance<Self>,
         candidate: JsonValue,
         path: String,
@@ -1165,8 +1253,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    /// Releases a staged image and returns whether the reference was still available.
-    pub(super) async fn device_mgmt_discard_firmware_image_impl(
+    pub(crate) async fn discard_firmware_image_impl(
         this: Instance<Self>,
         image_ref: String,
     ) -> Result<bool, String> {
@@ -1176,7 +1263,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_match_local_firmware_batch_impl(
+    pub(crate) async fn match_local_firmware_batch_impl(
         this: Instance<Self>,
         paths: JsonValue,
         kind: JsonValue,
@@ -1191,22 +1278,42 @@ impl DangoFbtEngineSession {
                 remaining = remaining.saturating_sub(bytes.len() as u64);
                 images.push(bytes);
             }
-            let files: Vec<_> = paths.iter().zip(&images).map(|(path, bytes)| {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-                (name, bytes.as_slice())
-            }).collect();
-            let targets = engine.unified_firmware().catalog().match_local_files(&files, kind).map_err(|e| e.to_string())?;
-            Ok(JsonValue::Array(paths.iter().zip(targets).map(|(path, board)| {
-                let role = board.esb_ota_kind.map(|role| match role {
-                    EsbOtaKind::Tracker => "tracker",
-                    EsbOtaKind::Receiver => "receiver",
-                });
-                json!({"path": path, "boardId": board.board_id, "boardTarget": board.board_target, "esbOtaKind": role})
-            }).collect()))
-        }).await
+            let files: Vec<_> = paths
+                .iter()
+                .zip(&images)
+                .map(|(path, bytes)| {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                    (name, bytes.as_slice())
+                })
+                .collect();
+            let targets = engine
+                .unified_firmware()
+                .catalog()
+                .match_local_files(&files, kind)
+                .map_err(|e| e.to_string())?;
+            Ok(JsonValue::Array(
+                paths
+                    .iter()
+                    .zip(targets)
+                    .map(|(path, board)| {
+                        let role = board.esb_ota_kind.map(|role| match role {
+                            EsbOtaKind::Tracker => "tracker",
+                            EsbOtaKind::Receiver => "receiver",
+                        });
+                        json!({
+                            "path": path,
+                            "boardId": board.board_id,
+                            "boardTarget": board.board_target,
+                            "esbOtaKind": role,
+                        })
+                    })
+                    .collect(),
+            ))
+        })
+        .await
     }
 
-    pub(super) async fn device_mgmt_enqueue_firmware_impl(
+    pub(crate) async fn enqueue_firmware_impl(
         this: Instance<Self>,
         selections: JsonValue,
     ) -> Result<JsonValue, String> {
@@ -1229,9 +1336,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_firmware_jobs_impl(
-        this: Instance<Self>,
-    ) -> Result<JsonValue, String> {
+    pub(crate) async fn firmware_jobs_impl(this: Instance<Self>) -> Result<JsonValue, String> {
         with_device_engine(this, |engine| {
             Ok(JsonValue::Array(
                 engine
@@ -1245,7 +1350,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_cancel_firmware_job_impl(
+    pub(crate) async fn cancel_firmware_job_impl(
         this: Instance<Self>,
         job_id: u64,
     ) -> Result<(), String> {
@@ -1258,7 +1363,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_reconcile_firmware_activation_impl(
+    pub(crate) async fn reconcile_firmware_activation_impl(
         this: Instance<Self>,
         job_id: u64,
     ) -> Result<JsonValue, String> {
@@ -1272,7 +1377,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_exit_uf2_dfu_impl(
+    pub(crate) async fn exit_uf2_dfu_impl(
         this: Instance<Self>,
         volume_identity: String,
     ) -> Result<JsonValue, String> {
@@ -1306,7 +1411,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_start_uf2_batch_impl(
+    pub(crate) async fn start_uf2_batch_impl(
         this: Instance<Self>,
         selection: JsonValue,
     ) -> Result<JsonValue, String> {
@@ -1338,9 +1443,7 @@ impl DangoFbtEngineSession {
         }
     }
 
-    pub(super) async fn device_mgmt_stop_uf2_batch_impl(
-        this: Instance<Self>,
-    ) -> Result<(), String> {
+    pub(crate) async fn stop_uf2_batch_impl(this: Instance<Self>) -> Result<(), String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = this;
@@ -1359,9 +1462,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    pub(super) async fn device_mgmt_uf2_batch_status_impl(
-        this: Instance<Self>,
-    ) -> Result<JsonValue, String> {
+    pub(crate) async fn uf2_batch_status_impl(this: Instance<Self>) -> Result<JsonValue, String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = this;

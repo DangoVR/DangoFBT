@@ -896,6 +896,9 @@ fn default_linked_modules(platform: Platform, version: &str) -> Vec<nsh_package:
     let mut modules = vec![
         nsh_package::LinkedNshm::new("dangofbt-native", version),
         nsh_package::LinkedNshm::new("dangofbt-viewport-nshm", version),
+        nsh_package::LinkedNshm::new("dangofbt-devices-nshm", version),
+        nsh_package::LinkedNshm::new("dangofbt-devtools-nshm", version),
+        nsh_package::LinkedNshm::new("dangofbt-desktop-nshm", version),
     ];
     if !platform.is_macos() {
         modules.push(nsh_package::LinkedNshm::new(

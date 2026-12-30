@@ -1,5 +1,12 @@
 import { platform } from "nsh";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
+import { DeviceHubSession } from "dangofbt-devices-nshm";
+import type { DevToolsSession } from "dangofbt-devtools-nshm";
+import type {
+  DesktopPathsInfo,
+  DesktopShellSession,
+  GamepadNavEvent,
+} from "dangofbt-desktop-nshm";
 import { APP_NAME, APP_VERSION } from "../brand";
 import { readShellInfo } from "../desktop";
 import { getPlatformCapabilities } from "../lib/platformCapabilities";
@@ -74,82 +81,221 @@ export function parseBuildInfo(raw: unknown): AppBuildInfo {
   };
 }
 
-export interface NativeBridgeHandle {
-  readonly bridge: DangoFbtNativeBridge;
-  readonly session: DangoFbtEngineSession;
+export interface DevToolsSessionHandle {
+  readonly load: () => Promise<DevToolsSession>;
+  readonly current: () => DevToolsSession | null;
   readonly dispose: () => void;
 }
 
-/** Live in-process bridge backed by the Rust `DangoFbtEngineSession` (`dangofbt-host` runtime). */
+export interface DesktopShellHandle {
+  readonly load: () => Promise<DesktopShellSession>;
+  readonly current: () => DesktopShellSession | null;
+  readonly syncDiscordPresence: (enabled: boolean, activity: string | null) => void;
+  readonly pollGamepadActions: () => readonly GamepadNavEvent[];
+  readonly desktopPaths: () => Promise<DesktopPathsInfo>;
+  readonly openAppDirectory: () => Promise<void>;
+  readonly openMaintenanceTools: () => Promise<void>;
+  readonly openConfigDirectory: () => Promise<void>;
+  readonly openLogsDirectory: () => Promise<void>;
+  readonly openDirectory: (path: string) => Promise<void>;
+  readonly openFile: (path: string) => Promise<void>;
+  readonly revealRecordingDirectory: (path: string) => Promise<void>;
+  readonly dispose: () => void;
+}
+
+export interface NativeBridgeHandle {
+  readonly bridge: DangoFbtNativeBridge;
+  readonly session: DangoFbtEngineSession;
+  readonly devices: DeviceHubSession;
+  readonly devTools: DevToolsSessionHandle | null;
+  readonly desktopShell: DesktopShellHandle | null;
+  readonly dispose: () => void;
+}
+
+function createDevToolsHandle(): DevToolsSessionHandle {
+  let instance: DevToolsSession | null = null;
+  let loading: Promise<DevToolsSession> | null = null;
+  let disposed = false;
+
+  const load = (): Promise<DevToolsSession> => {
+    if (disposed) return Promise.reject(new Error("DevToolsSession is disposed"));
+    if (instance) return Promise.resolve(instance);
+    if (!loading) {
+      loading = import("dangofbt-devtools-nshm")
+        .then((mod) => {
+          const created = new mod.DevToolsSession();
+          if (disposed) {
+            created.dispose();
+            throw new Error("DevToolsSession is disposed");
+          }
+          instance = created;
+          return created;
+        })
+        .catch((error) => {
+          loading = null;
+          throw error;
+        });
+    }
+    return loading;
+  };
+
+  return {
+    load,
+    current: () => instance,
+    dispose: () => {
+      disposed = true;
+      if (instance) {
+        instance.dispose();
+        instance = null;
+      }
+    },
+  };
+}
+
+function createDesktopShellHandle(): DesktopShellHandle {
+  let instance: DesktopShellSession | null = null;
+  let loading: Promise<DesktopShellSession> | null = null;
+  let disposed = false;
+  let pendingDiscord: { enabled: boolean; activity: string | null } | null = null;
+
+  const load = (): Promise<DesktopShellSession> => {
+    if (disposed) return Promise.reject(new Error("DesktopShellSession is disposed"));
+    if (instance) return Promise.resolve(instance);
+    if (!loading) {
+      loading = import("dangofbt-desktop-nshm")
+        .then((mod) => {
+          const created = new mod.DesktopShellSession();
+          if (disposed) {
+            created.dispose();
+            throw new Error("DesktopShellSession is disposed");
+          }
+          instance = created;
+          if (pendingDiscord) {
+            const { enabled, activity } = pendingDiscord;
+            pendingDiscord = null;
+            created.syncDiscordPresence(enabled, activity);
+          }
+          return created;
+        })
+        .catch((error) => {
+          loading = null;
+          throw error;
+        });
+    }
+    return loading;
+  };
+
+  // Warm the desktop shell module immediately so tick-1 gamepad polling and Discord RPC are live.
+  void load().catch(() => {});
+
+  return {
+    load,
+    current: () => instance,
+    syncDiscordPresence: (enabled, activity) => {
+      if (disposed) return;
+      if (instance) {
+        instance.syncDiscordPresence(enabled, activity);
+      } else {
+        pendingDiscord = { enabled, activity };
+        void load().catch(() => {});
+      }
+    },
+    pollGamepadActions: () => (disposed || !instance ? [] : instance.pollGamepadActions()),
+    desktopPaths: () => load().then((shell) => shell.desktopPaths()),
+    openAppDirectory: () => load().then((shell) => shell.openAppDirectory()),
+    openMaintenanceTools: () => load().then((shell) => shell.openMaintenanceTools()),
+    openConfigDirectory: () => load().then((shell) => shell.openConfigDirectory()),
+    openLogsDirectory: () => load().then((shell) => shell.openLogsDirectory()),
+    openDirectory: (path) => load().then((shell) => shell.openDirectory(path)),
+    openFile: (path) => load().then((shell) => shell.openFile(path)),
+    revealRecordingDirectory: (path) => load().then((shell) => shell.revealRecordingDirectory(path)),
+    dispose: () => {
+      disposed = true;
+      pendingDiscord = null;
+      if (instance) {
+        instance.dispose();
+        instance = null;
+      }
+    },
+  };
+}
+
+/** Live in-process bridge backed by `dangofbt-native` and its domain sibling `nshm` crates. */
 export function createNativeBridge(
   onCommandCompleted?: (command: EngineCommand, receipt: CommandReceipt) => void,
 ): NativeBridgeHandle {
   const session = new DangoFbtEngineSession();
+  const devices = new DeviceHubSession();
   const caps = getPlatformCapabilities();
+  const devTools = caps.developerRawTools ? createDevToolsHandle() : null;
+  const desktopShell = caps.desktopLifecycle || caps.desktopFileDialogs
+    ? createDesktopShellHandle()
+    : null;
   const bridge: DangoFbtNativeBridge = {
     hidForward: platform.os === "ios" ? undefined : {
-      subscribe: (listener) => session.onHidForward((value) => listener(value as HidForwardStatus)),
-      run: (action) => session.hidForward(action),
+      subscribe: (listener) => devices.onHidForwardSnapshot((value) => listener(value as HidForwardStatus)),
+      run: (action) => devices.hidForwardAction(action),
     },
     deviceMgmt: {
-      inspect: () => session.deviceMgmtInspect() as Promise<DeviceManagementSnapshot>,
-      onSnapshot: (listener) => session.onDeviceManagement((value) => listener(value as DeviceManagementSnapshot)),
-      executeAction: (action) => session.deviceMgmtExecuteAction(action) as Promise<DeviceActionOutcome>,
+      inspect: () => devices.inspect() as Promise<DeviceManagementSnapshot>,
+      onSnapshot: (listener) => devices.onSnapshot((value) => listener(value as DeviceManagementSnapshot)),
+      executeAction: (action) => devices.executeAction(action) as Promise<DeviceActionOutcome>,
       executeBatchActions: (targets, action) =>
-        session.deviceMgmtExecuteBatchActions(targets, action) as Promise<readonly DeviceActionResult[]>,
+        devices.executeBatchActions(targets, action) as Promise<readonly DeviceActionResult[]>,
       startCalibration: (target, kind) =>
-        session.deviceMgmtStartCalibration(target, kind) as Promise<CalibrationSessionSnapshot>,
+        devices.startCalibration(target, kind) as Promise<CalibrationSessionSnapshot>,
       pollCalibration: (sessionId) =>
-        session.deviceMgmtPollCalibration(sessionId) as Promise<CalibrationSessionSnapshot>,
+        devices.pollCalibration(sessionId) as Promise<CalibrationSessionSnapshot>,
       stopCalibrationObservation: (sessionId) =>
-        session.deviceMgmtStopCalibrationObservation(sessionId) as Promise<CalibrationSessionSnapshot>,
-      readDirectTcalDump: (target) => session.deviceMgmtReadDirectTcalDump(target),
-      analyzeTcalDump: (text) => session.deviceMgmtAnalyzeTcalDump(text) as Promise<ThermalDumpAnalysisSnapshot>,
-      exportTcalSvg: (text, path) => session.deviceMgmtExportTcalSvg(text, path),
-      discoverFirmware: () => session.deviceMgmtDiscoverFirmware() as Promise<readonly FirmwareCandidateSnapshot[]>,
-      refreshFirmware: (receiverSerial) => session.deviceMgmtRefreshFirmware(receiverSerial ?? null) as Promise<readonly FirmwareCandidateSnapshot[]>,
+        devices.stopCalibrationObservation(sessionId) as Promise<CalibrationSessionSnapshot>,
+      readDirectTcalDump: (target) => devices.readDirectTcalDump(target),
+      analyzeTcalDump: (text) => devices.analyzeTcalDump(text) as Promise<ThermalDumpAnalysisSnapshot>,
+      exportTcalSvg: (text, path) => devices.exportTcalSvg(text, path),
+      discoverFirmware: () => devices.discoverFirmware() as Promise<readonly FirmwareCandidateSnapshot[]>,
+      refreshFirmware: (receiverSerial) =>
+        devices.refreshFirmware(receiverSerial ?? null) as Promise<readonly FirmwareCandidateSnapshot[]>,
       listRemoteVersions: (channel) =>
-        session.deviceMgmtListRemoteVersions(channel) as Promise<readonly RemoteFirmwareVersion[]>,
+        devices.listRemoteVersions(channel) as Promise<readonly RemoteFirmwareVersion[]>,
       listRemoteArtifacts: (version) =>
-        session.deviceMgmtListRemoteArtifacts(version) as Promise<readonly RemoteFirmwareArtifact[]>,
+        devices.listRemoteArtifacts(version) as Promise<readonly RemoteFirmwareArtifact[]>,
       downloadRemoteFirmware: (artifact) =>
-        session.deviceMgmtDownloadRemoteFirmware(artifact) as Promise<readonly DownloadedFirmwareFile[]>,
-      stageLocalFirmware: (candidate, path) => session.deviceMgmtStageLocalFirmware(candidate, path),
-      discardFirmwareImage: (imageRef) => session.deviceMgmtDiscardFirmwareImage(imageRef),
+        devices.downloadRemoteFirmware(artifact) as Promise<readonly DownloadedFirmwareFile[]>,
+      stageLocalFirmware: (candidate, path) => devices.stageLocalFirmware(candidate, path),
+      discardFirmwareImage: (imageRef) => devices.discardFirmwareImage(imageRef),
       matchLocalFirmwareBatch: (paths, kind) =>
-        session.deviceMgmtMatchLocalFirmwareBatch(paths, kind) as Promise<readonly LocalMatchResult[]>,
-      enqueueFirmware: (selections) => session.deviceMgmtEnqueueFirmware(selections) as Promise<readonly number[]>,
-      firmwareJobs: () => session.deviceMgmtFirmwareJobs() as Promise<readonly UnifiedFirmwareJob[]>,
-      cancelFirmwareJob: (jobId) => session.deviceMgmtCancelFirmwareJob(jobId),
+        devices.matchLocalFirmwareBatch(paths, kind) as Promise<readonly LocalMatchResult[]>,
+      enqueueFirmware: (selections) => devices.enqueueFirmware(selections) as Promise<readonly number[]>,
+      firmwareJobs: () => devices.firmwareJobs() as Promise<readonly UnifiedFirmwareJob[]>,
+      cancelFirmwareJob: (jobId) => devices.cancelFirmwareJob(jobId),
       reconcileFirmwareActivation: (jobId) =>
-        session.deviceMgmtReconcileFirmwareActivation(jobId) as Promise<FirmwareJobState>,
-      enterDfu: (target) => session.deviceMgmtEnterDfu(target) as Promise<DeviceActionOutcome>,
-      exitUf2Dfu: (volumeIdentity) => session.deviceMgmtExitUf2Dfu(volumeIdentity) as Promise<FirmwareJobState>,
-      startUf2Batch: (selection) => session.deviceMgmtStartUf2Batch(selection) as Promise<Uf2BatchState>,
-      stopUf2Batch: () => session.deviceMgmtStopUf2Batch(),
-      uf2BatchStatus: () => session.deviceMgmtUf2BatchStatus() as Promise<Uf2BatchState | null>,
-      hasActiveFirmwareJobs: () => Promise.resolve(session.deviceMgmtHasActiveFirmwareJobs()),
+        devices.reconcileFirmwareActivation(jobId) as Promise<FirmwareJobState>,
+      enterDfu: (target) => devices.enterDfu(target) as Promise<DeviceActionOutcome>,
+      exitUf2Dfu: (volumeIdentity) => devices.exitUf2Dfu(volumeIdentity) as Promise<FirmwareJobState>,
+      startUf2Batch: (selection) => devices.startUf2Batch(selection) as Promise<Uf2BatchState>,
+      stopUf2Batch: () => devices.stopUf2Batch(),
+      uf2BatchStatus: () => devices.uf2BatchStatus() as Promise<Uf2BatchState | null>,
+      hasActiveFirmwareJobs: () => Promise.resolve(devices.hasActiveFirmwareJobs()),
     },
-    devTools: caps.developerRawTools
+    devTools: devTools
       ? {
-          queryHidLog: (filter) => session.devToolsQueryHidLog(filter) as Promise<HidLogSnapshot>,
-          exportHidLogRecent: (path) => session.devToolsExportHidLogRecent(path) as Promise<HidLogStats>,
-          startHidLogRecording: (path) => session.devToolsStartHidLogRecording(path),
-          stopHidLogRecording: () => session.devToolsStopHidLogRecording() as Promise<HidLogStats>,
-          listRawCaptureSources: () => session.devToolsListRawCaptureSources() as Promise<readonly RawCaptureSource[]>,
+          queryHidLog: (filter) => devTools.load().then((dt) => dt.queryHidLog(filter)) as Promise<HidLogSnapshot>,
+          exportHidLogRecent: (path) => devTools.load().then((dt) => dt.exportHidLogRecent(path)) as Promise<HidLogStats>,
+          startHidLogRecording: (path) => devTools.load().then((dt) => dt.startHidLogRecording(path)),
+          stopHidLogRecording: () => devTools.load().then((dt) => dt.stopHidLogRecording()) as Promise<HidLogStats>,
+          listRawCaptureSources: () => devTools.load().then((dt) => dt.listRawCaptureSources()) as Promise<readonly RawCaptureSource[]>,
           startRawCapture: (source, target, path) =>
-            session.devToolsStartRawCapture(source, target, path) as Promise<RawCapturePreview>,
-          pollRawCapture: () => session.devToolsPollRawCapture() as Promise<RawCapturePreview>,
-          stopRawCapture: () => session.devToolsStopRawCapture() as Promise<RawCaptureSummary>,
-          loadVqfRecording: (path) => session.devToolsLoadVqfRecording(path) as Promise<VqfReplaySnapshot>,
-          pollVqfReplay: () => session.devToolsPollVqfReplay() as Promise<VqfReplaySnapshot>,
-          selectVqfTrack: (index) => session.devToolsSelectVqfTrack(index) as Promise<VqfReplaySnapshot>,
-          updateVqfSettings: (settings) => session.devToolsUpdateVqfSettings(settings) as Promise<VqfReplaySnapshot>,
-          vqfChartPoints: (maxPoints) => session.devToolsVqfChartPoints(maxPoints) as Promise<readonly VqfChartPoint[]>,
-          vqfDrift: (a?: number, b?: number) => session.devToolsVqfDrift(a ?? null, b ?? null) as Promise<VqfDrift>,
-          importVqfPreset: (path) => session.devToolsImportVqfPreset(path) as Promise<VqfReplaySnapshot>,
-          exportVqfPreset: (path) => session.devToolsExportVqfPreset(path),
-          exportVqfZip: (path) => session.devToolsExportVqfZip(path),
+            devTools.load().then((dt) => dt.startRawCapture(source, target, path)) as Promise<RawCapturePreview>,
+          pollRawCapture: () => devTools.load().then((dt) => dt.pollRawCapture()) as Promise<RawCapturePreview>,
+          stopRawCapture: () => devTools.load().then((dt) => dt.stopRawCapture()) as Promise<RawCaptureSummary>,
+          loadVqfRecording: (path) => devTools.load().then((dt) => dt.loadVqfRecording(path)) as Promise<VqfReplaySnapshot>,
+          pollVqfReplay: () => devTools.load().then((dt) => dt.pollVqfReplay()) as Promise<VqfReplaySnapshot>,
+          selectVqfTrack: (index) => devTools.load().then((dt) => dt.selectVqfTrack(index)) as Promise<VqfReplaySnapshot>,
+          updateVqfSettings: (settings) => devTools.load().then((dt) => dt.updateVqfSettings(settings)) as Promise<VqfReplaySnapshot>,
+          vqfChartPoints: (maxPoints) => devTools.load().then((dt) => dt.vqfChartPoints(maxPoints)) as Promise<readonly VqfChartPoint[]>,
+          vqfDrift: (a?: number, b?: number) => devTools.load().then((dt) => dt.vqfDrift(a ?? null, b ?? null)) as Promise<VqfDrift>,
+          importVqfPreset: (path) => devTools.load().then((dt) => dt.importVqfPreset(path)) as Promise<VqfReplaySnapshot>,
+          exportVqfPreset: (path) => devTools.load().then((dt) => dt.exportVqfPreset(path)),
+          exportVqfZip: (path) => devTools.load().then((dt) => dt.exportVqfZip(path)),
         }
       : undefined,
     onOverview(listener) {
@@ -196,6 +342,14 @@ export function createNativeBridge(
   return {
     bridge,
     session,
-    dispose: () => session.dispose(),
+    devices,
+    devTools,
+    desktopShell,
+    dispose: () => {
+      desktopShell?.dispose();
+      devTools?.dispose();
+      devices.dispose();
+      session.dispose();
+    },
   };
 }

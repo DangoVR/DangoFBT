@@ -32,269 +32,6 @@ use super::ui_state::{UiState, decimate_imu_samples};
 use super::wire::{WireIdentity, WireStatus, overview_json, parse_command, receipt_json};
 
 #[test]
-fn device_inventory_and_actions_preserve_routes_and_per_target_errors() {
-    use dangofbt_host::{
-        ChannelSupport, DeviceAction, DeviceActionError, DeviceActionOutcome,
-        DeviceManagementSnapshot, ReceiverCapabilities, ReceiverManagementSnapshot,
-        TrackerCapabilities, UntrackedDeviceSnapshot,
-    };
-    let snapshot = DeviceManagementSnapshot {
-        receivers: vec![ReceiverManagementSnapshot {
-            serial: "rx1".into(),
-            dongle_id: None,
-            paired_slot_count: None,
-            last_paired: Vec::new(),
-            online: true,
-            firmware_version: None,
-            capabilities: ReceiverCapabilities::slime_nrf_custom(
-                ChannelSupport {
-                    main_hid_out: true,
-                    hid_console: true,
-                    ..Default::default()
-                },
-                16,
-            ),
-            pairing: Default::default(),
-            channel: Default::default(),
-            rssi_scan: Default::default(),
-        }],
-        trackers: vec![],
-        untracked_devices: vec![UntrackedDeviceSnapshot::WiredUsbTracker {
-            identity: "imu".into(),
-            port_id: "COM3".into(),
-            port_gen: 4,
-            capabilities: Box::new(TrackerCapabilities::slime_nrf_usb_direct("COM3", true)),
-        }],
-    };
-    let value = super::device_json(&snapshot).unwrap();
-    let receiver = &value["receivers"][0];
-    assert_eq!(receiver["capabilities"]["family"], "slimeNrfCustom");
-    assert_eq!(receiver["capabilities"]["channels"]["hidConsole"], true);
-    assert_eq!(
-        receiver["capabilities"]["pairing"],
-        json!({"fullBinary":{"maxSlots":16}})
-    );
-    assert_eq!(
-        receiver["channel"],
-        json!({"currentChannel":null, "autoChannel":null, "onlineTrackers":0})
-    );
-    let usb = &value["untrackedDevices"][0]["wiredUsbTracker"];
-    assert_eq!(usb["portGen"], 4);
-    assert_eq!(
-        usb["capabilities"]["calibrations"]["accel18pose"],
-        "available"
-    );
-    assert_eq!(
-        usb["capabilities"]["link"],
-        json!({"directUsb":{"portId":"COM3"}})
-    );
-    assert_eq!(
-        super::device_input::<DeviceManagementSnapshot>(value).unwrap(),
-        snapshot
-    );
-
-    for input in [
-        json!({"receiver":{"receiverSerial":"rx1","action":{"startPairing":{"targetCount":null}}}}),
-        json!({"tracker":{
-            "target":{"wireless":{"receiverSerial":"rx1","slot":2,"rfAddr":[1,2,3,4,5,6],"persistentId":"hid:010203040506"}},
-            "action":{"setGyroSensitivity":{"xCdeg":-1,"yCdeg":2,"zCdeg":0}}
-        }}),
-    ] {
-        let action: DeviceAction = super::device_input(input.clone()).unwrap();
-        assert_eq!(super::device_json(action).unwrap(), input);
-    }
-    let results = json!([
-        {"Ok":"dispatched"}, {"Err":{"busy":{"operation":"wirelessOta"}}},
-        {"Ok":{"womTimeout":{"minutes":17}}}, {"Err":"targetChanged"}
-    ]);
-    let decoded: Vec<Result<DeviceActionOutcome, DeviceActionError>> =
-        super::device_input(results.clone()).unwrap();
-    assert_eq!(decoded[3], Err(DeviceActionError::TargetChanged));
-    assert_eq!(super::device_json(decoded).unwrap(), results);
-}
-
-#[test]
-fn calibration_wire_keeps_the_original_target_and_tracker_evidence() {
-    use dangofbt_host::CalibrationSessionSnapshot;
-
-    let mut value = json!({
-        "sessionId": 4,
-        "target": {"directSerial":{"portId":"COM3","portGen":2,"identity":"imu"}},
-        "kind": {"gyroSensitivity":{"axis":"z","revolutions":3}},
-        "stage": {"running":{"phase":9,"detail":0}},
-        "observing": true,
-        "evidence": {"writeReceipt":true,"trackerAccepted":true,"applied":false,
-                     "storageWarning":false,"details":[]}
-    });
-    for kind in [value["kind"].clone(), json!("accel18Pose")] {
-        value["kind"] = kind;
-        let session: CalibrationSessionSnapshot = super::device_input(value.clone()).unwrap();
-        assert!(session.evidence.tracker_accepted && !session.evidence.applied);
-        assert_eq!(super::device_json(session).unwrap(), value);
-    }
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[test]
-fn usb_inventory_freezes_the_port_generation_until_disconnect() {
-    use super::session_device_mgmt::usb::Inventory;
-    use dangofbt_host::{
-        DeviceManagementSnapshot,
-        serial_console::{SerialDeviceKind, SerialPortInfo},
-    };
-
-    let mut inventory = Inventory::default();
-    let mut inspect = |serial: Option<&str>| {
-        let mut snapshot = DeviceManagementSnapshot::default();
-        let ports = serial
-            .into_iter()
-            .map(|id| SerialPortInfo {
-                id: "COM7".into(),
-                label: "Tracker".into(),
-                vid: Some(0x1209),
-                pid: Some(0x7692),
-                serial_number: Some(id.to_owned()),
-                product: None,
-                kind: SerialDeviceKind::SlimeNrfTracker,
-                commands: vec![],
-            })
-            .collect();
-        inventory.refresh(&mut snapshot, ports);
-        let wire = super::device_json(snapshot).unwrap();
-        wire["untrackedDevices"][0]["wiredUsbTracker"]["portGen"].as_u64()
-    };
-    let first = inspect(Some("imu1")).unwrap();
-    assert_eq!(inspect(Some("imu1")), Some(first));
-    assert_eq!(inspect(None), None);
-    let next = inspect(Some("imu1")).unwrap();
-    assert_ne!(next, first);
-    assert_ne!(inspect(Some("imu2")), Some(next));
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[test]
-fn usb_inventory_excludes_receiver_cdc_without_hiding_direct_trackers() {
-    use super::session_device_mgmt::usb::Inventory;
-    use dangofbt_host::{
-        DeviceManagementSnapshot, ReceiverCapabilities, ReceiverManagementSnapshot,
-        UntrackedDeviceSnapshot,
-        serial_console::{SerialDeviceKind, SerialPortInfo},
-    };
-
-    let mut inventory = Inventory::default();
-    let mut snapshot = DeviceManagementSnapshot::default();
-    snapshot.receivers.push(ReceiverManagementSnapshot {
-        serial: "Rx1".into(),
-        dongle_id: None,
-        paired_slot_count: None,
-        last_paired: Vec::new(),
-        online: true,
-        firmware_version: None,
-        capabilities: ReceiverCapabilities::slime_nrf_custom(Default::default(), 16),
-        pairing: Default::default(),
-        channel: Default::default(),
-        rssi_scan: Default::default(),
-    });
-    let port = |id: &str, serial: &str, product: Option<&str>| SerialPortInfo {
-        id: id.into(),
-        label: id.into(),
-        vid: Some(0x1209),
-        pid: Some(0x7692),
-        serial_number: Some(serial.into()),
-        product: product.map(str::to_owned),
-        kind: SerialDeviceKind::SlimeNrfTracker,
-        commands: vec![],
-    };
-    inventory.refresh(
-        &mut snapshot,
-        vec![
-            port("COM1", "rx1", None),
-            port("COM2", "rx2", Some("Dawn Tracker nRF Receiver 2")),
-            port("COM3", "imu", Some("SlimeNRF Tracker nRF52840 Dongle")),
-            port("COM4", "imu2", None),
-        ],
-    );
-    let wired: Vec<_> = snapshot
-        .untracked_devices
-        .iter()
-        .map(|device| {
-            let UntrackedDeviceSnapshot::WiredUsbTracker { port_id, .. } = device else {
-                panic!("unexpected USB device")
-            };
-            port_id.as_ref()
-        })
-        .collect();
-    assert_eq!(wired, ["COM3", "COM4"]);
-
-    snapshot.untracked_devices.clear();
-    snapshot.receivers[0].online = false;
-    inventory.refresh(&mut snapshot, vec![port("COM1", "rx1", None)]);
-    assert!(
-        matches!(snapshot.untracked_devices.as_slice(), [UntrackedDeviceSnapshot::WiredUsbTracker { port_id, .. }] if &**port_id == "COM1")
-    );
-}
-
-#[test]
-fn discard_firmware_image_reports_a_detached_engine() {
-    use std::task::{Context, Poll, Waker};
-    let config = TestConfigDir::new();
-    let session = nsh_core::element::Instance::new(config.session());
-    let discard =
-        DangoFbtEngineSession::device_mgmt_discard_firmware_image(session, "firmware-1".into());
-    assert_eq!(
-        std::pin::pin!(discard).poll(&mut Context::from_waker(Waker::noop())),
-        Poll::Ready(Err("engine not attached".into()))
-    );
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[test]
-fn direct_tcal_busy_port_is_a_pre_dispatch_error() {
-    use super::session_device_mgmt::usb::open_error;
-    use dangofbt_host::{DeviceActionError, DeviceOperation};
-
-    for reason in [
-        "cannot open COM2: Access is denied. (os error 5)",
-        "cannot open COM2: Sharing violation (os error 32)",
-        "cannot open /dev/ttyACM0: Device or resource busy",
-        "cannot open /dev/ttyACM0: Resource temporarily unavailable",
-    ] {
-        assert_eq!(
-            open_error(reason.into()),
-            DeviceActionError::Busy {
-                operation: DeviceOperation::DeviceAction,
-            }
-        );
-    }
-    assert_eq!(
-        open_error("serial port COM2 is not available".into()),
-        DeviceActionError::NotConnected
-    );
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[test]
-fn thermal_dump_wire_contains_signed_samples_fit_bands_and_statistics() {
-    use dangofbt_host::ThermalDumpAnalysisSnapshot;
-    let text = include_str!(
-        "../../../../crates/dangofbt-slimenrf-recording/src/thermal_dump/fixtures/signed_sparse.txt"
-    );
-    let value = super::device_json(ThermalDumpAnalysisSnapshot::parse_text(text).unwrap()).unwrap();
-    assert_eq!(value["temperatureRangeC"], json!([-12.5, 9.5]));
-    assert_eq!(value["slotIndices"], json!([3, 7, 14, 28, 51, 69]));
-    assert_eq!(value["axes"].as_array().unwrap().len(), 3);
-    let z = &value["axes"][2];
-    assert_eq!(z["raw"][0], json!([-12.5, -0.02]));
-    assert_eq!(z["mlsBand"][0].as_array().unwrap().len(), 3);
-    assert!((z["statistics"]["linearSlope"].as_f64().unwrap() - 0.002).abs() < 1e-12);
-    assert!(z["statistics"]["adjacentSlopeRange"].is_array());
-    assert_eq!(
-        serde_json::from_str::<JsonValue>(&value.to_string()).unwrap()["slotIndices"],
-        value["slotIndices"]
-    );
-}
-
-#[test]
 fn app_update_blocker_tracks_a_unified_firmware_job_until_shutdown() {
     use dangofbt_domain::{ChannelIndex, IngressEvent, LiveChannel, TransportOrigin};
     use dangofbt_host::{FirmwareMethod, HostOptions, RunningServer, esp_ota::OTA_PORT};
@@ -376,14 +113,14 @@ fn app_update_blocker_tracks_a_unified_firmware_job_until_shutdown() {
         .unwrap();
     let (_, sender) = peer.recv_from(&mut [0; 128]).unwrap();
     assert_eq!(hub.jobs()[0].id, ids[0]);
-    assert!(session.device_mgmt_has_active_firmware_jobs());
+    assert!(engine.has_active_firmware_jobs());
     assert_eq!(
         session.app_update_activity_blockers()["firmwareFlashing"],
         true
     );
     peer.send_to(b"REJECT", sender).unwrap();
     server.shutdown().unwrap();
-    assert!(!session.device_mgmt_has_active_firmware_jobs());
+    assert!(!engine.has_active_firmware_jobs());
     assert_eq!(
         session.app_update_activity_blockers()["firmwareFlashing"],
         false
@@ -2237,98 +1974,6 @@ fn maps_platform_locale_names_to_bundled_catalogues() {
 }
 
 #[test]
-fn firmware_selection_preserves_the_frozen_candidate_and_job_progress() {
-    use super::session_device_mgmt::{FirmwareSelection, unified_job_json};
-    use dangofbt_host::{
-        FirmwareCandidateSnapshot, FirmwareJobState, FirmwareMethod, FirmwareTarget,
-        FirmwareUpdateKind, FrozenTrackerTarget, UnifiedFirmwareJob,
-    };
-
-    let candidate = FirmwareCandidateSnapshot {
-        target: FirmwareTarget::Tracker(FrozenTrackerTarget::Wireless {
-            receiver_serial: "rx-1".into(),
-            slot: 4,
-            rf_addr: [1, 2, 3, 4, 5, 6],
-            persistent_id: "radio-1".into(),
-        }),
-        method: FirmwareMethod::EsbOta,
-        kind: FirmwareUpdateKind::Application,
-        board_id: Some("board-1".into()),
-        current_version: None,
-        firmware_date: Some("2026-12-23".into()),
-        build_time: Some("16:30:42".into()),
-        bootloader_type: Some("UF2".into()),
-        bootloader_version: Some("0.11.0".into()),
-        firmware_size: Some(262_144),
-    };
-    let wire = json!({
-        "target": {"tracker": {"wireless": {
-            "receiverSerial": "rx-1", "slot": 4, "rfAddr": [1, 2, 3, 4, 5, 6],
-            "persistentId": "radio-1"
-        }}},
-        "method": "esbOta", "kind": "application", "boardId": "board-1",
-        "currentVersion": null, "firmwareDate": "2026-12-23", "buildTime": "16:30:42",
-        "bootloaderType": "UF2", "bootloaderVersion": "0.11.0", "firmwareSize": 262144
-    });
-    assert_eq!(super::device_json(&candidate).unwrap(), wire);
-    let selection: FirmwareSelection = super::device_input(json!({
-        "candidate": wire, "imageRef": "staged-3"
-    }))
-    .unwrap();
-    assert_eq!(selection.candidate, candidate);
-    assert_eq!(selection.image_ref, "staged-3");
-
-    let job = UnifiedFirmwareJob {
-        id: 42,
-        candidate: selection.candidate,
-        state: FirmwareJobState::Transferring {
-            percent: None,
-            bytes_written: 128,
-            total_bytes: None,
-        },
-    };
-    assert_eq!(
-        unified_job_json(&job),
-        json!({
-            "id": 42, "candidate": wire,
-            "state": {"transferring": {"percent": null, "bytesWritten": 128, "totalBytes": null}}
-        })
-    );
-}
-
-#[test]
-fn firmware_channels_and_continuous_uf2_outcomes_match_the_bridge() {
-    use super::session_device_mgmt::{FirmwareChannel, uf2_batch_json};
-    use dangofbt_host::{FirmwareJobState, SourceChannel};
-
-    for (value, channel) in [
-        ("release", SourceChannel::Release),
-        ("trackerCi", SourceChannel::TrackerCi),
-        ("receiverCi", SourceChannel::ReceiverCi),
-        ("bootloaderRelease", SourceChannel::BootloaderRelease),
-        ("bootloaderCi", SourceChannel::BootloaderCi),
-    ] {
-        let parsed: FirmwareChannel = super::device_input(json!(value)).unwrap();
-        assert_eq!(parsed.0, channel);
-        assert_eq!(super::device_json(parsed).unwrap(), value);
-    }
-    assert_eq!(
-        uf2_batch_json(FirmwareJobState::Transferring {
-            percent: Some(100),
-            bytes_written: 512,
-            total_bytes: Some(512),
-        }),
-        json!({"active": true, "state": {"transferring": {
-            "percent": 100, "bytesWritten": 512, "totalBytes": 512
-        }}})
-    );
-    assert_eq!(
-        uf2_batch_json(FirmwareJobState::Uf2CopyUnconfirmed),
-        json!({"active": false, "state": "uf2CopyUnconfirmed"})
-    );
-}
-
-#[test]
 fn serializes_all_command_receipts() {
     assert_eq!(
         receipt_json(CommandReceipt::Applied {
@@ -2458,221 +2103,6 @@ fn external_pause_and_resume_commands_publish_tracking_paused_in_overview_json()
     drop(events);
 
     server.shutdown().unwrap();
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod dev_tools_wire {
-    use super::super::session_dev_tools::desktop::{
-        HidLogFilter, RawCaptureSource, RawTarget, capture_stop_error, open_recording,
-        raw_route_serial, read_error,
-    };
-    use super::super::{device_input, device_json};
-    use dangofbt_host::{
-        HidLogBus, HidLogCategory, HidLogDirection, HidLogService, HidLogSource, RawCaptureTarget,
-        VqfReplaySession, VqfSettings,
-    };
-    use serde_json::json;
-    use std::{path::Path, sync::Arc};
-
-    #[test]
-    fn hid_log_filter_and_snapshot_keep_packet_identity() {
-        let bus = Arc::new(HidLogBus::new());
-        let service = HidLogService::new(Arc::clone(&bus));
-        let source = HidLogSource::raw(Some("rx"), None);
-        for slot in [1, 2] {
-            bus.record_report(
-                source.clone(),
-                HidLogDirection::In,
-                &[0x10, slot, 0xaf],
-                None,
-            );
-        }
-        let mut input = json!({
-            "receiverSerial": "rx", "trackerSlot": 2, "category": "pose",
-            "direction": "in", "afterSeq": 0, "limit": 5
-        });
-        let filter: HidLogFilter = device_input(input.clone()).unwrap();
-        assert_eq!(device_json(&filter).unwrap(), input);
-        let page = device_json(service.snapshot(filter.query())).unwrap();
-        let row = &page["entries"][0];
-        assert_eq!(page["entries"].as_array().unwrap().len(), 1);
-        assert_eq!(page["total"], 2);
-        assert_eq!(page["recording"], false);
-        assert_eq!(row["seq"], 2);
-        assert_eq!(row["receiverSerial"], "rx");
-        assert_eq!(row["interface"], "raw");
-        assert_eq!(row["direction"], "in");
-        assert_eq!(row["hex"], "10 02 AF");
-        assert_eq!(row.get("error"), Some(&json!(null)));
-        assert!(row["elapsedUs"].is_number() && row["connectionId"].is_number());
-        assert_eq!(
-            row["summaries"],
-            json!([{"category":"pose", "trackerSlot":2}])
-        );
-
-        input["category"] = json!("commandAck");
-        input["direction"] = json!(null);
-        let filter: HidLogFilter = device_input(input.clone()).unwrap();
-        assert_eq!(filter.query().category, Some(HidLogCategory::CommandAck));
-        assert_eq!(device_json(filter).unwrap(), input);
-        input["category"] = json!("command_ack");
-        assert!(device_input::<HidLogFilter>(input).is_err());
-    }
-
-    #[test]
-    fn raw_capture_requires_a_live_writable_binary_receiver_and_preserves_its_key() {
-        let mut route = dangofbt_host::ReceiverControlSnapshot {
-            serial: "RxAb12".into(),
-            protocol_version: Some(2),
-            input_only: false,
-            usb_ids: Some((0x1209, 0x7690)),
-            product: None,
-            remote_forwarded: false,
-            binary_cmd_supported: Some(true),
-            tracker_events_supported: false,
-            paired_trackers: vec![],
-        };
-        let matches = |route: &dangofbt_host::ReceiverControlSnapshot| {
-            raw_route_serial(std::slice::from_ref(route), " rxab12 ") == Some("RxAb12")
-        };
-        assert!(matches(&route));
-        assert_eq!(raw_route_serial(&[], "RxAb12"), None);
-        assert_eq!(
-            raw_route_serial(std::slice::from_ref(&route), "other"),
-            None
-        );
-        for version in [None, Some(3)] {
-            route.protocol_version = version;
-            assert!(!matches(&route));
-        }
-        route.protocol_version = Some(2);
-        route.input_only = true;
-        assert!(!matches(&route));
-        route.input_only = false;
-        for supported in [None, Some(false)] {
-            route.binary_cmd_supported = supported;
-            assert!(!matches(&route));
-        }
-        route.binary_cmd_supported = Some(true);
-        route.usb_ids = Some((0x1209, 0x7692));
-        assert!(!matches(&route));
-        route.product = Some("SlimeNRF Receiver".into());
-        assert!(matches(&route));
-    }
-
-    #[test]
-    fn raw_disconnect_distinguishes_reader_failure_from_a_failed_file_sync() {
-        let disconnect = std::io::Error::other("USB disconnected");
-        let error = capture_stop_error(read_error(disconnect).to_string());
-        assert!(error.contains("Recording saved"));
-        assert!(error.ends_with("USB disconnected"));
-        let io = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
-        let sync = io.to_string();
-        assert!(capture_stop_error(read_error(io).to_string()).contains("Recording saved"));
-        assert_eq!(capture_stop_error(sync.clone()), sync);
-    }
-
-    #[test]
-    fn raw_stop_reports_finalized_command_failures_without_relabeling_io_errors() {
-        for error in [
-            "CollectStop rejected: Busy",
-            "CollectBatchStop: timeout; USB disconnected",
-        ] {
-            let message = capture_stop_error(error.into());
-            assert!(message.contains("Recording saved"));
-            assert!(message.ends_with(error));
-        }
-        for error in [
-            "No space left on device",
-            "Raw capture worker panicked",
-            "USB disconnected",
-        ] {
-            assert_eq!(capture_stop_error(error.into()), error);
-        }
-    }
-
-    #[test]
-    fn raw_sources_and_targets_keep_serial_and_external_tags() {
-        for transport in ["hid", "cdc"] {
-            let source = json!({"transport":transport, "serial":"RX-a7"});
-            let parsed: RawCaptureSource = device_input(source.clone()).unwrap();
-            assert_eq!(device_json(parsed).unwrap(), source);
-        }
-        for input in [json!({"single":2}), json!({"allPaired":{"rateHz":100}})] {
-            let target: RawTarget = device_input(input.clone()).unwrap();
-            assert_eq!(device_json(&target).unwrap(), input);
-            match RawCaptureTarget::try_from(target).unwrap() {
-                RawCaptureTarget::Single(slot) => assert_eq!(input["single"], slot.get()),
-                RawCaptureTarget::AllPaired { rate_hz } => {
-                    assert_eq!(input["allPaired"]["rateHz"], rate_hz);
-                }
-            }
-        }
-        let invalid: RawTarget = device_input(json!({"single":255})).unwrap();
-        assert!(RawCaptureTarget::try_from(invalid).is_err());
-        assert!(device_input::<RawTarget>(json!({"allPaired":{"rate_hz":100}})).is_err());
-    }
-
-    fn recording_path() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../crates/dangofbt-slimenrf-recording/src/capture/fixtures/decimated_excerpt.csv",
-        )
-    }
-
-    #[test]
-    fn vqf_recording_replacement_waits_for_zip_export() {
-        let path = recording_path();
-        let mut replay = open_recording(None, &path).unwrap();
-        replay.wait().unwrap();
-        let directory = super::TestConfigDir::new();
-        let zip = directory.0.join("recording.zip");
-        let exporting = dangofbt_host::VqfReplaySnapshot {
-            exporting: true,
-            ..replay.snapshot()
-        };
-        assert_eq!(
-            open_recording(Some(exporting), &path).unwrap_err(),
-            "VQF export is in progress"
-        );
-        replay.export_csv_zip(&zip).unwrap();
-        replay.wait_export().unwrap();
-        let mut replacement = open_recording(Some(replay.snapshot()), &zip).unwrap();
-        replacement.wait().unwrap();
-        assert_eq!(replacement.snapshot().tracks[0].samples, 4);
-    }
-
-    #[test]
-    fn vqf_recording_round_trips_nested_settings_and_nullable_drift() {
-        let mut replay = VqfReplaySession::open(&recording_path()).unwrap();
-        replay.wait().unwrap();
-        let mut settings = device_json(replay.settings()).unwrap();
-        settings["gyroMode"] = json!("bias");
-        settings["preset"]["params"]["tauAcc"] = json!(2.5);
-        settings["preset"]["params"]["restBiasEstEnabled"] = json!(false);
-        let parsed: VqfSettings = device_input(settings.clone()).unwrap();
-        assert_eq!(parsed.preset.params.tau_acc, 2.5);
-        assert!(!parsed.preset.params.rest_bias_est_enabled);
-        replay.set_settings(parsed).unwrap();
-        replay.wait().unwrap();
-        let snapshot = device_json(replay.snapshot()).unwrap();
-        assert_eq!(snapshot["settings"], settings);
-        assert_eq!(snapshot["settings"]["mode9d"], false);
-        assert_eq!(snapshot["settings"].get("gyroRateHz"), Some(&json!(null)));
-        assert_eq!(snapshot["progressPermille"], 1000);
-        assert_eq!(snapshot["effectiveGyroMode"], "bias");
-        assert_eq!(snapshot["activeTrack"], 0);
-        assert_eq!(snapshot["tracks"][0]["samples"], 4);
-        assert!(snapshot["tracks"][0].get("rfAddress").is_some());
-        assert_eq!(snapshot["has9d"], false);
-        assert!(snapshot["autoAbError"].is_string());
-        let drift = device_json(replay.interval(0, 3).unwrap()).unwrap();
-        assert_eq!(drift["a"], 0);
-        assert_eq!(drift["b"], 3);
-        assert!(drift["durationS"].as_f64().unwrap() > 0.0);
-        assert!(drift["drift6Deg"].is_number() && drift["rate6DegMin"].is_number());
-        assert_eq!(drift.get("drift9Deg"), Some(&json!(null)));
-        assert_eq!(drift.get("rate9DegMin"), Some(&json!(null)));
-    }
 }
 
 #[test]
@@ -3196,4 +2626,159 @@ fn hid_console_status_counts_offline_lines_without_returning_the_history() {
         foreground.lines[0].event,
         Some(SerialSystemEvent::PausedForTool)
     );
+}
+
+#[test]
+fn detached_overview_listener_survives_retry_startup_supports_stop_and_polls_continuously() {
+    use std::future::Future;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use dangofbt_host::{HostOptions, RunningServer};
+
+    use super::session_maintenance::run_overview_poll_loop;
+    use super::ui_state::OverviewListener;
+
+    struct CountingWaker(AtomicUsize);
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    assert!(!session.is_attached());
+
+    let events1 = Arc::new(Mutex::new(Vec::<JsonValue>::new()));
+    let sink1 = Arc::clone(&events1);
+    let stop1 =
+        session.subscribe_overview_listener(OverviewListener::Test(Box::new(move |delta| {
+            sink1.lock().unwrap().push(delta);
+        })));
+
+    let events2 = Arc::new(Mutex::new(Vec::<JsonValue>::new()));
+    let sink2 = Arc::clone(&events2);
+    let stop2 =
+        session.subscribe_overview_listener(OverviewListener::Test(Box::new(move |delta| {
+            sink2.lock().unwrap().push(delta);
+        })));
+
+    assert_eq!(events1.lock().unwrap().len(), 1);
+    assert_eq!(events1.lock().unwrap()[0]["initial"], true);
+    assert_eq!(events2.lock().unwrap().len(), 1);
+    assert_eq!(events2.lock().unwrap()[0]["initial"], true);
+    assert!(session.overview.borrow().has_observers());
+    assert_eq!(session.overview.borrow().poll_interval(), None);
+
+    // Dropping Stop while detached unsubscribes listener 1 without dropping listener 2.
+    drop(stop1);
+    assert_eq!(session.overview.borrow().listeners.len(), 1);
+
+    // Start the overview poll loop while detached and verify it parks cleanly with no timer spin.
+    session.overview.borrow_mut().poll_running = true;
+    let wakes = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wakes));
+    let mut cx = Context::from_waker(&waker);
+    let mut poll_loop = std::pin::pin!(run_overview_poll_loop(Rc::downgrade(&session.overview)));
+    assert_eq!(poll_loop.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
+
+    // Simulate retryStartup succeeding with a live host.
+    let server = RunningServer::start(HostOptions {
+        config_dir: directory.0.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: false,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+
+    session.attach_engine_bridge(engine.clone());
+    assert!(session.is_attached());
+    assert!(
+        wakes.0.load(Ordering::SeqCst) >= 1,
+        "attaching the live bridge must wake the overview poll loop immediately"
+    );
+    assert!(
+        session.overview.borrow().poll_interval().is_some(),
+        "poll loop must switch to continuous cadence after retryStartup attaches"
+    );
+    assert_eq!(
+        events1.lock().unwrap().len(),
+        1,
+        "stopped detached listener must not receive post-attach updates"
+    );
+    assert_eq!(events2.lock().unwrap().len(), 2);
+    assert_eq!(events2.lock().unwrap()[1]["initial"], true);
+    assert!(events2.lock().unwrap()[1]["revisions"].is_object());
+
+    // Subsequent engine changes and SteamVR exits must continue delivering through polls.
+    engine
+        .submit(Command::SetPauseTracking(true))
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    engine.core().bump_steamvr_exit_generation();
+    session.overview.borrow_mut().poll(true);
+
+    let received2 = events2.lock().unwrap();
+    assert_eq!(received2.len(), 3);
+    assert_eq!(received2[2]["initial"], false);
+    assert_eq!(received2[2]["trackingPaused"], true);
+    assert_eq!(session.ui.borrow().steamvr_exit_seq, 1);
+    drop(received2);
+
+    drop(stop2);
+    assert!(!session.overview.borrow().has_observers());
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn detached_overview_poll_loop_exits_cleanly_when_last_stop_drops() {
+    use std::future::Future;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use super::session_maintenance::run_overview_poll_loop;
+    use super::ui_state::OverviewListener;
+
+    struct CountingWaker(AtomicUsize);
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    let stop = session.subscribe_overview_listener(OverviewListener::Test(Box::new(|_| {})));
+    session.overview.borrow_mut().poll_running = true;
+
+    let wakes = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wakes));
+    let mut cx = Context::from_waker(&waker);
+    let mut poll_loop = std::pin::pin!(run_overview_poll_loop(Rc::downgrade(&session.overview)));
+
+    assert_eq!(poll_loop.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
+
+    drop(stop);
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    assert_eq!(poll_loop.as_mut().poll(&mut cx), Poll::Ready(()));
+    assert!(!session.overview.borrow().poll_running);
 }

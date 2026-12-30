@@ -1,8 +1,7 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use dangofbt_domain::{Command, CommandReceipt};
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use dangofbt_host::DiscordActivity;
 use dangofbt_host::{
     BindingsProviderCommand, BindingsProviderState, ConnectionEventReason, LogLevel,
     external_logs_fingerprint, install_local_crash_hook, list_external_log_files, list_log_files,
@@ -11,14 +10,15 @@ use dangofbt_host::{
 use dangofbt_host_core::RetryState;
 use dangofbt_native_core::hooks;
 use dangofbt_native_core::runtime_singleton::{
-    config_dir, retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
+    config_dir, discover_app_directory, discover_maintenance_tools_launcher,
+    retry_shared_engine_handle, shared_engine_handle, shutdown_runtime,
 };
 use dangofbt_state::ConfigStore;
 use nsh_core::JsonValue;
 use nsh_core::element::{CallCx, Callback, Instance, Stop, blocking};
 use serde_json::{Map, json};
 
-use crate::engine_bridge::{EngineBridge, OverviewDelta};
+use crate::engine_bridge::EngineBridge;
 
 use super::DangoFbtEngineSession;
 use super::config_backup::{
@@ -26,15 +26,13 @@ use super::config_backup::{
     import_backup_bytes, import_backup_file, inspect_backup_bytes, inspect_backup_file,
     recover_unfinished_import_journals,
 };
-use super::os_dialogs::{
-    discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
-    open_file_in_os,
+use super::ui_state::{
+    CHECKLIST_NAMES, OverviewListener, OverviewListeners, UiCommand, overview_rate, sleep_or_wake,
 };
-use super::ui_state::{CHECKLIST_NAMES, UiCommand, overview_rate, sleep_or_wake};
-use super::wire::{WireTrackerKey, overview_json, parse_command, receipt_json, wire_object};
+use super::wire::{WireTrackerKey, parse_command, receipt_json, wire_object};
 
 #[cfg(target_os = "linux")]
-use super::os_dialogs::has_tracker_udev_rules_in;
+use super::ui_state::has_tracker_udev_rules_in_dirs;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const LEGACY_ANNOUNCEMENTS_STATE_FILE: &str = "announcements-state.json";
@@ -177,6 +175,44 @@ fn tools_maintenance_json() -> JsonValue {
     })
 }
 
+pub(super) async fn run_overview_poll_loop(
+    task_overview: std::rc::Weak<RefCell<OverviewListeners>>,
+) {
+    loop {
+        let (interval, wake, seq, save) = {
+            let Some(overview) = task_overview.upgrade() else {
+                break;
+            };
+            let mut overview = overview.borrow_mut();
+            if !overview.has_observers() {
+                overview.poll_running = false;
+                break;
+            }
+            overview.poll(false);
+            let wake = Rc::clone(&overview.poll_wake);
+            let seq = wake.borrow().seq;
+            (
+                overview.poll_interval(),
+                wake,
+                seq,
+                overview.firmware.take_save(),
+            )
+        };
+        if let Some(save) = save
+            && let Err(error) = blocking(save).await
+            && let Some(listeners) = task_overview.upgrade()
+            && let Some(engine) = listeners.borrow().bridge.engine()
+        {
+            engine.push_log(
+                LogLevel::Warn,
+                "hid",
+                format!("Could not save firmware information: {error}"),
+            );
+        }
+        sleep_or_wake(interval, &wake, seq).await;
+    }
+}
+
 impl DangoFbtEngineSession {
     pub(super) fn new_impl() -> Self {
         let dir = config_dir();
@@ -195,25 +231,22 @@ impl DangoFbtEngineSession {
             .and_then(|failure| serde_json::to_value(failure).ok())
     }
 
+    pub(super) fn attach_engine_bridge(&mut self, engine: dangofbt_host::EngineHandle) {
+        let mut bridge = EngineBridge::new(engine);
+        bridge.set_rate(overview_rate(
+            self.ui.borrow().fast_mode,
+            self.window_visible,
+            self.window_focused,
+        ));
+        self.startup_error = None;
+        self.overview.borrow_mut().attach_bridge(bridge);
+    }
+
     pub(super) fn retry_startup_impl(&mut self) -> Option<JsonValue> {
         let _ = recover_unfinished_import_journals(self.config.directory());
         match retry_shared_engine_handle() {
             Ok(engine) => {
-                let mut bridge = EngineBridge::new(engine);
-                bridge.set_rate(overview_rate(
-                    self.ui.borrow().fast_mode,
-                    self.window_visible,
-                    self.window_focused,
-                ));
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                self.discord
-                    .set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
-                {
-                    let mut overview = self.overview.borrow_mut();
-                    overview.bridge = bridge;
-                    overview.poll(true);
-                }
-                self.startup_error = None;
+                self.attach_engine_bridge(engine);
                 None
             }
             Err(failure) => {
@@ -253,29 +286,25 @@ impl DangoFbtEngineSession {
             .map_err(|error| error.to_string())?
     }
 
+    pub(super) fn subscribe_overview_listener(&mut self, listener: OverviewListener) -> Stop {
+        let id = self.listener_id();
+        self.overview.borrow_mut().subscribe(id, listener);
+        let overview = Rc::downgrade(&self.overview);
+        Stop::new(move || {
+            if let Some(overview) = overview.upgrade() {
+                overview.borrow_mut().unsubscribe(id);
+            }
+        })
+    }
+
     pub(super) fn on_overview_impl(
         &mut self,
         listener: Callback<JsonValue>,
         cx: CallCx<'_>,
     ) -> Stop {
-        if !self.is_attached() {
-            let baseline = OverviewDelta {
-                initial: true,
-                ..Default::default()
-            };
-            listener.post(overview_json(&baseline));
-            return Stop::default();
-        }
-
-        let id = self.listener_id();
-        self.overview.borrow_mut().subscribe(id, listener);
+        let stop = self.subscribe_overview_listener(OverviewListener::Callback(listener));
         self.ensure_overview_poll(cx);
-        let overview = Rc::downgrade(&self.overview);
-        Stop::new(move || {
-            if let Some(overview) = overview.upgrade() {
-                overview.borrow_mut().listeners.remove(&id);
-            }
-        })
+        stop
     }
 
     pub(super) fn ensure_overview_poll(&self, cx: CallCx<'_>) {
@@ -290,41 +319,7 @@ impl DangoFbtEngineSession {
         };
         if should_spawn {
             let task_overview = Rc::downgrade(&self.overview);
-            cx.start(async move {
-                loop {
-                    let (interval, wake, seq, save) = {
-                        let Some(overview) = task_overview.upgrade() else {
-                            break;
-                        };
-                        let mut overview = overview.borrow_mut();
-                        if !overview.has_observers() {
-                            overview.poll_running = false;
-                            break;
-                        }
-                        overview.poll(false);
-                        let wake = Rc::clone(&overview.poll_wake);
-                        let seq = wake.borrow().seq;
-                        (
-                            overview.interval(),
-                            wake,
-                            seq,
-                            overview.firmware.take_save(),
-                        )
-                    };
-                    if let Some(save) = save
-                        && let Err(error) = blocking(save).await
-                        && let Some(listeners) = task_overview.upgrade()
-                        && let Some(engine) = listeners.borrow().bridge.engine()
-                    {
-                        engine.push_log(
-                            LogLevel::Warn,
-                            "hid",
-                            format!("Could not save firmware information: {error}"),
-                        );
-                    }
-                    sleep_or_wake(interval, &wake, seq).await;
-                }
-            });
+            cx.start(run_overview_poll_loop(task_overview));
         }
     }
 
@@ -533,11 +528,6 @@ impl DangoFbtEngineSession {
         ))
     }
 
-    pub(super) fn open_logs_directory_impl(&self) -> Result<(), String> {
-        let logs_dir = self.config.directory().join("logs");
-        open_directory_in_os(&logs_dir)
-    }
-
     pub(super) fn export_logs_impl(&self, min_level: Option<String>) -> Result<String, String> {
         let overview = self.overview.borrow();
         let engine = overview.bridge.engine().ok_or("engine not attached")?;
@@ -724,18 +714,6 @@ impl DangoFbtEngineSession {
         .map_err(|err| err.to_string())?
     }
 
-    pub(super) fn open_app_directory_impl(&self) -> Result<(), String> {
-        let dir = discover_app_directory()
-            .ok_or_else(|| "could not determine application directory".to_owned())?;
-        open_directory_in_os(&dir)
-    }
-
-    pub(super) fn open_maintenance_tools_impl(&self) -> Result<(), String> {
-        let launcher = discover_maintenance_tools_launcher()
-            .ok_or_else(|| "maintenance tools script not found alongside application".to_owned())?;
-        open_file_in_os(&launcher)
-    }
-
     pub(super) async fn export_config_backup_bytes_impl(
         this: Instance<Self>,
         include_media: bool,
@@ -877,56 +855,13 @@ impl DangoFbtEngineSession {
         Ok(Self::finish_config_backup_import(&this, outcome))
     }
 
-    pub(super) fn sync_discord_presence_impl(&self, enabled: bool, activity: Option<String>) {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            if !enabled || !self.is_attached() {
-                self.discord.set_activity(None);
-                return;
-            }
-            let logs = self
-                .overview
-                .borrow()
-                .bridge
-                .engine()
-                .map(|e| e.log_buffer());
-            self.discord.set_log_buffer(logs);
-            let text = activity.unwrap_or_default();
-            self.discord.set_activity(Some(DiscordActivity {
-                state_text: text,
-                large_image_text: format!(
-                    "{} {}",
-                    env!("DANGOFBT_APP_NAME"),
-                    env!("DANGOFBT_APP_VERSION")
-                ),
-            }));
-        }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let _ = (enabled, activity);
-    }
-
-    pub(super) fn poll_gamepad_actions_impl(&self) -> Vec<String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            let Ok(mut poller) = self.gamepad.lock() else {
-                return Vec::new();
-            };
-            poller
-                .poll()
-                .into_iter()
-                .map(|action| action.as_str().to_owned())
-                .collect()
-        }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        Vec::new()
-    }
-
     pub(super) fn check_linux_udev_rules_impl(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            has_tracker_udev_rules_in(&[
+            has_tracker_udev_rules_in_dirs(&[
                 std::path::Path::new("/etc/udev/rules.d"),
                 std::path::Path::new("/usr/lib/udev/rules.d"),
+                std::path::Path::new("/lib/udev/rules.d"),
             ])
         }
         #[cfg(not(target_os = "linux"))]

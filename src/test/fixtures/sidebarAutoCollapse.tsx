@@ -1,4 +1,4 @@
-import { DangoFbtEngineSession, NativeI18n } from "dangofbt-native";
+import { NativeI18n } from "dangofbt-native";
 import { computed, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
@@ -114,7 +114,11 @@ function SidebarAutoCollapseFixture() {
           </View>
         )}
       >
-        <RecordingsPage session={motion} router={router} openDirectory={(path) => DangoFbtEngineSession.openRecordingDirectory(path)} />
+        <RecordingsPage session={motion} router={router} openDirectory={async (path) => {
+          const { DesktopShellSession } = await import("dangofbt-desktop-nshm");
+          using shell = new DesktopShellSession();
+          await shell.revealRecordingDirectory(path);
+        }} />
       </If>
     </MainLayout>
   );
