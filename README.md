@@ -155,7 +155,13 @@ Open **Recordings** in the sidebar or under **More**, then select **Start record
 
 Pause on a movement and choose **General proportions** or a saved avatar under **Game proportions**. The pink skeleton shows how those proportions fit the recorded pose, and the solid points include the current wearer's binding offsets. Compare two choices on the same frame, or select **Original** to view the physical pose alone. Replay previews do not change your live tracking settings.
 
-Recordings and clips omit personal names, local paths, and avatar IDs, but movement and body measurements can still identify someone. Get permission before sharing. Use BVH export for animation software.
+Recordings and clips omit personal names, local paths, and avatar IDs, but movement and body measurements can still identify someone. Get permission before sharing.
+
+### BVH export and VMC streaming
+
+For animation software, open **Settings → Mocap and VMC** and choose **Record BVH**. Set a default directory or choose a file each time. You can stop the recording here, on the Home sidebar, or in VR mode. Changing the directory affects the next recording.
+
+Enable **Mocap mode** to estimate movement when no head position is available. Measured head positions take priority. BVH and VMC work independently with either source. For seated streaming, leave hip anchoring on. Turn it off to send movement to VMC. This setting does not affect the BVH file.
 
 ## Linux Flatpak
 

@@ -21,6 +21,12 @@ suffixes:
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings → Mocap and VMC** now brings together mocap positioning, BVH recording and VMC
+  streaming. The BVH folder moved here from Behaviour. You can start and stop the same recording
+  from Settings, Home or VR mode. New folders are created on the first recording.
+
 ## [26.12.0-beta.9] - 2026-12-30
 
 ### Added
