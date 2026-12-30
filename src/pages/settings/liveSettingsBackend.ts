@@ -1,7 +1,14 @@
 import { cleanup, computed, effect, Picker, signal, untracked } from "nsh";
+import type { ExtensionInfo } from "nsh/extensions";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import { defaultHomeLayout } from "../../lib/platformCapabilities";
+import {
+  installHostExtension,
+  refreshLoadedNshExtensions,
+  uninstallHostExtension,
+  type NshExtensionActivation,
+} from "../../lib/plugins";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
 import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
 import {
@@ -15,10 +22,10 @@ import {
   type ConnectionEventItem,
   type ConnectionEventReason,
   type ConnectionHealthSnapshot,
+  type DisabledExtensionEntry,
   type DriverFallbackPatch,
   type DriverFallbackStatus,
   type ExtensionPackageInfo,
-  type ExtensionStoreEntry,
   type FootOutputAnchor,
   type GameOffsets,
   type GameOffsetEdit,
@@ -142,17 +149,20 @@ export interface NativeSettingsAdapter {
   bindingsProviderAction?(action: "start" | "stop" | "restart" | "disable"): void | Promise<void>;
   openAppDirectory?(): void | Promise<void>;
   openMaintenanceTools?(): void | Promise<void>;
-  listExtensionStore?(): unknown;
-  setExtensionDisabled?(id: string, disabled: boolean): unknown;
-  uninstallExtension?(id: string): unknown;
+  listDisabledExtensions?(): unknown;
+  backupExtensionForDisable?(id: string): unknown;
+  finishDisableBackup?(id: string, commit: boolean): unknown;
+  readDisabledExtensionBytes?(id: string): Uint8Array | Promise<Uint8Array>;
+  removeDisabledExtension?(id: string): unknown;
   readExtensionFile?(path: string): Uint8Array | Promise<Uint8Array>;
   inspectExtensionBytes?(bytes: Uint8Array): unknown;
-  installExtensionBytes?(bytes: Uint8Array): unknown;
+  installHostExtension?(bytes: Uint8Array): Promise<NshExtensionActivation>;
+  uninstallHostExtension?(id: string): Promise<void>;
+  listLoadedExtensions?(): readonly ExtensionInfo[];
   syncExtensionRevocations?(): Promise<void>;
   ensureExtensionRevocationsFresh?(): Promise<void>;
   revokedExtensions?: () => readonly string[];
   pickExtensionFiles?: typeof Picker.pickFiles;
-  restartApp?(): Promise<boolean>;
 }
 
 /** Matches Rust `extension_store::MAX_PACKAGE_BYTES` (64 MiB). */
@@ -583,17 +593,21 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const eagerLogs = !adapter.logsActive || adapter.logsActive();
   const rawLogs = signal<readonly LogEntry[]>(eagerLogs && adapter.getLogs ? parseLogs(adapter.getLogs()) : []);
   const rawLogFiles = signal<readonly LogFileItem[]>(eagerLogs && adapter.listLogFiles ? parseLogFiles(adapter.listLogFiles()) : []);
-  const parseExtensionStore = (raw: unknown): readonly ExtensionStoreEntry[] => {
+  const parseDisabledExtensions = (raw: unknown): readonly DisabledExtensionEntry[] => {
     if (!Array.isArray(raw)) return [];
-    const parsed: ExtensionStoreEntry[] = [];
+    const parsed: DisabledExtensionEntry[] = [];
     for (const item of raw) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       if (typeof row.id !== "string" || !row.id) continue;
-      const pendingBuild = typeof row.pendingBuild === "number" && row.pendingBuild > 0
-        ? row.pendingBuild
-        : undefined;
-      parsed.push({ id: row.id, disabled: row.disabled === true, ...(pendingBuild !== undefined ? { pendingBuild } : {}) });
+      parsed.push({
+        id: row.id,
+        name: typeof row.name === "string" && row.name ? row.name : row.id,
+        version: typeof row.version === "string" ? row.version : "",
+        build: typeof row.build === "number" && Number.isFinite(row.build) ? row.build : 0,
+        api: typeof row.api === "string" ? row.api : null,
+        signer: typeof row.signer === "string" ? row.signer : "",
+      });
     }
     return parsed;
   };
@@ -612,35 +626,102 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       signer: text(row.signer),
     };
   };
-  const extensionStore = signal<readonly ExtensionStoreEntry[]>([]);
-  const extensionStoreError = signal<string | null>(null);
+  const disabledExtensions = signal<readonly DisabledExtensionEntry[]>([]);
+  const disabledExtensionsError = signal<string | null>(null);
+  const extensionCleanupWarnings = signal<ReadonlyMap<string, string>>(new Map());
   let disposed = false;
-  let extensionStoreGen = 0;
-  const applyExtensionStoreResult = (gen: number, raw: unknown) => {
-    if (disposed || gen !== extensionStoreGen) return;
-    extensionStore.set(parseExtensionStore(raw));
-    extensionStoreError.set(null);
+  let disabledExtensionsGen = 0;
+  const formatErrorDetail = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error);
+  const setExtensionCleanupWarning = (id: string, message: string) => {
+    if (disposed || !id) return;
+    extensionCleanupWarnings.update((prev) => {
+      const next = new Map(prev);
+      next.set(id, message);
+      return next;
+    });
   };
-  const applyExtensionStoreError = (gen: number, error: unknown) => {
-    if (disposed || gen !== extensionStoreGen) return;
-    extensionStoreError.set(error instanceof Error ? error.message : String(error));
+  const clearExtensionCleanupWarning = (id: string) => {
+    if (disposed || !id) return;
+    if (!extensionCleanupWarnings().has(id)) return;
+    extensionCleanupWarnings.update((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
   };
-  if (adapter.listExtensionStore) {
-    const initGen = ++extensionStoreGen;
+  const combinedDisabledExtensionsError = computed<string | null>(() => {
+    const parts: string[] = [];
+    const listError = disabledExtensionsError();
+    if (listError) parts.push(listError);
+    const warnings = Array.from(extensionCleanupWarnings().entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, message]) => message);
+    parts.push(...warnings);
+    return parts.length > 0 ? parts.join("\n") : null;
+  });
+  const applyDisabledExtensionsResult = (gen: number, raw: unknown) => {
+    if (disposed || gen !== disabledExtensionsGen) return;
+    disabledExtensions.set(parseDisabledExtensions(raw));
+    disabledExtensionsError.set(null);
+  };
+  const applyDisabledExtensionsError = (gen: number, error: unknown) => {
+    if (disposed || gen !== disabledExtensionsGen) return;
+    disabledExtensionsError.set(formatErrorDetail(error));
+  };
+  const refreshDisabledList = async () => {
+    if (!adapter.listDisabledExtensions) return;
+    const gen = ++disabledExtensionsGen;
     try {
-      const initial = adapter.listExtensionStore();
+      const raw = await adapter.listDisabledExtensions();
+      applyDisabledExtensionsResult(gen, raw);
+    } catch (error) {
+      applyDisabledExtensionsError(gen, error);
+      throw error;
+    }
+  };
+  if (adapter.listDisabledExtensions) {
+    const initGen = ++disabledExtensionsGen;
+    try {
+      const initial = adapter.listDisabledExtensions();
       if (initial !== null && typeof initial === "object" && "then" in initial && typeof (initial as PromiseLike<unknown>).then === "function") {
         void Promise.resolve(initial).then(
-          (resolved) => applyExtensionStoreResult(initGen, resolved),
-          (error) => applyExtensionStoreError(initGen, error),
+          (resolved) => applyDisabledExtensionsResult(initGen, resolved),
+          (error) => applyDisabledExtensionsError(initGen, error),
         );
       } else {
-        applyExtensionStoreResult(initGen, initial);
+        applyDisabledExtensionsResult(initGen, initial);
       }
     } catch (error) {
-      applyExtensionStoreError(initGen, error);
+      applyDisabledExtensionsError(initGen, error);
     }
   }
+  const runHostInstall = async (bytes: Uint8Array): Promise<NshExtensionActivation> => {
+    const result = adapter.installHostExtension
+      ? await adapter.installHostExtension(bytes)
+      : await installHostExtension(bytes, adapter.store);
+    if (!result.ok) {
+      throw new Error(result.error || `Extension "${result.id}" failed to activate.`);
+    }
+    return result;
+  };
+  const runHostUninstall = (id: string): Promise<void> =>
+    adapter.uninstallHostExtension
+      ? adapter.uninstallHostExtension(id)
+      : uninstallHostExtension(id);
+  const currentLoadedExtensions = (): readonly ExtensionInfo[] =>
+    adapter.listLoadedExtensions
+      ? adapter.listLoadedExtensions()
+      : refreshLoadedNshExtensions();
+  const canManageDisabledLifecycle =
+    adapter.backupExtensionForDisable !== undefined
+    && adapter.readDisabledExtensionBytes !== undefined
+    && adapter.removeDisabledExtension !== undefined;
+  const canInstallExtensions =
+    adapter.inspectExtensionBytes !== undefined || adapter.installHostExtension !== undefined;
+  const canUninstallExtensions =
+    adapter.removeDisabledExtension !== undefined || adapter.uninstallHostExtension !== undefined;
   const eagerDiagnostics = !adapter.diagnosticsActive || adapter.diagnosticsActive();
   const rawConnectionHealth = signal<ConnectionHealthSnapshot | null>(
     eagerDiagnostics && adapter.getConnectionHealth ? parseConnectionHealth(adapter.getConnectionHealth()) : null,
@@ -1222,26 +1303,113 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     openMaintenanceTools: adapter.openMaintenanceTools && (async () => {
       await adapter.openMaintenanceTools!();
     }),
-    extensionStore: adapter.listExtensionStore && (() => extensionStore()),
-    extensionStoreError: adapter.listExtensionStore && (() => extensionStoreError()),
+    disabledExtensions: adapter.listDisabledExtensions && (() => disabledExtensions()),
+    disabledExtensionsError:
+      (adapter.listDisabledExtensions || canManageDisabledLifecycle || canInstallExtensions || canUninstallExtensions)
+        ? () => combinedDisabledExtensionsError()
+        : undefined,
+    loadedExtensions: adapter.listLoadedExtensions ? () => adapter.listLoadedExtensions!() : undefined,
     revokedExtensions: adapter.revokedExtensions,
-    refreshExtensionStore: adapter.listExtensionStore && (async () => {
+    refreshExtensions: adapter.listDisabledExtensions && (async () => {
+      refreshLoadedNshExtensions();
       await adapter.syncExtensionRevocations?.().catch(() => {});
-      const gen = ++extensionStoreGen;
-      const raw = await adapter.listExtensionStore!();
-      applyExtensionStoreResult(gen, raw);
+      await refreshDisabledList();
     }),
-    setExtensionDisabled: adapter.setExtensionDisabled && (async (id, disabled) => {
-      const gen = ++extensionStoreGen;
-      const raw = await adapter.setExtensionDisabled!(id, disabled);
-      applyExtensionStoreResult(gen, raw);
-    }),
-    uninstallExtension: adapter.uninstallExtension && (async (id) => {
-      const gen = ++extensionStoreGen;
-      const raw = await adapter.uninstallExtension!(id);
-      applyExtensionStoreResult(gen, raw);
-    }),
-    pickExtensionPackage: (adapter.inspectExtensionBytes && adapter.installExtensionBytes) || adapter.pickExtensionFiles
+    setExtensionDisabled: canManageDisabledLifecycle
+      ? async (id, disabled) => {
+          if (disabled) {
+            const hadDisabledBackup = disabledExtensions().some((entry) => entry.id === id);
+            let backedUp = false;
+            let uninstalled = false;
+            try {
+              await adapter.backupExtensionForDisable!(id);
+              backedUp = true;
+              await runHostUninstall(id);
+              uninstalled = true;
+              if (adapter.finishDisableBackup) {
+                try {
+                  await adapter.finishDisableBackup(id, true);
+                  clearExtensionCleanupWarning(id);
+                } catch (err) {
+                  console.warn(`Disabled extension "${id}", but failed to clean up staged backup snapshot:`, err);
+                  setExtensionCleanupWarning(
+                    id,
+                    `Disabled ${id}, but failed to clean up its staged backup snapshot: ${formatErrorDetail(err)}`,
+                  );
+                }
+              } else {
+                clearExtensionCleanupWarning(id);
+              }
+            } catch (error) {
+              if (backedUp && !uninstalled) {
+                if (adapter.finishDisableBackup) {
+                  try {
+                    await adapter.finishDisableBackup(id, false);
+                  } catch (rollbackErr) {
+                    console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
+                    setExtensionCleanupWarning(
+                      id,
+                      `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
+                    );
+                  }
+                } else if (!hadDisabledBackup) {
+                  try {
+                    await adapter.removeDisabledExtension!(id);
+                  } catch (rollbackErr) {
+                    console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
+                    setExtensionCleanupWarning(
+                      id,
+                      `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
+                    );
+                  }
+                }
+              }
+              throw error;
+            } finally {
+              await refreshDisabledList().catch(() => {});
+            }
+            return;
+          }
+
+          try {
+            const rawBytes = await adapter.readDisabledExtensionBytes!(id);
+            const bytes = rawBytes instanceof Uint8Array
+              ? rawBytes
+              : new Uint8Array(rawBytes as ArrayLike<number>);
+            await adapter.ensureExtensionRevocationsFresh?.().catch(() => {});
+            await runHostInstall(bytes);
+            try {
+              await adapter.removeDisabledExtension!(id);
+              clearExtensionCleanupWarning(id);
+            } catch (error) {
+              console.warn(`Enabled extension "${id}", but failed to remove disabled backup:`, error);
+              setExtensionCleanupWarning(
+                id,
+                `Enabled ${id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`,
+              );
+            }
+          } finally {
+            await refreshDisabledList().catch(() => {});
+          }
+        }
+      : undefined,
+    uninstallExtension: canUninstallExtensions
+      ? async (id) => {
+          try {
+            const isLoaded = currentLoadedExtensions().some((ext) => ext.id === id);
+            if (isLoaded) {
+              await runHostUninstall(id);
+            }
+            if (adapter.removeDisabledExtension) {
+              await adapter.removeDisabledExtension(id);
+            }
+            clearExtensionCleanupWarning(id);
+          } finally {
+            await refreshDisabledList().catch(() => {});
+          }
+        }
+      : undefined,
+    pickExtensionPackage: canInstallExtensions || adapter.pickExtensionFiles
       ? async () => {
           const [picked] = await (adapter.pickExtensionFiles ?? Picker.pickFiles)({
             filters: [{ name: adapter.store.t("settings-plugins-install-filter"), extensions: ["nshpkg"] }],
@@ -1264,12 +1432,30 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       await adapter.ensureExtensionRevocationsFresh?.().catch(() => {});
       return parsePackage(await adapter.inspectExtensionBytes!(bytes));
     }),
-    installExtensionBytes: adapter.installExtensionBytes && (async (bytes) => {
-      const gen = ++extensionStoreGen;
-      const raw = await adapter.installExtensionBytes!(bytes);
-      applyExtensionStoreResult(gen, raw);
-    }),
-    restartApp: adapter.restartApp,
+    installExtensionBytes: canInstallExtensions
+      ? async (bytes) => {
+          try {
+            const activation = await runHostInstall(bytes);
+            if (adapter.removeDisabledExtension && activation.id) {
+              try {
+                await adapter.removeDisabledExtension(activation.id);
+                clearExtensionCleanupWarning(activation.id);
+              } catch (error) {
+                console.warn(
+                  `Installed extension "${activation.id}", but failed to remove disabled backup:`,
+                  error,
+                );
+                setExtensionCleanupWarning(
+                  activation.id,
+                  `Installed ${activation.id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`,
+                );
+              }
+            }
+          } finally {
+            await refreshDisabledList().catch(() => {});
+          }
+        }
+      : undefined,
     async readRawConfig() {
       return adapter.readRawConfig();
     },

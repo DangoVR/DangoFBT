@@ -1,6 +1,11 @@
-//! DangoFBT stages verified extensions in `next.nshpkg` for the next launch.
-//! Disabled packages live outside `updates/extensions/`. Keep the running
-//! session's assets and trials in place until NSH has finished with them.
+//! Minimal host-side filesystem and verification primitives for NSH `0.11.1`
+//! runtime extensions (`Extensions.install` / `Extensions.uninstall`).
+//!
+//! NSH owns runtime verification, extraction, trials, hot-upgrade rollback, and
+//! uninstallation under `updates/extensions/`. This module provides only the
+//! operations NSH does not expose to JS: pre-confirmation package inspection,
+//! dropped `.nshpkg` file reading, disabled `.nshpkg` backup management under
+//! `updates/extensions-disabled/<id>.nshpkg`, and signed revocation sync.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod revocations;
@@ -8,7 +13,7 @@ mod revocations;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
     use std::fs;
-    use std::io::{ErrorKind, Read};
+    use std::io::{ErrorKind, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -25,19 +30,14 @@ mod desktop {
 
     /// Directory and package filenames matching `nsh_engine::updates` (asserted equal in tests).
     pub(super) const EXTENSIONS: &str = "extensions";
-    const ASSETS: &str = "assets";
     const NEXT: &str = "next.nshpkg";
     pub(super) const TRYING: &str = "trying.nshpkg";
     pub(super) const CURRENT: &str = "current.nshpkg";
     pub(super) const PACKAGE_FILES: [&str; 2] = [CURRENT, NEXT];
 
-    /// Beside `extensions`, where the launcher does not look.
+    /// Flat backup directory beside `extensions/` holding `<id>.nshpkg` files for
+    /// disabled extensions so NSH does not load them on launch.
     const DISABLED: &str = "extensions-disabled";
-    /// Where a package from a file is written before it takes the place of the one
-    /// waiting (`next.nshpkg`).
-    const PART: &str = "next.nshpkg.part";
-    /// Backup of an existing `next.nshpkg` while a disabled-extension upgrade is enabling.
-    const BACKUP: &str = "next.nshpkg.bak";
 
     /// Upper bound on an extension `.nshpkg` read into memory or verified.
     pub(super) const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -46,8 +46,8 @@ mod desktop {
     /// Never held across `.await` or UI prompts.
     static STORE_LOCK: Mutex<()> = Mutex::new(());
 
-    /// Counter for unique temporary inspection file names.
-    static INSPECT_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    /// Counter for unique temporary inspection and atomic-write filenames.
+    static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
     fn is_safe_plugin_id(id: &str) -> bool {
         !id.is_empty()
@@ -58,6 +58,12 @@ mod desktop {
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    }
+
+    fn has_nshpkg_extension(path: &Path) -> bool {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("nshpkg"))
     }
 
     /// Mirrors `nsh_engine::app_directory::app_dir_name` without depending on `nsh-engine` at runtime.
@@ -89,9 +95,7 @@ mod desktop {
         support_dir.join(app_dir_name(Some(app_id))).join("updates")
     }
 
-    /// The app's NSH `updates` directory, the parent of `extensions/`. NSH derives
-    /// it from the system's data directory and the app's id, not from the
-    /// `nsh.json` `dataDir` of the app's storage.
+    /// The app's NSH `updates` directory, the parent of `extensions/`.
     fn updates_dir() -> Result<PathBuf, String> {
         let support = support_dir()
             .ok_or_else(|| "this platform has no directory for extension packages".to_owned())?;
@@ -102,28 +106,32 @@ mod desktop {
     /// `id`'s and that its build is newer than the third argument's.
     type Verify = Box<dyn Fn(&Path, &str, u64) -> Result<PackageVersion, String> + Send>;
 
-    /// One extension package of the app's store.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(super) struct StoredExtension {
-        pub id: String,
-        pub disabled: bool,
-        pub pending_build: Option<u64>,
-    }
-
-    /// What a package says of itself, to show before it is installed.
+    /// Metadata extracted from a signed `.nshpkg` header for confirmation UI.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(super) struct PackageInfo {
         pub id: String,
         pub name: String,
         pub version: String,
         pub build: u64,
-        /// The build the launcher runs now; the package's is newer.
+        /// The highest known build installed under `updates/extensions/<id>/` or
+        /// backed up under `updates/extensions-disabled/` (0 if none).
         pub installed_build: u64,
-        /// The app it is an extension of, and the host API it was built for (`1.0`).
+        /// The host app id and host API version (`1.2`) it was built for.
         pub host: Option<(String, String)>,
-        /// What it declares it may reach, when it declares anything.
+        /// Capabilities declared in the package header, if any.
         pub capabilities: Option<JsonValue>,
         /// The id of the root key whose certified release key signed it.
+        pub signer: String,
+    }
+
+    /// Metadata for one disabled extension backup under `updates/extensions-disabled/<id>.nshpkg`.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct DisabledExtension {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        pub build: u64,
+        pub api: Option<String>,
         pub signer: String,
     }
 
@@ -132,7 +140,7 @@ mod desktop {
 
     impl TempPackageFile {
         fn create(bytes: &[u8]) -> Result<Self, String> {
-            let seq = INSPECT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -157,19 +165,15 @@ mod desktop {
         }
     }
 
-    /// Whether `dir` holds at least one actual extension package file.
-    ///
-    /// NSH's launcher removes a failed `trying.nshpkg` and cleans `assets/`
-    /// without deleting the enclosing `updates/extensions/<id>/` folder.
-    /// Treating empty leftover folders as installed entries would show ghost
-    /// rows or drop a real disabled package when enabling.
+    /// Whether `dir` holds at least one active extension package file.
     fn has_any_package(dir: &Path) -> bool {
         PACKAGE_FILES.iter().any(|name| dir.join(name).is_file())
             || trial_files(dir).next().is_some()
     }
 
-    /// NSH owns both the launch trial and each digest-scoped runtime trial.
-    pub(super) fn trial_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    /// Candidate trial package paths (`trying.nshpkg` and `trying-<sha256>.nshpkg`)
+    /// in `dir`, before checking whether each entry is a regular file or symlink.
+    fn trial_candidate_paths(dir: &Path) -> impl Iterator<Item = PathBuf> {
         fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -180,16 +184,12 @@ mod desktop {
                 })
             })
             .map(|entry| entry.path())
-            .filter(|path| path.is_file())
     }
 
-    fn require_finished_trials(dir: &Path, id: &str) -> Result<(), String> {
-        if trial_files(dir).next().is_some() {
-            return Err(format!(
-                "extension {id} is still on trial; wait a few seconds and try again"
-            ));
-        }
-        Ok(())
+    /// NSH owns both the launch trial (`trying.nshpkg`) and digest-scoped runtime
+    /// trials (`trying-<sha256>.nshpkg`).
+    pub(super) fn trial_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+        trial_candidate_paths(dir).filter(|path| path.is_file())
     }
 
     /// The extension ids that hold at least one package under `dir`, sorted.
@@ -216,21 +216,39 @@ mod desktop {
         Ok(ids)
     }
 
+    fn reject_symlink(path: &Path) -> Result<(), String> {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                Err(format!("refusing to access symlink {}", path.display()))
+            }
+            Ok(_) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("failed to inspect {}: {err}", path.display())),
+        }
+    }
+
+    fn disabled_package_path(updates: &Path, id: &str) -> PathBuf {
+        updates.join(DISABLED).join(format!("{id}.nshpkg"))
+    }
+
+    fn disabled_prev_backup_filename(id: &str) -> String {
+        format!(".{id}.nshpkg.prev")
+    }
+
+    fn disabled_prev_backup_path(updates: &Path, id: &str) -> PathBuf {
+        updates
+            .join(DISABLED)
+            .join(disabled_prev_backup_filename(id))
+    }
+
     /// Rejects an extension id that differs only in ASCII letter case from an
-    /// existing directory in either `extensions/` or `extensions-disabled/`.
-    /// Windows and default macOS filesystems alias case-only variants while NSH
-    /// compares package ids case-sensitively.
+    /// existing extension in `extensions/` or backup (flat or legacy dir) in `extensions-disabled/`.
     fn ensure_no_case_collision(updates: &Path, id: &str) -> Result<(), String> {
-        for sub in [EXTENSIONS, DISABLED] {
-            let parent = updates.join(sub);
-            let entries = match fs::read_dir(&parent) {
-                Ok(entries) => entries,
-                Err(err) if err.kind() == ErrorKind::NotFound => continue,
-                Err(err) => return Err(format!("failed to read {}: {err}", parent.display())),
-            };
+        let extensions_dir = updates.join(EXTENSIONS);
+        if let Ok(entries) = fs::read_dir(&extensions_dir) {
             for entry in entries {
-                let entry =
-                    entry.map_err(|err| format!("failed to read {}: {err}", parent.display()))?;
+                let entry = entry
+                    .map_err(|err| format!("failed to read {}: {err}", extensions_dir.display()))?;
                 if let Ok(existing) = entry.file_name().into_string()
                     && existing != id
                     && existing.eq_ignore_ascii_case(id)
@@ -241,183 +259,29 @@ mod desktop {
                 }
             }
         }
-        Ok(())
-    }
-
-    /// The build staged in `next.nshpkg` waiting to run at the next launch.
-    ///
-    /// Deliberately excludes `trying.nshpkg` (which belongs to the current
-    /// session's active trial) so callers can unambiguously distinguish a newly
-    /// staged package (including reinstalling a failed build) from a live trial.
-    fn pending_build(dir: &Path) -> Option<u64> {
-        let bytes = fs::read(dir.join(NEXT)).ok()?;
-        let header = nsh_package::verify_signature(&bytes).ok()?;
-        Some(header.app().build)
-    }
-
-    /// The extensions of the store at `updates`, by id. One installed again while
-    /// it was disabled counts as enabled: the launcher runs what it finds.
-    pub(super) fn list(updates: &Path) -> Result<Vec<StoredExtension>, String> {
-        let extensions_dir = updates.join(EXTENSIONS);
         let disabled_dir = updates.join(DISABLED);
-        let mut stored: Vec<StoredExtension> = ids_in(&extensions_dir)?
-            .into_iter()
-            .map(|id| StoredExtension {
-                pending_build: pending_build(&extensions_dir.join(&id)),
-                id,
-                disabled: false,
-            })
-            .collect();
-        for id in ids_in(&disabled_dir)? {
-            if !stored.iter().any(|entry| entry.id == id) {
-                stored.push(StoredExtension {
-                    pending_build: pending_build(&disabled_dir.join(&id)),
-                    id,
-                    disabled: true,
-                });
-            }
-        }
-        Ok(stored)
-    }
-
-    fn reject_symlink(path: &Path) -> Result<(), String> {
-        match fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                Err(format!("refusing to modify the link {}", path.display()))
-            }
-            Ok(_) => Ok(()),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(format!("failed to inspect {}: {err}", path.display())),
-        }
-    }
-
-    /// Deletes `dir` unless it is a link: the directory is NSH's own, never a way
-    /// to reach files elsewhere.
-    fn remove_tree(dir: &Path) -> Result<(), String> {
-        reject_symlink(dir)?;
-        fs::remove_dir_all(dir).map_err(|err| format!("failed to remove {}: {err}", dir.display()))
-    }
-
-    fn remove_package_files_in(dir: &Path) -> Result<(), String> {
-        reject_symlink(dir)?;
-        for name in PACKAGE_FILES.into_iter().chain([PART, BACKUP]) {
-            let file = dir.join(name);
-            if file.exists() {
-                fs::remove_file(&file)
-                    .map_err(|err| format!("failed to remove {}: {err}", file.display()))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Moves package files between `extensions/<id>` and `extensions-disabled/<id>`
-    /// while leaving any extracted `extensions/<id>/assets/` directory intact for
-    /// the current session so lazily loaded images keep working until restart.
-    /// On the next launch, NSH cleans `assets/` automatically when no package remains.
-    fn move_package_files(
-        from: &Path,
-        to: &Path,
-        preserve_from_assets: bool,
-    ) -> Result<(), String> {
-        reject_symlink(from)?;
-        reject_symlink(to)?;
-        fs::create_dir_all(to)
-            .map_err(|err| format!("failed to create {}: {err}", to.display()))?;
-        remove_package_files_in(to)?;
-
-        let mut moved: Vec<&'static str> = Vec::new();
-        for name in PACKAGE_FILES {
-            let src = from.join(name);
-            if src.is_file() {
-                let dst = to.join(name);
-                if let Err(err) = fs::rename(&src, &dst) {
-                    for prev in moved {
-                        let _ = fs::rename(to.join(prev), from.join(prev));
-                    }
-                    return Err(format!("failed to move {}: {err}", src.display()));
+        if let Ok(entries) = fs::read_dir(&disabled_dir) {
+            for entry in entries {
+                let entry = entry
+                    .map_err(|err| format!("failed to read {}: {err}", disabled_dir.display()))?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
                 }
-                moved.push(name);
-            }
-        }
-        // Package files are now committed in `to`; transient/empty source cleanup
-        // is best-effort so a cleanup hiccup cannot fail an already-committed
-        // enable/disable or leave rollback state inconsistent.
-        for name in [PART, BACKUP] {
-            let file = from.join(name);
-            if file.exists() {
-                let _ = fs::remove_file(file);
-            }
-        }
-        if preserve_from_assets && from.join(ASSETS).exists() {
-            // Leave `assets/` in place for the running session.
-        } else {
-            let _ = remove_tree(from);
-        }
-        Ok(())
-    }
-
-    /// Moves the extension's package files between `extensions/` and the directory
-    /// beside it. An extension installed again while it was disabled is enabled:
-    /// the new download replaces the copy set aside.
-    pub(super) fn set_disabled(updates: &Path, id: &str, disable: bool) -> Result<(), String> {
-        if !is_safe_plugin_id(id) {
-            return Err(format!("invalid extension id: {id}"));
-        }
-        let installed = updates.join(EXTENSIONS).join(id);
-        let disabled = updates.join(DISABLED).join(id);
-        require_finished_trials(&installed, id)?;
-        let (from, to) = if disable {
-            (&installed, &disabled)
-        } else {
-            (&disabled, &installed)
-        };
-        if !has_any_package(from) {
-            let state = if disable { "installed" } else { "disabled" };
-            return Err(format!("extension is not {state}: {id}"));
-        }
-        if has_any_package(to) {
-            // Both directories hold packages: keep the enabled copy and drop the
-            // older set-aside copy.
-            let dropped = if disable { to } else { from };
-            remove_tree(dropped)?;
-            if !disable {
-                return Ok(());
-            }
-        } else if to.exists() && (disable || !to.join(ASSETS).exists()) {
-            // Clean up an empty leftover directory at `to` (for example after NSH
-            // deleted a failed `trying.nshpkg`) while preserving live `assets/`
-            // under `extensions/<id>` when re-enabling.
-            remove_tree(to)?;
-        }
-        move_package_files(from, to, disable)
-    }
-
-    /// Deletes the extension's package files (enabled and disabled). Preserves
-    /// any extracted `extensions/<id>/assets/` directory for the running session
-    /// so active UI stays intact until restart; the next launch cleans `assets/`.
-    pub(super) fn uninstall(updates: &Path, id: &str) -> Result<(), String> {
-        if !is_safe_plugin_id(id) {
-            return Err(format!("invalid extension id: {id}"));
-        }
-        let installed = updates.join(EXTENSIONS).join(id);
-        require_finished_trials(&installed, id)?;
-        let disabled = updates.join(DISABLED).join(id);
-        let installed_empty_leftover =
-            installed.exists() && !has_any_package(&installed) && !installed.join(ASSETS).exists();
-        if !has_any_package(&installed)
-            && !has_any_package(&disabled)
-            && !installed_empty_leftover
-            && !disabled.exists()
-        {
-            return Err(format!("extension is not installed: {id}"));
-        }
-        if disabled.exists() {
-            remove_tree(&disabled)?;
-        }
-        if installed.exists() {
-            remove_package_files_in(&installed)?;
-            if !installed.join(ASSETS).exists() {
-                remove_tree(&installed)?;
+                let existing = if let Some(stem) = name.strip_suffix(".nshpkg") {
+                    stem
+                } else if entry.path().is_dir() && is_safe_plugin_id(&name) {
+                    name.as_str()
+                } else {
+                    continue;
+                };
+                if existing != id && existing.eq_ignore_ascii_case(id) {
+                    return Err(format!(
+                        "extension id '{id}' conflicts with existing '{existing}' on case-insensitive filesystems"
+                    ));
+                }
             }
         }
         Ok(())
@@ -433,8 +297,8 @@ mod desktop {
         Ok(())
     }
 
-    /// Reads the package's header. Nothing in it is believed before NSH has
-    /// verified the package against the app's roots.
+    /// Reads the package header. Callers must still verify packages against the
+    /// app's trusted roots before trusting or installing them.
     fn describe(bytes: &[u8]) -> Result<PackageInfo, String> {
         check_package_size(bytes.len() as u64, "extension package")?;
         let header = nsh_package::verify_signature(bytes)
@@ -466,33 +330,179 @@ mod desktop {
         })
     }
 
-    /// The newest build present in `dir`: on trial, installed, or already staged
-    /// for the next start; 0 when it has none.
-    fn installed_build(dir: &Path) -> u64 {
+    /// Finds the highest-build signed `.nshpkg` belonging to `id` inside `dir`
+    /// (covering `trying*.nshpkg`, `current.nshpkg`, and `next.nshpkg`).
+    ///
+    /// Skips individual unreadable, oversized, or symlink entries with a warning so
+    /// another valid `.nshpkg` in the same directory can still be recovered; returns
+    /// an error only if no valid package was found and at least one candidate failed.
+    fn highest_build_package_in_dir(
+        dir: &Path,
+        id: &str,
+    ) -> Result<Option<(u64, Vec<u8>)>, String> {
+        reject_symlink(dir)?;
+        let mut best: Option<(u64, Vec<u8>)> = None;
+        let mut first_error: Option<String> = None;
+        for path in trial_candidate_paths(dir).chain(PACKAGE_FILES.map(|name| dir.join(name))) {
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(err) => {
+                    let msg = format!("failed to inspect {}: {err}", path.display());
+                    eprintln!(
+                        "warning: skipping extension package {}: {msg}",
+                        path.display()
+                    );
+                    first_error.get_or_insert(msg);
+                    continue;
+                }
+            };
+            if meta.file_type().is_symlink() {
+                let msg = format!("refusing to access symlink {}", path.display());
+                eprintln!(
+                    "warning: skipping extension package {}: {msg}",
+                    path.display()
+                );
+                first_error.get_or_insert(msg);
+                continue;
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            let bytes = match read_package_file(&path) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping extension package {}: {err}",
+                        path.display()
+                    );
+                    first_error.get_or_insert(err);
+                    continue;
+                }
+            };
+            let header = match nsh_package::verify_signature(&bytes) {
+                Ok(header) => header,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping invalid extension package {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if header.app().id != id {
+                continue;
+            }
+            let build = header.app().build;
+            if best
+                .as_ref()
+                .is_none_or(|(best_build, _)| build > *best_build)
+            {
+                best = Some((build, bytes));
+            }
+        }
+        if let Some(best) = best {
+            return Ok(Some(best));
+        }
+        if let Some(err) = first_error {
+            return Err(err);
+        }
+        Ok(None)
+    }
+
+    /// Reads the signed package build of `path` if it is a regular non-symlink file
+    /// belonging to `id` (works for both `<id>.nshpkg` and `.<id>.nshpkg.prev`).
+    fn package_build_for_id(path: &Path, id: &str) -> Option<u64> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+        let bytes = read_bounded_file(path, MAX_PACKAGE_BYTES).ok()?;
+        let header = nsh_package::verify_signature(&bytes).ok()?;
+        (header.app().id == id).then_some(header.app().build)
+    }
+
+    /// The newest build currently present in `updates/extensions/<id>/` (trial,
+    /// current, or staged next), or 0 if no valid package for `id` is installed there.
+    fn active_installed_build(dir: &Path, id: &str) -> u64 {
         trial_files(dir)
             .chain(PACKAGE_FILES.map(|name| dir.join(name)))
             .filter_map(|path| fs::read(path).ok())
             .filter_map(|bytes| nsh_package::verify_signature(&bytes).ok())
+            .filter(|header| header.app().id == id)
             .map(|header| header.app().build)
             .max()
             .unwrap_or(0)
     }
 
-    /// The newest build of `id` anywhere in the store (enabled or disabled).
-    fn store_installed_build(updates: &Path, id: &str) -> u64 {
-        let enabled = updates.join(EXTENSIONS).join(id);
-        let disabled = updates.join(DISABLED).join(id);
-        installed_build(&enabled).max(installed_build(&disabled))
+    /// The build stored in `updates/extensions-disabled/<id>.nshpkg`, if present and valid.
+    fn disabled_backup_build(updates: &Path, id: &str) -> Option<u64> {
+        let path = disabled_package_path(updates, id);
+        package_build_for_id(&path, id)
+    }
+
+    /// The highest known build of `id` across both active installs and disabled backups.
+    fn known_installed_build(updates: &Path, id: &str) -> u64 {
+        active_installed_build(&updates.join(EXTENSIONS).join(id), id)
+            .max(disabled_backup_build(updates, id).unwrap_or(0))
+    }
+
+    /// Migrates a pre-hot-reload `updates/extensions-disabled/<id>/` directory to the
+    /// flat `updates/extensions-disabled/<id>.nshpkg` layout without losing data.
+    ///
+    /// Locates the highest-build valid `.nshpkg` inside `<id>/` (`trying*.nshpkg`,
+    /// `current.nshpkg`, `next.nshpkg`), writes it atomically to `<id>.nshpkg` unless
+    /// an equal-or-newer flat backup already exists, and removes `<id>/` only after
+    /// the flat backup is safely on disk.
+    pub(super) fn migrate_legacy_disabled_dir(updates: &Path, id: &str) -> Result<(), String> {
+        if !is_safe_plugin_id(id) {
+            return Err(format!("invalid extension id: {id}"));
+        }
+        let disabled_dir = updates.join(DISABLED);
+        reject_symlink(&disabled_dir)?;
+        let legacy_dir = disabled_dir.join(id);
+        match fs::symlink_metadata(&legacy_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "refusing to access symlink {}",
+                    legacy_dir.display()
+                ));
+            }
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                return Err(format!("failed to inspect {}: {err}", legacy_dir.display()));
+            }
+        }
+
+        let flat_path = disabled_package_path(updates, id);
+        reject_symlink(&flat_path)?;
+        let flat_build = disabled_backup_build(updates, id);
+        let legacy_best = highest_build_package_in_dir(&legacy_dir, id)?;
+
+        if let Some((legacy_build, legacy_bytes)) = legacy_best {
+            if !flat_build.is_some_and(|existing| existing >= legacy_build) {
+                write_file_atomic(&disabled_dir, &format!("{id}.nshpkg"), &legacy_bytes)?;
+            }
+            reject_symlink(&legacy_dir)?;
+            fs::remove_dir_all(&legacy_dir)
+                .map_err(|err| format!("failed to remove {}: {err}", legacy_dir.display()))?;
+        } else if flat_build.is_some() {
+            reject_symlink(&legacy_dir)?;
+            fs::remove_dir_all(&legacy_dir)
+                .map_err(|err| format!("failed to remove {}: {err}", legacy_dir.display()))?;
+        } else {
+            let _ = fs::remove_dir(&legacy_dir);
+        }
+        Ok(())
     }
 
     fn read_package_file(path: &Path) -> Result<Vec<u8>, String> {
         read_package_file_with_limit(path, MAX_PACKAGE_BYTES)
     }
 
-    fn read_package_file_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
-        if path.is_dir() {
-            return Err(format!("{} is a folder, not a package", path.display()));
-        }
+    fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
         let file = fs::File::open(path)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
         let meta = file
@@ -522,18 +532,22 @@ mod desktop {
         Ok(bytes)
     }
 
-    fn cleanup_empty_install_dirs(updates: &Path, installed: &Path, created_installed: bool) {
-        if created_installed {
-            let _ = fs::remove_dir(installed);
-            let _ = fs::remove_dir(updates.join(EXTENSIONS));
+    fn read_package_file_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+        if path.is_dir() {
+            return Err(format!("{} is a folder, not a package", path.display()));
         }
+        if !has_nshpkg_extension(path) {
+            return Err(format!(
+                "{} is not an .nshpkg extension package",
+                path.display()
+            ));
+        }
+        read_bounded_file(path, max_bytes)
     }
 
-    /// Verifies `bytes` as the next start will run it: an extension of this app,
-    /// signed by a release key one of the app's extension roots certifies, for an
-    /// API the app offers, and newer than what is installed. `verify` is NSH's own
-    /// (`UpdaterHost::verify_extension`), run on a scratch temp file. Never touches
-    /// `updates/extensions/<id>/`.
+    /// Verifies `bytes` against the app's extension roots, host API, trust-store
+    /// rollback floor, and highest known active or disabled build without touching
+    /// `updates/extensions/`.
     pub(super) fn inspect_package<V>(
         updates: &Path,
         bytes: &[u8],
@@ -547,110 +561,344 @@ mod desktop {
             return Err(format!("invalid extension id: {}", info.id));
         }
         ensure_no_case_collision(updates, &info.id)?;
-        info.installed_build = store_installed_build(updates, &info.id);
+        migrate_legacy_disabled_dir(updates, &info.id)?;
+        info.installed_build = known_installed_build(updates, &info.id);
         let scratch = TempPackageFile::create(bytes)?;
         verify(scratch.path(), &info.id, info.installed_build)?;
         Ok(info)
     }
 
-    /// Makes the verified package bytes the one the launcher tries at the next
-    /// start: it runs on trial, and stays once it proves it runs. The package is
-    /// verified and replaces `next.nshpkg` in its current directory first; a
-    /// disabled extension is enabled only after `next.nshpkg` is in place, so any
-    /// failure keeps the old package and its disabled state intact.
-    pub(super) fn install_package<V>(
-        updates: &Path,
-        bytes: &[u8],
-        verify: V,
-    ) -> Result<(PackageInfo, Vec<StoredExtension>), String>
-    where
-        V: Fn(&Path, &str, u64) -> Result<PackageVersion, String>,
-    {
-        let mut info = describe(bytes)?;
-        if !is_safe_plugin_id(&info.id) {
-            return Err(format!("invalid extension id: {}", info.id));
-        }
-        ensure_no_case_collision(updates, &info.id)?;
-        let installed = updates.join(EXTENSIONS).join(&info.id);
-        let disabled = updates.join(DISABLED).join(&info.id);
-        let installed_has_pkg = has_any_package(&installed);
-        let disabled_has_pkg = has_any_package(&disabled);
-        let stage_in_disabled = disabled_has_pkg && !installed_has_pkg;
-        info.installed_build = store_installed_build(updates, &info.id);
-
-        let installed_existed = installed.exists();
-        let stage_dir = if stage_in_disabled {
-            &disabled
-        } else {
-            fs::create_dir_all(&installed)
-                .map_err(|err| format!("failed to create {}: {err}", installed.display()))?;
-            &installed
-        };
-        let created_installed = !stage_in_disabled && !installed_existed;
-        let part = stage_dir.join(PART);
-        if let Err(err) = fs::write(&part, bytes) {
-            let _ = fs::remove_file(&part);
-            cleanup_empty_install_dirs(updates, &installed, created_installed);
-            return Err(format!("failed to write {}: {err}", part.display()));
-        }
-        if let Err(err) = verify(&part, &info.id, info.installed_build) {
-            let _ = fs::remove_file(&part);
-            cleanup_empty_install_dirs(updates, &installed, created_installed);
-            return Err(err);
+    /// Reads the newest verified active `(build, bytes)` from `updates/extensions/<id>/`
+    /// (covering both promoted `current.nshpkg` and live trial `trying*.nshpkg` files),
+    /// or `Ok(None)` when no active package remains there.
+    fn find_active_package(updates: &Path, id: &str) -> Result<Option<(u64, Vec<u8>)>, String> {
+        let extensions_root = updates.join(EXTENSIONS);
+        reject_symlink(&extensions_root)?;
+        let dir = extensions_root.join(id);
+        reject_symlink(&dir)?;
+        if !dir.is_dir() {
+            return Ok(None);
         }
 
-        let next = stage_dir.join(NEXT);
-        let backup = stage_dir.join(BACKUP);
-        let backed_up_next = if stage_in_disabled && next.is_file() {
-            fs::rename(&next, &backup).map_err(|err| {
-                let _ = fs::remove_file(&part);
-                format!("failed to back up {}: {err}", next.display())
-            })?;
-            true
-        } else {
-            false
-        };
-        if let Err(err) = fs::rename(&part, &next) {
-            let _ = fs::remove_file(&part);
-            if backed_up_next {
-                let _ = fs::rename(&backup, &next);
-            }
-            cleanup_empty_install_dirs(updates, &installed, created_installed);
-            return Err(format!("failed to save {}: {err}", next.display()));
-        }
-
-        if stage_in_disabled {
-            if let Err(err) = set_disabled(updates, &info.id, false) {
-                // Roll back the staged `next.nshpkg` so the disabled extension
-                // stays intact and retrying the same build is not blocked.
-                if backed_up_next {
-                    let _ = fs::rename(&backup, &next);
-                } else {
-                    let _ = fs::remove_file(&next);
-                }
-                return Err(err);
-            }
-        } else if disabled.exists() {
-            remove_tree(&disabled)?;
-        }
-        Ok((info, list(updates)?))
+        highest_build_package_in_dir(&dir, id)
     }
 
-    fn store_json(stored: &[StoredExtension]) -> JsonValue {
-        JsonValue::Array(
-            stored
-                .iter()
-                .map(|entry| {
-                    let mut map = serde_json::Map::new();
-                    map.insert("id".to_owned(), json!(entry.id));
-                    map.insert("disabled".to_owned(), json!(entry.disabled));
-                    if let Some(build) = entry.pending_build {
-                        map.insert("pendingBuild".to_owned(), json!(build));
+    /// Atomically writes `bytes` to `dir/filename` via a unique sibling `.part` file.
+    fn write_file_atomic(dir: &Path, filename: &str, bytes: &[u8]) -> Result<(), String> {
+        reject_symlink(dir)?;
+        fs::create_dir_all(dir)
+            .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+        let dest = dir.join(filename);
+        reject_symlink(&dest)?;
+        let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let part = dir.join(format!(".{filename}.{}.{seq}.part", std::process::id()));
+        let write_result = (|| -> Result<(), String> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part)
+                .map_err(|err| format!("failed to create {}: {err}", part.display()))?;
+            file.write_all(bytes)
+                .map_err(|err| format!("failed to write {}: {err}", part.display()))?;
+            file.sync_all()
+                .map_err(|err| format!("failed to sync {}: {err}", part.display()))?;
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&part);
+            return Err(err);
+        }
+        if let Err(err) = fs::rename(&part, &dest) {
+            let _ = fs::remove_file(&part);
+            return Err(format!("failed to save {}: {err}", dest.display()));
+        }
+        Ok(())
+    }
+
+    /// Copies the active `.nshpkg` of `id` into `updates/extensions-disabled/<id>.nshpkg`
+    /// atomically so TS can immediately call `Extensions.uninstall(id)` without losing
+    /// the package for later re-enable.
+    ///
+    /// If `updates/extensions-disabled/<id>.nshpkg` already exists, its previous bytes
+    /// are preserved atomically in `.<id>.nshpkg.prev` until `finish_disable_backup`
+    /// commits (deletes `.prev`) or rolls back (restores `.prev` over `<id>.nshpkg`).
+    /// If a `.prev` snapshot already exists from an earlier crash, it is kept intact
+    /// while an active package still exists (so rollback still restores the original
+    /// backup), or dropped cleanly when no active package remains.
+    pub(super) fn backup_for_disable(updates: &Path, id: &str) -> Result<(), String> {
+        if !is_safe_plugin_id(id) {
+            return Err(format!("invalid extension id: {id}"));
+        }
+        ensure_no_case_collision(updates, id)?;
+        migrate_legacy_disabled_dir(updates, id)?;
+
+        let disabled_dir = updates.join(DISABLED);
+        let live_path = disabled_package_path(updates, id);
+        let prev_name = disabled_prev_backup_filename(id);
+        let prev_path = disabled_prev_backup_path(updates, id);
+        reject_symlink(&disabled_dir)?;
+        reject_symlink(&live_path)?;
+        reject_symlink(&prev_path)?;
+
+        let active = find_active_package(updates, id)?;
+        if prev_path.is_file() && active.is_none() {
+            match fs::remove_file(&prev_path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(format!("failed to clear {}: {err}", prev_path.display()));
+                }
+            }
+        }
+        let Some((_, bytes)) = active else {
+            return Err(format!("extension is not installed: {id}"));
+        };
+
+        let mut saved_prev = false;
+        if !prev_path.is_file() && live_path.is_file() {
+            let existing = read_package_file(&live_path)?;
+            write_file_atomic(&disabled_dir, &prev_name, &existing)?;
+            saved_prev = true;
+        }
+
+        if let Err(err) = write_file_atomic(&disabled_dir, &format!("{id}.nshpkg"), &bytes) {
+            if saved_prev {
+                let _ = fs::remove_file(&prev_path);
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Commits or rolls back a pending `backup_for_disable` transaction.
+    ///
+    /// - `commit == true`: removes any `.<id>.nshpkg.prev` snapshot after uninstall succeeded.
+    /// - `commit == false`: if the backed-up package is no longer present under
+    ///   `updates/extensions/<id>/` (e.g. NSH cancelled a trial and deleted `trying*.nshpkg`
+    ///   before failing directory removal), retains `<id>.nshpkg` so the user's only copy
+    ///   survives for recovery. Otherwise restores `.<id>.nshpkg.prev` back to `<id>.nshpkg`
+    ///   if one existed, or deletes the newly written `<id>.nshpkg`.
+    pub(super) fn finish_disable_backup(
+        updates: &Path,
+        id: &str,
+        commit: bool,
+    ) -> Result<(), String> {
+        if !is_safe_plugin_id(id) {
+            return Err(format!("invalid extension id: {id}"));
+        }
+        let disabled_dir = updates.join(DISABLED);
+        let live_path = disabled_package_path(updates, id);
+        let prev_path = disabled_prev_backup_path(updates, id);
+        reject_symlink(&disabled_dir)?;
+        reject_symlink(&live_path)?;
+        reject_symlink(&prev_path)?;
+
+        if commit {
+            return match fs::remove_file(&prev_path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(format!("failed to remove {}: {err}", prev_path.display())),
+            };
+        }
+
+        let active_build = find_active_package(updates, id)?.map(|(build, _)| build);
+        let live_build = disabled_backup_build(updates, id);
+        let backed_up_build_still_active = match (active_build, live_build) {
+            (Some(active), Some(live)) => active >= live,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !backed_up_build_still_active && let Some(live) = live_build {
+            if prev_path.is_file() {
+                let prev_build = package_build_for_id(&prev_path, id);
+                if prev_build.is_none_or(|prev| live >= prev) {
+                    match fs::remove_file(&prev_path) {
+                        Ok(()) => {}
+                        Err(err) if err.kind() == ErrorKind::NotFound => {}
+                        Err(err) => {
+                            return Err(format!("failed to remove {}: {err}", prev_path.display()));
+                        }
                     }
-                    JsonValue::Object(map)
-                })
-                .collect(),
-        )
+                }
+            }
+            return Ok(());
+        }
+
+        if prev_path.is_file() {
+            fs::rename(&prev_path, &live_path)
+                .map_err(|err| format!("failed to restore {}: {err}", live_path.display()))?;
+            return Ok(());
+        }
+
+        match fs::remove_file(&live_path) {
+            Ok(()) => {
+                let _ = fs::remove_dir(&disabled_dir);
+                Ok(())
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("failed to remove {}: {err}", live_path.display())),
+        }
+    }
+
+    /// Lists disabled `.nshpkg` backups stored under `updates/extensions-disabled/`,
+    /// migrating any legacy `<id>/` subdirectories to flat `<id>.nshpkg` files first.
+    pub(super) fn list_disabled(updates: &Path) -> Result<Vec<DisabledExtension>, String> {
+        let dir = updates.join(DISABLED);
+        reject_symlink(&dir)?;
+        let initial_entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(format!("failed to read {}: {err}", dir.display())),
+        };
+        let mut legacy_ids = Vec::new();
+        for entry in initial_entries {
+            let entry = entry.map_err(|err| format!("failed to read {}: {err}", dir.display()))?;
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
+            }
+            if let Ok(name) = entry.file_name().into_string()
+                && !name.starts_with('.')
+                && is_safe_plugin_id(&name)
+            {
+                legacy_ids.push(name);
+            }
+        }
+        legacy_ids.sort();
+        for id in legacy_ids {
+            if let Err(err) = migrate_legacy_disabled_dir(updates, &id) {
+                eprintln!("warning: failed to migrate legacy disabled extension '{id}': {err}");
+            }
+        }
+
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(format!("failed to read {}: {err}", dir.display())),
+        };
+        let mut disabled = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|err| format!("failed to read {}: {err}", dir.display()))?;
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            let Ok(file_name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if file_name.starts_with('.') {
+                continue;
+            }
+            let Some(file_id) = file_name.strip_suffix(".nshpkg") else {
+                continue;
+            };
+            if !is_safe_plugin_id(file_id) {
+                continue;
+            }
+            let bytes = match read_package_file(&path) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping disabled extension backup {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            let info = match describe(&bytes) {
+                Ok(info) => info,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping disabled extension backup {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if info.id != file_id {
+                eprintln!(
+                    "warning: skipping disabled extension backup {}: header id '{}' does not match filename '{file_id}'",
+                    path.display(),
+                    info.id
+                );
+                continue;
+            }
+            disabled.push(DisabledExtension {
+                id: info.id,
+                name: info.name,
+                version: info.version,
+                build: info.build,
+                api: info.host.map(|(_, api)| api),
+                signer: info.signer,
+            });
+        }
+        disabled.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(disabled)
+    }
+
+    /// Reads the backed-up `.nshpkg` bytes for a disabled extension so TS can
+    /// pass them to `Extensions.install(bytes)`.
+    pub(super) fn read_disabled_bytes(updates: &Path, id: &str) -> Result<Vec<u8>, String> {
+        if !is_safe_plugin_id(id) {
+            return Err(format!("invalid extension id: {id}"));
+        }
+        migrate_legacy_disabled_dir(updates, id)?;
+        let dir = updates.join(DISABLED);
+        reject_symlink(&dir)?;
+        let path = disabled_package_path(updates, id);
+        reject_symlink(&path)?;
+        if !path.exists() {
+            return Err(format!("extension is not disabled: {id}"));
+        }
+        let bytes = read_package_file(&path)?;
+        let info = describe(&bytes)?;
+        if info.id != id {
+            return Err(format!(
+                "disabled backup for '{id}' contains package '{}'",
+                info.id
+            ));
+        }
+        Ok(bytes)
+    }
+
+    /// Removes `updates/extensions-disabled/<id>.nshpkg` (and any legacy `<id>/`
+    /// directory or staged `.prev` snapshot) if present (idempotent).
+    pub(super) fn remove_disabled(updates: &Path, id: &str) -> Result<(), String> {
+        if !is_safe_plugin_id(id) {
+            return Err(format!("invalid extension id: {id}"));
+        }
+        migrate_legacy_disabled_dir(updates, id)?;
+        let dir = updates.join(DISABLED);
+        reject_symlink(&dir)?;
+        let path = disabled_package_path(updates, id);
+        let prev_path = disabled_prev_backup_path(updates, id);
+        let legacy_dir = dir.join(id);
+        reject_symlink(&path)?;
+        reject_symlink(&prev_path)?;
+        reject_symlink(&legacy_dir)?;
+
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("failed to remove {}: {err}", path.display())),
+        }
+        match fs::remove_file(&prev_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("failed to remove {}: {err}", prev_path.display())),
+        }
+        if legacy_dir.is_dir() {
+            fs::remove_dir_all(&legacy_dir)
+                .map_err(|err| format!("failed to remove {}: {err}", legacy_dir.display()))?;
+        }
+        let _ = fs::remove_dir(&dir);
+        Ok(())
     }
 
     fn info_json(info: &PackageInfo) -> JsonValue {
@@ -665,6 +913,24 @@ mod desktop {
             "capabilities": info.capabilities,
             "signer": info.signer,
         })
+    }
+
+    fn disabled_list_json(entries: &[DisabledExtension]) -> JsonValue {
+        JsonValue::Array(
+            entries
+                .iter()
+                .map(|entry| {
+                    json!({
+                        "id": entry.id,
+                        "name": entry.name,
+                        "version": entry.version,
+                        "build": entry.build,
+                        "api": entry.api,
+                        "signer": entry.signer,
+                    })
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn lock_store() -> std::sync::MutexGuard<'static, ()> {
@@ -694,38 +960,56 @@ mod desktop {
     }
 
     impl DangoFbtEngineSession {
-        pub(in crate::nsh_exports) async fn list_extension_store_impl() -> Result<JsonValue, String>
-        {
+        pub(in crate::nsh_exports) async fn list_disabled_extensions_impl()
+        -> Result<JsonValue, String> {
             blocking(|| {
                 let _guard = lock_store();
-                Ok(store_json(&list(&updates_dir()?)?))
+                Ok(disabled_list_json(&list_disabled(&updates_dir()?)?))
             })
             .await
             .map_err(|err| err.to_string())?
         }
 
-        pub(in crate::nsh_exports) async fn set_extension_disabled_impl(
+        pub(in crate::nsh_exports) async fn backup_extension_for_disable_impl(
             id: String,
-            disable: bool,
-        ) -> Result<JsonValue, String> {
+        ) -> Result<(), String> {
             blocking(move || {
                 let _guard = lock_store();
-                let updates = updates_dir()?;
-                set_disabled(&updates, &id, disable)?;
-                Ok(store_json(&list(&updates)?))
+                backup_for_disable(&updates_dir()?, &id)
             })
             .await
             .map_err(|err| err.to_string())?
         }
 
-        pub(in crate::nsh_exports) async fn uninstall_extension_impl(
+        pub(in crate::nsh_exports) async fn finish_disable_backup_impl(
             id: String,
-        ) -> Result<JsonValue, String> {
+            commit: bool,
+        ) -> Result<(), String> {
             blocking(move || {
                 let _guard = lock_store();
-                let updates = updates_dir()?;
-                uninstall(&updates, &id)?;
-                Ok(store_json(&list(&updates)?))
+                finish_disable_backup(&updates_dir()?, &id, commit)
+            })
+            .await
+            .map_err(|err| err.to_string())?
+        }
+
+        pub(in crate::nsh_exports) async fn read_disabled_extension_bytes_impl(
+            id: String,
+        ) -> Result<Vec<u8>, String> {
+            blocking(move || {
+                let _guard = lock_store();
+                read_disabled_bytes(&updates_dir()?, &id)
+            })
+            .await
+            .map_err(|err| err.to_string())?
+        }
+
+        pub(in crate::nsh_exports) async fn remove_disabled_extension_impl(
+            id: String,
+        ) -> Result<(), String> {
+            blocking(move || {
+                let _guard = lock_store();
+                remove_disabled(&updates_dir()?, &id)
             })
             .await
             .map_err(|err| err.to_string())?
@@ -755,22 +1039,6 @@ mod desktop {
             .map_err(|err| err.to_string())?
         }
 
-        pub(in crate::nsh_exports) async fn install_extension_bytes_impl(
-            bytes: Vec<u8>,
-            sys: System,
-        ) -> Result<JsonValue, String> {
-            let updater = sys.updater.clone();
-            blocking(move || {
-                let _guard = lock_store();
-                let updates = updates_dir()?;
-                let verify = build_verifier(updater, updates.clone())?;
-                let (_, stored) = install_package(&updates, &bytes, verify)?;
-                Ok(store_json(&stored))
-            })
-            .await
-            .map_err(|err| err.to_string())?
-        }
-
         pub(in crate::nsh_exports) async fn sync_extension_revocations_impl(
             sys: System,
         ) -> Result<JsonValue, String> {
@@ -792,20 +1060,20 @@ mod desktop {
     mod tests {
         use std::fs;
         use std::path::{Path, PathBuf};
-        use std::sync::{Arc, Barrier};
-        use std::thread;
+        use std::sync::Arc;
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        use nsh_core::JsonValue;
         use nsh_core::element::System;
         use nsh_core::runtime::{PackageVersion, UpdaterHost, UpdaterSink};
         use nsh_package::{HostProfile, SecretKey, build, certify};
         use serde_json::json;
 
         use super::{
-            CURRENT, DISABLED, EXTENSIONS, MAX_PACKAGE_BYTES, NEXT, PART, StoredExtension, TRYING,
-            build_verifier, check_package_size, info_json, inspect_package, install_package, list,
-            lock_store, read_package_file, set_disabled, support_dir, support_dir_in, uninstall,
+            CURRENT, DISABLED, EXTENSIONS, MAX_PACKAGE_BYTES, NEXT, TRYING, backup_for_disable,
+            build_verifier, check_package_size, disabled_list_json, disabled_package_path,
+            disabled_prev_backup_path, finish_disable_backup, info_json, inspect_package,
+            list_disabled, migrate_legacy_disabled_dir, read_disabled_bytes, read_package_file,
+            read_package_file_with_limit, remove_disabled, support_dir, support_dir_in,
             updates_dir_for,
         };
 
@@ -825,18 +1093,6 @@ mod desktop {
                 fs::create_dir_all(&dir).unwrap();
                 Self(dir)
             }
-
-            /// Writes an installed extension: `updates/extensions/<id>/current.nshpkg`.
-            fn install(&self, id: &str) -> PathBuf {
-                let dir = self.0.join(EXTENSIONS).join(id);
-                fs::create_dir_all(&dir).unwrap();
-                fs::write(dir.join(CURRENT), id).unwrap();
-                dir
-            }
-
-            fn disabled_dir(&self, id: &str) -> PathBuf {
-                self.0.join(DISABLED).join(id)
-            }
         }
 
         impl Drop for TempDir {
@@ -845,269 +1101,6 @@ mod desktop {
             }
         }
 
-        fn entry(id: &str, disabled: bool) -> StoredExtension {
-            StoredExtension {
-                id: id.to_owned(),
-                disabled,
-                pending_build: None,
-            }
-        }
-
-        fn pending_entry(id: &str, disabled: bool, build: u64) -> StoredExtension {
-            StoredExtension {
-                id: id.to_owned(),
-                disabled,
-                pending_build: Some(build),
-            }
-        }
-
-        #[test]
-        fn constants_and_paths_match_nsh_engine_exactly() {
-            assert_eq!(EXTENSIONS, nsh_engine::updates::EXTENSIONS);
-            assert_eq!(NEXT, nsh_engine::updates::NEXT);
-            assert_eq!(TRYING, nsh_engine::updates::TRYING);
-            assert_eq!(CURRENT, nsh_engine::updates::CURRENT);
-            assert_eq!(support_dir(), nsh_engine::support_dir());
-
-            let support = Path::new("/data");
-            assert_eq!(
-                updates_dir_for(support, crate::APP_ID),
-                nsh_engine::updates::updates_dir(support, crate::APP_ID)
-            );
-            assert_eq!(
-                support_dir_in("windows", |k| (k == "APPDATA")
-                    .then(|| PathBuf::from("C:/AppData"))),
-                Some(PathBuf::from("C:/AppData"))
-            );
-            assert_eq!(
-                support_dir_in("macos", |k| (k == "HOME")
-                    .then(|| PathBuf::from("/Users/a"))),
-                Some(PathBuf::from("/Users/a/Library/Application Support"))
-            );
-            assert_eq!(
-                support_dir_in("linux", |k| (k == "XDG_DATA_HOME")
-                    .then(|| PathBuf::from("/xdg"))),
-                Some(PathBuf::from("/xdg"))
-            );
-            assert_eq!(
-                support_dir_in("linux", |k| match k {
-                    "XDG_DATA_HOME" => Some(PathBuf::new()),
-                    "HOME" => Some(PathBuf::from("/home/u")),
-                    _ => None,
-                }),
-                Some(PathBuf::from("/home/u/.local/share"))
-            );
-            assert_eq!(
-                support_dir_in("android", |_| Some(PathBuf::from("/x"))),
-                None
-            );
-        }
-
-        #[test]
-        fn a_store_without_extensions_lists_empty() {
-            let root = TempDir::new("empty");
-            assert_eq!(list(&root.0).unwrap(), Vec::new());
-        }
-
-        #[test]
-        fn empty_leftover_enabled_dir_is_hidden_and_does_not_discard_disabled_package() {
-            let root = TempDir::new("ghost-dir");
-            let enabled = root.install("dev.example.tools");
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-            // Simulate NSH removing a failed `trying.nshpkg` while leaving the folder behind.
-            fs::create_dir_all(&enabled).unwrap();
-
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![entry("dev.example.tools", true)]
-            );
-
-            // Re-enabling must clean up the empty leftover directory and restore the real package.
-            set_disabled(&root.0, "dev.example.tools", false).unwrap();
-            assert_eq!(
-                fs::read(enabled.join(CURRENT)).unwrap(),
-                b"dev.example.tools"
-            );
-            assert!(!root.disabled_dir("dev.example.tools").exists());
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![entry("dev.example.tools", false)]
-            );
-        }
-
-        #[test]
-        fn empty_enabled_dir_without_disabled_copy_lists_empty_and_can_be_uninstalled() {
-            let root = TempDir::new("ghost-only");
-            let empty = root.0.join(EXTENSIONS).join("dev.example.ghost");
-            fs::create_dir_all(&empty).unwrap();
-
-            assert_eq!(list(&root.0).unwrap(), Vec::new());
-            assert!(set_disabled(&root.0, "dev.example.ghost", true).is_err());
-            uninstall(&root.0, "dev.example.ghost").unwrap();
-            assert!(!empty.exists());
-        }
-
-        #[test]
-        fn disabling_moves_the_package_beside_the_store_and_enabling_moves_it_back() {
-            let root = TempDir::new("disable");
-            let dir = root.install("dev.example.tools");
-            root.install("dev.example.other");
-
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-            assert!(!dir.exists(), "nothing stays for the launcher to run");
-            assert_eq!(
-                fs::read(root.disabled_dir("dev.example.tools").join(CURRENT)).unwrap(),
-                b"dev.example.tools",
-                "the package is kept as it was"
-            );
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![
-                    entry("dev.example.other", false),
-                    entry("dev.example.tools", true),
-                ]
-            );
-
-            set_disabled(&root.0, "dev.example.tools", false).unwrap();
-            assert!(dir.is_dir());
-            assert!(!root.disabled_dir("dev.example.tools").exists());
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![
-                    entry("dev.example.other", false),
-                    entry("dev.example.tools", false),
-                ]
-            );
-        }
-
-        #[test]
-        fn enabling_an_extension_installed_again_keeps_the_new_download() {
-            let root = TempDir::new("enabled-again");
-            let installed = root.install("dev.example.tools");
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-            fs::create_dir_all(&installed).unwrap();
-            fs::write(installed.join(NEXT), b"newer build").unwrap();
-
-            set_disabled(&root.0, "dev.example.tools", false).unwrap();
-            assert_eq!(fs::read(installed.join(NEXT)).unwrap(), b"newer build");
-            assert!(!installed.join(CURRENT).exists());
-            assert!(!root.disabled_dir("dev.example.tools").exists());
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![entry("dev.example.tools", false)]
-            );
-        }
-
-        #[test]
-        fn disabling_an_extension_installed_again_replaces_the_copy_set_aside() {
-            let root = TempDir::new("disabled-again");
-            let installed = root.install("dev.example.tools");
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-            fs::create_dir_all(&installed).unwrap();
-            fs::write(installed.join(NEXT), b"newer build").unwrap();
-
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-            let set_aside = root.disabled_dir("dev.example.tools");
-            assert!(!installed.exists());
-            assert_eq!(fs::read(set_aside.join(NEXT)).unwrap(), b"newer build");
-            assert!(!set_aside.join(CURRENT).exists());
-        }
-
-        #[test]
-        fn uninstall_deletes_the_enabled_and_the_disabled_directory() {
-            let root = TempDir::new("uninstall");
-            let enabled = root.install("dev.example.enabled");
-            let disabled = root.install("dev.example.disabled");
-            set_disabled(&root.0, "dev.example.disabled", true).unwrap();
-
-            uninstall(&root.0, "dev.example.enabled").unwrap();
-            uninstall(&root.0, "dev.example.disabled").unwrap();
-            assert!(!enabled.exists());
-            assert!(!disabled.exists());
-            assert_eq!(list(&root.0).unwrap(), Vec::new());
-        }
-
-        #[test]
-        fn unknown_and_unsafe_ids_including_trailing_dot_are_refused() {
-            let root = TempDir::new("refused");
-            let dir = root.install("dev.example.tools");
-
-            assert!(set_disabled(&root.0, "dev.example.missing", true).is_err());
-            assert!(set_disabled(&root.0, "dev.example.tools", false).is_err());
-            assert!(uninstall(&root.0, "dev.example.missing").is_err());
-            for id in [
-                "",
-                ".",
-                "..",
-                "../dev.example.tools",
-                "sub/dir",
-                "a\\b",
-                "dev.example.trailing.",
-            ] {
-                assert!(set_disabled(&root.0, id, true).is_err(), "{id:?}");
-                assert!(uninstall(&root.0, id).is_err(), "{id:?}");
-            }
-            assert_eq!(fs::read(dir.join(CURRENT)).unwrap(), b"dev.example.tools");
-            assert_eq!(
-                list(&root.0).unwrap(),
-                vec![entry("dev.example.tools", false)]
-            );
-        }
-
-        #[test]
-        fn the_store_crosses_the_bridge_as_id_and_disabled_flag() {
-            let root = TempDir::new("json");
-            root.install("dev.example.tools");
-            set_disabled(&root.0, "dev.example.tools", true).unwrap();
-
-            let stored = super::store_json(&list(&root.0).unwrap());
-            assert_eq!(
-                stored,
-                JsonValue::Array(vec![json!({
-                    "id": "dev.example.tools",
-                    "disabled": true,
-                })])
-            );
-        }
-
-        #[test]
-        fn disabling_and_uninstalling_are_refused_while_trial_is_active_on_disk() {
-            let root = TempDir::new("active-trial-guard");
-            let dir = root.install("dev.example.tools");
-            fs::write(dir.join(TRYING), b"on trial").unwrap();
-
-            let disable_err = set_disabled(&root.0, "dev.example.tools", true).unwrap_err();
-            assert!(disable_err.contains("trial"), "{disable_err}");
-            let uninstall_err = uninstall(&root.0, "dev.example.tools").unwrap_err();
-            assert!(uninstall_err.contains("trial"), "{uninstall_err}");
-            assert!(dir.join(TRYING).is_file());
-        }
-
-        #[test]
-        fn runtime_trial_counts_as_installed_until_nsh_finishes_it() {
-            let app = App::new("runtime-trial");
-            let id = extension_id();
-            let updates = app.updates();
-            let dir = updates.join(EXTENSIONS).join(&id);
-            fs::create_dir_all(&dir).unwrap();
-            let bytes = app.package(&id, crate::APP_ID, (1, 0), 3);
-            let trial = dir.join(format!("trying-{}.nshpkg", "a".repeat(64)));
-            fs::write(&trial, &bytes).unwrap();
-
-            assert_eq!(list(&updates).unwrap(), [entry(&id, false)]);
-            assert_eq!(super::installed_build(&dir), 3);
-            assert!(set_disabled(&updates, &id, true).is_err());
-            assert!(uninstall(&updates, &id).is_err());
-            assert_eq!(fs::read(&trial).unwrap(), bytes);
-
-            fs::rename(trial, dir.join(CURRENT)).unwrap();
-            set_disabled(&updates, &id, true).unwrap();
-            assert_eq!(list(&updates).unwrap(), [entry(&id, true)]);
-        }
-
-        /// The app as `nsh package` writes it and as its engine gives it to
-        /// `nsh/updater`: a root its extensions must be signed under, and NSH's
-        /// verification of a package with that configuration.
         struct App {
             dir: TempDir,
             resources: PathBuf,
@@ -1141,7 +1134,7 @@ mod desktop {
                         "id": crate::APP_ID, "version": "1.0.0", "github": "o/r", "build": 1,
                         "packages": { "roots": [own.public().to_base64()] },
                         "extensions": {
-                            "api": "1.0",
+                            "api": "1.2",
                             "roots": [root.public().to_base64()],
                         },
                     })
@@ -1162,7 +1155,6 @@ mod desktop {
                 updates_dir_for(&self.data, crate::APP_ID)
             }
 
-            /// Build `build` of the extension `id` of `host` for host API `api`.
             fn package(&self, id: &str, host: &str, api: (u32, u32), build_number: u64) -> Vec<u8> {
                 let contents = nsh_package::Contents::new(
                     nsh_package::App {
@@ -1171,7 +1163,7 @@ mod desktop {
                         version: format!("0.1.{build_number}"),
                         build: build_number,
                     },
-                    format!("export default () => {build_number};"),
+                    format!("export default () => () => {{ void {build_number}; }};"),
                 )
                 .extension(nsh_package::Extension::new(
                     host,
@@ -1180,53 +1172,15 @@ mod desktop {
                 build(&contents, &self.release, &self.certificate).unwrap()
             }
 
-            /// Launches the app as its launcher does and returns the full `Launch`.
-            fn launch(&self) -> nsh_engine::updates::Launch {
-                let shipped =
-                    nsh_engine::Bundle::source("1".into()).with_app_id(Some(crate::APP_ID));
-                let host = HostProfile::new(nsh_package::RUNTIME_VERSION);
-                nsh_engine::updates::launch(shipped, &self.resources, Some(&self.data), &host)
-            }
-
-            fn launched_ids(&self) -> Vec<String> {
-                self.launch()
-                    .extensions()
-                    .iter()
-                    .map(|extension| extension.id.clone())
-                    .collect()
-            }
-
-            /// Launches and invokes NSH's real `ExtensionTrial::healthy()`, committing
-            /// the trust receipt and promoting `trying.nshpkg` to `current.nshpkg`.
-            fn launch_and_accept_trial(&self, id: &str) {
-                let launch = self.launch();
-                let ext = launch
-                    .extensions()
-                    .iter()
-                    .find(|ext| ext.id == id)
-                    .expect("expected extension to launch");
-                ext.trial
-                    .as_ref()
-                    .expect("expected active trial handle")
-                    .healthy();
-            }
-
-            /// The files of the extension's directory, sorted.
-            fn files_of(&self, id: &str) -> Vec<String> {
-                let Ok(entries) = fs::read_dir(self.updates().join(EXTENSIONS).join(id)) else {
-                    return Vec::new();
-                };
-                let mut names: Vec<String> = entries
-                    .flatten()
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect();
-                names.sort();
-                names
+            fn write_active(&self, id: &str, filename: &str, bytes: &[u8]) -> PathBuf {
+                let dir = self.updates().join(EXTENSIONS).join(id);
+                fs::create_dir_all(&dir).unwrap();
+                let path = dir.join(filename);
+                fs::write(&path, bytes).unwrap();
+                path
             }
         }
 
-        /// The running app as its engine hands it to native code: the updater NSH
-        /// verifies packages with.
         struct RunningApp {
             config: Vec<u8>,
             roots: Vec<String>,
@@ -1282,10 +1236,6 @@ mod desktop {
             }
         }
 
-        fn system_of(app: &App) -> System {
-            System::default().with_updater(Some(Arc::new(RunningApp::of(app))))
-        }
-
         fn extension_id() -> String {
             format!("{}.tools", crate::APP_ID)
         }
@@ -1299,39 +1249,57 @@ mod desktop {
             }
         }
 
-        fn inspect_file(app: &App, path: &Path) -> Result<super::PackageInfo, String> {
-            let bytes = read_package_file(path)?;
-            inspect_bytes(app, &bytes)
-        }
+        #[test]
+        fn constants_and_paths_match_nsh_engine_exactly() {
+            assert_eq!(EXTENSIONS, nsh_engine::updates::EXTENSIONS);
+            assert_eq!(NEXT, nsh_engine::updates::NEXT);
+            assert_eq!(TRYING, nsh_engine::updates::TRYING);
+            assert_eq!(CURRENT, nsh_engine::updates::CURRENT);
+            assert_eq!(support_dir(), nsh_engine::support_dir());
 
-        fn install_file(
-            app: &App,
-            path: &Path,
-        ) -> Result<(super::PackageInfo, Vec<StoredExtension>), String> {
-            let bytes = read_package_file(path)?;
-            install_bytes(app, &bytes)
-        }
-
-        fn inspect_bytes(app: &App, bytes: &[u8]) -> Result<super::PackageInfo, String> {
-            inspect_package(&app.updates(), bytes, verifier_of(app))
-        }
-
-        fn install_bytes(
-            app: &App,
-            bytes: &[u8],
-        ) -> Result<(super::PackageInfo, Vec<StoredExtension>), String> {
-            install_package(&app.updates(), bytes, verifier_of(app))
+            let support = Path::new("/data");
+            assert_eq!(
+                updates_dir_for(support, crate::APP_ID),
+                nsh_engine::updates::updates_dir(support, crate::APP_ID)
+            );
+            assert_eq!(
+                support_dir_in("windows", |k| (k == "APPDATA")
+                    .then(|| PathBuf::from("C:/AppData"))),
+                Some(PathBuf::from("C:/AppData"))
+            );
+            assert_eq!(
+                support_dir_in("macos", |k| (k == "HOME")
+                    .then(|| PathBuf::from("/Users/a"))),
+                Some(PathBuf::from("/Users/a/Library/Application Support"))
+            );
+            assert_eq!(
+                support_dir_in("linux", |k| (k == "XDG_DATA_HOME")
+                    .then(|| PathBuf::from("/xdg"))),
+                Some(PathBuf::from("/xdg"))
+            );
+            assert_eq!(
+                support_dir_in("linux", |k| match k {
+                    "XDG_DATA_HOME" => Some(PathBuf::new()),
+                    "HOME" => Some(PathBuf::from("/home/u")),
+                    _ => None,
+                }),
+                Some(PathBuf::from("/home/u/.local/share"))
+            );
+            assert_eq!(
+                support_dir_in("android", |_| Some(PathBuf::from("/x"))),
+                None
+            );
         }
 
         #[test]
-        fn the_verifier_is_nsh_s_own_check_with_the_running_app_s_configuration() {
+        fn verifier_uses_running_app_configuration() {
             let app = App::new("verifier");
             let id = extension_id();
             let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 1)).unwrap();
+            fs::write(&file, app.package(&id, crate::APP_ID, (1, 2), 1)).unwrap();
 
-            let (sys, updates) = (system_of(&app), app.updates());
-            let verify = build_verifier(sys.updater.clone(), updates).unwrap();
+            let sys = System::default().with_updater(Some(Arc::new(RunningApp::of(&app))));
+            let verify = build_verifier(sys.updater.clone(), app.updates()).unwrap();
             assert_eq!(verify(&file, &id, 0).unwrap().build, 1);
 
             let mut tampered = fs::read(&file).unwrap();
@@ -1340,18 +1308,16 @@ mod desktop {
             fs::write(&file, tampered).unwrap();
             assert!(verify(&file, &id, 0).is_err());
 
-            // A development run has no updater: nothing can be verified.
             assert!(build_verifier(System::default().updater.clone(), app.updates()).is_err());
         }
 
         #[test]
-        fn inspecting_a_package_reports_what_nsh_verified_without_touching_updates_dir() {
+        fn inspect_reports_verified_metadata_without_touching_updates_dir() {
             let app = App::new("inspect");
             let id = extension_id();
-            let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
+            let bytes = app.package(&id, crate::APP_ID, (1, 2), 2);
 
-            let info = inspect_file(&app, &file).unwrap();
+            let info = inspect_package(&app.updates(), &bytes, verifier_of(&app)).unwrap();
             assert_eq!(
                 info,
                 super::PackageInfo {
@@ -1360,7 +1326,7 @@ mod desktop {
                     version: "0.1.2".into(),
                     build: 2,
                     installed_build: 0,
-                    host: Some((crate::APP_ID.into(), "1.0".into())),
+                    host: Some((crate::APP_ID.into(), "1.2".into())),
                     capabilities: None,
                     signer: app.root.public().id(),
                 }
@@ -1374,457 +1340,63 @@ mod desktop {
                     "build": 2,
                     "installedBuild": 0,
                     "host": crate::APP_ID,
-                    "api": "1.0",
+                    "api": "1.2",
                     "capabilities": null,
                     "signer": app.root.public().id(),
                 })
             );
-            assert!(
-                !app.updates().join(EXTENSIONS).exists(),
-                "inspect must never create updates/extensions/"
-            );
-            assert_eq!(list(&app.updates()).unwrap(), Vec::new());
+            assert!(!app.updates().join(EXTENSIONS).exists());
         }
 
         #[test]
-        fn second_desktop_launch_leaves_pending_and_running_extensions_alone() {
-            let app = App::new("second-launch");
-            fs::write(app.resources.join("app.json"), r#"{"singleInstance":true}"#).unwrap();
-            let pending = extension_id();
-            let running = format!("{}.running", crate::APP_ID);
-            for id in [&pending, &running] {
-                install_bytes(&app, &app.package(id, crate::APP_ID, (1, 0), 2)).unwrap();
-            }
-            let dir = app.updates().join(EXTENSIONS).join(&running);
-            fs::rename(dir.join(NEXT), dir.join(TRYING)).unwrap();
-            let primary = fs::File::create(app.updates().join("lock")).unwrap();
-            primary.lock().unwrap();
-
-            assert!(app.launched_ids().is_empty());
-            assert_eq!(app.files_of(&pending), [NEXT]);
-            assert_eq!(app.files_of(&running), [TRYING]);
-
-            drop(primary);
-            app.launch_and_accept_trial(&pending);
-            assert_eq!(app.files_of(&pending), [CURRENT]);
-            assert!(!dir.join(TRYING).exists());
-        }
-
-        #[test]
-        fn real_trial_healthy_and_failed_callbacks_keep_store_consistent() {
-            let app = App::new("real-trial");
+        fn inspect_rejects_tampered_foreign_older_and_case_colliding_packages() {
+            let app = App::new("inspect-reject");
             let id = extension_id();
             let updates = app.updates();
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            app.write_active(&id, CURRENT, &build2);
 
-            // Install build 2 and launch -> trial active on disk.
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            let launch1 = app.launch();
-            let ext1 = launch1
-                .extensions()
-                .iter()
-                .find(|e| e.id == id)
-                .expect("build 2 launched");
-            assert!(updates.join(EXTENSIONS).join(&id).join(TRYING).is_file());
+            // Same build as active package is rejected.
+            let err = inspect_package(&updates, &build2, verifier_of(&app)).unwrap_err();
+            assert!(err.contains("not newer"), "{err}");
 
-            // Disable/uninstall refused while trial is active.
-            assert!(set_disabled(&updates, &id, true).is_err());
-            assert!(uninstall(&updates, &id).is_err());
-
-            // Real trial healthy commits trust receipt & promotes trying -> current.
-            ext1.trial.as_ref().unwrap().healthy();
-            assert_eq!(app.files_of(&id), vec![CURRENT]);
-
-            // Now disabling and re-enabling works cleanly.
-            set_disabled(&updates, &id, true).unwrap();
-            assert_eq!(app.launched_ids(), Vec::<String>::new());
-            set_disabled(&updates, &id, false).unwrap();
-            assert_eq!(app.launched_ids(), std::slice::from_ref(&id));
-
-            // Install build 3 -> launch -> real trial failure removes trying, keeping build 2.
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-            let launch2 = app.launch();
-            let ext2 = launch2
-                .extensions()
-                .iter()
-                .find(|e| e.id == id)
-                .expect("build 3 launched");
-            let err = nsh_engine::AppError::new(nsh_engine::AppErrorKind::Uncaught, "bad upgrade");
-            ext2.trial.as_ref().unwrap().failed(&err);
-            assert!(!updates.join(EXTENSIONS).join(&id).join(TRYING).exists());
-            assert!(updates.join(EXTENSIONS).join(&id).join(CURRENT).is_file());
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, false)]);
-
-            // Fresh extension whose first trial fails leaves an empty folder -> hidden from list.
-            let id2 = format!("{}.flaky", crate::APP_ID);
-            install_bytes(&app, &app.package(&id2, crate::APP_ID, (1, 0), 1)).unwrap();
-            let launch3 = app.launch();
-            let ext3 = launch3
-                .extensions()
-                .iter()
-                .find(|e| e.id == id2)
-                .expect("flaky launched");
-            ext3.trial.as_ref().unwrap().failed(&err);
-            assert!(!updates.join(EXTENSIONS).join(&id2).join(TRYING).exists());
-            assert_eq!(
-                list(&updates).unwrap(),
-                vec![entry(&id, false)],
-                "failed first trial leaves no ghost entry"
-            );
-        }
-
-        #[test]
-        fn upgrading_disabled_extension_with_empty_ghost_enabled_dir_preserves_current_package() {
-            let app = App::new("ghost-upgrade");
-            let id = extension_id();
-            let updates = app.updates();
-
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            app.launch_and_accept_trial(&id);
-            set_disabled(&updates, &id, true).unwrap();
-
-            // Leave an empty ghost folder under `extensions/<id>`.
-            let enabled = updates.join(EXTENSIONS).join(&id);
-            fs::create_dir_all(&enabled).unwrap();
-
-            // Upgrade while disabled: must preserve current.nshpkg and stage next.nshpkg.
-            let (_, stored) =
-                install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-            assert_eq!(stored, vec![pending_entry(&id, false, 3)]);
-            assert!(!updates.join(DISABLED).join(&id).exists());
-            assert_eq!(app.files_of(&id), vec![CURRENT, NEXT]);
-        }
-
-        #[test]
-        fn case_insensitive_id_collision_is_refused() {
-            let app = App::new("case-collision");
-            let id = extension_id();
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 1)).unwrap();
-
-            let upper_id = format!("{}.TOOLS", crate::APP_ID);
-            let pkg = app.package(&upper_id, crate::APP_ID, (1, 0), 1);
-            let err = inspect_bytes(&app, &pkg).unwrap_err();
-            assert!(err.contains("case-insensitive"), "{err}");
-            let err = install_bytes(&app, &pkg).unwrap_err();
-            assert!(err.contains("case-insensitive"), "{err}");
-        }
-
-        #[test]
-        fn installing_leaves_the_package_where_the_launcher_tries_it_next_start() {
-            let app = App::new("install");
-            let id = extension_id();
-            let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-
-            let (info, stored) = install_file(&app, &file).unwrap();
-            assert_eq!((info.id.as_str(), info.build), (id.as_str(), 2));
-            assert_eq!(stored, vec![pending_entry(&id, false, 2)]);
-            assert_eq!(app.files_of(&id), vec![NEXT]);
-
-            assert_eq!(app.launched_ids(), std::slice::from_ref(&id));
-            assert!(
-                app.updates()
-                    .join(EXTENSIONS)
-                    .join(&id)
-                    .join(TRYING)
-                    .exists(),
-                "a new extension runs on trial"
-            );
-        }
-
-        #[test]
-        fn a_newer_package_replaces_the_one_waiting() {
-            let app = App::new("newer");
-            let id = extension_id();
-            let file = app.dir.0.join("tools.nshpkg");
-            let updates = app.updates();
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            install_file(&app, &file).unwrap();
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-
-            let (info, _) = install_file(&app, &file).unwrap();
-            assert_eq!(info.build, 3);
-            assert_eq!(app.files_of(&id), vec![NEXT]);
-            assert_eq!(
-                fs::read(updates.join(EXTENSIONS).join(&id).join(NEXT))
-                    .unwrap()
-                    .len(),
-                app.package(&id, crate::APP_ID, (1, 0), 3).len()
-            );
-        }
-
-        #[test]
-        fn a_build_not_newer_than_the_running_one_is_refused_and_changes_nothing() {
-            let app = App::new("not-newer");
-            let id = extension_id();
-            let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            install_file(&app, &file).unwrap();
-            app.launch_and_accept_trial(&id);
-
-            let error = install_file(&app, &file).unwrap_err();
-            assert!(error.contains("not newer"), "{error}");
-            assert_eq!(app.files_of(&id), vec![CURRENT]);
-
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-            let info = inspect_file(&app, &file).unwrap();
+            // Newer build reports installed_build = 2 and succeeds.
+            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
+            let info = inspect_package(&updates, &build3, verifier_of(&app)).unwrap();
             assert_eq!((info.build, info.installed_build), (3, 2));
-        }
 
-        #[test]
-        fn a_tampered_or_foreign_package_is_refused_and_nothing_is_written() {
-            let app = App::new("refused-package");
-            let id = extension_id();
-            let updates = app.updates();
-            let file = app.dir.0.join("tools.nshpkg");
+            // Case-colliding id is rejected.
+            let upper = format!("{}.TOOLS", crate::APP_ID);
+            let upper_pkg = app.package(&upper, crate::APP_ID, (1, 2), 1);
+            let case_err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
+            assert!(case_err.contains("case-insensitive"), "{case_err}");
 
-            let mut tampered = app.package(&id, crate::APP_ID, (1, 0), 2);
+            // Foreign host and tampered bytes are rejected.
+            let foreign = app.package(&id, "com.example.other", (1, 2), 4);
+            assert!(inspect_package(&updates, &foreign, verifier_of(&app)).is_err());
+
+            let mut tampered = build3;
             let at = tampered.len() / 2;
             tampered[at] ^= 1;
-            fs::write(&file, &tampered).unwrap();
-            assert!(install_file(&app, &file).is_err());
-
-            fs::write(&file, app.package(&id, "com.example.other", (1, 0), 2)).unwrap();
-            assert!(install_file(&app, &file).is_err());
-
-            let (stranger, root) = (
-                SecretKey::generate().unwrap(),
-                SecretKey::generate().unwrap(),
-            );
-            let certificate = certify(
-                &root,
-                &stranger.public(),
-                std::slice::from_ref(&id),
-                0,
-                u64::MAX,
-            );
-            let contents = nsh_package::Contents::new(
-                nsh_package::App {
-                    id: id.clone(),
-                    name: "Tools".into(),
-                    version: "0.1.2".into(),
-                    build: 2,
-                },
-                "export default () => 2;",
-            )
-            .extension(nsh_package::Extension::new(
-                crate::APP_ID,
-                nsh_package::ApiVersion::new(1, 0),
-            ));
-            fs::write(&file, build(&contents, &stranger, &certificate).unwrap()).unwrap();
-            assert!(install_file(&app, &file).is_err());
-
-            assert!(list(&updates).unwrap().is_empty());
-            assert!(!updates.join(EXTENSIONS).exists());
+            assert!(inspect_package(&updates, &tampered, verifier_of(&app)).is_err());
         }
 
         #[test]
-        fn a_folder_or_a_missing_file_is_not_a_package() {
-            let app = App::new("not-a-package");
-            let updates = app.updates();
-            let folder = app.dir.0.join("folder");
+        fn read_package_file_enforces_extension_size_and_file_checks() {
+            let root = TempDir::new("read-file");
+            let folder = root.0.join("folder.nshpkg");
             fs::create_dir_all(&folder).unwrap();
+            assert!(read_package_file(&folder).is_err());
 
-            for path in [
-                folder,
-                app.dir.0.join("missing.nshpkg"),
-                app.dir.0.join("notes.txt"),
-            ] {
-                assert!(inspect_file(&app, &path).is_err());
-            }
-            assert!(!updates.join(EXTENSIONS).exists());
-        }
+            let wrong_ext = root.0.join("notes.txt");
+            fs::write(&wrong_ext, b"hello").unwrap();
+            assert!(read_package_file(&wrong_ext).is_err());
 
-        #[test]
-        fn a_picked_package_installs_from_its_bytes_and_leaves_no_scratch_file() {
-            let app = App::new("bytes");
-            let id = extension_id();
-            let package = app.package(&id, crate::APP_ID, (1, 0), 2);
-
-            let info = inspect_bytes(&app, &package).unwrap();
-            assert_eq!(info.build, 2);
-            assert_eq!(
-                app.files_of(&id),
-                Vec::<String>::new(),
-                "inspecting keeps nothing"
-            );
-
-            let (info, stored) = install_bytes(&app, &package).unwrap();
-            assert_eq!(info.build, 2);
-            assert_eq!(stored, vec![pending_entry(&id, false, 2)]);
-            assert_eq!(app.files_of(&id), vec![NEXT]);
-            assert_eq!(app.launched_ids(), std::slice::from_ref(&id));
-        }
-
-        #[test]
-        fn installing_enables_a_disabled_extension() {
-            let app = App::new("enable-on-install");
-            let id = extension_id();
-            let updates = app.updates();
-            let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            install_file(&app, &file).unwrap();
-            app.launch_and_accept_trial(&id);
-            set_disabled(&updates, &id, true).unwrap();
-
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-            let (_, stored) = install_file(&app, &file).unwrap();
-            assert_eq!(stored, vec![pending_entry(&id, false, 3)]);
-            assert!(!updates.join(DISABLED).join(&id).exists());
-            assert_eq!(app.files_of(&id), vec![CURRENT, NEXT]);
-            assert_eq!(app.launched_ids(), std::slice::from_ref(&id));
-
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            assert!(install_file(&app, &file).is_err());
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, false)]);
-        }
-
-        #[test]
-        fn refused_install_leaves_a_disabled_extension_disabled() {
-            let app = App::new("refused-keeps-disabled");
-            let id = extension_id();
-            let updates = app.updates();
-            let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            install_file(&app, &file).unwrap();
-            app.launch_and_accept_trial(&id);
-            set_disabled(&updates, &id, true).unwrap();
-
-            assert!(install_file(&app, &file).is_err());
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, true)]);
-            assert!(updates.join(DISABLED).join(&id).is_dir());
-        }
-
-        #[test]
-        fn older_build_cannot_overwrite_a_staged_next_package() {
-            let app = App::new("next-build-guard");
-            let id = extension_id();
-            let file = app.dir.0.join("tools.nshpkg");
-            let build3 = app.package(&id, crate::APP_ID, (1, 0), 3);
-            fs::write(&file, &build3).unwrap();
-            install_file(&app, &file).unwrap();
-
-            let build2 = app.package(&id, crate::APP_ID, (1, 0), 2);
-            fs::write(&file, &build2).unwrap();
-            assert!(install_file(&app, &file).is_err());
-
-            let next = app.updates().join(EXTENSIONS).join(&id).join(NEXT);
-            assert_eq!(fs::read(next).unwrap(), build3);
-        }
-
-        #[test]
-        fn upgrading_with_both_enabled_and_disabled_dirs_keeps_verified_package_and_cleans_disabled()
-         {
-            let app = App::new("dual-dirs-upgrade");
-            let id = extension_id();
-            let updates = app.updates();
-            let build2 = app.package(&id, crate::APP_ID, (1, 0), 2);
-            install_bytes(&app, &build2).unwrap();
-            app.launch_and_accept_trial(&id);
-            set_disabled(&updates, &id, true).unwrap();
-
-            let installed = updates.join(EXTENSIONS).join(&id);
-            fs::create_dir_all(&installed).unwrap();
-            fs::write(installed.join(CURRENT), &build2).unwrap();
-
-            let build3 = app.package(&id, crate::APP_ID, (1, 0), 3);
-            let (_, stored) = install_bytes(&app, &build3).unwrap();
-            assert_eq!(stored, vec![pending_entry(&id, false, 3)]);
-            assert!(!updates.join(DISABLED).join(&id).exists());
-            assert_eq!(app.files_of(&id), vec![CURRENT, NEXT]);
-            assert_eq!(fs::read(installed.join(NEXT)).unwrap(), build3);
-        }
-
-        #[test]
-        fn failed_upgrade_of_disabled_extension_preserves_disabled_state_and_existing_packages() {
-            let app = App::new("disabled-upgrade-failure");
-            let id = extension_id();
-            let updates = app.updates();
-            let build2 = app.package(&id, crate::APP_ID, (1, 0), 2);
-            install_bytes(&app, &build2).unwrap();
-            app.launch_and_accept_trial(&id);
-            set_disabled(&updates, &id, true).unwrap();
-
-            let build3 = app.package(&id, crate::APP_ID, (1, 0), 3);
-            let err = install_package(&updates, &build3, |_, _, _| {
-                Err("simulated verify error".into())
-            })
-            .unwrap_err();
-            assert_eq!(err, "simulated verify error");
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, true)]);
-            assert!(updates.join(DISABLED).join(&id).join(CURRENT).exists());
-            assert!(!updates.join(DISABLED).join(&id).join(PART).exists());
-            assert!(!updates.join(EXTENSIONS).join(&id).exists());
-        }
-
-        #[test]
-        fn concurrent_serialized_installs_and_disable_never_downgrade_or_lose_packages() {
-            let app = App::new("concurrent-lock");
-            let id = extension_id();
-            let updates = app.updates();
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 1)).unwrap();
-            app.launch_and_accept_trial(&id);
-
-            let build2 = app.package(&id, crate::APP_ID, (1, 0), 2);
-            let build3 = app.package(&id, crate::APP_ID, (1, 0), 3);
-            let updater: Arc<dyn UpdaterHost> = Arc::new(RunningApp::of(&app));
-            let barrier = Arc::new(Barrier::new(3));
-
-            let t1 = {
-                let updates = updates.clone();
-                let updater = Arc::clone(&updater);
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait();
-                    let _guard = lock_store();
-                    let verify = build_verifier(Some(updater), updates.clone()).unwrap();
-                    install_package(&updates, &build3, verify)
-                })
-            };
-            let t2 = {
-                let updates = updates.clone();
-                let updater = Arc::clone(&updater);
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait();
-                    let _guard = lock_store();
-                    let verify = build_verifier(Some(updater), updates.clone()).unwrap();
-                    install_package(&updates, &build2, verify)
-                })
-            };
-            let t3 = {
-                let updates = updates.clone();
-                let id = id.clone();
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait();
-                    let _guard = lock_store();
-                    let _ = set_disabled(&updates, &id, true);
-                })
-            };
-
-            let r1 = t1.join().unwrap();
-            let r2 = t2.join().unwrap();
-            t3.join().unwrap();
-            // Build 3 is always newest and must succeed; if build 3 ran first, build 2 must fail.
-            assert!(r1.is_ok(), "build 3 must succeed: {r1:?}");
-            let stored = list(&updates).unwrap();
-            assert_eq!(stored.len(), 1);
-            assert_eq!(stored[0].id, id);
-            assert_eq!(
-                stored[0].pending_build,
-                Some(3),
-                "build 2 must never overwrite build 3 ({r2:?})"
-            );
-        }
-
-        #[test]
-        fn read_package_file_and_byte_size_check_reject_oversized_inputs() {
-            let root = TempDir::new("oversized");
-            let file = root.0.join("big.nshpkg");
+            let file = root.0.join("big.NSHPKG");
             fs::write(&file, vec![0u8; 64]).unwrap();
-            assert!(super::read_package_file_with_limit(&file, 64).is_ok());
-            let err = super::read_package_file_with_limit(&file, 63).unwrap_err();
-            assert!(err.contains("package size limit"), "unexpected err: {err}");
+            assert!(read_package_file_with_limit(&file, 64).is_ok());
+            let err = read_package_file_with_limit(&file, 63).unwrap_err();
+            assert!(err.contains("package size limit"), "{err}");
 
             assert!(check_package_size(MAX_PACKAGE_BYTES, "extension package").is_ok());
             let bytes_err =
@@ -1833,78 +1405,385 @@ mod desktop {
         }
 
         #[test]
-        fn pending_build_tracks_staged_next_only_not_active_trial() {
-            let app = App::new("pending-next-only");
+        fn backup_list_read_and_remove_disabled_lifecycle_covers_current_and_trial_packages() {
+            let app = App::new("disabled-lifecycle");
             let id = extension_id();
             let updates = app.updates();
 
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 2)).unwrap();
-            assert_eq!(list(&updates).unwrap(), vec![pending_entry(&id, false, 2)]);
+            assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
 
-            // Once launched, `next.nshpkg` becomes `trying.nshpkg`; no newer next is staged yet.
-            let _launch = app.launch();
-            assert!(updates.join(EXTENSIONS).join(&id).join(TRYING).is_file());
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, false)]);
+            // Active promoted package backs up cleanly.
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            app.write_active(&id, CURRENT, &build2);
+            backup_for_disable(&updates, &id).unwrap();
 
-            // Staging build 3 while build 2 is on trial sets `pending_build` to Some(3).
-            install_bytes(&app, &app.package(&id, crate::APP_ID, (1, 0), 3)).unwrap();
-            assert_eq!(list(&updates).unwrap(), vec![pending_entry(&id, false, 3)]);
-        }
-
-        #[test]
-        fn disabling_and_uninstalling_preserve_active_assets_until_next_launch_cleans_them() {
-            let app = App::new("preserve-assets");
-            let id = extension_id();
-            let updates = app.updates();
-
-            let contents = nsh_package::Contents::new(
-                nsh_package::App {
+            let listed = list_disabled(&updates).unwrap();
+            assert_eq!(
+                listed,
+                vec![super::DisabledExtension {
                     id: id.clone(),
                     name: "Tools".into(),
                     version: "0.1.2".into(),
                     build: 2,
-                },
-                "export default () => 2;",
+                    api: Some("1.2".into()),
+                    signer: app.root.public().id(),
+                }]
+            );
+            assert_eq!(
+                disabled_list_json(&listed),
+                json!([{
+                    "id": id,
+                    "name": "Tools",
+                    "version": "0.1.2",
+                    "build": 2,
+                    "api": "1.2",
+                    "signer": app.root.public().id(),
+                }])
+            );
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+
+            // Runtime trial upgrade (trying-<sha256>.nshpkg) takes precedence over older current.
+            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
+            app.write_active(&id, &format!("trying-{}.nshpkg", "a".repeat(64)), &build3);
+            backup_for_disable(&updates, &id).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build3);
+            assert_eq!(list_disabled(&updates).unwrap()[0].build, 3);
+
+            // Case collision against disabled backup is caught during inspect.
+            let upper = format!("{}.TOOLS", crate::APP_ID);
+            let upper_pkg = app.package(&upper, crate::APP_ID, (1, 2), 1);
+            let err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
+            assert!(err.contains("case-insensitive"), "{err}");
+
+            // Removing deletes backup and is idempotent.
+            remove_disabled(&updates, &id).unwrap();
+            assert!(!disabled_package_path(&updates, &id).exists());
+            assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
+            remove_disabled(&updates, &id).unwrap();
+        }
+
+        #[test]
+        fn disabled_helpers_reject_unsafe_ids_missing_packages_and_mismatched_backups() {
+            let app = App::new("disabled-guards");
+            let updates = app.updates();
+
+            for bad in [
+                "",
+                ".",
+                "..",
+                "../evil",
+                "sub/dir",
+                "a\\b",
+                "dev.example.trailing.",
+            ] {
+                assert!(backup_for_disable(&updates, bad).is_err(), "{bad:?}");
+                assert!(read_disabled_bytes(&updates, bad).is_err(), "{bad:?}");
+                assert!(remove_disabled(&updates, bad).is_err(), "{bad:?}");
+            }
+
+            let id = extension_id();
+            assert!(backup_for_disable(&updates, &id).is_err());
+            assert!(read_disabled_bytes(&updates, &id).is_err());
+
+            // A backup file whose signed header id does not match its filename is rejected and skipped.
+            let other_id = format!("{}.other", crate::APP_ID);
+            let other_pkg = app.package(&other_id, crate::APP_ID, (1, 2), 1);
+            fs::create_dir_all(updates.join(DISABLED)).unwrap();
+            fs::write(disabled_package_path(&updates, &id), &other_pkg).unwrap();
+            assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
+            let err = read_disabled_bytes(&updates, &id).unwrap_err();
+            assert!(err.contains(&other_id), "{err}");
+        }
+
+        #[test]
+        fn legacy_disabled_dir_migrates_for_listing_reading_enabling_inspecting_and_uninstalling() {
+            let app = App::new("legacy-disabled");
+            let id = extension_id();
+            let updates = app.updates();
+
+            // 1. Legacy directory with current (2), next (3), and trying (4) migrates highest build (4).
+            let legacy_dir = updates.join(DISABLED).join(&id);
+            fs::create_dir_all(&legacy_dir).unwrap();
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
+            let build4 = app.package(&id, crate::APP_ID, (1, 2), 4);
+            fs::write(legacy_dir.join(CURRENT), &build2).unwrap();
+            fs::write(legacy_dir.join(NEXT), &build3).unwrap();
+            fs::write(legacy_dir.join(TRYING), &build4).unwrap();
+
+            let listed = list_disabled(&updates).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!((listed[0].id.as_str(), listed[0].build), (id.as_str(), 4));
+            assert!(!legacy_dir.exists());
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build4);
+
+            // 2. If flat backup already holds an equal or higher build (5), legacy dir (3) does not downgrade it.
+            let build5 = app.package(&id, crate::APP_ID, (1, 2), 5);
+            fs::write(disabled_package_path(&updates, &id), &build5).unwrap();
+            fs::create_dir_all(&legacy_dir).unwrap();
+            fs::write(legacy_dir.join(CURRENT), &build3).unwrap();
+            migrate_legacy_disabled_dir(&updates, &id).unwrap();
+            assert!(!legacy_dir.exists());
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build5);
+
+            // 3. Direct read_disabled_bytes (enable path) migrates an unmigrated legacy dir on demand.
+            let second_id = format!("{}.second", crate::APP_ID);
+            let second_legacy = updates.join(DISABLED).join(&second_id);
+            fs::create_dir_all(&second_legacy).unwrap();
+            let second_pkg = app.package(&second_id, crate::APP_ID, (1, 2), 2);
+            fs::write(second_legacy.join(NEXT), &second_pkg).unwrap();
+            assert_eq!(
+                read_disabled_bytes(&updates, &second_id).unwrap(),
+                second_pkg
+            );
+            assert!(!second_legacy.exists());
+            assert!(disabled_package_path(&updates, &second_id).is_file());
+
+            // 4. Direct remove_disabled (uninstall path) cleans up an unmigrated legacy dir cleanly.
+            let third_id = format!("{}.third", crate::APP_ID);
+            let third_legacy = updates.join(DISABLED).join(&third_id);
+            fs::create_dir_all(&third_legacy).unwrap();
+            let third_pkg = app.package(&third_id, crate::APP_ID, (1, 2), 1);
+            fs::write(third_legacy.join(CURRENT), &third_pkg).unwrap();
+            remove_disabled(&updates, &third_id).unwrap();
+            assert!(!third_legacy.exists());
+            assert!(!disabled_package_path(&updates, &third_id).exists());
+        }
+
+        #[test]
+        fn inspect_rejects_downgrade_over_flat_or_legacy_disabled_backup() {
+            let app = App::new("inspect-disabled-floor");
+            let id = extension_id();
+            let updates = app.updates();
+
+            // Flat disabled backup at build 5 rejects inspecting build 4 or 5, allows build 6.
+            let build4 = app.package(&id, crate::APP_ID, (1, 2), 4);
+            let build5 = app.package(&id, crate::APP_ID, (1, 2), 5);
+            let build6 = app.package(&id, crate::APP_ID, (1, 2), 6);
+            fs::create_dir_all(updates.join(DISABLED)).unwrap();
+            fs::write(disabled_package_path(&updates, &id), &build5).unwrap();
+
+            let err4 = inspect_package(&updates, &build4, verifier_of(&app)).unwrap_err();
+            assert!(err4.contains("not newer"), "{err4}");
+            let err5 = inspect_package(&updates, &build5, verifier_of(&app)).unwrap_err();
+            assert!(err5.contains("not newer"), "{err5}");
+            let info6 = inspect_package(&updates, &build6, verifier_of(&app)).unwrap();
+            assert_eq!((info6.build, info6.installed_build), (6, 5));
+
+            // Legacy disabled dir at build 5 also enforces floor and catches case collisions.
+            let legacy_id = format!("{}.legacy", crate::APP_ID);
+            let legacy_dir = updates.join(DISABLED).join(&legacy_id);
+            fs::create_dir_all(&legacy_dir).unwrap();
+            let legacy_b4 = app.package(&legacy_id, crate::APP_ID, (1, 2), 4);
+            let legacy_b5 = app.package(&legacy_id, crate::APP_ID, (1, 2), 5);
+            fs::write(legacy_dir.join(CURRENT), &legacy_b5).unwrap();
+
+            let upper_legacy = format!("{}.LEGACY", crate::APP_ID);
+            let upper_pkg = app.package(&upper_legacy, crate::APP_ID, (1, 2), 1);
+            let case_err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
+            assert!(case_err.contains("case-insensitive"), "{case_err}");
+
+            let legacy_err = inspect_package(&updates, &legacy_b4, verifier_of(&app)).unwrap_err();
+            assert!(legacy_err.contains("not newer"), "{legacy_err}");
+            assert!(!legacy_dir.exists());
+            assert!(disabled_package_path(&updates, &legacy_id).is_file());
+        }
+
+        #[test]
+        fn backup_for_disable_preserves_previous_backup_for_rollback_and_cleans_prev_on_commit() {
+            let app = App::new("transactional-disable-backup");
+            let id = extension_id();
+            let updates = app.updates();
+
+            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            app.write_active(&id, CURRENT, &build2);
+
+            // Case 1: Existing backup (build 1) is preserved in `.prev` and restored on rollback.
+            fs::create_dir_all(updates.join(DISABLED)).unwrap();
+            fs::write(disabled_package_path(&updates, &id), &build1).unwrap();
+
+            backup_for_disable(&updates, &id).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+            assert!(disabled_prev_backup_path(&updates, &id).is_file());
+            // Listing ignores hidden `.prev` snapshots.
+            assert_eq!(list_disabled(&updates).unwrap().len(), 1);
+
+            finish_disable_backup(&updates, &id, false).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build1);
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+
+            // Case 2: Commit removes `.prev` and leaves build 2 in place.
+            backup_for_disable(&updates, &id).unwrap();
+            assert!(disabled_prev_backup_path(&updates, &id).is_file());
+            finish_disable_backup(&updates, &id, true).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+
+            // Case 3: Rollback with no prior backup removes the newly created backup.
+            remove_disabled(&updates, &id).unwrap();
+            backup_for_disable(&updates, &id).unwrap();
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+            finish_disable_backup(&updates, &id, false).unwrap();
+            assert!(!disabled_package_path(&updates, &id).exists());
+        }
+
+        #[test]
+        fn rollback_retains_disabled_backup_when_trial_package_was_already_deleted() {
+            let app = App::new("retain-cancelled-trial");
+            let id = extension_id();
+            let updates = app.updates();
+
+            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+
+            // Sub-case A: Trial extension with no prior disabled backup.
+            let trying_path = app.write_active(&id, TRYING, &build2);
+            backup_for_disable(&updates, &id).unwrap();
+            // Simulate NSH cancelling the trial and deleting `trying.nshpkg` before
+            // directory removal fails.
+            fs::remove_file(&trying_path).unwrap();
+            finish_disable_backup(&updates, &id, false).unwrap();
+            assert!(disabled_package_path(&updates, &id).is_file());
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+
+            // Sub-case B: Trial upgrade with a prior older backup in `.prev` also retains
+            // the newer backup instead of overwriting the user's only copy with build 1.
+            fs::write(disabled_package_path(&updates, &id), &build1).unwrap();
+            let trying_path = app.write_active(&id, TRYING, &build2);
+            backup_for_disable(&updates, &id).unwrap();
+            assert!(disabled_prev_backup_path(&updates, &id).is_file());
+            fs::remove_file(&trying_path).unwrap();
+            finish_disable_backup(&updates, &id, false).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+        }
+
+        #[test]
+        fn backup_for_disable_preserves_original_prev_after_crash_and_drops_stale_prev_when_inactive()
+         {
+            let app = App::new("stale-prev-recovery");
+            let id = extension_id();
+            let updates = app.updates();
+
+            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
+            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            app.write_active(&id, CURRENT, &build2);
+            fs::create_dir_all(updates.join(DISABLED)).unwrap();
+            fs::write(disabled_package_path(&updates, &id), &build1).unwrap();
+
+            // First disable transaction stages build 1 into `.prev` and writes build 2,
+            // then crashes before uninstall completes (active build 2 still exists).
+            backup_for_disable(&updates, &id).unwrap();
+            assert!(disabled_prev_backup_path(&updates, &id).is_file());
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+
+            // Retrying disable keeps `.prev` (build 1) untouched rather than overwriting it
+            // with the interrupted build 2 in `<id>.nshpkg`, so rollback restores build 1.
+            backup_for_disable(&updates, &id).unwrap();
+            finish_disable_backup(&updates, &id, false).unwrap();
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build1);
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+
+            // If a prior crash left `.prev` after uninstall had already removed the active
+            // package, starting a new disable drops the stale `.prev` cleanly.
+            backup_for_disable(&updates, &id).unwrap();
+            assert!(disabled_prev_backup_path(&updates, &id).is_file());
+            fs::remove_dir_all(updates.join(EXTENSIONS).join(&id)).unwrap();
+            assert!(backup_for_disable(&updates, &id).is_err());
+            assert!(!disabled_prev_backup_path(&updates, &id).exists());
+            assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
+        }
+
+        #[test]
+        fn list_disabled_isolates_corrupt_oversized_and_symlink_legacy_dirs() {
+            let app = App::new("list-disabled-isolation");
+            let updates = app.updates();
+            let disabled_dir = updates.join(DISABLED);
+            fs::create_dir_all(&disabled_dir).unwrap();
+
+            // 1. Legacy directory with ONLY an oversized package.
+            let oversized_id = format!("{}.bad-oversized", crate::APP_ID);
+            let oversized_dir = disabled_dir.join(&oversized_id);
+            fs::create_dir_all(&oversized_dir).unwrap();
+            fs::File::create(oversized_dir.join(CURRENT))
+                .unwrap()
+                .set_len(MAX_PACKAGE_BYTES + 1)
+                .unwrap();
+
+            // 2. Legacy directory with ONLY corrupt bytes.
+            let corrupt_id = format!("{}.bad-corrupt", crate::APP_ID);
+            let corrupt_dir = disabled_dir.join(&corrupt_id);
+            fs::create_dir_all(&corrupt_dir).unwrap();
+            fs::write(corrupt_dir.join(CURRENT), b"not-a-valid-nshpkg").unwrap();
+
+            // 3. Legacy directory with an oversized trial file (and symlink on Unix) beside a
+            // valid `current.nshpkg` recovers the valid package.
+            let mixed_id = format!("{}.mixed", crate::APP_ID);
+            let mixed_dir = disabled_dir.join(&mixed_id);
+            fs::create_dir_all(&mixed_dir).unwrap();
+            fs::File::create(mixed_dir.join(TRYING))
+                .unwrap()
+                .set_len(MAX_PACKAGE_BYTES + 1)
+                .unwrap();
+            let mixed_pkg = app.package(&mixed_id, crate::APP_ID, (1, 2), 2);
+            fs::write(mixed_dir.join(CURRENT), &mixed_pkg).unwrap();
+
+            // 4. Valid flat backup and valid legacy directory.
+            let good_flat_id = format!("{}.good-flat", crate::APP_ID);
+            let good_flat_pkg = app.package(&good_flat_id, crate::APP_ID, (1, 2), 3);
+            fs::write(
+                disabled_package_path(&updates, &good_flat_id),
+                &good_flat_pkg,
             )
-            .extension(nsh_package::Extension::new(
-                crate::APP_ID,
-                nsh_package::ApiVersion::new(1, 0),
-            ))
-            .asset("logo.txt", b"asset-bytes".to_vec());
-            let pkg = build(&contents, &app.release, &app.certificate).unwrap();
+            .unwrap();
 
-            install_bytes(&app, &pkg).unwrap();
-            let launch = app.launch();
-            let ext = launch
-                .extensions()
-                .iter()
-                .find(|e| e.id == id)
-                .expect("extension launched");
-            let assets_dir = ext.assets.clone().expect("assets unpacked");
-            let asset_file = assets_dir.join("ext").join(&id).join("logo.txt");
-            assert_eq!(fs::read(&asset_file).unwrap(), b"asset-bytes");
-            ext.trial.as_ref().unwrap().healthy();
+            let good_legacy_id = format!("{}.good-legacy", crate::APP_ID);
+            let good_legacy_dir = disabled_dir.join(&good_legacy_id);
+            fs::create_dir_all(&good_legacy_dir).unwrap();
+            let good_legacy_pkg = app.package(&good_legacy_id, crate::APP_ID, (1, 2), 4);
+            fs::write(good_legacy_dir.join(CURRENT), &good_legacy_pkg).unwrap();
 
-            // Disabling moves the package files out while keeping extracted assets readable.
-            set_disabled(&updates, &id, true).unwrap();
-            assert_eq!(fs::read(&asset_file).unwrap(), b"asset-bytes");
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, true)]);
+            // 5. On Unix, also include a symlink-only legacy directory and a symlink inside `mixed`.
+            #[cfg(unix)]
+            let symlink_dir = {
+                let symlink_id = format!("{}.bad-symlink", crate::APP_ID);
+                let dir = disabled_dir.join(&symlink_id);
+                fs::create_dir_all(&dir).unwrap();
+                std::os::unix::fs::symlink(
+                    disabled_package_path(&updates, &good_flat_id),
+                    dir.join(CURRENT),
+                )
+                .unwrap();
+                std::os::unix::fs::symlink(
+                    disabled_package_path(&updates, &good_flat_id),
+                    mixed_dir.join(NEXT),
+                )
+                .unwrap();
+                dir
+            };
 
-            // Re-enabling moves the package files back without disturbing extracted assets.
-            set_disabled(&updates, &id, false).unwrap();
-            assert_eq!(fs::read(&asset_file).unwrap(), b"asset-bytes");
-            assert_eq!(list(&updates).unwrap(), vec![entry(&id, false)]);
-
-            // Uninstalling removes packages, hides from store, keeps assets readable until restart.
-            uninstall(&updates, &id).unwrap();
-            assert_eq!(list(&updates).unwrap(), Vec::new());
-            assert_eq!(fs::read(&asset_file).unwrap(), b"asset-bytes");
-            // Calling uninstall a second time reports not installed.
-            assert!(uninstall(&updates, &id).is_err());
-
-            // Next launch sees no packages and NSH cleans `assets/` automatically.
-            assert_eq!(app.launched_ids(), Vec::<String>::new());
-            assert!(!asset_file.exists());
+            let listed = list_disabled(&updates).unwrap();
+            assert_eq!(
+                listed
+                    .iter()
+                    .map(|entry| (entry.id.as_str(), entry.build))
+                    .collect::<Vec<_>>(),
+                vec![
+                    (good_flat_id.as_str(), 3),
+                    (good_legacy_id.as_str(), 4),
+                    (mixed_id.as_str(), 2),
+                ]
+            );
+            // Problematic legacy directories are preserved rather than deleted or aborting the listing.
+            assert!(oversized_dir.is_dir());
+            assert!(corrupt_dir.is_dir());
+            #[cfg(unix)]
+            assert!(symlink_dir.is_dir());
+            // Recoverable legacy directories migrated cleanly.
+            assert!(!mixed_dir.exists());
+            assert!(!good_legacy_dir.exists());
+            assert_eq!(read_disabled_bytes(&updates, &mixed_id).unwrap(), mixed_pkg);
         }
     }
 }
@@ -1919,21 +1798,33 @@ mod mobile {
     const UNSUPPORTED: &str = "this platform does not support extension packages";
 
     impl DangoFbtEngineSession {
-        pub(in crate::nsh_exports) async fn list_extension_store_impl() -> Result<JsonValue, String>
-        {
+        pub(in crate::nsh_exports) async fn list_disabled_extensions_impl()
+        -> Result<JsonValue, String> {
             Err(UNSUPPORTED.to_owned())
         }
 
-        pub(in crate::nsh_exports) async fn set_extension_disabled_impl(
+        pub(in crate::nsh_exports) async fn backup_extension_for_disable_impl(
             _id: String,
-            _disable: bool,
-        ) -> Result<JsonValue, String> {
+        ) -> Result<(), String> {
             Err(UNSUPPORTED.to_owned())
         }
 
-        pub(in crate::nsh_exports) async fn uninstall_extension_impl(
+        pub(in crate::nsh_exports) async fn finish_disable_backup_impl(
             _id: String,
-        ) -> Result<JsonValue, String> {
+            _commit: bool,
+        ) -> Result<(), String> {
+            Err(UNSUPPORTED.to_owned())
+        }
+
+        pub(in crate::nsh_exports) async fn read_disabled_extension_bytes_impl(
+            _id: String,
+        ) -> Result<Vec<u8>, String> {
+            Err(UNSUPPORTED.to_owned())
+        }
+
+        pub(in crate::nsh_exports) async fn remove_disabled_extension_impl(
+            _id: String,
+        ) -> Result<(), String> {
             Err(UNSUPPORTED.to_owned())
         }
 
@@ -1944,13 +1835,6 @@ mod mobile {
         }
 
         pub(in crate::nsh_exports) async fn inspect_extension_bytes_impl(
-            _bytes: Vec<u8>,
-            _sys: System,
-        ) -> Result<JsonValue, String> {
-            Err(UNSUPPORTED.to_owned())
-        }
-
-        pub(in crate::nsh_exports) async fn install_extension_bytes_impl(
             _bytes: Vec<u8>,
             _sys: System,
         ) -> Result<JsonValue, String> {

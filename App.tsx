@@ -725,23 +725,26 @@ export function App(props: AppProps) {
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
         setBoneProportions: (updates, resetToDefaults, epoch) =>
           nativeHandle.session.setBoneProportions(updates, resetToDefaults, epoch),
-        listExtensionStore: canManageExtensionStore
-          ? () => nativeHandle.session.listExtensionStore()
+        listDisabledExtensions: canManageExtensionStore
+          ? () => nativeHandle.session.listDisabledExtensions()
           : undefined,
-        setExtensionDisabled: canManageExtensionStore
-          ? (id, disabled) => nativeHandle.session.setExtensionDisabled(id, disabled)
+        backupExtensionForDisable: canManageExtensionStore
+          ? (id) => nativeHandle.session.backupExtensionForDisable(id)
           : undefined,
-        uninstallExtension: canManageExtensionStore
-          ? (id) => nativeHandle.session.uninstallExtension(id)
+        finishDisableBackup: canManageExtensionStore
+          ? (id, commit) => nativeHandle.session.finishDisableBackup(id, commit)
+          : undefined,
+        readDisabledExtensionBytes: canManageExtensionStore
+          ? (id) => nativeHandle.session.readDisabledExtensionBytes(id)
+          : undefined,
+        removeDisabledExtension: canManageExtensionStore
+          ? (id) => nativeHandle.session.removeDisabledExtension(id)
           : undefined,
         readExtensionFile: canManageExtensionStore
           ? (path) => nativeHandle.session.readExtensionFile(path)
           : undefined,
         inspectExtensionBytes: canManageExtensionStore
           ? (bytes) => nativeHandle.session.inspectExtensionBytes(bytes)
-          : undefined,
-        installExtensionBytes: canManageExtensionStore
-          ? (bytes) => nativeHandle.session.installExtensionBytes(bytes)
           : undefined,
         syncExtensionRevocations: extensionRevocations
           ? async () => { await extensionRevocations.syncNow(); }
@@ -751,9 +754,6 @@ export function App(props: AppProps) {
           : undefined,
         revokedExtensions: extensionRevocations
           ? () => extensionRevocations.revokedInstalledIds()
-          : undefined,
-        restartApp: canManageExtensionStore && !props.bridge
-          ? () => desktopRef?.restartApp() ?? Promise.resolve(false)
           : undefined,
       })
     : undefined;

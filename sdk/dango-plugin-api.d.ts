@@ -182,4 +182,6 @@ export interface DangoFbtPluginApi {
 }
 
 /** Expected default export signature of a DangoFBT extension entry module. */
-export type DangoFbtPluginActivate = (host: DangoFbtPluginApi) => void | Promise<void>;
+export type DangoFbtPluginActivate = (
+  host: DangoFbtPluginApi,
+) => void | (() => void) | Promise<void | (() => void)>;

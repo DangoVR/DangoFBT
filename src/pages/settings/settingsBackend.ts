@@ -528,11 +528,11 @@ export interface SettingsBackend {
   bindingsProviderAction?: (action: BindingsProviderAction) => Promise<void>;
   openAppDirectory?: () => Promise<void>;
   openMaintenanceTools?: () => Promise<void>;
-  extensionStore?: () => readonly ExtensionStoreEntry[];
-  extensionStoreError?: () => string | null;
+  disabledExtensions?: () => readonly DisabledExtensionEntry[];
+  disabledExtensionsError?: () => string | null;
   revokedExtensions?: () => readonly string[];
   loadedExtensions?: () => readonly import("nsh/extensions").ExtensionInfo[];
-  refreshExtensionStore?: () => Promise<void>;
+  refreshExtensions?: () => Promise<void>;
   setExtensionDisabled?: (id: string, disabled: boolean) => Promise<void>;
   uninstallExtension?: (id: string) => Promise<void>;
   /** Reads a dropped extension package file once so verification and install share the exact bytes. */
@@ -541,8 +541,6 @@ export interface SettingsBackend {
   pickExtensionPackage?: () => Promise<Uint8Array | null>;
   inspectExtensionBytes?: (bytes: Uint8Array) => Promise<ExtensionPackageInfo>;
   installExtensionBytes?: (bytes: Uint8Array) => Promise<void>;
-  /** Gracefully restarts the app (checking blockers, connected trackers, and shutting down the server). */
-  restartApp?: () => Promise<boolean>;
 }
 
 /** An extension package NSH verified, as the install dialog shows it. */
@@ -551,7 +549,7 @@ export interface ExtensionPackageInfo {
   readonly name: string;
   readonly version: string;
   readonly build: number;
-  /** The build the launcher runs now; the package's is newer. */
+  /** The highest known active or disabled build (0 when none exists). */
   readonly installedBuild: number;
   readonly host: string | null;
   readonly api: string | null;
@@ -560,12 +558,14 @@ export interface ExtensionPackageInfo {
   readonly signer: string;
 }
 
-/** One extension package NSH installed for the app, enabled or disabled. */
-export interface ExtensionStoreEntry {
+/** One disabled extension backup stored in `updates/extensions-disabled/<id>.nshpkg`. */
+export interface DisabledExtensionEntry {
   readonly id: string;
-  readonly disabled: boolean;
-  /** Newer build staged for the next launch (`next.nshpkg` or `trying.nshpkg`). */
-  readonly pendingBuild?: number;
+  readonly name: string;
+  readonly version: string;
+  readonly build: number;
+  readonly api: string | null;
+  readonly signer: string;
 }
 
 export type SteamVrDriverAction = "register" | "unregister" | "switch_rust" | "switch_official";

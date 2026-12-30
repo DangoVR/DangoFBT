@@ -587,137 +587,403 @@ function baseAdapter(store: ReturnType<typeof mockStore>): NativeSettingsAdapter
   };
 }
 
-test("liveSettingsBackend lists the extension store and keeps it through disabling and uninstalling", async () => {
-  let stored = [
-    { id: "dev.example.enabled", disabled: false },
-    { id: "dev.example.disabled", disabled: true },
-  ];
+test("liveSettingsBackend hot-disables, hot-enables, rolls back failures, and hot-uninstalls extensions", async () => {
+  const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
+    ["dev.example.enabled", { id: "dev.example.enabled", version: "1.0.0", build: 2, api: "1.2", state: "running" }],
+  ]);
+  const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
+    [
+      "dev.example.disabled",
+      {
+        meta: {
+          id: "dev.example.disabled",
+          name: "Disabled Tools",
+          version: "0.5.0",
+          build: 1,
+          api: "1.2",
+          signer: "1a2b3c4d5e6f7a8b",
+        },
+        bytes: new Uint8Array([9, 9, 9]),
+      },
+    ],
+  ]);
   const calls: string[] = [];
+  let failUninstall = false;
+  let failInstall = false;
   const store = mockStore();
+
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
-    listExtensionStore: () => stored,
-    setExtensionDisabled: (id, disabled) => {
-      calls.push(`disable:${id}:${disabled}`);
-      stored = stored.map((entry) => (entry.id === id ? { ...entry, disabled } : entry));
-      return stored;
+    listDisabledExtensions: () => Array.from(backups.values()).map((b) => b.meta),
+    listLoadedExtensions: () => Array.from(loaded.values()),
+    backupExtensionForDisable: (id) => {
+      calls.push(`backup:${id}`);
+      const ext = loaded.get(id);
+      if (!ext) throw new Error(`extension is not installed: ${id}`);
+      backups.set(id, {
+        meta: { id, name: id, version: ext.version, build: ext.build, api: ext.api, signer: "root" },
+        bytes: new Uint8Array([1, 2, 3]),
+      });
     },
-    uninstallExtension: (id) => {
-      calls.push(`uninstall:${id}`);
-      stored = stored.filter((entry) => entry.id !== id);
-      return stored;
+    readDisabledExtensionBytes: (id) => {
+      calls.push(`read-disabled:${id}`);
+      const entry = backups.get(id);
+      if (!entry) throw new Error(`extension is not disabled: ${id}`);
+      return entry.bytes;
+    },
+    removeDisabledExtension: (id) => {
+      calls.push(`remove-disabled:${id}`);
+      backups.delete(id);
+    },
+    installHostExtension: async (bytes) => {
+      calls.push(`host-install:${bytes.length}`);
+      if (failInstall) throw new Error("activation boom");
+      const id = bytes[0] === 9 ? "dev.example.disabled" : "dev.example.enabled";
+      loaded.set(id, { id, version: "1.0.0", build: 2, api: "1.2", state: "trial" });
+      return { id, ok: true };
+    },
+    uninstallHostExtension: async (id) => {
+      calls.push(`host-uninstall:${id}`);
+      if (failUninstall) throw new Error("disk locked");
+      loaded.delete(id);
     },
   });
 
-  expect(backend.extensionStore!()).toEqual([
-    { id: "dev.example.enabled", disabled: false },
-    { id: "dev.example.disabled", disabled: true },
-  ]);
-  expect(backend.extensionStoreError!()).toBeNull();
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual(["dev.example.disabled"]);
+  expect(backend.disabledExtensionsError!()).toBeNull();
 
+  // 1. Failed hot-disable rolls back the newly created backup so state stays consistent.
+  failUninstall = true;
+  await expect(backend.setExtensionDisabled!("dev.example.enabled", true)).rejects.toThrow("disk locked");
+  expect(backups.has("dev.example.enabled")).toBe(false);
+  expect(loaded.has("dev.example.enabled")).toBe(true);
+  failUninstall = false;
+
+  // 2. Successful hot-disable backs up active package, uninstalls from runtime, and updates disabled list.
+  await backend.setExtensionDisabled!("dev.example.enabled", true);
+  expect(loaded.has("dev.example.enabled")).toBe(false);
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual([
+    "dev.example.disabled",
+    "dev.example.enabled",
+  ]);
+
+  // 3. Failed hot-enable keeps the disabled backup intact so the user never loses the extension.
+  failInstall = true;
+  await expect(backend.setExtensionDisabled!("dev.example.disabled", false)).rejects.toThrow("activation boom");
+  expect(backups.has("dev.example.disabled")).toBe(true);
+  expect(loaded.has("dev.example.disabled")).toBe(false);
+  failInstall = false;
+
+  // 4. Successful hot-enable installs bytes via host runtime and removes the disabled backup.
   await backend.setExtensionDisabled!("dev.example.disabled", false);
-  expect(backend.extensionStore!().map((entry) => entry.disabled)).toEqual([false, false]);
+  expect(loaded.has("dev.example.disabled")).toBe(true);
+  expect(backups.has("dev.example.disabled")).toBe(false);
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual(["dev.example.enabled"]);
+
+  // 5. Uninstall of a disabled extension skips host runtime uninstall and removes its backup.
+  const callsBeforeDisabledUninstall = calls.length;
   await backend.uninstallExtension!("dev.example.enabled");
-  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.disabled", disabled: false }]);
-  expect(calls).toEqual(["disable:dev.example.disabled:false", "uninstall:dev.example.enabled"]);
+  expect(calls.slice(callsBeforeDisabledUninstall)).toEqual(["remove-disabled:dev.example.enabled"]);
+  expect(backend.disabledExtensions!()).toEqual([]);
+
+  // 6. Uninstall of an active extension invokes host runtime uninstall AND cleans any backup.
+  const callsBeforeActiveUninstall = calls.length;
+  await backend.uninstallExtension!("dev.example.disabled");
+  expect(calls.slice(callsBeforeActiveUninstall)).toEqual([
+    "host-uninstall:dev.example.disabled",
+    "remove-disabled:dev.example.disabled",
+  ]);
+  expect(loaded.size).toBe(0);
   store.dispose();
 });
 
-test("an extension entry is kept only with an id, and counts as disabled only when it says so", () => {
+test("liveSettingsBackend preserves pre-existing disabled backup on failed disable rollback and treats post-enable backup cleanup failure as non-fatal warning", async () => {
+  const id = "dev.example.transactional";
+  const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
+    [id, { id, version: "2.0.0", build: 2, api: "1.2", state: "running" }],
+  ]);
+  const prevBackup = {
+    meta: { id, name: "Prior Backup", version: "1.0.0", build: 1, api: "1.2", signer: "root" },
+    bytes: new Uint8Array([1, 1]),
+  };
+  const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
+    [id, prevBackup],
+  ]);
+  const stagedPrev = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>();
+  const calls: string[] = [];
+  let failUninstall = true;
+  let failRemove = false;
+  let listCount = 0;
+  const store = mockStore();
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listDisabledExtensions: () => {
+      listCount += 1;
+      return Array.from(backups.values()).map((entry) => entry.meta);
+    },
+    listLoadedExtensions: () => Array.from(loaded.values()),
+    backupExtensionForDisable: (targetId) => {
+      calls.push(`backup:${targetId}`);
+      const existing = backups.get(targetId);
+      if (existing) stagedPrev.set(targetId, existing);
+      const ext = loaded.get(targetId)!;
+      backups.set(targetId, {
+        meta: { id: targetId, name: "Active Build", version: ext.version, build: ext.build, api: ext.api, signer: "root" },
+        bytes: new Uint8Array([2, 2]),
+      });
+    },
+    finishDisableBackup: (targetId, commit) => {
+      calls.push(`finish-backup:${targetId}:${commit}`);
+      if (commit) {
+        stagedPrev.delete(targetId);
+      } else {
+        const prev = stagedPrev.get(targetId);
+        stagedPrev.delete(targetId);
+        if (prev) backups.set(targetId, prev);
+        else backups.delete(targetId);
+      }
+    },
+    readDisabledExtensionBytes: (targetId) => backups.get(targetId)!.bytes,
+    removeDisabledExtension: (targetId) => {
+      calls.push(`remove-disabled:${targetId}`);
+      if (failRemove) throw new Error("permission denied deleting backup");
+      backups.delete(targetId);
+    },
+    installHostExtension: async (bytes) => {
+      calls.push(`host-install:${bytes.length}`);
+      loaded.set(id, { id, version: "2.0.0", build: 2, api: "1.2", state: "trial" });
+      return { id, ok: true };
+    },
+    uninstallHostExtension: async (targetId) => {
+      calls.push(`host-uninstall:${targetId}`);
+      if (failUninstall) throw new Error("uninstall locked");
+      loaded.delete(targetId);
+    },
+  });
+
+  // 1. Failed uninstall rolls back staged `.prev` snapshot, restoring build 1 backup intact!
+  const listsBeforeRollback = listCount;
+  await expect(backend.setExtensionDisabled!(id, true)).rejects.toThrow("uninstall locked");
+  expect(calls).toContain(`finish-backup:${id}:false`);
+  expect(backups.get(id)?.meta.build).toBe(1);
+  expect(backend.disabledExtensions!()[0]?.build).toBe(1);
+  expect(listCount).toBeGreaterThan(listsBeforeRollback);
+
+  // 2. Successful disable commits and replaces backup with build 2.
+  failUninstall = false;
+  await backend.setExtensionDisabled!(id, true);
+  expect(calls).toContain(`finish-backup:${id}:true`);
+  expect(backups.get(id)?.meta.build).toBe(2);
+  expect(loaded.has(id)).toBe(false);
+
+  // 3. Re-enabling succeeds in NSH, then removeDisabledExtension fails:
+  // enable MUST NOT reject falsely, plugin is active, disabled list refreshed, and warning surfaces!
+  failRemove = true;
+  const listsBeforeEnable = listCount;
+  await backend.setExtensionDisabled!(id, false);
+  expect(loaded.has(id)).toBe(true);
+  expect(listCount).toBeGreaterThan(listsBeforeEnable);
+  expect(backend.disabledExtensionsError!()).toContain("permission denied deleting backup");
+
+  // 4. Explicit install where removeDisabledExtension fails also resolves honestly with warning!
+  await backend.installExtensionBytes!(new Uint8Array([3, 3, 3]));
+  expect(backend.disabledExtensionsError!()).toContain("permission denied deleting backup");
+  store.dispose();
+});
+
+test("liveSettingsBackend keys backup cleanup warnings by extension ID so unrelated operations on another plugin never erase them", async () => {
+  const idA = "dev.example.alpha";
+  const idB = "dev.example.beta";
+  const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
+    [idB, { id: idB, version: "1.0.0", build: 1, api: "1.2", state: "running" }],
+  ]);
+  const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
+    [
+      idA,
+      {
+        meta: { id: idA, name: "Alpha", version: "1.0.0", build: 1, api: "1.2", signer: "root" },
+        bytes: new Uint8Array([1]),
+      },
+    ],
+  ]);
+  let failRemoveA = true;
+  let failCommitB = false;
+  const store = mockStore();
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listDisabledExtensions: () => Array.from(backups.values()).map((entry) => entry.meta),
+    listLoadedExtensions: () => Array.from(loaded.values()),
+    backupExtensionForDisable: (targetId) => {
+      const ext = loaded.get(targetId)!;
+      backups.set(targetId, {
+        meta: { id: targetId, name: targetId, version: ext.version, build: ext.build, api: ext.api, signer: "root" },
+        bytes: new Uint8Array([2]),
+      });
+    },
+    finishDisableBackup: (targetId, commit) => {
+      if (commit && targetId === idB && failCommitB) {
+        throw new Error("beta prev locked");
+      }
+    },
+    readDisabledExtensionBytes: (targetId) => backups.get(targetId)!.bytes,
+    removeDisabledExtension: (targetId) => {
+      if (targetId === idA && failRemoveA) {
+        throw new Error("alpha backup locked");
+      }
+      backups.delete(targetId);
+    },
+    installHostExtension: async (bytes) => {
+      const id = bytes[0] === 1 ? idA : idB;
+      loaded.set(id, { id, version: "1.0.0", build: 1, api: "1.2", state: "trial" });
+      return { id, ok: true };
+    },
+    uninstallHostExtension: async (targetId) => {
+      loaded.delete(targetId);
+    },
+  });
+
+  // 1. Re-enabling plugin A leaves an unresolved backup cleanup warning for A.
+  await backend.setExtensionDisabled!(idA, false);
+  expect(backend.disabledExtensionsError!()).toContain(idA);
+  expect(backend.disabledExtensionsError!()).toContain("alpha backup locked");
+
+  // 2. Disabling plugin B (and refreshing the disabled list) must NOT clear plugin A's warning!
+  await backend.setExtensionDisabled!(idB, true);
+  expect(backend.disabledExtensionsError!()).toContain(idA);
+  expect(backend.disabledExtensionsError!()).toContain("alpha backup locked");
+
+  // 3. A finishDisableBackup commit warning on plugin B coexists alongside plugin A's warning.
+  await backend.setExtensionDisabled!(idB, false);
+  failCommitB = true;
+  await backend.setExtensionDisabled!(idB, true);
+  const combined = backend.disabledExtensionsError!();
+  expect(combined).toContain("alpha backup locked");
+  expect(combined).toContain("beta prev locked");
+
+  // 4. Clearing plugin A (via uninstall) clears ONLY plugin A's warning; plugin B's remains.
+  failRemoveA = false;
+  await backend.uninstallExtension!(idA);
+  expect(backend.disabledExtensionsError!()).not.toContain("alpha backup locked");
+  expect(backend.disabledExtensionsError!()).toContain("beta prev locked");
+
+  // 5. Re-enabling plugin B cleanly removes its backup and clears plugin B's warning.
+  await backend.setExtensionDisabled!(idB, false);
+  expect(backend.disabledExtensionsError!()).toBeNull();
+  store.dispose();
+});
+
+test("disabled extension entries are filtered for valid ids and normalized cleanly", () => {
   const store = mockStore();
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
-    listExtensionStore: () => [
-      { id: "dev.example.off", disabled: true },
-      { id: "dev.example.on", disabled: "yes" },
-      { id: "", disabled: true },
-      { disabled: true },
+    listDisabledExtensions: () => [
+      { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "1.2", signer: "abc" },
+      { id: "dev.example.minimal" },
+      { id: "", name: "Empty" },
+      { name: "No ID" },
       null,
     ],
   });
 
-  expect(backend.extensionStore!()).toEqual([
-    { id: "dev.example.off", disabled: true },
-    { id: "dev.example.on", disabled: false },
+  expect(backend.disabledExtensions!()).toEqual([
+    { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "1.2", signer: "abc" },
+    { id: "dev.example.minimal", name: "dev.example.minimal", version: "", build: 0, api: null, signer: "" },
   ]);
   store.dispose();
 });
 
-test("a store the native module cannot list is reported, not shown as empty", () => {
+test("a disabled extension directory the native module cannot list is reported, not shown as empty", () => {
   const store = mockStore();
-  const reason = "failed to read updates\\extensions: Access is denied. (os error 5)";
+  const reason = "failed to read updates\\extensions-disabled: Access is denied. (os error 5)";
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
-    listExtensionStore: () => {
+    listDisabledExtensions: () => {
       throw new Error(reason);
     },
   });
 
-  expect(backend.extensionStore!()).toEqual([]);
-  expect(backend.extensionStoreError!()).toBe(reason);
+  expect(backend.disabledExtensions!()).toEqual([]);
+  expect(backend.disabledExtensionsError!()).toBe(reason);
   store.dispose();
 });
 
-test("liveSettingsBackend reads an extension file once and inspects/installs from bytes", async () => {
-  let stored = [{ id: "dev.example.enabled", disabled: false }];
+test("liveSettingsBackend reads an extension file once, inspects bytes, hot-installs, and removes stale disabled backup", async () => {
+  const backups = new Set<string>(["dev.example.new"]);
   const calls: string[] = [];
   const store = mockStore();
   const info = {
     id: "dev.example.new", name: "New Tools", version: "0.2.0", build: 3, installedBuild: 0,
-    host: "dev.dangovr.dangofbt", api: "1.0", capabilities: null, signer: "1a2b3c4d5e6f7a8b",
+    host: "dev.dangovr.dangofbt", api: "1.2", capabilities: null, signer: "1a2b3c4d5e6f7a8b",
   };
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
-    listExtensionStore: () => stored,
+    listDisabledExtensions: () =>
+      Array.from(backups).map((id) => ({ id, name: id, version: "0.1.0", build: 1, api: "1.2", signer: "abc" })),
+    removeDisabledExtension: (id) => {
+      calls.push(`remove-disabled:${id}`);
+      backups.delete(id);
+    },
     readExtensionFile: (path) => {
       calls.push(`read:${path}`);
       return new Uint8Array([4, 5, 6, 7]);
     },
     inspectExtensionBytes: (bytes) => { calls.push(`inspect-bytes:${bytes.length}`); return info; },
-    installExtensionBytes: (bytes) => {
-      calls.push(`install-bytes:${bytes.length}`);
-      stored = [...stored, { id: "dev.example.bytes", disabled: false }];
-      return stored;
+    installHostExtension: async (bytes) => {
+      calls.push(`host-install:${bytes.length}`);
+      return { id: "dev.example.new", ok: true };
     },
   });
 
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual(["dev.example.new"]);
   const fileBytes = await backend.readExtensionFile!("C:/me/tools.nshpkg");
   expect(fileBytes.length).toBe(4);
   expect(await backend.inspectExtensionBytes!(fileBytes)).toEqual(info);
   await backend.installExtensionBytes!(fileBytes);
-  expect(backend.extensionStore!().map((entry) => entry.id)).toEqual([
-    "dev.example.enabled", "dev.example.bytes",
-  ]);
+  expect(backend.disabledExtensions!()).toEqual([]);
   expect(calls).toEqual([
-    "read:C:/me/tools.nshpkg", "inspect-bytes:4", "install-bytes:4",
+    "read:C:/me/tools.nshpkg",
+    "inspect-bytes:4",
+    "host-install:4",
+    "remove-disabled:dev.example.new",
   ]);
   store.dispose();
 });
 
-test("async listExtensionStore does not overwrite newer mutations when it resolves late", async () => {
+test("async listDisabledExtensions does not overwrite newer mutations when it resolves late", async () => {
   const store = mockStore();
   let resolveInitial!: (value: unknown) => void;
   const initialPromise = new Promise((resolve) => {
     resolveInitial = resolve;
   });
+  let callCount = 0;
 
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
-    listExtensionStore: () => initialPromise,
-    setExtensionDisabled: async (id, disabled) => [{ id, disabled }],
+    listDisabledExtensions: () => {
+      callCount += 1;
+      return callCount === 1
+        ? initialPromise
+        : [{ id: "dev.example.tools", name: "Tools", version: "1.0.0", build: 2, api: "1.2", signer: "abc" }];
+    },
+    backupExtensionForDisable: () => {},
+    readDisabledExtensionBytes: () => new Uint8Array([1]),
+    removeDisabledExtension: () => {},
+    uninstallHostExtension: async () => {},
   });
 
-  expect(backend.extensionStore!()).toEqual([]);
+  expect(backend.disabledExtensions!()).toEqual([]);
 
   // Mutation finishes before the slow initial list resolves.
   await backend.setExtensionDisabled!("dev.example.tools", true);
-  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.tools", disabled: true }]);
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual(["dev.example.tools"]);
 
-  // Late initial load carries stale data and must be ignored.
-  resolveInitial([{ id: "dev.example.tools", disabled: false }]);
+  // Late initial load carries stale empty data and must be ignored.
+  resolveInitial([]);
   await initialPromise;
   await Promise.resolve();
-  expect(backend.extensionStore!()).toEqual([{ id: "dev.example.tools", disabled: true }]);
+  expect(backend.disabledExtensions!().map((e) => e.id)).toEqual(["dev.example.tools"]);
   store.dispose();
 });
 
@@ -727,7 +993,6 @@ test("pickExtensionPackage passes the 64 MiB maxSize limit and surfaces tooLarge
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
     inspectExtensionBytes: async () => ({}),
-    installExtensionBytes: async () => [],
     pickExtensionFiles: async (options) => {
       seenMaxSize = options?.maxSize;
       return [{ name: "huge.nshpkg", size: 70 * 1024 * 1024, status: "tooLarge", file: null }] as unknown as Awaited<ReturnType<typeof import("nsh").Picker.pickFiles>>;

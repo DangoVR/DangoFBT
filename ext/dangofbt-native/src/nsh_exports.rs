@@ -1402,51 +1402,75 @@ impl DangoFbtEngineSession {
         self.open_config_directory_impl()
     }
 
-    /// Lists the extension packages NSH installed for the app: `{ id, disabled }`
-    /// for each, enabled and disabled ones.
+    /// Lists disabled extension backups stored under `updates/extensions-disabled/`:
+    /// `{ id, name, version, build, api, signer }` for each valid `.nshpkg` backup.
     ///
     /// # Errors
     /// Throws where the platform has no directory for extension packages, or it cannot be read.
-    pub async fn list_extension_store(this: Instance<Self>) -> Result<JsonValue, String> {
+    pub async fn list_disabled_extensions(this: Instance<Self>) -> Result<JsonValue, String> {
         let _ = this;
-        Self::list_extension_store_impl().await
+        Self::list_disabled_extensions_impl().await
     }
 
-    /// Disables an installed extension, or enables a disabled one. Takes effect
-    /// at the next start: a loaded extension cannot be unloaded. Answers with
-    /// the store as `list_extension_store` lists it.
+    /// Copies an active extension's `.nshpkg` into `updates/extensions-disabled/<id>.nshpkg`
+    /// atomically so the caller can immediately uninstall it via `Extensions.uninstall(id)`
+    /// while preserving it for restart-free re-enable. Any pre-existing backup is preserved
+    /// in a hidden `.prev` snapshot until `finish_disable_backup` commits or rolls back.
     ///
     /// # Errors
-    /// Throws for an invalid id, when the extension is not installed (or not
-    /// disabled), when its trial build is still running, or when its directory cannot be moved.
-    pub async fn set_extension_disabled(
+    /// Throws for an invalid id, when the extension is not installed on disk,
+    /// or when the backup cannot be written atomically.
+    pub async fn backup_extension_for_disable(
         this: Instance<Self>,
         id: String,
-        disabled: bool,
-    ) -> Result<JsonValue, String> {
+    ) -> Result<(), String> {
         let _ = this;
-        Self::set_extension_disabled_impl(id, disabled).await
+        Self::backup_extension_for_disable_impl(id).await
     }
 
-    /// Deletes an extension's installed files. Takes effect at the next start.
-    /// Answers with the store as `list_extension_store` lists it.
+    /// Commits (`commit = true`) or rolls back (`commit = false`) a pending
+    /// `backup_extension_for_disable` transaction after `Extensions.uninstall(id)` settles.
     ///
     /// # Errors
-    /// Throws for an invalid id, when the extension is not installed, when its
-    /// trial build is still running, or when its directory cannot be removed.
-    pub async fn uninstall_extension(
+    /// Throws for an invalid id or when the staged snapshot cannot be restored or cleaned up.
+    pub async fn finish_disable_backup(
         this: Instance<Self>,
         id: String,
-    ) -> Result<JsonValue, String> {
+        commit: bool,
+    ) -> Result<(), String> {
         let _ = this;
-        Self::uninstall_extension_impl(id).await
+        Self::finish_disable_backup_impl(id, commit).await
     }
 
-    /// Reads the raw bytes of an extension package file at `path` so the caller
-    /// can inspect and install the exact same bytes without re-reading disk.
+    /// Reads the raw `.nshpkg` bytes of a disabled extension backup for restart-free
+    /// re-enable via `Extensions.install(bytes)`.
     ///
     /// # Errors
-    /// Throws when `path` is a folder, exceeds the size limit, or cannot be read.
+    /// Throws for an invalid id, when no disabled backup exists, or when the backup is invalid.
+    pub async fn read_disabled_extension_bytes(
+        this: Instance<Self>,
+        id: String,
+    ) -> Result<Vec<u8>, String> {
+        let _ = this;
+        Self::read_disabled_extension_bytes_impl(id).await
+    }
+
+    /// Deletes a disabled extension backup under `updates/extensions-disabled/<id>.nshpkg`
+    /// if present (idempotent).
+    ///
+    /// # Errors
+    /// Throws for an invalid id or when the backup file cannot be removed.
+    pub async fn remove_disabled_extension(this: Instance<Self>, id: String) -> Result<(), String> {
+        let _ = this;
+        Self::remove_disabled_extension_impl(id).await
+    }
+
+    /// Reads the raw bytes of a dropped `.nshpkg` extension package file at `path` so
+    /// the caller can inspect and install the exact same bytes without re-reading disk.
+    ///
+    /// # Errors
+    /// Throws when `path` is a folder, not an `.nshpkg` file, exceeds the size limit,
+    /// or cannot be read.
     pub async fn read_extension_file(
         this: Instance<Self>,
         path: String,
@@ -1455,13 +1479,14 @@ impl DangoFbtEngineSession {
         Self::read_extension_file_impl(path).await
     }
 
-    /// Verifies the bytes of an extension package as the next start will run it,
-    /// without installing it. Answers with `id`, `name`, `version`, `build`,
-    /// `installedBuild`, `host`, `api`, `capabilities` and `signer`.
+    /// Verifies the bytes of an extension package without installing it so the UI can
+    /// show signed metadata before confirmation. Answers with `id`, `name`, `version`,
+    /// `build`, `installedBuild`, `host`, `api`, `capabilities` and `signer`.
     ///
     /// # Errors
     /// Throws when the bytes are not a signed extension of this app that the
-    /// app's roots certify, or when its build is not newer than the installed one.
+    /// app's roots certify, or when its build is not newer than the highest active
+    /// or disabled build.
     pub async fn inspect_extension_bytes(
         this: Instance<Self>,
         bytes: Vec<u8>,
@@ -1469,21 +1494,6 @@ impl DangoFbtEngineSession {
     ) -> Result<JsonValue, String> {
         let _ = this;
         Self::inspect_extension_bytes_impl(bytes, sys).await
-    }
-
-    /// Installs the verified bytes of an extension package, leaving it for the
-    /// next start to run on trial. A disabled extension is enabled. Answers with
-    /// the store as `list_extension_store` lists it.
-    ///
-    /// # Errors
-    /// Throws as `inspect_extension_bytes`, or when the package cannot be written.
-    pub async fn install_extension_bytes(
-        this: Instance<Self>,
-        bytes: Vec<u8>,
-        sys: System,
-    ) -> Result<JsonValue, String> {
-        let _ = this;
-        Self::install_extension_bytes_impl(bytes, sys).await
     }
 
     /// Fetches and verifies the root-signed extension revocation list (CRL) from the
