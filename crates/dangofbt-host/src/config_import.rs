@@ -568,6 +568,19 @@ pub fn apply_official_config_bundle(
     if !existing_users.contains(&current.global().selected_user_profile) {
         existing_users.push(current.global().selected_user_profile.clone());
     }
+    if let Some(engine) = engine {
+        let catalog = engine.profile_catalog();
+        for name in catalog.settings {
+            if !existing_settings.contains(&name) {
+                existing_settings.push(name);
+            }
+        }
+        for name in catalog.user {
+            if !existing_users.contains(&name) {
+                existing_users.push(name);
+            }
+        }
+    }
 
     // Plan destination profile names and profile contents.
     let mut target_settings_profiles: Vec<(String, SettingsProfile)> = Vec::new();
@@ -694,6 +707,9 @@ pub fn apply_official_config_bundle(
     }
 
     if let Some(engine) = engine {
+        extra_settings_profiles.remove(&final_global.selected_settings_profile);
+        extra_user_profiles.remove(&final_global.selected_user_profile);
+
         let payload = ImportedConfigPayload {
             global: final_global,
             active_settings,
@@ -701,6 +717,7 @@ pub fn apply_official_config_bundle(
             devices: merged_devices,
             extra_settings_profiles,
             extra_user_profiles,
+            replace_catalog: false,
         };
         engine.import_config(payload).map_err(|e| e.to_string())?;
         engine.push_log(
@@ -1307,5 +1324,109 @@ knownDevices:
             t.bone_offsets.get(&Bone::UpperChest),
             Some(&[0.05, 0.0, 0.0])
         );
+    }
+
+    #[test]
+    fn official_import_preserves_live_unsaved_edits_to_unrelated_profile_while_replace_catalog_replaces_it()
+     {
+        use dangofbt_domain::Command;
+
+        let target_dir = TempDir::new("preserve-unrelated-live");
+        let server = RunningServer::start(HostOptions {
+            config_dir: target_dir.0.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .unwrap();
+        let engine = server.handle();
+
+        // Create ProfileA, switch to it, edit its eye height (still debounced / unsaved on disk),
+        // then switch back to "default" so ProfileA lives in-memory with unsaved changes.
+        engine
+            .submit(Command::CreateProfile {
+                user: true,
+                name: "ProfileA".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SwitchUserProfile("ProfileA".into()))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetUserEyeHeight {
+                eye_height_metres: 1.93,
+                epoch: engine.latest_overview().profile_epoch,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SwitchUserProfile("default".into()))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        // Run official SlimeVR import immediately without waiting for the 500 ms save debounce.
+        let store = ConfigStore::new(&target_dir.0);
+        let result = import_official_config_from_str(
+            "vrconfig.yml",
+            SAMPLE_VRCONFIG,
+            &store,
+            Some(&engine),
+            OfficialImportMode::CreateImportedProfile {
+                profile_name: Some("classic".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.active_user_profile, "classic");
+        assert!(
+            engine
+                .profile_catalog()
+                .user
+                .iter()
+                .any(|name| name == "ProfileA"),
+            "official import must keep unrelated live ProfileA in catalog"
+        );
+
+        // Switching to ProfileA must still reflect its live 1.93 m edit (not stale default 1.50 m)!
+        engine
+            .submit(Command::SwitchUserProfile("ProfileA".into()))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        assert!(
+            (engine.user_eye_height() - 1.93).abs() < 1e-4,
+            "expected ProfileA live eye height 1.93 after official import, got {}",
+            engine.user_eye_height()
+        );
+
+        // By contrast, a full backup restore (`replace_catalog: true`) replaces the live catalog.
+        let mut restored_user = UserProfile::default();
+        restored_user.set_user_height(1.68).unwrap();
+        engine
+            .import_config(ImportedConfigPayload {
+                global: GlobalConfig::default(),
+                active_settings: SettingsProfile::default(),
+                active_user: restored_user,
+                devices: DevicesConfig::default(),
+                extra_settings_profiles: BTreeMap::new(),
+                extra_user_profiles: BTreeMap::new(),
+                replace_catalog: true,
+            })
+            .unwrap();
+        assert_eq!(engine.profile_catalog().user, vec!["default".to_owned()]);
+        assert!((engine.user_eye_height() - 1.68).abs() < 1e-4);
+
+        server.shutdown().unwrap();
     }
 }

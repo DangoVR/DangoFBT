@@ -21,6 +21,11 @@ use serde_json::{Map, json};
 use crate::engine_bridge::{EngineBridge, OverviewDelta};
 
 use super::DangoFbtEngineSession;
+use super::config_backup::{
+    ImportOutcome, enter_config_backup_import, export_backup_bytes, export_backup_to_path,
+    import_backup_bytes, import_backup_file, inspect_backup_bytes, inspect_backup_file,
+    recover_unfinished_import_journals,
+};
 use super::os_dialogs::{
     discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
     open_file_in_os,
@@ -174,12 +179,13 @@ fn tools_maintenance_json() -> JsonValue {
 
 impl DangoFbtEngineSession {
     pub(super) fn new_impl() -> Self {
+        let dir = config_dir();
+        let _ = recover_unfinished_import_journals(&dir);
+        install_local_crash_hook(&dir);
         let (bridge, startup_error) = match shared_engine_handle() {
             Ok(engine) => (EngineBridge::new(engine), None),
             Err(error) => (EngineBridge::detached(), Some(error)),
         };
-        let dir = config_dir();
-        install_local_crash_hook(&dir);
         Self::with_bridge(bridge, startup_error, ConfigStore::new(dir))
     }
 
@@ -190,6 +196,7 @@ impl DangoFbtEngineSession {
     }
 
     pub(super) fn retry_startup_impl(&mut self) -> Option<JsonValue> {
+        let _ = recover_unfinished_import_journals(self.config.directory());
         match retry_shared_engine_handle() {
             Ok(engine) => {
                 let mut bridge = EngineBridge::new(engine);
@@ -727,6 +734,147 @@ impl DangoFbtEngineSession {
         let launcher = discover_maintenance_tools_launcher()
             .ok_or_else(|| "maintenance tools script not found alongside application".to_owned())?;
         open_file_in_os(&launcher)
+    }
+
+    pub(super) async fn export_config_backup_bytes_impl(
+        this: Instance<Self>,
+        include_media: bool,
+        nsh_storage_json: Option<String>,
+    ) -> Result<Vec<u8>, String> {
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        blocking(move || {
+            export_backup_bytes(
+                &dir,
+                include_media,
+                nsh_storage_json.as_deref(),
+                engine.as_ref(),
+            )
+        })
+        .await
+        .map_err(|err| err.to_string())?
+        .map(|(bytes, _)| bytes)
+    }
+
+    pub(super) async fn export_config_backup_to_path_impl(
+        this: Instance<Self>,
+        path: Option<String>,
+        include_media: bool,
+        nsh_storage_json: Option<String>,
+    ) -> Result<JsonValue, String> {
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        blocking(move || {
+            let dest = path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(std::path::Path::new);
+            export_backup_to_path(
+                &dir,
+                dest,
+                include_media,
+                nsh_storage_json.as_deref(),
+                engine.as_ref(),
+            )
+            .map(|summary| summary.to_json())
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
+    pub(super) async fn inspect_config_backup_bytes_impl(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        blocking(move || inspect_backup_bytes(&bytes).map(|preview| preview.to_json()))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    pub(super) async fn inspect_config_backup_file_impl(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        blocking(move || {
+            inspect_backup_file(std::path::Path::new(&path)).map(|preview| preview.to_json())
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
+    fn finish_config_backup_import(this: &Instance<Self>, outcome: ImportOutcome) -> JsonValue {
+        let mut response = outcome.preview.to_json();
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert(
+                "nshStorageJson".to_owned(),
+                outcome
+                    .nsh_storage_json
+                    .map_or(JsonValue::Null, JsonValue::String),
+            );
+            if !this.is_disposed() {
+                let (preferences, engine) = this.with_mut(|session| {
+                    session.preferences = outcome.preferences;
+                    session.vrm_library = outcome.vrm_library;
+                    session.apply_preferences(None);
+                    session.post_ui_state();
+                    session.overview.borrow_mut().poll(true);
+                    (
+                        session.get_preferences_impl(),
+                        session.get_engine_settings_impl(),
+                    )
+                });
+                obj.insert("preferences".to_owned(), preferences);
+                obj.insert("engine".to_owned(), engine);
+            }
+        }
+        response
+    }
+
+    pub(super) async fn import_config_backup_bytes_impl(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        let _active_import = enter_config_backup_import();
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        let outcome = blocking(move || import_backup_bytes(&dir, &bytes, engine.as_ref()))
+            .await
+            .map_err(|err| err.to_string())??;
+        Ok(Self::finish_config_backup_import(&this, outcome))
+    }
+
+    pub(super) async fn import_config_backup_file_impl(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        let _active_import = enter_config_backup_import();
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        let outcome = blocking(move || {
+            import_backup_file(&dir, std::path::Path::new(&path), engine.as_ref())
+        })
+        .await
+        .map_err(|err| err.to_string())??;
+        Ok(Self::finish_config_backup_import(&this, outcome))
     }
 
     pub(super) fn sync_discord_presence_impl(&self, enabled: bool, activity: Option<String>) {

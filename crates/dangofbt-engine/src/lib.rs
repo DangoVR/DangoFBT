@@ -226,6 +226,9 @@ pub struct ImportedConfigPayload {
     pub devices: DevicesConfig,
     pub extra_settings_profiles: BTreeMap<String, SettingsProfile>,
     pub extra_user_profiles: BTreeMap<String, UserProfile>,
+    /// When `true`, replaces the entire in-memory inactive profile catalog (backup restore).
+    /// When `false`, merges `extra_*_profiles` while preserving unrelated live profiles.
+    pub replace_catalog: bool,
 }
 
 /// Typed profile catalog mutation sent from the engine to the host config store.

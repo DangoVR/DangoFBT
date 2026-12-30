@@ -1,6 +1,11 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
 import { QuickSearchDialog, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
-import { getPlatformCapabilities, isSettingsRouteSupported, type PlatformCapabilities } from "../../lib/platformCapabilities";
+import {
+  getPlatformCapabilities,
+  hasDesktopMaintenanceFeatures,
+  isSettingsRouteSupported,
+  type PlatformCapabilities,
+} from "../../lib/platformCapabilities";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
 import {
   Button,
@@ -97,13 +102,31 @@ function aboutItemFor(capabilities: PlatformCapabilities): SettingsNavItem {
   };
 }
 
+function maintenanceItemFor(capabilities: PlatformCapabilities): SettingsNavItem {
+  return {
+    route: "/settings/maintenance",
+    titleKey: hasDesktopMaintenanceFeatures(capabilities)
+      ? "settings-sidebar-maintenance"
+      : (capabilities.configBackupExport
+          ? "settings-maintenance-backup-title"
+          : "settings-maintenance-backup-mobile_title"),
+    icon: "wrench",
+  };
+}
+
+function resolveNavItem(item: SettingsNavItem, capabilities: PlatformCapabilities): SettingsNavItem {
+  return item.route === "/settings/maintenance" ? maintenanceItemFor(capabilities) : item;
+}
+
 /** Returns the ordered settings sections supported on the active platform. */
 export function getOrderedSettingsSections(
   capabilities: PlatformCapabilities = getPlatformCapabilities(),
 ): readonly SettingsNavItem[] {
   return [
     ...SIDEBAR_GROUPS.flatMap((group) =>
-      group.items.filter((item) => isSettingsRouteSupported(item.route, capabilities)),
+      group.items
+        .filter((item) => isSettingsRouteSupported(item.route, capabilities))
+        .map((item) => resolveNavItem(item, capabilities)),
     ),
     aboutItemFor(capabilities),
   ];
@@ -121,7 +144,9 @@ export function SettingsLayout(props: SettingsLayoutProps) {
   const visibleGroups = SIDEBAR_GROUPS
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => isSettingsRouteSupported(item.route, capabilities)),
+      items: group.items
+        .filter((item) => isSettingsRouteSupported(item.route, capabilities))
+        .map((item) => resolveNavItem(item, capabilities)),
     }))
     .filter((group) => group.items.length > 0);
   const sectionItems = computed(() => [

@@ -296,6 +296,10 @@ test("Settings navigation exposes updates on mobile and desktop but hides Remote
   expect(desktopSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
   expect(androidSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
   expect(iosSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
+
+  expect(desktopSections.find((item) => item.route === "/settings/maintenance")?.titleKey).toBe("settings-sidebar-maintenance");
+  expect(androidSections.find((item) => item.route === "/settings/maintenance")?.titleKey).toBe("settings-maintenance-backup-mobile_title");
+  expect(iosSections.find((item) => item.route === "/settings/maintenance")?.titleKey).toBe("settings-maintenance-backup-mobile_title");
 });
 
 test("Settings sidebar opens Remote receivers as a standalone section and omits Continuous Calibration from ChecklistSettings", async () => {

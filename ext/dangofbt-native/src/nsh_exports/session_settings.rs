@@ -37,6 +37,9 @@ use serde_json::{Map, json};
 use crate::engine_bridge::EngineBridge;
 
 use super::DangoFbtEngineSession;
+use super::config_backup::{
+    CONFIG_BACKUP_LOCK, is_config_backup_import_active, recover_unfinished_import_journals,
+};
 use super::formatters::{
     discovered_official_json, include_active, official_import_mode, official_import_result_json,
     parse_routing_output, profile_is_user, routing_cell_str, vrc_warning_json,
@@ -79,11 +82,19 @@ impl DangoFbtEngineSession {
         startup_error: Option<StartupFailure>,
         config: ConfigStore,
     ) -> Self {
-        let (preferences, should_persist_prefs) = load_preferences_and_sync(&config);
-        if should_persist_prefs && let Ok(json) = serde_json::to_vec_pretty(&preferences) {
-            let _ = config.save_ui_preferences(&json);
-        }
-        let vrm_library = load_vrm_library(&config);
+        let _ = recover_unfinished_import_journals(config.directory());
+        let preferences = {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let (preferences, should_persist_prefs) = load_preferences_and_sync(&config);
+            if should_persist_prefs && let Ok(json) = serde_json::to_vec_pretty(&preferences) {
+                let _ = config.save_ui_preferences(&json);
+            }
+            preferences
+        };
+        let vrm_library = {
+            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            load_vrm_library(&config)
+        };
         let ui = Rc::new(RefCell::new(UiState::from_preferences(&preferences)));
         let ui_listeners = Rc::default();
         bridge.set_rate(overview_rate(ui.borrow().fast_mode, true, true));
@@ -290,6 +301,9 @@ impl DangoFbtEngineSession {
         key: String,
         value: JsonValue,
     ) -> Result<JsonValue, String> {
+        if is_config_backup_import_active() {
+            return Err("configuration backup restore is in progress".into());
+        }
         let value = normalized_preference(&key, value);
         let previous = if key == PENDING_APP_UPDATE && value.is_null() {
             self.preferences.remove(PENDING_APP_UPDATE)
@@ -301,7 +315,11 @@ impl DangoFbtEngineSession {
             .flatten();
         let json = serde_json::to_vec_pretty(&self.preferences)
             .expect("UI preferences contain only JSON values");
-        if let Err(error) = self.config.save_ui_preferences(&json) {
+        let save_result = {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            self.config.save_ui_preferences(&json)
+        };
+        if let Err(error) = save_result {
             if let Some(previous) = previous {
                 self.preferences.insert(key, previous);
             } else {
@@ -334,7 +352,7 @@ impl DangoFbtEngineSession {
             .map(|_| ())
     }
 
-    fn apply_preferences(&mut self, changed_key: Option<&str>) {
+    pub(super) fn apply_preferences(&mut self, changed_key: Option<&str>) {
         if matches!(changed_key, None | Some(UPDATE_CHANNEL)) {
             self.invalidate_windows_setup_offer_impl();
         }
@@ -491,14 +509,11 @@ impl DangoFbtEngineSession {
                 .and_then(|map| map.get(active_settings))
                 .and_then(JsonValue::as_str)
         });
-        let vrm_entries = {
-            let _guard = VRM_LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            load_vrm_library(&self.config)
-        };
         let vmc_avatar = profile
             .vmc_vrm_json()
             .map(|raw| vrm_display_name(raw, saved_vmc_name));
-        let vmc_avatars: Vec<JsonValue> = vrm_entries
+        let vmc_avatars: Vec<JsonValue> = self
+            .vrm_library
             .iter()
             .map(|entry| {
                 json!({
@@ -1383,6 +1398,9 @@ impl DangoFbtEngineSession {
         names: Map<String, JsonValue>,
         ids: Map<String, JsonValue>,
     ) -> Result<(), String> {
+        if is_config_backup_import_active() {
+            return Err("configuration backup restore is in progress".into());
+        }
         let prev_names = self
             .preferences
             .insert("vmcAvatarNames".into(), JsonValue::Object(names));
@@ -1391,7 +1409,11 @@ impl DangoFbtEngineSession {
             .insert("vmcAvatarIds".into(), JsonValue::Object(ids));
         let json = serde_json::to_vec_pretty(&self.preferences)
             .expect("UI preferences contain only JSON values");
-        if let Err(error) = self.config.save_ui_preferences(&json) {
+        let save_result = {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            self.config.save_ui_preferences(&json)
+        };
+        if let Err(error) = save_result {
             if let Some(prev) = prev_names {
                 self.preferences.insert("vmcAvatarNames".into(), prev);
             } else {
@@ -1810,6 +1832,9 @@ impl DangoFbtEngineSession {
         if !matches!(scope.as_str(), "gui" | "server" | "all") {
             return Err(format!("unsupported reset scope: {scope}"));
         }
+        if is_config_backup_import_active() {
+            return Err("configuration backup restore is in progress".into());
+        }
         if matches!(scope.as_str(), "server" | "all") {
             self.run_command(Command::ResetSettings)?;
         }
@@ -1821,20 +1846,23 @@ impl DangoFbtEngineSession {
             }
             let json =
                 serde_json::to_vec_pretty(&next).expect("UI preferences contain only JSON values");
-            self.config
-                .save_ui_preferences(&json)
-                .map_err(|err| err.to_string())?;
+            {
+                let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                self.config
+                    .save_ui_preferences(&json)
+                    .map_err(|err| err.to_string())?;
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    let _ = super::session_maintenance::retire_legacy_announcements_in(
+                        self.config.directory(),
+                        true,
+                        false,
+                    );
+                }
+            }
             self.preferences = next;
             self.apply_preferences(None);
             self.post_ui_state();
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            {
-                let _ = super::session_maintenance::retire_legacy_announcements_in(
-                    self.config.directory(),
-                    true,
-                    false,
-                );
-            }
         }
         Ok(json!({
             "preferences": JsonValue::Object(self.preferences.clone()),
@@ -1868,6 +1896,7 @@ impl DangoFbtEngineSession {
         });
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let store = ConfigStore::new(dir);
             import_official_config_from_path(
                 std::path::Path::new(&path),
@@ -1899,6 +1928,7 @@ impl DangoFbtEngineSession {
         });
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let store = ConfigStore::new(dir);
             import_official_config_from_str(&file_name, &raw, &store, engine.as_ref(), mode)
         })
@@ -1931,6 +1961,7 @@ impl DangoFbtEngineSession {
             .map_or_else(config_dir, |handle| handle.config_dir().to_path_buf());
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let store = ConfigStore::new(dir);
             import_official_config_from_path(
                 std::path::Path::new(&path),
@@ -1957,6 +1988,7 @@ impl DangoFbtEngineSession {
             .map_or_else(config_dir, |handle| handle.config_dir().to_path_buf());
         let mode = official_import_mode(create_new_profile, profile_name);
         let result = blocking(move || {
+            let _backup_guard = CONFIG_BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let store = ConfigStore::new(dir);
             import_official_config_from_str(&file_name, &raw, &store, engine.as_ref(), mode)
         })

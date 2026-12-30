@@ -676,6 +676,7 @@ mod osc_status_tests {
                 .into_iter()
                 .collect(),
             extra_user_profiles: BTreeMap::new(),
+            replace_catalog: true,
         };
         assert!(engine.import_config(bad_payload).is_err());
         let after = engine.persistent_snapshot();

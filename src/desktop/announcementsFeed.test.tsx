@@ -1208,3 +1208,176 @@ test("announcementsClearReadState writes empty sentinel when legacy retire fails
   expect(afterFail.unreadCount).toBe(2);
   expect(afterFail.items[0]!.read).toBe(true);
 });
+
+test("reloadFromStorage invalidates cached readIds, replaces in-memory read state, and keeps verified feed when cache key is absent", async () => {
+  const feedUrl = "https://updates.dangovr.dev/dangofbt/announcements/latest.json";
+  const endpoint: AnnouncementsEndpoint = { feedUrl, publicKey: TEST_PUBLIC_KEY_B64 };
+  const body = sampleFeedJson();
+  const sig = await signTestFeed(body);
+  const storage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 10_000,
+      feedUrl,
+      feedJson: body,
+      signature: sig,
+    }),
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      readIds: ["pinned-event", "nightly-only"],
+    }),
+  });
+
+  const client = createAnnouncementsFeedClient({
+    endpoint,
+    expectedAppId: TEST_APP_ID,
+    appVersion: "26.12.0-nightly.1",
+    storage,
+  });
+
+  const initial = await client.announcementsSnapshot("en", "nightly");
+  expect(initial.unreadCount).toBe(1);
+  expect(initial.items.map((item) => [item.id, item.read])).toEqual([
+    ["pinned-event", true],
+    ["nightly-only", true],
+    ["old-notice", false],
+  ]);
+
+  // Simulate backup restore overwriting dangofbt.announcements.readIds in Storage.
+  storage.data.set(
+    ANNOUNCEMENTS_READ_IDS_STORAGE_KEY,
+    JSON.stringify({ schemaVersion: 1, readIds: ["old-notice"] }),
+  );
+  // Plain announcementsSnapshot uses cached in-memory state until reloadFromStorage is called.
+  const cachedSnap = await client.announcementsSnapshot("en", "nightly");
+  expect(cachedSnap.items.find((item) => item.id === "pinned-event")?.read).toBe(true);
+
+  // reloadFromStorage replaces readIds (does not merge stale IDs) and recomputes unreadCount.
+  const reloaded = await client.reloadFromStorage("en", "nightly");
+  expect(reloaded.unreadCount).toBe(2);
+  expect(reloaded.items.map((item) => [item.id, item.read])).toEqual([
+    ["pinned-event", false],
+    ["nightly-only", false],
+    ["old-notice", true],
+  ]);
+
+  // Removing cache & readIds keys from Storage keeps the already-verified in-memory feed
+  // while resetting read state to empty.
+  storage.data.delete(ANNOUNCEMENTS_CACHE_STORAGE_KEY);
+  storage.data.delete(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY);
+  const reset = await client.reloadFromStorage("en", "nightly");
+  expect(reset.items.length).toBe(3);
+  expect(reset.unreadCount).toBe(3);
+  expect(reset.items.every((item) => !item.read)).toBe(true);
+});
+
+test("reloadFromStorage preserves a newer verified in-memory feed over stale Storage cache and suppresses legacy read-state re-import", async () => {
+  const feedUrl = "https://updates.dangovr.dev/dangofbt/announcements/latest.json";
+  const sigUrl = `${feedUrl}.sig`;
+  const endpoint: AnnouncementsEndpoint = { feedUrl, publicKey: TEST_PUBLIC_KEY_B64 };
+  const olderBody = sampleFeedJson();
+  const olderSig = await signTestFeed(olderBody);
+  const newerBody = JSON.stringify({
+    schemaVersion: 1,
+    id: TEST_APP_ID,
+    updatedAt: "2026-12-25T00:00:00Z",
+    items: [
+      {
+        id: "fresh-notice",
+        category: "update",
+        publishedAt: "2026-12-25T00:00:00Z",
+        pinned: false,
+        channels: [],
+        title: { en: "Fresh Notice" },
+        body: { en: "Newer verified feed" },
+      },
+      {
+        id: "old-notice",
+        category: "notice",
+        publishedAt: "2026-12-01T08:00:00Z",
+        pinned: false,
+        channels: [],
+        title: { en: "Old Notice" },
+        body: { en: "Old body" },
+      },
+    ],
+  });
+  const newerSig = await signTestFeed(newerBody);
+
+  const storage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 10_000,
+      feedUrl,
+      feedJson: olderBody,
+      signature: olderSig,
+    }),
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      readIds: ["pinned-event"],
+    }),
+  });
+
+  const client = createAnnouncementsFeedClient({
+    endpoint,
+    expectedAppId: TEST_APP_ID,
+    appVersion: "26.12.0-nightly.1",
+    storage,
+    now: () => 25_000,
+    fetch: createRouteFetch(new Map([
+      [feedUrl, () => mockResponse(newerBody, { status: 200, url: feedUrl })],
+      [sigUrl, () => mockResponse(newerSig, { status: 200, url: sigUrl })],
+    ])),
+  });
+
+  const initial = await client.announcementsSnapshot("en", "nightly");
+  expect(initial.fetchedAtMs).toBe(10_000);
+  expect(initial.items.map((item) => item.id)).toEqual(["pinned-event", "nightly-only", "old-notice"]);
+
+  // Refresh verifies a newer feed in memory while Storage cache write fails, leaving older cache in Storage.
+  storage.failSetItem = true;
+  const refreshed = await client.announcementsRefresh("en", "nightly");
+  expect(refreshed.fetchedAtMs).toBe(25_000);
+  expect(refreshed.items.map((item) => item.id)).toEqual(["fresh-notice", "old-notice"]);
+  expect(JSON.parse(storage.data.get(ANNOUNCEMENTS_CACHE_STORAGE_KEY)!).fetchedAtMs).toBe(10_000);
+
+  // Backup restore updates readIds in Storage; reloadFromStorage must update readIds without downgrading the feed.
+  storage.failSetItem = false;
+  storage.data.set(
+    ANNOUNCEMENTS_READ_IDS_STORAGE_KEY,
+    JSON.stringify({ schemaVersion: 1, readIds: ["old-notice"] }),
+  );
+  const reloaded = await client.reloadFromStorage("en", "nightly");
+  expect(reloaded.fetchedAtMs).toBe(25_000);
+  expect(reloaded.items.map((item) => [item.id, item.read])).toEqual([
+    ["fresh-notice", false],
+    ["old-notice", true],
+  ]);
+  expect(reloaded.unreadCount).toBe(1);
+
+  // Reloading on a client whose Storage lacks readIds suppresses legacy read-state file migration.
+  const emptyReadStorage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 10_000,
+      feedUrl,
+      feedJson: olderBody,
+      signature: olderSig,
+    }),
+  });
+  const legacyStore = createMemoryLegacyStore({
+    stateJson: JSON.stringify({ schemaVersion: 1, readIds: ["pinned-event", "old-notice"] }),
+  });
+  const freshClient = createAnnouncementsFeedClient({
+    endpoint,
+    expectedAppId: TEST_APP_ID,
+    appVersion: "26.12.0-nightly.1",
+    storage: emptyReadStorage,
+    legacyStore,
+  });
+  const afterRestore = await freshClient.reloadFromStorage("en", "nightly");
+  expect(legacyStore.readCalls).toBe(0);
+  expect(afterRestore.items.length).toBe(3);
+  expect(afterRestore.unreadCount).toBe(3);
+  expect(afterRestore.items.every((item) => !item.read)).toBe(true);
+});

@@ -183,6 +183,7 @@ impl std::ops::Deref for ConsoleRead<'_> {
 /// Feature-gated optional host service state attached to [`EngineHandle`].
 #[derive(Debug)]
 pub(super) struct HostServices {
+    pub(super) save_flusher: super::saver::SaveFlusher,
     #[cfg(feature = "transport-hid-forward")]
     pub(super) forwarding: Arc<crate::hid_forward::Forwarding>,
     #[cfg(feature = "bridge-osc")]
@@ -229,10 +230,6 @@ pub(super) struct HostServices {
 #[derive(Debug, Clone)]
 pub struct EngineHandle {
     pub(super) core: CoreHandle,
-    #[allow(
-        dead_code,
-        reason = "empty when all optional host service features are disabled"
-    )]
     pub(super) services: Arc<HostServices>,
 }
 
@@ -863,6 +860,34 @@ impl EngineHandle {
     /// Atomically applies an imported configuration bundle to the running engine and disk store.
     pub fn import_config(&self, payload: ImportedConfigPayload) -> HostResult<()> {
         self.core.import_config(payload)
+    }
+
+    /// Flushes any debounced or queued configuration writes to disk before returning.
+    pub fn flush_persistence(&self) -> HostResult<()> {
+        self.services.save_flusher.flush().map_err(Into::into)
+    }
+
+    /// Flushes pending saves and pauses the persistence worker until the returned guard drops.
+    ///
+    /// While the guard is held, debounced snapshots and profile edits will not touch disk.
+    /// Call [`Self::import_config_locked`] to reload the live engine before releasing the guard.
+    pub fn lock_persistence_for_import(&self) -> HostResult<super::saver::PersistenceLockGuard> {
+        self.services
+            .save_flusher
+            .lock_persistence()
+            .map_err(Into::into)
+    }
+
+    /// Atomically applies an imported configuration bundle while the persistence worker is
+    /// held paused by `guard`, discarding superseded pre-import debounced snapshots on success.
+    pub fn import_config_locked(
+        &self,
+        guard: &super::saver::PersistenceLockGuard,
+        payload: ImportedConfigPayload,
+    ) -> HostResult<()> {
+        self.services
+            .save_flusher
+            .with_import_config_allowed(guard, || self.core.import_config(payload))
     }
 
     /// Returns this host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.

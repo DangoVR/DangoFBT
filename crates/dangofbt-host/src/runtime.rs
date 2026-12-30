@@ -22,4 +22,5 @@ mod tests_solarxr;
 mod tests_udp;
 
 pub use handle::EngineHandle;
+pub use saver::PersistenceLockGuard;
 pub use server::{RunningServer, ServerBuilder};

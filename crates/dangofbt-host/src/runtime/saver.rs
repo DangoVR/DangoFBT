@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,8 @@ pub(super) enum SaveJob {
     Handoff(Option<SessionHandoff>),
     StepRecording(Box<dangofbt_engine::StepRecording>),
     Snapshot(PersistentSnapshot),
+    Flush(mpsc::SyncSender<Result<(), String>>),
+    Barrier(mpsc::SyncSender<Result<(), String>>),
     EditProfile {
         ticket_id: NonZeroU64,
         op: ProfileEditOp,
@@ -36,26 +40,179 @@ pub(super) enum SaveJob {
 struct SaveQueueInner {
     jobs: VecDeque<SaveJob>,
     closed: bool,
+    saver_done: bool,
+    paused: bool,
+    allow_import_config: bool,
+    final_error: Option<String>,
 }
 
 struct SaveQueue {
     state: Mutex<SaveQueueInner>,
     ready: Condvar,
+    done: Condvar,
 }
 
 pub(super) struct SaveSender(Arc<SaveQueue>);
 
 pub(super) struct SaveReceiver(Arc<SaveQueue>);
 
-pub(super) fn save_queue() -> (SaveSender, SaveReceiver) {
+#[derive(Clone)]
+pub(super) struct SaveFlusher(Arc<SaveQueue>);
+
+/// RAII guard holding the persistence worker paused after flushing queued writes.
+///
+/// Dropping this guard always resumes the saver thread so errors or panics cannot deadlock.
+pub struct PersistenceLockGuard {
+    queue: Option<Arc<SaveQueue>>,
+}
+
+impl fmt::Debug for PersistenceLockGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistenceLockGuard")
+            .field("active", &self.queue.is_some())
+            .finish()
+    }
+}
+
+impl Drop for PersistenceLockGuard {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            let mut state = queue.state.lock().expect("save queue lock poisoned");
+            state.paused = false;
+            state.allow_import_config = false;
+            queue.ready.notify_all();
+        }
+    }
+}
+
+impl fmt::Debug for SaveFlusher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SaveFlusher").finish_non_exhaustive()
+    }
+}
+
+pub(super) fn save_queue() -> (SaveSender, SaveReceiver, SaveFlusher) {
     let queue = Arc::new(SaveQueue {
         state: Mutex::new(SaveQueueInner {
             jobs: VecDeque::new(),
             closed: false,
+            saver_done: false,
+            paused: false,
+            allow_import_config: false,
+            final_error: None,
         }),
         ready: Condvar::new(),
+        done: Condvar::new(),
     });
-    (SaveSender(Arc::clone(&queue)), SaveReceiver(queue))
+    (
+        SaveSender(Arc::clone(&queue)),
+        SaveReceiver(Arc::clone(&queue)),
+        SaveFlusher(queue),
+    )
+}
+
+impl SaveFlusher {
+    /// Forces any debounced or queued persistence jobs to complete on disk before returning.
+    pub(super) fn flush(&self) -> io::Result<()> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut state = self.0.state.lock().expect("save queue lock poisoned");
+            if state.saver_done {
+                return if state.closed {
+                    match &state.final_error {
+                        Some(err) => Err(io::Error::other(err.clone())),
+                        None => Ok(()),
+                    }
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "config saver stopped",
+                    ))
+                };
+            }
+            if state.closed {
+                while !state.saver_done {
+                    state = self.0.done.wait(state).expect("save queue lock poisoned");
+                }
+                return match &state.final_error {
+                    Some(err) => Err(io::Error::other(err.clone())),
+                    None => Ok(()),
+                };
+            }
+            state.jobs.push_back(SaveJob::Flush(tx));
+            self.0.ready.notify_all();
+        }
+        rx.recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "config saver stopped"))?
+            .map_err(io::Error::other)
+    }
+
+    /// Flushes queued persistence jobs and pauses the saver thread until the guard drops.
+    pub(super) fn lock_persistence(&self) -> io::Result<PersistenceLockGuard> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut state = self.0.state.lock().expect("save queue lock poisoned");
+            if state.saver_done {
+                return if state.closed {
+                    match &state.final_error {
+                        Some(err) => Err(io::Error::other(err.clone())),
+                        None => Ok(PersistenceLockGuard { queue: None }),
+                    }
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "config saver stopped",
+                    ))
+                };
+            }
+            if state.closed {
+                while !state.saver_done {
+                    state = self.0.done.wait(state).expect("save queue lock poisoned");
+                }
+                return match &state.final_error {
+                    Some(err) => Err(io::Error::other(err.clone())),
+                    None => Ok(PersistenceLockGuard { queue: None }),
+                };
+            }
+            state.jobs.push_back(SaveJob::Barrier(tx));
+            self.0.ready.notify_all();
+        }
+        rx.recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "config saver stopped"))?
+            .map_err(io::Error::other)?;
+        Ok(PersistenceLockGuard {
+            queue: Some(Arc::clone(&self.0)),
+        })
+    }
+
+    /// Temporarily permits a single `SaveJob::ImportConfig` through an active persistence lock.
+    pub(super) fn with_import_config_allowed<R>(
+        &self,
+        guard: &PersistenceLockGuard,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        let active = guard
+            .queue
+            .as_ref()
+            .is_some_and(|queue| Arc::ptr_eq(queue, &self.0));
+        struct Reset<'a>(&'a SaveQueue, bool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    let mut state = self.0.state.lock().expect("save queue lock poisoned");
+                    state.allow_import_config = false;
+                    self.0.ready.notify_all();
+                }
+            }
+        }
+        if active {
+            let mut state = self.0.state.lock().expect("save queue lock poisoned");
+            state.allow_import_config = true;
+            self.0.ready.notify_all();
+        }
+        let _reset = Reset(&self.0, active);
+        run()
+    }
 }
 
 impl SaveSender {
@@ -88,6 +245,15 @@ impl Drop for SaveSender {
         let mut state = self.0.state.lock().expect("save queue lock poisoned");
         state.closed = true;
         self.0.ready.notify_all();
+    }
+}
+
+impl Drop for SaveReceiver {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        state.saver_done = true;
+        state.jobs.clear();
+        self.0.done.notify_all();
     }
 }
 
@@ -128,6 +294,117 @@ impl SaveReceiver {
             if wait_res.timed_out() {
                 return state.jobs.pop_front();
             }
+        }
+    }
+    fn set_final_error(&self, error: String) {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        state.final_error = Some(error);
+    }
+
+    fn pause_for_import(
+        &self,
+        reply: mpsc::SyncSender<Result<(), String>>,
+        store: &ConfigStore,
+        control: &Control,
+        saver_state: &mut SaverState,
+    ) {
+        let mut state = self.0.state.lock().expect("save queue lock poisoned");
+        state.paused = true;
+        if reply.send(Ok(())).is_err() {
+            state.paused = false;
+            return;
+        }
+        while state.paused {
+            if state.allow_import_config
+                && let Some(pos) = state
+                    .jobs
+                    .iter()
+                    .position(|job| matches!(job, SaveJob::ImportConfig { .. }))
+            {
+                let mut deferred_prefix: Vec<SaveJob> = state.jobs.drain(..pos).collect();
+                let Some(SaveJob::ImportConfig {
+                    ticket_id,
+                    snapshot,
+                    extra_settings_profiles,
+                    extra_user_profiles,
+                }) = state.jobs.pop_front()
+                else {
+                    unreachable!("verified ImportConfig at pos");
+                };
+                state.allow_import_config = false;
+                drop(state);
+
+                let ok = execute_import_config(
+                    store,
+                    control,
+                    ticket_id,
+                    &snapshot,
+                    extra_settings_profiles,
+                    extra_user_profiles,
+                    saver_state,
+                );
+
+                let mut rejected_edits = Vec::new();
+                state = self.0.state.lock().expect("save queue lock poisoned");
+                if ok {
+                    for job in deferred_prefix.drain(..).rev() {
+                        match job {
+                            SaveJob::Snapshot(_) => {}
+                            SaveJob::EditProfile { ticket_id, .. } => {
+                                rejected_edits.push(ticket_id);
+                            }
+                            other => state.jobs.push_front(other),
+                        }
+                    }
+                } else {
+                    for job in deferred_prefix.into_iter().rev() {
+                        state.jobs.push_front(job);
+                    }
+                }
+                if !rejected_edits.is_empty() {
+                    drop(state);
+                    for ticket_id in rejected_edits.into_iter().rev() {
+                        let _ = control.admit(
+                            WorldInput::AsyncCompleted(AsyncOutcome::ProfileEdited {
+                                ticket_id,
+                                result: Err(ProfileIoFailure::DiskIo),
+                            }),
+                            true,
+                        );
+                    }
+                    state = self.0.state.lock().expect("save queue lock poisoned");
+                }
+                continue;
+            }
+            state = self.0.ready.wait(state).expect("save queue lock poisoned");
+        }
+    }
+}
+
+struct UnsavedSnapshot {
+    snapshot: PersistentSnapshot,
+    error: ConfigError,
+    can_retry: bool,
+}
+
+#[derive(Default)]
+struct SaverState {
+    unsaved: Vec<UnsavedSnapshot>,
+    last_error: Option<String>,
+    import_error: Option<ConfigError>,
+}
+
+impl SaverState {
+    fn refresh_last_error(&mut self) {
+        self.last_error = self
+            .unsaved
+            .last()
+            .map(|entry| format_config_error(&entry.error));
+    }
+
+    fn mark_unsaved_non_retryable(&mut self) {
+        for entry in &mut self.unsaved {
+            entry.can_retry = false;
         }
     }
 }
@@ -181,7 +458,7 @@ fn coalesce_and_save_snapshot(
     control: &Control,
     mut snapshot: PersistentSnapshot,
     carried: &mut Option<SaveJob>,
-    unsaved: &mut Vec<(String, String, ConfigError)>,
+    saver_state: &mut SaverState,
 ) -> AsyncOutcome {
     let cap = Instant::now() + MAX_SAVE_DELAY;
     let mut due = Instant::now() + SAVE_DEBOUNCE;
@@ -207,27 +484,74 @@ fn coalesce_and_save_snapshot(
     let ok = result.is_ok();
     let global = snapshot.global();
     // A full snapshot supersedes a failed write only for the same pair of profiles.
-    unsaved.retain(|(settings, user, _)| {
-        *settings != global.selected_settings_profile || *user != global.selected_user_profile
+    saver_state.unsaved.retain(|entry| {
+        let prev = entry.snapshot.global();
+        prev.selected_settings_profile != global.selected_settings_profile
+            || prev.selected_user_profile != global.selected_user_profile
     });
+    // Older failed snapshots from other profile pairs must not overwrite a newer selector.
+    saver_state.mark_unsaved_non_retryable();
+    let revision = snapshot.revision();
     if let Err(failure) = result {
-        control.record_failed_save_revision(snapshot.revision());
-        control.logs().error(
-            "config",
-            format!(
-                "Failed to save configuration: {}",
-                format_config_error(&failure)
-            ),
-        );
-        unsaved.push((
-            global.selected_settings_profile.clone(),
-            global.selected_user_profile.clone(),
-            failure,
-        ));
+        control.record_failed_save_revision(revision);
+        let detail = format_config_error(&failure);
+        control
+            .logs()
+            .error("config", format!("Failed to save configuration: {detail}"));
+        saver_state.unsaved.push(UnsavedSnapshot {
+            snapshot,
+            error: failure,
+            can_retry: true,
+        });
+        saver_state.last_error = Some(detail);
+    } else {
+        saver_state.refresh_last_error();
     }
     AsyncOutcome::ConfigSaved {
-        durable_revision: snapshot.revision(),
+        durable_revision: revision,
         ok,
+    }
+}
+
+fn retry_unsaved_snapshots(
+    store: &ConfigStore,
+    control: &Control,
+    saver_state: &mut SaverState,
+) -> Result<(), String> {
+    let pending = std::mem::take(&mut saver_state.unsaved);
+    for mut entry in pending {
+        if !entry.can_retry {
+            saver_state.unsaved.push(entry);
+            continue;
+        }
+        match store.save(&entry.snapshot) {
+            Ok(()) => {
+                let _ = control.admit(
+                    WorldInput::AsyncCompleted(AsyncOutcome::ConfigSaved {
+                        durable_revision: entry.snapshot.revision(),
+                        ok: true,
+                    }),
+                    true,
+                );
+            }
+            Err(failure) => {
+                control.record_failed_save_revision(entry.snapshot.revision());
+                control.logs().error(
+                    "config",
+                    format!(
+                        "Failed to save configuration: {}",
+                        format_config_error(&failure)
+                    ),
+                );
+                entry.error = failure;
+                saver_state.unsaved.push(entry);
+            }
+        }
+    }
+    saver_state.refresh_last_error();
+    match saver_state.last_error.as_ref() {
+        Some(err) => Err(err.clone()),
+        None => Ok(()),
     }
 }
 
@@ -362,8 +686,8 @@ fn execute_import_config(
     snapshot: &PersistentSnapshot,
     extra_settings_profiles: BTreeMap<String, SettingsProfile>,
     extra_user_profiles: BTreeMap<String, UserProfile>,
-    error: &mut Option<ConfigError>,
-) {
+    saver_state: &mut SaverState,
+) -> bool {
     let mut import_result = Ok(());
     for (name, profile) in extra_settings_profiles {
         if let Err(err) = store.save_settings_profile(&name, &profile) {
@@ -388,9 +712,19 @@ fn execute_import_config(
             "config",
             format!("Failed to persist imported configuration: {failure}"),
         );
-        error.get_or_insert(failure);
+        saver_state.import_error.get_or_insert(failure);
+    } else {
+        let global = snapshot.global();
+        saver_state.unsaved.retain(|entry| {
+            let prev = entry.snapshot.global();
+            prev.selected_settings_profile != global.selected_settings_profile
+                || prev.selected_user_profile != global.selected_user_profile
+        });
+        saver_state.mark_unsaved_non_retryable();
+        saver_state.refresh_last_error();
     }
     let _ = control.admit(WorldInput::ConfigImported { ticket_id, ok }, true);
+    ok
 }
 
 pub(super) fn save_handoff(
@@ -446,8 +780,7 @@ pub(super) fn run_saver(
     control: Arc<Control>,
 ) -> HostResult<()> {
     let _exit = SaverExit(Arc::clone(&control));
-    let mut import_error = None;
-    let mut unsaved = Vec::new();
+    let mut saver_state = SaverState::default();
     let mut carried = None;
     while let Some(job) = carried.take().or_else(|| jobs.recv()) {
         match job {
@@ -462,11 +795,23 @@ pub(super) fn run_saver(
                     &control,
                     snapshot,
                     &mut carried,
-                    &mut unsaved,
+                    &mut saver_state,
                 );
                 let _ = control.admit(WorldInput::AsyncCompleted(outcome), true);
             }
+            SaveJob::Flush(reply) => {
+                let result = retry_unsaved_snapshots(&store, &control, &mut saver_state);
+                let _ = reply.send(result);
+            }
+            SaveJob::Barrier(reply) => {
+                if let Err(err) = retry_unsaved_snapshots(&store, &control, &mut saver_state) {
+                    let _ = reply.send(Err(err));
+                    continue;
+                }
+                jobs.pause_for_import(reply, &store, &control, &mut saver_state);
+            }
             SaveJob::EditProfile { ticket_id, op } => {
+                saver_state.mark_unsaved_non_retryable();
                 execute_profile_edit(&store, &control, ticket_id, op);
             }
             SaveJob::ImportConfig {
@@ -475,21 +820,25 @@ pub(super) fn run_saver(
                 extra_settings_profiles,
                 extra_user_profiles,
             } => {
-                execute_import_config(
+                let _ = execute_import_config(
                     &store,
                     &control,
                     ticket_id,
                     &snapshot,
                     extra_settings_profiles,
                     extra_user_profiles,
-                    &mut import_error,
+                    &mut saver_state,
                 );
             }
         }
     }
-    import_error
-        .or_else(|| unsaved.pop().map(|(_, _, error)| error))
-        .map_or(Ok(()), |error| Err(error.into()))
+    let final_err = saver_state
+        .import_error
+        .or_else(|| saver_state.unsaved.pop().map(|entry| entry.error));
+    if let Some(ref error) = final_err {
+        jobs.set_final_error(format_config_error(error));
+    }
+    final_err.map_or(Ok(()), |error| Err(error.into()))
 }
 
 #[cfg(test)]
@@ -539,4 +888,217 @@ fn failed_save_reports_latest_snapshot_revision() {
     assert!(target > Revision(0));
     assert_eq!(engine.failed_save_revision(), target);
     assert!(engine.latest_overview().durable_revision < target);
+}
+
+#[cfg(test)]
+#[test]
+fn flush_persistence_commits_debounced_snapshot_immediately() {
+    use crate::runtime::RunningServer;
+    use dangofbt_domain::Command;
+    use dangofbt_host_core::HostOptions;
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    let dir =
+        std::env::temp_dir().join(format!("dangofbt-flush-persistence-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let server = RunningServer::start(HostOptions {
+        config_dir: dir.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: false,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+
+    let started = Instant::now();
+    engine
+        .submit(Command::SetUserEyeHeight {
+            eye_height_metres: 1.77,
+            epoch: engine.latest_overview().profile_epoch,
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+
+    engine.flush_persistence().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_millis(450),
+        "flush_persistence should bypass the 500 ms save debounce"
+    );
+
+    let reloaded = ConfigStore::new(&dir).load().unwrap();
+    assert!(
+        (reloaded.user().user_height - 1.77).abs() < 1e-4,
+        "expected flushed eye height 1.77 on disk, got {}",
+        reloaded.user().user_height
+    );
+
+    server.shutdown().unwrap();
+    // Outlived handle stays safe after shutdown drains the saver.
+    engine.flush_persistence().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn flush_persistence_reports_write_failure_and_clears_after_superseding_save() {
+    use crate::runtime::RunningServer;
+    use dangofbt_domain::Command;
+    use dangofbt_host_core::HostOptions;
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!(
+        "dangofbt-flush-failure-recovery-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let server = RunningServer::start(HostOptions {
+        config_dir: dir.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: false,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+
+    // Block global.json writes by replacing it with a directory.
+    let selector = dir.join("global.json");
+    fs::remove_file(&selector).unwrap();
+    fs::create_dir(&selector).unwrap();
+
+    engine
+        .submit(Command::SetUserEyeHeight {
+            eye_height_metres: 1.66,
+            epoch: engine.latest_overview().profile_epoch,
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+
+    // Persistence failure must propagate from flush_persistence and lock_persistence_for_import.
+    assert!(
+        engine.flush_persistence().is_err(),
+        "flush_persistence must return Err when disk persistence fails"
+    );
+    assert!(
+        engine.lock_persistence_for_import().is_err(),
+        "lock_persistence_for_import must fail while persistence has unresolved errors"
+    );
+
+    // Clear the blocker and submit a superseding edit; flush_persistence must recover cleanly.
+    fs::remove_dir(&selector).unwrap();
+    engine
+        .submit(Command::SetUserEyeHeight {
+            eye_height_metres: 1.84,
+            epoch: engine.latest_overview().profile_epoch,
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+
+    engine.flush_persistence().unwrap();
+
+    let reloaded = ConfigStore::new(&dir).load().unwrap();
+    assert!((reloaded.user().user_height - 1.84).abs() < 1e-4);
+
+    server.shutdown().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn persistence_lock_pauses_debounced_writes_until_drop_and_allows_locked_import() {
+    use crate::runtime::RunningServer;
+    use dangofbt_domain::Command;
+    use dangofbt_engine::ImportedConfigPayload;
+    use dangofbt_host_core::HostOptions;
+    use std::fs;
+    use std::thread;
+    use std::time::Duration;
+
+    let dir =
+        std::env::temp_dir().join(format!("dangofbt-persistence-lock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let server = RunningServer::start(HostOptions {
+        config_dir: dir.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: false,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+
+    let initial_height = ConfigStore::new(&dir).load().unwrap().user().user_height;
+    let guard = engine.lock_persistence_for_import().unwrap();
+
+    // Submit a racing edit while the persistence worker is paused past its 500 ms debounce.
+    engine
+        .submit(Command::SetUserEyeHeight {
+            eye_height_metres: 1.94,
+            epoch: engine.latest_overview().profile_epoch,
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    thread::sleep(Duration::from_millis(650));
+
+    // Disk must NOT have been mutated by the paused saver thread.
+    let on_disk_while_locked = ConfigStore::new(&dir).load().unwrap();
+    assert!(
+        (on_disk_while_locked.user().user_height - initial_height).abs() < 1e-4
+            && (on_disk_while_locked.user().user_height - 1.94).abs() > 0.1,
+        "paused saver unexpectedly mutated disk height from {initial_height} to {}",
+        on_disk_while_locked.user().user_height
+    );
+
+    // Reloading through import_config_locked supersedes the pre-import snapshot without deadlock.
+    let mut restored_user = UserProfile::default();
+    restored_user.set_user_height(1.89).unwrap();
+    let snap = engine.persistent_snapshot();
+    engine
+        .import_config_locked(
+            &guard,
+            ImportedConfigPayload {
+                global: snap.global().clone(),
+                active_settings: snap.settings().clone(),
+                active_user: restored_user,
+                devices: snap.devices().clone(),
+                extra_settings_profiles: BTreeMap::new(),
+                extra_user_profiles: BTreeMap::new(),
+                replace_catalog: true,
+            },
+        )
+        .unwrap();
+
+    drop(guard);
+    engine.flush_persistence().unwrap();
+
+    assert!((engine.user_eye_height() - 1.89).abs() < 1e-4);
+    let final_disk = ConfigStore::new(&dir).load().unwrap();
+    assert!((final_disk.user().user_height - 1.89).abs() < 1e-4);
+
+    server.shutdown().unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -70,8 +70,8 @@ pub use dangofbt_engine::{
     ACTIVE_TICK, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,
     CalibrationStatusSnapshot, ChecklistSnapshot, ConnectionEventReason, ConnectionEventSnapshot,
-    ConnectionHealthSnapshot, IDLE_TICK, MAX_CONNECTION_EVENTS, OverviewCadence, StepSwapStatus,
-    TrackerConnectionHealth,
+    ConnectionHealthSnapshot, IDLE_TICK, ImportedConfigPayload, MAX_CONNECTION_EVENTS,
+    OverviewCadence, StepSwapStatus, TrackerConnectionHealth,
 };
 pub use dangofbt_host_core::{
     BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState, BvhRecordingStatus,
@@ -160,7 +160,7 @@ pub use config_migration::{MIGRATION_MARKER_FILE, MigrationOutcome, migrate_lega
 pub use discord_rpc::{DANGOFBT_DISCORD_CLIENT_ID_ENV, DiscordActivity, DiscordPresenceClient};
 #[cfg(feature = "gamepad")]
 pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadSnapshot};
-pub use runtime::{EngineHandle, RunningServer, ServerBuilder};
+pub use runtime::{EngineHandle, PersistenceLockGuard, RunningServer, ServerBuilder};
 
 #[cfg(all(test, feature = "device-mgmt"))]
 mod device_service_tests {

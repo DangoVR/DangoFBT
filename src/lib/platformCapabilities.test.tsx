@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import {
   defaultHomeLayout,
   getPlatformCapabilities,
+  hasDesktopMaintenanceFeatures,
   isDestinationRouteSupported,
   isSettingsRouteSupported,
 } from "./platformCapabilities";
@@ -14,6 +15,8 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(android.globalShortcuts).toBe(false);
   expect(android.desktopLifecycle).toBe(false);
   expect(android.desktopFileDialogs).toBe(false);
+  expect(android.configBackupExport).toBe(false);
+  expect(hasDesktopMaintenanceFeatures(android)).toBe(false);
   expect(android.desktopSerialAndFlash).toBe(false);
   expect(android.wiredUf2AndOpenDfu).toBe(false);
   expect(android.wirelessDeviceManagement).toBe(true);
@@ -22,7 +25,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(android.desktopSelfUpdate).toBe(false);
 
   expect(isSettingsRouteSupported("/settings/driver", android)).toBe(false);
-  expect(isSettingsRouteSupported("/settings/maintenance", android)).toBe(false);
+  expect(isSettingsRouteSupported("/settings/maintenance", android)).toBe(true);
   expect(isSettingsRouteSupported("/settings/keybinds", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/vrc-warnings", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/serial", android)).toBe(false);
@@ -52,6 +55,9 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(windows.globalShortcuts).toBe(true);
   expect(windows.desktopLifecycle).toBe(true);
   expect(windows.desktopFileDialogs).toBe(true);
+  expect(windows.configBackupExport).toBe(true);
+  expect(hasDesktopMaintenanceFeatures(windows)).toBe(true);
+  expect(hasDesktopMaintenanceFeatures(getPlatformCapabilities("macos", "desktop"))).toBe(true);
   expect(windows.desktopSerialAndFlash).toBe(true);
   expect(windows.wiredUf2AndOpenDfu).toBe(true);
   expect(windows.wirelessDeviceManagement).toBe(true);
@@ -73,6 +79,8 @@ test("iPad uses mobile features at any width without Android service or desktop 
   expect(ipad.isMobile).toBe(true);
   expect(ipad.desktopLifecycle).toBe(false);
   expect(ipad.desktopFileDialogs).toBe(false);
+  expect(ipad.configBackupExport).toBe(false);
+  expect(hasDesktopMaintenanceFeatures(ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/driver", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/keybinds", ipad)).toBe(false);
   expect(isSettingsRouteSupported("/settings/serial", ipad)).toBe(false);
@@ -89,6 +97,7 @@ test("iPad uses mobile features at any width without Android service or desktop 
   expect(ipad.appUpdateCheck).toBe(true);
   expect(ipad.desktopSelfUpdate).toBe(false);
   expect(isSettingsRouteSupported("/settings/osc/vrchat", ipad)).toBe(true);
+  expect(isSettingsRouteSupported("/settings/maintenance", ipad)).toBe(true);
   expect(isDestinationRouteSupported("/vr-mode", ipad)).toBe(true);
   expect(defaultHomeLayout(ipad)).toBe("cards");
 });

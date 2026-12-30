@@ -104,6 +104,7 @@ enum ManualDriverAction {
     SwitchBundled,
     SwitchUpstream,
     Unregister,
+    UnregisterAll,
 }
 
 impl ManualDriverAction {
@@ -111,12 +112,16 @@ impl ManualDriverAction {
         match self {
             Self::Register | Self::SwitchBundled => Some(SteamVrDriverProvider::Bundled),
             Self::SwitchUpstream => Some(SteamVrDriverProvider::Upstream),
-            Self::Unregister => None,
+            Self::Unregister | Self::UnregisterAll => None,
         }
     }
 
     const fn clears_opt_out(self) -> bool {
         matches!(self, Self::Register | Self::SwitchBundled)
+    }
+
+    const fn sets_opt_out(self) -> bool {
+        matches!(self, Self::UnregisterAll)
     }
 }
 
@@ -136,6 +141,7 @@ impl DriverAction {
             "switch_dango" | "switch_rust" => Ok(Self::Manual(ManualDriverAction::SwitchBundled)),
             "switch_official" => Ok(Self::Manual(ManualDriverAction::SwitchUpstream)),
             "unregister" => Ok(Self::Manual(ManualDriverAction::Unregister)),
+            "unregister_all" => Ok(Self::Manual(ManualDriverAction::UnregisterAll)),
             other => Err(format!("unknown SteamVR driver action: {other}")),
         }
     }
@@ -245,6 +251,8 @@ fn run_steamvr_driver_action_with(
             let message = apply_manual(manual)?;
             if manual.clears_opt_out() {
                 set_driver_update_ignored(config_dir, false)?;
+            } else if manual.sets_opt_out() {
+                set_driver_update_ignored(config_dir, true)?;
             }
             Ok(message)
         }
@@ -258,26 +266,52 @@ fn apply_manual_driver_action(action: ManualDriverAction) -> Result<String, Stri
 
     #[cfg(target_os = "linux")]
     if let Some(installation) = crate::flatpak_driver::Installation::detect() {
-        match provider {
-            Some(target) => {
-                if target == Bundled {
-                    installation.set_registered(true)?;
-                }
-                let live = select_steamvr_driver_at(STEAMVR_WEB_ADDR, target);
-                if action != ManualDriverAction::Register {
-                    live?;
-                }
-            }
-            None => {
-                installation.set_registered(false)?;
+        match action {
+            ManualDriverAction::UnregisterAll => {
+                let message = installation.unregister_all()?;
                 let _ = disable_bundled_drivers();
+                return Ok(message);
             }
+            _ => match provider {
+                Some(target) => {
+                    if target == Bundled {
+                        installation.set_registered(true)?;
+                    }
+                    let live = select_steamvr_driver_at(STEAMVR_WEB_ADDR, target);
+                    if action != ManualDriverAction::Register {
+                        live?;
+                    }
+                }
+                None => {
+                    installation.set_registered(false)?;
+                    let _ = disable_bundled_drivers();
+                }
+            },
         }
         return Ok(String::new());
     }
 
     let paths = inspect_steamvr_driver_paths();
     let settings = paths.steamvr_settings_file.as_deref();
+    if action == ManualDriverAction::UnregisterAll {
+        if is_steamvr_process_running() {
+            return Err(
+                "SteamVR is currently running. Close SteamVR and try again to finish unregistering the driver."
+                    .into(),
+            );
+        }
+        if paths.openvr_paths_file.is_none() {
+            let _ = clear_driver_install_request();
+            return Ok(String::new());
+        }
+        let removed = unregister_all_bundled_drivers()?;
+        let _ = disable_bundled_drivers();
+        if let Some(path) = settings {
+            set_steamvr_driver_provider_in(path, None)?;
+        }
+        let _ = clear_driver_install_request();
+        return Ok(format!("Unregistered {} entry(ies)", removed.len()));
+    }
     let Some(target) = provider else {
         let removed = unregister_all_bundled_drivers()?;
         let live = disable_bundled_drivers();
@@ -578,6 +612,35 @@ mod tests {
             );
             assert!(!driver_opt_out_path(temp.path()).exists());
         }
+    }
+
+    #[test]
+    fn unregister_all_persists_opt_out_and_suppresses_startup_registration() {
+        let temp = TempDir::new("unregister-all-opt-out");
+        assert_eq!(
+            run_steamvr_driver_action_with(
+                temp.path(),
+                "unregister_all",
+                || Ok(DriverUpdate::Ready),
+                || Ok(()),
+                |action| {
+                    assert_eq!(action, ManualDriverAction::UnregisterAll);
+                    Ok("Unregistered 1 entry(ies)".into())
+                },
+            ),
+            Ok("Unregistered 1 entry(ies)".into())
+        );
+        assert!(driver_opt_out_path(temp.path()).is_file());
+        assert_eq!(
+            run_steamvr_driver_action_with(
+                temp.path(),
+                "startup",
+                || unreachable!("startup must respect opt-out after unregister_all"),
+                || Ok(()),
+                |_| Ok(String::new()),
+            ),
+            Ok(String::new())
+        );
     }
 
     #[test]

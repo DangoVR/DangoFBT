@@ -528,6 +528,11 @@ export interface SettingsBackend {
   bindingsProviderAction?: (action: BindingsProviderAction) => Promise<void>;
   openAppDirectory?: () => Promise<void>;
   openMaintenanceTools?: () => Promise<void>;
+  exportConfigBackup?: (options: { readonly includeMedia: boolean }) => Promise<ConfigBackupExportResult | null>;
+  pickConfigBackup?: () => Promise<PickedConfigBackup | null>;
+  inspectConfigBackup?: (source: PickedConfigBackup) => Promise<ConfigBackupPreview>;
+  importConfigBackup?: (source: PickedConfigBackup) => Promise<ConfigBackupImportResult>;
+  unregisterAllIntegrations?: () => Promise<UnregisterAllIntegrationsResult>;
   disabledExtensions?: () => readonly DisabledExtensionEntry[];
   disabledExtensionsError?: () => string | null;
   revokedExtensions?: () => readonly string[];
@@ -568,7 +573,7 @@ export interface DisabledExtensionEntry {
   readonly signer: string;
 }
 
-export type SteamVrDriverAction = "register" | "unregister" | "switch_rust" | "switch_official";
+export type SteamVrDriverAction = "register" | "unregister" | "unregister_all" | "switch_rust" | "switch_official";
 export type BindingsProviderAction = "start" | "stop" | "restart" | "disable";
 export type BindingsProviderLifecycleState =
   | "disabled"
@@ -576,6 +581,48 @@ export type BindingsProviderLifecycleState =
   | "waiting_for_steamvr"
   | "running"
   | "failed";
+
+export interface ConfigBackupPreview {
+  readonly schemaVersion: number;
+  readonly appId: string;
+  readonly appVersion: string;
+  readonly createdAtMs: number;
+  readonly fileCount: number;
+  readonly mediaFileCount: number;
+  readonly hasNshStorage: boolean;
+  readonly totalBytes: number;
+}
+
+export interface ConfigBackupExportResult {
+  readonly path: string | null;
+  readonly fileCount: number;
+  readonly mediaFileCount: number;
+  readonly hasNshStorage: boolean;
+  readonly totalBytes: number;
+}
+
+export interface ConfigBackupImportResult extends ConfigBackupPreview {
+  readonly restoredNshStorageKeys: number;
+  readonly storageWarning?: string | null;
+}
+
+export type PickedConfigBackup =
+  | { readonly kind: "path"; readonly path: string; readonly name: string }
+  | { readonly kind: "bytes"; readonly bytes: Uint8Array; readonly name: string };
+
+export type IntegrationCleanupStepStatus = "ok" | "skipped" | "failed";
+
+export interface IntegrationCleanupStepResult {
+  readonly status: IntegrationCleanupStepStatus;
+  readonly detail?: string | null;
+}
+
+export interface UnregisterAllIntegrationsResult {
+  readonly steamvrDriver: IntegrationCleanupStepResult;
+  readonly steamvrAutolaunch: IntegrationCleanupStepResult;
+  readonly launchAtLogin: IntegrationCleanupStepResult;
+  readonly allSucceeded: boolean;
+}
 
 export interface MaintenanceStatus {
   readonly platform: "windows" | "linux" | "macos";

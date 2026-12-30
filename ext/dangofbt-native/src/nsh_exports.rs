@@ -1,8 +1,8 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
 mod app_updater;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod channel_backup;
+mod config_backup;
 mod device_firmware;
 mod extension_store;
 mod formatters;
@@ -513,6 +513,57 @@ impl DangoFbtEngineSession {
     /// Opens the bundled interactive maintenance tools script visibly via the OS shell.
     pub fn open_maintenance_tools(&self) -> Result<(), String> {
         self.open_maintenance_tools_impl()
+    }
+
+    /// Exports a portable `.zip` configuration backup in memory (works across desktop and mobile).
+    pub async fn export_config_backup_bytes(
+        this: Instance<Self>,
+        include_media: bool,
+        nsh_storage_json: Option<String>,
+    ) -> Result<Vec<u8>, String> {
+        Self::export_config_backup_bytes_impl(this, include_media, nsh_storage_json).await
+    }
+
+    /// Exports a portable `.zip` configuration backup atomically to `path` (or `<config_dir>/backups/` when `null`).
+    pub async fn export_config_backup_to_path(
+        this: Instance<Self>,
+        path: Option<String>,
+        include_media: bool,
+        nsh_storage_json: Option<String>,
+    ) -> Result<JsonValue, String> {
+        Self::export_config_backup_to_path_impl(this, path, include_media, nsh_storage_json).await
+    }
+
+    /// Validates a `.zip` configuration backup from bytes and returns preview metadata for confirmation.
+    pub async fn inspect_config_backup_bytes(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        Self::inspect_config_backup_bytes_impl(this, bytes).await
+    }
+
+    /// Validates a `.zip` configuration backup file on disk and returns preview metadata for confirmation.
+    pub async fn inspect_config_backup_file(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::inspect_config_backup_file_impl(this, path).await
+    }
+
+    /// Transactionally restores a `.zip` configuration backup from bytes after taking a safety snapshot.
+    pub async fn import_config_backup_bytes(
+        this: Instance<Self>,
+        bytes: Vec<u8>,
+    ) -> Result<JsonValue, String> {
+        Self::import_config_backup_bytes_impl(this, bytes).await
+    }
+
+    /// Transactionally restores a `.zip` configuration backup file from disk after taking a safety snapshot.
+    pub async fn import_config_backup_file(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<JsonValue, String> {
+        Self::import_config_backup_file_impl(this, path).await
     }
 
     /// Updates or disconnects the local Discord Rich Presence IPC activity.

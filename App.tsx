@@ -712,6 +712,32 @@ export function App(props: AppProps) {
         openMaintenanceTools: capabilities.desktopFileDialogs && capabilities.steamvr
           ? () => nativeHandle.session.openMaintenanceTools()
           : undefined,
+        exportConfigBackupToPath: capabilities.configBackupExport
+          ? (path, includeMedia, nshStorageJson) =>
+              nativeHandle.session.exportConfigBackupToPath(path, includeMedia, nshStorageJson)
+          : undefined,
+        exportConfigBackupBytes: capabilities.configBackupExport
+          ? (includeMedia, nshStorageJson) =>
+              nativeHandle.session.exportConfigBackupBytes(includeMedia, nshStorageJson)
+          : undefined,
+        inspectConfigBackupFile: (path) => nativeHandle.session.inspectConfigBackupFile(path),
+        inspectConfigBackupBytes: (bytes) => nativeHandle.session.inspectConfigBackupBytes(bytes),
+        importConfigBackupFile: (path) => nativeHandle.session.importConfigBackupFile(path),
+        importConfigBackupBytes: (bytes) => nativeHandle.session.importConfigBackupBytes(bytes),
+        pickSaveConfigBackupPath: capabilities.desktopFileDialogs
+          ? (suggestedName) => FileDialog.saveFile({
+              title: store.t("settings-maintenance-backup-save_title"),
+              fileName: suggestedName,
+              filters: [{ name: store.t("settings-maintenance-backup-filter"), extensions: ["zip"] }],
+            })
+          : undefined,
+        pickOpenConfigBackupPath: capabilities.desktopFileDialogs
+          ? () => FileDialog.openFile({
+              title: store.t("settings-maintenance-backup-open_title"),
+              filters: [{ name: store.t("settings-maintenance-backup-filter"), extensions: ["zip"] }],
+            })
+          : undefined,
+        onConfigBackupRestored: () => announcementsRef?.reloadFromStorage(),
         readRawConfig: () => nativeHandle.session.readRawConfig(),
         resetSettings: async (scope) => {
           const result = nativeHandle.session.resetSettings(scope);

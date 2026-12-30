@@ -1009,6 +1009,7 @@ fn config_import_invalidates_both_fallback_windows_on_commit() {
                 devices: Default::default(),
                 extra_settings_profiles: Default::default(),
                 extra_user_profiles: Default::default(),
+                replace_catalog: false,
             }),
         },
     );

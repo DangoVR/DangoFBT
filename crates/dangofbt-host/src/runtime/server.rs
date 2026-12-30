@@ -78,7 +78,7 @@ use dangofbt_transport_udp::UdpTransport;
 use super::bridge_supervisor::BridgeSupervisor;
 use super::checklist::run_host_checklist_observer;
 use super::handle::{EngineHandle, HostServices};
-use super::saver::{SESSION_HANDOFF_FILE, SaveReceiver, save_queue};
+use super::saver::{SESSION_HANDOFF_FILE, SaveReceiver, SaveSender, save_queue};
 use super::solver_worker::{SolverSink, run_autobone_worker, run_solver, unix_now_ms};
 #[cfg(feature = "bvh")]
 use crate::bridges;
@@ -742,7 +742,10 @@ impl ServerBuilder {
             (Arc::new(hub), slimenrf)
         };
 
+        let (saves, jobs, save_flusher) = save_queue();
+
         let services = Arc::new(HostServices {
+            save_flusher,
             #[cfg(feature = "transport-hid-forward")]
             forwarding: forwarding.unwrap_or_else(|| {
                 Arc::new(crate::hid_forward::Forwarding::load(&options.config_dir))
@@ -834,6 +837,8 @@ impl ServerBuilder {
         if let Err(err) = server.spawn_workers(
             snapshot,
             store,
+            saves,
+            jobs,
             core,
             pose,
             endpoints,
@@ -893,6 +898,8 @@ impl RunningServer {
         &mut self,
         snapshot: PersistentSnapshot,
         store: ConfigStore,
+        saves: SaveSender,
+        jobs: SaveReceiver,
         core: TrackingCore,
         pose: PosePool,
         endpoints: BoundEndpoints,
@@ -902,7 +909,6 @@ impl RunningServer {
         custom_ingress: Vec<Box<dyn IngressTransport>>,
         custom_egress: Vec<Box<dyn EgressBridge>>,
     ) -> HostResult<()> {
-        let (saves, jobs) = save_queue();
         #[cfg(feature = "transport-udp")]
         let (forget_wifi, forgotten_devices) = mpsc::channel();
         #[cfg(any(feature = "bridge-osc", feature = "bridge-vmc"))]

@@ -76,6 +76,7 @@ export interface AnnouncementsFeedClient extends AnnouncementsSessionAdapter {
   announcementsMarkRead(id: string, locale: string, channel: string): Promise<AnnouncementsSnapshot>;
   announcementsMarkAllRead(locale: string, channel: string): Promise<AnnouncementsSnapshot>;
   announcementsClearReadState(locale: string, channel: string): Promise<AnnouncementsSnapshot>;
+  reloadFromStorage(locale: string, channel: string): Promise<AnnouncementsSnapshot>;
 }
 
 export type SemVerPreIdent =
@@ -1696,6 +1697,32 @@ export function createAnnouncementsFeedClient(
         }
         if (!cacheLoaded) {
           await ensureLoadedLocked(endpoint, false);
+        }
+        return buildSnapshot(true, feed, readIds, fetchedAtMs, locale, channel, runningVersion);
+      });
+    },
+
+    async reloadFromStorage(
+      locale: string,
+      channel: string,
+    ): Promise<AnnouncementsSnapshot> {
+      if (!endpoint) {
+        return buildSnapshot(false, null, [], 0, locale, channel, runningVersion);
+      }
+      return enqueueStorage(async () => {
+        const prevReadIds = readIds;
+
+        // Reload only read state from Storage (replacing pre-restore IDs instead of merging)
+        // and suppress legacy disk re-import when the restored key is absent. Keep any
+        // already-loaded verified in-memory feed intact; load cached feed once if not yet loaded.
+        readStateLoaded = false;
+        legacyReadStateChecked = true;
+        readIds = [];
+
+        await ensureLoadedLocked(endpoint, false);
+
+        if (!readStateLoaded) {
+          readIds = prevReadIds;
         }
         return buildSnapshot(true, feed, readIds, fetchedAtMs, locale, channel, runningVersion);
       });

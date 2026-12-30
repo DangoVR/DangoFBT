@@ -31,6 +31,7 @@ export interface AnnouncementsSessionAdapter {
   announcementsMarkRead(id: string, locale: string, channel: string): Promise<unknown>;
   announcementsMarkAllRead(locale: string, channel: string): Promise<unknown>;
   announcementsClearReadState?(locale: string, channel: string): Promise<unknown>;
+  reloadFromStorage?(locale: string, channel: string): Promise<unknown>;
 }
 
 /** Backwards-compatible alias for `AnnouncementsSessionAdapter`. */
@@ -56,6 +57,7 @@ export interface AnnouncementsController {
   readonly error: () => string | null;
   readonly errorKind: () => AnnouncementErrorKind | null;
   loadCached(): Promise<void>;
+  reloadFromStorage(): Promise<void>;
   refresh(options?: { background?: boolean }): Promise<boolean>;
   markRead(id: string): Promise<boolean>;
   markAllRead(): Promise<boolean>;
@@ -209,6 +211,28 @@ export function createAnnouncementsController(
       if (disposed || gen !== loadGen) return;
       if (!contextMatches(reqLocale, reqChannel)) {
         void loadCached();
+        return;
+      }
+      applySnapshot(parseAnnouncementsSnapshot(raw));
+    } catch {
+      if (disposed || gen !== loadGen) return;
+      loaded.set(true);
+    }
+  }
+
+  async function reloadFromStorage(): Promise<void> {
+    if (disposed || !desktopSupported) return;
+    const gen = ++loadGen;
+    mutationGen += 1;
+    const reqLocale = untracked(() => options.locale());
+    const reqChannel = untracked(() => options.channel());
+    try {
+      const raw = options.session.reloadFromStorage
+        ? await options.session.reloadFromStorage(reqLocale, reqChannel)
+        : await options.session.announcementsSnapshot(reqLocale, reqChannel);
+      if (disposed || gen !== loadGen) return;
+      if (!contextMatches(reqLocale, reqChannel)) {
+        await reloadFromStorage();
         return;
       }
       applySnapshot(parseAnnouncementsSnapshot(raw));
@@ -437,6 +461,7 @@ export function createAnnouncementsController(
     error: () => error(),
     errorKind: () => errorKind(),
     loadCached,
+    reloadFromStorage,
     refresh,
     markRead,
     markAllRead,

@@ -1,7 +1,18 @@
 import { expect, test } from "nsh/test";
+import { createAnnouncementsController } from "../../desktop/announcements";
+import {
+  ANNOUNCEMENTS_CACHE_STORAGE_KEY,
+  ANNOUNCEMENTS_READ_IDS_STORAGE_KEY,
+  createAnnouncementsFeedClient,
+  type AnnouncementsStorageAdapter,
+} from "../../desktop/announcementsFeed";
 import { createTestStore, mockStore } from "../../test/fixtures/engineStore";
 import {
+  collectNshStorageSnapshot,
   createNativeSettingsBackend,
+  MAX_CONFIG_BACKUP_BYTES,
+  restoreNshStorageSnapshot,
+  type BackupStorageAdapter,
   type NativeSettingsAdapter,
 } from "./liveSettingsBackend";
 
@@ -1226,4 +1237,792 @@ test("liveSettingsBackend parses footAnchor with ankle default and forwards upda
   engineState = { ...engineState, gameOffsets: { ...baseOffsets, footAnchor: "unexpected" } };
   await backend.createProfile!("settings", "p2");
   expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
+});
+
+const TEST_ANNOUNCEMENTS_URL = "https://updates.dangovr.dev/dangofbt/announcements/latest.json";
+const TEST_ANNOUNCEMENTS_PUBLIC_KEY = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=";
+const TEST_ANNOUNCEMENTS_FEED_JSON =
+  '{"schemaVersion":1,"id":"dev.dangovr.dangofbt","items":[{"id":"golden-1","category":"notice","publishedAt":"2026-12-21T16:00:00Z","title":{"en":"Golden"},"body":{"en":"Verified"}}]}';
+const TEST_ANNOUNCEMENTS_FEED_SIG =
+  "5Ch+db1Yla88Rsq/s3Dk+fA+bTuU49U+SRAEeIK3oTxLOEEZeHUlP9Nx+BOkoivFevbGhrkriFKqOdHx+9/dCw==";
+
+function createMemoryStorage(
+  initial: Record<string, string> = {},
+): BackupStorageAdapter & AnnouncementsStorageAdapter & { data: Map<string, string> } {
+  const data = new Map<string, string>(Object.entries(initial));
+  return {
+    data,
+    keys: async () => Array.from(data.keys()),
+    getItem: async (key) => data.get(key) ?? null,
+    setItem: async (key, value) => {
+      data.set(key, value);
+    },
+    removeItem: async (key) => {
+      data.delete(key);
+    },
+  };
+}
+
+function createLoadedAnnouncements(storage: AnnouncementsStorageAdapter) {
+  const client = createAnnouncementsFeedClient({
+    endpoint: {
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      publicKey: TEST_ANNOUNCEMENTS_PUBLIC_KEY,
+    },
+    expectedAppId: "dev.dangovr.dangofbt",
+    appVersion: "26.12.0",
+    storage,
+    fetch: async () => {
+      throw new Error("unexpected network fetch");
+    },
+  });
+  return createAnnouncementsController({
+    session: client,
+    locale: () => "en",
+    channel: () => "stable",
+    desktopSupported: true,
+    scheduleDelayed: () => () => {},
+  });
+}
+
+test("collectNshStorageSnapshot and restoreNshStorageSnapshot exclude transient caches and round-trip string entries", async () => {
+  const src = createMemoryStorage({
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({ schemaVersion: 1, readIds: ["golden-1"] }),
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: '{"cached":true}',
+    "custom.temp.cache": "skip-me",
+    "dangofbt.ui.pinned": "1",
+  });
+
+  const raw = await collectNshStorageSnapshot(src);
+  expect(raw).not.toBeNull();
+  const parsed = JSON.parse(raw!) as Record<string, string>;
+  expect(Object.keys(parsed)).toEqual([ANNOUNCEMENTS_READ_IDS_STORAGE_KEY, "dangofbt.ui.pinned"]);
+
+  const dst = createMemoryStorage();
+  const restored = await restoreNshStorageSnapshot(
+    JSON.stringify({
+      ...parsed,
+      [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: "ignored",
+      "other.cache": "ignored",
+      "bad.value": 123,
+    }),
+    dst,
+  );
+  expect(restored).toBe(2);
+  expect(dst.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: ["golden-1"] }),
+  );
+  expect(dst.data.get("dangofbt.ui.pinned")).toBe("1");
+  expect(dst.data.has(ANNOUNCEMENTS_CACHE_STORAGE_KEY)).toBe(false);
+  expect(dst.data.has("other.cache")).toBe(false);
+
+  const empty = createMemoryStorage({ [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: "{}" });
+  const emptySnapshot = await collectNshStorageSnapshot(empty);
+  expect(JSON.parse(emptySnapshot)).toEqual({
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  });
+
+  // Restoring a legacy backup with no nsh-storage.json or an omitted readIds key resets stale readIds.
+  expect(await restoreNshStorageSnapshot(null, dst)).toBe(0);
+  expect(dst.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+
+  const dstWithReadIds = createMemoryStorage({
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({ schemaVersion: 1, readIds: ["golden-1"] }),
+  });
+  expect(await restoreNshStorageSnapshot(JSON.stringify({ "dangofbt.ui.pinned": "2" }), dstWithReadIds)).toBe(1);
+  expect(dstWithReadIds.data.get("dangofbt.ui.pinned")).toBe("2");
+  expect(dstWithReadIds.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+});
+
+test("liveSettingsBackend exports and imports config backups over path and bytes flows with NSH Storage, live OS registrations, bindings autoStart, and announcements reload", async () => {
+  const store = mockStore();
+  const storage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 5000,
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      feedJson: TEST_ANNOUNCEMENTS_FEED_JSON,
+      signature: TEST_ANNOUNCEMENTS_FEED_SIG,
+    }),
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      readIds: ["golden-1"],
+    }),
+  });
+  const announcements = createLoadedAnnouncements(storage);
+  await announcements.loadCached();
+  expect(announcements.items().length).toBe(1);
+  expect(announcements.items()[0]?.read).toBe(true);
+  expect(announcements.unreadCount()).toBe(0);
+
+  const calls: string[] = [];
+  let savePath: string | null = "/tmp/my-backup.zip";
+  let openPath: string | null = "/tmp/restore.zip";
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    backupStorage: storage,
+    readStartOnBoot: async () => false,
+    readStartWithSteamVr: async () => false,
+    setBindingsProviderAutoStart: async (enabled) => {
+      calls.push(`bp-autostart:${enabled}`);
+    },
+    pickSaveConfigBackupPath: async (suggestedName) => {
+      calls.push(`pick-save:${suggestedName.startsWith("dangofbt-backup-") && suggestedName.endsWith(".zip")}`);
+      return savePath;
+    },
+    exportConfigBackupToPath: async (path, includeMedia, nshStorageJson) => {
+      calls.push(`export:${path ?? "default"}:media=${includeMedia}:hasStorage=${nshStorageJson !== null}`);
+      if (nshStorageJson) {
+        expect(nshStorageJson).toContain(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY);
+        expect(nshStorageJson).not.toContain(ANNOUNCEMENTS_CACHE_STORAGE_KEY);
+      }
+      return {
+        path: path ?? "/config/backups/auto.zip",
+        fileCount: includeMedia ? 11 : 8,
+        mediaFileCount: includeMedia ? 3 : 0,
+        hasNshStorage: nshStorageJson !== null,
+        totalBytes: 4096,
+      };
+    },
+    pickOpenConfigBackupPath: async () => openPath,
+    inspectConfigBackupFile: async (path) => {
+      calls.push(`inspect-file:${path}`);
+      return {
+        schemaVersion: 1,
+        appId: "dev.dangovr.dangofbt",
+        appVersion: "26.12.0-beta.9",
+        createdAtMs: 1_760_000_000_000,
+        fileCount: 8,
+        mediaFileCount: 1,
+        hasNshStorage: true,
+        totalBytes: 4096,
+      };
+    },
+    importConfigBackupFile: async (path) => {
+      calls.push(`import-file:${path}`);
+      return {
+        schemaVersion: 1,
+        appId: "dev.dangovr.dangofbt",
+        appVersion: "26.12.0-beta.9",
+        createdAtMs: 1_760_000_000_000,
+        fileCount: 8,
+        mediaFileCount: 1,
+        hasNshStorage: true,
+        totalBytes: 4096,
+        nshStorageJson: JSON.stringify({
+          [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({ schemaVersion: 1, readIds: [] }),
+        }),
+        preferences: {
+          dateFormat: "YYYY-MM-DD",
+          homeLayout: "table",
+          startOnBoot: true,
+          startWithSteamVr: true,
+          bindingsProviderAutoStart: false,
+          customSounds: { "full-reset": { fileName: "bell.wav" } },
+        },
+        engine: {
+          values: { automaticRouting: true, vmcEnabled: false },
+          profiles: { settings: ["default", "VR"], user: ["default", "Guest"] },
+          mutedChecklist: [],
+        },
+      };
+    },
+    onCustomSoundChanged: (slot) => {
+      calls.push(`sound-changed:${slot}`);
+    },
+    onConfigBackupRestored: async () => {
+      calls.push("restored-hook");
+      await announcements.reloadFromStorage();
+    },
+  });
+
+  // Export without media, then with media, then cancelled.
+  const withoutMedia = await backend.exportConfigBackup!({ includeMedia: false });
+  expect(withoutMedia).toMatchObject({ path: "/tmp/my-backup.zip", fileCount: 8, mediaFileCount: 0, hasNshStorage: true });
+  const withMedia = await backend.exportConfigBackup!({ includeMedia: true });
+  expect(withMedia).toMatchObject({ path: "/tmp/my-backup.zip", fileCount: 11, mediaFileCount: 3, hasNshStorage: true });
+  savePath = null;
+  expect(await backend.exportConfigBackup!({ includeMedia: false })).toBeNull();
+
+  // Desktop path pick -> inspect -> import reloads preferences, customSounds, engine, NSH Storage,
+  // live OS launch registrations, bindingsProviderAutoStart, and already-loaded announcements controller.
+  const picked = await backend.pickConfigBackup!();
+  expect(picked).toEqual({ kind: "path", path: "/tmp/restore.zip", name: "restore.zip" });
+  const preview = await backend.inspectConfigBackup!(picked!);
+  expect(preview.appVersion).toBe("26.12.0-beta.9");
+  expect(preview.mediaFileCount).toBe(1);
+
+  const imported = await backend.importConfigBackup!(picked!);
+  expect(imported.restoredNshStorageKeys).toBe(1);
+  expect(imported.storageWarning).toBeUndefined();
+  expect(storage.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+  // Already-loaded announcements controller replaced stale readIds instead of merging them.
+  expect(announcements.unreadCount()).toBe(1);
+  expect(announcements.items()[0]?.read).toBe(false);
+  // Machine-local OS registrations override imported booleans; restored bindingsProviderAutoStart is applied.
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(backend.values?.()?.startWithSteamVr).toBe(false);
+  expect(backend.values?.()?.bindingsProviderAutoStart).toBe(false);
+  expect(calls).toContain("bp-autostart:false");
+  expect(backend.values?.()?.dateFormat).toBe("YYYY-MM-DD");
+  expect(backend.values?.()?.homeLayout).toBe("table");
+  expect(backend.values?.()?.automaticRouting).toBe(true);
+  expect(backend.profiles?.().settings).toEqual(["default", "VR"]);
+  expect(backend.customSounds?.()?.["full-reset"]).toBe("bell.wav");
+  expect(calls).toContain("sound-changed:full-reset");
+  expect(calls).toContain("restored-hook");
+
+  openPath = null;
+  expect(await backend.pickConfigBackup!()).toBeNull();
+  announcements.dispose();
+  store.dispose();
+
+  // Mobile / bytes-based picker passes MAX_CONFIG_BACKUP_BYTES and surfaces tooLarge cleanly.
+  const mobileStore = mockStore();
+  let seenMaxSize: number | null | undefined;
+  let pickerMode: "tooLarge" | "ok" = "tooLarge";
+  const mobileCalls: string[] = [];
+  const mobileBackend = createNativeSettingsBackend({
+    ...baseAdapter(mobileStore),
+    backupStorage: createMemoryStorage(),
+    pickConfigBackupFiles: async (options) => {
+      seenMaxSize = options?.maxSize;
+      if (pickerMode === "tooLarge") {
+        return [{ name: "huge.zip", size: MAX_CONFIG_BACKUP_BYTES + 1, status: "tooLarge", file: null }] as unknown as Awaited<ReturnType<typeof import("nsh").Picker.pickFiles>>;
+      }
+      return [{
+        name: "mobile.zip",
+        size: 4,
+        status: "read",
+        file: { name: "mobile.zip", arrayBuffer: async () => new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer },
+      }] as unknown as Awaited<ReturnType<typeof import("nsh").Picker.pickFiles>>;
+    },
+    inspectConfigBackupBytes: async (bytes) => {
+      mobileCalls.push(`inspect-bytes:${bytes.length}`);
+      return { schemaVersion: 1, appId: "dev.dangovr.dangofbt", appVersion: "26.12.0", createdAtMs: 1, fileCount: 3, mediaFileCount: 0, hasNshStorage: false, totalBytes: 100 };
+    },
+    importConfigBackupBytes: async (bytes) => {
+      mobileCalls.push(`import-bytes:${bytes.length}`);
+      return { schemaVersion: 1, appId: "dev.dangovr.dangofbt", appVersion: "26.12.0", createdAtMs: 1, fileCount: 3, mediaFileCount: 0, hasNshStorage: false, totalBytes: 100 };
+    },
+  });
+
+  await expect(mobileBackend.pickConfigBackup!()).rejects.toThrow("settings-maintenance-backup-too_large");
+  expect(seenMaxSize).toBe(MAX_CONFIG_BACKUP_BYTES);
+
+  pickerMode = "ok";
+  const mobilePicked = await mobileBackend.pickConfigBackup!();
+  expect(mobilePicked?.kind).toBe("bytes");
+  await mobileBackend.inspectConfigBackup!(mobilePicked!);
+  const mobileImported = await mobileBackend.importConfigBackup!(mobilePicked!);
+  expect(mobileImported.fileCount).toBe(3);
+  expect(mobileCalls).toEqual(["inspect-bytes:4", "import-bytes:4"]);
+  mobileStore.dispose();
+});
+
+test("liveSettingsBackend reconciles native UI state on multi-key Storage rejection during backup import and returns a partial warning", async () => {
+  const store = mockStore();
+  const baseStorage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 5000,
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      feedJson: TEST_ANNOUNCEMENTS_FEED_JSON,
+      signature: TEST_ANNOUNCEMENTS_FEED_SIG,
+    }),
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      readIds: ["golden-1"],
+    }),
+  });
+  const failingStorage: BackupStorageAdapter & AnnouncementsStorageAdapter = {
+    keys: () => baseStorage.keys(),
+    getItem: (key) => baseStorage.getItem(key),
+    removeItem: (key) => baseStorage.removeItem(key),
+    setItem: async (key, value) => {
+      if (key === "dangofbt.large.blob") {
+        throw new Error("ERR_NSH_QUOTA_EXCEEDED");
+      }
+      await baseStorage.setItem(key, value);
+    },
+  };
+  const announcements = createLoadedAnnouncements(failingStorage);
+  await announcements.loadCached();
+  expect(announcements.unreadCount()).toBe(0);
+
+  const calls: string[] = [];
+  let payloadToImport: string = JSON.stringify({
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({ schemaVersion: 1, readIds: [] }),
+    "dangofbt.large.blob": "oversized",
+    "dangofbt.ui.extra": "kept",
+  });
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    backupStorage: failingStorage,
+    readStartOnBoot: async () => false,
+    readStartWithSteamVr: async () => false,
+    setBindingsProviderAutoStart: async (enabled) => {
+      calls.push(`bp-autostart:${enabled}`);
+    },
+    importConfigBackupFile: async () => ({
+      schemaVersion: 1,
+      appId: "dev.dangovr.dangofbt",
+      appVersion: "26.12.0-beta.9",
+      createdAtMs: 1_760_000_000_000,
+      fileCount: 7,
+      mediaFileCount: 1,
+      hasNshStorage: true,
+      totalBytes: 4096,
+      nshStorageJson: payloadToImport,
+      preferences: {
+        dateFormat: "YYYY-MM-DD",
+        startOnBoot: true,
+        startWithSteamVr: true,
+        bindingsProviderAutoStart: false,
+        customSounds: { "full-reset": { fileName: "chime.wav" } },
+      },
+      engine: {
+        values: { automaticRouting: true },
+        profiles: { settings: ["default", "Restored"], user: ["default"] },
+        mutedChecklist: [],
+      },
+    }),
+    onCustomSoundChanged: (slot) => {
+      calls.push(`sound:${slot}`);
+    },
+    onConfigBackupRestored: async () => {
+      calls.push("announcements-reload");
+      await announcements.reloadFromStorage();
+    },
+  });
+
+  // 1. Multi-key Storage quota failure restores unaffected keys, reconciles all native UI state, and returns storageWarning.
+  const partial = await backend.importConfigBackup!({ kind: "path", path: "/tmp/b.zip", name: "b.zip" });
+  expect(partial.restoredNshStorageKeys).toBe(2);
+  expect(partial.storageWarning).toContain("dangofbt.large.blob");
+  expect(partial.storageWarning).toContain("ERR_NSH_QUOTA_EXCEEDED");
+  expect(baseStorage.data.get("dangofbt.ui.extra")).toBe("kept");
+  expect(backend.values?.()?.dateFormat).toBe("YYYY-MM-DD");
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(backend.values?.()?.startWithSteamVr).toBe(false);
+  expect(backend.values?.()?.bindingsProviderAutoStart).toBe(false);
+  expect(backend.values?.()?.automaticRouting).toBe(true);
+  expect(backend.profiles?.().settings).toEqual(["default", "Restored"]);
+  expect(backend.customSounds?.()?.["full-reset"]).toBe("chime.wav");
+  expect(calls).toContain("bp-autostart:false");
+  expect(calls).toContain("sound:full-reset");
+  expect(calls).toContain("announcements-reload");
+  expect(announcements.unreadCount()).toBe(1);
+  expect(announcements.items()[0]?.read).toBe(false);
+
+  // 2. Corrupt JSON payload also reconciles native UI state without aborting refresh.
+  payloadToImport = "{not-valid-json";
+  const malformed = await backend.importConfigBackup!({ kind: "path", path: "/tmp/c.zip", name: "c.zip" });
+  expect(malformed.restoredNshStorageKeys).toBe(0);
+  expect(malformed.storageWarning).toBeTruthy();
+  expect(backend.profiles?.().settings).toEqual(["default", "Restored"]);
+
+  announcements.dispose();
+  store.dispose();
+});
+
+test("liveSettingsBackend exportConfigBackup propagates Storage read failures instead of omitting user state", async () => {
+  const store = mockStore();
+  let exportCalled = false;
+  let failMode: "keys" | "getItem" = "keys";
+  const brokenStorage: BackupStorageAdapter = {
+    keys: async () => {
+      if (failMode === "keys") throw new Error("storage keys denied");
+      return [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY];
+    },
+    getItem: async () => {
+      if (failMode === "getItem") throw new Error("storage read io error");
+      return null;
+    },
+    setItem: async () => {},
+  };
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    backupStorage: brokenStorage,
+    pickSaveConfigBackupPath: async () => "/tmp/out.zip",
+    exportConfigBackupToPath: async () => {
+      exportCalled = true;
+      return { path: "/tmp/out.zip", fileCount: 1, mediaFileCount: 0, hasNshStorage: false, totalBytes: 100 };
+    },
+  });
+
+  await expect(backend.exportConfigBackup!({ includeMedia: false })).rejects.toThrow("storage keys denied");
+  expect(exportCalled).toBe(false);
+
+  failMode = "getItem";
+  await expect(backend.exportConfigBackup!({ includeMedia: false })).rejects.toThrow("storage read io error");
+  expect(exportCalled).toBe(false);
+  store.dispose();
+});
+
+test("liveSettingsBackend unregisterAllIntegrations handles full success, partial SteamVR failure, and non-SteamVR platforms", async () => {
+  const store = mockStore();
+  let prefs: Record<string, unknown> = { startWithSteamVr: true, startOnBoot: true };
+  let driverError: string | null = null;
+  let steamvrSupported = true;
+  const calls: string[] = [];
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    getPreferences: () => prefs,
+    setPreference: (key, value) => {
+      calls.push(`pref:${key}=${String(value)}`);
+      prefs = { ...prefs, [key]: value };
+      return prefs;
+    },
+    steamvrLifecycleSupported: () => steamvrSupported,
+    steamvrDriverAction: async (action) => {
+      calls.push(`driver:${action}`);
+      if (driverError) throw new Error(driverError);
+      return "Unregistered 1 entry(ies)";
+    },
+    syncStartWithSteamVr: async (enabled) => {
+      calls.push(`steamvr-auto:${enabled}`);
+    },
+    syncStartOnBoot: async (enabled) => {
+      calls.push(`boot:${enabled}`);
+    },
+  });
+
+  // 1. Full success on SteamVR-capable desktop.
+  const full = await backend.unregisterAllIntegrations!();
+  expect(full).toEqual({
+    steamvrDriver: { status: "ok", detail: "Unregistered 1 entry(ies)" },
+    steamvrAutolaunch: { status: "ok" },
+    launchAtLogin: { status: "ok" },
+    allSucceeded: true,
+  });
+  expect(backend.values?.()?.startWithSteamVr).toBe(false);
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(calls).toEqual([
+    "driver:unregister_all",
+    "steamvr-auto:false",
+    "pref:startWithSteamVr=false",
+    "boot:false",
+    "pref:startOnBoot=false",
+  ]);
+
+  // 2. Partial failure (SteamVR running) still disables autolaunch and launch-at-login cleanly.
+  calls.length = 0;
+  driverError = "SteamVR is currently running. Close SteamVR and try again.";
+  const partial = await backend.unregisterAllIntegrations!();
+  expect(partial.allSucceeded).toBe(false);
+  expect(partial.steamvrDriver.status).toBe("failed");
+  expect(partial.steamvrDriver.detail).toContain("SteamVR is currently running");
+  expect(partial.steamvrAutolaunch).toEqual({ status: "ok" });
+  expect(partial.launchAtLogin).toEqual({ status: "ok" });
+  expect(calls).toEqual([
+    "driver:unregister_all",
+    "steamvr-auto:false",
+    "pref:startWithSteamVr=false",
+    "boot:false",
+    "pref:startOnBoot=false",
+  ]);
+
+  // 3. Non-SteamVR platform (e.g. macOS) skips SteamVR steps and still disables launch-at-login.
+  calls.length = 0;
+  steamvrSupported = false;
+  const macResult = await backend.unregisterAllIntegrations!();
+  expect(macResult).toEqual({
+    steamvrDriver: { status: "skipped" },
+    steamvrAutolaunch: { status: "skipped" },
+    launchAtLogin: { status: "ok" },
+    allSucceeded: true,
+  });
+  expect(calls).toEqual(["boot:false", "pref:startOnBoot=false"]);
+  store.dispose();
+});
+
+test("liveSettingsBackend unregisterAllIntegrations preserves live mismatched toggle states when individual steps fail", async () => {
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+  async function runScenario(opts: {
+    failDriver?: boolean;
+    failSteamVrAuto?: boolean;
+    failBoot?: boolean;
+  }) {
+    const store = mockStore();
+    // Persisted ui.json has false/false, while live OS registrations are true/true.
+    let prefs: Record<string, unknown> = { startWithSteamVr: false, startOnBoot: false };
+    let liveSteamVrAuto = true;
+    let liveBoot = true;
+
+    const backend = createNativeSettingsBackend({
+      ...baseAdapter(store),
+      getPreferences: () => prefs,
+      setPreference: (key, value) => {
+        prefs = { ...prefs, [key]: value };
+        return prefs;
+      },
+      steamvrLifecycleSupported: () => true,
+      readStartWithSteamVr: async () => liveSteamVrAuto,
+      readStartOnBoot: async () => liveBoot,
+      steamvrDriverAction: async () => {
+        if (opts.failDriver) throw new Error("SteamVR running");
+        return "ok";
+      },
+      syncStartWithSteamVr: async (enabled) => {
+        if (opts.failSteamVrAuto) throw new Error("SteamVR autolaunch failed");
+        liveSteamVrAuto = enabled;
+      },
+      syncStartOnBoot: async (enabled) => {
+        if (opts.failBoot) throw new Error("Launch at Login failed");
+        liveBoot = enabled;
+      },
+    });
+
+    await flush();
+    expect(backend.values?.()?.startWithSteamVr).toBe(true);
+    expect(backend.values?.()?.startOnBoot).toBe(true);
+
+    const result = await backend.unregisterAllIntegrations!();
+    const finalValues = {
+      startWithSteamVr: backend.values?.()?.startWithSteamVr,
+      startOnBoot: backend.values?.()?.startOnBoot,
+    };
+    store.dispose();
+    return { result, finalValues };
+  }
+
+  // Case A: SteamVR autolaunch fails while Launch at Login succeeds -> startWithSteamVr MUST stay true!
+  const caseA = await runScenario({ failSteamVrAuto: true });
+  expect(caseA.result.allSucceeded).toBe(false);
+  expect(caseA.result.steamvrAutolaunch.status).toBe("failed");
+  expect(caseA.result.launchAtLogin.status).toBe("ok");
+  expect(caseA.finalValues).toEqual({ startWithSteamVr: true, startOnBoot: false });
+
+  // Case B: Launch at Login fails while SteamVR autolaunch succeeds -> startOnBoot MUST stay true!
+  const caseB = await runScenario({ failBoot: true });
+  expect(caseB.result.allSucceeded).toBe(false);
+  expect(caseB.result.steamvrAutolaunch.status).toBe("ok");
+  expect(caseB.result.launchAtLogin.status).toBe("failed");
+  expect(caseB.finalValues).toEqual({ startWithSteamVr: false, startOnBoot: true });
+
+  // Case C: All steps fail -> both live toggles MUST stay true!
+  const caseC = await runScenario({ failDriver: true, failSteamVrAuto: true, failBoot: true });
+  expect(caseC.result.allSucceeded).toBe(false);
+  expect(caseC.result.steamvrDriver.status).toBe("failed");
+  expect(caseC.result.steamvrAutolaunch.status).toBe("failed");
+  expect(caseC.result.launchAtLogin.status).toBe("failed");
+  expect(caseC.finalValues).toEqual({ startWithSteamVr: true, startOnBoot: true });
+});
+
+test("liveSettingsBackend importConfigBackup keeps live launch toggle states when OS queries return null or reject", async () => {
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+  const store = mockStore();
+  let bootQueryMode: "bool" | "null" | "reject" = "bool";
+  let steamvrQueryMode: "bool" | "null" | "reject" = "bool";
+  let importedDateFormat = "YYYY-MM-DD";
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    backupStorage: createMemoryStorage(),
+    getPreferences: () => ({ startOnBoot: true, startWithSteamVr: false, dateFormat: "auto" }),
+    readStartOnBoot: async () => {
+      if (bootQueryMode === "null") return null;
+      if (bootQueryMode === "reject") throw new Error("launch-at-login query failed");
+      return false;
+    },
+    readStartWithSteamVr: async () => {
+      if (steamvrQueryMode === "null") return null;
+      if (steamvrQueryMode === "reject") throw new Error("steamvr autolaunch query failed");
+      return true;
+    },
+    importConfigBackupFile: async () => ({
+      schemaVersion: 1,
+      appId: "dev.dangovr.dangofbt",
+      appVersion: "26.12.0",
+      createdAtMs: 1_760_000_000_000,
+      fileCount: 4,
+      mediaFileCount: 0,
+      hasNshStorage: false,
+      totalBytes: 512,
+      preferences: {
+        dateFormat: importedDateFormat,
+        startOnBoot: true,
+        startWithSteamVr: false,
+      },
+    }),
+  });
+
+  // Initial OS hydration establishes live machine states: startOnBoot=false, startWithSteamVr=true.
+  await flush();
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(backend.values?.()?.startWithSteamVr).toBe(true);
+
+  // When OS queries return null after backup import, keep live machine launch toggles instead of imported values.
+  bootQueryMode = "null";
+  steamvrQueryMode = "null";
+  importedDateFormat = "YYYY-MM-DD";
+  await backend.importConfigBackup!({ kind: "path", path: "/tmp/null-os.zip", name: "null-os.zip" });
+  expect(backend.values?.()?.dateFormat).toBe("YYYY-MM-DD");
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(backend.values?.()?.startWithSteamVr).toBe(true);
+
+  // When OS queries reject after backup import, still keep live machine launch toggles instead of imported values.
+  bootQueryMode = "reject";
+  steamvrQueryMode = "reject";
+  importedDateFormat = "DD.MM.YYYY";
+  await backend.importConfigBackup!({ kind: "path", path: "/tmp/err-os.zip", name: "err-os.zip" });
+  expect(backend.values?.()?.dateFormat).toBe("DD.MM.YYYY");
+  expect(backend.values?.()?.startOnBoot).toBe(false);
+  expect(backend.values?.()?.startWithSteamVr).toBe(true);
+
+  store.dispose();
+});
+
+test("liveSettingsBackend preserves empty announcement read history across export -> import round-trip and suppresses legacy re-import", async () => {
+  const srcStore = mockStore();
+  const srcStorage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 5000,
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      feedJson: TEST_ANNOUNCEMENTS_FEED_JSON,
+      signature: TEST_ANNOUNCEMENTS_FEED_SIG,
+    }),
+  });
+  let capturedNshStorageJson: string | null = null;
+  const srcBackend = createNativeSettingsBackend({
+    ...baseAdapter(srcStore),
+    backupStorage: srcStorage,
+    pickSaveConfigBackupPath: async () => "/tmp/empty-history.zip",
+    exportConfigBackupToPath: async (path, _includeMedia, nshStorageJson) => {
+      capturedNshStorageJson = nshStorageJson;
+      return {
+        path,
+        fileCount: 4,
+        mediaFileCount: 0,
+        hasNshStorage: nshStorageJson !== null,
+        totalBytes: 1024,
+      };
+    },
+  });
+
+  const exported = await srcBackend.exportConfigBackup!({ includeMedia: false });
+  expect(exported?.hasNshStorage).toBe(true);
+  expect(capturedNshStorageJson).not.toBeNull();
+  const exportedMap = JSON.parse(capturedNshStorageJson!) as Record<string, string>;
+  expect(exportedMap[ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+  expect(exportedMap[ANNOUNCEMENTS_CACHE_STORAGE_KEY]).toBeUndefined();
+  srcStore.dispose();
+
+  // Destination machine has existing read history + an unretired legacy state file.
+  const dstStore = mockStore();
+  const dstStorage = createMemoryStorage({
+    [ANNOUNCEMENTS_CACHE_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      fetchedAtMs: 5000,
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      feedJson: TEST_ANNOUNCEMENTS_FEED_JSON,
+      signature: TEST_ANNOUNCEMENTS_FEED_SIG,
+    }),
+    [ANNOUNCEMENTS_READ_IDS_STORAGE_KEY]: JSON.stringify({
+      schemaVersion: 1,
+      readIds: ["golden-1"],
+    }),
+  });
+  let legacyReadCalls = 0;
+  const dstClient = createAnnouncementsFeedClient({
+    endpoint: {
+      feedUrl: TEST_ANNOUNCEMENTS_URL,
+      publicKey: TEST_ANNOUNCEMENTS_PUBLIC_KEY,
+    },
+    expectedAppId: "dev.dangovr.dangofbt",
+    appVersion: "26.12.0",
+    storage: dstStorage,
+    legacyStore: {
+      read: async () => {
+        legacyReadCalls += 1;
+        return {
+          stateJson: JSON.stringify({ schemaVersion: 1, readIds: ["golden-1"] }),
+          cacheJson: null,
+        };
+      },
+      retire: async () => {},
+    },
+    fetch: async () => {
+      throw new Error("unexpected network fetch");
+    },
+  });
+  const dstAnnouncements = createAnnouncementsController({
+    session: dstClient,
+    locale: () => "en",
+    channel: () => "stable",
+    desktopSupported: true,
+    scheduleDelayed: () => () => {},
+  });
+  await dstAnnouncements.loadCached();
+  expect(dstAnnouncements.unreadCount()).toBe(0);
+  expect(dstAnnouncements.items()[0]?.read).toBe(true);
+
+  let payloadForImport: string | undefined = capturedNshStorageJson!;
+  const dstBackend = createNativeSettingsBackend({
+    ...baseAdapter(dstStore),
+    backupStorage: dstStorage,
+    importConfigBackupFile: async () => ({
+      schemaVersion: 1,
+      appId: "dev.dangovr.dangofbt",
+      appVersion: "26.12.0",
+      createdAtMs: 1_760_000_000_000,
+      fileCount: 4,
+      mediaFileCount: 0,
+      hasNshStorage: payloadForImport !== undefined,
+      totalBytes: 1024,
+      ...(payloadForImport !== undefined ? { nshStorageJson: payloadForImport } : {}),
+    }),
+    onConfigBackupRestored: async () => {
+      await dstAnnouncements.reloadFromStorage();
+    },
+  });
+
+  // 1. Importing the exported empty-history backup clears destination read IDs cleanly.
+  const imported = await dstBackend.importConfigBackup!({
+    kind: "path",
+    path: "/tmp/empty-history.zip",
+    name: "empty-history.zip",
+  });
+  expect(imported.restoredNshStorageKeys).toBe(1);
+  expect(dstStorage.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+  expect(dstAnnouncements.unreadCount()).toBe(1);
+  expect(dstAnnouncements.items()[0]?.read).toBe(false);
+  expect(legacyReadCalls).toBe(0);
+
+  // 2. Marking read again, then importing an older backup without nshStorageJson also clears destination read IDs.
+  await dstAnnouncements.markRead("golden-1");
+  expect(dstAnnouncements.unreadCount()).toBe(0);
+  payloadForImport = undefined;
+  const importedLegacyBackup = await dstBackend.importConfigBackup!({
+    kind: "path",
+    path: "/tmp/legacy-no-storage.zip",
+    name: "legacy-no-storage.zip",
+  });
+  expect(importedLegacyBackup.restoredNshStorageKeys).toBe(0);
+  expect(dstStorage.data.get(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)).toBe(
+    JSON.stringify({ schemaVersion: 1, readIds: [] }),
+  );
+  expect(dstAnnouncements.unreadCount()).toBe(1);
+  expect(dstAnnouncements.items()[0]?.read).toBe(false);
+  expect(legacyReadCalls).toBe(0);
+
+  dstAnnouncements.dispose();
+  dstStore.dispose();
 });

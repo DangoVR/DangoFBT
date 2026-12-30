@@ -104,39 +104,52 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
-        let prev_global = std::mem::replace(&mut self.profiles.global, payload.global);
+        let prev_settings_name = std::mem::replace(
+            &mut self.profiles.global.selected_settings_profile,
+            payload.global.selected_settings_profile.clone(),
+        );
+        let prev_user_name = std::mem::replace(
+            &mut self.profiles.global.selected_user_profile,
+            payload.global.selected_user_profile.clone(),
+        );
         let prev_settings = std::mem::replace(&mut self.profiles.settings, payload.active_settings);
         let prev_user = std::mem::replace(&mut self.profiles.user, payload.active_user);
+        self.profiles.global = payload.global;
         self.profiles.devices = payload.devices;
 
-        if prev_global.selected_settings_profile != self.profiles.global.selected_settings_profile {
+        if payload.replace_catalog {
+            let mut settings_profiles = payload.extra_settings_profiles;
+            settings_profiles.remove(&self.profiles.global.selected_settings_profile);
+            self.profiles.settings_profiles = settings_profiles;
+
+            let mut user_profiles = payload.extra_user_profiles;
+            user_profiles.remove(&self.profiles.global.selected_user_profile);
+            self.profiles.user_profiles = user_profiles;
+        } else {
+            if prev_settings_name != self.profiles.global.selected_settings_profile {
+                self.profiles
+                    .settings_profiles
+                    .insert(prev_settings_name, prev_settings);
+            }
             self.profiles
                 .settings_profiles
-                .insert(prev_global.selected_settings_profile, prev_settings);
-        }
-        if prev_global.selected_user_profile != self.profiles.global.selected_user_profile {
+                .extend(payload.extra_settings_profiles);
+            self.profiles
+                .settings_profiles
+                .remove(&self.profiles.global.selected_settings_profile);
+
+            if prev_user_name != self.profiles.global.selected_user_profile {
+                self.profiles
+                    .user_profiles
+                    .insert(prev_user_name, prev_user);
+            }
             self.profiles
                 .user_profiles
-                .insert(prev_global.selected_user_profile, prev_user);
+                .extend(payload.extra_user_profiles);
+            self.profiles
+                .user_profiles
+                .remove(&self.profiles.global.selected_user_profile);
         }
-
-        for (name, profile) in payload.extra_settings_profiles {
-            if name != self.profiles.global.selected_settings_profile {
-                self.profiles.settings_profiles.insert(name, profile);
-            }
-        }
-        self.profiles
-            .settings_profiles
-            .remove(&self.profiles.global.selected_settings_profile);
-
-        for (name, profile) in payload.extra_user_profiles {
-            if name != self.profiles.global.selected_user_profile {
-                self.profiles.user_profiles.insert(name, profile);
-            }
-        }
-        self.profiles
-            .user_profiles
-            .remove(&self.profiles.global.selected_user_profile);
 
         self.profiles.epoch.0 += 1;
         self.topology_dirty = true;

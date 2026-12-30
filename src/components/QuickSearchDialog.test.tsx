@@ -142,6 +142,22 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
   expect(android.some((d) => d.id === "/settings/behavior#settings-interface-behavior-close_behavior")).toBe(false);
   expect(ios.some((d) => d.id === "/settings/trackers#settings-ipad-hid-title")).toBe(true);
   expect(android.some((d) => d.id === "/settings/behavior#android-notification-permission-title")).toBe(true);
+
+  // Desktop maintenance indexes SteamVR drivers/shortcuts/export/import; mobile indexes backup-only copy without SteamVR or export.
+  expect(desktop.find((d) => d.route === "/settings/maintenance" && !d.id)?.titleKey).toBe("settings-sidebar-maintenance");
+  expect(desktop.some((d) => d.id === "/settings/maintenance#settings-maintenance-backup-export")).toBe(true);
+  expect(desktop.some((d) => d.id === "/settings/maintenance#settings-maintenance-driver-title")).toBe(true);
+  for (const mobile of [android, ios]) {
+    const entry = mobile.find((d) => d.route === "/settings/maintenance" && !d.id);
+    expect(entry?.titleKey).toBe("settings-maintenance-backup-mobile_title");
+    expect(entry?.descriptionKey).toBe("settings-maintenance-backup-mobile_description");
+    expect(mobile.some((d) => d.id === "/settings/maintenance#settings-maintenance-backup-import")).toBe(true);
+    expect(mobile.some((d) => d.id === "/settings/maintenance#settings-maintenance-backup-export")).toBe(false);
+    expect(mobile.some((d) => d.id === "/settings/maintenance#settings-maintenance-driver-title")).toBe(false);
+    const mobileIndexed = buildSearchDestinationsIndex(mobile, (key) => NativeI18n.format("en", key));
+    expect(filterIndexedDestinations(mobileIndexed, "SteamVR").some((hit) => hit.route === "/settings/maintenance")).toBe(false);
+    expect(filterIndexedDestinations(mobileIndexed, "backup").some((hit) => hit.route === "/settings/maintenance")).toBe(true);
+  }
 });
 
 test("every FTL key referenced by QuickSearch destinations resolves cleanly in en catalog", () => {

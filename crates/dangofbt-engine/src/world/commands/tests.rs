@@ -295,6 +295,15 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
     let mut extra_u = UserProfile::default();
     extra_u.set_user_height(1.65).unwrap();
 
+    world
+        .profiles
+        .settings_profiles
+        .insert("stale-s".to_owned(), SettingsProfile::default());
+    world
+        .profiles
+        .user_profiles
+        .insert("stale-u".to_owned(), UserProfile::default());
+
     let ticket = NonZeroU64::new(42).unwrap();
     world.handle_import_config(
         ticket,
@@ -305,6 +314,7 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
             devices,
             extra_settings_profiles: BTreeMap::from([("extra-s".to_owned(), extra_s)]),
             extra_user_profiles: BTreeMap::from([("extra-u".to_owned(), extra_u)]),
+            replace_catalog: true,
         },
         &mut out,
     );
@@ -339,10 +349,15 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
         input.calibration.heading_alignment.xyzw(),
         [0.0, 1.0, 0.0, 0.0]
     );
-    assert!(world.profiles.settings_profiles.contains_key("default"));
+    assert!(!world.profiles.settings_profiles.contains_key("default"));
+    assert!(!world.profiles.settings_profiles.contains_key("stale-s"));
     assert!(world.profiles.settings_profiles.contains_key("extra-s"));
-    assert!(world.profiles.user_profiles.contains_key("default"));
+    assert!(!world.profiles.user_profiles.contains_key("default"));
+    assert!(!world.profiles.user_profiles.contains_key("stale-u"));
     assert!(world.profiles.user_profiles.contains_key("extra-u"));
+    let catalog = world.profile_catalog();
+    assert_eq!(catalog.settings, vec!["extra-s", "imported-s"]);
+    assert_eq!(catalog.user, vec!["extra-u", "imported-u"]);
 
     // Verify schedule_save captures the imported state and switching away & back preserves it.
     world.schedule_save(Revision(99), &mut out);
@@ -561,6 +576,7 @@ fn import_config_failure_leaves_world_untouched() {
                 SettingsProfile::default(),
             )]),
             extra_user_profiles: BTreeMap::new(),
+            replace_catalog: true,
         },
         &mut out,
     );
@@ -596,6 +612,90 @@ fn import_config_failure_leaves_world_untouched() {
     assert_eq!(world.revisions.save_revision, before_save_rev);
     assert_eq!(world.profiles.epoch, before_epoch);
     assert_eq!(world.calibration.calibration_status_rev, before_cal_rev);
+}
+
+#[test]
+fn import_config_merge_preserves_unrelated_live_profiles_while_replace_catalog_replaces_them() {
+    use dangofbt_state::{DevicesConfig, GlobalConfig, UserProfile};
+    use std::collections::BTreeMap;
+
+    let mut world = World::new(&PersistentSnapshot::new(Revision(0)));
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    let mut out = TestSink::default();
+
+    let mut live_a_settings = SettingsProfile::default();
+    live_a_settings.set_vrchat_osc_enabled(true);
+    let mut live_a_user = UserProfile::default();
+    live_a_user.set_user_height(1.91).unwrap();
+    world
+        .profiles
+        .settings_profiles
+        .insert("ProfileA".to_owned(), live_a_settings);
+    world
+        .profiles
+        .user_profiles
+        .insert("ProfileA".to_owned(), live_a_user);
+
+    // 1. Merge mode (`replace_catalog: false`) preserves unrelated live ProfileA.
+    let mut merge_global = GlobalConfig::default();
+    merge_global.selected_settings_profile = "imported".to_owned();
+    merge_global.selected_user_profile = "imported".to_owned();
+    let mut imported_user = UserProfile::default();
+    imported_user.set_user_height(1.74).unwrap();
+
+    let merge_ticket = NonZeroU64::new(81).unwrap();
+    world.handle_import_config(
+        merge_ticket,
+        &ImportedConfigPayload {
+            global: merge_global,
+            active_settings: SettingsProfile::default(),
+            active_user: imported_user,
+            devices: DevicesConfig::default(),
+            extra_settings_profiles: BTreeMap::from([(
+                "default".to_owned(),
+                SettingsProfile::default(),
+            )]),
+            extra_user_profiles: BTreeMap::from([("default".to_owned(), UserProfile::default())]),
+            replace_catalog: false,
+        },
+        &mut out,
+    );
+    world.handle_config_imported(MonoTime::ZERO, merge_ticket, true, &mut solver, &mut out);
+
+    assert!(world.profiles.settings_profiles["ProfileA"].vrchat_osc_enabled());
+    assert!((world.profiles.user_profiles["ProfileA"].user_height - 1.91).abs() < 1e-6);
+    assert!(world.profiles.settings_profiles.contains_key("default"));
+    assert!(world.profiles.user_profiles.contains_key("default"));
+
+    // 2. Replace mode (`replace_catalog: true`) replaces the inactive catalog cleanly.
+    let replace_ticket = NonZeroU64::new(82).unwrap();
+    world.handle_import_config(
+        replace_ticket,
+        &ImportedConfigPayload {
+            global: GlobalConfig::default(),
+            active_settings: SettingsProfile::default(),
+            active_user: UserProfile::default(),
+            devices: DevicesConfig::default(),
+            extra_settings_profiles: BTreeMap::from([(
+                "RestoredOnly".to_owned(),
+                SettingsProfile::default(),
+            )]),
+            extra_user_profiles: BTreeMap::new(),
+            replace_catalog: true,
+        },
+        &mut out,
+    );
+    world.handle_config_imported(MonoTime::ZERO, replace_ticket, true, &mut solver, &mut out);
+
+    assert!(!world.profiles.settings_profiles.contains_key("ProfileA"));
+    assert!(!world.profiles.user_profiles.contains_key("ProfileA"));
+    assert!(!world.profiles.settings_profiles.contains_key("imported"));
+    assert!(
+        world
+            .profiles
+            .settings_profiles
+            .contains_key("RestoredOnly")
+    );
 }
 
 #[test]

@@ -13,6 +13,8 @@ export interface PlatformCapabilities {
   readonly desktopLifecycle: boolean;
   /** Native desktop folder open (`explorer`/`xdg-open`/`open`) and OS folder/save dialogs. */
   readonly desktopFileDialogs: boolean;
+  /** Desktop `.zip` configuration backup export via native save dialog (NSH 0.11.1 has no mobile file-share/save API). */
+  readonly configBackupExport: boolean;
   /** Desktop USB serial console (`serialport-rs`) and USB firmware flashing workflow. */
   readonly desktopSerialAndFlash: boolean;
   readonly wiredUf2AndOpenDfu: boolean;
@@ -42,6 +44,7 @@ export function getPlatformCapabilities(
     globalShortcuts: isDesktopOs,
     desktopLifecycle: isDesktopOs,
     desktopFileDialogs: isDesktopOs,
+    configBackupExport: isDesktopOs,
     desktopSerialAndFlash: isDesktopOs,
     wiredUf2AndOpenDfu: isDesktopOs,
     wirelessDeviceManagement: true,
@@ -61,6 +64,13 @@ export function supportsSteamVrOutputs(caps: PlatformCapabilities = getPlatformC
   return caps.steamvr && (caps.os === "windows" || caps.os === "linux");
 }
 
+/** Returns whether desktop SteamVR/lifecycle/maintenance tools exist on the given platform. */
+export function hasDesktopMaintenanceFeatures(
+  caps: PlatformCapabilities = getPlatformCapabilities(),
+): boolean {
+  return caps.steamvr || caps.desktopLifecycle || caps.desktopFileDialogs;
+}
+
 /** Returns the default Home tracker list layout for the given platform. */
 export function defaultHomeLayout(
   caps: PlatformCapabilities = getPlatformCapabilities(),
@@ -77,7 +87,6 @@ export function isSettingsRouteSupported(
     case "/settings/keybinds":
       return caps.globalShortcuts;
     case "/settings/driver":
-    case "/settings/maintenance":
     case "/settings/vrc-warnings":
       return caps.steamvr;
     case "/settings/serial":

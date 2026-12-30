@@ -1,5 +1,10 @@
-import { cleanup, computed, effect, Picker, signal, untracked } from "nsh";
+import { cleanup, computed, effect, Picker, signal, Storage, untracked } from "nsh";
 import type { ExtensionInfo } from "nsh/extensions";
+import {
+  ANNOUNCEMENTS_CACHE_STORAGE_KEY,
+  ANNOUNCEMENTS_READ_IDS_STORAGE_KEY,
+  ANNOUNCEMENTS_SCHEMA_VERSION,
+} from "../../desktop/announcementsFeed";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import { defaultHomeLayout } from "../../lib/platformCapabilities";
@@ -19,6 +24,9 @@ import {
 } from "../../ui";
 import {
   LOG_LEVELS,
+  type ConfigBackupExportResult,
+  type ConfigBackupImportResult,
+  type ConfigBackupPreview,
   type ConnectionEventItem,
   type ConnectionEventReason,
   type ConnectionHealthSnapshot,
@@ -31,12 +39,14 @@ import {
   type GameOffsetEdit,
   type GameProportions,
   type GameOffsetLimits,
+  type IntegrationCleanupStepResult,
   type LogEntry,
   type LogFileItem,
   type LogLevel,
   type LogOrigin,
   type LogSortOrder,
   type LogsViewState,
+  type PickedConfigBackup,
   type ProfileKind,
   type RoutingMatrix,
   type RoutingOutput,
@@ -45,7 +55,9 @@ import {
   type SettingValues,
   type SettingsBackend,
   type Shortcut,
+  type SteamVrDriverAction,
   type TrackerConnectionHealth,
+  type UnregisterAllIntegrationsResult,
   type VmcAvatarOption,
   type VmcStatus,
   type VrcOscStatus,
@@ -144,11 +156,29 @@ export interface NativeSettingsAdapter {
   syncStartWithSteamVr?(enabled: boolean): Promise<void>;
   readStartWithSteamVr?(): Promise<boolean | null>;
   maintenanceStatus?(): unknown;
-  steamvrDriverAction?(action: "register" | "unregister" | "switch_rust" | "switch_official"): Promise<string>;
+  steamvrDriverAction?(action: SteamVrDriverAction): Promise<string>;
   setBindingsProviderAutoStart?(enabled: boolean): void | Promise<void>;
   bindingsProviderAction?(action: "start" | "stop" | "restart" | "disable"): void | Promise<void>;
   openAppDirectory?(): void | Promise<void>;
   openMaintenanceTools?(): void | Promise<void>;
+  exportConfigBackupToPath?(
+    path: string | null,
+    includeMedia: boolean,
+    nshStorageJson: string | null,
+  ): unknown;
+  exportConfigBackupBytes?(
+    includeMedia: boolean,
+    nshStorageJson: string | null,
+  ): Uint8Array | Promise<Uint8Array>;
+  inspectConfigBackupFile?(path: string): unknown;
+  inspectConfigBackupBytes?(bytes: Uint8Array): unknown;
+  importConfigBackupFile?(path: string): unknown;
+  importConfigBackupBytes?(bytes: Uint8Array): unknown;
+  pickSaveConfigBackupPath?(suggestedName: string): Promise<string | null>;
+  pickOpenConfigBackupPath?(): Promise<string | null>;
+  pickConfigBackupFiles?: typeof Picker.pickFiles;
+  backupStorage?: BackupStorageAdapter;
+  onConfigBackupRestored?(): void | Promise<void>;
   listDisabledExtensions?(): unknown;
   backupExtensionForDisable?(id: string): unknown;
   finishDisableBackup?(id: string, commit: boolean): unknown;
@@ -167,6 +197,155 @@ export interface NativeSettingsAdapter {
 
 /** Matches Rust `extension_store::MAX_PACKAGE_BYTES` (64 MiB). */
 export const MAX_EXTENSION_PACKAGE_BYTES = 64 * 1024 * 1024;
+
+/** Matches Rust `config_backup::MAX_ZIP_ARCHIVE_BYTES` (256 MiB). */
+export const MAX_CONFIG_BACKUP_BYTES = 256 * 1024 * 1024;
+
+/** Transient NSH Storage keys excluded from portable configuration backups. */
+export const TRANSIENT_NSH_STORAGE_KEYS: ReadonlySet<string> = new Set([
+  ANNOUNCEMENTS_CACHE_STORAGE_KEY,
+]);
+
+const EMPTY_ANNOUNCEMENTS_READ_STATE_JSON = JSON.stringify({
+  schemaVersion: ANNOUNCEMENTS_SCHEMA_VERSION,
+  readIds: [],
+});
+
+export interface BackupStorageAdapter {
+  keys(): Promise<readonly string[]>;
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
+function isTransientStorageKey(key: string): boolean {
+  return TRANSIENT_NSH_STORAGE_KEYS.has(key) || key.endsWith(".cache");
+}
+
+/** Exports non-transient NSH `Storage` entries as a JSON object string, preserving empty announcement read history. */
+export async function collectNshStorageSnapshot(
+  storage: BackupStorageAdapter = Storage,
+): Promise<string> {
+  const keys = [...(await storage.keys())].sort();
+  const entries = new Map<string, string>();
+  for (const key of keys) {
+    if (!key || isTransientStorageKey(key)) continue;
+    const value = await storage.getItem(key);
+    if (typeof value === "string") {
+      entries.set(key, value);
+    }
+  }
+  if (!entries.has(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY)) {
+    entries.set(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY, EMPTY_ANNOUNCEMENTS_READ_STATE_JSON);
+  }
+  const snapshot: Record<string, string> = {};
+  for (const key of [...entries.keys()].sort()) {
+    snapshot[key] = entries.get(key)!;
+  }
+  return JSON.stringify(snapshot);
+}
+
+interface NshStorageRestoreReport {
+  readonly restored: number;
+  readonly failedKeys: readonly { readonly key: string; readonly error: string }[];
+}
+
+async function restoreNshStorageSnapshotWithReport(
+  rawJson: string | null | undefined,
+  storage: BackupStorageAdapter = Storage,
+): Promise<NshStorageRestoreReport> {
+  const failedKeys: { readonly key: string; readonly error: string }[] = [];
+  const writeKey = async (key: string, value: string): Promise<boolean> => {
+    try {
+      await storage.setItem(key, value);
+      return true;
+    } catch (cause) {
+      const detail = cause instanceof Error && cause.message.trim()
+        ? cause.message.trim()
+        : String(cause ?? "Unknown error");
+      failedKeys.push({ key, error: detail });
+      return false;
+    }
+  };
+
+  if (!rawJson) {
+    await writeKey(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY, EMPTY_ANNOUNCEMENTS_READ_STATE_JSON);
+    return { restored: 0, failedKeys };
+  }
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid NSH storage snapshot payload.");
+  }
+  let restored = 0;
+  let sawAnnouncementsReadIds = false;
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!key || isTransientStorageKey(key) || typeof value !== "string") continue;
+    if (key === ANNOUNCEMENTS_READ_IDS_STORAGE_KEY) {
+      sawAnnouncementsReadIds = true;
+    }
+    if (await writeKey(key, value)) {
+      restored += 1;
+    }
+  }
+  if (!sawAnnouncementsReadIds) {
+    await writeKey(ANNOUNCEMENTS_READ_IDS_STORAGE_KEY, EMPTY_ANNOUNCEMENTS_READ_STATE_JSON);
+  }
+  return { restored, failedKeys };
+}
+
+/** Restores non-transient string entries from a backup's `nsh-storage.json` into NSH `Storage`. */
+export async function restoreNshStorageSnapshot(
+  rawJson: string | null | undefined,
+  storage: BackupStorageAdapter = Storage,
+): Promise<number> {
+  const report = await restoreNshStorageSnapshotWithReport(rawJson, storage);
+  if (report.failedKeys.length > 0) {
+    const summary = report.failedKeys.map((entry) => `${entry.key}: ${entry.error}`).join("; ");
+    throw new Error(summary);
+  }
+  return report.restored;
+}
+
+export function suggestedConfigBackupFilename(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = [
+    now.getUTCFullYear(),
+    pad(now.getUTCMonth() + 1),
+    pad(now.getUTCDate()),
+    "-",
+    pad(now.getUTCHours()),
+    pad(now.getUTCMinutes()),
+    pad(now.getUTCSeconds()),
+  ].join("");
+  return `dangofbt-backup-${stamp}.zip`;
+}
+
+function parseConfigBackupPreview(raw: unknown): ConfigBackupPreview {
+  const row = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  const str = (value: unknown) => (typeof value === "string" ? value : "");
+  return {
+    schemaVersion: num(row.schemaVersion),
+    appId: str(row.appId),
+    appVersion: str(row.appVersion),
+    createdAtMs: num(row.createdAtMs),
+    fileCount: num(row.fileCount),
+    mediaFileCount: num(row.mediaFileCount),
+    hasNshStorage: row.hasNshStorage === true,
+    totalBytes: num(row.totalBytes),
+  };
+}
+
+function parseConfigBackupExportResult(raw: unknown): ConfigBackupExportResult {
+  const row = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  return {
+    path: typeof row.path === "string" ? row.path : null,
+    fileCount: num(row.fileCount),
+    mediaFileCount: num(row.mediaFileCount),
+    hasNshStorage: row.hasNshStorage === true,
+    totalBytes: num(row.totalBytes),
+  };
+}
 
 const defaults = {
   dateFormat: "auto" as DateFormatPreference,
@@ -731,23 +910,48 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   let lastLogsRevision: string | null = null;
   let filesLoadedForVisit = false;
   let pendingVmcFile: { name: string; bytes: Uint8Array } | null = null;
-  let startOnBootModified = false;
-  let startWithSteamVrModified = false;
+  let startOnBootGen = 0;
+  let startWithSteamVrGen = 0;
 
-  if (adapter.readStartOnBoot) {
-    void adapter.readStartOnBoot().then((osEnabled) => {
-      if (disposed || startOnBootModified || osEnabled === null) return;
+  const refreshStartOnBoot = async () => {
+    if (!adapter.readStartOnBoot) return;
+    const gen = startOnBootGen;
+    try {
+      const osEnabled = await adapter.readStartOnBoot();
+      if (disposed || gen !== startOnBootGen || osEnabled === null) return;
       preferences.update((prev) => (prev.startOnBoot === osEnabled ? prev : { ...prev, startOnBoot: osEnabled }));
-    }).catch(() => {});
-  }
-  if (adapter.readStartWithSteamVr) {
-    void adapter.readStartWithSteamVr().then((steamvrEnabled) => {
-      if (disposed || startWithSteamVrModified || steamvrEnabled === null) return;
+    } catch {
+      // Keep current mirror when OS registration query fails.
+    }
+  };
+
+  const refreshStartWithSteamVr = async () => {
+    if (!adapter.readStartWithSteamVr) return;
+    const gen = startWithSteamVrGen;
+    try {
+      const steamvrEnabled = await adapter.readStartWithSteamVr();
+      if (disposed || gen !== startWithSteamVrGen || steamvrEnabled === null) return;
       preferences.update((prev) =>
         prev.startWithSteamVr === steamvrEnabled ? prev : { ...prev, startWithSteamVr: steamvrEnabled },
       );
-    }).catch(() => {});
-  }
+    } catch {
+      // Keep current mirror when SteamVR registration query fails.
+    }
+  };
+
+  const applyPersistedPreferences = (raw: unknown, updatedKey?: keyof SettingValues) => {
+    const nextPrefs = readPreferences(raw);
+    preferences.update((prev) => ({
+      ...nextPrefs,
+      ...(updatedKey !== "startOnBoot" && adapter.readStartOnBoot ? { startOnBoot: prev.startOnBoot } : {}),
+      ...(updatedKey !== "startWithSteamVr" && adapter.readStartWithSteamVr
+        ? { startWithSteamVr: prev.startWithSteamVr }
+        : {}),
+    }));
+  };
+
+  void refreshStartOnBoot();
+  void refreshStartWithSteamVr();
 
   // Switching either profile increments the epoch. Never use a write receipt from the old one.
   const engine = computed(() => {
@@ -996,13 +1200,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     async set(key, value, epoch) {
       if (Object.hasOwn(defaults, key) || key === "themeId" || key === "locale" || key === "fastMode") {
         if (key === "startOnBoot") {
-          startOnBootModified = true;
+          startOnBootGen += 1;
           if (adapter.syncStartOnBoot) {
             await adapter.syncStartOnBoot(Boolean(value));
           }
         }
         if (key === "startWithSteamVr") {
-          startWithSteamVrModified = true;
+          startWithSteamVrGen += 1;
           if (adapter.syncStartWithSteamVr) {
             await adapter.syncStartWithSteamVr(Boolean(value));
           }
@@ -1025,7 +1229,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
                 : key === "lastUpdateCheckAt" && typeof value === "number" && Number.isFinite(value)
                   ? Math.max(0, Math.trunc(value))
                   : value;
-        preferences.set(readPreferences(adapter.setPreference(key, persisted)));
+        applyPersistedPreferences(adapter.setPreference(key, persisted), key);
         return;
       }
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
@@ -1187,14 +1391,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       const picked = await (adapter.pickSoundFile ?? defaultPickSoundFile)();
       if (!picked) return false;
       const next = await adapter.setCustomSound!(slot, picked.name, picked.bytes);
-      preferences.set(readPreferences(next));
+      applyPersistedPreferences(next);
       customSounds.set(readCustomSounds(next));
       adapter.onCustomSoundChanged?.(slot);
       return true;
     }),
     clearCustomSound: adapter.clearCustomSound && (async (slot) => {
       const next = await adapter.clearCustomSound!(slot);
-      preferences.set(readPreferences(next));
+      applyPersistedPreferences(next);
       customSounds.set(readCustomSounds(next));
       adapter.onCustomSoundChanged?.(slot);
     }),
@@ -1294,7 +1498,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     bindingsProviderAction: adapter.bindingsProviderAction && (async (action) => {
       await adapter.bindingsProviderAction!(action);
       if (action === "disable") {
-        preferences.set(readPreferences(adapter.setPreference("bindingsProviderAutoStart", false)));
+        applyPersistedPreferences(
+          adapter.setPreference("bindingsProviderAutoStart", false),
+          "bindingsProviderAutoStart",
+        );
       }
     }),
     openAppDirectory: adapter.openAppDirectory && (async () => {
@@ -1303,6 +1510,209 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     openMaintenanceTools: adapter.openMaintenanceTools && (async () => {
       await adapter.openMaintenanceTools!();
     }),
+    exportConfigBackup: adapter.exportConfigBackupToPath
+      ? async ({ includeMedia }) => {
+          let targetPath: string | null = null;
+          if (adapter.pickSaveConfigBackupPath) {
+            targetPath = await adapter.pickSaveConfigBackupPath(suggestedConfigBackupFilename());
+            if (!targetPath) return null;
+          }
+          const storage = adapter.backupStorage ?? Storage;
+          const nshStorageJson = await collectNshStorageSnapshot(storage);
+          const raw = await adapter.exportConfigBackupToPath!(targetPath, includeMedia, nshStorageJson);
+          return parseConfigBackupExportResult(raw);
+        }
+      : undefined,
+    pickConfigBackup:
+      (adapter.pickOpenConfigBackupPath || adapter.importConfigBackupBytes || adapter.pickConfigBackupFiles)
+        ? async (): Promise<PickedConfigBackup | null> => {
+            if (adapter.pickOpenConfigBackupPath) {
+              const path = await adapter.pickOpenConfigBackupPath();
+              if (!path) return null;
+              const name = path.split(/[\\/]/).pop() || "backup.zip";
+              return { kind: "path", path, name };
+            }
+            const [picked] = await (adapter.pickConfigBackupFiles ?? Picker.pickFiles)({
+              filters: [{ name: adapter.store.t("settings-maintenance-backup-filter"), extensions: [".zip"] }],
+              multiple: false,
+              maxSize: MAX_CONFIG_BACKUP_BYTES,
+            });
+            if (!picked) return null;
+            if (picked.status === "tooLarge") {
+              throw new Error(
+                adapter.store.t("settings-maintenance-backup-too_large", {
+                  maxMb: MAX_CONFIG_BACKUP_BYTES / (1024 * 1024),
+                }),
+              );
+            }
+            if (picked.status !== "read" || !picked.file) return null;
+            const bytes = new Uint8Array(await picked.file.arrayBuffer());
+            return { kind: "bytes", bytes, name: picked.name || picked.file.name || "backup.zip" };
+          }
+        : undefined,
+    inspectConfigBackup:
+      (adapter.inspectConfigBackupFile || adapter.inspectConfigBackupBytes)
+        ? async (source) => {
+            if (source.kind === "path") {
+              if (!adapter.inspectConfigBackupFile) {
+                throw new Error("Inspecting backup files by path is unavailable.");
+              }
+              return parseConfigBackupPreview(await adapter.inspectConfigBackupFile(source.path));
+            }
+            if (!adapter.inspectConfigBackupBytes) {
+              throw new Error("Inspecting backup bytes is unavailable.");
+            }
+            return parseConfigBackupPreview(await adapter.inspectConfigBackupBytes(source.bytes));
+          }
+        : undefined,
+    importConfigBackup:
+      (adapter.importConfigBackupFile || adapter.importConfigBackupBytes)
+        ? async (source): Promise<ConfigBackupImportResult> => {
+            const raw = source.kind === "path"
+              ? await (async () => {
+                  if (!adapter.importConfigBackupFile) {
+                    throw new Error("Importing backup files by path is unavailable.");
+                  }
+                  return adapter.importConfigBackupFile(source.path);
+                })()
+              : await (async () => {
+                  if (!adapter.importConfigBackupBytes) {
+                    throw new Error("Importing backup bytes is unavailable.");
+                  }
+                  return adapter.importConfigBackupBytes(source.bytes);
+                })();
+            const preview = parseConfigBackupPreview(raw);
+            const row = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const storage = adapter.backupStorage ?? Storage;
+            const nshStorageJson = typeof row.nshStorageJson === "string" ? row.nshStorageJson : null;
+
+            let restoredNshStorageKeys = 0;
+            let storageWarning: string | null = null;
+            try {
+              const report = await restoreNshStorageSnapshotWithReport(nshStorageJson, storage);
+              restoredNshStorageKeys = report.restored;
+              if (report.failedKeys.length > 0) {
+                storageWarning = report.failedKeys
+                  .map((entry) => `${entry.key}: ${entry.error}`)
+                  .join("; ");
+              }
+            } catch (cause) {
+              storageWarning = formatErrorDetail(cause);
+            } finally {
+              const nextPrefsRaw = row.preferences !== undefined ? row.preferences : adapter.getPreferences();
+              const nextPrefs = readPreferences(nextPrefsRaw);
+              if (!disposed) {
+                applyPersistedPreferences(nextPrefsRaw);
+                customSounds.set(readCustomSounds(nextPrefsRaw));
+              }
+              for (const slot of CUSTOM_SOUND_SLOTS) {
+                try {
+                  adapter.onCustomSoundChanged?.(slot);
+                } catch {
+                  // Best-effort custom sound reload once native files are restored.
+                }
+              }
+              if (!disposed) {
+                if (row.engine !== undefined) {
+                  applySnapshot(row.engine, adapter.store.profileEpoch());
+                } else {
+                  refreshEngine();
+                }
+              }
+              if (adapter.setBindingsProviderAutoStart) {
+                try {
+                  await adapter.setBindingsProviderAutoStart(nextPrefs.bindingsProviderAutoStart);
+                } catch {
+                  // Best-effort runtime sync for restored bindings provider auto-start preference.
+                }
+              }
+              await Promise.all([refreshStartOnBoot(), refreshStartWithSteamVr()]);
+              try {
+                await adapter.onConfigBackupRestored?.();
+              } catch {
+                // Post-restore refresh hooks are best-effort once files and Storage are restored.
+              }
+            }
+            return storageWarning
+              ? { ...preview, restoredNshStorageKeys, storageWarning }
+              : { ...preview, restoredNshStorageKeys };
+          }
+        : undefined,
+    unregisterAllIntegrations:
+      (adapter.steamvrDriverAction || adapter.syncStartWithSteamVr || adapter.syncStartOnBoot)
+        ? async (): Promise<UnregisterAllIntegrationsResult> => {
+            const steamvrSupported = adapter.steamvrLifecycleSupported
+              ? adapter.steamvrLifecycleSupported()
+              : true;
+
+            let steamvrDriver: IntegrationCleanupStepResult;
+            if (adapter.steamvrDriverAction && steamvrSupported) {
+              try {
+                const detail = await adapter.steamvrDriverAction("unregister_all");
+                steamvrDriver = { status: "ok", detail: detail || null };
+              } catch (cause) {
+                steamvrDriver = { status: "failed", detail: formatErrorDetail(cause) };
+              }
+            } else {
+              steamvrDriver = { status: "skipped" };
+            }
+
+            let steamvrAutolaunch: IntegrationCleanupStepResult;
+            if (adapter.syncStartWithSteamVr && steamvrSupported) {
+              try {
+                startWithSteamVrGen += 1;
+                await adapter.syncStartWithSteamVr(false);
+                adapter.setPreference("startWithSteamVr", false);
+                if (!disposed) {
+                  preferences.update((prev) =>
+                    prev.startWithSteamVr === false ? prev : { ...prev, startWithSteamVr: false },
+                  );
+                }
+                steamvrAutolaunch = { status: "ok" };
+              } catch (cause) {
+                steamvrAutolaunch = { status: "failed", detail: formatErrorDetail(cause) };
+              }
+            } else {
+              steamvrAutolaunch = { status: "skipped" };
+            }
+
+            let launchAtLogin: IntegrationCleanupStepResult;
+            if (adapter.syncStartOnBoot) {
+              try {
+                startOnBootGen += 1;
+                await adapter.syncStartOnBoot(false);
+                adapter.setPreference("startOnBoot", false);
+                if (!disposed) {
+                  preferences.update((prev) =>
+                    prev.startOnBoot === false ? prev : { ...prev, startOnBoot: false },
+                  );
+                }
+                launchAtLogin = { status: "ok" };
+              } catch (cause) {
+                launchAtLogin = { status: "failed", detail: formatErrorDetail(cause) };
+              }
+            } else {
+              launchAtLogin = { status: "skipped" };
+            }
+
+            const failedRefreshes: Promise<void>[] = [];
+            if (steamvrAutolaunch.status === "failed") {
+              failedRefreshes.push(refreshStartWithSteamVr());
+            }
+            if (launchAtLogin.status === "failed") {
+              failedRefreshes.push(refreshStartOnBoot());
+            }
+            if (failedRefreshes.length > 0) {
+              await Promise.all(failedRefreshes);
+            }
+
+            const allSucceeded =
+              steamvrDriver.status !== "failed"
+              && steamvrAutolaunch.status !== "failed"
+              && launchAtLogin.status !== "failed";
+            return { steamvrDriver, steamvrAutolaunch, launchAtLogin, allSucceeded };
+          }
+        : undefined,
     disabledExtensions: adapter.listDisabledExtensions && (() => disabledExtensions()),
     disabledExtensionsError:
       (adapter.listDisabledExtensions || canManageDisabledLifecycle || canInstallExtensions || canUninstallExtensions)

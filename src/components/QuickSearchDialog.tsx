@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, windowSize, type InputRef, type JSX, type ListRef } from "nsh";
 import {
   getPlatformCapabilities,
+  hasDesktopMaintenanceFeatures,
   isDestinationRouteSupported,
   supportsSteamVrOutputs,
   type PlatformCapabilities,
@@ -377,23 +378,47 @@ function buildSettingsMessages(
         "settings-utils-advanced-reset-all",
       ],
     ],
-    "/settings/maintenance": [
-      "settings-sidebar-maintenance",
-      "settings-maintenance-description",
-      [
-        "settings-maintenance-driver-title",
-        "settings-maintenance-driver-register",
-        "settings-maintenance-driver-switch_rust",
-        "settings-maintenance-driver-switch_official",
-        ...(steamVrOutputs ? [
-          "settings-maintenance-bindings-title",
-          "settings-maintenance-bindings-autostart",
-        ] : []),
-        "settings-maintenance-tools-title",
-        "settings-maintenance-tools-open_script",
-        "settings-maintenance-tools-open_app_dir",
-      ],
-    ],
+    "/settings/maintenance": hasDesktopMaintenanceFeatures(caps)
+      ? [
+          "settings-sidebar-maintenance",
+          "settings-maintenance-description",
+          [
+            "settings-maintenance-backup-title",
+            ...(caps.configBackupExport ? ["settings-maintenance-backup-export"] : []),
+            "settings-maintenance-backup-import",
+            ...(caps.steamvr ? [
+              "settings-maintenance-driver-title",
+              "settings-maintenance-driver-register",
+              "settings-maintenance-driver-switch_rust",
+              "settings-maintenance-driver-switch_official",
+            ] : []),
+            ...(steamVrOutputs ? [
+              "settings-maintenance-bindings-title",
+              "settings-maintenance-bindings-autostart",
+            ] : []),
+            ...(caps.desktopFileDialogs ? [
+              "settings-maintenance-tools-title",
+              "settings-maintenance-tools-open_script",
+              "settings-maintenance-tools-open_app_dir",
+            ] : []),
+            ...(caps.desktopLifecycle ? [
+              "settings-maintenance-unregister_all-title",
+              "settings-maintenance-unregister_all-action",
+            ] : []),
+          ],
+        ]
+      : [
+          caps.configBackupExport
+            ? "settings-maintenance-backup-title"
+            : "settings-maintenance-backup-mobile_title",
+          caps.configBackupExport
+            ? "settings-maintenance-backup-description"
+            : "settings-maintenance-backup-mobile_description",
+          [
+            ...(caps.configBackupExport ? ["settings-maintenance-backup-export"] : []),
+            "settings-maintenance-backup-import",
+          ],
+        ],
     "/settings/plugins": [
       "settings-sidebar-plugins",
       "settings-plugins-panels_description",

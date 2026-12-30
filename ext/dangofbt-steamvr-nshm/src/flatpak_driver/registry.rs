@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -7,12 +8,131 @@ use serde_json::Value;
 
 const DRIVER_NAME: &str = "dangofbt";
 const LEGACY_DRIVER_NAME: &str = "slimevr_rust";
+const DASHBOARD_DIR_NAME: &str = "dangofbt-dashboard";
 const MANIFEST: &str = "driver.vrdrivermanifest";
 const OWNER_FILE: &str = ".dangofbt-flatpak";
 const LEGACY_OWNER_FILE: &str = ".slimevr-rust-flatpak";
 const OWNER: &[u8] = b"dev.dangovr.DangoFBT\n";
 const LEGACY_OWNER: &[u8] = b"io.slimevr_rust.SlimeVR\n";
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+/// Exact files deployed by the Flatpak wrapper (`scripts/package.sh`) into `dangofbt-dashboard/`.
+const MANAGED_DASHBOARD_FILES: &[&str] = &[
+    "dashboard.vrmanifest",
+    "dango-dashboard.png",
+    "DangoFBT",
+    "input/actions.json",
+    "input/generic.json",
+    "input/knuckles.json",
+    "input/oculus_touch.json",
+    "input/vive_controller.json",
+];
+
+const MANAGED_DASHBOARD_DIRS: &[&str] = &["input"];
+
+/// Exact driver files deployed by DangoFBT into `<openvr_dir>/dangofbt/`.
+const MANAGED_DRIVER_FILES: &[&str] = &[
+    MANIFEST,
+    "bin/linux64/driver_dangofbt.so",
+    "resources/driver.vrresources",
+    "resources/icons/glove.svg",
+    "resources/icons/tracker_status_error.png",
+    "resources/icons/tracker_status_error_2x.png",
+    "resources/icons/tracker_status_off.png",
+    "resources/icons/tracker_status_off_2x.png",
+    "resources/icons/tracker_status_ready.png",
+    "resources/icons/tracker_status_ready_2x.png",
+    "resources/icons/tracker_status_ready_alert.png",
+    "resources/icons/tracker_status_ready_alert_2x.png",
+    "resources/icons/tracker_status_ready_low.png",
+    "resources/icons/tracker_status_ready_low_2x.png",
+    "resources/icons/tracker_status_standby.png",
+    "resources/icons/tracker_status_standby_2x.png",
+    "resources/icons/tracker_status_standby_alert.png",
+    "resources/icons/tracker_status_standby_alert_2x.png",
+    "resources/input/dangofbt_hand_profile.json",
+    "resources/input/dangofbt_tracker_profile.json",
+    "resources/input/vrchat_bindings_dangofbt_hand.json",
+    "resources/input/tracker/dangofbt_tracker_chest_profile.json",
+    "resources/input/tracker/dangofbt_tracker_handed_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_ankle_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_elbow_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_foot_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_knee_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_shoulder_profile.json",
+    "resources/input/tracker/dangofbt_tracker_left_wrist_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_ankle_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_elbow_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_foot_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_knee_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_shoulder_profile.json",
+    "resources/input/tracker/dangofbt_tracker_right_wrist_profile.json",
+    "resources/input/tracker/dangofbt_tracker_waist_profile.json",
+    "resources/localization/localization.json",
+    "resources/rendermodels/hid_tracker/hid_tracker.mtl",
+    "resources/rendermodels/hid_tracker/hid_tracker.obj",
+    "resources/rendermodels/hid_tracker/hid_tracker.png",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.mtl",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.obj",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.png",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.mtl",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.obj",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.png",
+    "resources/settings/default.vrsettings",
+    "resources/settings/settingsschema.vrsettings",
+];
+
+/// Exact legacy driver files deployed into `<openvr_dir>/slimevr_rust/`.
+const MANAGED_LEGACY_DRIVER_FILES: &[&str] = &[
+    MANIFEST,
+    "bin/linux64/driver_slimevr_rust.so",
+    "resources/driver.vrresources",
+    "resources/icons/glove.svg",
+    "resources/icons/tracker_status_error.png",
+    "resources/icons/tracker_status_error_2x.png",
+    "resources/icons/tracker_status_off.png",
+    "resources/icons/tracker_status_off_2x.png",
+    "resources/icons/tracker_status_ready.png",
+    "resources/icons/tracker_status_ready_2x.png",
+    "resources/icons/tracker_status_ready_alert.png",
+    "resources/icons/tracker_status_ready_alert_2x.png",
+    "resources/icons/tracker_status_ready_low.png",
+    "resources/icons/tracker_status_ready_low_2x.png",
+    "resources/icons/tracker_status_standby.png",
+    "resources/icons/tracker_status_standby_2x.png",
+    "resources/icons/tracker_status_standby_alert.png",
+    "resources/icons/tracker_status_standby_alert_2x.png",
+    "resources/input/slimevr_rust_hand_profile.json",
+    "resources/input/slimevr_rust_tracker_profile.json",
+    "resources/input/vrchat_bindings_slimevr_rust_hand.json",
+    "resources/input/tracker/slimevr_rust_tracker_chest_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_handed_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_ankle_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_elbow_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_foot_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_knee_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_shoulder_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_left_wrist_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_ankle_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_elbow_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_foot_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_knee_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_shoulder_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_right_wrist_profile.json",
+    "resources/input/tracker/slimevr_rust_tracker_waist_profile.json",
+    "resources/localization/localization.json",
+    "resources/rendermodels/hid_tracker/hid_tracker.mtl",
+    "resources/rendermodels/hid_tracker/hid_tracker.obj",
+    "resources/rendermodels/hid_tracker/hid_tracker.png",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.mtl",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.obj",
+    "resources/rendermodels/virtual_tracker/virtual_tracker.png",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.mtl",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.obj",
+    "resources/rendermodels/wifi_tracker/wifi_tracker.png",
+    "resources/settings/default.vrsettings",
+    "resources/settings/settingsschema.vrsettings",
+];
 
 /// Returns true if a needed repair was deferred before the first write.
 pub(super) fn reconcile(
@@ -121,12 +241,386 @@ fn cleanup_legacy_flatpak_driver_dir(legacy_destination: &Path, defer: &dyn Fn()
     }
     let legacy_owner_path = legacy_destination.join(LEGACY_OWNER_FILE);
     if matches!(
-        read_optional(&legacy_owner_path),
+        read_regular_optional(&legacy_owner_path),
         Ok(Some(bytes)) if bytes == LEGACY_OWNER
     ) && !defer()
     {
-        let _ = fs::remove_dir_all(legacy_destination);
+        let _ = cleanup_owned_driver_dir(
+            legacy_destination,
+            LEGACY_DRIVER_NAME,
+            LEGACY_OWNER_FILE,
+            LEGACY_OWNER,
+            MANAGED_LEGACY_DRIVER_FILES,
+            None,
+            false,
+        );
     }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct CleanupReport {
+    pub(super) removed_dashboard: bool,
+    pub(super) removed_driver_dir: bool,
+    pub(super) skipped_dashboard_running: bool,
+    pub(super) skipped_driver_running: bool,
+    pub(super) incomplete_dirs: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ManagedDirState {
+    AbsentOrSkipped,
+    DeferredRunning,
+    Removed,
+    Incomplete,
+}
+
+fn read_regular_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Ok(None),
+        Ok(_) => read_optional(path),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("inspect {}: {err}", path.display())),
+    }
+}
+
+fn collect_relative_tree(
+    source_root: &Path,
+    rel_prefix: &Path,
+    files: &mut BTreeSet<PathBuf>,
+    dirs: &mut BTreeSet<PathBuf>,
+) {
+    let current = source_root.join(rel_prefix);
+    let Ok(meta) = fs::symlink_metadata(&current) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        files.insert(rel_prefix.to_path_buf());
+        return;
+    }
+    if !meta.is_dir() {
+        return;
+    }
+    if !rel_prefix.as_os_str().is_empty() {
+        dirs.insert(rel_prefix.to_path_buf());
+    }
+    let Ok(entries) = fs::read_dir(&current) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let child_rel = rel_prefix.join(entry.file_name());
+        if file_type.is_dir() {
+            collect_relative_tree(source_root, &child_rel, files, dirs);
+        } else if file_type.is_file() {
+            files.insert(child_rel);
+        }
+    }
+}
+
+fn collect_managed_driver_paths(
+    static_files: &[&str],
+    driver_source: Option<&Path>,
+) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+    let mut files = BTreeSet::new();
+    let mut dirs = BTreeSet::new();
+    for rel in static_files {
+        files.insert(PathBuf::from(rel));
+    }
+    if let Some(source) = driver_source
+        && fs::symlink_metadata(source)
+            .ok()
+            .is_some_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+    {
+        for entry in [MANIFEST, "bin", "resources"] {
+            collect_relative_tree(source, Path::new(entry), &mut files, &mut dirs);
+        }
+    }
+    (files, dirs)
+}
+
+fn collect_managed_dashboard_paths(
+    driver_source: Option<&Path>,
+) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+    let mut files: BTreeSet<PathBuf> = MANAGED_DASHBOARD_FILES.iter().map(PathBuf::from).collect();
+    let mut dirs: BTreeSet<PathBuf> = MANAGED_DASHBOARD_DIRS.iter().map(PathBuf::from).collect();
+    if let Some(bin_dir) = driver_source
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .filter(|dir| {
+            fs::symlink_metadata(dir.join("dashboard.vrmanifest"))
+                .ok()
+                .is_some_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        })
+    {
+        collect_relative_tree(bin_dir, Path::new("input"), &mut files, &mut dirs);
+    }
+    (files, dirs)
+}
+
+/// Resolves `root/rel` without traversing any symlinked directory component, returning `Some`
+/// only when the final path is an existing regular non-symlink file.
+fn resolve_regular_managed_file(root: &Path, rel: &Path) -> Result<Option<PathBuf>, String> {
+    let mut current = root.to_path_buf();
+    let mut components = rel.components().peekable();
+    while let Some(component) = components.next() {
+        current.push(component.as_os_str());
+        let is_last = components.peek().is_none();
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("inspect {}: {err}", current.display())),
+        };
+        if meta.file_type().is_symlink() {
+            return Ok(None);
+        }
+        if is_last {
+            return Ok(meta.is_file().then_some(current));
+        }
+        if !meta.is_dir() {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+/// Resolves `root/rel` without traversing any symlinked component, returning `Some` only when
+/// every component including the target is a real non-symlink directory.
+fn resolve_managed_dir(root: &Path, rel: &Path) -> Result<Option<PathBuf>, String> {
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        current.push(component.as_os_str());
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("inspect {}: {err}", current.display())),
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(current))
+}
+
+fn dir_is_empty(dir: &Path) -> Result<bool, String> {
+    let mut entries = fs::read_dir(dir).map_err(|err| format!("read {}: {err}", dir.display()))?;
+    match entries.next() {
+        None => Ok(true),
+        Some(Ok(_)) => Ok(false),
+        Some(Err(err)) => Err(format!("read {}: {err}", dir.display())),
+    }
+}
+
+fn dir_has_entries_other_than(dir: &Path, ignored_name: Option<&str>) -> Result<bool, String> {
+    let entries = fs::read_dir(dir).map_err(|err| format!("read {}: {err}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("read {}: {err}", dir.display()))?;
+        if let Some(ignored) = ignored_name
+            && entry.file_name() == ignored
+        {
+            continue;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Removes ONLY known managed files inside `root`, prunes ONLY empty managed subdirectories, and
+/// removes `trailing_marker` + `root` ONLY when no unexpected user files remain. If unexpected
+/// files remain, `trailing_marker` is retained so future Flatpak driver registration can safely
+/// re-adopt the directory without failing as unmanaged.
+fn remove_managed_artifacts_in_dir(
+    root: &Path,
+    managed_files: &BTreeSet<PathBuf>,
+    managed_dirs: &BTreeSet<PathBuf>,
+    trailing_marker: Option<&str>,
+) -> Result<ManagedDirState, String> {
+    let mut prune_dirs = managed_dirs.clone();
+    for rel in managed_files {
+        let mut parent = rel.parent();
+        while let Some(dir) = parent {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            prune_dirs.insert(dir.to_path_buf());
+            parent = dir.parent();
+        }
+        if let Some(target) = resolve_regular_managed_file(root, rel)? {
+            fs::remove_file(&target)
+                .map_err(|err| format!("remove {}: {err}", target.display()))?;
+        }
+    }
+
+    let mut ordered_dirs: Vec<PathBuf> = prune_dirs.into_iter().collect();
+    ordered_dirs.sort_by(|a, b| {
+        b.components()
+            .count()
+            .cmp(&a.components().count())
+            .then_with(|| a.cmp(b))
+    });
+    for rel_dir in ordered_dirs {
+        if let Some(abs_dir) = resolve_managed_dir(root, &rel_dir)?
+            && dir_is_empty(&abs_dir)?
+        {
+            fs::remove_dir(&abs_dir)
+                .map_err(|err| format!("remove {}: {err}", abs_dir.display()))?;
+        }
+    }
+
+    if dir_has_entries_other_than(root, trailing_marker)? {
+        return Ok(ManagedDirState::Incomplete);
+    }
+
+    if let Some(marker) = trailing_marker
+        && let Some(target) = resolve_regular_managed_file(root, Path::new(marker))?
+    {
+        fs::remove_file(&target).map_err(|err| format!("remove {}: {err}", target.display()))?;
+    }
+
+    if dir_is_empty(root)? {
+        fs::remove_dir(root).map_err(|err| format!("remove {}: {err}", root.display()))?;
+        Ok(ManagedDirState::Removed)
+    } else {
+        Ok(ManagedDirState::Incomplete)
+    }
+}
+
+fn cleanup_owned_driver_dir(
+    dir: &Path,
+    expected_driver_name: &str,
+    owner_file: &str,
+    expected_owner: &[u8],
+    static_files: &[&str],
+    driver_source: Option<&Path>,
+    steamvr_running: bool,
+) -> Result<ManagedDirState, String> {
+    let meta = match fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(ManagedDirState::AbsentOrSkipped);
+        }
+        Err(err) => return Err(format!("inspect {}: {err}", dir.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(ManagedDirState::AbsentOrSkipped);
+    }
+    let owner_matches =
+        read_regular_optional(&dir.join(owner_file))?.as_deref() == Some(expected_owner);
+    if !owner_matches {
+        return Ok(ManagedDirState::AbsentOrSkipped);
+    }
+    if let Some(raw) = read_regular_optional(&dir.join(MANIFEST))?
+        && let Ok(value) = serde_json::from_slice::<Value>(&raw)
+        && let Some(name) = value.get("name").and_then(Value::as_str)
+        && name != expected_driver_name
+    {
+        return Ok(ManagedDirState::AbsentOrSkipped);
+    }
+    if steamvr_running {
+        return Ok(ManagedDirState::DeferredRunning);
+    }
+    let (managed_files, managed_dirs) = collect_managed_driver_paths(static_files, driver_source);
+    remove_managed_artifacts_in_dir(dir, &managed_files, &managed_dirs, Some(owner_file))
+}
+
+fn cleanup_dashboard_dir(
+    dashboard: &Path,
+    driver_source: Option<&Path>,
+    steamvr_running: bool,
+) -> Result<ManagedDirState, String> {
+    let meta = match fs::symlink_metadata(dashboard) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(ManagedDirState::AbsentOrSkipped);
+        }
+        Err(err) => return Err(format!("inspect {}: {err}", dashboard.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(ManagedDirState::AbsentOrSkipped);
+    }
+    if steamvr_running {
+        return Ok(ManagedDirState::DeferredRunning);
+    }
+    let (managed_files, managed_dirs) = collect_managed_dashboard_paths(driver_source);
+    remove_managed_artifacts_in_dir(dashboard, &managed_files, &managed_dirs, None)
+}
+
+/// Safely removes only Flatpak-managed host bridge artifacts inside an OpenVR config dir:
+/// - `<openvr_dir>/dangofbt-dashboard`: removes only deployed dashboard files and empty dirs,
+///   deferred while SteamVR is running.
+/// - `<openvr_dir>/dangofbt` (and legacy `slimevr_rust`): removes only deployed driver files,
+///   owner marker, and empty dirs when owned by our Flatpak marker and SteamVR is not running.
+///
+/// Unexpected user files in either directory are preserved untouched and reported in `incomplete_dirs`.
+pub(super) fn cleanup_host_artifacts_in_dir(
+    openvr_dir: &Path,
+    driver_source: Option<&Path>,
+    steamvr_running: bool,
+) -> Result<CleanupReport, String> {
+    let mut report = CleanupReport::default();
+    if !openvr_dir
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("openvr"))
+    {
+        return Ok(report);
+    }
+    let dir_meta = match fs::symlink_metadata(openvr_dir) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(report),
+        Err(err) => return Err(format!("inspect {}: {err}", openvr_dir.display())),
+    };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Ok(report);
+    }
+
+    let dashboard = openvr_dir.join(DASHBOARD_DIR_NAME);
+    match cleanup_dashboard_dir(&dashboard, driver_source, steamvr_running)? {
+        ManagedDirState::AbsentOrSkipped => {}
+        ManagedDirState::DeferredRunning => report.skipped_dashboard_running = true,
+        ManagedDirState::Removed => report.removed_dashboard = true,
+        ManagedDirState::Incomplete => report.incomplete_dirs.push(dashboard),
+    }
+
+    let current_driver = openvr_dir.join(DRIVER_NAME);
+    match cleanup_owned_driver_dir(
+        &current_driver,
+        DRIVER_NAME,
+        OWNER_FILE,
+        OWNER,
+        MANAGED_DRIVER_FILES,
+        driver_source,
+        steamvr_running,
+    )? {
+        ManagedDirState::AbsentOrSkipped => {}
+        ManagedDirState::DeferredRunning => report.skipped_driver_running = true,
+        ManagedDirState::Removed => report.removed_driver_dir = true,
+        ManagedDirState::Incomplete => report.incomplete_dirs.push(current_driver),
+    }
+
+    let legacy_driver = openvr_dir.join(LEGACY_DRIVER_NAME);
+    match cleanup_owned_driver_dir(
+        &legacy_driver,
+        LEGACY_DRIVER_NAME,
+        LEGACY_OWNER_FILE,
+        LEGACY_OWNER,
+        MANAGED_LEGACY_DRIVER_FILES,
+        None,
+        steamvr_running,
+    )? {
+        ManagedDirState::AbsentOrSkipped => {}
+        ManagedDirState::DeferredRunning => report.skipped_driver_running = true,
+        ManagedDirState::Removed => report.removed_driver_dir = true,
+        ManagedDirState::Incomplete => report.incomplete_dirs.push(legacy_driver),
+    }
+
+    Ok(report)
 }
 
 fn is_managed(path: &str, destination: &Path, legacy_destination: &Path) -> bool {
@@ -391,6 +885,9 @@ impl Drop for TemporaryFile {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
+
+    static INSTALLATION_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct Fixture {
         root: PathBuf,
@@ -468,6 +965,9 @@ mod tests {
     #[test]
     fn discovers_both_steam_installations_and_remembers_unregister() {
         use super::super::Installation;
+        let _guard = INSTALLATION_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let fx = Fixture::new();
         let host = fx.root.join("config");
         let steam = fx
@@ -916,5 +1416,240 @@ mod tests {
             b"manual",
             "legacy slimevr_rust dir without owner marker must remain untouched on disk"
         );
+    }
+
+    #[test]
+    fn cleanup_host_artifacts_defers_both_dashboard_and_driver_while_running_and_removes_when_stopped()
+     {
+        let fx = Fixture::new();
+        fx.register();
+        let openvr_dir = fx.registry.parent().unwrap();
+        let dashboard = openvr_dir.join(DASHBOARD_DIR_NAME);
+        let unrelated = openvr_dir.join("slimevr");
+        fs::create_dir_all(dashboard.join("input")).unwrap();
+        fs::write(dashboard.join("dashboard.vrmanifest"), b"{}").unwrap();
+        fs::write(dashboard.join("dango-dashboard.png"), b"png").unwrap();
+        fs::write(dashboard.join("DangoFBT"), b"#!/bin/sh\n").unwrap();
+        fs::write(dashboard.join("input/actions.json"), b"{}").unwrap();
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::write(unrelated.join("keep.txt"), b"official").unwrap();
+
+        // While SteamVR is running, BOTH dashboard and owned driver dir are deferred untouched!
+        let while_running =
+            cleanup_host_artifacts_in_dir(openvr_dir, Some(&fx.source), true).unwrap();
+        assert_eq!(
+            while_running,
+            CleanupReport {
+                removed_dashboard: false,
+                removed_driver_dir: false,
+                skipped_dashboard_running: true,
+                skipped_driver_running: true,
+                incomplete_dirs: Vec::new(),
+            }
+        );
+        assert!(dashboard.join("dashboard.vrmanifest").is_file());
+        assert!(dashboard.join("input/actions.json").is_file());
+        assert!(
+            fx.destination
+                .join("bin/linux64/driver_dangofbt.so")
+                .is_file()
+        );
+        assert!(unrelated.join("keep.txt").is_file());
+
+        // Once SteamVR is closed, both managed trees are removed cleanly.
+        let while_stopped =
+            cleanup_host_artifacts_in_dir(openvr_dir, Some(&fx.source), false).unwrap();
+        assert_eq!(
+            while_stopped,
+            CleanupReport {
+                removed_dashboard: true,
+                removed_driver_dir: true,
+                skipped_dashboard_running: false,
+                skipped_driver_running: false,
+                incomplete_dirs: Vec::new(),
+            }
+        );
+        assert!(!dashboard.exists());
+        assert!(!fx.destination.exists());
+        assert_eq!(fs::read(unrelated.join("keep.txt")).unwrap(), b"official");
+    }
+
+    #[test]
+    fn cleanup_host_artifacts_preserves_user_files_in_adopted_driver_and_dashboard_dirs() {
+        use super::super::Installation;
+        let _guard = INSTALLATION_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fx = Fixture::new();
+        let host = fx.root.join("config");
+        let openvr_dir = fx.registry.parent().unwrap();
+
+        // Pre-populate an adopted driver directory with user files both at root and under resources/.
+        fs::create_dir_all(fx.destination.join("resources")).unwrap();
+        fs::copy(fx.source.join(MANIFEST), fx.destination.join(MANIFEST)).unwrap();
+        fs::write(fx.destination.join("user-notes.txt"), b"keep driver note").unwrap();
+        fs::write(
+            fx.destination.join("resources/custom-skin.png"),
+            b"keep custom skin",
+        )
+        .unwrap();
+
+        let mut app = Installation::new(&host, &fx.root, &fx.root);
+        app.source.clone_from(&fx.source);
+        app.set_registered(true).unwrap();
+
+        // Populate dangofbt-dashboard/ with both deployed managed files and user files.
+        let dashboard = openvr_dir.join(DASHBOARD_DIR_NAME);
+        fs::create_dir_all(dashboard.join("input")).unwrap();
+        fs::write(dashboard.join("dashboard.vrmanifest"), b"{}").unwrap();
+        fs::write(dashboard.join("dango-dashboard.png"), b"png").unwrap();
+        fs::write(dashboard.join("DangoFBT"), b"#!/bin/sh\n").unwrap();
+        fs::write(dashboard.join("input/actions.json"), b"{}").unwrap();
+        fs::write(dashboard.join("input/user-binding.json"), b"keep binding").unwrap();
+        fs::write(dashboard.join("custom-notes.txt"), b"keep dashboard note").unwrap();
+
+        let err = app.unregister_all_with(|| false).unwrap_err();
+        assert!(
+            err.contains(&dashboard.display().to_string())
+                && err.contains(&fx.destination.display().to_string()),
+            "expected incomplete cleanup error listing both dirs, got: {err}"
+        );
+
+        // OpenVR registry was still unregistered cleanly.
+        assert!(app.inspect().0.bundled_registered_paths.is_empty());
+
+        // All managed driver files & empty managed subdirs (bin/) were removed, while the
+        // owner marker is retained so future re-registration can safely re-adopt the directory.
+        assert!(!fx.destination.join(MANIFEST).exists());
+        assert_eq!(fs::read(fx.destination.join(OWNER_FILE)).unwrap(), OWNER);
+        assert!(!fx.destination.join("bin").exists());
+        assert!(!fx.destination.join("resources/input").exists());
+        assert!(!fx.destination.join("resources/icons").exists());
+        // User files inside adopted driver dir were preserved byte-for-byte.
+        assert_eq!(
+            fs::read(fx.destination.join("user-notes.txt")).unwrap(),
+            b"keep driver note"
+        );
+        assert_eq!(
+            fs::read(fx.destination.join("resources/custom-skin.png")).unwrap(),
+            b"keep custom skin"
+        );
+
+        // Re-registration succeeds immediately after incomplete cleanup and preserves user files.
+        app.set_registered(true).unwrap();
+        assert_eq!(
+            app.inspect().0.bundled_registered_paths,
+            std::slice::from_ref(&fx.destination)
+        );
+        assert!(fx.destination.join(MANIFEST).is_file());
+        assert!(
+            fx.destination
+                .join("bin/linux64/driver_dangofbt.so")
+                .is_file()
+        );
+        assert_eq!(
+            fs::read(fx.destination.join("user-notes.txt")).unwrap(),
+            b"keep driver note"
+        );
+        assert_eq!(
+            fs::read(fx.destination.join("resources/custom-skin.png")).unwrap(),
+            b"keep custom skin"
+        );
+
+        // All managed dashboard files were removed, while user files were preserved untouched.
+        assert!(!dashboard.join("dashboard.vrmanifest").exists());
+        assert!(!dashboard.join("dango-dashboard.png").exists());
+        assert!(!dashboard.join("DangoFBT").exists());
+        assert!(!dashboard.join("input/actions.json").exists());
+        assert_eq!(
+            fs::read(dashboard.join("input/user-binding.json")).unwrap(),
+            b"keep binding"
+        );
+        assert_eq!(
+            fs::read(dashboard.join("custom-notes.txt")).unwrap(),
+            b"keep dashboard note"
+        );
+    }
+
+    #[test]
+    fn cleanup_host_artifacts_refuses_unowned_foreign_non_openvr_and_symlinks() {
+        let fx = Fixture::new();
+        let openvr_dir = fx.registry.parent().unwrap();
+
+        // 1. Unowned `dangofbt/` without `.dangofbt-flatpak` must never be deleted.
+        fs::create_dir_all(&fx.destination).unwrap();
+        fs::write(fx.destination.join("manual.txt"), b"manual").unwrap();
+        let report = cleanup_host_artifacts_in_dir(openvr_dir, Some(&fx.source), false).unwrap();
+        assert_eq!(report, CleanupReport::default());
+        assert_eq!(
+            fs::read(fx.destination.join("manual.txt")).unwrap(),
+            b"manual"
+        );
+
+        // 2. Owner marker paired with a foreign driver manifest must never be deleted.
+        fs::write(fx.destination.join(OWNER_FILE), OWNER).unwrap();
+        fs::write(
+            fx.destination.join(MANIFEST),
+            br#"{"name":"another_driver"}"#,
+        )
+        .unwrap();
+        let report = cleanup_host_artifacts_in_dir(openvr_dir, Some(&fx.source), false).unwrap();
+        assert_eq!(report, CleanupReport::default());
+        assert!(fx.destination.join("manual.txt").is_file());
+
+        // 3. Directories not named `openvr` are ignored.
+        let non_openvr = fx.root.join("other");
+        fs::create_dir_all(non_openvr.join(DASHBOARD_DIR_NAME)).unwrap();
+        let report = cleanup_host_artifacts_in_dir(&non_openvr, Some(&fx.source), false).unwrap();
+        assert_eq!(report, CleanupReport::default());
+        assert!(non_openvr.join(DASHBOARD_DIR_NAME).is_dir());
+
+        // 4. Symlinked dashboard or driver dirs are never removed or followed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let secret = fx.root.join("user-files");
+            fs::create_dir_all(&secret).unwrap();
+            fs::write(secret.join("data.txt"), b"keep").unwrap();
+            symlink(&secret, openvr_dir.join(DASHBOARD_DIR_NAME)).unwrap();
+            let report =
+                cleanup_host_artifacts_in_dir(openvr_dir, Some(&fx.source), false).unwrap();
+            assert!(!report.removed_dashboard);
+            assert!(secret.join("data.txt").is_file());
+        }
+    }
+
+    #[test]
+    fn installation_unregister_all_unregisters_cleans_artifacts_and_defers_when_running() {
+        use super::super::Installation;
+        let _guard = INSTALLATION_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fx = Fixture::new();
+        let host = fx.root.join("config");
+        let openvr_dir = fx.registry.parent().unwrap();
+        let dashboard = openvr_dir.join(DASHBOARD_DIR_NAME);
+        fs::create_dir_all(dashboard.join("input")).unwrap();
+        fs::write(dashboard.join("dashboard.vrmanifest"), b"{}").unwrap();
+        fs::write(dashboard.join("input/actions.json"), b"{}").unwrap();
+
+        let mut app = Installation::new(&host, &fx.root, &fx.root);
+        app.source.clone_from(&fx.source);
+        app.set_registered(true).unwrap();
+        assert!(fx.destination.is_dir());
+
+        // While SteamVR is running, unregister_all reports an error and keeps BOTH driver & dashboard intact.
+        let err = app.unregister_all_with(|| true).unwrap_err();
+        assert!(err.contains("SteamVR"), "{err}");
+        assert!(fx.destination.is_dir());
+        assert!(dashboard.join("dashboard.vrmanifest").is_file());
+        assert!(dashboard.join("input/actions.json").is_file());
+        assert!(fx.root.join("steamvr-driver.disabled").is_file());
+
+        // When SteamVR is stopped, unregister_all removes registry entry, dashboard, and driver dir.
+        app.unregister_all_with(|| false).unwrap();
+        assert!(app.inspect().0.bundled_registered_paths.is_empty());
+        assert!(!dashboard.exists());
+        assert!(!fx.destination.exists());
     }
 }

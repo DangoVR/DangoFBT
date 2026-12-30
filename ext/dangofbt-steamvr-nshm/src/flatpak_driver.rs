@@ -22,6 +22,7 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 pub(crate) struct Installation {
     files: Vec<PathBuf>,
+    openvr_dirs: Vec<PathBuf>,
     opt_out: PathBuf,
     source: PathBuf,
 }
@@ -41,13 +42,22 @@ impl Installation {
 
     fn new(host: &Path, home: &Path, config: &Path) -> Self {
         let steam = home.join(".var/app/com.valvesoftware.Steam");
-        let files = [host.to_owned(), steam.join(".config"), steam.join("config")]
-            .into_iter()
-            .map(|root| root.join("openvr/openvrpaths.vrpath"))
+        let roots = [host.to_owned(), steam.join(".config"), steam.join("config")];
+        let mut openvr_dirs = Vec::new();
+        for root in &roots {
+            let dir = root.join("openvr");
+            if !openvr_dirs.contains(&dir) {
+                openvr_dirs.push(dir);
+            }
+        }
+        let files = openvr_dirs
+            .iter()
+            .map(|dir| dir.join("openvrpaths.vrpath"))
             .filter(|file| file.is_file())
             .collect();
         Self {
             files,
+            openvr_dirs,
             opt_out: config.join("steamvr-driver.disabled"),
             source: PathBuf::from(SOURCE),
         }
@@ -80,6 +90,83 @@ impl Installation {
                 .map_err(|error| format!("{}: {error}", self.opt_out.display()))?;
         }
         self.apply(register, &|| false).map(|_| ())
+    }
+
+    pub(crate) fn unregister_all(&self) -> Result<String, String> {
+        self.unregister_all_with(|| is_steamvr_process_running() || fetch_steamvr_drivers().is_ok())
+    }
+
+    fn unregister_all_with(&self, running: impl FnOnce() -> bool) -> Result<String, String> {
+        if let Some(parent) = self.opt_out.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        fs::write(&self.opt_out, b"")
+            .map_err(|error| format!("{}: {error}", self.opt_out.display()))?;
+
+        let steamvr_running = running();
+        let mut errors = Vec::new();
+        let mut deferred = false;
+        let mut removed_dashboard = false;
+        let mut removed_driver_dir = false;
+        let mut skipped_driver_running = false;
+        let mut skipped_dashboard_running = false;
+        let mut incomplete_dirs = Vec::new();
+
+        for file in &self.files {
+            match registry::reconcile(file, &self.source, false, &|| steamvr_running) {
+                Ok(pending) => deferred |= pending,
+                Err(error) => errors.push(error),
+            }
+        }
+        for dir in &self.openvr_dirs {
+            match registry::cleanup_host_artifacts_in_dir(dir, Some(&self.source), steamvr_running)
+            {
+                Ok(report) => {
+                    removed_dashboard |= report.removed_dashboard;
+                    removed_driver_dir |= report.removed_driver_dir;
+                    skipped_driver_running |= report.skipped_driver_running;
+                    skipped_dashboard_running |= report.skipped_dashboard_running;
+                    incomplete_dirs.extend(report.incomplete_dirs);
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+
+        let error = (!errors.is_empty()).then(|| errors.join("\n"));
+        *LAST_ERROR.lock().expect("SteamVR registration status") = error.clone();
+        if let Some(err) = error {
+            return Err(err);
+        }
+        if deferred || skipped_driver_running || skipped_dashboard_running {
+            return Err(
+                "SteamVR is currently running. Close SteamVR and try again to finish unregistering the driver and removing Flatpak bridge files."
+                    .into(),
+            );
+        }
+        if !incomplete_dirs.is_empty() {
+            let remaining = incomplete_dirs
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let message = format!(
+                "Removed DangoFBT Flatpak files, but preserved unexpected user files remaining in: {remaining}"
+            );
+            *LAST_ERROR.lock().expect("SteamVR registration status") = Some(message.clone());
+            return Err(message);
+        }
+        let mut parts = Vec::new();
+        if removed_driver_dir {
+            parts.push("driver");
+        }
+        if removed_dashboard {
+            parts.push("dashboard");
+        }
+        Ok(if parts.is_empty() {
+            String::new()
+        } else {
+            format!("Cleaned Flatpak host artifacts ({})", parts.join(", "))
+        })
     }
 
     fn apply(&self, register: bool, defer: &dyn Fn() -> bool) -> Result<bool, String> {

@@ -695,3 +695,88 @@ test("createAnnouncementsController clearReadState propagates Storage failures a
   controller.dispose();
 });
 
+test("createAnnouncementsController reloadFromStorage updates reactive signals and prevents stale in-flight refresh from reverting read state", async () => {
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const locale = signal("en");
+  const channel = signal<UpdateChannel>("stable");
+  const readIds = new Set<string>(["item-a"]);
+  const staleRefresh = deferred<unknown>();
+  let reloadCalls = 0;
+
+  const makeSnap = (fetchedAtMs = 5000) => ({
+    supported: true,
+    fetchedAtMs,
+    unreadCount: readIds.has("item-a") ? 0 : 1,
+    items: [
+      {
+        id: "item-a",
+        category: "notice",
+        publishedAt: "2026-12-21T16:00:00Z",
+        pinned: false,
+        read: readIds.has("item-a"),
+        title: "Notice",
+        body: "Body",
+      },
+    ],
+  });
+
+  const controller = createAnnouncementsController({
+    session: {
+      announcementsSnapshot: async () => makeSnap(),
+      announcementsRefresh: async () => staleRefresh.promise,
+      announcementsMarkRead: async (id) => {
+        readIds.add(id);
+        return makeSnap();
+      },
+      announcementsMarkAllRead: async () => {
+        readIds.add("item-a");
+        return makeSnap();
+      },
+      reloadFromStorage: async () => {
+        reloadCalls += 1;
+        return makeSnap();
+      },
+    },
+    locale,
+    channel,
+    desktopSupported: true,
+    scheduleDelayed: () => () => {},
+  });
+
+  await controller.loadCached();
+  expect(controller.unreadCount()).toBe(0);
+  expect(controller.items()[0]?.read).toBe(true);
+
+  // Start a slow refresh carrying stale read=true, then restore unread state via reloadFromStorage.
+  const refreshPromise = controller.refresh({ background: true });
+  readIds.clear();
+  await controller.reloadFromStorage();
+  expect(reloadCalls).toBe(1);
+  expect(controller.unreadCount()).toBe(1);
+  expect(controller.items()[0]?.read).toBe(false);
+
+  // When the stale refresh resolves later, mutationGen causes a re-projection instead of reverting.
+  staleRefresh.resolve({
+    supported: true,
+    fetchedAtMs: 9000,
+    unreadCount: 0,
+    items: [
+      {
+        id: "item-a",
+        category: "notice",
+        publishedAt: "2026-12-21T16:00:00Z",
+        pinned: false,
+        read: true,
+        title: "Notice",
+        body: "Body",
+      },
+    ],
+  });
+  expect(await refreshPromise).toBe(true);
+  await flush();
+  expect(controller.unreadCount()).toBe(1);
+  expect(controller.items()[0]?.read).toBe(false);
+
+  controller.dispose();
+});
+
