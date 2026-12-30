@@ -1,6 +1,7 @@
 import type { CustomSoundSlot } from "../../desktop/audio";
 import type { UpdateChannel } from "../../desktop/updates";
 import type { DateFormatPreference } from "../../lib/dateFormat";
+import type { SerialDeviceKind } from "../../lib/serialDisplay";
 import type { Bone, ChecklistStepId, ProfileEpoch, TrackerKey } from "../../store";
 import type { DangoFbtFontId } from "../../themes/fonts";
 import type { DangoFbtThemeId } from "../../themes/presets";
@@ -195,7 +196,7 @@ export interface VrcWarning {
 }
 
 export type SerialCommand = "reboot" | "factory-reset" | "clear-pairing" | "calibrate" | "6-side" | "pair" | "exit" | "dfu" | "get-info" | "wifi-scan" | "meow";
-export type SerialDeviceKind = "esp-bridge" | "slimenrf-receiver" | "slimenrf-tracker" | "native-nrf" | "other";
+export type { SerialDeviceKind };
 export type SerialLineKind = "device" | "command" | "system";
 export interface SerialSystemEvent {
   readonly code:
@@ -215,6 +216,8 @@ export interface SerialSystemEvent {
 export interface SerialPort {
   id: string;
   label: string;
+  rawLabel?: string | null;
+  product?: string | null;
   commands: readonly SerialCommand[];
   transport?: "cdc" | "hidConsole";
   kind?: SerialDeviceKind;

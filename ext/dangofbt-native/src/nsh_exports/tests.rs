@@ -3084,15 +3084,21 @@ fn serial_json_enriches_dongles_by_usb_serial_and_serializes_system_events() {
     assert_eq!(wire["lineCount"], json!(2));
     assert_eq!(
         wire["ports"][0]["label"],
-        "COM5 — Living Room Dongle (SlimeNRF Receiver)"
+        "COM5 — SlimeNRF Receiver (VID:1209 PID:7690)"
     );
+    assert_eq!(wire["ports"][0]["product"], "Receiver SK");
+    assert_eq!(wire["ports"][0]["kind"], "slimenrf-receiver");
     assert_eq!(wire["ports"][0]["transport"], "cdc");
     assert_eq!(wire["openedPort"]["transport"], "cdc");
+    assert_eq!(wire["openedPort"]["product"], "Receiver SK");
     assert_eq!(wire["offlineLoggedPorts"][0]["transport"], "cdc");
+    assert_eq!(wire["offlineLoggedPorts"][0]["product"], JsonValue::Null);
     assert_eq!(wire["ports"].as_array().unwrap().len(), 3);
     let hid = &wire["ports"][2];
     assert_eq!(hid["transport"], "hidConsole");
     assert_eq!(hid["id"], "hid-console:aabbcc112233");
+    assert_eq!(hid["label"], "SlimeNRF Receiver — aabbcc112233");
+    assert_eq!(hid["product"], JsonValue::Null);
     assert_eq!(hid["serialNumber"], "aabbcc112233");
     assert_eq!(hid["matchedDongleId"], "AABBCC112233");
     assert_eq!(hid["matchedName"], "Living Room Dongle");
@@ -3111,9 +3117,11 @@ fn serial_json_enriches_dongles_by_usb_serial_and_serializes_system_events() {
     assert_eq!(wire["ports"][0]["logCount"], json!(2));
     assert_eq!(
         wire["ports"][1]["label"],
-        "Receiver SK — /dev/ttyACM0 (S/N EE55FF66)"
+        "Receiver SK — /dev/ttyACM0 (VID:1209 PID:7690)"
     );
+    assert_eq!(wire["ports"][1]["product"], "Receiver SK");
     assert_eq!(wire["ports"][1]["matchedDongleId"], "DD44EE55FF66");
+    assert_eq!(wire["ports"][1]["matchedName"], JsonValue::Null);
     assert_eq!(wire["offlineLoggedPorts"][0]["id"], "COM9");
     assert_eq!(wire["offlineLoggedPorts"][0]["online"], json!(false));
     assert_eq!(wire["offlineLoggedPorts"][0]["logCount"], json!(7));

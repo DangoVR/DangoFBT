@@ -38,6 +38,154 @@ class CheckBoundariesTests(unittest.TestCase):
         self.assertEqual(len(violations), 1)
         self.assertIn("[no-raw-nsh-base]", violations[0])
 
+    def test_allows_valid_ui_imports(self) -> None:
+        violations = self._run_on_tree({
+            "src/ui/Widget.tsx": (
+                'import { Text, View } from "nsh";\n'
+                'import { Button as BaseButton } from "nsh/base";\n'
+                'import { registerFocusable } from "../lib/gamepadNav";\n'
+                'import { DOCS_BASE_URL } from "../brand";\n'
+                'import { tokens } from "../themes/tokens";\n'
+                'import { Button } from "./Button";\n'
+                'export * from "./Button";\n'
+                '// import { trackers } from "../store";\n'
+                '/* import "dangofbt-native"; */\n'
+            ),
+            "src/ui/nested/Field.tsx": (
+                'import { registerFocusable } from "../../lib/gamepadNav";\n'
+                'import { tokens } from "../../themes/tokens";\n'
+                'import { Button } from "../Button";\n'
+            ),
+        })
+        self.assertEqual(violations, [])
+
+    def test_catches_ui_app_layer_imports(self) -> None:
+        forbidden_lines = [
+            'import { trackers } from "../store";',
+            'import type { TrackerState } from "../store/trackers";',
+            'import "../pages";',
+            'import { HomePage } from "../pages/home/HomePage";',
+            'export { checkUpdates } from "../desktop";',
+            'export type { UpdateInfo } from "../desktop/updates";',
+            'import { route } from "../app";',
+            'import { routes } from "../app/routes";',
+            'import { rpc } from "../bridge";',
+            'export * from "../bridge/client";',
+            'import { Viewport3D } from "../components";',
+            'import { Viewport3D } from "../components/Viewport3D";',
+            'import {\n  helper,\n} from "../store/helpers";',
+            'const lazy = () => import("../components/QuickSearchDialog");',
+            'import { App } from "../../App";',
+        ]
+        violations = self._run_on_tree({
+            "src/ui/Bad.tsx": "\n".join(forbidden_lines) + "\n",
+            "src/ui/nested/DeepBad.tsx": 'import { trackers } from "../../store/trackers";\n',
+        })
+        self.assertEqual(len(violations), len(forbidden_lines) + 1)
+        self.assertTrue(all("[no-ui-app-imports]" in v for v in violations))
+
+    def test_catches_ui_native_module_imports(self) -> None:
+        forbidden_lines = [
+            'import { NativeI18n } from "dangofbt-native";',
+            'import "dangofbt-native";',
+            'export { SoftwareViewport } from "dangofbt-viewport-nshm";',
+            'import type { SteamVrBridge } from "dangofbt-steamvr-nshm";',
+            'import { CustomBinding } from "dangofbt-custom-nshm";',
+            'const mod = () => import("dangofbt-audio-nshm");',
+        ]
+        violations = self._run_on_tree({
+            "src/ui/NativeBad.tsx": "\n".join(forbidden_lines) + "\n",
+            "src/components/Viewport3D.tsx": (
+                'import { NativeI18n } from "dangofbt-native";\n'
+                'import { SoftwareViewport } from "dangofbt-viewport-nshm";\n'
+                'import { trackers } from "../store";\n'
+            ),
+        })
+        self.assertEqual(len(violations), len(forbidden_lines))
+        self.assertTrue(all("src/ui/NativeBad.tsx:" in v and "[no-ui-app-imports]" in v for v in violations))
+
+    def test_catches_multiline_ui_imports_require_and_windows_backslashes(self) -> None:
+        violations = self._run_on_tree({
+            "src/ui/MultilineAndWin.tsx": (
+                "export * from\n"
+                '  "../bridge";\n'
+                "const lazy = () => import(\n"
+                '  "../store"\n'
+                ");\n"
+                "const cjs = require(\n"
+                '  "../store"\n'
+                ");\n"
+                'import { a } from "..\\\\store";\n'
+                'import { b } from "..\\store";\n'
+                'import { c } from "src\\\\store";\n'
+                'const direct = require("../desktop/updates");\n'
+                'import legacy = require("../components/Viewport3D");\n'
+            ),
+        })
+        self.assertEqual(len(violations), 8)
+        self.assertIn("src/ui/MultilineAndWin.tsx:2: [no-ui-app-imports]", violations[0])
+        self.assertIn("src/ui/MultilineAndWin.tsx:4: [no-ui-app-imports]", violations[1])
+        self.assertIn("src/ui/MultilineAndWin.tsx:7: [no-ui-app-imports]", violations[2])
+        self.assertIn("src/ui/MultilineAndWin.tsx:9: [no-ui-app-imports]", violations[3])
+        self.assertIn("src/ui/MultilineAndWin.tsx:10: [no-ui-app-imports]", violations[4])
+        self.assertIn("src/ui/MultilineAndWin.tsx:11: [no-ui-app-imports]", violations[5])
+        self.assertIn("src/ui/MultilineAndWin.tsx:12: [no-ui-app-imports]", violations[6])
+        self.assertIn("src/ui/MultilineAndWin.tsx:13: [no-ui-app-imports]", violations[7])
+
+    def test_ignores_ui_import_text_inside_strings_templates_comments_and_member_calls(self) -> None:
+        violations = self._run_on_tree({
+            "src/ui/SafeLiterals.tsx": (
+                'const s1 = \'import("../store")\';\n'
+                'const s2 = "export * from \'../bridge\'";\n'
+                'const s3 = `import { x } from "../store"\nrequire("../store")`;\n'
+                'const s4 = \'don\\\'t import("../store")\';\n'
+                'const re = /[\'"`]/;\n'
+                '/*\n'
+                ' * export * from "../bridge"\n'
+                ' * import("../store")\n'
+                ' * require("../store")\n'
+                ' */\n'
+                '// require("../store")\n'
+                'const ok1 = validator.require("../store");\n'
+                'const ok2 = validator?.require("../store");\n'
+                'const ok3 = loader.import("../store");\n'
+                'export const ok4 = `${`nested import("../store")`}`;\n'
+                'export function Help() {\n'
+                '  return (\n'
+                '    <View>\n'
+                '      <Text>require("../store")</Text>\n'
+                '      <Text>`</Text>\n'
+                '    </View>\n'
+                '  );\n'
+                '}\n'
+            ),
+        })
+        self.assertEqual(violations, [])
+
+    def test_catches_ui_imports_after_jsx_text_arrow_regex_spread_and_trailing_comma(self) -> None:
+        violations = self._run_on_tree({
+            "src/ui/Tricky.tsx": (
+                'export const arrowRe = (s: string) => /[`]/.test(s);\n'
+                'export const spread = { ...require("../store") };\n'
+                'export const trailing = require("../bridge",);\n'
+                'export function Demo() {\n'
+                '  return (\n'
+                '    <View>\n'
+                '      <Text>`</Text>\n'
+                '      <Text>{require("../desktop")}</Text>\n'
+                '    </View>\n'
+                '  );\n'
+                '}\n'
+                'export const afterJsx = import("../pages");\n'
+            ),
+        })
+        self.assertEqual(len(violations), 4)
+        self.assertTrue(all("[no-ui-app-imports]" in v for v in violations))
+        self.assertIn("src/ui/Tricky.tsx:2:", violations[0])
+        self.assertIn("src/ui/Tricky.tsx:3:", violations[1])
+        self.assertIn("src/ui/Tricky.tsx:8:", violations[2])
+        self.assertIn("src/ui/Tricky.tsx:12:", violations[3])
+
     def test_catches_sibling_page_internal_import_but_allows_barrel_and_lib(self) -> None:
         violations = self._run_on_tree({
             "src/pages/home/TrackerCard.tsx": "export const x = 1;\n",

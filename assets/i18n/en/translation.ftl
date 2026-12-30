@@ -1128,6 +1128,11 @@ settings-serial-disconnect = Disconnect
 settings-serial-connect = Connect
 settings-serial-transport-hid = HID console
 settings-serial-transport-cdc = USB serial (CDC)
+settings-serial-kind-slimenrf_receiver = SlimeNRF Receiver
+settings-serial-kind-slimenrf_tracker = SlimeNRF Tracker
+settings-serial-kind-native_nrf = Native nRF USB
+settings-serial-kind-esp_bridge = ESP serial bridge
+settings-serial-kind-other = USB Serial
 settings-serial-send_command-warning =
     <b>Warning:</b> Running console commands can lead to data loss or brick the trackers.
 settings-serial-send_command-warning-ok = I know what I'm doing

@@ -995,6 +995,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           serialStop: () => adapter.serialStop!(),
         },
         () => preferences().serialKeepOpen === true,
+        {
+          t: adapter.store.t,
+          getLocale: adapter.store.locale,
+        },
       )
     : null;
   const values = computed(() => ({

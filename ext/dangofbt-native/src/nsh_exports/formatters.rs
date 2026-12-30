@@ -44,31 +44,6 @@ fn serial_device_kind_str(kind: SerialDeviceKind) -> &'static str {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn serial_kind_display_name(kind: SerialDeviceKind) -> &'static str {
-    match kind {
-        SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
-        SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
-        SerialDeviceKind::NativeUsbNrf => "Native nRF USB",
-        SerialDeviceKind::EspBridge => "ESP serial bridge",
-        SerialDeviceKind::Other => "USB Serial",
-    }
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn short_serial_suffix(serial: &str) -> &str {
-    let trimmed = serial.trim();
-    if trimmed.len() <= 10 {
-        return trimmed;
-    }
-    let start = trimmed
-        .char_indices()
-        .rev()
-        .nth(7)
-        .map_or(0, |(idx, _)| idx);
-    &trimmed[start..]
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn port_json(
     port: SerialPortInfo,
     matches: &SerialDeviceMatchIndex,
@@ -83,27 +58,6 @@ fn port_json(
     let matched_dongle_id = matched.map(|(id, _)| id.as_str());
     let matched_name = matched.and_then(|(_, name)| name.as_deref());
 
-    let label = if let Some(dongle_id) = matched_dongle_id {
-        let kind_label = serial_kind_display_name(port.kind);
-        if let Some(custom) = matched_name.filter(|s| !s.trim().is_empty()) {
-            if port.id.starts_with('/') {
-                format!("{custom} — {} ({kind_label})", port.id)
-            } else {
-                format!("{} — {custom} ({kind_label})", port.id)
-            }
-        } else {
-            let base = port.product.as_deref().unwrap_or(kind_label);
-            let sn = short_serial_suffix(dongle_id);
-            if port.id.starts_with('/') {
-                format!("{base} — {} (S/N {sn})", port.id)
-            } else {
-                format!("{} — {base} (S/N {sn})", port.id)
-            }
-        }
-    } else {
-        port.label
-    };
-
     let transport = if super::session_devices::hid_serial(&port.id).is_some() {
         "hidConsole"
     } else {
@@ -112,7 +66,8 @@ fn port_json(
     wire_object([
         ("id", port.id.into()),
         ("transport", transport.into()),
-        ("label", label.into()),
+        ("label", port.label.into()),
+        ("product", port.product.into()),
         ("commands", port.commands.into()),
         ("kind", serial_device_kind_str(port.kind).into()),
         ("serialNumber", port.serial_number.into()),

@@ -1,3 +1,4 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { createAnnouncementsController } from "../../desktop/announcements";
 import {
@@ -1021,7 +1022,9 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
   let storedPrefs: Record<string, unknown> = { serialKeepOpen: false };
   const com4 = {
     id: "COM4",
-    label: "COM4 — Living Room Dongle (SlimeNRF Receiver)",
+    label: "COM4 — SlimeNRF Receiver (VID:1209 PID:7690)",
+    product: "Receiver SK",
+    kind: "slimenrf-receiver" as const,
     commands: ["get-info", "reboot"] as const,
     serialNumber: "AABB1122",
     matchedDongleId: "AABB1122",
@@ -1110,8 +1113,10 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
     },
   });
 
-  // 1. Dongle HWID lookup works before opening the console.
-  expect(backend.findSerialPortForDongle!("aabb1122")?.id).toBe("COM4");
+  // 1. Dongle HWID lookup works before opening the console and formats the port label from DTO metadata.
+  const matchedPort = backend.findSerialPortForDongle!("aabb1122");
+  expect(matchedPort?.id).toBe("COM4");
+  expect(matchedPort?.label).toBe("COM4 — Living Room Dongle (SlimeNRF Receiver)");
   expect(backend.findSerialPortForDongle!("unknown")).toBeNull();
 
   // 2. Normal mode (serialKeepOpen=false): open COM4, leave page -> closes handle but retains viewedPort & logs.
@@ -1119,6 +1124,7 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
   let stop = backend.observeSerial!((s) => { latest = s; }, 115200);
   await backend.selectSerialPort!("COM4");
   expect(latest!.openedPort?.id).toBe("COM4");
+  expect(latest!.openedPort?.label).toBe("COM4 — Living Room Dongle (SlimeNRF Receiver)");
   expect(backend.serialBackgroundStatus!()).toEqual({
     active: true,
     reconnecting: false,
@@ -1167,6 +1173,89 @@ test("liveSettingsBackend serial session keeps per-port logs on leave and suppor
   expect(latest!.lines).toEqual([]);
   stop();
   store.dispose();
+});
+
+test("liveSettingsBackend formats serial DTO port labels and updates them on locale change", async () => {
+  const baseStore = mockStore();
+  const locale = signal("en");
+  const zhKinds: Record<string, string> = {
+    "settings-serial-kind-slimenrf_receiver": "SlimeNRF 接收器",
+    "settings-serial-kind-slimenrf_tracker": "SlimeNRF 追踪器",
+  };
+  const store = {
+    ...baseStore,
+    locale: () => locale(),
+    t: (key: string) => (locale() === "zh-Hans" ? (zhKinds[key] ?? key) : key),
+  };
+  const rawNamed = {
+    id: "COM5",
+    label: "COM5 — SlimeNRF Receiver (VID:1209 PID:7690)",
+    product: "Receiver SK",
+    kind: "slimenrf-receiver" as const,
+    commands: ["get-info"] as const,
+    serialNumber: "aabbcc112233",
+    matchedDongleId: "AABBCC112233",
+    matchedName: "Living Room Dongle",
+    online: true,
+    logCount: 1,
+  };
+  const rawUnnamed = {
+    id: "/dev/ttyACM0",
+    label: "Receiver SK — /dev/ttyACM0 (VID:1209 PID:7690)",
+    product: "Receiver SK",
+    kind: "slimenrf-receiver" as const,
+    commands: ["get-info"] as const,
+    serialNumber: "DD44EE55FF66",
+    matchedDongleId: "DD44EE55FF66",
+    matchedName: null,
+    online: true,
+    logCount: 0,
+  };
+  const rawOffline = {
+    id: "COM9",
+    label: "COM9 — SlimeNRF Tracker (VID:1209 PID:7692)",
+    product: null,
+    kind: "slimenrf-tracker" as const,
+    commands: ["get-info"] as const,
+    serialNumber: null,
+    matchedDongleId: null,
+    matchedName: null,
+    online: false,
+    logCount: 4,
+  };
+  const rawSnap = () => ({
+    ports: [rawNamed, rawUnnamed],
+    offlineLoggedPorts: [rawOffline],
+    selection: "COM5",
+    viewedPort: "COM5",
+    openedPort: rawNamed,
+    reconnecting: false,
+    linesRevision: 1,
+    lineCount: 0,
+    lines: [],
+  });
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    serialStart: () => rawSnap(),
+    serialPoll: () => rawSnap(),
+    serialStop: () => {},
+  });
+
+  let latest: import("./settingsBackend").SerialState | null = null;
+  const stop = backend.observeSerial!((s) => { latest = s; }, 115200);
+  expect(latest!.ports[0]?.label).toBe("COM5 — Living Room Dongle (SlimeNRF Receiver)");
+  expect(latest!.ports[1]?.label).toBe("Receiver SK — /dev/ttyACM0 (S/N EE55FF66)");
+  expect(latest!.offlineLoggedPorts?.[0]?.label).toBe("COM9 — SlimeNRF Tracker (VID:1209 PID:7692)");
+  expect(latest!.openedPort?.label).toBe("COM5 — Living Room Dongle (SlimeNRF Receiver)");
+
+  locale.set("zh-Hans");
+  expect(latest!.ports[0]?.label).toBe("COM5 — Living Room Dongle (SlimeNRF 接收器)");
+  expect(latest!.openedPort?.label).toBe("COM5 — Living Room Dongle (SlimeNRF 接收器)");
+  expect(latest!.ports[1]?.label).toBe("Receiver SK — /dev/ttyACM0 (S/N EE55FF66)");
+  expect(latest!.offlineLoggedPorts?.[0]?.label).toBe("COM9 — SlimeNRF Tracker (VID:1209 PID:7692)");
+
+  stop();
+  baseStore.dispose();
 });
 
 test("liveSettingsBackend parses footAnchor with ankle default and forwards updates on preview and save", async () => {

@@ -1,4 +1,6 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { formatSerialPortLabel } from "../../lib/serialDisplay";
+import type { Translate } from "../../store";
 import type {
   SerialBackgroundStatus,
   SerialCommand,
@@ -6,6 +8,11 @@ import type {
   SerialState,
   SerialUiSessionState,
 } from "./settingsBackend";
+
+export interface SerialConsoleSessionOptions {
+  readonly t?: Translate;
+  readonly getLocale?: () => string;
+}
 
 export interface SerialNativeHooks {
   serialStart(selection: string | null, baud: number): unknown;
@@ -46,6 +53,24 @@ export interface SerialConsoleSession {
 const FOREGROUND_POLL_MS = 250;
 const BACKGROUND_POLL_MS = 1000;
 
+function formatPort(port: SerialPort, t?: Translate): SerialPort {
+  const rawLabel = port.rawLabel ?? port.label;
+  return {
+    ...port,
+    rawLabel,
+    label: formatSerialPortLabel({ ...port, rawLabel }, t),
+  };
+}
+
+function formatSerialSnapshot(snapshot: SerialState, t?: Translate): SerialState {
+  return {
+    ...snapshot,
+    ports: snapshot.ports.map((port) => formatPort(port, t)),
+    offlineLoggedPorts: snapshot.offlineLoggedPorts?.map((port) => formatPort(port, t)),
+    openedPort: snapshot.openedPort ? formatPort(snapshot.openedPort, t) : null,
+  };
+}
+
 function samePortList(a: readonly SerialPort[] | undefined, b: readonly SerialPort[] | undefined): boolean {
   const left = a ?? [];
   const right = b ?? [];
@@ -56,6 +81,9 @@ function samePortList(a: readonly SerialPort[] | undefined, b: readonly SerialPo
     if (
       p.id !== q.id
       || p.label !== q.label
+      || p.rawLabel !== q.rawLabel
+      || p.product !== q.product
+      || p.kind !== q.kind
       || p.transport !== q.transport
       || p.online !== q.online
       || (p.logCount ?? 0) !== (q.logCount ?? 0)
@@ -76,6 +104,7 @@ function sameSerialSnapshot(a: SerialState | null, b: SerialState): boolean {
     && a.selection === b.selection
     && (a.viewedPort ?? null) === (b.viewedPort ?? null)
     && (a.openedPort?.id ?? null) === (b.openedPort?.id ?? null)
+    && (a.openedPort?.label ?? null) === (b.openedPort?.label ?? null)
     && a.reconnecting === b.reconnecting
     && a.lines.length === b.lines.length
     && samePortList(a.ports, b.ports)
@@ -110,6 +139,7 @@ function resolvePortDisplayName(state: SerialState, portId: string | null): stri
 export function createSerialConsoleSession(
   hooks: SerialNativeHooks,
   getKeepOpen: () => boolean,
+  options?: SerialConsoleSessionOptions,
 ): SerialConsoleSession {
   const latest = signal<SerialState | null>(null);
   const uiState: SerialUiSessionState = {
@@ -141,7 +171,7 @@ export function createSerialConsoleSession(
   };
 
   const publish = (raw: unknown, keepPreviousLines = false, forceNotify = false): SerialState => {
-    const next = raw as SerialState;
+    const next = formatSerialSnapshot(raw as SerialState, options?.t);
     const prev = untracked(() => latest());
     const merged: SerialState = keepPreviousLines && prev && next.lines.length === 0 && (next.lineCount ?? 0) > 0
       ? { ...next, lines: prev.lines }
@@ -184,6 +214,22 @@ export function createSerialConsoleSession(
       publish(hooks.serialPoll());
     }, FOREGROUND_POLL_MS);
   };
+
+  let seenLocale = untracked(() => options?.getLocale?.());
+  effect(() => {
+    const getLocale = options?.getLocale;
+    if (!getLocale || disposed) return;
+    const nextLocale = getLocale();
+    if (nextLocale === seenLocale) return;
+    seenLocale = nextLocale;
+    untracked(() => {
+      const current = latest();
+      if (!current) return;
+      const reformatted = formatSerialSnapshot(current, options?.t);
+      latest.set(reformatted);
+      if (pageListener) pageListener(reformatted);
+    });
+  });
 
   // Close a background-open port immediately if `serialKeepOpen` is turned off (e.g. via settings reset).
   effect(() => {
@@ -379,7 +425,7 @@ export function createSerialConsoleSession(
         port.matchedDongleId?.trim().toLowerCase() === needle
         || port.serialNumber?.trim().toLowerCase() === needle,
       );
-      return matched ?? null;
+      return matched ? formatPort(matched, options?.t) : null;
     },
 
     suspendForTool() {
