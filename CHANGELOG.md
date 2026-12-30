@@ -14,14 +14,23 @@ suffixes:
 - Beta builds use `YY.M.PATCH-beta.N`. The core matches the stable version the build would take if
   promoted then. `N` starts at `1`, continues across month boundaries, and resets when a stable
   release ships.
-- Nightly builds use `YY.M.PATCH-nightly.N`. The core follows the same rule, and `N` is a separate
-  increasing numeric counter that may be date-based (for example, `20261221`).
+- Main previews display the first eight characters of the commit SHA, for example
+  `main#73df2b77`. Packages use `YY.M.PATCH-main.B`, where `B` is the app build number.
 - Pre-release numbers never predict the eventual stable version. Versions are assigned at publish
   time, never before.
 
 ## [Unreleased]
 
 ### Changed
+
+- **Main** replaces Nightly. Install the new Beta from [Releases](https://github.com/DangoVR/DangoFBT/releases)
+  before switching to Main. After a push to `main` passes CI, the release workflow automatically
+  signs and publishes the latest qualifying build. Main downloads and release notes are available
+  on the update server instead of GitHub Releases.
+- **Settings → About** lets you switch between Main, Beta and Stable without waiting for a
+  higher version. On Windows Setup and writable standalone copies, confirm the switch to
+  back up your profiles and install the selected version. You can also keep your current
+  installation and follow the new channel.
 
 - **Settings → Mocap and VMC** now brings together mocap positioning, BVH recording and VMC
   streaming. The BVH folder moved here from Behaviour. You can start and stop the same recording

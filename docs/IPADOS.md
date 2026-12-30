@@ -84,7 +84,9 @@ xcrun devicectl device install app --device "$IPAD_DEVICE" .nsh/out/ios-developm
 xcrun devicectl device process launch --device "$IPAD_DEVICE" dev.dangovr.dangofbt
 ```
 
-The script uses local profiles without requesting portal updates. Xcode signs the driver and the script uses the same certificate for the app, verifies the nested signatures, and writes `.nsh/out/ios-development/DangoFBT.ipa`. The optional build number applies to both bundles. The [development USB entitlement](../ios/SlimeNRF/SlimeNRF-Development.entitlements) matches Xcode's wildcard vendor grant. Matching dictionaries and runtime descriptor checks still limit the driver to the two SlimeNRF products. Keep the wildcard out of distribution builds.
+The script uses local profiles without requesting portal updates. Xcode signs the driver and the script uses the same certificate for the app, verifies the nested signatures, and writes `.nsh/out/ios-development/DangoFBT.ipa`. The [development USB entitlement](../ios/SlimeNRF/SlimeNRF-Development.entitlements) matches Xcode's wildcard vendor grant. Matching dictionaries and runtime descriptor checks still limit the driver to the two SlimeNRF products. Keep the wildcard out of distribution builds.
+
+`IPADOS_BUILD_NUMBER` defaults to `build` in `nsh.json`. Set it to an integer from 1 to 65535 to override the build shown in About, the app and driver bundle versions, and the build used for update checks. For a `-main.B` preview, the build must equal `B`.
 
 Enable SlimeNRF under **Settings → General → Drivers** or **Settings → Apps → DangoFBT → Drivers**. Connect the receiver and check Home for the individual wireless trackers. During development an older driver can stay loaded across an app install while USB is attached. Disconnect and reconnect the receiver to load the new extension. For direct trackers enable **Trackers over USB** in **Settings → Trackers → Advanced settings** inside DangoFBT.
 
@@ -104,5 +106,7 @@ scripts/package-ipados.sh device
 Setting `IPADOS_ALLOW_DEV_SIGN=1` relaxes `get-task-allow` verification for the host application only. The device-signed DriverKit extension still rejects `get-task-allow` unconditionally. To sign both bundles with development profiles, use the [Local development signing](#local-development-signing) workflow (`scripts/package-ipados.sh development`).
 
 Xcode signs the extension. The script then re-signs the app with its NSH-generated entitlements and verifies the signatures before producing `.nsh/out/ios-device-signed/DangoFBT.ipa`.
+
+Only distribution builds check for updates. Simulator, unsigned device, development, and `IPADOS_ALLOW_DEV_SIGN=1` builds omit the update feed.
 
 Verify each signed variant on hardware. Check disconnect and reconnect, idle reads, suspend and resume, local network permission, and OSCQuery discovery. See [Apple's local network privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
