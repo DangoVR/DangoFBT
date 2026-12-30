@@ -81,6 +81,112 @@ pub(in crate::firmware) fn application_image() -> [u8; 512] {
     block(0x1000, 0, 1, CHIP.application_family())
 }
 
+#[test]
+fn dangofbt_uf2_catalog_round_trips_through_info_batch_and_ota_begin() {
+    use crate::firmware::UnifiedFirmwareHub;
+    use dangofbt_host_core::ProtocolFamily;
+
+    let hub = UnifiedFirmwareHub::new().unwrap();
+    let catalog = hub.catalog();
+    let mut trackers = 0;
+    let mut receivers = 0;
+    for board in catalog.targets() {
+        let Some(identity) = board.board_target.strip_prefix("dangofbt_") else {
+            continue;
+        };
+        let (name, _) = identity.split_once('/').unwrap();
+        let (slot, role, other) = match board.esb_ota_kind.unwrap() {
+            EsbOtaKind::Tracker => {
+                trackers += 1;
+                (1, "tracker", EsbOtaKind::Receiver)
+            }
+            EsbOtaKind::Receiver => {
+                receivers += 1;
+                (RECEIVER_OTA_ID, "receiver", EsbOtaKind::Tracker)
+            }
+        };
+        let id = board.board_target.as_str();
+        assert!(catalog.by_esb(id, other).is_none());
+        let mut assembler = FirmwareInfoAssembler::new(slot);
+        for chunk in info_packets(slot, id, 9, 1) {
+            assembler.push(&chunk);
+        }
+        let mut device = target(slot);
+        device.info = assembler.finish().unwrap();
+        assert_eq!(device.info.board_target, id);
+        assert!(!device.supports(catalog, Bootloader));
+        let filename = format!("dangofbt-{role}-{name}.uf2");
+        assert_eq!(catalog.matching_board_targets(&filename, Application), [id]);
+        let bytes = block(0x1000, 0, 1, board.mcu().unwrap().application_family());
+        let matched = catalog
+            .match_local_files(&[(&filename, &bytes)], Application)
+            .unwrap();
+        assert_eq!(matched, [board]);
+
+        let mut inventory = crate::firmware::Inventory::default();
+        inventory.radio(catalog, device, ProtocolFamily::SlimeNrfCustom);
+        let candidate = inventory.snapshots().pop().unwrap();
+        *hub.inventory.lock().unwrap() = inventory;
+        assert_eq!(candidate.board_id.as_deref(), Some(id));
+        let staged = hub
+            .stage_image(&candidate, &filename, bytes.to_vec())
+            .unwrap();
+        assert!(hub.discard_image(&staged));
+    }
+    assert_eq!((trackers, receivers), (32, 16));
+}
+
+#[test]
+fn dangofbt_radio_staging_keeps_wiring_role_and_open_dfu_distinct() {
+    let catalog = BoardCatalog::load().unwrap();
+    let mut tracker = target(1);
+    tracker.info.board_target = "dangofbt_promicro_spi/nrf52840/uf2".into();
+    let bytes = application_image();
+    for name in [
+        "dangofbt-tracker-promicro_i2c.uf2",
+        "dangofbt-tracker-promicro_default_spi.uf2",
+        "dangofbt-receiver-promicro_spi.uf2",
+        "dangofbt-tracker-promicro_spi-pro.uf2",
+        "SlimeNRF_ProMicro_StackedSmol_Tracker_SPI.uf2",
+    ] {
+        assert!(prepare(&catalog, tracker.clone(), Application, name, &bytes).is_err());
+    }
+    for (loader, base) in [(OPEN_DFU, 0x1000), (UF2, 0x2000), (MCU_BOOT, 0)] {
+        let mut wrong = tracker.clone();
+        wrong.info.bootloader_type = loader;
+        wrong.info.flash_base = base;
+        assert!(!wrong.supports(&catalog, Application));
+    }
+    let mut receiver = target(RECEIVER_OTA_ID);
+    let hex = b":03100000616263C7\n:00000001FF\n";
+    for name in [
+        "dangofbt-receiver-holyiot_21017.hex",
+        "SlimeNRF_Holyiot_Dongle_Receiver-261230 (2).hex",
+    ] {
+        assert!(prepare(&catalog, receiver.clone(), Application, name, hex).is_err());
+        assert!(
+            catalog
+                .match_local_files(&[(name, hex)], Application)
+                .is_err()
+        );
+    }
+    receiver.info.board_target = "dangofbt_holyiot_21017/nrf52840/opendfu".into();
+    receiver.info.bootloader_type = OPEN_DFU;
+    assert!(matches!(
+        receiver_update_support(Some(&receiver.info)),
+        ReceiverUpdateSupport::WiredOnly {
+            kind: BootloaderDeviceKind::OpenDfu,
+            ..
+        }
+    ));
+    assert!(!receiver.supports(&catalog, Application));
+    receiver.info.bootloader_type = UF2;
+    for suffix in ["opendfu", "uf2"] {
+        receiver.info.board_target = format!("dangofbt_holyiot_21017/nrf52840/{suffix}");
+        assert!(!receiver.supports(&catalog, Application));
+    }
+}
+
 fn application(slot: u8) -> EsbUpdate {
     let bytes = application_image();
     prepare(

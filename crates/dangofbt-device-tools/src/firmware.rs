@@ -214,10 +214,11 @@ impl UnifiedFirmwareHub {
                     .iter()
                     .find(|target| Some(target.name.as_str()) == candidate.board_id.as_deref())
                     .ok_or(DeviceActionError::Unsupported)?;
-                if self
-                    .catalog
-                    .targets()
-                    .any(|board| board.matches_filename(name))
+                if (board_catalog::dangofbt_filename(name) && !target.matches_filename(name))
+                    || self
+                        .catalog
+                        .targets()
+                        .any(|board| board.matches_filename(name))
                 {
                     return Err(invalid(
                         "the selected file belongs to another board, not Holyiot",
@@ -244,12 +245,13 @@ impl UnifiedFirmwareHub {
     ) -> Result<(), DeviceActionError> {
         if self
             .catalog
-            .by_board_id(board_id)
+            .uf2_applications(board_id)
             .any(|board| board.matches_filename(name))
         {
             return Ok(());
         }
         if method == FirmwareMethod::Uf2Batch
+            || board_catalog::dangofbt_filename(name)
             || self
                 .catalog
                 .targets()

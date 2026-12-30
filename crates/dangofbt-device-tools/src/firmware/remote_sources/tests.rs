@@ -33,6 +33,43 @@ fn application_release_selection_excludes_old_draft_and_non_firmware_assets() {
 }
 
 #[test]
+fn dangofbt_release_assets_select_exact_radio_or_wired_destinations() {
+    let catalog = BoardCatalog::load().unwrap();
+    let assets = [
+        "dangofbt-receiver-holyiot_21017.hex",
+        "dangofbt-receiver-sk_cheesecake_recv33-261230.uf2",
+        "dangofbt-tracker-sk_cheesecake_p10.uf2",
+    ]
+    .map(|name| {
+        json!({"name":name, "size":512, "browser_download_url":format!("https://github.com/org/project/releases/download/261230/{name}")})
+    });
+    let releases = json!([{
+        "id": 42, "tag_name":"261230", "html_url":"https://github.com/org/project",
+        "assets": assets
+    }]);
+    let versions = versions(&repo(), SourceChannel::Release, |_| {
+        Ok(serde_json::to_vec(&releases).unwrap())
+    })
+    .unwrap();
+    let files = artifacts(&repo(), &versions[0], |_| {
+        Ok(serde_json::to_vec(&assets).unwrap())
+    })
+    .unwrap();
+    let selected: Vec<_> = files
+        .iter()
+        .flat_map(|file| catalog.matching_board_targets(file.name(), file.kind()))
+        .collect();
+    assert_eq!(
+        selected,
+        [
+            "holyiot-21017",
+            "dangofbt_sk_cheesecake_recv33/nrf52833/uf2",
+            "dangofbt_sk_cheesecake_p10/nrf52840/uf2",
+        ]
+    );
+}
+
+#[test]
 fn bootloader_release_selects_only_no_softdevice_updaters() {
     let updater = "update-board_bootloader-0.11.1-slimenrf_nosd.uf2";
     let assets = [

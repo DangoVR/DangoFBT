@@ -49,6 +49,7 @@ legacy_targets:
 opendfu_targets:
   - name: holyiot-21017
     firmware: SlimeNRF_Holyiot_Dongle_Receiver.hex
+    firmware_aliases: [dangofbt-receiver-holyiot_21017.hex]
     hw_version: 52
     app_version: 1
     sd_req: "0x00"
@@ -380,3 +381,231 @@ application_targets:
     esb_ota_kind: receiver
     firmware: SlimeNRF_Estenova_Receiver.uf2
     firmware_aliases: [SlimeNRF_Estenova_Receiver.uf2, SlimeNRF_Estenova_Receiver_DataCollect_CDC.uf2]
+
+  dangofbt_sk_cheesecake_p10/nrf52840/uf2:
+    name: dangofbt_sk_cheesecake_p10/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-sk_cheesecake_p10.uf2
+    uf2_application_id: nRF52840-SK-Cheesecake-P10
+  dangofbt_sk_cheesecake_p00/nrf52840/uf2:
+    name: dangofbt_sk_cheesecake_p00/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-sk_cheesecake_p00.uf2
+    uf2_application_id: nRF52840-SK-Cheesecake-P00
+  dangofbt_promicro_spi/nrf52840/uf2:
+    name: dangofbt_promicro_spi/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_spi.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_i2c/nrf52840/uf2:
+    name: dangofbt_promicro_i2c/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_i2c.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_default_spi/nrf52840/uf2:
+    name: dangofbt_promicro_default_spi/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_default_spi.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_default_i2c/nrf52840/uf2:
+    name: dangofbt_promicro_default_i2c/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_default_i2c.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_lwkj_icm45v1/nrf52840/uf2:
+    name: dangofbt_promicro_lwkj_icm45v1/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_lwkj_icm45v1.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_601n1/nrf52840/uf2:
+    name: dangofbt_promicro_601n1/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_601n1.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_promicro_smspi/nrf52840/uf2:
+    name: dangofbt_promicro_smspi/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-promicro_smspi.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_chrysalis/nrf52840/uf2:
+    name: dangofbt_chrysalis/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-chrysalis.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_styria_mini_spi/nrf52840/uf2:
+    name: dangofbt_styria_mini_spi/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-styria_mini_spi.uf2
+    uf2_application_id: slimevr-styria-mini
+  dangofbt_styria_mini_i2c/nrf52840/uf2:
+    name: dangofbt_styria_mini_i2c/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-styria_mini_i2c.uf2
+    uf2_application_id: slimevr-styria-mini
+  dangofbt_aero_tracker/nrf52840/uf2:
+    name: dangofbt_aero_tracker/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-aero_tracker.uf2
+    uf2_application_id: slimevr-tracker-aerotracker
+  dangofbt_aero_pro/nrf52840/uf2:
+    name: dangofbt_aero_pro/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-aero_pro.uf2
+    uf2_application_id: slimevr-tracker-aerotracker-pro
+  dangofbt_aero_ultra/nrf52840/uf2:
+    name: dangofbt_aero_ultra/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-aero_ultra.uf2
+    uf2_application_id: slimevr-tracker-aerotracker-ultra
+  dangofbt_estmini/nrf52840/uf2:
+    name: dangofbt_estmini/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-estmini.uf2
+  dangofbt_foxsmol40/nrf52840/uf2:
+    name: dangofbt_foxsmol40/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-foxsmol40.uf2
+  dangofbt_foxsmolv1_spi/nrf52840/uf2:
+    name: dangofbt_foxsmolv1_spi/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-foxsmolv1_spi.uf2
+  dangofbt_foxsnackeco/nrf52840/uf2:
+    name: dangofbt_foxsnackeco/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-foxsnackeco.uf2
+  dangofbt_foxsnacklite/nrf52840/uf2:
+    name: dangofbt_foxsnacklite/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-foxsnacklite.uf2
+    uf2_application_id: FoxSnackLite-v2
+  dangofbt_foxsnacklitev3/nrf52840/uf2:
+    name: dangofbt_foxsnacklitev3/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-foxsnacklitev3.uf2
+    uf2_application_id: FoxSnack-v3
+  dangofbt_xiao_ble/nrf52840/uf2:
+    name: dangofbt_xiao_ble/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-xiao_ble.uf2
+    uf2_application_id: nRF52840-SeeedXiao-v1
+  dangofbt_xiao_ble_sense/nrf52840/uf2:
+    name: dangofbt_xiao_ble_sense/nrf52840/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-xiao_ble_sense.uf2
+    uf2_application_id: nRF52840-SeeedXiaoSense-v1
+  dangofbt_dawn_tracker_mini/nrf52833/uf2:
+    name: dangofbt_dawn_tracker_mini/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-dawn_tracker_mini.uf2
+    uf2_application_id: dawn-tracker-mini
+  dangofbt_nekonya_tracker/nrf52833/uf2:
+    name: dangofbt_nekonya_tracker/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-nekonya_tracker.uf2
+    uf2_application_id: nekonya-tracker
+  dangofbt_paper_smol_v1/nrf52833/uf2:
+    name: dangofbt_paper_smol_v1/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-paper_smol_v1.uf2
+  dangofbt_mochi/nrf52833/uf2:
+    name: dangofbt_mochi/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-mochi.uf2
+    uf2_application_id: mochi
+  dangofbt_kawazu/nrf52833/uf2:
+    name: dangofbt_kawazu/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-kawazu.uf2
+    uf2_application_id: Kawazu
+  dangofbt_miro/nrf52833/uf2:
+    name: dangofbt_miro/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-miro.uf2
+    uf2_application_id: nRF52833-spiro-miro
+  dangofbt_microslime/nrf52833/uf2:
+    name: dangofbt_microslime/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-microslime.uf2
+  dangofbt_nini_slimevr/nrf52833/uf2:
+    name: dangofbt_nini_slimevr/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-nini_slimevr.uf2
+  dangofbt_nini_slimevr_lsm/nrf52833/uf2:
+    name: dangofbt_nini_slimevr_lsm/nrf52833/uf2
+    esb_ota_kind: tracker
+    firmware: dangofbt-tracker-nini_slimevr_lsm.uf2
+
+  dangofbt_sk_cheesecake_recv33/nrf52833/uf2:
+    name: dangofbt_sk_cheesecake_recv33/nrf52833/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-sk_cheesecake_recv33.uf2
+    uf2_application_id: nRF52833-sorakage-Cheesecake-R33
+  dangofbt_foxdongle33/nrf52833/uf2:
+    name: dangofbt_foxdongle33/nrf52833/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-foxdongle33.uf2
+    uf2_application_id: FoxDobgle33-v1
+  dangofbt_dawnrx_2/nrf52833/uf2:
+    name: dangofbt_dawnrx_2/nrf52833/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-dawnrx_2.uf2
+  dangofbt_nekonya_receiver/nrf52833/uf2:
+    name: dangofbt_nekonya_receiver/nrf52833/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-nekonya_receiver.uf2
+    uf2_application_id: nekonya-receiver
+  dangofbt_butterfly_p1/nrf52833/uf2:
+    name: dangofbt_butterfly_p1/nrf52833/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-butterfly_p1.uf2
+    uf2_application_id: slimevr-receiver-p1
+  dangofbt_promicro_receiver/nrf52840/uf2:
+    name: dangofbt_promicro_receiver/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-promicro_receiver.uf2
+    uf2_application_id: nRF52840-SlimeNRFTracker-ProMicro
+  dangofbt_styria_r1/nrf52840/uf2:
+    name: dangofbt_styria_r1/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-styria_r1.uf2
+    uf2_application_id: slimevr-styria-receiver-r1
+  dangofbt_aerorx_r1/nrf52840/uf2:
+    name: dangofbt_aerorx_r1/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-aerorx_r1.uf2
+    uf2_application_id: slimevr-aerorx-receiver-r1
+  dangofbt_estenova_r1/nrf52840/uf2:
+    name: dangofbt_estenova_r1/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-estenova_r1.uf2
+  dangofbt_foxdongle/nrf52840/uf2:
+    name: dangofbt_foxdongle/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-foxdongle.uf2
+  dangofbt_foxdongleneo/nrf52840/uf2:
+    name: dangofbt_foxdongleneo/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-foxdongleneo.uf2
+    uf2_application_id: FoxDongleNEO-v1
+  dangofbt_foxpromicro_rfek/nrf52840/uf2:
+    name: dangofbt_foxpromicro_rfek/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-foxpromicro_rfek.uf2
+  dangofbt_etee_dongle/nrf52840/uf2:
+    name: dangofbt_etee_dongle/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-etee_dongle.uf2
+    uf2_application_id: nRF52840-SlimeNRFReceiver-eteeDongle
+  dangofbt_xiao_ble_receiver/nrf52840/uf2:
+    name: dangofbt_xiao_ble_receiver/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-xiao_ble_receiver.uf2
+    uf2_application_id: nRF52840-SeeedXiao-v1
+  dangofbt_nrf52840dongle_receiver/nrf52840/uf2:
+    name: dangofbt_nrf52840dongle_receiver/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-nrf52840dongle_receiver.uf2
+  dangofbt_nrf52840dk_receiver/nrf52840/uf2:
+    name: dangofbt_nrf52840dk_receiver/nrf52840/uf2
+    esb_ota_kind: receiver
+    firmware: dangofbt-receiver-nrf52840dk_receiver.uf2

@@ -72,6 +72,47 @@ fn updater(board: &str) -> Arc<[u8]> {
 }
 
 #[test]
+fn dangofbt_wired_names_require_the_physical_board_without_granting_an_updater() {
+    use crate::firmware::{FirmwareMethod, UnifiedFirmwareHub};
+
+    let hub = UnifiedFirmwareHub::new().unwrap();
+    for target in hub.catalog().targets() {
+        if let Some(id) = &target.uf2_application_id {
+            let physical = hub.catalog().by_board_id(id).next().unwrap();
+            assert_eq!(physical.mcu(), target.mcu(), "{id}");
+            assert!(!target.accepts_bootloader_id(id));
+        }
+    }
+    for method in [FirmwareMethod::Uf2Single, FirmwareMethod::Uf2Batch] {
+        for (id, filename) in [
+            (
+                "nRF52840-SK-Cheesecake-P10",
+                "dangofbt-tracker-sk_cheesecake_p10.uf2",
+            ),
+            (
+                "nRF52833-sorakage-Cheesecake-R33",
+                "dangofbt-receiver-sk_cheesecake_recv33-261230.uf2",
+            ),
+            (
+                "nRF52840-SlimeNRFTracker-ProMicro",
+                "dangofbt-tracker-promicro_default_spi.uf2",
+            ),
+            ("slimevr-receiver-p1", "dangofbt-receiver-butterfly_p1.uf2"),
+        ] {
+            hub.check_uf2_name(id, filename, method).unwrap();
+            assert!(hub.check_uf2_name(BOARD, filename, method).is_err());
+        }
+        for filename in [
+            "dangofbt-tracker-unknown.uf2",
+            "dangofbt-receiver-holyiot_21017.uf2",
+            "dangofbt-receiver-foxdongle.uf2",
+        ] {
+            assert!(hub.check_uf2_name(BOARD, filename, method).is_err());
+        }
+    }
+}
+
+#[test]
 fn info_requires_one_unambiguous_nonempty_board_id() {
     assert_eq!(
         parse_board_id(b"Model: A\r\n board-id : X-Y \r\n"),

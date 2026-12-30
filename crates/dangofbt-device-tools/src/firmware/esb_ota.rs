@@ -147,6 +147,11 @@ fn board_for<'a>(
         }
         .ok_or("No matching ESB board and role for this update")?;
     let chip = board.mcu().ok_or("Unknown nRF52 MCU")?;
+    if board.board_target.starts_with("dangofbt_")
+        && (info.bootloader_type != UF2 || info.flash_base != 0x1000)
+    {
+        return Err("DangoFBT radio updates require UF2 at application base 0x1000");
+    }
     match info.bootloader_type {
         MCU_BOOT if info.flash_base == 0 => (),
         0 | UF2
@@ -303,16 +308,20 @@ pub fn prepare(
         FirmwareUpdateKind::Application => {
             let filename = name.rsplit(['/', '\\']).next().unwrap_or(name);
             let xiao = target.tracker.is_some() && info.board_target == "xiao_ble/nrf52840";
-            if catalog.targets().any(|hint| {
-                hint.matches_filename(filename)
-                    && (hint.esb_ota_kind != board.esb_ota_kind
-                        || (hint.board_target != board.board_target
-                            && !(xiao && hint.board_id == board.board_id)))
-            }) || catalog
-                .opendfu_targets
-                .iter()
-                .any(|hint| hint.firmware.eq_ignore_ascii_case(filename))
-            {
+            let mismatch = if super::board_catalog::dangofbt_filename(filename) {
+                !board.matches_filename(filename)
+            } else {
+                catalog.targets().any(|hint| {
+                    hint.matches_filename(filename)
+                        && (hint.esb_ota_kind != board.esb_ota_kind
+                            || (hint.board_target != board.board_target
+                                && !(xiao && hint.board_id == board.board_id)))
+                }) || catalog
+                    .opendfu_targets
+                    .iter()
+                    .any(|hint| hint.matches_filename(filename))
+            };
+            if mismatch {
                 return Err(invalid(format!(
                     "{filename} is for a different board or ESB role"
                 )));

@@ -18,6 +18,16 @@ const CATALOG: &str = include_str!("../../resources/board_catalog.yaml");
 const XIAO: &str = "nRF52840-SeeedXiao-v1";
 const PROMICRO: &str = "nRF52840-SlimeNRFTracker-ProMicro";
 
+#[cfg(any(feature = "slimenrf", feature = "uf2", feature = "opendfu"))]
+pub(super) fn dangofbt_filename(name: &str) -> bool {
+    ["dangofbt-tracker-", "dangofbt-receiver-"]
+        .iter()
+        .any(|prefix| {
+            name.get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        })
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum EsbOtaKind {
@@ -54,6 +64,8 @@ pub struct RemoteFirmware {
 pub struct OpenDfuTarget {
     pub name: String,
     pub firmware: String,
+    #[serde(default)]
+    pub firmware_aliases: Vec<String>,
     pub hw_version: u32,
     pub app_version: u32,
     #[serde(deserialize_with = "sd_req")]
@@ -85,6 +97,7 @@ impl OpenDfuTarget {
 pub struct BoardTarget {
     #[serde(skip)]
     pub board_id: Option<String>,
+    pub uf2_application_id: Option<String>,
     #[serde(default, rename = "name")]
     pub board_target: String,
     pub esb_ota_kind: Option<EsbOtaKind>,
@@ -198,6 +211,7 @@ impl BoardCatalog {
                     firmware: None,
                     firmware_aliases: Vec::new(),
                     board_id: parent.board_id.clone(),
+                    uf2_application_id: None,
                     bootloader_board: parent.bootloader_board.clone(),
                     bootloader_mcu: parent.bootloader_mcu.clone(),
                 });
@@ -248,6 +262,11 @@ impl BoardCatalog {
                     for target in self.targets().filter(|t| t.matches_parts(stem, ext)) {
                         add(&target.board_target);
                     }
+                    for target in &self.opendfu_targets {
+                        if target.matches_parts(stem, ext) {
+                            add(&target.name);
+                        }
+                    }
                 }
             }
             FirmwareUpdateKind::Bootloader => {
@@ -265,6 +284,18 @@ impl BoardCatalog {
             }
         }
         matches
+    }
+
+    #[cfg(feature = "uf2")]
+    pub(super) fn uf2_applications<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Iterator<Item = &'a BoardTarget> {
+        self.targets.iter().filter(move |target| {
+            (target.board_id.as_deref() == Some(id)
+                || target.uf2_application_id.as_deref() == Some(id))
+                && (target.firmware.is_some() || !target.firmware_aliases.is_empty())
+        })
     }
 
     pub fn by_board_id<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a BoardTarget> {

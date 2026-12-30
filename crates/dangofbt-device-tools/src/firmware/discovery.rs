@@ -240,11 +240,11 @@ impl Inventory {
     #[cfg(feature = "uf2")]
     fn volumes(&mut self, catalog: &super::BoardCatalog) -> Result<(), DeviceActionError> {
         for volume in super::uf2::discover()? {
-            let mut boards = catalog.by_board_id(volume.board_id()).peekable();
-            let Some(first) = boards.peek() else { continue };
+            let Some(first) = catalog.by_board_id(volume.board_id()).next() else {
+                continue;
+            };
             let bootloader = first.bootloader_board.is_some();
-            let application =
-                boards.any(|board| board.firmware.is_some() || !board.firmware_aliases.is_empty());
+            let application = catalog.uf2_applications(volume.board_id()).next().is_some();
             for (kind, supported) in [
                 (FirmwareUpdateKind::Application, application),
                 (FirmwareUpdateKind::Bootloader, bootloader),
@@ -278,8 +278,12 @@ impl Inventory {
     }
 
     #[cfg(feature = "opendfu")]
-    fn ports(&mut self, catalog: &super::BoardCatalog) -> Result<(), DeviceActionError> {
-        for port in super::opendfu::discover()? {
+    pub(super) fn ports(
+        &mut self,
+        catalog: &super::BoardCatalog,
+        ports: &[super::opendfu::OpenDfuPort],
+    ) {
+        for port in ports {
             for target in &catalog.opendfu_targets {
                 self.0.push((
                     FirmwareCandidateSnapshot {
@@ -301,7 +305,6 @@ impl Inventory {
                 ));
             }
         }
-        Ok(())
     }
 
     pub(super) fn snapshots(&self) -> Vec<FirmwareCandidateSnapshot> {
@@ -446,8 +449,9 @@ impl UnifiedFirmwareHub {
             error = Some(err);
         }
         #[cfg(feature = "opendfu")]
-        if let Err(err) = inventory.ports(self.catalog) {
-            error = Some(err);
+        match super::opendfu::discover() {
+            Ok(ports) => inventory.ports(self.catalog, &ports),
+            Err(err) => error = Some(err),
         }
         #[cfg(feature = "slimenrf")]
         if let Some(routes) = &self.receivers {

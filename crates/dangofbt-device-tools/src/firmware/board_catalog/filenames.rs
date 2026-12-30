@@ -1,4 +1,4 @@
-use super::BoardTarget;
+use super::{BoardTarget, OpenDfuTarget};
 
 fn digits(value: &str) -> bool {
     !value.is_empty()
@@ -39,8 +39,18 @@ fn parts(name: &str) -> Option<(&str, Option<&str>)> {
 
 pub(super) fn artifact_parts(name: &str) -> Option<(&str, Option<&str>)> {
     let (stem, ext) = parts(name)?;
-    if ext.is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
-        return parts(stem);
+    let (name, stem, ext) = if ext.is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
+        let (base, suffix) = parts(stem)?;
+        (stem, base, suffix)
+    } else {
+        (name, stem, ext)
+    };
+    if ext.is_some_and(|ext| {
+        !["uf2", "hex", "bin"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    }) {
+        return Some((name, None));
     }
     Some((stem, ext))
 }
@@ -80,6 +90,27 @@ fn matches_stem(alias: &str, stem: &str) -> bool {
             || stem[alias.len()..]
                 .strip_prefix(['-', '_'])
                 .is_some_and(release_version))
+}
+
+impl OpenDfuTarget {
+    #[cfg(any(feature = "slimenrf", feature = "opendfu"))]
+    pub(in crate::firmware) fn matches_filename(&self, name: &str) -> bool {
+        let Some((stem, Some(ext))) = parts(name) else {
+            return false;
+        };
+        self.matches_parts(stem, Some(ext))
+    }
+
+    pub(super) fn matches_parts(&self, stem: &str, ext: Option<&str>) -> bool {
+        std::iter::once(&self.firmware)
+            .chain(&self.firmware_aliases)
+            .any(|alias| {
+                alias.rsplit_once('.').is_some_and(|(base, expected)| {
+                    ext.is_none_or(|ext| expected.eq_ignore_ascii_case(ext))
+                        && matches_stem(base, stem)
+                })
+            })
+    }
 }
 
 impl BoardTarget {
@@ -214,6 +245,47 @@ mod tests {
                 .targets()
                 .any(|t| t.matches_filename("Styria_Mini_Tracker.zip"))
         );
+    }
+
+    #[test]
+    fn dangofbt_artifacts_keep_open_dfu_separate_from_radio_applications() {
+        let catalog = BoardCatalog::load().unwrap();
+        for filename in [
+            "SlimeNRF_Holyiot_Dongle_Receiver.hex",
+            "dangofbt-receiver-holyiot_21017.hex",
+            "dangofbt-receiver-holyiot_21017-261230 (2).hex",
+            "dangofbt-receiver-holyiot_21017.hex.zip",
+        ] {
+            assert_eq!(
+                catalog.matching_board_targets(filename, Application),
+                ["holyiot-21017"]
+            );
+        }
+        for filename in [
+            "dangofbt-tracker-promicro_spi.uf2",
+            "dangofbt-tracker-promicro_spi-v1.2.3-beta.1.uf2",
+            "dangofbt-tracker-promicro_spi-v1.2.3.zip",
+            "dangofbt-tracker-promicro_spi",
+        ] {
+            assert_eq!(
+                catalog.matching_board_targets(filename, Application),
+                ["dangofbt_promicro_spi/nrf52840/uf2"]
+            );
+        }
+        for filename in [
+            "dangofbt-tracker-promicro_spi_i2c.uf2",
+            "dangofbt-receiver-promicro_spi.uf2",
+            "dangofbt-receiver-holyiot_21017.uf2",
+            "dangofbt-tracker-holyiot_21017.hex",
+            "dangofbt-receiver-sk_cheesecake_recv33.hex.zip",
+        ] {
+            assert!(
+                catalog
+                    .matching_board_targets(filename, Application)
+                    .is_empty(),
+                "{filename}"
+            );
+        }
     }
 
     #[test]

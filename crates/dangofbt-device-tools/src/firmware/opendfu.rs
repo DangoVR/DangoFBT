@@ -275,6 +275,43 @@ mod tests {
     use super::{OpenDfuPort, bootloader_name, still_present, unique_ports, usb_identity};
 
     #[test]
+    fn holyiot_stages_both_hex_names_on_one_wired_candidate() {
+        let hub = crate::firmware::UnifiedFirmwareHub::new().unwrap();
+        let mut inventory = hub.inventory.lock().unwrap();
+        inventory.ports(
+            hub.catalog(),
+            &[OpenDfuPort {
+                path: "COM10".into(),
+                identity: "usb:holyiot".into(),
+                product: Some("Open DFU Bootloader".into()),
+                interface: None,
+            }],
+        );
+        let candidates = inventory.snapshots();
+        drop(inventory);
+        assert_eq!(candidates.len(), 1);
+        let candidate = &candidates[0];
+        assert_eq!(candidate.board_id.as_deref(), Some("holyiot-21017"));
+        let hex = b":03100000616263C7\n:00000001FF\n";
+        for name in [
+            "SlimeNRF_Holyiot_Dongle_Receiver.hex",
+            "dangofbt-receiver-holyiot_21017.hex",
+            "dangofbt-receiver-holyiot_21017-261230 (2).hex",
+        ] {
+            let staged = hub.stage_image(candidate, name, hex.to_vec()).unwrap();
+            assert!(hub.discard_image(&staged));
+        }
+        for name in [
+            "dangofbt-tracker-holyiot_21017.hex",
+            "dangofbt-receiver-holyiot_21017.uf2",
+            "dangofbt-receiver-foxdongle.hex",
+            "SlimeNRF_nRF52840dk_Receiver.hex",
+        ] {
+            assert!(hub.stage_image(candidate, name, hex.to_vec()).is_err());
+        }
+    }
+
+    #[test]
     fn holyiot_hex_is_never_relocated_and_secure_packages_must_match_the_init_packet() {
         let catalog = crate::firmware::BoardCatalog::load().unwrap();
         let target = &catalog.opendfu_targets[0];
