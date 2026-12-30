@@ -240,6 +240,7 @@ navbar-connect_trackers = Poveži tragače
 bvh-start_recording = Snimi BVH
 bvh-stop_recording = Spremi BVH snimku
 bvh-recording = Snimanje...
+bvh-open_error = Nije moguće otvoriti BVH datoteku. Provjeri putanju i dozvole za pisanje.
 bvh-save_title = Spremi BVH snimku
 
 ## Motion recording and playback

@@ -240,6 +240,7 @@ navbar-connect_trackers = 트래커 연결
 bvh-start_recording = BVH 기록
 bvh-stop_recording = BVH 녹화 저장
 bvh-recording = 기록중...
+bvh-open_error = BVH 파일을 열 수 없습니다. 저장 경로와 쓰기 권한을 확인하세요.
 bvh-save_title = BVH 녹화 저장
 
 ## Motion recording and playback

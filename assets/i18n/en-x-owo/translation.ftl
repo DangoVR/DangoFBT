@@ -240,6 +240,7 @@ navbar-connect_trackers = Connect Twackews
 bvh-start_recording = wecowd bvh
 bvh-stop_recording = Save BVH wecowding
 bvh-recording = wecowding...
+bvh-open_error = Can’t open da BVH fiwe. Check da path and wwite pewmissions.
 bvh-save_title = Save BVH wecowding
 
 ## Motion recording and playback

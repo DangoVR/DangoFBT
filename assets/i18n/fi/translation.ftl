@@ -240,6 +240,7 @@ navbar-connect_trackers = Yhdistä jäljittimet
 bvh-start_recording = Tallenna BVH
 bvh-stop_recording = Tallenna BVH-nauhoite
 bvh-recording = Tallennetaan...
+bvh-open_error = BVH-tiedostoa ei voi avata. Tarkista tiedostopolku ja kirjoitusoikeudet.
 bvh-save_title = Tallenna BVH-nauhoite
 
 ## Motion recording and playback

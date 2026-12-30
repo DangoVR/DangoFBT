@@ -222,6 +222,7 @@ navbar-connect_trackers = トラッカーを接続
 bvh-start_recording = BVHレコーディング
 bvh-stop_recording = BVH キャプチャを保存
 bvh-recording = レコーディング中...
+bvh-open_error = BVH ファイルを開けません。保存先のパスと書き込み権限を確認してください。
 bvh-save_title = BVH キャプチャを保存
 
 ## Motion recording and playback

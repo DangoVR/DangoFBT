@@ -240,6 +240,7 @@ navbar-connect_trackers = Tilslut trackere
 bvh-start_recording = Optag BVH
 bvh-stop_recording = Gem BVH-optagelse
 bvh-recording = Optager...
+bvh-open_error = Kan ikke åbne BVH-filen. Kontrollér stien og skrivetilladelserne.
 bvh-save_title = Gem BVH-optagelse
 
 ## Motion recording and playback

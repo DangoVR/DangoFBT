@@ -239,6 +239,7 @@ navbar-connect_trackers = Verbind Trackers
 bvh-start_recording = BVH opnemen
 bvh-stop_recording = Sla BVH-opname op
 bvh-recording = Opname bezig...
+bvh-open_error = Kan het BVH-bestand niet openen. Controleer het pad en de schrijfrechten.
 bvh-save_title = Sla BVH-opname op
 
 ## Motion recording and playback

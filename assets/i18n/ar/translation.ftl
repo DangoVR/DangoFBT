@@ -239,6 +239,7 @@ navbar-connect_trackers = توصيل المتتبّعات
 bvh-start_recording = سجل بي في ايتش
 bvh-stop_recording = حفظ تسجيل BVH
 bvh-recording = تسجيل...
+bvh-open_error = تعذّر فتح ملف BVH. تحقّق من مسار الحفظ وأذونات الكتابة.
 bvh-save_title = حفظ تسجيل BVH
 
 ## Motion recording and playback

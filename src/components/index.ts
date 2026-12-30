@@ -1,5 +1,6 @@
 export * from "./AnnouncementCenterDialog";
 export * from "./AppUpdateDialog";
+export * from "./BvhRecording";
 export * from "./GloveCalibration";
 export * from "./MountingMethodPicker";
 export * from "./ResetActionBar";

@@ -240,6 +240,7 @@ navbar-connect_trackers = Conectar Trackers
 bvh-start_recording = Grabar BVH
 bvh-stop_recording = Guardar grabación BVH
 bvh-recording = Grabando...
+bvh-open_error = No se puede abrir el archivo BVH. Revisa la ruta y los permisos de escritura.
 bvh-save_title = Guardar grabación BVH
 
 ## Motion recording and playback

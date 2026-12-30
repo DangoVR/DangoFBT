@@ -239,6 +239,7 @@ navbar-connect_trackers = Takipçileri Bağla
 bvh-start_recording = BVH Kaydet
 bvh-stop_recording = BVH kaydını kaydet
 bvh-recording = Kaydediliyor
+bvh-open_error = BVH dosyası açılamıyor. Dosya yolunu ve yazma izinlerini kontrol edin.
 bvh-save_title = BVH kaydını kaydet
 
 ## Motion recording and playback

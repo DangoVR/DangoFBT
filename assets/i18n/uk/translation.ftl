@@ -239,6 +239,7 @@ navbar-connect_trackers = Підключити трекери
 bvh-start_recording = Запис BVH
 bvh-stop_recording = Зберегти запис BVH
 bvh-recording = Запис...
+bvh-open_error = Не вдалося відкрити файл BVH. Перевірте шлях до файлу та права на запис.
 bvh-save_title = Зберегти запис BVH
 
 ## Motion recording and playback

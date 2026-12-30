@@ -240,6 +240,7 @@ navbar-connect_trackers = Připojte Trackery
 bvh-start_recording = Nahrát BVH
 bvh-stop_recording = Uložit BVH záznam
 bvh-recording = Nahrávání...
+bvh-open_error = Soubor BVH nelze otevřít. Zkontrolujte cestu a oprávnění k zápisu.
 bvh-save_title = Uložit BVH záznam
 
 ## Motion recording and playback

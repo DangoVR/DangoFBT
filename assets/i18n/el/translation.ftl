@@ -240,6 +240,7 @@ navbar-connect_trackers = Σύνδεση ανιχνευτών
 bvh-start_recording = Εγγραφή BVH
 bvh-stop_recording = Αποθήκευση εγγραφής BVH
 bvh-recording = Γίνεται εγγραφή...
+bvh-open_error = Δεν είναι δυνατό το άνοιγμα του αρχείου BVH. Ελέγξτε τη διαδρομή και τα δικαιώματα εγγραφής.
 bvh-save_title = Αποθήκευση εγγραφής BVH
 
 ## Motion recording and playback

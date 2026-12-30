@@ -240,6 +240,7 @@ navbar-connect_trackers = Kết nối tracker
 bvh-start_recording = Ghi BVH
 bvh-stop_recording = Lưu bản ghi BVH
 bvh-recording = Đang ghi...
+bvh-open_error = Không thể mở tệp BVH. Hãy kiểm tra đường dẫn và quyền ghi.
 bvh-save_title = Lưu bản ghi BVH
 
 ## Motion recording and playback

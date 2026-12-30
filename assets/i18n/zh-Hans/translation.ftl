@@ -240,6 +240,7 @@ navbar-connect_trackers = 连接追踪器
 bvh-start_recording = 录制 BVH 文件
 bvh-stop_recording = 保存 BVH 记录
 bvh-recording = 录制中...
+bvh-open_error = 无法打开 BVH 文件。请检查保存路径和写入权限。
 bvh-save_title = 保存 BVH 记录
 
 ## Motion recording and playback

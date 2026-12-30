@@ -238,6 +238,7 @@ navbar-connect_trackers = 連接追蹤器
 bvh-start_recording = 錄製 BVH 檔案
 bvh-stop_recording = 儲存 BVH 紀錄
 bvh-recording = 錄製中…
+bvh-open_error = 無法開啟 BVH 檔案。請檢查儲存路徑和寫入權限。
 bvh-save_title = 儲存 BVH 紀錄
 
 ## Motion recording and playback

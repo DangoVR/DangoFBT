@@ -240,6 +240,7 @@ navbar-connect_trackers = חיבור גששים
 bvh-start_recording = הקלטת BVH
 bvh-stop_recording = שמירת הקלטת BVH
 bvh-recording = מקליט...
+bvh-open_error = לא ניתן לפתוח את קובץ ה־BVH. בדקו את הנתיב ואת הרשאות הכתיבה.
 bvh-save_title = שמירת הקלטת BVH
 
 ## Motion recording and playback

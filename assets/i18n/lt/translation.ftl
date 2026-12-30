@@ -241,6 +241,7 @@ navbar-connect_trackers = Prijungti sekiklius
 bvh-start_recording = Įrašyti BVH
 bvh-stop_recording = Išsaugoti BVH įrašą
 bvh-recording = Įrašoma...
+bvh-open_error = Nepavyko atverti BVH failo. Patikrinkite failo kelią ir rašymo teises.
 bvh-save_title = Išsaugoti BVH įrašą
 
 ## Motion recording and playback

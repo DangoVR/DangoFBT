@@ -240,6 +240,7 @@ navbar-connect_trackers = Anslut spårare
 bvh-start_recording = Spela in BVH-rekord
 bvh-stop_recording = Spara BVH-inspelning
 bvh-recording = Inspelning...
+bvh-open_error = Det går inte att öppna BVH-filen. Kontrollera sökvägen och skrivbehörigheterna.
 bvh-save_title = Spara BVH-inspelning
 
 ## Motion recording and playback

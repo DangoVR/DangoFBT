@@ -1,9 +1,9 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
-import { GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
+import { createBvhRecording, GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
 import { hasMountingGroup } from "../../lib/trackerDisplay";
 import { createResetCountdown, formatResetError, FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore, ResetKind } from "../../store";
-import { Badge, Button, Dialog, Input } from "../../ui";
+import { Badge, Button } from "../../ui";
 
 export interface VrModePageProps {
   store: EngineStore;
@@ -36,8 +36,6 @@ function countBits(mask: number): number {
 export function VrModePage(props: VrModePageProps) {
   const activeAction = signal<Action | null>(null);
   const error = signal<string | null>(null);
-  const pathDialog = signal(false);
-  const bvhPath = signal("");
   const pendingChecklistCount = computed(() => countBits(props.store.checklistBits()));
   const trackerStatus = computed(() => {
     const counts = { online: 0, sleeping: 0, unavailable: 0 };
@@ -69,35 +67,16 @@ export function VrModePage(props: VrModePageProps) {
     }
   }
 
-  function pressRecord() {
-    if (activeAction() != null) return;
-    if (props.store.bvhRecording()) {
-      void run("bvh", () => props.store.toggleBvhRecording());
-      return;
-    }
-    const dir = (typeof props.defaultBvhDirectory === "function" ? props.defaultBvhDirectory() : props.defaultBvhDirectory)?.trim();
-    if (dir) {
-      void run("bvh", () => props.store.toggleBvhRecording(dir));
-    } else if (props.chooseBvhPath) {
-      const choose = props.chooseBvhPath;
-      void run("bvh", async () => {
-        const path = await choose();
-        if (path && !props.store.bvhRecording()) await props.store.toggleBvhRecording(path);
-      });
-    } else {
-      error.set(null);
-      pathDialog.set(true);
-    }
-  }
-
-  async function startRecording() {
-    const path = bvhPath().trim();
-    if (!path) return;
-    await run("bvh", async () => {
-      if (!props.store.bvhRecording()) await props.store.toggleBvhRecording(path);
-      pathDialog.set(false);
-    });
-  }
+  const recording = createBvhRecording({
+    store: props.store,
+    get defaultBvhDirectory() { return props.defaultBvhDirectory; },
+    get chooseBvhPath() { return props.chooseBvhPath; },
+    run: (command) => run("bvh", command),
+    busy: () => activeAction() != null,
+    error,
+    clearError: () => error.set(null),
+    large: true,
+  });
 
   const groups = computed(() => (["feet", "fingers", "toes"] as const)
     .filter((id) => hasMountingGroup(props.store, id)));
@@ -195,7 +174,7 @@ export function VrModePage(props: VrModePageProps) {
             label={props.store.t(props.store.bvhRecording() ? "bvh-stop_recording" : "bvh-start_recording")}
             busy={activeAction() === "bvh"}
             disabled={activeAction() != null}
-            onPress={pressRecord}
+            onPress={recording.pressRecord}
           />
           <Button
             testID="vr-mode-recenter" size="lg" class="min-h-12 min-w-12" icon="reset"
@@ -220,37 +199,11 @@ export function VrModePage(props: VrModePageProps) {
             onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
           />
         </View>
-        <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>
+        <If when={recording.error()}>
           {(message) => <Text class="text-destructive">{message()}</Text>}
         </If>
       </Scroll>
-      <Dialog open={pathDialog()} onOpenChange={({ open }) => pathDialog.set(open)} accessibilityLabel={props.store.t("bvh-save_title")}>
-        <Text role="header" class="font-semibold">{props.store.t("bvh-save_title")}</Text>
-        <Input
-          class="min-h-12 min-w-12"
-          accessibilityLabel={props.store.t("bvh-save_path")}
-          placeholder={props.store.t("bvh-save_path")}
-          value={bvhPath()}
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChange={({ value }) => bvhPath.set(value)}
-          onSubmit={startRecording}
-        />
-        <If when={error()}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
-        <View class="flex-row flex-wrap justify-end gap-2">
-          <Button
-            variant="ghost" size="lg" class="min-h-12 min-w-12"
-            label={props.store.t("reset-reset_all_warning-cancel")}
-            onPress={() => pathDialog.set(false)}
-          />
-          <Button
-            variant="primary" size="lg" class="min-h-12 min-w-12"
-            label={props.store.t("bvh-start_recording")} busy={activeAction() === "bvh"}
-            disabled={!bvhPath().trim()}
-            onPress={startRecording}
-          />
-        </View>
-      </Dialog>
+      {recording.dialog()}
     </View>
   );
 }

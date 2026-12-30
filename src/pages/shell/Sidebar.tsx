@@ -1,7 +1,8 @@
 import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../checklist";
 import type { AppRouter, EngineStore, Translate } from "../../store";
-import { Button, clampPaneWidth, Dialog, Icon, IconButton, Input, PaneResizeHandle, Tooltip } from "../../ui";
+import { createBvhRecording } from "../../components";
+import { Button, clampPaneWidth, Icon, IconButton, PaneResizeHandle, Tooltip } from "../../ui";
 
 const sidebarTransitionMs = 160;
 
@@ -96,8 +97,6 @@ export function Sidebar(props: SidebarProps) {
   const localPreviewVisible = signal<boolean | null>(null);
   const action = signal<Action | null>(null);
   const error = signal<string | null>(null);
-  const pathDialog = signal(false);
-  const bvhPath = signal("");
 
   const previewVisible = () => localPreviewVisible() ?? props.skeletonPreviewVisible ?? true;
   const hasMounts = computed(() => props.store.trackerKeys().some((key) => {
@@ -122,35 +121,15 @@ export function Sidebar(props: SidebarProps) {
     }
   }
 
-  function pressRecord() {
-    if (action() != null) return;
-    if (props.store.bvhRecording()) {
-      void run("bvh", () => props.store.toggleBvhRecording());
-      return;
-    }
-    const dir = (typeof props.defaultBvhDirectory === "function" ? props.defaultBvhDirectory() : props.defaultBvhDirectory)?.trim();
-    if (dir) {
-      void run("bvh", () => props.store.toggleBvhRecording(dir));
-    } else if (props.chooseBvhPath) {
-      const choose = props.chooseBvhPath;
-      void run("bvh", async () => {
-        const path = await choose();
-        if (path && !props.store.bvhRecording()) await props.store.toggleBvhRecording(path);
-      });
-    } else {
-      error.set(null);
-      pathDialog.set(true);
-    }
-  }
-
-  async function startRecording() {
-    const path = bvhPath().trim();
-    if (!path) return;
-    await run("bvh", async () => {
-      if (!props.store.bvhRecording()) await props.store.toggleBvhRecording(path);
-      pathDialog.set(false);
-    });
-  }
+  const recording = createBvhRecording({
+    store: props.store,
+    get defaultBvhDirectory() { return props.defaultBvhDirectory; },
+    get chooseBvhPath() { return props.chooseBvhPath; },
+    run: (command) => run("bvh", command),
+    busy: () => action() != null,
+    error,
+    clearError: () => error.set(null),
+  });
 
   function togglePreviewVisibility() {
     if (props.onToggleSkeletonPreview) {
@@ -260,7 +239,7 @@ export function Sidebar(props: SidebarProps) {
                 {props.store.t("preview-tracker-mounts")}
               </Text>
             </If>
-            <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>
+            <If when={recording.error()}>
               {(message) => (
                 <View class="rounded-md bg-background/90 px-2 py-1">
                   <Text class="text-(length:--type-xs) text-destructive">{message()}</Text>
@@ -278,7 +257,7 @@ export function Sidebar(props: SidebarProps) {
                 tooltip={<Tooltip label={props.store.t(props.store.bvhRecording() ? "bvh-stop_recording" : "bvh-start_recording")} />}
                 busy={action() === "bvh"}
                 disabled={action() != null}
-                onPress={pressRecord}
+                onPress={recording.pressRecord}
               />
               <IconButton
                 testID="sidebar-pause"
@@ -308,23 +287,7 @@ export function Sidebar(props: SidebarProps) {
           </View>
         </View>
       </If>
-      <Dialog open={pathDialog()} onOpenChange={({ open }) => pathDialog.set(open)} accessibilityLabel={props.store.t("bvh-save_title")}>
-        <Text role="header" class="font-semibold">{props.store.t("bvh-save_title")}</Text>
-        <Input
-          accessibilityLabel={props.store.t("bvh-save_path")}
-          placeholder={props.store.t("bvh-save_path")}
-          value={bvhPath()}
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChange={({ value }) => bvhPath.set(value)}
-          onSubmit={startRecording}
-        />
-        <If when={error()}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
-        <View class="flex-row flex-wrap justify-end gap-2">
-          <Button variant="ghost" label={props.store.t("reset-reset_all_warning-cancel")} onPress={() => pathDialog.set(false)} />
-          <Button variant="primary" label={props.store.t("bvh-start_recording")} busy={action() === "bvh"} disabled={!bvhPath().trim()} onPress={startRecording} />
-        </View>
-      </Dialog>
+      {recording.dialog()}
     </View>
   );
 }

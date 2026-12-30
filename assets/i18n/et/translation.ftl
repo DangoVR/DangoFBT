@@ -240,6 +240,7 @@ navbar-connect_trackers = Ühenda jälgijad
 bvh-start_recording = Salvesta BVH
 bvh-stop_recording = Salvesta BVH-salvestis
 bvh-recording = Salvestamine...
+bvh-open_error = BVH-faili ei saa avada. Kontrolli failiteed ja kirjutusõigusi.
 bvh-save_title = Salvesta BVH-salvestis
 
 ## Motion recording and playback
