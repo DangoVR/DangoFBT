@@ -92,7 +92,7 @@ export interface SettingsNavItem {
 function aboutItemFor(capabilities: PlatformCapabilities): SettingsNavItem {
   return {
     route: "/settings/about",
-    titleKey: capabilities.desktopSelfUpdate ? "settings-sidebar-about_updates" : "settings-sidebar-about",
+    titleKey: capabilities.appUpdateCheck ? "settings-sidebar-about_updates" : "settings-sidebar-about",
     icon: "info",
   };
 }

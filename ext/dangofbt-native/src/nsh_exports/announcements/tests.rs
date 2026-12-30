@@ -160,6 +160,28 @@ fn derives_announcements_url_from_channel_urls() {
 }
 
 #[test]
+fn preview_notices_target_the_subscription_and_running_version_range() {
+    let mut raw: serde_json::Value = serde_json::from_str(&sample_feed_json()).unwrap();
+    let notice = &mut raw["items"][2];
+    notice["minVersion"] = "27.1.0-main.99".into();
+    notice["maxVersion"] = "27.1.0-main.101".into();
+    let feed = super::validate_feed(serde_json::from_value(raw).unwrap(), TEST_APP_ID).unwrap();
+    let visible = |channel, version| {
+        let version = SimpleSemVer::parse(version).unwrap();
+        super::visible_items_sorted(&feed, channel, Some(&version))
+            .iter()
+            .any(|item| item.id == "nightly-only")
+    };
+    assert!(!visible("nightly", "27.1.0-beta.9"));
+    assert!(visible("nightly", "27.1.0-main.99"));
+    assert!(visible("nightly", "27.1.0-main.100"));
+    assert!(!visible("beta", "27.1.0-main.100"));
+    assert!(visible("nightly", "27.1.0-main.101"));
+    assert!(!visible("nightly", "27.1.0-main.102"));
+    assert!(!visible("nightly", "27.1.0-nightly.1"));
+}
+
+#[test]
 fn semver_ordering_handles_calver_prereleases() {
     let b2 = SimpleSemVer::parse("26.12.0-beta.2").unwrap();
     let n1 = SimpleSemVer::parse("26.12.0-nightly.1").unwrap();

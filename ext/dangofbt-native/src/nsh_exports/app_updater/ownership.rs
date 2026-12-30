@@ -157,25 +157,31 @@ struct ParsedUpdaterSummary {
     available_channels: Vec<String>,
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn parse_updater_summary(
-    bytes: Option<&[u8]>,
-    expected_app_id: &str,
-    expected_version: &str,
-) -> ParsedUpdaterSummary {
-    let Some(bytes) = bytes else {
-        return ParsedUpdaterSummary::default();
-    };
-    let Ok(config) = nsh_updater::Config::parse(bytes) else {
-        return ParsedUpdaterSummary::default();
-    };
-    if config.id != expected_app_id
-        || config.version != expected_version
-        || !config.has_source()
-        || config.public_key.is_none()
-    {
-        return ParsedUpdaterSummary::default();
+impl InstallProbe {
+    pub(super) fn updater_config(&self) -> Result<nsh_updater::Config, String> {
+        let bytes = self
+            .updater_config_bytes
+            .as_deref()
+            .ok_or_else(|| "no packaged updater configuration".to_owned())?;
+        let config = nsh_updater::Config::parse(bytes)
+            .map_err(|err| format!("invalid packaged updater configuration: {err}"))?;
+        if config.id != self.app_id {
+            return Err("packaged updater configuration does not match app id".into());
+        }
+        if config.version != self.running_version {
+            return Err("packaged updater configuration does not match running version".into());
+        }
+        if !config.has_source() || config.public_key.is_none() {
+            return Err("packaged updater configuration requires a signed feed".into());
+        }
+        Ok(config)
     }
+}
+
+fn parse_updater_summary(probe: &InstallProbe) -> ParsedUpdaterSummary {
+    let Ok(config) = probe.updater_config() else {
+        return ParsedUpdaterSummary::default();
+    };
     let mut channels = Vec::with_capacity(config.channels.len() + 1);
     channels.push("stable".to_owned());
     for name in config.channels.keys() {
@@ -187,15 +193,6 @@ fn parse_updater_summary(
         configured: true,
         available_channels: channels,
     }
-}
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-fn parse_updater_summary(
-    _bytes: Option<&[u8]>,
-    _expected_app_id: &str,
-    _expected_version: &str,
-) -> ParsedUpdaterSummary {
-    ParsedUpdaterSummary::default()
 }
 
 fn is_valid_relative_posix_path(path: &str) -> bool {
@@ -365,20 +362,16 @@ fn find_extra_user_entries(
 }
 
 pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment {
-    let updater = parse_updater_summary(
-        probe.updater_config_bytes.as_deref(),
-        &probe.app_id,
-        &probe.running_version,
-    );
+    let updater = parse_updater_summary(probe);
 
     if matches!(probe.os, TargetOs::Android | TargetOs::Ios) {
         return OwnershipAssessment {
             distribution: DistributionKind::Mobile,
             managed_format: None,
-            updater_configured: false,
+            updater_configured: updater.configured,
             can_install_windows_setup: false,
             can_install_standalone: false,
-            available_channels: Vec::new(),
+            available_channels: updater.available_channels,
             extra_user_entries: Vec::new(),
         };
     }
@@ -493,7 +486,7 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
                     extra_user_entries: Vec::new(),
                 };
             }
-            if updater.configured {
+            if updater.configured && matches!(probe.os, TargetOs::Windows | TargetOs::Linux) {
                 return OwnershipAssessment {
                     distribution: DistributionKind::Standalone,
                     managed_format: None,
@@ -789,7 +782,9 @@ pub(super) fn probe_current_installation(app_id: &str, running_version: &str) ->
             appimage: None,
             inno_app_path: None,
             dir_writable: false,
-            updater_config_bytes: None,
+            updater_config_bytes: option_env!("DANGOFBT_MOBILE_UPDATER")
+                .filter(|config| !config.is_empty())
+                .map(|config| config.as_bytes().to_vec()),
             standalone_inventory_bytes: None,
             entries: Vec::new(),
             scan_failed: false,

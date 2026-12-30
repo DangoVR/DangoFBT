@@ -46,82 +46,6 @@ fn format_utc_iso_secs(now: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let after_key = json.split_once(&needle)?.1;
-    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
-    let rest = after_colon.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in rest.chars() {
-        if escaped {
-            out.push(ch);
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return (!out.trim().is_empty()).then_some(out);
-        } else {
-            out.push(ch);
-        }
-    }
-    None
-}
-
-fn extract_json_object_block<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\"");
-    let after_key = json.split_once(&needle)?.1;
-    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
-    if !after_colon.starts_with('{') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (idx, ch) in after_colon.char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(&after_colon[..=idx]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn extract_json_u64_field(json: &str, key: &str) -> Option<u64> {
-    let needle = format!("\"{key}\"");
-    let after_key = json.split_once(&needle)?.1;
-    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
-    let digits_len = after_colon
-        .bytes()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    if digits_len == 0 {
-        return None;
-    }
-    let next = after_colon.as_bytes().get(digits_len).copied();
-    if matches!(next, Some(b'.' | b'e' | b'E')) {
-        return None;
-    }
-    after_colon[..digits_len].parse::<u64>().ok()
-}
-
 fn resolve_git_path(base: &Path, raw: &str) -> PathBuf {
     let path = PathBuf::from(raw.trim());
     if path.is_absolute() {
@@ -193,6 +117,42 @@ fn emit_git_rerun_watches(git_dir: &Path, common_dir: &Path) {
     }
 }
 
+fn mobile_updater_config(manifest: &serde_json::Value) -> String {
+    println!("cargo:rerun-if-env-changed=DANGOFBT_MOBILE_PACKAGE_ID");
+    if !matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("android" | "ios")
+    ) || env::var("PROFILE").as_deref() != Ok("release")
+        || env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim")
+        || env::var("DANGOFBT_MOBILE_PACKAGE_ID").ok().as_deref() != manifest["id"].as_str()
+        || !manifest["updater"].is_object()
+    {
+        return String::new();
+    }
+    let mut config = manifest["updater"].clone();
+    for key in ["id", "version", "build"] {
+        config[key] = manifest[key].clone();
+    }
+    for (name, key) in [
+        ("DANGOFBT_UPDATER_PUBLIC_KEY", "publicKey"),
+        ("DANGOFBT_UPDATER_URL", "url"),
+        ("DANGOFBT_UPDATER_BETA_URL", "beta"),
+        ("DANGOFBT_UPDATER_NIGHTLY_URL", "nightly"),
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+        if let Ok(value) = env::var(name)
+            && !value.trim().is_empty()
+        {
+            let target = match key {
+                "beta" | "nightly" => &mut config["channels"],
+                _ => &mut config,
+            };
+            target[key] = value.trim().into();
+        }
+    }
+    config.to_string()
+}
+
 fn emit_build_metadata(repo_root: &Path) {
     println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_GIT_SHA");
     println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_TIME_UTC");
@@ -200,32 +160,24 @@ fn emit_build_metadata(repo_root: &Path) {
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_TIME_UTC");
     let nsh_json_path = repo_root.join("nsh.json");
     println!("cargo:rerun-if-changed={}", nsh_json_path.display());
-    let nsh_json = fs::read_to_string(&nsh_json_path).ok();
-    let app_name = nsh_json
-        .as_deref()
-        .and_then(|json| extract_json_string_field(json, "name"))
-        .unwrap_or_else(|| "DangoFBT".to_owned());
-    let app_id = nsh_json
-        .as_deref()
-        .and_then(|json| extract_json_string_field(json, "id"))
-        .unwrap_or_else(|| "dev.dangovr.dangofbt".to_owned());
-    let app_version = nsh_json
-        .as_deref()
-        .and_then(|json| extract_json_string_field(json, "version"))
-        .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_owned()));
-    let app_build = nsh_json
-        .as_deref()
-        .and_then(|json| extract_json_u64_field(json, "build"))
-        .unwrap_or(0);
-    let updater_block = nsh_json
-        .as_deref()
-        .and_then(|json| extract_json_object_block(json, "updater"));
-    let updater_url = updater_block
-        .and_then(|block| extract_json_string_field(block, "url"))
-        .unwrap_or_default();
-    let updater_public_key = updater_block
-        .and_then(|block| extract_json_string_field(block, "publicKey"))
-        .unwrap_or_default();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&nsh_json_path).expect("read nsh.json"))
+            .expect("parse nsh.json");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-env-changed=IPADOS_BUILD_NUMBER");
+        if let Ok(build) = env::var("IPADOS_BUILD_NUMBER") {
+            manifest["build"] = build.parse::<u16>().expect("IPADOS_BUILD_NUMBER").into();
+        }
+    }
+    let app_name = manifest["name"].as_str().expect("nsh.json name");
+    let app_id = manifest["id"].as_str().expect("nsh.json id");
+    let app_version = manifest["version"].as_str().expect("nsh.json version");
+    let app_build = manifest["build"].as_u64().expect("nsh.json build");
+    let updater = &manifest["updater"];
+    let updater_url = updater["url"].as_str().unwrap_or_default();
+    let updater_public_key = updater["publicKey"].as_str().unwrap_or_default();
+    let mobile_config = mobile_updater_config(&manifest);
+    println!("cargo:rustc-env=DANGOFBT_MOBILE_UPDATER={mobile_config}");
     println!("cargo:rustc-env=DANGOFBT_APP_NAME={app_name}");
     println!("cargo:rustc-env=DANGOFBT_APP_ID={app_id}");
     println!("cargo:rustc-env=DANGOFBT_APP_VERSION={app_version}");
@@ -254,7 +206,7 @@ fn emit_build_metadata(repo_root: &Path) {
         .or_else(|| {
             git_dirs.as_ref()?;
             Command::new("git")
-                .args(["rev-parse", "--short", "HEAD"])
+                .args(["rev-parse", "HEAD"])
                 .current_dir(repo_root)
                 .output()
                 .ok()

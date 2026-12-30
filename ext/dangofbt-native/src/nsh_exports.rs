@@ -2,6 +2,8 @@
 
 mod announcements;
 mod app_updater;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod channel_backup;
 mod device_firmware;
 mod extension_store;
 mod formatters;
@@ -1544,15 +1546,13 @@ impl DangoFbtEngineSession {
         Self::app_update_activity_blockers_fresh_async_impl(this).await
     }
 
-    /// Checks the packaged signed update feed for a newer `windows-x86_64-setup` installer
-    /// on the selected channel (`"stable"` or a declared channel such as `"beta"`), resolving
-    /// localized release notes for `locale` with fallback to the default notes.
-    pub async fn check_windows_setup_update(
+    /// Checks a packaged channel and returns its signed release, localized notes and matching asset.
+    pub async fn check_app_update(
         this: Instance<Self>,
         channel: String,
         locale: String,
     ) -> Result<JsonValue, String> {
-        Self::check_windows_setup_update_impl(this, channel, locale).await
+        Self::check_app_update_impl(this, channel, locale).await
     }
 
     /// Downloads and verifies the checked Windows Setup installer identified by `offer_id`
@@ -1563,15 +1563,44 @@ impl DangoFbtEngineSession {
         offer_id: u64,
         #[args(progress)] on_progress: Callback<JsonValue>,
     ) -> Result<JsonValue, String> {
-        Self::download_windows_setup_update_impl(this, offer_id, on_progress).await
+        Self::download_update_impl(
+            this,
+            offer_id,
+            on_progress,
+            app_updater::InstallRoute::Setup,
+        )
+        .await
     }
 
-    /// Signals any active Windows Setup update download to cancel and delete its partial file.
+    /// Downloads and verifies the full archive for a portable channel switch.
+    pub async fn download_standalone_update(
+        this: Instance<Self>,
+        offer_id: u64,
+        #[args(progress)] on_progress: Callback<JsonValue>,
+    ) -> Result<JsonValue, String> {
+        Self::download_update_impl(
+            this,
+            offer_id,
+            on_progress,
+            app_updater::InstallRoute::Standalone,
+        )
+        .await
+    }
+
+    /// Backs up settings and replaces the portable installation. Restart after success.
+    pub async fn install_standalone_update(
+        this: Instance<Self>,
+        offer_id: u64,
+    ) -> Result<JsonValue, String> {
+        Self::install_update_impl(this, offer_id, app_updater::InstallRoute::Standalone).await
+    }
+
+    /// Cancels either native desktop download and removes its partial file.
     pub fn cancel_windows_setup_download(&self) {
         self.cancel_windows_setup_download_impl();
     }
 
-    /// Invalidates any cached Windows Setup update offer and cancels an active download
+    /// Invalidates the cached desktop update offer and cancels an active download
     /// (for example when switching update channels).
     pub fn invalidate_windows_setup_offer(&self) {
         self.invalidate_windows_setup_offer_impl();
@@ -1584,7 +1613,7 @@ impl DangoFbtEngineSession {
         this: Instance<Self>,
         offer_id: u64,
     ) -> Result<JsonValue, String> {
-        Self::prepare_windows_setup_handoff_impl(this, offer_id).await
+        Self::install_update_impl(this, offer_id, app_updater::InstallRoute::Setup).await
     }
 
     /// Removes the persisted Windows update handoff diagnostic log if present.

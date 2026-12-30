@@ -1988,6 +1988,7 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         "installedUpdateChannel": default_update_channel(),
         "autoCheckUpdates": true,
         "lastUpdateCheckAt": 0,
+        "dismissedUpdateVersions": {},
     });
     assert_eq!(session.get_preferences(), expected);
     let saved: JsonValue =
@@ -2124,9 +2125,19 @@ fn session_startup_persists_channel_sync_and_preserves_manual_override_across_re
     assert_eq!(on_disk["lastUpdateCheckAt"], json!(0));
 
     first
+        .set_preference(
+            "dismissedUpdateVersions".into(),
+            json!({"beta": "26.12.0-beta.9", "nightly": 42, "unlisted": "26.12.0"}),
+        )
+        .unwrap();
+    first
         .set_preference("updateChannel".into(), json!(other))
         .unwrap();
     let second = directory.session();
+    assert_eq!(
+        second.get_preferences()["dismissedUpdateVersions"],
+        json!({"beta": "26.12.0-beta.9"})
+    );
     assert_eq!(second.get_preferences()["updateChannel"], json!(other));
     assert_eq!(
         second.get_preferences()["installedUpdateChannel"],
@@ -2158,6 +2169,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
             "installedUpdateChannel": default_update_channel(),
             "autoCheckUpdates": true,
             "lastUpdateCheckAt": 0,
+            "dismissedUpdateVersions": {},
         })
     );
 

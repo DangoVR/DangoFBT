@@ -141,6 +141,7 @@ export interface SettingValues {
   updateChannel: UpdateChannel;
   autoCheckUpdates: boolean;
   lastUpdateCheckAt: number;
+  dismissedUpdateVersions: Partial<Record<UpdateChannel, string>>;
 }
 
 export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];

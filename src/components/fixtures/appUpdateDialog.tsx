@@ -1,5 +1,6 @@
 import { cleanup, host, mount, signal, Text, View, windowSize } from "nsh";
 import { NativeI18n } from "dangofbt-native";
+import { RELEASES_URL } from "../../brand";
 import { AppUpdateDialog } from "../AppUpdateDialog";
 import {
   createAppUpdateController,
@@ -12,7 +13,7 @@ import { Button } from "../../ui";
 
 interface FixtureParams {
   locale?: string;
-  mode?: "windows-setup" | "windows-portable";
+  mode?: "windows-setup" | "windows-portable" | "managed" | "no-package" | "switch" | "portable-switch";
   suppressed?: boolean;
   initialRoute?: "/onboarding/trackers-assign" | "/onboarding/home" | "/";
   alonePage?: boolean;
@@ -27,12 +28,13 @@ function AppUpdateDialogFixture() {
   const locale = params.locale ?? "zh-Hans";
   const mode = params.mode ?? "windows-setup";
   const suppressed = signal(params.suppressed === true);
-  const channel = signal<UpdateChannel>("nightly");
+  const switching = mode === "switch" || mode === "portable-switch";
+  const channel = signal<UpdateChannel>(switching ? "beta" : "nightly");
   const autoCheck = signal(true);
   const lastCheckAt = signal(0);
   const handoffCount = signal(0);
   const quitCount = signal(0);
-  const nshInstallCount = signal(0);
+  const restartCount = signal(0);
   const blockers = signal<AppUpdateActivityBlockers>({
     bvhRecording: params.bvhRecording === true,
     motionRecording: false,
@@ -64,34 +66,55 @@ function AppUpdateDialogFixture() {
   }
   const isWizardOnboarding = () => router.route().startsWith("/onboarding") && !router.alonePage();
 
-  const isPortable = mode === "windows-portable";
+  const isPortable = mode === "windows-portable" || mode === "portable-switch";
+  const isSetup = mode === "windows-setup" || mode === "switch";
+  const isMobile = mode === "no-package";
+  const openedUrl = signal("");
+  const buildInfo = { version: "27.1.0-main.20", gitSha: "abc12345".repeat(5) };
+  const version = switching ? "26.12.0-beta.3" : "27.1.0-main.21";
+  const file = { offerId: 42, channel: channel(), version, size: 29_500_000, sha256: "a".repeat(64), alreadyStaged: false };
+  const releaseDir = `https://updates.dangovr.dev/dangofbt/releases/v${version}`;
+  const portableUrl = `${releaseDir}/DangoFBT-${version}-windows-x86_64.zip`;
   const updates = createAppUpdateController({
-    platformOs: "windows",
+    platformOs: mode === "managed" ? "linux" : isMobile ? "ios" : "windows",
     session: {
       appUpdateEnvironmentAsync: async () => ({
-        distribution: isPortable ? "standalone" : "windows-installed",
-        managedFormat: null,
+        distribution: isMobile ? "mobile" : mode === "managed" ? "managed"
+          : isPortable ? "standalone" : "windows-installed",
+        managedFormat: mode === "managed" ? "flatpak" : null,
         updaterConfigured: true,
-        canInstallWindowsSetup: !isPortable,
+        canInstallWindowsSetup: isSetup,
         canInstallStandalone: isPortable,
         appId: "dev.dangovr.dangofbt",
-        runningVersion: "26.12.0-nightly.1",
-        runningBuild: 3,
+        runningVersion: buildInfo.version,
+        runningBuild: 20,
         defaultChannel: "nightly",
         availableChannels: ["stable", "beta", "nightly"],
         extraUserEntries: [],
         failureLog: null,
       }),
       appUpdateActivityBlockers: () => blockers(),
-      checkWindowsSetupUpdate: async () => ({
-        offerId: 42,
-        channel: "nightly",
-        version: "26.12.0-nightly.2",
-        notes: "## What's new\n- Added **Announcement Center**\n- Faster in-app update flow",
-        size: 29_500_000,
-        sha256: "a".repeat(64),
-        alreadyStaged: false,
+      checkAppUpdate: async () => ({
+        status: switching ? "switch" : "newer",
+        channel: channel(),
+        version,
+        build: switching ? 16 : 21,
+        commitSha: "def67890".repeat(5),
+        notes: isPortable ? "## Portable release\n- Updated tracking runtime"
+          : "## What's new\n- Added **Announcement Center**\n- Faster in-app update flow",
+        releasePage: switching ? `${RELEASES_URL}/tag/v${version}` : `${releaseDir}/index.html`,
+        assetUrl: isMobile || mode === "managed" ? null : isPortable ? portableUrl : `https://updates.dangovr.dev/releases/${version}`,
+        setup: isSetup ? file : null,
+        standalone: isPortable && switching ? file : null,
       }),
+      downloadStandaloneUpdate: async (offerId, onProgress) => {
+        onProgress({ received: file.size, total: file.size });
+        return { ...file, offerId, stagedPath: "C:\\staging\\app.zip" };
+      },
+      installStandaloneUpdate: async () => {
+        handoffCount.set(handoffCount() + 1);
+        return { stagedPath: "C:\\staging\\app.zip", targetVersion: version };
+      },
       downloadWindowsSetupUpdate: async (offerId, onProgress) => {
         downloadAttempts += 1;
         if (params.failFirstDownload && downloadAttempts === 1) {
@@ -107,7 +130,7 @@ function AppUpdateDialogFixture() {
         });
         return {
           offerId,
-          version: "26.12.0-nightly.2",
+          version,
           stagedPath: "C:\\staging\\setup.exe",
           size: 29_500_000,
           sha256: "a".repeat(64),
@@ -122,30 +145,24 @@ function AppUpdateDialogFixture() {
       invalidateWindowsSetupOffer: () => {},
       prepareWindowsSetupHandoff: async () => {
         handoffCount.set(handoffCount() + 1);
-        return { stagedPath: "C:\\staging\\setup.exe", targetVersion: "26.12.0-nightly.2" };
+        return { stagedPath: "C:\\staging\\setup.exe", targetVersion: version };
       },
       clearAppUpdateFailureLog: () => {},
     },
-    updater: isPortable
-      ? {
-          shellInfo: () => ({ version: "26.12.0-nightly.1", build: 3, nshVersion: "0.7.0", packages: false }),
-          checkForUpdate: async () => ({
-            version: "26.12.0-nightly.2",
-            notes: "## Portable release\n- Updated tracking runtime",
-            url: "https://updates.dangovr.dev/dangofbt/releases/v26.12.0-nightly.2/DangoFBT-26.12.0-nightly.2-windows-x86_64.zip",
-            canInstall: true,
-            shell: false,
-          }),
-          downloadUpdate: async (onProgress) => {
-            onProgress?.({ received: 10_000_000, total: 20_000_000 });
-            onProgress?.({ received: 20_000_000, total: 20_000_000 });
-          },
-          installAndRestart: async () => {
-            nshInstallCount.set(nshInstallCount() + 1);
-          },
-        }
-      : undefined,
-    desktopSelfUpdateSupported: true,
+    updater: isPortable ? {
+      shellInfo: () => ({ version: buildInfo.version, build: 20, nshVersion: "0.11.1", packages: false }),
+      checkForUpdate: async () => ({ version, notes: null, url: portableUrl, canInstall: true, shell: false }),
+      downloadUpdate: async (onProgress) => {
+        onProgress?.({ received: file.size, total: file.size });
+      },
+      installAndRestart: async () => { restartCount.set(restartCount() + 1); },
+    } : undefined,
+    restartForCommittedUpdate: () => restartCount.set(restartCount() + 1),
+    desktopSelfUpdateSupported: !isMobile,
+    openDownloadUrl: (url) => {
+      openedUrl.set(url);
+      return { opened: mode !== "managed" };
+    },
     locale: () => locale,
     channel: () => channel(),
     autoCheckUpdates: () => autoCheck(),
@@ -178,6 +195,8 @@ function AppUpdateDialogFixture() {
       <MainLayout
         store={store}
         router={router}
+        buildInfo={buildInfo}
+        updateIsSwitch={() => !!updates.offer()?.isSwitch}
         availableUpdateVersion={() => updates.availableUpdateVersion()}
         onOpenUpdatePrompt={() => updates.openPrompt()}
       >
@@ -203,12 +222,14 @@ function AppUpdateDialogFixture() {
             />
           </View>
           <Text testID="fixture-phase">{`phase:${updates.phase()}`}</Text>
+          <Text testID="fixture-open-url">{openedUrl()}</Text>
           <Text testID="fixture-handoff">{`handoff:${handoffCount()}`}</Text>
           <Text testID="fixture-quit">{`quit:${quitCount()}`}</Text>
-          <Text testID="fixture-nsh-install">{`nshInstall:${nshInstallCount()}`}</Text>
+          <Text testID="fixture-restart">{`restart:${restartCount()}`}</Text>
+          <Text testID="fixture-channel">{`channel:${channel()}`}</Text>
         </View>
       </MainLayout>
-      <AppUpdateDialog updates={updates} t={store.t} suppressed={suppressed() || isWizardOnboarding()} />
+      <AppUpdateDialog updates={updates} buildInfo={buildInfo} t={store.t} suppressed={suppressed() || isWizardOnboarding()} />
     </View>
   );
 }

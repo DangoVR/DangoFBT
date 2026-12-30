@@ -12,8 +12,8 @@ DangoFBT copy. Also loads and unit-tests the pure helper functions from
 certificate publisher matching, build validation, updater config rules).
 When -RunLiveSetup is specified (and ISCC.exe is available), compiles isolated
 A and B test installers using a unique test AppId, AppName, and CLSID with
-VR_PATHREG_OVERRIDE redirected to a temporary file so live install, A->B
-/APPUPDATE=1 upgrade, marker preservation, rejection, and uninstall checks
+VR_PATHREG_OVERRIDE redirected to a temporary file so live install, Beta to Main
+and back, marker preservation, rejection, and uninstall checks
 never touch any real installation, Start Menu shortcut, registry key, or
 SteamVR configuration.
 #>
@@ -484,7 +484,7 @@ try {
         }
 
         $setupA = New-IsolatedTestSetup -OutSubDir "setup-a" -Version "26.12.0-beta.2" -BuildNum 2 -DriverSrc $srcA -DriverBuildId $buildA
-        $setupB = New-IsolatedTestSetup -OutSubDir "setup-b" -Version "26.12.0-beta.3" -BuildNum 3 -DriverSrc $srcB -DriverBuildId $buildB
+        $setupB = New-IsolatedTestSetup -OutSubDir "setup-b" -Version "26.12.0-main.3" -BuildNum 3 -DriverSrc $srcB -DriverBuildId $buildB
 
         $hadPrevOvr = Test-Path Env:VR_PATHREG_OVERRIDE
         $prevOvr = if ($hadPrevOvr) { $env:VR_PATHREG_OVERRIDE } else { $null }
@@ -525,7 +525,7 @@ try {
                 ) -Wait -PassThru
                 Assert-Condition ($updProc.ExitCode -eq 0) "Valid A->B /APPUPDATE=1 failed (exit $($updProc.ExitCode))"
                 $installedAppJson = Get-Content -LiteralPath (Join-Path $installDir "nsh\app.json") -Raw | ConvertFrom-Json
-                Assert-Condition ($installedAppJson.version -eq "26.12.0-beta.3" -and $installedAppJson.build -eq 3) "A->B upgrade must update nsh\app.json to B"
+                Assert-Condition ($installedAppJson.version -eq "26.12.0-main.3" -and $installedAppJson.build -eq 3) "A->B upgrade must update nsh\app.json to B"
                 Assert-Condition ((Get-Content -LiteralPath (Join-Path $installDir "drivers\current.txt") -Raw).Trim() -eq $buildB) "A->B upgrade must update drivers\current.txt to $buildB"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\$buildA\dangofbt\driver.vrdrivermanifest")) "A->B upgrade must leave old driver $buildA intact"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\$buildB\dangofbt\driver.vrdrivermanifest")) "A->B upgrade must stage new driver $buildB"
@@ -556,7 +556,16 @@ try {
                 Assert-Condition ($mismatchProc.ExitCode -ne 0) "/APPUPDATE=1 with mismatched /DIR must fail"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "$testAppName.exe")) "Failed /APPUPDATE=1 must leave existing install intact"
 
-                Write-Host "Isolated live Inno Setup A->B verification passed." -ForegroundColor Green
+                $backToBeta = Start-Process -FilePath $setupA -ArgumentList @(
+                    '/APPUPDATE=1', '/SP-', '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                    '/NOCLOSEAPPLICATIONS', '/NORESTARTAPPLICATIONS', '/RESTARTEXITCODE=3010'
+                ) -Wait -PassThru
+                Assert-Condition ($backToBeta.ExitCode -eq 0) "Main to Beta failed (exit $($backToBeta.ExitCode))"
+                $beta = Get-Content -LiteralPath (Join-Path $installDir "nsh\app.json") -Raw | ConvertFrom-Json
+                Assert-Condition ($beta.version -eq "26.12.0-beta.2" -and $beta.build -eq 2) "Setup must allow a lower target build"
+                Assert-Condition ((Get-Content -LiteralPath (Join-Path $installDir "drivers\current.txt") -Raw).Trim() -eq $buildA) "Beta must select its own driver"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\install.pending")) "Channel changes must preserve driver preferences"
+                Write-Host "Isolated live Inno Setup Beta -> Main -> Beta passed." -ForegroundColor Green
             } finally {
                 $unins = Join-Path $installDir "unins000.exe"
                 try {

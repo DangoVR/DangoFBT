@@ -2,38 +2,21 @@ import { computed, Scroll, Text, View, windowSize } from "nsh";
 import {
   activityBlockerLabel,
   formatByteCount,
-  type ActivityBlockerKind,
   type AppUpdateController,
-  type ManagedPackageFormat,
-  type UpdateChannel,
 } from "../desktop/updates";
+import { displayVersion } from "../brand";
+import { channelLabel, ManualUpdateActions, manualUpdateGuidance, offerVersion, releaseStatus, SwitchNotice } from "./AppUpdateActions";
 import type { Translate } from "../store";
 import { Badge, Button, Dialog, Icon, IconButton, MarkdownText, Progress } from "../ui";
 
 export interface AppUpdateDialogProps {
   updates: AppUpdateController;
+  buildInfo?: { version: string; gitSha: string };
   t: Translate;
   /** Suppresses presenting the modal during exclusive flows such as onboarding. */
   suppressed?: boolean;
 }
 
-function managedFormatLabel(t: Translate, format: ManagedPackageFormat | null): string {
-  switch (format) {
-    case "flatpak": return "Flatpak";
-    case "appimage": return "AppImage";
-    default: return t("settings-about-updates-managed-system");
-  }
-}
-
-function channelLabel(t: Translate, channel: UpdateChannel): string {
-  switch (channel) {
-    case "nightly": return t("settings-about-updates-channel-nightly");
-    case "beta": return t("settings-about-updates-channel-beta");
-    default: return t("settings-about-updates-channel-stable");
-  }
-}
-
-/** Global interactive software update modal covering release notes, download progress, and restart handoff. */
 export function AppUpdateDialog(props: AppUpdateDialogProps) {
   const phase = () => props.updates.phase();
   const offer = () => props.updates.offer();
@@ -44,6 +27,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
   const hasVisibleContent = computed(() => {
     const currentPhase = phase();
     return currentPhase === "checking"
+      || currentPhase === "unpublished"
+      || currentPhase === "up-to-date"
       || currentPhase === "downloading"
       || currentPhase === "installing"
       || currentPhase === "failed"
@@ -53,9 +38,11 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
   const isOpen = computed(() => !props.suppressed && props.updates.promptOpen() && hasVisibleContent());
   const isReadyOrInstalling = computed(() => phase() === "ready-to-install" || phase() === "installing");
 
-  const headerTitle = computed(() =>
-    props.t(isReadyOrInstalling() ? "app_update-ready-title" : "app_update-title"),
-  );
+  const running = computed(() => displayVersion(env().runningVersion || props.buildInfo?.version || "", props.buildInfo?.gitSha));
+  const target = computed(() => offerVersion(offer()));
+  const headerTitle = computed(() => offer()?.isSwitch
+    ? props.t("settings-about-updates-switch", { version: target() })
+    : props.t(isReadyOrInstalling() ? "app_update-ready-title" : "app_update-title"));
 
   const progressText = computed<string | null>(() => {
     const prog = progress();
@@ -79,26 +66,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
     return offerSize !== null && offerSize > 0 ? offerSize : null;
   });
 
-  const manualGuidance = computed<string | null>(() => {
-    const currentOffer = offer();
-    if (!currentOffer || currentOffer.canAutoInstall) return null;
-    const currentEnv = env();
-    switch (currentEnv.distribution) {
-      case "standalone-mixed":
-        return props.t("settings-about-updates-manual_mixed", {
-          files: currentEnv.extraUserEntries.join(", "),
-          version: currentOffer.version,
-        });
-      case "standalone-readonly":
-        return props.t("settings-about-updates-manual_readonly", { version: currentOffer.version });
-      case "managed":
-        return props.t("settings-about-updates-manual_managed", {
-          format: managedFormatLabel(props.t, currentEnv.managedFormat),
-        });
-      default:
-        return props.t("settings-about-updates-manual_unknown", { version: currentOffer.version });
-    }
-  });
+  const status = computed(() => releaseStatus(props.t, props.updates, running()));
+  const manualGuidance = computed(() => manualUpdateGuidance(props.t, props.updates));
 
   const blockerText = computed<string | null>(() => {
     const activeBlockers = blockers();
@@ -122,8 +91,6 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
     && props.updates.canDeferSteamVrDriver(),
   );
 
-  const notesMaxHeight = () => Math.min(280, Math.max(140, Math.round(windowSize().height * 0.4)));
-
   return (
     <Dialog
       testID="app-update-dialog"
@@ -136,7 +103,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
         }
       }}
       accessibilityLabel={headerTitle()}
-      class="w-[92%] max-w-lg gap-0 overflow-hidden p-0"
+      accessibilityDescription={offer()?.isSwitch ? props.t("settings-about-updates-running", { version: running() }) : undefined}
+      class="w-[92%] max-w-2xl gap-0 overflow-hidden p-0"
     >
       {/* Header */}
       <View class="flex-row items-center justify-between gap-3 border-b border-border bg-card px-5 py-3.5">
@@ -157,7 +125,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                   ? "alert-circle"
                   : isReadyOrInstalling()
                     ? "check"
-                    : "download"
+                    : offer()?.canAutoInstall ? "download" : "info"
               }
               size={16}
               tone={
@@ -172,8 +140,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
           <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
             <Text
               role="header"
-              style={{ numberOfLines: 1, textAlignVertical: "center" }}
-              class="truncate text-(length:--type-base) font-semibold leading-tight text-popover-foreground"
+              class="max-w-full text-(length:--type-base) font-semibold leading-tight text-popover-foreground"
             >
               {headerTitle()}
             </Text>
@@ -193,7 +160,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
             testID="app-update-dialog-close"
             size="sm"
             icon="close"
-            class="shrink-0"
+            class="shrink-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
             accessibilityLabel={props.t("version_update-close")}
             onPress={() => props.updates.dismissPrompt()}
           />
@@ -201,7 +168,11 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
       </View>
 
       {/* Body */}
-      <View class="gap-3.5 bg-card px-5 py-4">
+      <Scroll
+        class="min-h-0 shrink bg-card"
+        style={{ maxHeight: Math.max(120, windowSize().height - 136) }}
+        contentClass="gap-3.5 px-5 py-4"
+      >
         <If when={phase() === "checking"}>
           <View testID="app-update-checking" class="flex-row items-center gap-2.5 py-2">
             <Icon name="loader" size={16} tone="primary" class="motion-safe:animate-spin" />
@@ -211,22 +182,41 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
           </View>
         </If>
 
-        <If when={phase() === "available" && offer() ? offer() : null}>
+        <If when={phase() === "unpublished" || phase() === "up-to-date"}>
+          <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{status()}</Text>
+        </If>
+        <If when={status() ? offer() : null}>
           {(currentOffer) => (
             <View testID="app-update-available-view" class="gap-3">
               <View class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1">
-                <Text class="font-mono text-(length:--type-sm) font-semibold tabular-nums text-foreground">
-                  {env().runningVersion
-                    ? `v${env().runningVersion} → v${currentOffer().version}`
-                    : props.t("app_update-target_version", { version: currentOffer().version })}
-                </Text>
-                <If when={currentOffer().size !== null && currentOffer().size! > 0}>
+                <If when={currentOffer().canAutoInstall} else={(
+                  <View class="max-w-full gap-1">
+                    <If when={phase() !== "older" && !(currentOffer().isSwitch && phase() === "available")}>
+                      <Text class="text-(length:--type-xs) text-muted-foreground">
+                        {props.t("settings-about-updates-running", { version: running() })}
+                      </Text>
+                    </If>
+                    <Text testID="app-update-status" class="text-(length:--type-sm) font-medium text-foreground">
+                      {status()}
+                    </Text>
+                  </View>
+                )}>
+                  <Text class="max-w-full font-mono text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                    {running()
+                      ? `${running()} → ${target()}`
+                      : props.t("app_update-target_version", { version: target() })}
+                  </Text>
+                </If>
+                <If when={currentOffer().canAutoInstall && currentOffer().size !== null && currentOffer().size! > 0}>
                   <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                     {props.t("app_update-download_size", { size: formatByteCount(currentOffer().size!) })}
                   </Text>
                 </If>
               </View>
 
+              <If when={currentOffer().isSwitch}>
+                <SwitchNotice t={props.t} offer={currentOffer()} />
+              </If>
               <If when={manualGuidance()}>
                 {(guidance) => (
                   <View
@@ -241,32 +231,11 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 )}
               </If>
 
-              <If when={props.updates.error()}>
-                {(reason) => (
-                  <View
-                    testID="app-update-open-error"
-                    class="flex-row items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3"
-                  >
-                    <Icon name="alert-circle" size={15} tone="destructive" class="mt-0.5 shrink-0" />
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-destructive"
-                    >
-                      {props.t("settings-about-updates-status-failed", { reason: reason() })}
-                    </Text>
-                  </View>
-                )}
-              </If>
-
               <View testID="app-update-notes" class="gap-1.5 rounded-md border border-border/70 bg-muted/25 p-3">
                 <Text class="text-(length:--type-xs) font-semibold text-foreground">
                   {props.t("settings-about-updates-notes_title")}
                 </Text>
-                <Scroll
-                  class="rounded border border-border/60 bg-background/80"
-                  style={{ maxHeight: notesMaxHeight() }}
-                  contentClass="p-3"
-                >
+                <View class="rounded border border-border/60 bg-background/80 p-3">
                   <If
                     when={currentOffer().notes}
                     else={(
@@ -277,38 +246,38 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                   >
                     {(notes) => <MarkdownText content={notes()} />}
                   </If>
-                </Scroll>
+                </View>
               </View>
 
-              <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
-                <Button
-                  testID="app-update-later"
-                  variant="ghost"
-                  size="sm"
-                  label={props.t("app_update-later")}
-                  onPress={() => props.updates.dismissPrompt()}
+              <If when={currentOffer().canAutoInstall} else={(
+                <ManualUpdateActions
+                  dialog
+                  t={props.t}
+                  updates={props.updates}
+                  offer={currentOffer()}
+                  onWait={() => props.updates.dismissPrompt()}
                 />
-                <If when={currentOffer().canAutoInstall}>
+              )}>
+                <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
+                  <Button
+                    testID="app-update-later"
+                    variant="ghost"
+                    size="sm"
+                    class="max-w-full pointer-coarse:min-h-12"
+                    label={props.t(currentOffer().isSwitch ? "settings-about-updates-keep" : "app_update-later")}
+                    onPress={() => props.updates.dismissPrompt()}
+                  />
                   <Button
                     testID="app-update-download"
                     variant="primary"
                     size="sm"
                     icon="download"
-                    label={props.t("settings-about-updates-download")}
+                    class="max-w-full pointer-coarse:min-h-12"
+                    label={props.t(currentOffer().isSwitch ? "settings-about-updates-switch_download" : "settings-about-updates-download")}
                     onPress={() => { void props.updates.downloadUpdate(); }}
                   />
-                </If>
-                <If when={!currentOffer().canAutoInstall && currentOffer().url !== null}>
-                  <Button
-                    testID="app-update-open-download"
-                    variant="primary"
-                    size="sm"
-                    icon="external-link"
-                    label={props.t("settings-about-updates-open_download")}
-                    onPress={() => { void props.updates.openDownloadPage(); }}
-                  />
-                </If>
-              </View>
+                </View>
+              </If>
             </View>
           )}
         </If>
@@ -317,15 +286,15 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
           <View testID="app-update-downloading-view" class="gap-3">
             <View class="gap-1">
               <Text class="text-(length:--type-sm) font-semibold text-foreground">
-                {props.t("app_update-downloading-heading")}
+                {offer()?.isSwitch
+                  ? props.t("settings-about-updates-status-downloading", { version: target() })
+                  : props.t("app_update-downloading-heading")}
               </Text>
               <View class="flex-row flex-wrap items-center gap-x-3 gap-y-0.5">
-                <If when={offer()}>
-                  {(currentOffer) => (
-                    <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                      {props.t("app_update-target_version", { version: currentOffer().version })}
-                    </Text>
-                  )}
+                <If when={offer() && !offer()?.isSwitch}>
+                  <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                    {props.t("app_update-target_version", { version: target() })}
+                  </Text>
                 </If>
                 <If when={downloadTotalBytes() !== null}>
                   <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
@@ -382,22 +351,28 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
             <View class="gap-1">
               <Text class="text-(length:--type-sm) font-semibold text-foreground">
                 {phase() === "installing"
-                  ? props.t("settings-about-updates-status-installing", { version: offer()?.version ?? "" })
-                  : props.t("app_update-ready-question")}
+                  ? props.t("settings-about-updates-status-installing", { version: target() })
+                  : offer()?.isSwitch
+                    ? props.t("settings-about-updates-confirm_trackers-title", { version: target() })
+                    : props.t("app_update-ready-question")}
               </Text>
               <If when={offer()}>
-                {(currentOffer) => (
-                  <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                    {props.t("app_update-target_version", { version: currentOffer().version })}
-                  </Text>
-                )}
+                <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
+                  {offer()?.isSwitch
+                    ? props.t("settings-about-updates-running", { version: running() })
+                    : props.t("app_update-target_version", { version: target() })}
+                </Text>
               </If>
             </View>
 
             <If when={phase() === "ready-to-install"}>
-              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-                {props.t("app_update-ready-later_hint")}
-              </Text>
+              <If when={offer()?.isSwitch ? offer() : null} else={(
+                <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                  {props.t("app_update-ready-later_hint")}
+                </Text>
+              )}>
+                {(currentOffer) => <SwitchNotice t={props.t} offer={currentOffer()} />}
+              </If>
             </If>
 
             <If when={blockerText()}>
@@ -455,7 +430,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 variant="ghost"
                 size="sm"
                 disabled={phase() === "installing"}
-                label={props.t("app_update-ready-not_now")}
+                class="max-w-full pointer-coarse:min-h-12"
+                label={props.t(offer()?.isSwitch ? "settings-about-updates-keep" : "app_update-ready-not_now")}
                 onPress={() => props.updates.dismissPrompt()}
               />
               <Button
@@ -465,7 +441,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 icon="reset"
                 busy={phase() === "installing"}
                 disabled={phase() === "installing"}
-                label={props.t("app_update-ready-restart_now")}
+                class="max-w-full pointer-coarse:min-h-12"
+                label={props.t(offer()?.isSwitch ? "settings-about-updates-switch_install" : "app_update-ready-restart_now")}
                 onPress={() => {
                   void props.updates.requestInstallAndRestart({
                     confirmedConnectedTrackers: showTrackersNotice(),
@@ -509,7 +486,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
             </View>
           </View>
         </If>
-      </View>
+      </Scroll>
     </Dialog>
   );
 }

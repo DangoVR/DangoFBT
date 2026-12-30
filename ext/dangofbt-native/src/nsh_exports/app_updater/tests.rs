@@ -136,6 +136,21 @@ fn ownership_classifies_mobile_development_unknown_and_scan_failure() {
         assert!(!assessed.updater_configured);
         assert!(!assessed.can_install_windows_setup);
         assert!(!assessed.can_install_standalone);
+
+        let mut packaged = base_probe(os);
+        packaged.updater_config_bytes = Some(sample_updater_config_bytes(
+            TEST_RUNNING_VERSION,
+            "https://updates.dangovr.dev/dangofbt",
+        ));
+        let mobile = classify_installation(&packaged);
+        assert!(mobile.updater_configured);
+        assert_eq!(mobile.available_channels, ["stable", "beta", "nightly"]);
+        assert!(!mobile.can_install_standalone);
+        assert!(!mobile.can_install_windows_setup);
+        packaged.running_version = "26.12.0".into();
+        assert!(!classify_installation(&packaged).updater_configured);
+        packaged.updater_config_bytes = Some(b"{}".to_vec());
+        assert!(!classify_installation(&packaged).updater_configured);
     }
 
     let dev = classify_installation(&base_probe(TargetOs::Linux));
@@ -254,7 +269,7 @@ fn failure_log_reads_bounded_and_clears_cleanly() {
 #[test]
 fn update_preferences_normalize_channel_autocheck_and_timestamp() {
     assert_eq!(
-        default_update_channel_for_version("26.12.0-nightly.13"),
+        default_update_channel_for_version("27.1.0-main.22"),
         "nightly"
     );
     assert_eq!(default_update_channel_for_version("26.12.0-beta.5"), "beta");
@@ -376,21 +391,9 @@ fn update_preferences_normalize_channel_autocheck_and_timestamp() {
 }
 
 #[test]
-fn load_preferences_syncs_update_channel_when_installed_build_channel_changes() {
+fn load_preferences_preserves_saved_subscriptions() {
     let dir = TempDir::new();
     let config = ConfigStore::new(dir.path());
-
-    let legacy_nightly = serde_json::to_vec(&json!({
-        "updateChannel": "nightly",
-        "lastUpdateCheckAt": 1_735_000_000_000u64,
-    }))
-    .unwrap();
-    config.save_ui_preferences(&legacy_nightly).unwrap();
-    let (synced, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
-    assert!(should_persist);
-    assert_eq!(synced[UPDATE_CHANNEL], json!("beta"));
-    assert_eq!(synced[INSTALLED_UPDATE_CHANNEL], json!("beta"));
-    assert_eq!(synced[LAST_UPDATE_CHECK_AT], json!(0));
 
     let manual_override = serde_json::to_vec(&json!({
         "updateChannel": "nightly",
@@ -412,29 +415,22 @@ fn load_preferences_syncs_update_channel_when_installed_build_channel_changes() 
     }))
     .unwrap();
     config.save_ui_preferences(&tracked_nightly).unwrap();
+    let (preview, should_persist) = load_preferences_for_version(&config, "27.1.0-main.21");
+    assert!(!should_persist);
+    assert_eq!(preview[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(preview[INSTALLED_UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(preview[LAST_UPDATE_CHECK_AT], json!(1_735_000_000_222u64));
     let (switched, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
     assert!(should_persist);
-    assert_eq!(switched[UPDATE_CHANNEL], json!("beta"));
+    assert_eq!(switched[UPDATE_CHANNEL], json!("nightly"));
     assert_eq!(switched[INSTALLED_UPDATE_CHANNEL], json!("beta"));
     assert_eq!(switched[LAST_UPDATE_CHECK_AT], json!(0));
 
     let (switched_stable, should_persist_stable) = load_preferences_for_version(&config, "26.12.0");
     assert!(should_persist_stable);
-    assert_eq!(switched_stable[UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(switched_stable[UPDATE_CHANNEL], json!("nightly"));
     assert_eq!(switched_stable[INSTALLED_UPDATE_CHANNEL], json!("stable"));
     assert_eq!(switched_stable[LAST_UPDATE_CHECK_AT], json!(0));
-
-    let legacy_beta = serde_json::to_vec(&json!({
-        "updateChannel": "beta",
-        "lastUpdateCheckAt": 1_735_000_000_333u64,
-    }))
-    .unwrap();
-    config.save_ui_preferences(&legacy_beta).unwrap();
-    let (stamped, should_persist) = load_preferences_for_version(&config, "26.12.0-beta.3");
-    assert!(should_persist);
-    assert_eq!(stamped[UPDATE_CHANNEL], json!("beta"));
-    assert_eq!(stamped[INSTALLED_UPDATE_CHANNEL], json!("beta"));
-    assert_eq!(stamped[LAST_UPDATE_CHECK_AT], json!(1_735_000_000_333u64));
 
     let corrupted_dir = TempDir::new();
     let corrupted_config = ConfigStore::new(corrupted_dir.path());
@@ -475,6 +471,15 @@ fn load_preferences_preserves_subscribed_channel_across_cascaded_in_app_updates(
     assert_eq!(beta_first_launch[LAST_UPDATE_CHECK_AT], json!(0));
     assert!(!beta_first_launch.contains_key(PENDING_APP_UPDATE));
 
+    beta_prefs.insert(UPDATE_CHANNEL.into(), json!("nightly"));
+    beta_config
+        .save_ui_preferences(&serde_json::to_vec(&beta_prefs).unwrap())
+        .unwrap();
+    let (changed, _) = load_preferences_for_version(&beta_config, "26.12.0");
+    assert_eq!(changed[UPDATE_CHANNEL], json!("nightly"));
+    assert_eq!(changed[INSTALLED_UPDATE_CHANNEL], json!("stable"));
+    assert!(!changed.contains_key(PENDING_APP_UPDATE));
+
     // Subsequent normal restart on 26.12.0 stays on beta without rewriting preferences.
     beta_config
         .save_ui_preferences(&serde_json::to_vec(&beta_first_launch).unwrap())
@@ -489,11 +494,10 @@ fn load_preferences_preserves_subscribed_channel_across_cascaded_in_app_updates(
     );
     assert!(!beta_second_launch.contains_key(PENDING_APP_UPDATE));
 
-    // Nightly user on 26.12.0-nightly.13 updating in-app to cascaded stable 26.12.0 keeps nightly.
     let nightly_dir = TempDir::new();
     let nightly_config = ConfigStore::new(nightly_dir.path());
     let (mut nightly_prefs, should_persist) =
-        load_preferences_for_version(&nightly_config, "26.12.0-nightly.13");
+        load_preferences_for_version(&nightly_config, "26.12.0-main.13");
     assert!(!should_persist);
     assert_eq!(nightly_prefs[UPDATE_CHANNEL], json!("nightly"));
     assert_eq!(nightly_prefs[INSTALLED_UPDATE_CHANNEL], json!("nightly"));
@@ -570,11 +574,11 @@ fn load_preferences_ignores_and_strips_mismatched_or_corrupted_pending_app_updat
     assert_eq!(downgraded[INSTALLED_UPDATE_CHANNEL], json!("beta"));
     assert!(!downgraded.contains_key(PENDING_APP_UPDATE));
 
-    // Manual install of a different stable version 26.12.1 ignores marker and syncs to stable.
+    // A different stable install does not fulfill the pending update or change the subscription.
     config.save_ui_preferences(&aborted).unwrap();
     let (manual_stable, should_persist) = load_preferences_for_version(&config, "26.12.1");
     assert!(should_persist);
-    assert_eq!(manual_stable[UPDATE_CHANNEL], json!("stable"));
+    assert_eq!(manual_stable[UPDATE_CHANNEL], json!("beta"));
     assert_eq!(manual_stable[INSTALLED_UPDATE_CHANNEL], json!("stable"));
     assert_eq!(manual_stable[LAST_UPDATE_CHECK_AT], json!(0));
     assert!(!manual_stable.contains_key(PENDING_APP_UPDATE));
@@ -636,6 +640,9 @@ mod desktop_tests {
         TEST_APP_ID, TEST_PUBLIC_KEY, TEST_RUNNING_VERSION, TempDir, base_probe,
         sample_standalone_inventory_bytes, sample_updater_config_bytes,
     };
+    use crate::nsh_exports::app_updater::discovery::{
+        self, redact_url, resolve_redirect_url, validate_update_url,
+    };
     use crate::nsh_exports::app_updater::handoff::{
         HandoffSpec, failure_log_path, is_same_or_inside_path, prepare_windows_setup_handoff_with,
         resolve_strict_staging_dir_with_fallback,
@@ -645,10 +652,9 @@ mod desktop_tests {
         UPDATER_CONFIG_REL, classify_installation,
     };
     use crate::nsh_exports::app_updater::windows_setup::{
-        VerifiedWindowsSetupOffer, check_windows_setup_from_config, download_verified_setup,
-        redact_url, resolve_redirect_url, staged_setup_paths, validate_update_url,
+        VerifiedOffer, download_verified, native_offer, staged_paths,
     };
-    use crate::nsh_exports::app_updater::{ActivityBlockers, UpdaterRuntimeState};
+    use crate::nsh_exports::app_updater::{ActivityBlockers, InstallRoute, UpdaterRuntimeState};
 
     // Deterministic Ed25519 secret seed `[1u8; 32]` matching `TEST_PUBLIC_KEY`.
     const TEST_SECRET_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
@@ -840,7 +846,10 @@ mod desktop_tests {
 
     impl MockHttpServer {
         fn start(routes: BTreeMap<String, RouteBehavior>) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            Self::start_on(TcpListener::bind("127.0.0.1:0").unwrap(), routes)
+        }
+
+        fn start_on(listener: TcpListener, routes: BTreeMap<String, RouteBehavior>) -> Self {
             let addr = listener.local_addr().unwrap();
             let shutdown = Arc::new(AtomicBool::new(false));
             let seen_ranges = Arc::new(Mutex::new(Vec::new()));
@@ -1058,7 +1067,159 @@ mod desktop_tests {
         );
     }
 
-    // --- Windows Setup check & download tests ---
+    fn check_setup(
+        config: &[u8],
+        app_id: &str,
+        version: &str,
+        channel: &str,
+        locale: &str,
+    ) -> Result<Option<VerifiedOffer>, String> {
+        let mut probe = base_probe(TargetOs::Windows);
+        probe.app_id = app_id.into();
+        probe.running_version = version.into();
+        probe.updater_config_bytes = Some(config.to_vec());
+        let update = discovery::check(
+            &probe,
+            DistributionKind::WindowsInstalled,
+            "x86_64",
+            channel,
+            locale,
+        )?;
+        match update {
+            Some(update) => native_offer(&update, app_id, DistributionKind::WindowsInstalled),
+            None => Ok(None),
+        }
+    }
+
+    #[test]
+    fn discovery_distinguishes_unpublished_from_signed_releases_without_an_asset() {
+        let mut routes = BTreeMap::new();
+        let notes = "更新说明";
+        let sha = "abcdef0123456789abcdef0123456789abcdef01";
+        let page = "https://github.com/DangoVR/DangoFBT/releases/tag/v26.12.0";
+        let manifest = json!({
+            "id": TEST_APP_ID,
+            "version": "26.12.0",
+            "build": 65535,
+            "commitSha": sha,
+            "releasePage": page,
+            "localizedNotes": {
+                "zh-Hans": {"url": "notes.md", "sha256": nsh_updater::sha256(notes.as_bytes())}
+            },
+            "platforms": {
+                "android": {"url": "universal.apk"},
+                "android-aarch64": {"url": "arm.apk"},
+                "linux-x86_64": {"url": "portable.tar.gz"},
+                "macos-aarch64": {"url": "app.dmg"},
+                "windows-x86_64": {"url": "portable.zip"}
+            }
+        });
+        signed_manifest_routes("/beta", &manifest, &mut routes);
+        let note_requests = Arc::new(AtomicU64::new(0));
+        routes.insert(
+            "/beta/notes.md".into(),
+            RouteBehavior::RangeAware {
+                body: notes.as_bytes().to_vec(),
+                honors_range: false,
+                drop_first_request_at: None,
+                request_count: Arc::clone(&note_requests),
+            },
+        );
+        signed_manifest_routes("/nightly", &manifest, &mut routes);
+        let server = MockHttpServer::start(routes);
+        let mut probe = base_probe(TargetOs::Ios);
+        probe.updater_config_bytes = Some(sample_updater_config_bytes(
+            TEST_RUNNING_VERSION,
+            server.base_url(),
+        ));
+        let check = |probe: &super::InstallProbe, distribution, arch: &str, channel: &str| {
+            discovery::check(probe, distribution, arch, channel, "zh-Hans")
+                .map(|update| discovery::response(update.as_ref()))
+        };
+        let mobile = DistributionKind::Mobile;
+        assert_eq!(
+            check(&probe, mobile, "aarch64", "stable").unwrap(),
+            json!({"status": "unpublished"})
+        );
+        assert!(check(&probe, mobile, "aarch64", "nightly").is_err());
+        let release = check(&probe, mobile, "aarch64", "beta").unwrap();
+        assert_eq!(release["status"], "newer");
+        assert_eq!(release["channel"], "beta");
+        assert_eq!(release["version"], "26.12.0");
+        assert_eq!(release["build"], 65535);
+        assert_eq!(release["commitSha"], sha);
+        assert_eq!(release["releasePage"], page);
+        assert_eq!(release["notes"], notes);
+        assert!(release["assetUrl"].is_null());
+        assert_eq!(note_requests.load(Ordering::Acquire), 1);
+        let mut current = probe.clone();
+        current.running_version = "26.12.0".into();
+        current.updater_config_bytes =
+            Some(sample_updater_config_bytes("26.12.0", server.base_url()));
+        let installed = check(&current, mobile, "aarch64", "beta").unwrap();
+        assert_eq!(installed["status"], "current");
+        assert_eq!(note_requests.load(Ordering::Acquire), 1);
+        for (os, distribution, arch, asset) in [
+            (TargetOs::Android, mobile, "x86_64", "universal.apk"),
+            (TargetOs::Android, mobile, "aarch64", "arm.apk"),
+            (
+                TargetOs::MacOs,
+                DistributionKind::Unknown,
+                "aarch64",
+                "app.dmg",
+            ),
+            (
+                TargetOs::Windows,
+                DistributionKind::Standalone,
+                "x86_64",
+                "portable.zip",
+            ),
+            (
+                TargetOs::Linux,
+                DistributionKind::Standalone,
+                "x86_64",
+                "portable.tar.gz",
+            ),
+        ] {
+            probe.os = os;
+            let result = check(&probe, distribution, arch, "beta").unwrap();
+            assert_eq!(
+                result["assetUrl"],
+                format!("{}/beta/{asset}", server.base_url())
+            );
+        }
+        probe.os = TargetOs::Linux;
+        let managed = check(&probe, DistributionKind::Managed, "x86_64", "beta").unwrap();
+        assert!(managed["assetUrl"].is_null());
+        let arm = check(&probe, DistributionKind::Standalone, "aarch64", "beta").unwrap();
+        assert!(arm["assetUrl"].is_null());
+    }
+
+    #[test]
+    fn discovery_rejects_identity_changed_after_signing() {
+        let mut routes = BTreeMap::new();
+        let mut manifest = json!({
+            "id": TEST_APP_ID,
+            "version": "26.12.0",
+            "build": 21,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01"
+        });
+        signed_manifest_routes("/beta", &manifest, &mut routes);
+        manifest["build"] = json!(22);
+        routes.insert(
+            "/beta/latest.json".into(),
+            static_ok(serde_json::to_vec(&manifest).unwrap()),
+        );
+        let server = MockHttpServer::start(routes);
+        let mut probe = base_probe(TargetOs::Android);
+        probe.updater_config_bytes = Some(sample_updater_config_bytes(
+            TEST_RUNNING_VERSION,
+            server.base_url(),
+        ));
+        assert!(
+            discovery::check(&probe, DistributionKind::Mobile, "aarch64", "beta", "en").is_err()
+        );
+    }
 
     #[test]
     fn windows_setup_check_resolves_verified_offer_and_localized_notes() {
@@ -1071,6 +1232,8 @@ mod desktop_tests {
         let manifest = json!({
             "id": TEST_APP_ID,
             "version": "26.12.0",
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
             "notes": "English default notes",
             "localizedNotes": {
                 "zh-Hans": { "url": "notes.zh-Hans.md", "sha256": zh_hash },
@@ -1091,7 +1254,7 @@ mod desktop_tests {
         let server = MockHttpServer::start(routes);
         let config = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
 
-        let offer = check_windows_setup_from_config(
+        let offer = check_setup(
             &config,
             TEST_APP_ID,
             TEST_RUNNING_VERSION,
@@ -1110,14 +1273,8 @@ mod desktop_tests {
     #[test]
     fn windows_setup_check_rejects_mismatched_config_version_or_id() {
         let config = sample_updater_config_bytes("26.11.0", "https://updates.dangovr.dev/dangofbt");
-        let err = check_windows_setup_from_config(
-            &config,
-            TEST_APP_ID,
-            TEST_RUNNING_VERSION,
-            "stable",
-            "en",
-        )
-        .unwrap_err();
+        let err =
+            check_setup(&config, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").unwrap_err();
         assert!(err.contains("running version"), "{err}");
 
         let bad_id_config = serde_json::to_vec(&json!({
@@ -1127,7 +1284,7 @@ mod desktop_tests {
             "publicKey": TEST_PUBLIC_KEY,
         }))
         .unwrap();
-        let err = check_windows_setup_from_config(
+        let err = check_setup(
             &bad_id_config,
             TEST_APP_ID,
             TEST_RUNNING_VERSION,
@@ -1148,6 +1305,8 @@ mod desktop_tests {
         let manifest = json!({
             "id": TEST_APP_ID,
             "version": "26.12.0",
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
             "notes": "Default fallback notes",
             "localizedNotes": {
                 "zh-Hans": { "url": "notes.zh-Hans.md", "sha256": expected_hash },
@@ -1168,7 +1327,7 @@ mod desktop_tests {
         let server = MockHttpServer::start(routes);
         let config = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
 
-        let offer = check_windows_setup_from_config(
+        let offer = check_setup(
             &config,
             TEST_APP_ID,
             TEST_RUNNING_VERSION,
@@ -1186,6 +1345,8 @@ mod desktop_tests {
         let valid_manifest = json!({
             "id": TEST_APP_ID,
             "version": "26.12.0",
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
             "platforms": {
                 "windows-x86_64-setup": { "url": "setup.exe", "sha256": payload_sha, "size": 3 },
             },
@@ -1203,16 +1364,7 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(bad_sig_routes);
         let cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        assert!(
-            check_windows_setup_from_config(
-                &cfg,
-                TEST_APP_ID,
-                TEST_RUNNING_VERSION,
-                "stable",
-                "en"
-            )
-            .is_err()
-        );
+        assert!(check_setup(&cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").is_err());
 
         // 2. Missing signature (404).
         let mut missing_sig_routes = BTreeMap::new();
@@ -1222,22 +1374,15 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(missing_sig_routes);
         let cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        assert!(
-            check_windows_setup_from_config(
-                &cfg,
-                TEST_APP_ID,
-                TEST_RUNNING_VERSION,
-                "stable",
-                "en"
-            )
-            .is_err()
-        );
+        assert!(check_setup(&cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").is_err());
 
         // 3. Validly signed manifest for a foreign app ID must be rejected.
         let mut foreign_routes = BTreeMap::new();
         let foreign_manifest = json!({
             "id": "com.other.app",
             "version": "26.12.0",
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
             "platforms": {
                 "windows-x86_64-setup": { "url": "setup.exe", "sha256": payload_sha, "size": 3 },
             },
@@ -1245,14 +1390,7 @@ mod desktop_tests {
         signed_manifest_routes("/stable", &foreign_manifest, &mut foreign_routes);
         let server = MockHttpServer::start(foreign_routes);
         let cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        let err = check_windows_setup_from_config(
-            &cfg,
-            TEST_APP_ID,
-            TEST_RUNNING_VERSION,
-            "stable",
-            "en",
-        )
-        .unwrap_err();
+        let err = check_setup(&cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").unwrap_err();
         assert!(err.contains("app id"), "{err}");
     }
 
@@ -1265,6 +1403,8 @@ mod desktop_tests {
             &json!({
                 "id": TEST_APP_ID,
                 "version": "26.12.0",
+                "build": 65535,
+                "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
                 "platforms": {
                     "windows-x86_64-setup": { "url": "setup.exe", "sha256": payload_sha, "size": 7 },
                 },
@@ -1276,6 +1416,8 @@ mod desktop_tests {
             &json!({
                 "id": TEST_APP_ID,
                 "version": "27.1.0-beta.1",
+                "build": 65535,
+                "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
                 "platforms": {
                     "windows-x86_64": { "url": "portable.zip", "sha256": payload_sha, "size": 7 },
                 },
@@ -1287,7 +1429,7 @@ mod desktop_tests {
         // Equal version returns None.
         let eq_cfg = sample_updater_config_bytes("26.12.0", server.base_url());
         assert!(
-            check_windows_setup_from_config(&eq_cfg, TEST_APP_ID, "26.12.0", "stable", "en")
+            check_setup(&eq_cfg, TEST_APP_ID, "26.12.0", "stable", "en")
                 .unwrap()
                 .is_none()
         );
@@ -1295,50 +1437,266 @@ mod desktop_tests {
         // Newer running version (older manifest) returns None.
         let newer_cfg = sample_updater_config_bytes("27.1.0", server.base_url());
         assert!(
-            check_windows_setup_from_config(&newer_cfg, TEST_APP_ID, "27.1.0", "stable", "en")
+            check_setup(&newer_cfg, TEST_APP_ID, "27.1.0", "stable", "en")
                 .unwrap()
                 .is_none()
         );
 
         // Beta-to-stable: 26.12.0-beta.2 -> stable 26.12.0 offers 26.12.0.
         let beta_cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        let offered = check_windows_setup_from_config(
-            &beta_cfg,
+        let offered = check_setup(&beta_cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en")
+            .unwrap()
+            .expect("beta should upgrade to same-series stable");
+        assert_eq!(offered.version, "26.12.0");
+
+        let newer_beta_cfg = sample_updater_config_bytes("27.1.0-beta.1", server.base_url());
+        let switch = check_setup(
+            &newer_beta_cfg,
             TEST_APP_ID,
-            TEST_RUNNING_VERSION,
+            "27.1.0-beta.1",
             "stable",
             "en",
         )
         .unwrap()
-        .expect("beta should upgrade to same-series stable");
-        assert_eq!(offered.version, "26.12.0");
-
-        // Beta-to-stable never downgrades: 27.1.0-beta.1 checking stable 26.12.0 returns None.
-        let newer_beta_cfg = sample_updater_config_bytes("27.1.0-beta.1", server.base_url());
-        assert!(
-            check_windows_setup_from_config(
-                &newer_beta_cfg,
-                TEST_APP_ID,
-                "27.1.0-beta.1",
-                "stable",
-                "en"
-            )
-            .unwrap()
-            .is_none()
-        );
+        .unwrap();
+        assert!(switch.channel_switch);
+        assert_eq!(switch.version, "26.12.0");
 
         // Missing `windows-x86_64-setup` platform (only ZIP present) returns None.
         assert!(
-            check_windows_setup_from_config(&eq_cfg, TEST_APP_ID, "26.12.0", "beta", "en")
+            check_setup(&eq_cfg, TEST_APP_ID, "26.12.0", "beta", "en")
                 .unwrap()
                 .is_none()
         );
 
         // Undeclared channel rejected.
+        assert!(check_setup(&eq_cfg, TEST_APP_ID, "26.12.0", "canary", "en").is_err());
+    }
+
+    #[test]
+    fn discovery_requires_main_page_at_the_configured_feed_root() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let path = "releases/v27.1.0-main.65535/index.html";
+        let page = format!("{base}/dangofbt/{path}");
+        let mut routes = BTreeMap::new();
+        let mut manifest = json!({
+            "id": TEST_APP_ID,
+            "version": "27.1.0-main.65535",
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
+            "releasePage": page,
+            "platforms": {"android": {"url": "app.apk"}}
+        });
+        signed_manifest_routes("/dangofbt/nightly", &manifest, &mut routes);
+        let mut invalid_pages = [
+            ("missing", JsonValue::Null),
+            (
+                "foreign",
+                json!(format!("https://example.org/foreign/{path}")),
+            ),
+            ("root", json!(page)),
+            (
+                "version",
+                json!(format!("{base}/version/releases/v27.1.0-main.1/index.html")),
+            ),
+            ("query", json!(format!("{base}/query/{path}?download"))),
+            (
+                "github",
+                json!("https://github.com/DangoVR/DangoFBT/releases/tag/v27.1.0-main.65535"),
+            ),
+        ];
+        for (prefix, invalid) in &mut invalid_pages {
+            manifest["releasePage"] = invalid.take();
+            signed_manifest_routes(&format!("/{prefix}/nightly"), &manifest, &mut routes);
+        }
+        manifest["version"] = json!("27.1.0-beta.1");
+        manifest["releasePage"] = json!(page);
+        signed_manifest_routes("/dangofbt/beta", &manifest, &mut routes);
+        let server = MockHttpServer::start_on(listener, routes);
+        let check = |prefix: &str, channel: &str, os, distribution| {
+            let mut probe = base_probe(os);
+            probe.updater_config_bytes = Some(sample_updater_config_bytes(
+                TEST_RUNNING_VERSION,
+                &format!("{}/{prefix}", server.base_url()),
+            ));
+            discovery::check(&probe, distribution, "aarch64", channel, "en")
+                .map(|update| discovery::response(update.as_ref()))
+        };
+        for (os, distribution) in [
+            (TargetOs::Android, DistributionKind::Mobile),
+            (TargetOs::Linux, DistributionKind::Managed),
+        ] {
+            let update = check("dangofbt", "nightly", os, distribution).unwrap();
+            assert_eq!(update["releasePage"], page);
+            assert_eq!(update["assetUrl"].is_null(), os == TargetOs::Linux);
+        }
+        let mobile =
+            |prefix, channel| check(prefix, channel, TargetOs::Android, DistributionKind::Mobile);
+        for (prefix, _) in invalid_pages {
+            assert!(mobile(prefix, "nightly").is_err(), "{prefix}");
+        }
+        assert!(mobile("dangofbt", "beta").is_err());
+    }
+
+    #[test]
+    fn standalone_only_uses_native_archives_for_channel_switches() {
+        let mut routes = BTreeMap::new();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let mut release = json!({
+            "id": TEST_APP_ID,
+            "version": "26.12.0-main.65535",
+            "releasePage": format!("{origin}/releases/v26.12.0-main.65535/index.html"),
+            "build": 65535,
+            "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
+            "platforms": {
+                "linux-x86_64": { "url": "portable.tar.gz", "sha256": nsh_updater::sha256(b"linux"), "size": 5 },
+                "windows-x86_64": { "url": "portable.zip", "sha256": nsh_updater::sha256(b"windows"), "size": 7 },
+            },
+        });
+        signed_manifest_routes("/nightly", &release, &mut routes);
+        release["version"] = json!("26.12.0");
+        release["releasePage"] = json!("https://github.com/DangoVR/DangoFBT/releases/tag/v26.12.0");
+        signed_manifest_routes("/stable", &release, &mut routes);
+        signed_manifest_routes("/beta", &release, &mut routes);
+        let server = MockHttpServer::start_on(listener, routes);
+        let check = |running: &str, channel: &str| {
+            let mut probe = base_probe(if cfg!(windows) {
+                TargetOs::Windows
+            } else {
+                TargetOs::Linux
+            });
+            probe.running_version = running.into();
+            probe.updater_config_bytes =
+                Some(sample_updater_config_bytes(running, server.base_url()));
+            discovery::check(
+                &probe,
+                DistributionKind::Standalone,
+                "x86_64",
+                channel,
+                "en",
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let offer = |update: &discovery::Update| {
+            native_offer(update, TEST_APP_ID, DistributionKind::Standalone)
+        };
+        let main = check("26.12.0-main.1", "nightly");
+        assert_eq!(main.status, discovery::Status::Newer);
+        assert!(offer(&main).unwrap().is_none());
+        let preview = offer(&check(TEST_RUNNING_VERSION, "nightly"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(preview.route, InstallRoute::Standalone);
+        assert!(preview.channel_switch);
+        assert!(preview.url.ends_with(if cfg!(windows) {
+            "portable.zip"
+        } else {
+            "portable.tar.gz"
+        }));
+        let mut switch = check("27.1.0-beta.1", "stable");
+        assert!(offer(&switch).unwrap().unwrap().channel_switch);
         assert!(
-            check_windows_setup_from_config(&eq_cfg, TEST_APP_ID, "26.12.0", "canary", "en")
-                .is_err()
+            native_offer(&switch, TEST_APP_ID, DistributionKind::StandaloneMixed)
+                .unwrap()
+                .is_none()
         );
+        switch.asset.as_mut().unwrap().url = "https://example.org/setup.exe".into();
+        assert!(offer(&switch).is_err());
+        assert!(
+            offer(&check(TEST_RUNNING_VERSION, "beta"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn standalone_cancel_tamper_rollback_and_full_replacement() {
+        use crate::nsh_exports::app_updater::stage_standalone;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new();
+        let root = dir.path().join("installed");
+        let exe = root.join("DangoFBT");
+        fs::create_dir(&root).unwrap();
+        fs::write(&exe, b"old").unwrap();
+        let installation = nsh_updater::install::Installation::directory(&root, &exe).unwrap();
+        let new = dir.path().join("new");
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("DangoFBT"), b"replacement").unwrap();
+        fs::set_permissions(new.join("DangoFBT"), fs::Permissions::from_mode(0o755)).unwrap();
+        let archive = std::process::Command::new("tar")
+            .current_dir(dir.path())
+            .args(["-czf", "-", "new"])
+            .output()
+            .unwrap();
+        assert!(archive.status.success());
+        let payload = archive.stdout;
+        let size = payload.len() as u64;
+        let sha256 = nsh_updater::sha256(&payload);
+        let server =
+            MockHttpServer::start(BTreeMap::from([("/app.tar.gz".into(), static_ok(payload))]));
+        let offer = VerifiedOffer {
+            route: InstallRoute::Standalone,
+            channel_switch: true,
+            offer_id: 0,
+            channel: "stable".into(),
+            app_id: TEST_APP_ID.into(),
+            version: "26.12.0".into(),
+            notes: None,
+            url: format!("{}/app.tar.gz", server.base_url()),
+            sha256,
+            size,
+            staged_path: None,
+        };
+        let mut state = UpdaterRuntimeState::default();
+        let generation = state.begin_check().unwrap();
+        let id = state
+            .finish_check(generation, Ok(Some(offer)))
+            .unwrap()
+            .unwrap()
+            .offer_id;
+        let route = InstallRoute::Standalone;
+        let (generation, offer, cancel) = state.begin_download(id, route).unwrap();
+        let staging = dir.path().join("staging");
+        let result = download_verified(&offer, &staging, &cancel, &mut |_, _| {
+            state.cancel_download()
+        });
+        assert!(result.is_err());
+        state.finish_download(generation, id, &result);
+        assert!(!staged_paths(&staging, &offer).1.exists());
+        assert!(state.reserve_handoff(id, route).is_err());
+
+        let (generation, offer, cancel) = state.begin_download(id, route).unwrap();
+        let mut progress = None;
+        let result = download_verified(&offer, &staging, &cancel, &mut |rx, size| {
+            progress = Some((rx, size))
+        });
+        state.finish_download(generation, id, &result);
+        assert_eq!(progress, Some((offer.size, offer.size)));
+        assert!(result.unwrap().to_string_lossy().ends_with(".tar.gz"));
+        assert!(state.reserve_handoff(id, InstallRoute::Setup).is_err());
+        let (_, offer) = state.reserve_handoff(id, route).unwrap();
+        let mut mismatched = offer.clone();
+        mismatched.size += 1;
+        assert!(stage_standalone(&installation, &staging, &mismatched).is_err());
+        mismatched.size = offer.size;
+        let last = mismatched.sha256.pop().unwrap();
+        mismatched.sha256.push(if last == '0' { '1' } else { '0' });
+        assert!(stage_standalone(&installation, &staging, &mismatched).is_err());
+        let staged = stage_standalone(&installation, &staging, &offer).unwrap();
+        drop(staged);
+        state.rollback_handoff();
+        assert_eq!(fs::read(&exe).unwrap(), b"old");
+
+        let (generation, offer) = state.reserve_handoff(id, route).unwrap();
+        let staged = stage_standalone(&installation, &staging, &offer).unwrap();
+        state.commit_handoff(generation).unwrap();
+        assert_eq!(staged.finish().unwrap(), exe);
+        assert_eq!(fs::read(&exe).unwrap(), b"replacement");
     }
 
     #[test]
@@ -1351,6 +1709,8 @@ mod desktop_tests {
             &json!({
                 "id": TEST_APP_ID,
                 "version": "26.12.0",
+                "build": 65535,
+                "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
                 "platforms": {
                     "windows-x86_64-setup": { "url": "setup.exe", "sha256": payload_sha },
                 },
@@ -1359,14 +1719,7 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(no_size_routes);
         let cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        let err = check_windows_setup_from_config(
-            &cfg,
-            TEST_APP_ID,
-            TEST_RUNNING_VERSION,
-            "stable",
-            "en",
-        )
-        .unwrap_err();
+        let err = check_setup(&cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").unwrap_err();
         assert!(err.contains("size"), "{err}");
 
         let mut no_sha_routes = BTreeMap::new();
@@ -1375,6 +1728,8 @@ mod desktop_tests {
             &json!({
                 "id": TEST_APP_ID,
                 "version": "26.12.0",
+                "build": 65535,
+                "commitSha": "abcdef0123456789abcdef0123456789abcdef01",
                 "platforms": {
                     "windows-x86_64-setup": { "url": "setup.exe", "size": 7 },
                 },
@@ -1383,14 +1738,7 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(no_sha_routes);
         let cfg = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
-        let err = check_windows_setup_from_config(
-            &cfg,
-            TEST_APP_ID,
-            TEST_RUNNING_VERSION,
-            "stable",
-            "en",
-        )
-        .unwrap_err();
+        let err = check_setup(&cfg, TEST_APP_ID, TEST_RUNNING_VERSION, "stable", "en").unwrap_err();
         assert!(err.contains("sha256"), "{err}");
     }
 
@@ -1409,7 +1757,9 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(trunc_routes);
         let dir = TempDir::new();
-        let offer = VerifiedWindowsSetupOffer {
+        let offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 1,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1419,11 +1769,10 @@ mod desktop_tests {
             sha256: payload_sha,
             size: payload.len() as u64,
             staged_path: None,
-            staged_verified: false,
         };
         let cancel = AtomicBool::new(false);
-        assert!(download_verified_setup(&offer, dir.path(), &cancel, &mut |_, _| {}).is_err());
-        let (final_path, part_path) = staged_setup_paths(dir.path(), &offer.version, &offer.sha256);
+        assert!(download_verified(&offer, dir.path(), &cancel, &mut |_, _| {}).is_err());
+        let (final_path, part_path) = staged_paths(dir.path(), &offer);
         assert!(!final_path.exists());
         assert!(part_path.is_file());
 
@@ -1433,17 +1782,16 @@ mod desktop_tests {
         tamper_routes.insert("/setup.exe".into(), static_ok(tampered));
         let server = MockHttpServer::start(tamper_routes);
         let dir2 = TempDir::new();
-        let offer2 = VerifiedWindowsSetupOffer {
+        let offer2 = VerifiedOffer {
             url: format!("{}/setup.exe", server.base_url()),
             ..offer
         };
-        let err =
-            download_verified_setup(&offer2, dir2.path(), &cancel, &mut |_, _| {}).unwrap_err();
+        let err = download_verified(&offer2, dir2.path(), &cancel, &mut |_, _| {}).unwrap_err();
         assert!(
             err.contains("SHA-256") || err.contains("verification"),
             "{err}"
         );
-        let (final2, part2) = staged_setup_paths(dir2.path(), &offer2.version, &offer2.sha256);
+        let (final2, part2) = staged_paths(dir2.path(), &offer2);
         assert!(!final2.exists());
         assert!(!part2.exists());
     }
@@ -1464,7 +1812,9 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(routes);
         let dir = TempDir::new();
-        let offer = VerifiedWindowsSetupOffer {
+        let offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 1,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1474,18 +1824,17 @@ mod desktop_tests {
             sha256: payload_sha.clone(),
             size: payload.len() as u64,
             staged_path: None,
-            staged_verified: false,
         };
 
         let cancel = AtomicBool::new(false);
-        let err = download_verified_setup(&offer, dir.path(), &cancel, &mut |received, _| {
+        let err = download_verified(&offer, dir.path(), &cancel, &mut |received, _| {
             if received > 0 {
                 cancel.store(true, Ordering::Release);
             }
         })
         .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
-        let (final_path, part_path) = staged_setup_paths(dir.path(), &offer.version, &offer.sha256);
+        let (final_path, part_path) = staged_paths(dir.path(), &offer);
         assert!(!final_path.exists());
         assert!(!part_path.exists());
 
@@ -1500,11 +1849,11 @@ mod desktop_tests {
         );
         let delayed_server = MockHttpServer::start(delayed_routes);
         let dir2 = TempDir::new();
-        let offer2 = VerifiedWindowsSetupOffer {
+        let offer2 = VerifiedOffer {
             url: format!("{}/setup.exe", delayed_server.base_url()),
             ..offer
         };
-        let (_, part2) = staged_setup_paths(dir2.path(), &offer2.version, &offer2.sha256);
+        let (_, part2) = staged_paths(dir2.path(), &offer2);
         fs::write(&part2, b"partial-bytes").unwrap();
         let cancel2 = Arc::new(AtomicBool::new(false));
         let cancel_trigger = Arc::clone(&cancel2);
@@ -1512,8 +1861,7 @@ mod desktop_tests {
             thread::sleep(Duration::from_millis(30));
             cancel_trigger.store(true, Ordering::Release);
         });
-        let err2 =
-            download_verified_setup(&offer2, dir2.path(), &cancel2, &mut |_, _| {}).unwrap_err();
+        let err2 = download_verified(&offer2, dir2.path(), &cancel2, &mut |_, _| {}).unwrap_err();
         flipper.join().unwrap();
         assert!(err2.contains("cancelled"), "{err2}");
         assert!(!part2.exists());
@@ -1536,7 +1884,9 @@ mod desktop_tests {
         );
         let server = MockHttpServer::start(routes_206);
         let dir = TempDir::new();
-        let offer = VerifiedWindowsSetupOffer {
+        let offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 1,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1546,13 +1896,12 @@ mod desktop_tests {
             sha256: payload_sha,
             size: payload.len() as u64,
             staged_path: None,
-            staged_verified: false,
         };
         let cancel = AtomicBool::new(false);
-        assert!(download_verified_setup(&offer, dir.path(), &cancel, &mut |_, _| {}).is_err());
+        assert!(download_verified(&offer, dir.path(), &cancel, &mut |_, _| {}).is_err());
 
         let mut progress_events = Vec::new();
-        let staged = download_verified_setup(&offer, dir.path(), &cancel, &mut |rx, total| {
+        let staged = download_verified(&offer, dir.path(), &cancel, &mut |rx, total| {
             progress_events.push((rx, total));
         })
         .unwrap();
@@ -1575,13 +1924,12 @@ mod desktop_tests {
         );
         let server2 = MockHttpServer::start(routes_200);
         let dir2 = TempDir::new();
-        let offer2 = VerifiedWindowsSetupOffer {
+        let offer2 = VerifiedOffer {
             url: format!("{}/setup.exe", server2.base_url()),
             ..offer
         };
-        assert!(download_verified_setup(&offer2, dir2.path(), &cancel, &mut |_, _| {}).is_err());
-        let staged2 =
-            download_verified_setup(&offer2, dir2.path(), &cancel, &mut |_, _| {}).unwrap();
+        assert!(download_verified(&offer2, dir2.path(), &cancel, &mut |_, _| {}).is_err());
+        let staged2 = download_verified(&offer2, dir2.path(), &cancel, &mut |_, _| {}).unwrap();
         assert_eq!(fs::read(&staged2).unwrap(), payload);
         assert_eq!(
             server2.seen_ranges(),
@@ -1663,7 +2011,9 @@ mod desktop_tests {
         let dir = TempDir::new();
         let cancel = AtomicBool::new(false);
 
-        let safe_offer = VerifiedWindowsSetupOffer {
+        let safe_offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 1,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1673,19 +2023,17 @@ mod desktop_tests {
             sha256: payload_sha,
             size: payload.len() as u64,
             staged_path: None,
-            staged_verified: false,
         };
-        let staged =
-            download_verified_setup(&safe_offer, dir.path(), &cancel, &mut |_, _| {}).unwrap();
+        let staged = download_verified(&safe_offer, dir.path(), &cancel, &mut |_, _| {}).unwrap();
         assert_eq!(fs::read(&staged).unwrap(), payload);
 
         let dir2 = TempDir::new();
-        let unsafe_offer = VerifiedWindowsSetupOffer {
+        let unsafe_offer = VerifiedOffer {
             url: format!("{}/unsafe-redirect", server.base_url()),
             ..safe_offer
         };
-        let err = download_verified_setup(&unsafe_offer, dir2.path(), &cancel, &mut |_, _| {})
-            .unwrap_err();
+        let err =
+            download_verified(&unsafe_offer, dir2.path(), &cancel, &mut |_, _| {}).unwrap_err();
         assert!(err.contains("https://"), "{err}");
         assert!(!err.contains("secret=1"), "{err}");
     }
@@ -1695,7 +2043,9 @@ mod desktop_tests {
     #[test]
     fn updater_state_serializes_ops_requires_offer_id_and_prevents_duplicate_handoff() {
         let mut state = UpdaterRuntimeState::default();
-        let sample_offer = VerifiedWindowsSetupOffer {
+        let sample_offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 0,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1705,7 +2055,6 @@ mod desktop_tests {
             sha256: "a".repeat(64),
             size: 100,
             staged_path: None,
-            staged_verified: false,
         };
 
         // Concurrent checks are serialized.
@@ -1719,19 +2068,42 @@ mod desktop_tests {
         assert!(state.is_idle());
 
         // Stale or wrong offerId is rejected for download and handoff.
-        assert!(state.begin_download(0).is_err());
-        assert!(state.begin_download(999).is_err());
-        assert!(state.reserve_handoff(offer1.offer_id).is_err());
+        assert!(state.begin_download(0, InstallRoute::Setup).is_err());
+        assert!(state.begin_download(999, InstallRoute::Setup).is_err());
+        assert!(
+            state
+                .begin_download(offer1.offer_id, InstallRoute::Standalone)
+                .is_err()
+        );
+        assert!(
+            state
+                .reserve_handoff(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
 
         // Active download blocks concurrent checks, downloads, and handoffs until worker finishes.
-        let (dl_gen, _, cancel) = state.begin_download(offer1.offer_id).unwrap();
+        let (dl_gen, _, cancel) = state
+            .begin_download(offer1.offer_id, InstallRoute::Setup)
+            .unwrap();
         assert!(state.begin_check().is_err());
-        assert!(state.begin_download(offer1.offer_id).is_err());
-        assert!(state.reserve_handoff(offer1.offer_id).is_err());
+        assert!(
+            state
+                .begin_download(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
+        assert!(
+            state
+                .reserve_handoff(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
         state.cancel_download();
         assert!(cancel.load(Ordering::Acquire));
         // Still exclusive until worker calls `finish_download`.
-        assert!(state.begin_download(offer1.offer_id).is_err());
+        assert!(
+            state
+                .begin_download(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
         state.finish_download(
             dl_gen,
             offer1.offer_id,
@@ -1740,12 +2112,27 @@ mod desktop_tests {
         assert!(state.is_idle());
 
         // Reserving handoff prevents duplicate handoffs, checks, and downloads.
-        let (handoff_gen, reserved) = state.reserve_handoff(offer1.offer_id).unwrap();
+        assert!(
+            state
+                .reserve_handoff(offer1.offer_id, InstallRoute::Standalone)
+                .is_err()
+        );
+        let (handoff_gen, reserved) = state
+            .reserve_handoff(offer1.offer_id, InstallRoute::Setup)
+            .unwrap();
         assert_eq!(reserved.offer_id, offer1.offer_id);
         assert!(state.is_handoff_pending());
-        assert!(state.reserve_handoff(offer1.offer_id).is_err());
+        assert!(
+            state
+                .reserve_handoff(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
         assert!(state.begin_check().is_err());
-        assert!(state.begin_download(offer1.offer_id).is_err());
+        assert!(
+            state
+                .begin_download(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
 
         // Channel invalidation during uncommitted handoff staging keeps exclusivity intact,
         // clears the superseded offer, and rejects commit_handoff right before spawn.
@@ -1757,8 +2144,16 @@ mod desktop_tests {
         state.rollback_handoff();
         assert!(state.is_idle());
         // Superseded offer cannot be reused after rollback.
-        assert!(state.reserve_handoff(offer1.offer_id).is_err());
-        assert!(state.begin_download(offer1.offer_id).is_err());
+        assert!(
+            state
+                .reserve_handoff(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
+        assert!(
+            state
+                .begin_download(offer1.offer_id, InstallRoute::Setup)
+                .is_err()
+        );
 
         // Committed handoff cannot be invalidated once helper spawn is committed.
         let gen_commit = state.begin_check().unwrap();
@@ -1766,13 +2161,17 @@ mod desktop_tests {
             .finish_check(gen_commit, Ok(Some(sample_offer.clone())))
             .unwrap()
             .unwrap();
-        let (dl_commit_gen, _, _) = state.begin_download(offer_commit.offer_id).unwrap();
+        let (dl_commit_gen, _, _) = state
+            .begin_download(offer_commit.offer_id, InstallRoute::Setup)
+            .unwrap();
         state.finish_download(
             dl_commit_gen,
             offer_commit.offer_id,
             &Ok(PathBuf::from("/tmp/setup.exe")),
         );
-        let (commit_gen, _) = state.reserve_handoff(offer_commit.offer_id).unwrap();
+        let (commit_gen, _) = state
+            .reserve_handoff(offer_commit.offer_id, InstallRoute::Setup)
+            .unwrap();
         state.commit_handoff(commit_gen).unwrap();
         state.invalidate_offer();
         assert!(state.is_handoff_pending());
@@ -1783,13 +2182,13 @@ mod desktop_tests {
         let gen2 = state.begin_check().unwrap();
         state.invalidate_offer();
         assert!(!state.has_active_offer());
+        let gen3 = state.begin_check().unwrap();
         let stale_res = state.finish_check(gen2, Ok(Some(sample_offer.clone())));
         assert!(stale_res.is_err());
         assert!(!state.has_active_offer());
-        assert!(state.is_idle());
+        assert!(!state.is_idle());
 
         // Failed check clears any previously cached offer.
-        let gen3 = state.begin_check().unwrap();
         let offer3 = state
             .finish_check(gen3, Ok(Some(sample_offer)))
             .unwrap()
@@ -1914,7 +2313,9 @@ mod desktop_tests {
             available_channels: vec!["stable".into()],
             extra_user_entries: Vec::new(),
         };
-        let offer = VerifiedWindowsSetupOffer {
+        let offer = VerifiedOffer {
+            route: InstallRoute::Setup,
+            channel_switch: false,
             offer_id: 1,
             channel: "stable".into(),
             app_id: TEST_APP_ID.into(),
@@ -1924,7 +2325,6 @@ mod desktop_tests {
             sha256: sha,
             size: payload.len() as u64,
             staged_path: Some(staged_setup.clone()),
-            staged_verified: true,
         };
 
         // Unconfigured windows-installed (e.g. stale nsh-updater.json) must refuse handoff.
@@ -2043,7 +2443,9 @@ mod desktop_tests {
             state
                 .finish_check(
                     gen_id,
-                    Ok(Some(VerifiedWindowsSetupOffer {
+                    Ok(Some(VerifiedOffer {
+                        route: InstallRoute::Setup,
+                        channel_switch: false,
                         offer_id: 0,
                         channel: "beta".into(),
                         app_id: TEST_APP_ID.into(),
@@ -2053,7 +2455,6 @@ mod desktop_tests {
                         sha256: "b".repeat(64),
                         size: 64,
                         staged_path: None,
-                        staged_verified: false,
                     })),
                 )
                 .unwrap();

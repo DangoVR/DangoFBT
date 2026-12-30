@@ -59,7 +59,7 @@ if [[ "$sync_only" == 0 && -z "$win_mirror_ps" ]]; then
 fi
 
 step "rsync -> $win_mirror"
-sha="$(git -C "$repo_root" rev-parse --short HEAD)"
+sha="$(git -C "$repo_root" rev-parse HEAD)"
 # Only remove previously synced sources and the retired NSH packaging overrides.
 manifest="$win_mirror/.dangofbt-mirror-files"
 files="$(mktemp)"

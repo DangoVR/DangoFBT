@@ -18,6 +18,8 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(android.wiredUf2AndOpenDfu).toBe(false);
   expect(android.wirelessDeviceManagement).toBe(true);
   expect(android.developerRawTools).toBe(false);
+  expect(android.appUpdateCheck).toBe(true);
+  expect(android.desktopSelfUpdate).toBe(false);
 
   expect(isSettingsRouteSupported("/settings/driver", android)).toBe(false);
   expect(isSettingsRouteSupported("/settings/maintenance", android)).toBe(false);
@@ -54,6 +56,8 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(windows.wiredUf2AndOpenDfu).toBe(true);
   expect(windows.wirelessDeviceManagement).toBe(true);
   expect(windows.developerRawTools).toBe(true);
+  expect(windows.appUpdateCheck).toBe(true);
+  expect(windows.desktopSelfUpdate).toBe(true);
   expect(isDestinationRouteSupported("/devices", windows)).toBe(true);
   expect(isDestinationRouteSupported("/devices/dev-tools", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/driver", windows)).toBe(true);
@@ -82,6 +86,8 @@ test("iPad uses mobile features at any width without Android service or desktop 
   expect(ipad.wiredUf2AndOpenDfu).toBe(false);
   expect(ipad.wirelessDeviceManagement).toBe(true);
   expect(ipad.developerRawTools).toBe(false);
+  expect(ipad.appUpdateCheck).toBe(true);
+  expect(ipad.desktopSelfUpdate).toBe(false);
   expect(isSettingsRouteSupported("/settings/osc/vrchat", ipad)).toBe(true);
   expect(isDestinationRouteSupported("/vr-mode", ipad)).toBe(true);
   expect(defaultHomeLayout(ipad)).toBe("cards");

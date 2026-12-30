@@ -8,7 +8,7 @@ import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { SerialBackgroundStatus } from "../settings";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
-import { APP_NAME, APP_VERSION, DOCS_LINKS } from "../../brand";
+import { APP_NAME, APP_VERSION, displayVersion, DOCS_LINKS } from "../../brand";
 
 const TITLEBAR_HEIGHT = 42;
 const PROFILE_KINDS = ["settings", "user"] as const;
@@ -35,6 +35,8 @@ export interface TopBarProps {
   userProfiles?: readonly string[];
   /** Non-null when an app update is available, downloading, or ready to install. */
   availableUpdateVersion?: () => string | null;
+  buildInfo?: { version: string; gitSha: string };
+  updateIsSwitch?: () => boolean;
   /** Opens the interactive update modal when supplied; otherwise navigates to About settings. */
   onOpenUpdatePrompt?: () => void;
   announcements?: AnnouncementsController;
@@ -225,6 +227,13 @@ function ProfileQuickSwitch(props: ProfileProps) {
 
 /** Window caption and actions; native caption buttons keep their OS behavior. */
 export function TopBar(props: TopBarProps) {
+  const installedVersion = computed(() => displayVersion(props.buildInfo?.version ?? APP_VERSION, props.buildInfo?.gitSha));
+  const offerLabel = computed(() => {
+    const version = props.wizardMode ? null : props.availableUpdateVersion?.();
+    return version ? props.store.t(
+      props.updateIsSwitch?.() ? "settings-about-updates-switch" : "topbar-update-available", { version },
+    ) : null;
+  });
   let surface: ReturnType<typeof currentWindow> | null = null;
   if (isAvailable) {
     try {
@@ -299,7 +308,7 @@ export function TopBar(props: TopBarProps) {
                 onPress={goHome}
               >
                 <Image src={logo} class="size-6 shrink-0 object-contain" accessible={false} />
-                <If when={!isAvailable || windowSize().width >= 400}>
+                <If when={windowSize().width >= 400 || (!isAvailable && !props.availableUpdateVersion?.())}>
                   <Text
                     style={{ numberOfLines: 1, textAlignVertical: "center" }}
                     class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
@@ -311,21 +320,21 @@ export function TopBar(props: TopBarProps) {
             </View>
           </If>
           <If when={!props.compact && !props.wizardMode}>
-            <View desktop={{ windowDrag: false }}>
+            <View desktop={{ windowDrag: false }} class="min-w-0 max-w-48 shrink">
               <Button
                 testID="topbar-version-pill"
                 role="link"
                 variant="ghost"
                 size="sm"
-                accessibilityLabel={`v${APP_VERSION}`}
+                accessibilityLabel={installedVersion()}
                 class="min-h-0 min-h-[22px] shrink-0 items-center justify-center rounded-md bg-success/20 px-2.5 py-0.5 hover:bg-success/25"
                 onPress={() => { props.router.navigate("/settings/about"); }}
               >
                 <Text
                   style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                  class="self-stretch text-(length:--type-xs) font-semibold leading-tight text-success"
+                  class="min-w-0 shrink self-stretch truncate text-(length:--type-xs) font-semibold leading-tight text-success"
                 >
-                  v{APP_VERSION}
+                  {installedVersion()}
                 </Text>
               </Button>
             </View>
@@ -396,28 +405,30 @@ export function TopBar(props: TopBarProps) {
               );
             }}
           </If>
-          <If when={props.wizardMode ? null : (props.availableUpdateVersion?.() ?? null)}>
-            {(version) => (
+          <If when={offerLabel()}>
+            {(label) => (
               <View desktop={{ windowDrag: false }}>
                 <Button
                   testID="topbar-update-pill"
                   role={props.onOpenUpdatePrompt ? "button" : "link"}
                   variant="ghost"
                   size="sm"
-                  accessibilityLabel={props.store.t("topbar-update-available", { version: version() })}
-                  class="min-h-0 min-h-[22px] shrink-0 items-center justify-center gap-1 rounded-md bg-primary/15 px-2.5 py-0.5 hover:bg-primary/25"
+                  accessibilityLabel={label()}
+                  class={`${isAvailable ? "min-h-0 min-h-[28px]" : "min-h-12 min-w-12"} max-w-full items-center justify-center gap-1 rounded-md bg-primary/15 px-2.5 py-0.5 hover:bg-primary/25`}
                   onPress={() => {
                     if (props.onOpenUpdatePrompt) props.onOpenUpdatePrompt();
                     else props.router.navigate("/settings/about");
                   }}
                 >
-                  <Icon name="download" size={12} tone="primary" />
-                  <Text
-                    style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                    class="self-stretch text-(length:--type-xs) font-semibold leading-tight text-primary"
-                  >
-                    {props.store.t("topbar-update-available", { version: version() })}
-                  </Text>
+                  <Icon name="info" size={props.compact ? 16 : 12} tone="primary" />
+                  <If when={!props.compact}>
+                    <Text
+                      style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                      class="min-w-0 shrink self-stretch truncate text-(length:--type-xs) font-semibold leading-tight text-primary"
+                    >
+                      {label()}
+                    </Text>
+                  </If>
                 </Button>
               </View>
             )}

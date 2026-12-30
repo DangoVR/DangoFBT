@@ -1,6 +1,6 @@
-import { cleanup, mount, platform, signal, Text, View, windowSize } from "nsh";
+import { cleanup, host, mount, platform, signal, Text, View, windowSize } from "nsh";
 import { NativeI18n } from "dangofbt-native";
-import { APP_NAME } from "../../../brand";
+import { APP_NAME, RELEASES_URL } from "../../../brand";
 import {
   createAppUpdateController,
   type AppUpdateActivityBlockers,
@@ -13,20 +13,34 @@ import { SettingsRouter } from "../SettingsRouter";
 import type { SettingsBackend } from "../settingsBackend";
 
 function AboutUpdatesFixture() {
+  const { mode, locale = "en" } = (host.params ?? {}) as {
+    mode?: "older" | "unpublished" | "android-switch" | "no-updater" | "preview";
+    locale?: string;
+  };
   const store = createEngineStore({
     onOverview: () => () => {},
     onUiState: () => () => {},
     dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
-    format: (_locale, key, args) => NativeI18n.format("en", key, args ?? null),
+    format: (_locale, key, args) => NativeI18n.format(locale, key, args ?? null),
     formatRich(_locale, key, args) {
-      const spans = NativeI18n.formatRich("en", key, args ?? null);
+      const spans = NativeI18n.formatRich(locale, key, args ?? null);
       return Array.isArray(spans) ? (spans as readonly UiLocaleSpan[]) : [{ kind: "Text", text: key }];
     },
   });
   cleanup(() => store.dispose());
 
   const router = createRouter("/settings/about", windowSize().width);
-  const channel = signal<UpdateChannel>("stable");
+  const comparison = mode !== undefined && mode !== "no-updater";
+  const runningVersion = mode === "older" ? "26.12.0-beta.10" : comparison ? "27.12.10-main.65535" : "26.12.0";
+  const runningBuild = comparison && mode !== "older" ? 65535 : 123;
+  const buildInfo = {
+    name: APP_NAME,
+    version: runningVersion,
+    build: runningBuild,
+    gitSha: "abc12345".repeat(5),
+    buildTime: "2026-12-20T12:00:00Z",
+  };
+  const channel = signal<UpdateChannel>(comparison ? "beta" : "stable");
   const autoCheck = signal(false);
   const lastCheckAt = signal(0);
   const quitCount = signal(0);
@@ -43,34 +57,57 @@ function AboutUpdatesFixture() {
   let downloadAttempt = 0;
   let cancelDownloadReject: ((err: Error) => void) | null = null;
 
-  const isManagedSystem = platform.os === "linux";
+  const isManagedSystem = !comparison && platform.os === "linux";
+  const mobile = mode === "android-switch" || (mode === "preview" && platform.os === "android");
+  const isSetup = (!comparison || mode === "preview") && !isManagedSystem && !mobile;
+  const releaseVersion = (ch: string) => ch === "nightly" ? "27.1.0-main.124"
+    : ch === "beta" ? (comparison ? "26.12.0-beta.9" : "27.1.0-beta.1") : "26.12.1";
 
   const updates = createAppUpdateController({
     session: {
       appUpdateEnvironmentAsync: async () => ({
-        distribution: isManagedSystem ? "managed" : "windows-installed",
+        distribution: isManagedSystem ? "managed" : mobile ? "mobile" : isSetup ? "windows-installed" : "standalone",
         managedFormat: isManagedSystem ? "system" : null,
         updaterConfigured: true,
-        canInstallWindowsSetup: !isManagedSystem,
-        canInstallStandalone: false,
+        canInstallWindowsSetup: isSetup,
+        canInstallStandalone: comparison && !mobile && !isSetup,
         appId: "dev.dangovr.dangofbt",
-        runningVersion: "26.12.0",
-        runningBuild: 123,
-        defaultChannel: "stable",
+        runningVersion,
+        runningBuild,
+        defaultChannel: mode === "older" ? "beta" : comparison ? "nightly" : "stable",
         availableChannels: ["stable", "beta", "nightly"],
         extraUserEntries: [],
-        failureLog: isManagedSystem ? null : "2026-12-19 installer helper exit 1603",
+        failureLog: isSetup ? "2026-12-19 installer helper exit 1603" : null,
       }),
       appUpdateActivityBlockers: () => blockers(),
-      checkWindowsSetupUpdate: async (ch) => ({
-        offerId: ch === "nightly" ? 103 : ch === "beta" ? 102 : 101,
-        channel: ch,
-        version: ch === "nightly" ? "26.14.0-nightly.1" : ch === "beta" ? "26.14.0-beta.1" : "26.13.0",
-        notes: `Release notes for ${ch} update.`,
-        size: 2_048_000,
-        sha256: "a".repeat(64),
-        alreadyStaged: false,
-      }),
+      checkAppUpdate: async (ch) => {
+        if (mode === "unpublished") return { status: "unpublished" };
+        const version = releaseVersion(ch);
+        const notes = isManagedSystem ? "Managed release notes." : `Release notes for ${ch} update.`;
+        return {
+          status: mode === "older" ? "older" : ch === "stable" ? "newer" : "switch",
+          channel: ch,
+          version,
+          build: comparison && ch === "beta" ? 120 : 124,
+          commitSha: "def67890".repeat(5),
+          notes,
+          releasePage: ch === "nightly"
+            ? `https://updates.dangovr.dev/dangofbt/releases/v${version}/index.html`
+            : `${RELEASES_URL}/tag/v${version}`,
+          assetUrl: isManagedSystem ? null : `https://updates.dangovr.dev/releases/${version}`,
+          setup: isSetup ? {
+            offerId: ch === "nightly" ? 103 : ch === "beta" ? 102 : 101,
+            channel: ch,
+            version,
+            notes,
+            size: 2_048_000,
+            sha256: "a".repeat(64),
+            alreadyStaged: false,
+          } : null,
+        };
+      },
+      downloadStandaloneUpdate: async () => { throw new Error("Unexpected portable download"); },
+      installStandaloneUpdate: async () => { throw new Error("Unexpected portable install"); },
       downloadWindowsSetupUpdate: async (offerId, onProgress) => {
         downloadAttempt += 1;
         onProgress({ received: 1_024_000, total: 2_048_000 });
@@ -82,7 +119,7 @@ function AboutUpdatesFixture() {
         onProgress({ received: 2_048_000, total: 2_048_000 });
         return {
           offerId,
-          version: channel() === "nightly" ? "26.14.0-nightly.1" : channel() === "beta" ? "26.14.0-beta.1" : "26.13.0",
+          version: releaseVersion(channel()),
           stagedPath: "C:\\staging\\setup.exe",
           size: 2_048_000,
           sha256: "a".repeat(64),
@@ -96,25 +133,12 @@ function AboutUpdatesFixture() {
       invalidateWindowsSetupOffer: () => {},
       prepareWindowsSetupHandoff: async () => {
         handoffCount.set(handoffCount() + 1);
-        return { stagedPath: "C:\\staging\\setup.exe", targetVersion: "26.14.0-beta.1" };
+        return { stagedPath: "C:\\staging\\setup.exe", targetVersion: releaseVersion(channel()) };
       },
       clearAppUpdateFailureLog: () => {},
     },
-    updater: isManagedSystem
-      ? {
-          shellInfo: () => ({ version: "26.12.0", build: 123, nshVersion: "0.7.0", packages: false }),
-          checkForUpdate: async () => ({
-            version: "26.13.0",
-            notes: "Managed release notes.",
-            url: "https://updates.dangovr.dev/releases/26.13.0",
-            canInstall: false,
-            shell: false,
-          }),
-          downloadUpdate: async () => {},
-          installAndRestart: async () => {},
-        }
-      : undefined,
-    desktopSelfUpdateSupported: true,
+    platformOs: mobile ? "android" : isSetup ? "windows" : platform.os,
+    desktopSelfUpdateSupported: !mobile,
     locale: () => store.locale(),
     channel: () => channel(),
     autoCheckUpdates: () => autoCheck(),
@@ -122,12 +146,11 @@ function AboutUpdatesFixture() {
     setChannel: (next) => { channel.set(next); },
     setAutoCheckUpdates: (enabled) => { autoCheck.set(enabled); },
     setLastUpdateCheckAt: (ts) => { lastCheckAt.set(ts); },
+    restartForCommittedUpdate: () => { throw new Error("Unexpected portable restart"); },
     quitForCommittedUpdate: async () => {
       quitCount.set(quitCount() + 1);
     },
-    openDownloadUrl: isManagedSystem
-      ? async () => ({ opened: false })
-      : undefined,
+    openDownloadUrl: async () => ({ opened: !isManagedSystem }),
   });
   cleanup(() => updates.dispose());
 
@@ -145,20 +168,16 @@ function AboutUpdatesFixture() {
       <MainLayout
         store={store}
         router={router}
+        buildInfo={buildInfo}
+        updateIsSwitch={() => !!updates.offer()?.isSwitch}
         availableUpdateVersion={() => updates.availableUpdateVersion()}
       >
         <SettingsRouter
           store={store}
           router={router}
           settings={settings}
-          buildInfo={{
-            name: APP_NAME,
-            version: "26.12.0",
-            build: 123,
-            gitSha: "abc1234",
-            buildTime: "2026-12-20T12:00:00Z",
-          }}
-          updates={updates}
+          buildInfo={buildInfo}
+          updates={mode === "no-updater" ? undefined : updates}
         />
       </MainLayout>
       <View class="flex-row flex-wrap items-center gap-3 border-t border-border bg-card px-3 py-1.5">

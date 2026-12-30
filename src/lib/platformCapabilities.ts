@@ -18,7 +18,7 @@ export interface PlatformCapabilities {
   readonly wiredUf2AndOpenDfu: boolean;
   readonly wirelessDeviceManagement: boolean;
   readonly developerRawTools: boolean;
-  /** Desktop in-app update checks and self-update flows (Windows, Linux, macOS). */
+  readonly appUpdateCheck: boolean;
   readonly desktopSelfUpdate: boolean;
 }
 
@@ -46,6 +46,7 @@ export function getPlatformCapabilities(
     wiredUf2AndOpenDfu: isDesktopOs,
     wirelessDeviceManagement: true,
     developerRawTools: isDesktopOs,
+    appUpdateCheck: isMobile || desktopSelfUpdate,
     desktopSelfUpdate,
   };
 }

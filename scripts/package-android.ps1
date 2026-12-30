@@ -7,6 +7,8 @@ Auto-detects ANDROID_HOME (`%LOCALAPPDATA%\Android\Sdk`) and ANDROID_NDK_HOME (l
 verifies `android\libs\dangofbt-android-glue.jar` matches `android\java\src\**\*.java`,
 stamps build metadata, and runs `nsh.exe package . --target android`.
 Release keystore passwords are read exclusively from `$env:NSH_KEYSTORE_PASSWORD` (never via CLI args).
+Release signing enables update checks. Use `-ReleaseUpdates` only to stage an APK for separate
+release signing. Debug builds omit update checks even when CI supplies updater settings.
 `nsh.json` uses the checked-in `android\libs\dangofbt-android-glue.jar`.
 After changing the Java sources, rebuild the JAR with `scripts/build-android-glue.sh` (or pass
 `-RebuildGlue`) before packaging.
@@ -22,6 +24,7 @@ param(
     [string]$Keystore = $env:DANGOFBT_ANDROID_KEYSTORE,
     [string]$KeyAlias = $env:DANGOFBT_ANDROID_KEY_ALIAS,
     [switch]$RequireReleaseSigning,
+    [switch]$ReleaseUpdates,
     [switch]$RebuildGlue,
     [switch]$SkipGlueCheck,
     [switch]$Run,
@@ -55,6 +58,13 @@ if ($hasKeystore -or $hasKeyAlias) {
     if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
         throw "Android keystore file not found: $Keystore"
     }
+}
+$debugKey = $hasKeystore -and ($KeyAlias -eq "androiddebugkey" -or [IO.Path]::GetFileName($Keystore) -eq "debug.keystore")
+if ($debugKey -and ($RequireReleaseSigning -or $ReleaseUpdates)) {
+    throw "A debug keystore cannot sign a release."
+}
+if ($ReleaseUpdates -and -not $hasKeystore -and ($Run -or $Format -ne "apk")) {
+    throw "-ReleaseUpdates without a keystore requires a staged APK. Sign it before installation."
 }
 
 # Refresh Windows Machine + User PATH so nsh.exe/cargo.exe/jdk resolve when invoked from WSL.
@@ -255,33 +265,6 @@ if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
-    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-        $env:DANGOFBT_BUILD_TIME_UTC = $env:SLIMEVR_BUILD_TIME_UTC
-    } else {
-        $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-    }
-}
-if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
-    $resolvedSha = $null
-    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
-        $resolvedSha = $env:SLIMEVR_BUILD_GIT_SHA.Trim()
-    } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        $gitOut = (& git rev-parse --short HEAD 2>$null)
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
-            $resolvedSha = $gitOut.Trim()
-        }
-    } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
-        $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
-        if (-not [string]::IsNullOrWhiteSpace($fileSha)) {
-            $resolvedSha = $fileSha.Trim()
-        }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
-        $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
-    }
-}
-
 Write-Host "ANDROID_HOME=$($env:ANDROID_HOME)" -ForegroundColor DarkGray
 Write-Host "ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME)" -ForegroundColor DarkGray
 
@@ -318,5 +301,32 @@ if ($VerboseNsh) {
 }
 
 Write-Host "`n== $NshExe $($argsList -join ' ')" -ForegroundColor Cyan
-& $NshExe @argsList
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$previousPackageId = $env:DANGOFBT_MOBILE_PACKAGE_ID
+$previousBuildTime = $env:DANGOFBT_BUILD_TIME_UTC
+$previousGitSha = $env:DANGOFBT_BUILD_GIT_SHA
+try {
+    $env:DANGOFBT_MOBILE_PACKAGE_ID = if ($ReleaseUpdates -or ($hasKeystore -and -not $debugKey)) { $AndroidId } else { $null }
+    if ([string]::IsNullOrWhiteSpace($previousBuildTime)) {
+        $env:DANGOFBT_BUILD_TIME_UTC = if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+            [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        } else { $env:SLIMEVR_BUILD_TIME_UTC }
+    }
+    if ([string]::IsNullOrWhiteSpace($previousGitSha)) {
+        if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+            $env:DANGOFBT_BUILD_GIT_SHA = $env:SLIMEVR_BUILD_GIT_SHA.Trim()
+        } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+            $gitOut = (& git rev-parse HEAD 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $gitOut) { $env:DANGOFBT_BUILD_GIT_SHA = $gitOut.Trim() }
+        } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
+            $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
+            if ($fileSha) { $env:DANGOFBT_BUILD_GIT_SHA = $fileSha.Trim() }
+        }
+    }
+    Remove-Item ".nsh\rust*\.built\*android*.json" -Force -ErrorAction SilentlyContinue
+    & $NshExe @argsList
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    $env:DANGOFBT_MOBILE_PACKAGE_ID = $previousPackageId
+    $env:DANGOFBT_BUILD_TIME_UTC = $previousBuildTime
+    $env:DANGOFBT_BUILD_GIT_SHA = $previousGitSha
+}

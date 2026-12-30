@@ -54,9 +54,9 @@ test("Quick search dialog uses a wide command-palette layout on desktop and fits
   await desktop.waitFor("id:quick-search-input");
   const input = desktop.layout("id:quick-search-input")!;
   const list = desktop.layout("id:quick-search-list")!;
-  expect(input.width).toBeGreaterThanOrEqual(580);
-  expect(input.width).toBeLessThanOrEqual(640);
-  expect(list.width).toBeGreaterThanOrEqual(580);
+  expect(input.width).toBeGreaterThanOrEqual(700);
+  expect(list.x).toBe(input.x);
+  expect(list.width).toBe(input.width);
   expect(list.height).toBeGreaterThanOrEqual(380);
   expect(input.clipped).toBe(false);
   expect(list.clipped).toBe(false);

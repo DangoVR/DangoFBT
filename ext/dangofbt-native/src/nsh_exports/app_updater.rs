@@ -1,3 +1,4 @@
+pub(in crate::nsh_exports) mod discovery;
 mod handoff;
 pub(in crate::nsh_exports) mod ownership;
 #[cfg(test)]
@@ -7,8 +8,6 @@ mod windows_process;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(in crate::nsh_exports) mod windows_setup;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use std::fs;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::future::poll_fn;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -34,14 +33,11 @@ use self::handoff::{
 };
 use self::handoff::{clear_failure_log, read_failure_log};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use self::ownership::{
-    DistributionKind, TargetOs, UPDATER_CONFIG_ASSET, resources_dir_for_exe_dir,
-};
+use self::ownership::DistributionKind;
 use self::ownership::{classify_installation, probe_current_installation};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use self::windows_setup::{
-    VerifiedWindowsSetupOffer, check_windows_setup_from_config, download_verified_setup,
-    staged_setup_paths, verify_file_with_download,
+    VerifiedOffer, download_verified, native_offer, staged_paths, verify_file_with_download,
 };
 use dangofbt_native_core::hooks;
 use dangofbt_native_core::ui_prefs::default_update_channel;
@@ -50,6 +46,45 @@ use super::DangoFbtEngineSession;
 
 const APP_ID: &str = env!("DANGOFBT_APP_ID");
 const RUNNING_VERSION: &str = env!("DANGOFBT_APP_VERSION");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InstallRoute {
+    Setup,
+    Standalone,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl InstallRoute {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Setup => ".exe",
+            Self::Standalone if cfg!(windows) => ".zip",
+            Self::Standalone => ".tar.gz",
+        }
+    }
+
+    fn require_eligible(
+        self,
+        probe: &ownership::InstallProbe,
+    ) -> Result<(ownership::OwnershipAssessment, PathBuf), String> {
+        let assessment = classify_installation(probe);
+        let eligible = match self {
+            Self::Setup => assessment.can_install_windows_setup,
+            Self::Standalone => assessment.can_install_standalone,
+        };
+        if !eligible {
+            return Err(format!(
+                "cannot install {self:?} update on {}",
+                assessment.distribution.as_str()
+            ));
+        }
+        let exe_dir = probe
+            .exe_dir
+            .clone()
+            .ok_or_else(|| "could not determine application install directory".to_owned())?;
+        Ok((assessment, exe_dir))
+    }
+}
 
 fn running_build() -> u64 {
     env!("DANGOFBT_APP_BUILD").parse::<u64>().unwrap_or(0)
@@ -137,7 +172,7 @@ enum ActiveOp {
 struct UpdaterRuntimeState {
     generation: u64,
     next_offer_id: u64,
-    active_offer: Option<VerifiedWindowsSetupOffer>,
+    active_offer: Option<VerifiedOffer>,
     op: ActiveOp,
 }
 
@@ -147,13 +182,13 @@ impl UpdaterRuntimeState {
         match &self.op {
             ActiveOp::Idle => {}
             ActiveOp::Checking { .. } => {
-                return Err("a Windows Setup update check is already in progress".into());
+                return Err("an update check is already in progress".into());
             }
             ActiveOp::Downloading { .. } => {
                 return Err("cannot check for updates while a download is in progress".into());
             }
             ActiveOp::HandoffPending { .. } => {
-                return Err("a Windows Setup update handoff is already pending".into());
+                return Err("an update handoff is already pending".into());
             }
         }
         self.generation = self.generation.wrapping_add(1).max(1);
@@ -165,8 +200,8 @@ impl UpdaterRuntimeState {
     fn finish_check(
         &mut self,
         check_gen: u64,
-        result: Result<Option<VerifiedWindowsSetupOffer>, String>,
-    ) -> Result<Option<VerifiedWindowsSetupOffer>, String> {
+        result: Result<Option<VerifiedOffer>, String>,
+    ) -> Result<Option<VerifiedOffer>, String> {
         if matches!(self.op, ActiveOp::Checking { generation } if generation == check_gen) {
             self.op = ActiveOp::Idle;
         }
@@ -197,30 +232,32 @@ impl UpdaterRuntimeState {
         }
     }
 
+    fn checked_offer(&self, offer_id: u64, route: InstallRoute) -> Result<VerifiedOffer, String> {
+        self.active_offer
+            .as_ref()
+            .filter(|offer| offer_id != 0 && offer.offer_id == offer_id && offer.route == route)
+            .cloned()
+            .ok_or_else(|| "stale or mismatched update offerId; check for updates again".to_owned())
+    }
+
     fn begin_download(
         &mut self,
         offer_id: u64,
-    ) -> Result<(u64, VerifiedWindowsSetupOffer, Arc<AtomicBool>), String> {
+        route: InstallRoute,
+    ) -> Result<(u64, VerifiedOffer, Arc<AtomicBool>), String> {
         match &self.op {
             ActiveOp::Idle => {}
             ActiveOp::Checking { .. } => {
                 return Err("cannot download while an update check is in progress".into());
             }
             ActiveOp::Downloading { .. } => {
-                return Err("a Windows Setup update download is already in progress".into());
+                return Err("an update download is already in progress".into());
             }
             ActiveOp::HandoffPending { .. } => {
-                return Err("a Windows Setup update handoff is already pending".into());
+                return Err("an update handoff is already pending".into());
             }
         }
-        let offer = self
-            .active_offer
-            .as_ref()
-            .filter(|active| offer_id != 0 && active.offer_id == offer_id)
-            .cloned()
-            .ok_or_else(|| {
-                "stale or unknown Windows Setup offerId; check for updates again".to_owned()
-            })?;
+        let offer = self.checked_offer(offer_id, route)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let generation = self.generation;
         self.op = ActiveOp::Downloading {
@@ -248,7 +285,6 @@ impl UpdaterRuntimeState {
             && active.offer_id == offer_id
         {
             active.staged_path = Some(staged_path.clone());
-            active.staged_verified = true;
         }
     }
 
@@ -269,6 +305,9 @@ impl UpdaterRuntimeState {
             return;
         }
         self.generation = self.generation.wrapping_add(1).max(1);
+        if matches!(self.op, ActiveOp::Checking { .. }) {
+            self.op = ActiveOp::Idle;
+        }
         if let ActiveOp::Downloading { cancel, .. } = &self.op {
             cancel.store(true, Ordering::Release);
         }
@@ -278,7 +317,8 @@ impl UpdaterRuntimeState {
     fn reserve_handoff(
         &mut self,
         offer_id: u64,
-    ) -> Result<(u64, VerifiedWindowsSetupOffer), String> {
+        route: InstallRoute,
+    ) -> Result<(u64, VerifiedOffer), String> {
         match &self.op {
             ActiveOp::Idle => {}
             ActiveOp::Checking { .. } => {
@@ -288,19 +328,12 @@ impl UpdaterRuntimeState {
                 return Err("cannot start update handoff while a download is in progress".into());
             }
             ActiveOp::HandoffPending { .. } => {
-                return Err("a Windows Setup update handoff is already pending".into());
+                return Err("an update handoff is already pending".into());
             }
         }
-        let offer = self
-            .active_offer
-            .as_ref()
-            .filter(|active| offer_id != 0 && active.offer_id == offer_id)
-            .cloned()
-            .ok_or_else(|| {
-                "stale or unknown Windows Setup offerId; check for updates again".to_owned()
-            })?;
-        if !offer.staged_verified || offer.staged_path.is_none() {
-            return Err("Windows Setup update has not been downloaded and verified".into());
+        let offer = self.checked_offer(offer_id, route)?;
+        if offer.staged_path.is_none() {
+            return Err("update has not been downloaded and verified".into());
         }
         let generation = self.generation;
         self.op = ActiveOp::HandoffPending {
@@ -400,23 +433,57 @@ fn is_tracker_connected(status: TrackerStatus) -> bool {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn require_windows_setup_eligible(
-    probe: &ownership::InstallProbe,
-) -> Result<(ownership::OwnershipAssessment, PathBuf), String> {
-    let assessment = classify_installation(probe);
-    if assessment.distribution != DistributionKind::WindowsInstalled
-        || !assessment.can_install_windows_setup
-    {
-        return Err(format!(
-            "Windows Setup updates require a configured windows-installed copy (found {})",
-            assessment.distribution.as_str()
-        ));
+fn stage_standalone(
+    installation: &nsh_updater::install::Installation,
+    staging: &std::path::Path,
+    offer: &VerifiedOffer,
+) -> Result<nsh_updater::install::Staged, String> {
+    let (archive, _) = staged_paths(staging, offer);
+    if offer.route != InstallRoute::Standalone || offer.staged_path.as_ref() != Some(&archive) {
+        return Err("standalone archive does not match the checked offer".into());
     }
-    let exe_dir = probe
-        .exe_dir
-        .clone()
-        .ok_or_else(|| "could not determine application install directory".to_owned())?;
-    Ok((assessment, exe_dir))
+    verify_file_with_download(&archive, &offer.sha256, offer.size)?;
+    installation.stage(&archive).map_err(|err| err.to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+enum StagedUpdate {
+    Setup(StagedHandoffFiles),
+    Standalone(nsh_updater::install::Staged, PathBuf),
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct ArmedHandoff {
+    staged: Option<StagedUpdate>,
+    committed: bool,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl Drop for ArmedHandoff {
+    fn drop(&mut self) {
+        if !self.committed {
+            if let Some(StagedUpdate::Setup(files)) = &self.staged {
+                files.cleanup();
+            }
+            if let Ok(mut state) = UPDATER_STATE.lock() {
+                state.rollback_handoff();
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct CheckWorkerGuard(Option<u64>);
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl Drop for CheckWorkerGuard {
+    fn drop(&mut self) {
+        if let Some(generation) = self.0
+            && let Ok(mut state) = UPDATER_STATE.lock()
+        {
+            state.release_check_if_matching(generation);
+        }
+    }
 }
 
 impl DangoFbtEngineSession {
@@ -494,120 +561,97 @@ impl DangoFbtEngineSession {
         }
     }
 
-    pub(super) async fn check_windows_setup_update_impl(
+    pub(super) async fn check_app_update_impl(
         this: Instance<Self>,
         channel: String,
         locale: String,
     ) -> Result<JsonValue, String> {
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            let _ = (this, channel, locale);
-            Err("Windows Setup updates are not supported on mobile platforms".into())
-        }
-
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            let config_dir = this.with(|session| session.config.directory().to_path_buf());
-            let check_gen = {
-                let mut state = UPDATER_STATE
-                    .lock()
-                    .map_err(|_| "updater state lock poisoned".to_owned())?;
-                state.begin_check()?
-            };
+        let config_dir = this.with(|session| session.config.directory().to_path_buf());
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = this;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let generation = UPDATER_STATE
+            .lock()
+            .map_err(|_| "updater state lock poisoned".to_owned())?
+            .begin_check()?;
 
-            let checked = blocking(
-                move || -> Result<Option<VerifiedWindowsSetupOffer>, String> {
-                    struct CheckWorkerGuard {
-                        generation: u64,
-                        disarmed: bool,
-                    }
-                    impl Drop for CheckWorkerGuard {
-                        fn drop(&mut self) {
-                            if !self.disarmed
-                                && let Ok(mut state) = UPDATER_STATE.lock()
-                            {
-                                state.release_check_if_matching(self.generation);
-                            }
-                        }
-                    }
-                    let mut worker_guard = CheckWorkerGuard {
-                        generation: check_gen,
-                        disarmed: false,
+        blocking(move || {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let mut guard = CheckWorkerGuard(Some(generation));
+            let probe = probe_current_installation(APP_ID, RUNNING_VERSION);
+            let distribution = classify_installation(&probe).distribution;
+            let result = discovery::check(
+                &probe,
+                distribution,
+                std::env::consts::ARCH,
+                &channel,
+                &locale,
+            );
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                result.map(|update| discovery::response(update.as_ref()))
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let mut response = JsonValue::Null;
+                let candidate = result.and_then(|update| {
+                    response = discovery::response(update.as_ref());
+                    let Some(update) = update else {
+                        return Ok(None);
                     };
-
-                    let result = (|| -> Result<Option<VerifiedWindowsSetupOffer>, String> {
-                        let probe = probe_current_installation(APP_ID, RUNNING_VERSION);
-                        let (_, exe_dir) = require_windows_setup_eligible(&probe)?;
-                        let config_path = resources_dir_for_exe_dir(TargetOs::current(), &exe_dir)
-                            .join("assets")
-                            .join(UPDATER_CONFIG_ASSET);
-                        let config_bytes = fs::read(&config_path).map_err(|err| {
-                            format!(
-                                "could not read updater configuration {}: {err}",
-                                config_path.display()
-                            )
-                        })?;
-                        let mut offer = check_windows_setup_from_config(
-                            &config_bytes,
-                            APP_ID,
-                            RUNNING_VERSION,
-                            &channel,
-                            &locale,
-                        )?;
-                        if let Some(ref mut verified) = offer
-                            && let Ok(staging) = resolve_strict_staging_dir(&config_dir, &exe_dir)
+                    let Some(mut offer) = native_offer(&update, APP_ID, distribution)? else {
+                        return Ok(None);
+                    };
+                    if let Some(exe_dir) = &probe.exe_dir
+                        && let Ok(staging) = resolve_strict_staging_dir(&config_dir, exe_dir)
+                    {
+                        let (path, _) = staged_paths(&staging, &offer);
+                        if path.is_file()
+                            && verify_file_with_download(&path, &offer.sha256, offer.size).is_ok()
                         {
-                            let (final_path, _) =
-                                staged_setup_paths(&staging, &verified.version, &verified.sha256);
-                            if final_path.is_file()
-                                && verify_file_with_download(
-                                    &final_path,
-                                    &verified.sha256,
-                                    verified.size,
-                                )
-                                .is_ok()
-                            {
-                                verified.staged_path = Some(final_path);
-                                verified.staged_verified = true;
-                            }
+                            offer.staged_path = Some(path);
                         }
-                        Ok(offer)
-                    })();
-
-                    let mut state = UPDATER_STATE
-                        .lock()
-                        .map_err(|_| "updater state lock poisoned".to_owned())?;
-                    worker_guard.disarmed = true;
-                    state.finish_check(check_gen, result)
-                },
-            )
-            .await
-            .map_err(|err| err.to_string())??;
-
-            let Some(offer) = checked else {
-                return Ok(JsonValue::Null);
-            };
-            Ok(json!({
-                "offerId": offer.offer_id,
-                "channel": offer.channel,
-                "version": offer.version,
-                "notes": offer.notes,
-                "size": offer.size,
-                "sha256": offer.sha256,
-                "alreadyStaged": offer.staged_verified,
-            }))
-        }
+                    }
+                    Ok(Some(offer))
+                });
+                let checked = UPDATER_STATE
+                    .lock()
+                    .map_err(|_| "updater state lock poisoned".to_owned())?
+                    .finish_check(generation, candidate)?;
+                guard.0 = None;
+                if let Some(offer) = checked {
+                    let key = match offer.route {
+                        InstallRoute::Setup => "setup",
+                        InstallRoute::Standalone => "standalone",
+                    };
+                    response[key] = json!({
+                        "offerId": offer.offer_id,
+                        "channel": offer.channel,
+                        "version": offer.version,
+                        "notes": offer.notes,
+                        "size": offer.size,
+                        "sha256": offer.sha256,
+                        "alreadyStaged": offer.staged_path.is_some(),
+                    });
+                }
+                Ok(response)
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())?
     }
 
-    pub(super) async fn download_windows_setup_update_impl(
+    pub(super) async fn download_update_impl(
         this: Instance<Self>,
         offer_id: u64,
         on_progress: Callback<JsonValue>,
+        route: InstallRoute,
     ) -> Result<JsonValue, String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            let _ = (this, offer_id, on_progress);
-            Err("Windows Setup updates are not supported on mobile platforms".into())
+            let _ = (this, offer_id, on_progress, route);
+            Err("desktop updates are not supported on mobile platforms".into())
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -617,7 +661,7 @@ impl DangoFbtEngineSession {
                 let mut state = UPDATER_STATE
                     .lock()
                     .map_err(|_| "updater state lock poisoned".to_owned())?;
-                state.begin_download(offer_id)?
+                state.begin_download(offer_id, route)?
             };
 
             // Dropping the JS future signals cancellation only; the worker thread owns releasing
@@ -675,9 +719,9 @@ impl DangoFbtEngineSession {
 
                     let result = (|| -> Result<PathBuf, String> {
                         let probe = probe_current_installation(APP_ID, RUNNING_VERSION);
-                        let (_, exe_dir) = require_windows_setup_eligible(&probe)?;
+                        let (_, exe_dir) = route.require_eligible(&probe)?;
                         let staging = resolve_strict_staging_dir(&config_dir, &exe_dir)?;
-                        download_verified_setup(
+                        download_verified(
                             &worker_offer,
                             &staging,
                             &worker_cancel,
@@ -760,14 +804,15 @@ impl DangoFbtEngineSession {
         }
     }
 
-    pub(super) async fn prepare_windows_setup_handoff_impl(
+    pub(super) async fn install_update_impl(
         this: Instance<Self>,
         offer_id: u64,
+        route: InstallRoute,
     ) -> Result<JsonValue, String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            let _ = (this, offer_id);
-            Err("Windows Setup handoff is not supported on mobile platforms".into())
+            let _ = (this, offer_id, route);
+            Err("desktop updates are not supported on mobile platforms".into())
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -786,139 +831,117 @@ impl DangoFbtEngineSession {
                 let mut state = UPDATER_STATE
                     .lock()
                     .map_err(|_| "updater state lock poisoned".to_owned())?;
-                state.reserve_handoff(offer_id)?
+                state.reserve_handoff(offer_id, route)?
             };
             let pending_version = offer.version.clone();
             let pending_channel = offer.channel.clone();
-
-            // If this future is dropped while staging runs in `blocking`, mark aborted so the
-            // blocking closure cleans up and releases `HandoffPending` once I/O finishes.
-            let aborted = Arc::new(AtomicBool::new(false));
-            struct AbortFlagGuard {
-                flag: Arc<AtomicBool>,
-                disarmed: bool,
-            }
-            impl Drop for AbortFlagGuard {
-                fn drop(&mut self) {
-                    if !self.disarmed {
-                        self.flag.store(true, Ordering::Release);
-                    }
-                }
-            }
-            let mut abort_guard = AbortFlagGuard {
-                flag: Arc::clone(&aborted),
-                disarmed: false,
+            let mut armed = ArmedHandoff {
+                staged: None,
+                committed: false,
             };
 
-            struct ArmedStagedHandoff {
-                files: Option<StagedHandoffFiles>,
-                committed: bool,
-            }
-            impl Drop for ArmedStagedHandoff {
-                fn drop(&mut self) {
-                    if !self.committed {
-                        if let Some(files) = self.files.take() {
-                            files.cleanup();
-                        }
-                        if let Ok(mut state) = UPDATER_STATE.lock() {
-                            state.rollback_handoff();
-                        }
-                    }
-                }
-            }
-
-            let worker_aborted = Arc::clone(&aborted);
-            let parent_pid = std::process::id();
-            let staged_res = blocking(move || -> Result<ArmedStagedHandoff, String> {
-                let mut armed = ArmedStagedHandoff {
-                    files: None,
-                    committed: false,
-                };
+            let mut armed = blocking(move || -> Result<ArmedHandoff, String> {
                 let probe = probe_current_installation(APP_ID, RUNNING_VERSION);
-                let (assessment, exe_dir) = require_windows_setup_eligible(&probe)?;
-                let staged = stage_windows_setup_handoff(
-                    &assessment,
-                    Some(&exe_dir),
-                    &initial_blockers,
-                    Some(&offer),
-                    &config_dir,
-                    parent_pid,
-                )?;
-                armed.files = Some(staged);
-                if worker_aborted.load(Ordering::Acquire) {
-                    return Err("update handoff cancelled".into());
+                let (assessment, exe_dir) = route.require_eligible(&probe)?;
+                armed.staged = Some(match route {
+                    InstallRoute::Setup => StagedUpdate::Setup(stage_windows_setup_handoff(
+                        &assessment,
+                        Some(&exe_dir),
+                        &initial_blockers,
+                        Some(&offer),
+                        &config_dir,
+                        std::process::id(),
+                    )?),
+                    InstallRoute::Standalone => {
+                        let installation = probe
+                            .updater_config_bytes
+                            .as_deref()
+                            .and_then(|config| {
+                                nsh_updater::install::Installation::current(APP_ID, config)
+                            })
+                            .ok_or_else(|| {
+                                "could not identify the current standalone installation".to_owned()
+                            })?;
+                        let staging = resolve_strict_staging_dir(&config_dir, &exe_dir)?;
+                        StagedUpdate::Standalone(
+                            stage_standalone(&installation, &staging, &offer)?,
+                            offer.staged_path.expect("verified standalone archive"),
+                        )
+                    }
+                });
+                if offer.channel_switch {
+                    super::channel_backup::snapshot(&config_dir)?;
                 }
                 Ok(armed)
             })
             .await
-            .map_err(|err| {
-                if let Ok(mut state) = UPDATER_STATE.lock() {
-                    state.rollback_handoff();
-                }
-                err.to_string()
+            .map_err(|err| err.to_string())??;
+
+            if this.is_disposed() {
+                return Err("session closed before update handoff could start".into());
+            }
+            if let Some(reason) = this
+                .with(|session| session.collect_activity_blockers())
+                .blocking_reason()
+            {
+                return Err(format!("cannot install update while {reason}"));
+            }
+            UPDATER_STATE
+                .lock()
+                .map_err(|_| "updater state lock poisoned".to_owned())?
+                .commit_handoff(handoff_gen)?;
+            this.with_mut(|session| {
+                session.set_pending_app_update_impl(Some((&pending_version, &pending_channel)))
             })?;
 
-            let mut armed = staged_res?;
-
-            // Re-check live session activity blockers and handoff generation right before spawning.
-            let final_check = if this.is_disposed() {
-                Err("session closed before update handoff could start".to_owned())
-            } else {
-                let live_blockers = this.with(|session| session.collect_activity_blockers());
-                if let Some(reason) = live_blockers.blocking_reason() {
-                    Err(format!("cannot install update while {reason}"))
-                } else {
-                    let mut state = UPDATER_STATE
-                        .lock()
-                        .map_err(|_| "updater state lock poisoned".to_owned())?;
-                    state.commit_handoff(handoff_gen)
-                }
-            };
-            if let Err(err) = final_check {
-                abort_guard.disarmed = true;
-                drop(armed);
-                return Err(err);
-            }
-
-            this.with_mut(|session| {
-                let _ =
-                    session.set_pending_app_update_impl(Some((&pending_version, &pending_channel)));
-            });
-
-            // Spawn the helper in `blocking`; once spawned, `HandoffPending` stays set permanently.
-            abort_guard.disarmed = true;
-            let spawn_res = match blocking(move || -> Result<(PathBuf, String), String> {
-                let files = armed
-                    .files
-                    .as_ref()
-                    .ok_or_else(|| "staged handoff files missing".to_owned())?;
-                spawn_detached_helper(&files.helper_copy, &files.spec_path, &files.working_dir)?;
+            let result = blocking(move || -> Result<PathBuf, String> {
+                route.require_eligible(&probe_current_installation(APP_ID, RUNNING_VERSION))?;
+                let path = match armed.staged.take().expect("staging succeeded") {
+                    StagedUpdate::Setup(files) => {
+                        if let Err(err) = spawn_detached_helper(
+                            &files.helper_copy,
+                            &files.spec_path,
+                            &files.working_dir,
+                        ) {
+                            files.cleanup();
+                            return Err(err);
+                        }
+                        files.staged_setup_path
+                    }
+                    StagedUpdate::Standalone(staged, archive) => {
+                        #[cfg(windows)]
+                        if hooks::is_steamvr_process_running() {
+                            return Err("close SteamVR before replacing a portable copy".into());
+                        }
+                        nsh_core::restart::remember_program();
+                        let program = staged.finish().map_err(|err| err.to_string())?;
+                        let _ = std::fs::remove_file(archive);
+                        program
+                    }
+                };
                 armed.committed = true;
-                let files = armed
-                    .files
-                    .take()
-                    .ok_or_else(|| "staged handoff files missing".to_owned())?;
-                Ok((files.staged_setup_path, files.target_version))
+                drop(armed);
+                Ok(path)
             })
             .await
             .map_err(|err| err.to_string())
-            .and_then(|res| res)
-            {
-                Ok(res) => res,
+            .and_then(|result| result);
+
+            match result {
+                Ok(path) => Ok(json!({
+                    "stagedPath": path.display().to_string(),
+                    "targetVersion": pending_version,
+                })),
                 Err(err) => {
                     if !this.is_disposed() {
-                        this.with_mut(|session| {
-                            let _ = session.set_pending_app_update_impl(None);
-                        });
+                        this.with_mut(|session| session.set_pending_app_update_impl(None))
+                            .map_err(|clear| {
+                                format!("{err}; could not clear pending update: {clear}")
+                            })?;
                     }
-                    return Err(err);
+                    Err(err)
                 }
-            };
-
-            Ok(json!({
-                "stagedPath": spawn_res.0.display().to_string(),
-                "targetVersion": spawn_res.1,
-            }))
+            }
         }
     }
 

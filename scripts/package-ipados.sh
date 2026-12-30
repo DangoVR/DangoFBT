@@ -3,8 +3,7 @@
 # Usage: scripts/package-ipados.sh simulator|device|development
 #
 # Optional environment:
-#   IPADOS_BUILD_NUMBER=<n>       Override CFBundleVersion (and DriverKit CURRENT_PROJECT_VERSION)
-#                                 for both development and device-signed builds.
+#   IPADOS_BUILD_NUMBER=<n>       Set the app, updater and DriverKit build number (1..65535).
 #   IPADOS_EXPORT_ARCHIVE=1       Also export DangoFBT.xcarchive for device-signed builds.
 #   IPADOS_ALLOW_DEV_SIGN=1       Allow get-task-allow on the host app in device-signed mode.
 set -euo pipefail
@@ -103,6 +102,40 @@ if data.get("get-task-allow") is True and not allow_dev_sign:
 PY
 }
 
+configure_ipados_build() {
+  local variant=$1
+  unset DANGOFBT_MOBILE_PACKAGE_ID
+  if [[ "$variant" == device-signed && "${IPADOS_ALLOW_DEV_SIGN:-0}" != 1 ]]; then
+    export DANGOFBT_MOBILE_PACKAGE_ID=dev.dangovr.dangofbt
+  fi
+  IPADOS_BUILD_NUMBER=$(python3 - "${IPADOS_BUILD_NUMBER:-}" <<'PY'
+import json
+import re
+import sys
+
+with open("nsh.json", encoding="utf-8") as file:
+    manifest = json.load(file)
+build = sys.argv[1] or str(manifest["build"])
+if not re.fullmatch(r"[1-9][0-9]{0,4}", build) or int(build) > 65535:
+    sys.exit("IPADOS_BUILD_NUMBER must be an integer from 1 to 65535")
+if "-main." in manifest["version"] and manifest["version"].split("-main.")[1] != build:
+    sys.exit("IPADOS_BUILD_NUMBER must match the main preview build")
+print(build)
+PY
+  )
+  export IPADOS_BUILD_NUMBER
+  export DANGOFBT_BUILD_TIME_UTC="${DANGOFBT_BUILD_TIME_UTC:-${SLIMEVR_BUILD_TIME_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}}"
+  if [[ -z "${DANGOFBT_BUILD_GIT_SHA:-}" ]]; then
+    DANGOFBT_BUILD_GIT_SHA=${SLIMEVR_BUILD_GIT_SHA:-}
+    if [[ -z "$DANGOFBT_BUILD_GIT_SHA" && -e .git ]]; then
+      DANGOFBT_BUILD_GIT_SHA=$(git rev-parse HEAD)
+    elif [[ -z "$DANGOFBT_BUILD_GIT_SHA" && -f .dangofbt-git-sha ]]; then
+      DANGOFBT_BUILD_GIT_SHA=$(<.dangofbt-git-sha)
+    fi
+    export DANGOFBT_BUILD_GIT_SHA
+  fi
+}
+
 main() {
   cd "$(dirname "${BASH_SOURCE[0]}")/.."
   local target variant
@@ -120,6 +153,7 @@ main() {
     : "${IPADOS_DRIVER_PROFILE:?set the installed DriverKit profile name or UUID}"
     variant=device-signed
   fi
+  configure_ipados_build "$variant"
   local out="$PWD/.nsh/out/ios-$variant"
   local app="$out/DangoFBT.app"
   local build="$PWD/target/ipados/$variant"
@@ -153,6 +187,8 @@ main() {
   if [[ ! -f .nsh/tsconfig.json || ! -f .nsh/types/nsh/globals.d.ts || ! -f .nsh/types/dangofbt-native.d.ts ]]; then
     nsh build . --release --out "$stage/nsh-types-warmup"
   fi
+
+  rm -f .nsh/rust*/.built/*ios*.json
 
   # NSH packages .appex targets only. Keep its intermediate IPA private until
   # the .dext and Settings.bundle have both been sealed into the app.
@@ -190,9 +226,7 @@ main() {
   if [[ "$variant" == development ]]; then
     cp "$IPADOS_APP_PROFILE" "$bundle/embedded.mobileprovision"
   fi
-  if [[ ( "$variant" == development || "$variant" == device-signed ) && -n "${IPADOS_BUILD_NUMBER:-}" ]]; then
-    plutil -replace CFBundleVersion -string "$IPADOS_BUILD_NUMBER" "$bundle/Info.plist"
-  fi
+  plutil -replace CFBundleVersion -string "$IPADOS_BUILD_NUMBER" "$bundle/Info.plist"
 
   local short_version bundle_version dext
   short_version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")

@@ -77,6 +77,5 @@ export {
   type UpdateDownloadProgress,
   type UpdateOffer,
   type UpdateRouteKind,
-  type WindowsSetupDownloadResult,
   type WindowsSetupOffer,
 } from "./updates";

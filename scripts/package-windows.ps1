@@ -587,7 +587,7 @@ $displaySha = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)
 } elseif (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
     $env:SLIMEVR_BUILD_GIT_SHA.Trim()
 } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    $gitOut = (& git rev-parse --short HEAD 2>$null)
+    $gitOut = (& git rev-parse HEAD 2>$null)
     if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) { $gitOut.Trim() } else { "unknown" }
 } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
     $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw

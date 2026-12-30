@@ -17,7 +17,7 @@ use super::ActivityBlockers;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::ownership::{DistributionKind, OwnershipAssessment, normalize_windows_path};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::windows_setup::{VerifiedWindowsSetupOffer, verify_file_with_download};
+use super::windows_setup::{VerifiedOffer, verify_file_with_download};
 
 const FAILURE_LOG_FILE: &str = "last-update-error.log";
 const MAX_FAILURE_LOG_BYTES: usize = 16 * 1024;
@@ -273,7 +273,7 @@ pub(super) fn stage_windows_setup_handoff(
     assessment: &OwnershipAssessment,
     install_dir: Option<&Path>,
     blockers: &ActivityBlockers,
-    offer: Option<&VerifiedWindowsSetupOffer>,
+    offer: Option<&VerifiedOffer>,
     config_dir: &Path,
     parent_pid: u32,
 ) -> Result<StagedHandoffFiles, String> {
@@ -289,10 +289,12 @@ pub(super) fn stage_windows_setup_handoff(
         return Err(format!("cannot install update while {reason}"));
     }
     let offer = offer.ok_or_else(|| "no verified Windows Setup update is available".to_owned())?;
+    if offer.route != super::InstallRoute::Setup {
+        return Err("expected a Windows Setup update".into());
+    }
     let staged_path = offer
         .staged_path
         .as_deref()
-        .filter(|_| offer.staged_verified)
         .ok_or_else(|| "Windows Setup update has not been downloaded and verified".to_owned())?;
     let install_dir = install_dir
         .ok_or_else(|| "could not determine application install directory".to_owned())?;
@@ -383,7 +385,7 @@ pub(super) fn prepare_windows_setup_handoff_with(
     assessment: &OwnershipAssessment,
     install_dir: Option<&Path>,
     blockers: &ActivityBlockers,
-    offer: Option<&VerifiedWindowsSetupOffer>,
+    offer: Option<&VerifiedOffer>,
     config_dir: &Path,
     parent_pid: u32,
     spawn_helper: impl FnOnce(&Path, &Path, &Path) -> Result<(), String>,

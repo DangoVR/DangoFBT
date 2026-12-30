@@ -29,12 +29,12 @@ use serde_json::json;
 
 use super::DangoFbtEngineSession;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::app_updater::ownership::{TargetOs, UPDATER_CONFIG_ASSET, resources_dir_for_exe_dir};
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::app_updater::windows_setup::{
+use super::app_updater::discovery::{
     build_http_agent, fetch_bounded_bytes, http_get_with_safe_redirects, is_loopback_http_url,
     redact_url, validate_update_url,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::app_updater::ownership::{TargetOs, UPDATER_CONFIG_ASSET, resources_dir_for_exe_dir};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const APP_ID: &str = env!("DANGOFBT_APP_ID");

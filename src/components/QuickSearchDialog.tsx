@@ -1,7 +1,6 @@
 import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, windowSize, type InputRef, type JSX, type ListRef } from "nsh";
 import {
   getPlatformCapabilities,
-  isDesktopSelfUpdateSupported,
   isDestinationRouteSupported,
   supportsSteamVrOutputs,
   type PlatformCapabilities,
@@ -36,7 +35,6 @@ interface IndexedDestination {
 function buildSettingsMessages(
   caps: PlatformCapabilities,
 ): Record<SettingsRoute, readonly [string, string, readonly string[]]> {
-  const desktopUpdates = isDesktopSelfUpdateSupported(caps);
   const steamVrOutputs = supportsSteamVrOutputs(caps);
   return {
     "/settings/tracking": [
@@ -405,15 +403,21 @@ function buildSettingsMessages(
       ],
     ],
     "/settings/about": [
-      desktopUpdates ? "settings-sidebar-about_updates" : "settings-sidebar-about",
+      caps.appUpdateCheck ? "settings-sidebar-about_updates" : "settings-sidebar-about",
       "settings-about-description",
       [
-        ...(desktopUpdates ? ["settings-sidebar-about"] : []),
+        ...(caps.appUpdateCheck ? ["settings-sidebar-about"] : []),
         "settings-about-project",
+        "settings-about-source",
+        "settings-about-releases",
+        "settings-about-firmware",
+        "settings-about-tracker_source",
+        "settings-about-receiver_source",
+        "settings-about-firmware_releases",
         "settings-about-build_number",
         "settings-about-build_time",
         "settings-about-git_sha",
-        ...(desktopUpdates ? [
+        ...(caps.appUpdateCheck ? [
           "settings-about-updates-title",
           "settings-about-updates-check",
           "settings-about-updates-channel",
@@ -673,7 +677,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
         onOpenChange={(event) => { if (!event.open) closeSearch(); }}
         accessibilityLabel={props.t(searchTitle)}
         animation={reduceMotion() ? "none" : "fade"}
-        class="w-[92%] max-w-2xl max-h-[85%] p-5"
+        class="w-[92%] max-w-3xl max-h-[85%] p-5"
       >
         <View class="flex-row items-center justify-between gap-2">
           <Text role="header" class="text-(length:--type-base) font-semibold text-foreground">{props.t(searchTitle)}</Text>

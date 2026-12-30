@@ -497,12 +497,13 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
   store.dispose();
 });
 
-test("liveSettingsBackend hydrates and persists updater preferences (updateChannel, autoCheckUpdates, lastUpdateCheckAt)", async () => {
+test("liveSettingsBackend preserves dismissed releases when changing subscriptions", async () => {
   const store = mockStore();
   let storedPrefs: Record<string, unknown> = {
     updateChannel: "beta",
     autoCheckUpdates: true,
     lastUpdateCheckAt: 1_750_000_000_123,
+    dismissedUpdateVersions: { beta: "26.12.0-beta.9" },
   };
   const calls: string[] = [];
 
@@ -538,6 +539,11 @@ test("liveSettingsBackend hydrates and persists updater preferences (updateChann
   expect(backend.values?.()?.updateChannel).toBe("stable");
   expect(backend.values?.()?.autoCheckUpdates).toBe(false);
   expect(backend.values?.()?.lastUpdateCheckAt).toBe(1_760_000_000_999);
+  expect(backend.values?.()?.dismissedUpdateVersions).toEqual({ beta: "26.12.0-beta.9" });
+  const dismissed = { beta: "26.12.0-beta.9", stable: "26.12.0" };
+  await backend.set!("dismissedUpdateVersions", dismissed, null);
+  expect(storedPrefs.dismissedUpdateVersions).toEqual(dismissed);
+  expect(backend.values?.()?.dismissedUpdateVersions).toEqual(dismissed);
   store.dispose();
 
   const freshStore = mockStore();
@@ -553,6 +559,7 @@ test("liveSettingsBackend hydrates and persists updater preferences (updateChann
     readRawConfig: () => "{}",
   });
   expect(freshBackend.values?.()?.autoCheckUpdates).toBe(true);
+  expect(freshBackend.values?.()?.dismissedUpdateVersions).toEqual({});
   freshStore.dispose();
 });
 

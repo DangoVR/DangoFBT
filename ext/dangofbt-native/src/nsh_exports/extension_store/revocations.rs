@@ -15,7 +15,7 @@ use nsh_core::runtime::UpdaterHost;
 use nsh_package::{PublicKey, Revocations, TrustStore};
 use serde_json::json;
 
-use super::super::app_updater::windows_setup::{
+use super::super::app_updater::discovery::{
     build_http_agent, http_get_with_safe_redirects, is_loopback_http_url, redact_url,
     validate_update_url,
 };

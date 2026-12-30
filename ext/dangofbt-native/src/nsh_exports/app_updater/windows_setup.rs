@@ -4,22 +4,23 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use nsh_updater::{Config, Download, Manifest};
+use nsh_updater::Download;
 use ureq::Agent;
-use ureq::config::AutoHeaderValue;
-use ureq::tls::{RootCerts, TlsConfig};
 
-pub(super) const WINDOWS_SETUP_PLATFORM: &str = "windows-x86_64-setup";
-const MAX_REDIRECTS: usize = 5;
-const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_SIGNATURE_BYTES: u64 = 4096;
-const MAX_NOTES_BYTES: u64 = 256 * 1024;
+use super::discovery::{
+    Status, Update, build_http_agent, http_get_with_safe_redirects, is_loopback_http_url,
+    validate_update_url,
+};
+use super::{DistributionKind, InstallRoute};
+
 const DOWNLOAD_CHUNK_BYTES: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(60);
 const PROGRESS_MIN_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct VerifiedWindowsSetupOffer {
+pub(super) struct VerifiedOffer {
+    pub(super) route: InstallRoute,
+    pub(super) channel_switch: bool,
     pub(super) offer_id: u64,
     pub(super) channel: String,
     pub(super) app_id: String,
@@ -29,344 +30,33 @@ pub(super) struct VerifiedWindowsSetupOffer {
     pub(super) sha256: String,
     pub(super) size: u64,
     pub(super) staged_path: Option<PathBuf>,
-    pub(super) staged_verified: bool,
 }
 
 pub(super) fn is_valid_sha256_hex(hex: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(in crate::nsh_exports) fn redact_url(url: &str) -> String {
-    let without_query = url.split(['?', '#']).next().unwrap_or(url);
-    let Some((scheme, rest)) = without_query.split_once("://") else {
-        return without_query.to_owned();
+pub(super) fn native_offer(
+    update: &Update,
+    app_id: &str,
+    distribution: DistributionKind,
+) -> Result<Option<VerifiedOffer>, String> {
+    if !matches!(update.status, Status::Newer | Status::Switch) {
+        return Ok(None);
+    }
+    let channel_switch = update.status == Status::Switch;
+    let route = match distribution {
+        DistributionKind::WindowsInstalled => InstallRoute::Setup,
+        DistributionKind::Standalone if channel_switch => InstallRoute::Standalone,
+        _ => return Ok(None),
     };
-    let authority_end = rest.find('/').unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let path = &rest[authority_end..];
-    if let Some((_, host_port)) = authority.rsplit_once('@') {
-        format!("{scheme}://<redacted>@{host_port}{path}")
-    } else {
-        without_query.to_owned()
-    }
-}
-
-fn authority_of(url: &str) -> Option<(String, String)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if scheme.is_empty() || authority.is_empty() || authority.contains('\\') {
-        return None;
-    }
-    Some((scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
-}
-
-fn host_of(authority: &str) -> Option<&str> {
-    if authority.starts_with('[') {
-        let close = authority.find(']')?;
-        let inner = &authority[1..close];
-        if inner.is_empty() || inner.contains('[') {
-            return None;
-        }
-        let tail = &authority[close + 1..];
-        if !tail.is_empty() {
-            let port = tail.strip_prefix(':')?;
-            if !port.is_empty() && port.parse::<u16>().is_err() {
-                return None;
-            }
-        }
-        Some(&authority[..=close])
-    } else if let Some((host, port)) = authority.split_once(':') {
-        if host.is_empty() || host.contains(['[', ']']) {
-            return None;
-        }
-        if !port.is_empty() && port.parse::<u16>().is_err() {
-            return None;
-        }
-        Some(host)
-    } else if authority.contains(['[', ']']) {
-        None
-    } else {
-        Some(authority)
-    }
-}
-
-fn is_https_url(url: &str) -> bool {
-    authority_of(url).is_some_and(|(scheme, _)| scheme == "https")
-}
-
-pub(in crate::nsh_exports) fn is_loopback_http_url(url: &str) -> bool {
-    let Some((scheme, authority)) = authority_of(url) else {
-        return false;
-    };
-    if scheme != "http" || authority.contains('@') {
-        return false;
-    }
-    host_of(&authority).is_some_and(|host| matches!(host, "127.0.0.1" | "localhost" | "[::1]"))
-}
-
-pub(in crate::nsh_exports) fn validate_update_url(
-    url: &str,
-    allow_loopback_http: bool,
-) -> Result<(), String> {
-    let safe_display = redact_url(url);
-    let (scheme, authority) =
-        authority_of(url).ok_or_else(|| format!("invalid update URL: {safe_display:?}"))?;
-    if authority.contains('@') {
-        return Err(format!(
-            "update URL must not carry credentials: {safe_display:?}"
-        ));
-    }
-    let host = host_of(&authority)
-        .ok_or_else(|| format!("invalid host in update URL: {safe_display:?}"))?;
-    let loopback = allow_loopback_http
-        && scheme == "http"
-        && matches!(host, "127.0.0.1" | "localhost" | "[::1]");
-    if scheme == "https" || loopback {
-        Ok(())
-    } else {
-        Err(format!(
-            "update URL must use https:// (got {safe_display:?})"
-        ))
-    }
-}
-
-pub(super) fn resolve_redirect_url(
-    base: &str,
-    location: &str,
-    allow_loopback_http: bool,
-) -> Result<String, String> {
-    let location = location.trim();
-    if location.is_empty() {
-        return Err("redirect response contained an empty Location header".into());
-    }
-    let resolved = if location.split_once("://").is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || "+-.".contains(ch))
-    }) {
-        location.to_owned()
-    } else {
-        let path_end = base.find(['?', '#']).unwrap_or(base.len());
-        let base_no_query = &base[..path_end];
-        if location.starts_with("//") {
-            let (scheme, _) = base_no_query.split_once("://").ok_or_else(|| {
-                format!(
-                    "cannot resolve protocol-relative redirect from {:?}",
-                    redact_url(base)
-                )
-            })?;
-            format!("{scheme}:{location}")
-        } else if location.starts_with('?') {
-            format!("{base_no_query}{location}")
-        } else if location.starts_with('/') {
-            let (scheme, rest) = base_no_query.split_once("://").ok_or_else(|| {
-                format!(
-                    "cannot resolve root-relative redirect from {:?}",
-                    redact_url(base)
-                )
-            })?;
-            let origin_end = rest.find('/').unwrap_or(rest.len());
-            format!("{scheme}://{}{location}", &rest[..origin_end])
-        } else if let Some((_, rest)) = base_no_query.split_once("://")
-            && !rest.contains('/')
-        {
-            format!("{base_no_query}/{location}")
-        } else {
-            match base_no_query.rfind('/') {
-                Some(slash) => format!("{}{location}", &base_no_query[..=slash]),
-                None => location.to_owned(),
-            }
-        }
-    };
-    // Never downgrade an HTTPS hop to plain HTTP, even to loopback.
-    let next_allow_loopback = allow_loopback_http && !is_https_url(base);
-    validate_update_url(&resolved, next_allow_loopback)?;
-    Ok(resolved)
-}
-
-pub(in crate::nsh_exports) fn build_http_agent(
-    global_timeout: Option<Duration>,
-    per_read_timeout: Duration,
-    identity_encoding: bool,
-) -> Agent {
-    let tls_config = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    let mut builder = Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .tls_config(tls_config)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_send_request(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_per_read(Some(per_read_timeout))
-        .timeout_global(global_timeout)
-        .user_agent(format!("DangoFBT/{}", env!("DANGOFBT_APP_VERSION")));
-    if identity_encoding {
-        builder = builder.accept_encoding(AutoHeaderValue::None);
-    }
-    builder.build().into()
-}
-
-pub(in crate::nsh_exports) fn http_get_with_safe_redirects(
-    agent: &Agent,
-    initial_url: &str,
-    range_start: Option<u64>,
-    identity_encoding: bool,
-    allow_loopback_http: bool,
-) -> Result<ureq::http::Response<ureq::Body>, String> {
-    validate_update_url(initial_url, allow_loopback_http)?;
-    let mut current_url = initial_url.to_owned();
-    let mut current_allow_loopback = allow_loopback_http && !is_https_url(&current_url);
-    for _ in 0..=MAX_REDIRECTS {
-        let mut req = agent.get(&current_url);
-        if identity_encoding {
-            req = req.header("Accept-Encoding", "identity");
-        }
-        if let Some(offset) = range_start {
-            req = req.header("Range", format!("bytes={offset}-"));
-        }
-        let response = req.call().map_err(|err| {
-            format!(
-                "HTTP request failed for {}: {err}",
-                redact_url(&current_url)
-            )
-        })?;
-        let status = response.status().as_u16();
-        if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|val| val.to_str().ok())
-                .ok_or_else(|| format!("redirect HTTP {status} missing Location header"))?;
-            current_url = resolve_redirect_url(&current_url, location, current_allow_loopback)?;
-            current_allow_loopback = current_allow_loopback && !is_https_url(&current_url);
-            continue;
-        }
-        return Ok(response);
-    }
-    Err(format!(
-        "too many redirects fetching {}",
-        redact_url(initial_url)
-    ))
-}
-
-pub(in crate::nsh_exports) fn fetch_bounded_bytes(
-    agent: &Agent,
-    url: &str,
-    max_bytes: u64,
-    allow_loopback_http: bool,
-) -> Result<Vec<u8>, String> {
-    let mut response = http_get_with_safe_redirects(agent, url, None, false, allow_loopback_http)?;
-    let status = response.status().as_u16();
-    if status != 200 {
-        return Err(format!("HTTP {status} fetching {}", redact_url(url)));
-    }
-    response
-        .body_mut()
-        .with_config()
-        .limit(max_bytes)
-        .read_to_vec()
-        .map_err(|err| {
-            format!(
-                "failed reading response body from {}: {err}",
-                redact_url(url)
-            )
-        })
-}
-
-pub(super) fn check_windows_setup_from_config(
-    config_bytes: &[u8],
-    expected_app_id: &str,
-    expected_running_version: &str,
-    channel: &str,
-    locale: &str,
-) -> Result<Option<VerifiedWindowsSetupOffer>, String> {
-    let base_config = Config::parse(config_bytes)
-        .map_err(|err| format!("invalid packaged updater configuration: {err}"))?;
-    if base_config.id != expected_app_id {
-        return Err(format!(
-            "packaged updater configuration app id {:?} does not match {:?}",
-            base_config.id, expected_app_id
-        ));
-    }
-    if base_config.version != expected_running_version {
-        return Err(format!(
-            "packaged updater configuration version {:?} does not match running version {:?}",
-            base_config.version, expected_running_version
-        ));
-    }
-    let trimmed_channel = channel.trim();
-    let effective_channel = if trimmed_channel.is_empty() {
-        "stable"
-    } else {
-        trimmed_channel
-    };
-    let selected_config = if effective_channel == "stable" {
-        base_config
-    } else {
-        base_config
-            .channel(effective_channel)
-            .map_err(|err| err.to_string())?
-    };
-    if !selected_config.has_source() {
-        return Err("updater configuration does not declare a feed URL".into());
-    }
-    let public_key = selected_config
-        .public_key
-        .as_deref()
-        .ok_or_else(|| "updater configuration is missing publicKey".to_owned())?;
-    let manifest_url = selected_config.manifest_url();
-    let allow_loopback_http = is_loopback_http_url(&manifest_url);
-    validate_update_url(&manifest_url, allow_loopback_http)?;
-    let signature_url = selected_config
-        .signature_url()
-        .ok_or_else(|| "updater configuration cannot resolve signature URL".to_owned())?;
-    validate_update_url(&signature_url, allow_loopback_http)?;
-
-    let agent = build_http_agent(
-        Some(Duration::from_secs(60)),
-        Duration::from_secs(30),
-        false,
-    );
-    let manifest_bytes = fetch_bounded_bytes(
-        &agent,
-        &manifest_url,
-        MAX_MANIFEST_BYTES,
-        allow_loopback_http,
-    )?;
-    let signature_bytes = fetch_bounded_bytes(
-        &agent,
-        &signature_url,
-        MAX_SIGNATURE_BYTES,
-        allow_loopback_http,
-    )?;
-
-    nsh_updater::verify(public_key, &manifest_bytes, &signature_bytes)
-        .map_err(|err| format!("update manifest signature verification failed: {err}"))?;
-
-    let raw_manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|err| format!("invalid update manifest JSON: {err}"))?;
-    if raw_manifest.id != expected_app_id {
-        return Err(format!(
-            "update manifest app id {:?} does not match {:?}",
-            raw_manifest.id, expected_app_id
-        ));
-    }
-
-    let Some(available) = selected_config
-        .check(
-            &manifest_bytes,
-            Some(&signature_bytes),
-            WINDOWS_SETUP_PLATFORM,
-        )
-        .map_err(|err| err.to_string())?
-    else {
+    let Some(available) = &update.asset else {
         return Ok(None);
     };
-
+    let path = available.url.split(['?', '#']).next().unwrap_or_default();
+    if !path.ends_with(route.extension()) {
+        return Err(format!("expected a {} update asset", route.extension()));
+    }
     let size = available
         .size
         .filter(|&bytes| bytes > 0)
@@ -378,41 +68,20 @@ pub(super) fn check_windows_setup_from_config(
         .filter(|digest| is_valid_sha256_hex(digest))
         .map(str::to_ascii_lowercase)
         .ok_or_else(|| "update manifest asset is missing valid sha256".to_owned())?;
-    validate_update_url(&available.url, allow_loopback_http)?;
 
-    let notes = resolve_release_notes(&agent, &available, locale, allow_loopback_http);
-
-    Ok(Some(VerifiedWindowsSetupOffer {
+    Ok(Some(VerifiedOffer {
+        route,
+        channel_switch,
         offer_id: 0,
-        channel: effective_channel.to_owned(),
-        app_id: expected_app_id.to_owned(),
-        version: available.version,
-        notes,
-        url: available.url,
+        channel: update.channel.clone(),
+        app_id: app_id.to_owned(),
+        version: update.version.clone(),
+        notes: update.notes.clone(),
+        url: available.url.clone(),
         sha256,
         size,
         staged_path: None,
-        staged_verified: false,
     }))
-}
-
-fn resolve_release_notes(
-    agent: &Agent,
-    available: &nsh_updater::Available,
-    locale: &str,
-    allow_loopback_http: bool,
-) -> Option<String> {
-    let trimmed = locale.trim();
-    if !trimmed.is_empty()
-        && let Some(notes_file) = nsh_updater::notes_for(&available.localized_notes, trimmed)
-        && validate_update_url(&notes_file.url, allow_loopback_http).is_ok()
-        && let Ok(bytes) =
-            fetch_bounded_bytes(agent, &notes_file.url, MAX_NOTES_BYTES, allow_loopback_http)
-        && let Ok(localized) = nsh_updater::open_notes(notes_file, bytes)
-    {
-        return Some(localized);
-    }
-    available.notes.clone()
 }
 
 pub(super) fn sanitize_filename_part(raw: &str) -> String {
@@ -427,14 +96,14 @@ pub(super) fn sanitize_filename_part(raw: &str) -> String {
         .collect()
 }
 
-pub(super) fn staged_setup_paths(
-    staging_dir: &Path,
-    version: &str,
-    sha256: &str,
-) -> (PathBuf, PathBuf) {
-    let prefix: String = sha256.chars().take(12).collect();
-    let safe_version = sanitize_filename_part(version);
-    let base_name = format!("DangoFBT-{safe_version}-{prefix}-setup.exe");
+pub(super) fn staged_paths(staging_dir: &Path, offer: &VerifiedOffer) -> (PathBuf, PathBuf) {
+    let prefix: String = offer.sha256.chars().take(12).collect();
+    let safe_version = sanitize_filename_part(&offer.version);
+    let suffix = match offer.route {
+        InstallRoute::Setup => "-setup.exe",
+        InstallRoute::Standalone => offer.route.extension(),
+    };
+    let base_name = format!("DangoFBT-{safe_version}-{prefix}{suffix}");
     let final_path = staging_dir.join(&base_name);
     let part_path = staging_dir.join(format!("{base_name}.part"));
     (final_path, part_path)
@@ -535,8 +204,8 @@ fn check_cancelled(cancel: &AtomicBool, part_path: &Path) -> Result<(), String> 
     Ok(())
 }
 
-pub(super) fn download_verified_setup(
-    offer: &VerifiedWindowsSetupOffer,
+pub(super) fn download_verified(
+    offer: &VerifiedOffer,
     staging_dir: &Path,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(u64, u64),
@@ -554,7 +223,7 @@ pub(super) fn download_verified_setup(
         )
     })?;
 
-    let (final_path, part_path) = staged_setup_paths(staging_dir, &offer.version, &offer.sha256);
+    let (final_path, part_path) = staged_paths(staging_dir, offer);
 
     check_cancelled(cancel, &part_path)?;
 

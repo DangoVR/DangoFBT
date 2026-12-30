@@ -17,7 +17,8 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     ["Remote receivers", "/settings/remote-receivers"],
     ["Motion redundancy", "/settings/remote-receivers"],
     ["App updates", "/settings/about"],
-    ["Release channel", "/settings/about"],
+    ["Subscribed channel", "/settings/about"],
+    ["SlimeNRF firmware", "/settings/about"],
     ["About", "/settings/about"],
     ["Controller tracking fallback", "/settings/driver"],
     ["Smooth handover", "/settings/driver"],
@@ -127,9 +128,11 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
   expect(android.some((d) => d.route === "/settings/remote-receivers")).toBe(true);
   expect(ios.some((d) => d.route === "/settings/remote-receivers")).toBe(false);
 
-  expect(desktop.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about_updates");
-  expect(android.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about");
-  expect(ios.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about");
+  for (const destinations of [desktop, android, ios]) {
+    expect(destinations.find((d) => d.route === "/settings/about" && !d.id)?.titleKey).toBe("settings-sidebar-about_updates");
+    const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format("en", key));
+    expect(filterIndexedDestinations(indexed, "Check for updates").some((hit) => hit.route === "/settings/about")).toBe(true);
+  }
 
   expect(desktop.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(true);
   expect(android.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(false);

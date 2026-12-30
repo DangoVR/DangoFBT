@@ -12,7 +12,7 @@ export interface MainLayoutProps extends Pick<
     | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
     | "defaultBvhDirectory"
   >,
-  Pick<TopBarProps, "onWizardHome" | "onLocaleChange" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner" | "availableUpdateVersion" | "onOpenUpdatePrompt" | "announcements" | "dateFormat" | "serialBackground" | "onDisconnectSerial" | "developerMode"> {
+  Pick<TopBarProps, "onWizardHome" | "onLocaleChange" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner" | "buildInfo" | "updateIsSwitch" | "availableUpdateVersion" | "onOpenUpdatePrompt" | "announcements" | "dateFormat" | "serialBackground" | "onDisconnectSerial" | "developerMode"> {
   store: EngineStore;
   router: AppRouter;
   motion?: MotionSession;
@@ -68,6 +68,8 @@ export function MainLayout(props: MainLayoutProps) {
         settingsProfiles={props.settingsProfiles}
         userProfiles={props.userProfiles}
         updateBanner={props.updateBanner}
+        buildInfo={props.buildInfo}
+        updateIsSwitch={props.updateIsSwitch}
         availableUpdateVersion={props.availableUpdateVersion}
         onOpenUpdatePrompt={props.onOpenUpdatePrompt}
         announcements={props.announcements}

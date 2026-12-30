@@ -603,7 +603,7 @@ main() {
   if [ -z "${DANGOFBT_BUILD_GIT_SHA:-}" ]; then
     local resolved_sha="${SLIMEVR_BUILD_GIT_SHA:-}"
     if [ -z "$resolved_sha" ] && [ -e .git ] && command -v git > /dev/null; then
-      resolved_sha="$(git rev-parse --short HEAD 2>/dev/null || true)"
+      resolved_sha="$(git rev-parse HEAD 2>/dev/null || true)"
     elif [ -z "$resolved_sha" ] && [ -f .dangofbt-git-sha ]; then
       resolved_sha="$(tr -d '[:space:]' < .dangofbt-git-sha || true)"
     fi

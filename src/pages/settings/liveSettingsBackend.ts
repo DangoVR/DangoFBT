@@ -66,7 +66,7 @@ export interface RawVrcWarning {
 export interface NativeSettingsAdapter {
   store: EngineStore;
   getPreferences(): unknown;
-  setPreference(key: string, value: string | number | boolean): unknown;
+  setPreference(key: string, value: SettingValues[keyof SettingValues]): unknown;
   getEngineSettings(): unknown;
   setEngineSetting(key: string, value: string | number | boolean): unknown;
   createProfile(kind: ProfileKind, name: string): unknown;
@@ -217,6 +217,7 @@ const defaults = {
   updateChannel: "stable" as SettingValues["updateChannel"],
   autoCheckUpdates: true,
   lastUpdateCheckAt: 0,
+  dismissedUpdateVersions: {} as SettingValues["dismissedUpdateVersions"],
 } satisfies Partial<SettingValues>;
 
 const RADIO_WINDOW_MIN_SEC = 5;
@@ -325,6 +326,8 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
     } else if (key === "updateChannel") {
       if (value === "stable" || value === "beta" || value === "nightly") merged.updateChannel = value;
+    } else if (key === "dismissedUpdateVersions") {
+      if (value && typeof value === "object") merged.dismissedUpdateVersions = value as SettingValues["dismissedUpdateVersions"];
     } else if (key === "lastUpdateCheckAt") {
       if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
         merged.lastUpdateCheckAt = Math.trunc(value);
@@ -945,7 +948,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         return;
       }
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
-      if (!Object.hasOwn(engine().values, key)) throw new Error(`Unsupported engine setting: ${key}`);
+      if (typeof value === "object" || !Object.hasOwn(engine().values, key)) throw new Error(`Unsupported engine setting: ${key}`);
       applySnapshot(await adapter.setEngineSetting(key, value), epoch);
     },
     async createProfile(kind, name) {

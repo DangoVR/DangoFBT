@@ -510,21 +510,23 @@ test("AboutSettings update card supports check, TopBar pill persistence across n
   await app.waitFor(`text:${nightlyLabel}`);
   await app.press(`text:${nightlyLabel}`);
   await app.waitFor("text:channel:nightly");
-  expect(app.shows("text:phase:idle")).toBe(true);
-  expect(app.shows("id:topbar-update-pill")).toBe(false);
+  await app.waitFor("text:/Release notes for nightly update/");
+  expect(app.shows("id:topbar-update-pill >> text:Switch to main#def67890")).toBe(true);
+  expect(app.shows("text:/Switch to main#def67890/")).toBe(true);
+  expect(app.shows("id:update-switch-notice")).toBe(true);
+  await app.press("id:about-updates-keep");
+  expect(app.shows("id:about-updates-primary-action")).toBe(false);
+  expect(app.shows("text:channel:nightly")).toBe(true);
+  expect(app.shows("text:handoff:0")).toBe(true);
 
   const betaLabel = NativeI18n.format("en", "settings-about-updates-channel-beta");
   await app.press("id:about-updates-channel");
   await app.waitFor(`text:${betaLabel}`);
   await app.press(`text:${betaLabel}`);
   await app.waitFor("text:channel:beta");
-  expect(app.shows("text:phase:idle")).toBe(true);
-  expect(app.shows("id:topbar-update-pill")).toBe(false);
-
-  // Re-check on beta -> download shows byte progress -> cancel returns to available.
-  await app.press("id:about-updates-check");
-  await app.waitFor("text:phase:available");
-  expect(app.shows("text:/Release notes for beta update/")).toBe(true);
+  await app.waitFor("text:/Release notes for beta update/");
+  expect(app.shows("id:topbar-update-pill")).toBe(true);
+  expect(app.shows("text:phase:available")).toBe(true);
 
   await app.press("id:about-updates-primary-action");
   await app.waitFor("id:about-updates-progress");
@@ -560,7 +562,95 @@ test("AboutSettings update card supports check, TopBar pill persistence across n
   expect(app.shows("text:handoff:1")).toBe(true);
 });
 
-test("AboutSettings localizes system managed format and displays inline openUrl errors while preserving manual download button", async () => {
+test("About opens the two project and three firmware links without an updater and copies a refused address", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "android", width: 390, height: 844, host: { params: { mode: "no-updater" } },
+  });
+  await app.waitFor("id:about-settings-page");
+  expect(app.shows("id:about-updates-card")).toBe(false);
+  expect(app.openedUrls()).toEqual([]);
+  const tracker = "https://github.com/jitingcn/SlimeVR-Tracker-nRF";
+  await app.failOpenUrls(`${tracker}-Receiver`);
+  await app.press("id:about-source");
+  await app.press("id:about-releases");
+  await app.press("id:about-tracker_source");
+  await app.press("id:about-receiver_source");
+  await app.waitFor("id:about-firmware-error-copy");
+  await app.press("id:about-firmware-error-copy");
+  expect(app.clipboard()).toBe(`${tracker}-Receiver`);
+  await app.press("id:about-firmware_releases");
+  expect(app.openedUrls()).toEqual([
+    "https://github.com/DangoVR/DangoFBT",
+    "https://github.com/DangoVR/DangoFBT/releases",
+    tracker,
+    `${tracker}-Receiver`,
+    `${tracker}/releases`,
+  ]);
+  expect(app.shows("id:about-firmware-error")).toBe(false);
+  await app.press("id:about-licenses-open");
+  await app.waitFor("id:about-license-tab-upstream-slimevr");
+});
+
+for (const locale of ["en", "zh-Hans"]) {
+  test(`About identifies the installed main preview separately from the beta subscription (${locale})`, async () => {
+    const app = await open("./fixtures/aboutUpdates.tsx", {
+      platform: "android", width: 360, height: 900, host: { params: { mode: "preview", locale } },
+    });
+    await app.waitFor("id:about-updates-running");
+    expect(app.shows("text:channel:beta")).toBe(true);
+    expect(app.shows("text:main#abc12345")).toBe(true);
+    expect(app.shows("id:about-build-number-row >> text:65535")).toBe(true);
+    await app.press("id:about-commit");
+    expect(app.openedUrls()).toEqual(["https://github.com/DangoVR/DangoFBT/commit/abc12345abc12345abc12345abc12345abc12345"]);
+    expect(app.shows("text:/2026-12-2[01]/")).toBe(true);
+    for (const id of ["about-version", "about-updates-running", "about-updates-channel"]) {
+      const box = app.layout(`id:${id}`)!;
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+    }
+  });
+}
+
+for (const mode of ["older", "android-switch"] as const) {
+  test(`About keeps the beta subscription when waiting (${mode})`, async () => {
+    const mobile = mode === "android-switch";
+    const version = mobile ? "main#abc12345" : "26.12.0-beta.10";
+    const app = await open("./fixtures/aboutUpdates.tsx", {
+      platform: mobile ? "android" : "windows",
+      width: mobile ? 390 : 1120, height: 900, host: { params: { mode } },
+    });
+    await app.waitFor("id:about-updates-running");
+    expect(app.shows(`text:${NativeI18n.format("en", "settings-about-updates-running", { version })}`)).toBe(true);
+    await app.press("id:about-updates-check");
+    await app.waitFor("id:about-updates-wait");
+    expect(app.shows("text:/26\\.12\\.0-beta\\.9/")).toBe(true);
+    expect(app.shows("id:about-updates-primary-action")).toBe(true);
+    expect(app.shows("id:topbar-update-pill")).toBe(mobile);
+    expect(app.shows("text:/Back up settings/")).toBe(true);
+    expect(app.shows(mobile ? "text:/Android may block/" : "text:/new folder/")).toBe(true);
+    expect(app.shows("text:/channel-backups/")).toBe(false);
+    await app.press("id:about-updates-wait");
+    expect(app.shows("id:about-updates-primary-action")).toBe(false);
+    expect(app.shows("text:channel:beta")).toBe(true);
+    expect(app.shows(`text:${NativeI18n.format("en", "settings-about-updates-running", { version })}`)).toBe(true);
+    expect(app.openedUrls()).toEqual([]);
+    await app.press("id:about-updates-check");
+    await app.waitFor("id:about-updates-wait");
+  });
+}
+
+test("About confirms an unpublished subscription without presenting a target version or action", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "windows", width: 1080, height: 800, host: { params: { mode: "unpublished" } },
+  });
+  await app.waitFor("id:about-updates-running");
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:unpublished");
+  expect(app.shows("text:/has no releases/")).toBe(true);
+  expect(app.shows("id:about-updates-notes")).toBe(false);
+  expect(app.shows("id:about-updates-primary-action")).toBe(false);
+});
+
+test("AboutSettings localizes system managed format and keeps the release link available after a navigation failure", async () => {
   const app = await open("./fixtures/aboutUpdates.tsx", {
     platform: "linux",
     width: 1180,
@@ -576,10 +666,9 @@ test("AboutSettings localizes system managed format and displays inline openUrl 
   await app.waitFor("id:about-updates-manual-notice");
   expect(app.shows("id:about-updates-primary-action")).toBe(true);
 
-  // Clicking Open download page when openUrl returns { opened: false } surfaces an inline error
-  // while keeping manual guidance and the Open download page button intact.
   await app.press("id:about-updates-primary-action");
-  await app.waitFor("id:about-updates-open-error");
+  await app.waitFor("id:about-updates-open-error-copy");
+  expect(app.shows("id:about-updates-direct")).toBe(false);
   expect(app.shows("id:about-updates-manual-notice")).toBe(true);
   expect(app.shows("id:about-updates-primary-action")).toBe(true);
   expect(app.shows("text:phase:available")).toBe(true);

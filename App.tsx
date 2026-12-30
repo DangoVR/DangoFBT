@@ -854,7 +854,7 @@ export function App(props: AppProps) {
   }
 
   const buildInfo = parseBuildInfo(DangoFbtEngineSession.buildInfo());
-  const updates = nativeHandle
+  const updates = nativeHandle && capabilities.appUpdateCheck
     ? createAppUpdateController({
         session: nativeHandle.session,
         desktopSelfUpdateSupported: capabilities.desktopSelfUpdate,
@@ -862,6 +862,10 @@ export function App(props: AppProps) {
         channel: () => settings?.values?.()?.updateChannel ?? "stable",
         autoCheckUpdates: () => settings?.values?.()?.autoCheckUpdates !== false,
         lastUpdateCheckAt: () => settings?.values?.()?.lastUpdateCheckAt ?? 0,
+        dismissedUpdateVersions: () => settings?.values?.()?.dismissedUpdateVersions ?? {},
+        setDismissedUpdateVersions: async (versions) => {
+          await settings?.set?.("dismissedUpdateVersions", versions, null);
+        },
         setChannel: async (channel) => {
           await settings?.set?.("updateChannel", channel, null);
         },
@@ -871,6 +875,7 @@ export function App(props: AppProps) {
         setLastUpdateCheckAt: async (timestampMs) => {
           await settings?.set?.("lastUpdateCheckAt", timestampMs, null);
         },
+        restartForCommittedUpdate: () => Application.restart(),
         quitForCommittedUpdate: async () => {
           if (desktop) {
             await desktop.quitForCommittedUpdate();
@@ -2118,6 +2123,7 @@ export function App(props: AppProps) {
     <View class="min-h-0 flex-1 font-sans text-(length:--type-sm)" style={activeSansStyle()}>
       <MainLayout
         store={store}
+        buildInfo={buildInfo}
         router={router}
         onWizardHome={markOnboardingHandled}
         onLocaleChange={changeLocale}
@@ -2125,6 +2131,7 @@ export function App(props: AppProps) {
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}
         availableUpdateVersion={updates ? () => updates.availableUpdateVersion() : undefined}
+        updateIsSwitch={updates ? () => !!updates.offer()?.isSwitch : undefined}
         onOpenUpdatePrompt={updates ? () => updates.openPrompt() : undefined}
         announcements={announcements}
         dateFormat={() => settings?.values?.()?.dateFormat}
@@ -2253,8 +2260,9 @@ export function App(props: AppProps) {
       <If when={updates !== undefined}>
         <AppUpdateDialog
           updates={updates!}
+          buildInfo={buildInfo}
           t={store.t}
-          suppressed={isWizardOnboarding()}
+          suppressed={isWizardOnboarding() || !windowVisible()}
         />
       </If>
       <If when={desktop !== null}>

@@ -1,6 +1,7 @@
 import { signal } from "nsh";
+import { RELEASES_URL } from "../brand";
 import { expect, test } from "nsh/test";
-import type { ShellInfo, UpdateCheckOptions } from "nsh/updater";
+import type { AppUpdate, ShellInfo, UpdateCheckOptions } from "nsh/updater";
 import { getPlatformCapabilities, isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 import {
   AUTO_UPDATE_COOLDOWN_MS,
@@ -14,6 +15,7 @@ import {
   type NshUpdaterAdapter,
   type OpenUrlOutcome,
   type UpdateChannel,
+  type WindowsSetupOffer,
 } from "./updates";
 
 interface Deferred<T> {
@@ -76,8 +78,12 @@ interface HarnessOptions {
   initialLocale?: string;
   nowMs?: number;
   blockers?: Partial<AppUpdateActivityBlockers>;
-  checkWindowsSetupUpdate?: NativeUpdaterSessionAdapter["checkWindowsSetupUpdate"];
+  checkAppUpdate?: NativeUpdaterSessionAdapter["checkAppUpdate"];
+  saveChannel?: (channel: UpdateChannel) => Promise<void>;
+  dismissals?: Partial<Record<UpdateChannel, string>>;
   downloadWindowsSetupUpdate?: NativeUpdaterSessionAdapter["downloadWindowsSetupUpdate"];
+  downloadStandaloneUpdate?: NativeUpdaterSessionAdapter["downloadStandaloneUpdate"];
+  installStandaloneUpdate?: NativeUpdaterSessionAdapter["installStandaloneUpdate"];
   prepareWindowsSetupHandoff?: NativeUpdaterSessionAdapter["prepareWindowsSetupHandoff"];
   setPreference?: NativeUpdaterSessionAdapter["setPreference"];
   nshCheckForUpdate?: NshUpdaterAdapter["checkForUpdate"];
@@ -86,6 +92,23 @@ interface HarnessOptions {
   quitForCommittedUpdate?: () => Promise<void>;
   openDownloadUrl?: (url: string) => Promise<OpenUrlOutcome> | OpenUrlOutcome;
 }
+
+const mainPage = (version: string) => `https://updates.dangovr.dev/dangofbt/releases/v${version}/index.html`;
+
+function setupResult(setup: Omit<WindowsSetupOffer, "channel"> & { channel: string }) {
+  return {
+    status: "newer",
+    version: setup.version,
+    channel: setup.channel,
+    notes: setup.notes,
+    releasePage: setup.channel === "nightly" ? mainPage(setup.version) : undefined,
+    assetUrl: "https://updates.dangovr.dev/setup.exe",
+    setup,
+  };
+}
+
+const portable = { distribution: "standalone", canInstallStandalone: true, canInstallWindowsSetup: false } as const;
+const archiveUrl = "https://updates.dangovr.dev/download";
 
 function createHarness(opts: HarnessOptions = {}) {
   const channelSig = signal<UpdateChannel>(opts.initialChannel ?? "stable");
@@ -99,8 +122,11 @@ function createHarness(opts: HarnessOptions = {}) {
   const calls = {
     syncEnvCalls: 0,
     asyncEnvCalls: 0,
-    windowsChecks: [] as Array<{ channel: string; locale: string }>,
+    checks: [] as Array<{ channel: string; locale: string }>,
     windowsDownloads: [] as number[],
+    standaloneDownloads: [] as number[],
+    standaloneInstalls: [] as number[],
+    restarts: 0,
     windowsCancels: 0,
     windowsInvalidations: 0,
     windowsHandoffs: [] as number[],
@@ -137,12 +163,13 @@ function createHarness(opts: HarnessOptions = {}) {
       : {}),
     appUpdateActivityBlockers: () => currentBlockers,
     appUpdateActivityBlockersFreshAsync: opts.appUpdateActivityBlockersFreshAsync,
-    checkWindowsSetupUpdate: async (channel, locale) => {
-      calls.windowsChecks.push({ channel, locale });
-      if (opts.checkWindowsSetupUpdate) {
-        return opts.checkWindowsSetupUpdate(channel, locale);
+    checkAppUpdate: async (channel, locale) => {
+      calls.checks.push({ channel, locale });
+      if (opts.checkAppUpdate) return opts.checkAppUpdate(channel, locale);
+      if (currentEnv.distribution === "standalone") {
+        return { status: "newer", channel, version: "26.13.0", notes: null, assetUrl: archiveUrl };
       }
-      return null;
+      return { status: "current", channel, version: currentEnv.runningVersion, notes: null };
     },
     downloadWindowsSetupUpdate: async (offerId, onProgress) => {
       calls.windowsDownloads.push(offerId);
@@ -150,6 +177,16 @@ function createHarness(opts: HarnessOptions = {}) {
         return opts.downloadWindowsSetupUpdate(offerId, onProgress);
       }
       return { offerId, version: "26.13.0", stagedPath: "/tmp/setup.exe", size: 1000, sha256: "a".repeat(64) };
+    },
+    downloadStandaloneUpdate: async (offerId, onProgress) => {
+      calls.standaloneDownloads.push(offerId);
+      if (!opts.downloadStandaloneUpdate) throw new Error("Unexpected standalone download");
+      return opts.downloadStandaloneUpdate(offerId, onProgress);
+    },
+    installStandaloneUpdate: async (offerId) => {
+      calls.standaloneInstalls.push(offerId);
+      if (!opts.installStandaloneUpdate) throw new Error("Unexpected standalone install");
+      return opts.installStandaloneUpdate(offerId);
     },
     cancelWindowsSetupDownload: () => {
       calls.windowsCancels += 1;
@@ -177,10 +214,8 @@ function createHarness(opts: HarnessOptions = {}) {
     shellInfo: () => opts.shell ?? { version: currentEnv.runningVersion, build: currentEnv.runningBuild, nshVersion: "0.7.0", packages: false },
     checkForUpdate: async (checkOpts) => {
       calls.nshChecks.push(checkOpts);
-      if (opts.nshCheckForUpdate) {
-        return opts.nshCheckForUpdate(checkOpts);
-      }
-      return null;
+      if (opts.nshCheckForUpdate) return opts.nshCheckForUpdate(checkOpts);
+      return { version: "26.13.0", url: archiveUrl, canInstall: true, shell: false };
     },
     downloadUpdate: async (onProgress, dlOpts) => {
       calls.nshDownloads += 1;
@@ -202,14 +237,19 @@ function createHarness(opts: HarnessOptions = {}) {
     session,
     updater,
     desktopSelfUpdateSupported: opts.desktopSelfUpdateSupported ?? true,
-    platformOs: opts.platformOs,
+    platformOs: opts.platformOs ?? (currentEnv.distribution === "windows-installed" ? "windows" : "linux"),
     locale: () => localeSig(),
     channel: () => channelSig(),
     autoCheckUpdates: () => autoCheckSig(),
     lastUpdateCheckAt: () => lastCheckSig(),
     setChannel: async (ch) => {
+      await opts.saveChannel?.(ch);
       calls.persistedChannels.push(ch);
       channelSig.set(ch);
+    },
+    dismissedUpdateVersions: () => opts.dismissals ?? {},
+    setDismissedUpdateVersions: (versions) => {
+      if (opts.dismissals) Object.assign(opts.dismissals, versions);
     },
     setAutoCheckUpdates: async (enabled) => {
       calls.persistedAutoCheck.push(enabled);
@@ -219,6 +259,7 @@ function createHarness(opts: HarnessOptions = {}) {
       calls.persistedLastCheckAt.push(ts);
       lastCheckSig.set(ts);
     },
+    restartForCommittedUpdate: () => { calls.restarts += 1; },
     quitForCommittedUpdate: async () => {
       calls.committedQuits += 1;
       if (opts.quitForCommittedUpdate) {
@@ -287,24 +328,52 @@ test("platformCapabilities enables desktopSelfUpdate only on Windows, Linux, and
   expect(formatByteCount(3 * 1024 * 1024)).toBe("3.0 MiB");
 });
 
-test("development, mobile, and unconfigured builds stay unavailable and send zero requests", async () => {
-  const dev = createHarness({ env: { distribution: "development", updaterConfigured: false, canInstallWindowsSetup: false } });
-  expect(dev.controller.isAvailable()).toBe(false);
-  expect(dev.controller.phase()).toBe("unavailable");
-  expect(await dev.controller.checkForUpdates()).toBeNull();
-  expect(dev.controller.maybeStartBackgroundCheck()).toBe(false);
-  expect(dev.calls.windowsChecks).toHaveLength(0);
-  expect(dev.calls.nshChecks).toHaveLength(0);
+test("development, unconfigured, and invalid configurations send no requests", async () => {
+  const cases: Partial<AppUpdateEnvironment>[] = [
+    { distribution: "development" },
+    { distribution: "mobile", updaterConfigured: false },
+    { updaterConfigured: false },
+    { availableChannels: [] },
+  ];
+  for (const env of cases) {
+    const h = createHarness({ env, initialAutoCheck: true });
+    expect(h.controller.isAvailable()).toBe(false);
+    expect(h.controller.maybeStartBackgroundCheck()).toBe(false);
+    expect(await h.controller.checkForUpdates()).toBeNull();
+    expect(h.controller.phase()).toBe("unavailable");
+    expect(h.calls.checks).toHaveLength(0);
+    expect(h.calls.nshChecks).toHaveLength(0);
+    h.controller.dispose();
+  }
+});
 
-  const mobile = createHarness({
+test("Android checks once at startup and opens the release page, never the APK", async () => {
+  const page = `${RELEASES_URL}/tag/v26.13.0`;
+  const h = createHarness({
+    env: { distribution: "mobile" },
+    asyncEnv: true,
+    platformOs: "android",
     desktopSelfUpdateSupported: false,
-    env: { distribution: "mobile", updaterConfigured: false, canInstallWindowsSetup: false },
+    initialAutoCheck: true,
+    initialLocale: "zh-Hans",
+    checkAppUpdate: async (channel) => ({
+      status: "newer", channel, version: "26.13.0", build: 43, notes: "Changes",
+      assetUrl: "https://updates.dangovr.dev/universal.apk", releasePage: page,
+    }),
   });
-  expect(mobile.controller.isAvailable()).toBe(false);
-  expect(mobile.controller.phase()).toBe("unavailable");
-  expect(await mobile.controller.checkForUpdates()).toBeNull();
-  expect(mobile.calls.syncEnvCalls).toBe(0);
-  expect(mobile.calls.asyncEnvCalls).toBe(0);
+  expect(h.controller.maybeStartBackgroundCheck()).toBe(true);
+  await h.flushBackgroundTimer();
+  expect(h.calls.checks).toEqual([{ channel: "stable", locale: "zh-Hans" }]);
+  expect(h.controller.promptOpen()).toBe(true);
+  expect(h.controller.offer()?.route).toBe("manual");
+  expect(h.controller.offer()?.build).toBe(43);
+  expect(await h.controller.downloadUpdate()).toBe(false);
+  expect(await h.controller.openDownloadPage()).toBe(true);
+  expect(h.calls.openedUrls).toEqual([page]);
+  expect(h.calls.nshChecks).toHaveLength(0);
+  expect(h.calls.windowsDownloads).toHaveLength(0);
+  expect(h.calls.setPreferences).toHaveLength(0);
+  h.controller.dispose();
 });
 
 test("async environment probing avoids synchronous startup filesystem I/O and gates checks cleanly", async () => {
@@ -312,7 +381,6 @@ test("async environment probing avoids synchronous startup filesystem I/O and ga
   const h = createHarness({
     initialAutoCheck: false,
     appUpdateEnvironmentAsync: () => envDef.promise,
-    checkWindowsSetupUpdate: async () => null,
   });
 
   // Zero synchronous environment probing on mount even with autoCheckUpdates disabled!
@@ -333,7 +401,7 @@ test("async environment probing avoids synchronous startup filesystem I/O and ga
   expect(h.controller.isAvailable()).toBe(true);
   expect(h.controller.failureLog()).toBe("async log entry");
   expect(h.controller.phase()).toBe("up-to-date");
-  expect(h.calls.windowsChecks).toHaveLength(1);
+  expect(h.calls.checks).toHaveLength(1);
   h.controller.dispose();
 });
 
@@ -343,7 +411,7 @@ test("offline and signature failures surface on manual check, stay quiet on back
   const h = createHarness({
     nowMs: baseNow,
     initialAutoCheck: true,
-    checkWindowsSetupUpdate: async () => {
+    checkAppUpdate: async () => {
       throw new Error(failWith);
     },
   });
@@ -378,17 +446,17 @@ test("clicking manual Check during an in-flight background check promotes it and
   const checkDef = deferred<unknown>();
   const h = createHarness({
     initialAutoCheck: true,
-    checkWindowsSetupUpdate: () => checkDef.promise,
+    checkAppUpdate: () => checkDef.promise,
   });
 
   const bgPromise = h.controller.checkForUpdates({ background: true });
   expect(h.controller.phase()).toBe("idle");
-  expect(h.calls.windowsChecks).toHaveLength(1);
+  expect(h.calls.checks).toHaveLength(1);
 
   // User clicks Check for updates while background check is still in flight -> promotes shared promise!
   const manualPromise = h.controller.checkForUpdates();
   expect(h.controller.phase()).toBe("checking");
-  expect(h.calls.windowsChecks).toHaveLength(1);
+  expect(h.calls.checks).toHaveLength(1);
 
   checkDef.reject(new Error("TLS handshake timeout"));
   await Promise.all([bgPromise, manualPromise]);
@@ -398,10 +466,8 @@ test("clicking manual Check during an in-flight background check promotes it and
   h.controller.dispose();
 });
 
-test("equal/older version reports up-to-date and missing platform asset reports no-platform-asset", async () => {
-  const upToDate = createHarness({
-    checkWindowsSetupUpdate: async () => null,
-  });
+test("current and newer without a matching package remain distinct", async () => {
+  const upToDate = createHarness();
   expect(await upToDate.controller.checkForUpdates()).toBeNull();
   expect(upToDate.controller.phase()).toBe("up-to-date");
   expect(upToDate.controller.checkedChannel()).toBe("stable");
@@ -409,19 +475,22 @@ test("equal/older version reports up-to-date and missing platform asset reports 
   expect(upToDate.calls.persistedLastCheckAt).toEqual([1_800_000_000_000]);
 
   const noPlatform = createHarness({
-    env: { distribution: "standalone", canInstallWindowsSetup: false, canInstallStandalone: true },
-    nshCheckForUpdate: async () => ({
-      version: "27.0.0",
-      notes: null,
-      url: "",
-      canInstall: false,
-      shell: false,
-    }),
+    env: { distribution: "mobile" },
+    platformOs: "ios",
+    desktopSelfUpdateSupported: false,
+    checkAppUpdate: async (channel) => ({ status: "newer", channel, version: "27.0.0", notes: "Changes" }),
   });
-  expect(await noPlatform.controller.checkForUpdates()).toBeNull();
+  await noPlatform.controller.checkForUpdates({ background: true });
   expect(noPlatform.controller.phase()).toBe("no-platform-asset");
-  expect(noPlatform.controller.noPlatformVersion()).toBe("27.0.0");
-  expect(noPlatform.controller.availableUpdateVersion()).toBeNull();
+  expect(noPlatform.controller.availableUpdateVersion()).toBe("27.0.0");
+  expect(noPlatform.controller.promptOpen()).toBe(true);
+  expect(noPlatform.controller.offer()?.notes).toBe("Changes");
+  expect(await noPlatform.controller.downloadUpdate()).toBe(false);
+  expect(await noPlatform.controller.openDownloadPage()).toBe(true);
+  expect(noPlatform.calls.openedUrls).toEqual([RELEASES_URL]);
+  expect(noPlatform.calls.nshChecks).toHaveLength(0);
+  noPlatform.controller.dispose();
+  upToDate.controller.dispose();
 });
 
 test("Windows installed route supports check, progress, cancel, retry, blockers, tracker confirmation, and irreversible committed handoff", async () => {
@@ -436,7 +505,7 @@ test("Windows installed route supports check, progress, cancel, retry, blockers,
       canInstallStandalone: false,
       failureLog: "2026-12-20 helper exit 1603",
     },
-    checkWindowsSetupUpdate: async (channel) => ({
+    checkAppUpdate: async (channel) => setupResult({
       offerId: 7,
       channel,
       version: "26.13.0",
@@ -547,7 +616,7 @@ test("Windows installed route supports check, progress, cancel, retry, blockers,
 
 test("Windows installed check transitions directly to ready-to-install when alreadyStaged is true", async () => {
   const h = createHarness({
-    checkWindowsSetupUpdate: async () => ({
+    checkAppUpdate: async () => setupResult({
       offerId: 11,
       channel: "stable",
       version: "26.13.1",
@@ -565,6 +634,7 @@ test("Windows installed check transitions directly to ready-to-install when alre
 
 test("standalone route omits channel for stable, passes beta, keeps server live if installAndRestart fails, and re-checks ownership before install", async () => {
   let receivedSignal: AbortSignal | null | undefined;
+  const started = deferred<void>();
   let cancelDlDeferred: Deferred<void> | null = null;
   let attempt = 0;
   let installShouldFail = true;
@@ -576,6 +646,10 @@ test("standalone route omits channel for stable, passes beta, keeps server live 
       canInstallWindowsSetup: false,
       canInstallStandalone: true,
     },
+    checkAppUpdate: async (channel) => ({
+      status: "newer", channel, version: channel === "beta" ? "26.14.0-beta.1" : "26.13.0",
+      notes: "Standalone release", assetUrl: archiveUrl,
+    }),
     nshCheckForUpdate: async (opts) => ({
       version: opts?.channel === "beta" ? "26.14.0-beta.1" : "26.13.0",
       notes: "Standalone release",
@@ -587,6 +661,7 @@ test("standalone route omits channel for stable, passes beta, keeps server live 
       attempt += 1;
       receivedSignal = dlOpts?.signal;
       onProgress?.({ received: 256, total: null });
+      started.resolve();
       if (attempt === 1) {
         cancelDlDeferred = deferred<void>();
         dlOpts?.signal?.addEventListener("abort", () => {
@@ -607,30 +682,24 @@ test("standalone route omits channel for stable, passes beta, keeps server live 
 
   await h.controller.ready();
 
-  // Stable check omits channel.
   await h.controller.checkForUpdates();
-  expect(h.calls.nshChecks[0]).toEqual({ locale: "en" });
+  expect(h.calls.nshChecks).toHaveLength(0);
   expect(h.controller.offer()?.route).toBe("standalone");
-  expect(h.controller.offer()?.canAutoInstall).toBe(true);
-
-  // Switch to beta -> passes channel: "beta".
-  await h.controller.selectChannel("beta");
-  expect(h.controller.offer()).toBeNull();
-  expect(h.controller.phase()).toBe("idle");
-  await h.controller.checkForUpdates();
-  expect(h.calls.nshChecks[1]).toEqual({ channel: "beta", locale: "en" });
-  expect(h.controller.offer()?.version).toBe("26.14.0-beta.1");
-
-  // Unknown total progress + AbortSignal cancellation returns cleanly to available.
   const dl1 = h.controller.downloadUpdate();
+  await started.promise;
+  expect(h.calls.nshChecks[0]).toEqual({ locale: "en" });
   expect(h.controller.progress()).toEqual({ received: 256, total: null, percent: null });
   h.controller.cancelDownload();
   expect(receivedSignal?.aborted).toBe(true);
   expect(await dl1).toBe(false);
   expect(h.controller.phase()).toBe("available");
 
-  // Download completes -> failing installAndRestart NEVER calls quitForCommittedUpdate / shutdownServer!
+  await h.controller.selectChannel("beta");
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["stable", "beta"]);
+  expect(h.calls.nshChecks).toHaveLength(1);
+  expect(h.controller.offer()?.version).toBe("26.14.0-beta.1");
   expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.calls.nshChecks[1]).toEqual({ channel: "beta", locale: "en" });
   expect(h.controller.phase()).toBe("ready-to-install");
   expect(await h.controller.requestInstallAndRestart()).toBe(false);
   expect(h.calls.nshInstalls).toBe(1);
@@ -646,6 +715,50 @@ test("standalone route omits channel for stable, passes beta, keeps server live 
   h.controller.dispose();
 });
 
+test("standalone requires NSH to confirm the selected version, URL and install permission", async () => {
+  const matching = { version: "26.13.0", url: archiveUrl, canInstall: true, shell: false };
+  for (const candidate of [
+    null,
+    { ...matching, version: "26.14.0" },
+    { ...matching, url: `${archiveUrl}/other` },
+    { ...matching, canInstall: false },
+  ]) {
+    let first = true;
+    const h = createHarness({
+      env: portable,
+      checkAppUpdate: async (channel) => {
+        const assetUrl = first ? archiveUrl : candidate?.url;
+        const version = first ? matching.version : candidate?.version ?? matching.version;
+        first = false;
+        return { status: "newer", channel, version, assetUrl, notes: null };
+      },
+      nshCheckForUpdate: async () => candidate,
+    });
+    await h.controller.checkForUpdates();
+    expect(await h.controller.downloadUpdate()).toBe(false);
+    expect(h.calls.nshDownloads).toBe(0);
+    expect(h.controller.phase()).toBe(candidate ? "available" : "no-platform-asset");
+    expect(h.controller.offer()?.url).toBe(candidate?.url ?? null);
+    expect(h.controller.offer()?.version).toBe(candidate?.version ?? "26.13.0");
+    expect(h.controller.offer()?.canAutoInstall).toBe(candidate?.canInstall ?? false);
+    expect(await h.controller.requestInstallAndRestart()).toBe(false);
+    h.controller.dispose();
+  }
+});
+
+test("cancel while NSH is checking cannot start an archive transfer", async () => {
+  const probe = deferred<AppUpdate | null>();
+  const h = createHarness({ env: portable, nshCheckForUpdate: () => probe.promise });
+  await h.controller.checkForUpdates();
+  const download = h.controller.downloadUpdate();
+  h.controller.cancelDownload();
+  probe.resolve({ version: "26.13.0", url: archiveUrl, canInstall: true, shell: false });
+  expect(await download).toBe(false);
+  expect(h.calls.nshDownloads).toBe(0);
+  expect(h.controller.phase()).toBe("available");
+  h.controller.dispose();
+});
+
 test("standalone pre-install ownership recheck downgrades to manual guidance if portable folder becomes mixed", async () => {
   const h = createHarness({
     asyncEnv: true,
@@ -654,13 +767,6 @@ test("standalone pre-install ownership recheck downgrades to manual guidance if 
       canInstallWindowsSetup: false,
       canInstallStandalone: true,
     },
-    nshCheckForUpdate: async () => ({
-      version: "26.15.0",
-      notes: "Portable update",
-      url: "https://updates.dangovr.dev/releases/26.15.0",
-      canInstall: true,
-      shell: false,
-    }),
   });
 
   await h.controller.ready();
@@ -698,14 +804,13 @@ test("mixed, readonly, managed, and unknown layouts enforce manual-only and surf
 
   for (const envCase of cases) {
     openMode = "ok";
+    const assetUrl = envCase.distribution === "managed" ? null : "https://updates.dangovr.dev/releases/26.15.0";
     const h = createHarness({
       env: envCase,
-      nshCheckForUpdate: async () => ({
-        version: "26.15.0",
-        notes: "Manual release",
-        url: "https://updates.dangovr.dev/releases/26.15.0",
-        canInstall: true,
-        shell: false,
+      checkAppUpdate: async (channel) => ({
+        status: "newer", channel, version: "26.15.0", notes: "Manual release",
+        assetUrl,
+        releasePage: `${RELEASES_URL}/tag/v26.15.0`,
       }),
       openDownloadUrl: async () => {
         if (openMode === "false") return { opened: false };
@@ -729,8 +834,9 @@ test("mixed, readonly, managed, and unknown layouts enforce manual-only and surf
     openMode = "false";
     expect(await h.controller.openDownloadPage()).toBe(false);
     expect(h.controller.phase()).toBe("available");
-    expect(h.controller.offer()?.url).toBe("https://updates.dangovr.dev/releases/26.15.0");
-    expect(h.controller.error()).toContain("https://updates.dangovr.dev/releases/26.15.0");
+    expect(h.controller.offer()?.url).toBe(assetUrl);
+    expect(h.controller.error()).toContain(`${RELEASES_URL}/tag/v26.15.0`);
+    expect(h.calls.nshChecks).toHaveLength(0);
 
     // Rejected openUrl reports inline error while preserving offer!
     openMode = "throw";
@@ -746,17 +852,261 @@ test("mixed, readonly, managed, and unknown layouts enforce manual-only and surf
   }
 });
 
-test("switching beta to stable invalidates ready offers immediately and defers channel switches during active operations", async () => {
+test("ordinary main upgrades recheck and install through NSH using the signed version", async () => {
+  const version = "27.1.0-main.46";
+  const h = createHarness({
+    initialChannel: "nightly",
+    env: { ...portable, runningVersion: "27.1.0-main.45", availableChannels: ["nightly"] },
+    checkAppUpdate: async (channel) => ({
+      status: "newer", channel, version, commitSha: "a".repeat(40), build: 46, assetUrl: archiveUrl,
+      releasePage: mainPage(version),
+    }),
+    nshCheckForUpdate: async () => ({ version, url: archiveUrl, canInstall: true, shell: false }),
+  });
+  await h.controller.checkForUpdates();
+  expect(h.controller.availableUpdateVersion()).toBe("main#aaaaaaaa");
+  expect(h.controller.offer()?.isSwitch).toBe(false);
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.calls.nshChecks).toEqual([{ channel: "nightly", locale: "en" }]);
+  expect(await h.controller.requestInstallAndRestart()).toBe(true);
+  expect(h.calls.nshInstalls).toBe(1);
+  expect(h.calls.setPreferences).toEqual([{ key: "pendingAppUpdate", value: { version, channel: "nightly" } }]);
+  h.controller.dispose();
+});
+
+test("portable switches in either direction use the confirmed full package", async () => {
+  for (const [runningVersion, version, channel] of [
+    ["27.1.0-main.45", "26.12.0-beta.9", "beta"],
+    ["26.12.0-beta.9", "27.1.0-main.46", "nightly"],
+  ] as const) {
+    const standalone = {
+      offerId: 71, channel, version, size: 1000, sha256: "c".repeat(64), alreadyStaged: false,
+    };
+    const h = createHarness({
+      initialChannel: channel,
+      env: { ...portable, runningVersion, availableChannels: ["beta", "nightly"] },
+      checkAppUpdate: async () => ({
+        status: "switch", channel, version, assetUrl: archiveUrl, standalone,
+        releasePage: channel === "nightly" ? mainPage(version) : `${RELEASES_URL}/tag/v${version}`,
+      }),
+      downloadStandaloneUpdate: async (offerId, onProgress) => {
+        onProgress({ received: 400 });
+        return { ...standalone, offerId, stagedPath: "/tmp/archive" };
+      },
+      installStandaloneUpdate: async () => ({ targetVersion: version, stagedPath: "/tmp/archive" }),
+    });
+    await h.controller.checkForUpdates({ background: true });
+    expect(h.controller.promptOpen()).toBe(true);
+    expect(h.controller.offer()?.isSwitch).toBe(true);
+    expect(h.calls.standaloneDownloads).toEqual([]);
+    expect(await h.controller.requestInstallAndRestart()).toBe(false);
+    expect(await h.controller.downloadUpdate()).toBe(true);
+    expect(h.calls.standaloneDownloads).toEqual([71]);
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.calls.standaloneInstalls).toEqual([]);
+    h.setBlockers({ connectedTrackers: 2 });
+    expect(await h.controller.requestInstallAndRestart()).toBe(false);
+    expect(h.calls.restarts).toBe(0);
+    expect(await h.controller.confirmInstallAndRestart()).toBe(true);
+    expect(h.calls.standaloneInstalls).toEqual([71]);
+    expect(h.calls.restarts).toBe(1);
+    expect(h.calls.setPreferences).toEqual([]);
+    expect(h.calls.nshChecks).toEqual([]);
+    expect(h.calls.nshInstalls).toBe(0);
+    h.controller.dispose();
+  }
+});
+
+test("a switch with no verified portable offer cannot fall back to the ordinary updater", async () => {
+  const h = createHarness({
+    env: portable,
+    checkAppUpdate: async (channel) => ({
+      status: "switch", channel, version: "26.11.0", assetUrl: archiveUrl,
+    }),
+  });
+  await h.controller.checkForUpdates();
+  expect(h.controller.offer()?.isSwitch).toBe(true);
+  expect(h.controller.offer()?.route).toBe("manual");
+  expect(await h.controller.downloadUpdate()).toBe(false);
+  expect(h.calls.nshChecks).toEqual([]);
+  h.controller.dispose();
+});
+
+test("a download for another native offer never becomes installable", async () => {
+  const h = createHarness({
+    checkAppUpdate: async (channel) => setupResult({
+      offerId: 72, channel, version: "27.1.0", notes: null,
+      size: 1000, sha256: "a".repeat(64), alreadyStaged: false,
+    }),
+    downloadWindowsSetupUpdate: async () => ({ offerId: 71, version: "27.1.0", size: 1000 }),
+  });
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(false);
+  expect(h.controller.phase()).toBe("failed");
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.calls.windowsHandoffs).toEqual([]);
+  h.controller.dispose();
+});
+
+test("a staged Windows switch waits for explicit installation even when the target is older", async () => {
+  const h = createHarness({
+    env: { runningVersion: "27.1.0-main.44" },
+    checkAppUpdate: async (channel) => ({
+      ...setupResult({
+        offerId: 93, channel, version: "26.12.0", size: 100, sha256: "a".repeat(64),
+        notes: null, alreadyStaged: true,
+      }),
+      status: "switch",
+    }),
+  });
+  await h.controller.checkForUpdates({ background: true });
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.offer()?.isSwitch).toBe(true);
+  expect(h.calls.windowsHandoffs).toEqual([]);
+  expect(await h.controller.requestInstallAndRestart()).toBe(true);
+  expect(h.calls.windowsHandoffs).toEqual([93]);
+  expect(h.calls.committedQuits).toBe(1);
+  h.controller.dispose();
+});
+
+test("cancelled portable progress cannot overwrite a retry, and failed replacement does not restart", async () => {
+  const standalone = {
+    offerId: 19, channel: "stable", version: "26.12.0", size: 100, sha256: "a".repeat(64),
+  };
+  const attempts = [deferred<unknown>(), deferred<unknown>()];
+  const reporters: ((progress: unknown) => void)[] = [];
+  const h = createHarness({
+    env: { ...portable, runningVersion: "27.1.0-main.42" },
+    checkAppUpdate: async () => ({ ...standalone, status: "switch", assetUrl: archiveUrl, standalone }),
+    downloadStandaloneUpdate: async (_id, progress) => {
+      reporters.push(progress);
+      return attempts[reporters.length - 1].promise;
+    },
+    installStandaloneUpdate: async () => { throw new Error("replacement failed"); },
+  });
+  await h.controller.checkForUpdates();
+  const initial = h.controller.downloadUpdate();
+  h.controller.cancelDownload();
+  expect(h.calls.windowsCancels).toBe(1);
+  attempts[0].reject(new Error("download cancelled"));
+  expect(await initial).toBe(false);
+  const retry = h.controller.downloadUpdate();
+  reporters[1]({ received: 30 });
+  reporters[0]({ received: 90 });
+  expect(h.controller.progress()?.percent).toBe(30);
+  attempts[1].resolve({ ...standalone, stagedPath: "/tmp/archive" });
+  expect(await retry).toBe(true);
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.controller.error()).toContain("replacement failed");
+  expect(h.calls.restarts).toBe(0);
+  h.controller.dispose();
+});
+
+test("switching checks the new subscription once even in cooldown, without changing the installed version", async () => {
+  for (const status of ["older", "unpublished", "current"] as const) {
+    const runningVersion = "26.12.1";
+    const version = status === "current" ? runningVersion : "26.12.0";
+    const h = createHarness({
+      initialChannel: "nightly",
+      initialLastCheckAt: 1_800_000_000_000,
+      env: { ...portable, runningVersion, availableChannels: ["nightly", "beta"] },
+      checkAppUpdate: async (channel) => channel === "nightly" || status === "unpublished" ? { status: "unpublished" } : {
+        status, channel, version, notes: "Comparison", assetUrl: archiveUrl,
+        releasePage: `${RELEASES_URL}/tag/v${version}`,
+      },
+    });
+    await h.controller.checkForUpdates({ background: true });
+    expect(h.controller.promptOpen()).toBe(false);
+    expect(h.controller.offer()).toBeNull();
+    await h.controller.selectChannel("beta");
+    await h.controller.selectChannel("beta");
+    expect(h.calls.persistedChannels).toEqual(["beta"]);
+    expect(h.calls.checks.map((check) => check.channel)).toEqual(["nightly", "beta"]);
+    expect(h.controller.phase()).toBe(status === "current" ? "up-to-date" : status);
+    expect(h.controller.availableUpdateVersion()).toBeNull();
+    if (status === "older") {
+      expect(h.controller.offer()?.version).toBe(version);
+      expect(h.controller.offer()?.route).toBe("manual");
+      expect(await h.controller.openDownloadPage()).toBe(true);
+      expect(h.calls.openedUrls).toEqual([`${RELEASES_URL}/tag/v${version}`]);
+    } else {
+      expect(h.controller.offer()).toBeNull();
+      expect(await h.controller.openDownloadPage()).toBe(false);
+    }
+    expect(await h.controller.downloadUpdate()).toBe(false);
+    expect(h.calls.nshChecks).toHaveLength(0);
+    expect(h.calls.setPreferences).toHaveLength(0);
+    expect(h.controller.channel()).toBe("beta");
+    expect(h.controller.environment().runningVersion).toBe(runningVersion);
+    h.controller.dispose();
+  }
+});
+
+test("retry after a failed subscription save persists and checks the requested channel", async () => {
+  let writable = false;
+  const h = createHarness({
+    env: portable,
+    saveChannel: async () => {
+      if (!writable) throw new Error("preferences read only");
+    },
+  });
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  await h.controller.selectChannel("beta");
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.controller.error()).toContain("preferences read only");
+  expect(h.controller.channel()).toBe("stable");
+  expect(h.controller.offer()).toBeNull();
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["stable"]);
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.calls.nshInstalls).toBe(0);
+  writable = true;
+  await h.controller.retry();
+  expect(h.calls.persistedChannels).toEqual(["beta"]);
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["stable", "beta"]);
+  expect(h.controller.offer()?.channel).toBe("beta");
+  h.controller.dispose();
+});
+
+test("selecting the original channel during an asynchronous save checks the final subscription", async () => {
+  const save = deferred<void>();
+  const h = createHarness({ env: portable, saveChannel: () => save.promise });
+  const initial = h.controller.selectChannel("beta");
+  await h.controller.selectChannel("stable");
+  save.resolve();
+  await initial;
+  expect(h.controller.channel()).toBe("stable");
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["stable"]);
+  expect(h.controller.offer()?.channel).toBe("stable");
+  h.controller.dispose();
+});
+
+test("a staged archive cannot be installed after switching channels", async () => {
+  const h = createHarness({ env: portable });
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  await h.controller.selectChannel("beta");
+  expect(h.controller.phase()).toBe("available");
+  expect(h.controller.offer()?.channel).toBe("beta");
+  expect(h.controller.offer()?.alreadyStaged).toBe(false);
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.calls.nshInstalls).toBe(0);
+  expect(h.calls.nshDownloads).toBe(1);
+  h.controller.dispose();
+});
+
+test("channel changes supersede a check immediately but preserve download progress until completion", async () => {
   const checkDeferred = deferred<unknown>();
   const dlDeferred = deferred<unknown>();
   let checkCount = 0;
 
   const h = createHarness({
     initialChannel: "beta",
-    checkWindowsSetupUpdate: async () => {
+    checkAppUpdate: async (channel) => {
       checkCount += 1;
       if (checkCount === 1) return checkDeferred.promise;
-      return {
+      if (channel === "stable") return { status: "unpublished" };
+      return setupResult({
         offerId: 22,
         channel: "beta",
         version: "26.14.0-beta.2",
@@ -764,19 +1114,22 @@ test("switching beta to stable invalidates ready offers immediately and defers c
         size: 1_000_000,
         sha256: "d".repeat(64),
         alreadyStaged: false,
-      };
+      });
     },
-    downloadWindowsSetupUpdate: async () => dlDeferred.promise,
+    downloadWindowsSetupUpdate: async (_offerId, progress) => {
+      await Promise.resolve();
+      progress({ received: 250_000 });
+      return dlDeferred.promise;
+    },
   });
-
-  // 1. Switch channel while check is active -> deferred until check completes, then stale beta offer is discarded!
   const pendingCheck = h.controller.checkForUpdates();
   expect(h.controller.phase()).toBe("checking");
   await h.controller.selectChannel("stable");
-  expect(h.controller.pendingChannel()).toBe("stable");
-  expect(h.calls.persistedChannels).toEqual([]);
+  expect(h.controller.pendingChannel()).toBeNull();
+  expect(h.calls.persistedChannels).toEqual(["stable"]);
+  expect(h.controller.phase()).toBe("unpublished");
 
-  checkDeferred.resolve({
+  checkDeferred.resolve(setupResult({
     offerId: 21,
     channel: "beta",
     version: "26.14.0-beta.1",
@@ -784,30 +1137,83 @@ test("switching beta to stable invalidates ready offers immediately and defers c
     size: 1_000_000,
     sha256: "e".repeat(64),
     alreadyStaged: true,
-  });
+  }));
   expect(await pendingCheck).toBeNull();
   expect(h.controller.pendingChannel()).toBeNull();
   expect(h.controller.channel()).toBe("stable");
   expect(h.controller.offer()).toBeNull();
-  expect(h.controller.phase()).toBe("idle");
+  expect(h.controller.phase()).toBe("unpublished");
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["beta", "stable"]);
   expect(h.calls.windowsInvalidations).toBe(1);
   expect(await h.controller.requestInstallAndRestart()).toBe(false);
 
-  // 2. Switch back to beta, check + start download -> switch to stable mid-download -> beta artifact is never installable.
   await h.controller.selectChannel("beta");
-  await h.controller.checkForUpdates();
   expect(h.controller.offer()?.version).toBe("26.14.0-beta.2");
 
   const pendingDl = h.controller.downloadUpdate();
   await h.controller.selectChannel("stable");
   expect(h.controller.pendingChannel()).toBe("stable");
+  expect(h.controller.progress()?.percent).toBe(25);
   dlDeferred.resolve({ offerId: 22, version: "26.14.0-beta.2", stagedPath: "/tmp/beta.exe", size: 1_000_000, sha256: "d".repeat(64) });
   expect(await pendingDl).toBe(false);
   expect(h.controller.channel()).toBe("stable");
   expect(h.controller.offer()).toBeNull();
-  expect(h.controller.phase()).toBe("idle");
+  expect(h.controller.phase()).toBe("unpublished");
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["beta", "stable", "beta", "stable"]);
   expect(await h.controller.requestInstallAndRestart()).toBe(false);
   h.controller.dispose();
+});
+
+test("returning to a channel ignores a late check even while the replacement check is pending", async () => {
+  const first = deferred<unknown>();
+  const last = deferred<unknown>();
+  const started = deferred<void>();
+  let stableChecks = 0;
+  const h = createHarness({
+    env: portable,
+    checkAppUpdate: async (channel) => {
+      if (channel === "beta") return { status: "unpublished" };
+      if (++stableChecks === 1) return first.promise;
+      started.resolve();
+      return last.promise;
+    },
+  });
+  const old = h.controller.checkForUpdates({ background: true });
+  await h.controller.selectChannel("beta");
+  const replacement = h.controller.selectChannel("stable");
+  await started.promise;
+  first.reject(new Error("stale failure"));
+  expect(await old).toBeNull();
+  expect(h.controller.phase()).toBe("checking");
+  expect(h.controller.error()).toBeNull();
+  expect(await h.controller.checkForUpdates()).toBeNull();
+  expect(h.calls.checks.map((check) => check.channel)).toEqual(["stable", "beta", "stable"]);
+  expect(h.calls.windowsInvalidations).toBe(2);
+  last.resolve({ status: "current", channel: "stable", version: "26.12.0" });
+  await replacement;
+  expect(h.controller.phase()).toBe("up-to-date");
+  h.controller.dispose();
+});
+
+test("an open dialog keeps the result when a recheck no longer offers a download", async () => {
+  for (const status of ["current", "unpublished"]) {
+    let first = true;
+    const h = createHarness({
+      env: portable,
+      checkAppUpdate: async (channel) => {
+        if (!first) return { status, channel, version: "26.12.0" };
+        first = false;
+        return { status: "newer", channel, version: "26.13.0", assetUrl: archiveUrl };
+      },
+      nshCheckForUpdate: async () => null,
+    });
+    await h.controller.checkForUpdates({ background: true });
+    expect(await h.controller.downloadUpdate()).toBe(false);
+    expect(h.controller.offer()).toBeNull();
+    expect(h.controller.promptOpen()).toBe(true);
+    expect(h.controller.phase()).toBe(status === "current" ? "up-to-date" : "unpublished");
+    h.controller.dispose();
+  }
 });
 
 test("external GUI settings reset invalidates beta offers during checking, downloading, and ready-to-install states", async () => {
@@ -817,10 +1223,10 @@ test("external GUI settings reset invalidates beta offers during checking, downl
 
   const h = createHarness({
     initialChannel: "beta",
-    checkWindowsSetupUpdate: async (channel) => {
+    checkAppUpdate: async (channel) => {
       checkSeq += 1;
       if (checkSeq === 1) return checkDef.promise;
-      return {
+      return setupResult({
         offerId: 40 + checkSeq,
         channel,
         version: `26.14.0-beta.${checkSeq}`,
@@ -828,7 +1234,7 @@ test("external GUI settings reset invalidates beta offers during checking, downl
         size: 1_000_000,
         sha256: "a".repeat(64),
         alreadyStaged: checkSeq === 3,
-      };
+      });
     },
     downloadWindowsSetupUpdate: () => dlDef.promise,
   });
@@ -836,7 +1242,7 @@ test("external GUI settings reset invalidates beta offers during checking, downl
   // 1. External reset during checking discards stale beta check result and calls invalidateWindowsSetupOffer.
   const c1 = h.controller.checkForUpdates();
   h.setExternalChannel("stable");
-  checkDef.resolve({
+  checkDef.resolve(setupResult({
     offerId: 41,
     channel: "beta",
     version: "26.14.0-beta.1",
@@ -844,7 +1250,7 @@ test("external GUI settings reset invalidates beta offers during checking, downl
     size: 1_000_000,
     sha256: "a".repeat(64),
     alreadyStaged: true,
-  });
+  }));
   expect(await c1).toBeNull();
   expect(h.controller.offer()).toBeNull();
   expect(h.controller.phase()).toBe("idle");
@@ -884,15 +1290,15 @@ test("re-entrant check, download, and install calls are strictly serialized", as
   const handoffDef = deferred<unknown>();
 
   const h = createHarness({
-    checkWindowsSetupUpdate: () => checkDef.promise,
+    checkAppUpdate: () => checkDef.promise,
     downloadWindowsSetupUpdate: () => dlDef.promise,
     prepareWindowsSetupHandoff: () => handoffDef.promise,
   });
 
   const c1 = h.controller.checkForUpdates();
   const c2 = h.controller.checkForUpdates();
-  expect(h.calls.windowsChecks).toHaveLength(1);
-  checkDef.resolve({
+  expect(h.calls.checks).toHaveLength(1);
+  checkDef.resolve(setupResult({
     offerId: 33,
     channel: "stable",
     version: "26.13.5",
@@ -900,14 +1306,14 @@ test("re-entrant check, download, and install calls are strictly serialized", as
     size: 500,
     sha256: "f".repeat(64),
     alreadyStaged: false,
-  });
+  }));
   await Promise.all([c1, c2]);
 
   const d1 = h.controller.downloadUpdate();
   const d2 = h.controller.downloadUpdate();
   const cDuringDl = h.controller.checkForUpdates();
   expect(h.calls.windowsDownloads).toEqual([33]);
-  expect(h.calls.windowsChecks).toHaveLength(1);
+  expect(h.calls.checks).toHaveLength(1);
   dlDef.resolve({ offerId: 33, version: "26.13.5", stagedPath: "/tmp/s.exe", size: 500, sha256: "f".repeat(64) });
   expect(await d1).toBe(true);
   expect(await d2).toBe(false);
@@ -923,6 +1329,127 @@ test("re-entrant check, download, and install calls are strictly serialized", as
   h.controller.dispose();
 });
 
+test("dismissal survives relaunch per channel without hiding the pill or manual check", async () => {
+  const dismissals = { beta: "26.12.0-beta.9" };
+  let version = "26.13.0";
+  const options: HarnessOptions = {
+    env: portable,
+    dismissals,
+    checkAppUpdate: async (channel) => ({ status: "newer", channel, version, assetUrl: archiveUrl, notes: null }),
+  };
+  const first = createHarness(options);
+  await first.controller.checkForUpdates({ background: true });
+  expect(first.controller.promptOpen()).toBe(true);
+  first.controller.dismissPrompt();
+  expect(dismissals).toEqual({ beta: "26.12.0-beta.9", stable: "26.13.0" });
+  first.controller.dispose();
+
+  const restart = createHarness(options);
+  await restart.controller.checkForUpdates({ background: true });
+  expect(restart.controller.promptOpen()).toBe(false);
+  expect(restart.controller.availableUpdateVersion()).toBe("26.13.0");
+  restart.controller.openPrompt();
+  expect(restart.controller.promptOpen()).toBe(true);
+  restart.controller.dismissPrompt();
+  expect((await restart.controller.checkForUpdates())?.version).toBe("26.13.0");
+  restart.controller.dispose();
+
+  const beta = createHarness({ ...options, initialChannel: "beta" });
+  await beta.controller.checkForUpdates({ background: true });
+  expect(beta.controller.promptOpen()).toBe(true);
+  beta.controller.dispose();
+
+  version = "26.14.0";
+  const later = createHarness(options);
+  await later.controller.checkForUpdates({ background: true });
+  expect(later.controller.promptOpen()).toBe(true);
+  later.controller.dispose();
+});
+
+test("keeping the installed version in About dismisses the switch across launches without unsubscribing", async () => {
+  const dismissals = {};
+  const options: HarnessOptions = {
+    env: { ...portable, runningVersion: "27.1.0-main.45" },
+    dismissals,
+    checkAppUpdate: async (channel) => ({
+      status: "switch", channel, version: "26.12.0-beta.9", assetUrl: archiveUrl,
+    }),
+  };
+  const first = createHarness(options);
+  await first.controller.selectChannel("beta");
+  expect(first.controller.promptOpen()).toBe(false);
+  first.controller.dismissPrompt();
+  expect(first.controller.channel()).toBe("beta");
+  expect(dismissals).toEqual({ beta: "26.12.0-beta.9" });
+  first.controller.dispose();
+
+  const restart = createHarness({ ...options, initialChannel: "beta" });
+  await restart.controller.checkForUpdates({ background: true });
+  expect(restart.controller.promptOpen()).toBe(false);
+  expect(restart.controller.offer()?.isSwitch).toBe(true);
+  restart.controller.dispose();
+});
+
+test("dismissing a main preview only mutes that build on the nightly subscription", async () => {
+  const dismissed = "27.1.0-main.43";
+  const commitSha = "ABCDEF0123456789".repeat(2) + "12345678";
+  for (const version of [dismissed, "27.1.0-main.44"]) {
+    const h = createHarness({
+      env: { ...portable, availableChannels: ["beta", "nightly"] },
+      initialChannel: "nightly",
+      dismissals: { nightly: dismissed },
+      checkAppUpdate: async (channel) => ({
+        status: "newer", channel, version, commitSha, assetUrl: archiveUrl, notes: null,
+        releasePage: mainPage(version),
+      }),
+    });
+    await h.controller.checkForUpdates({ background: true });
+    expect(h.controller.promptOpen()).toBe(version !== dismissed);
+    expect(h.controller.availableUpdateVersion()).toBe("main#abcdef01");
+    expect(h.controller.offer()?.version).toBe(version);
+    h.controller.dispose();
+  }
+});
+
+test("Main manual updates open only the supplied page, never the archive, APK or GitHub", async () => {
+  const version = "27.1.0-main.43";
+  const releasePage = `https://mirror.example.org/updates/releases/v${version}/index.html`;
+  for (const [platformOs, distribution, assetUrl] of [
+    ["android", "mobile", "https://mirror.example.org/app.apk"],
+    ["linux", "managed", null],
+    ["windows", "standalone-readonly", archiveUrl],
+  ] as const) {
+    const h = createHarness({
+      platformOs,
+      env: { distribution, availableChannels: ["nightly"] },
+      initialChannel: "nightly",
+      checkAppUpdate: async (channel) => ({
+        status: "switch", channel, version, releasePage, assetUrl, notes: null,
+      }),
+    });
+    await h.controller.checkForUpdates();
+    expect(h.controller.offer()?.route).toBe("manual");
+    expect(await h.controller.openDownloadPage()).toBe(true);
+    expect(h.calls.openedUrls).toEqual([releasePage]);
+    h.controller.dispose();
+  }
+});
+
+test("a missing Main page cannot fall back to GitHub", async () => {
+  const h = createHarness({
+    env: { distribution: "standalone-readonly", availableChannels: ["nightly"] },
+    initialChannel: "nightly",
+    checkAppUpdate: async (channel) => ({
+      status: "newer", channel, version: "27.1.0-main.43", assetUrl: archiveUrl,
+    }),
+  });
+  await h.controller.checkForUpdates();
+  expect(h.controller.phase()).toBe("failed");
+  expect(await h.controller.openDownloadPage()).toBe(false);
+  expect(h.calls.openedUrls).toEqual([]);
+  h.controller.dispose();
+});
+
 test("startup background check honors opt-in, 15m stable/beta cooldown, zero nightly cooldown, auto-prompt, and dispose cancellation", async () => {
   const baseNow = 1_800_000_000_000;
   expect(autoUpdateCooldownMsForChannel("stable")).toBe(AUTO_UPDATE_COOLDOWN_MS);
@@ -933,7 +1460,7 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
   const optedOut = createHarness({ initialAutoCheck: false, nowMs: baseNow });
   expect(optedOut.controller.maybeStartBackgroundCheck()).toBe(false);
   await optedOut.flushBackgroundTimer();
-  expect(optedOut.calls.windowsChecks).toHaveLength(0);
+  expect(optedOut.calls.checks).toHaveLength(0);
 
   // Checked < 15m ago on stable -> skips.
   const recent = createHarness({
@@ -944,7 +1471,7 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
   });
   expect(recent.controller.maybeStartBackgroundCheck()).toBe(false);
   await recent.flushBackgroundTimer();
-  expect(recent.calls.windowsChecks).toHaveLength(0);
+  expect(recent.calls.checks).toHaveLength(0);
 
   // Nightly has 0 cooldown -> checks on every launch even when last check was seconds ago.
   const nightly = createHarness({
@@ -953,11 +1480,11 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
     initialChannel: "nightly",
     initialLastCheckAt: baseNow - 5_000,
     nowMs: baseNow,
-    checkWindowsSetupUpdate: async () => ({
+    checkAppUpdate: async () => setupResult({
       offerId: 54,
       channel: "nightly",
-      version: "26.16.0-nightly.2",
-      notes: "Nightly changelog",
+      version: "27.1.0-main.43",
+      notes: "Main changes",
       size: 2048,
       sha256: "2".repeat(64),
       alreadyStaged: false,
@@ -965,7 +1492,7 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
   });
   expect(nightly.controller.maybeStartBackgroundCheck()).toBe(true);
   await nightly.flushBackgroundTimer();
-  expect(nightly.calls.windowsChecks).toHaveLength(1);
+  expect(nightly.calls.checks).toHaveLength(1);
   expect(nightly.controller.promptOpen()).toBe(true);
   nightly.controller.dispose();
 
@@ -975,7 +1502,7 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
     initialAutoCheck: true,
     initialLastCheckAt: baseNow - AUTO_UPDATE_COOLDOWN_MS,
     nowMs: baseNow,
-    checkWindowsSetupUpdate: async () => ({
+    checkAppUpdate: async () => setupResult({
       offerId: 55,
       channel: "stable",
       version: "26.16.0",
@@ -987,11 +1514,11 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
   });
   expect(due.controller.maybeStartBackgroundCheck()).toBe(true);
   // Not run synchronously!
-  expect(due.calls.windowsChecks).toHaveLength(0);
+  expect(due.calls.checks).toHaveLength(0);
   // Second call does not double-schedule.
   expect(due.controller.maybeStartBackgroundCheck()).toBe(false);
   await due.flushBackgroundTimer();
-  expect(due.calls.windowsChecks).toHaveLength(1);
+  expect(due.calls.checks).toHaveLength(1);
   expect(due.controller.availableUpdateVersion()).toBe("26.16.0");
   expect(due.controller.promptOpen()).toBe(true);
   expect(due.calls.persistedLastCheckAt).toEqual([baseNow]);
@@ -1014,7 +1541,7 @@ test("startup background check honors opt-in, 15m stable/beta cooldown, zero nig
   disposed.controller.dispose();
   expect(disposed.wasBackgroundCancelled()).toBe(true);
   await disposed.flushBackgroundTimer();
-  expect(disposed.calls.windowsChecks).toHaveLength(0);
+  expect(disposed.calls.checks).toHaveLength(0);
 });
 
 test("standalone install requires confirmation if a tracker connects during the async ownership probe", async () => {
@@ -1035,14 +1562,6 @@ test("standalone install requires confirmation if a tracker connects during the 
         probeResolve = resolve;
       });
     },
-    nshCheckForUpdate: async () => ({
-      version: "26.18.0",
-      notes: "Standalone release",
-      url: "https://updates.dangovr.dev/dangofbt/releases/v26.18.0/DangoFBT-26.18.0-linux-x86_64.tar.gz",
-      canInstall: true,
-      shell: false,
-    }),
-    nshDownloadUpdate: async () => {},
   });
   h.setBlockers({ connectedTrackers: 0 });
 
@@ -1089,14 +1608,6 @@ test("SteamVR remains a hard blocker on Windows Portable standalone but defers o
   const winPortable = createHarness({
     env: standaloneEnv,
     platformOs: "windows",
-    nshCheckForUpdate: async () => ({
-      version: "26.19.0",
-      notes: "Portable update",
-      url: "https://updates.dangovr.dev/dangofbt/releases/v26.19.0/DangoFBT-26.19.0-windows-x86_64.zip",
-      canInstall: true,
-      shell: false,
-    }),
-    nshDownloadUpdate: async () => {},
   });
   winPortable.setBlockers({ steamvrRunning: true });
   await winPortable.controller.checkForUpdates();
@@ -1111,14 +1622,6 @@ test("SteamVR remains a hard blocker on Windows Portable standalone but defers o
   const linuxStandalone = createHarness({
     env: standaloneEnv,
     platformOs: "linux",
-    nshCheckForUpdate: async () => ({
-      version: "26.19.0",
-      notes: "Linux update",
-      url: "https://updates.dangovr.dev/dangofbt/releases/v26.19.0/DangoFBT-26.19.0-linux-x86_64.tar.gz",
-      canInstall: true,
-      shell: false,
-    }),
-    nshDownloadUpdate: async () => {},
   });
   linuxStandalone.setBlockers({ steamvrRunning: true });
   await linuxStandalone.controller.checkForUpdates();
@@ -1135,7 +1638,7 @@ test("minimizing a prompt-initiated download to background re-opens the prompt w
   const dlDeferred = deferred<unknown>();
   const h = createHarness({
     initialAutoCheck: true,
-    checkWindowsSetupUpdate: async () => ({
+    checkAppUpdate: async () => setupResult({
       offerId: 88,
       channel: "stable",
       version: "26.20.0",
@@ -1188,14 +1691,6 @@ test("Windows Portable runs fresh SteamVR blocker probe before standalone replac
       freshCalls += 1;
       return makeBlockers({ steamvrRunning: true, connectedTrackers: 0 });
     },
-    nshCheckForUpdate: async () => ({
-      version: "26.21.0",
-      notes: "Portable update",
-      url: "https://updates.dangovr.dev/dangofbt/releases/v26.21.0/DangoFBT-26.21.0-windows-x86_64.zip",
-      canInstall: true,
-      shell: false,
-    }),
-    nshDownloadUpdate: async () => {},
   });
 
   await h.controller.checkForUpdates();
@@ -1226,6 +1721,10 @@ test("standalone install persists pendingAppUpdate before installAndRestart and 
     setPreference: (key, value) => {
       events.push(`pref:${key}=${JSON.stringify(value)}`);
     },
+    checkAppUpdate: async (channel) => ({
+      status: "newer", channel, version: "26.12.0", notes: "Cascaded stable release",
+      assetUrl: "https://updates.dangovr.dev/dangofbt/releases/v26.12.0/DangoFBT-26.12.0-linux-x86_64.tar.gz",
+    }),
     nshCheckForUpdate: async () => ({
       version: "26.12.0",
       notes: "Cascaded stable release",

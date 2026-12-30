@@ -282,7 +282,7 @@ test("settings wheel overscroll isolates gestures after a switch until an idle g
   expect(burstState.raw).toBeLessThan(WHEEL_TRIGGER_PX);
 });
 
-test("Settings navigation includes Remote receivers on desktop/Android, hides it on iOS, and renames About on desktop", () => {
+test("Settings navigation exposes updates on mobile and desktop but hides Remote receivers on iOS", () => {
   const desktopSections = getOrderedSettingsSections(getPlatformCapabilities("windows", "desktop"));
   const androidSections = getOrderedSettingsSections(getPlatformCapabilities("android", "phone"));
   const iosSections = getOrderedSettingsSections(getPlatformCapabilities("ios", "pad"));
@@ -294,8 +294,8 @@ test("Settings navigation includes Remote receivers on desktop/Android, hides it
   expect(iosSections.some((item) => item.route === "/settings/remote-receivers")).toBe(false);
 
   expect(desktopSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
-  expect(androidSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about");
-  expect(iosSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about");
+  expect(androidSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
+  expect(iosSections.find((item) => item.route === "/settings/about")?.titleKey).toBe("settings-sidebar-about_updates");
 });
 
 test("Settings sidebar opens Remote receivers as a standalone section and omits Continuous Calibration from ChecklistSettings", async () => {

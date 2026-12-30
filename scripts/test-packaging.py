@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import plistlib
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -847,6 +848,84 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
         self.assertNotIn("--keystore-password", text)
         # Glue freshness check must not depend on filesystem mtimes.
         self.assertNotIn("LastWriteTimeUtc", text)
+
+
+class TestMobileBuilds(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
+    def test_android_release_updates(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "scripts").mkdir()
+            script = shutil.copy(PACKAGE_ANDROID_PS1, root / "scripts")
+            (root / "release.jks").touch()
+            probe = root / "capture.ps1"
+            probe.write_text(
+                'if ($args[0] -eq "package") { Write-Output "updates=[$env:DANGOFBT_MOBILE_PACKAGE_ID] '
+                '$env:DANGOFBT_BUILD_GIT_SHA $env:DANGOFBT_BUILD_TIME_UTC" }\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            app_id = "dev.dangovr.dangofbt"
+            env = clean_updater_env({
+                "USERPROFILE": folder, "ANDROID_HOME": folder, "ANDROID_NDK_HOME": folder,
+                "LIBCLANG_PATH": folder, "DANGOFBT_MOBILE_PACKAGE_ID": app_id,
+                "DANGOFBT_ANDROID_KEYSTORE": "", "DANGOFBT_ANDROID_KEY_ALIAS": "",
+                "NSH_KEYSTORE_PASSWORD": "test", "DANGOFBT_UPDATER_PUBLIC_KEY": TEST_KEY_A,
+                "DANGOFBT_BUILD_GIT_SHA": "a" * 40, "DANGOFBT_BUILD_TIME_UTC": "2026-12-01T12:34:56Z",
+                "CI": "true",
+            })
+            for args, expected in (
+                ([], ""),
+                (["-ReleaseUpdates"], app_id),
+                (["-Keystore", "release.jks", "-KeyAlias", "release"], app_id),
+                (["-Keystore", "release.jks", "-KeyAlias", "AndroidDebugKey"], ""),
+                (["-ReleaseUpdates", "-Run"], None),
+            ):
+                with self.subTest(args=args):
+                    proc = subprocess.run(
+                        ["pwsh", "-NoProfile", "-File", script, "-SkipGlueCheck", "-NshExe", probe, *args],
+                        cwd=root, env=env, capture_output=True, text=True,
+                    )
+                    if expected is None:
+                        self.assertNotEqual(proc.returncode, 0)
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertIn(f"updates=[{expected}] {'a' * 40} 2026-12-01T12:34:56Z", proc.stdout)
+
+    def test_ipados_build_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            app_id = "dev.dangovr.dangofbt"
+            for variant, allow_dev, version, override, expected in (
+                ("simulator", "0", "26.12.0", "", ":20"),
+                ("development", "0", "26.12.0", "21", ":21"),
+                ("device", "0", "26.12.0", "", ":20"),
+                ("device-signed", "1", "26.12.0", "", ":20"),
+                ("device-signed", "0", "26.12.0", "21", f"{app_id}:21"),
+                ("device-signed", "0", "26.12.0-main.20", "", f"{app_id}:20"),
+                ("device-signed", "0", "26.12.0-main.20", "21", None),
+                ("device-signed", "0", "26.12.0", "65536", None),
+                ("device-signed", "0", "26.12.0", "0", None),
+            ):
+                with self.subTest(variant=variant, allow_dev=allow_dev, version=version, override=override):
+                    (root / "nsh.json").write_text(json.dumps({"version": version, "build": 20}))
+                    proc = subprocess.run(
+                        ["bash", "-c", 'source "$1"; configure_ipados_build "$2"; bash -c "$3"',
+                         "bash", PACKAGE_IPADOS_SH, variant,
+                         'echo "${DANGOFBT_MOBILE_PACKAGE_ID:-}:$IPADOS_BUILD_NUMBER '
+                         '$DANGOFBT_BUILD_GIT_SHA $DANGOFBT_BUILD_TIME_UTC"'],
+                        cwd=root, capture_output=True, text=True,
+                        env=clean_updater_env({
+                            "DANGOFBT_MOBILE_PACKAGE_ID": app_id, "IPADOS_BUILD_NUMBER": override,
+                            "IPADOS_ALLOW_DEV_SIGN": allow_dev,
+                            "DANGOFBT_BUILD_GIT_SHA": "b" * 40, "DANGOFBT_BUILD_TIME_UTC": "2026-12-01T12:34:56Z",
+                        }),
+                    )
+                    if expected is None:
+                        self.assertNotEqual(proc.returncode, 0)
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(proc.stdout.strip(), f"{expected} {'b' * 40} 2026-12-01T12:34:56Z")
 
 
 class TestIpadosAndServerAndSyntax(unittest.TestCase):
