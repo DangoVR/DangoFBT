@@ -2,6 +2,8 @@ import { ErrorBoundary, Scroll, Text, View, type JSX } from "nsh";
 import type { StartupFailure } from "../bridge/createNativeBridge";
 import { Viewport3D } from "../components/Viewport3D";
 import { defaultHomeLayout } from "../lib/platformCapabilities";
+import type { CalibrationPreview3DProps } from "../lib/pluginUi";
+import type { EngineStore } from "../store";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "../pages/charts";
 import { ChecklistPage } from "../pages/checklist";
 import { ContinuousCalibrationPage } from "../pages/continuous-calibration";
@@ -28,6 +30,50 @@ import { dongleRoute } from "../store";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "../ui";
 import type { AppRuntime } from "./AppControllers";
 import { renderOnboardingHandoff, renderWizardVrmUpload, type SkeletonPreset } from "./AppOnboardingHandoff";
+
+export function renderCalibrationPreview3D(
+  previewProps: CalibrationPreview3DProps,
+  deps: {
+    readonly t: EngineStore["t"];
+    readonly windowVisible: () => boolean;
+    readonly windowForeground: () => boolean;
+  },
+): JSX.Element {
+  return (
+    <If when={deps.windowVisible()}>
+      {() => (
+        <Viewport3D
+          testID={previewProps.testID}
+          t={(key, args) =>
+            key === "preview-tracking" && previewProps.accessibilityLabel
+              ? previewProps.accessibilityLabel
+              : deps.t(key, args)
+          }
+          scene="imu"
+          trackerKey={previewProps.trackerKey}
+          calibrationGuide={{
+            mode: previewProps.mode,
+            sessionKey: previewProps.sessionKey,
+            axis: previewProps.axis,
+            targetTurns: previewProps.targetTurns,
+            firmwareCompletedCount: previewProps.firmwareCompletedCount,
+            active: previewProps.active,
+            resetToken: previewProps.resetToken,
+          }}
+          resetCamera={previewProps.resetCamera ?? 0}
+          onCalibrationCoverage={previewProps.onCalibrationCoverage}
+          throttled={!deps.windowForeground()}
+          class={previewProps.class
+            ? `h-64 w-full overflow-hidden rounded-lg border border-border bg-muted/40 ${previewProps.class}`
+            : "h-64 w-full overflow-hidden rounded-lg border border-border bg-muted/40"}
+          style={previewProps.height !== undefined
+            ? (previewProps.style ? [{ height: previewProps.height }, previewProps.style] : { height: previewProps.height })
+            : previewProps.style}
+        />
+      )}
+    </If>
+  );
+}
 
 export function renderSkeleton(
   runtime: AppRuntime,
@@ -446,6 +492,7 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         router={router}
         source={dongleDetailSource}
         deviceMgmt={store.deviceMgmt}
+        metadata={cachedDeviceMeta() ?? undefined}
         onOpenFirmware={store.deviceMgmt ? openFirmwareFor : undefined}
         charts={DongleDiagnosticScopes}
         dateFormat={() => settings?.values?.()?.dateFormat}

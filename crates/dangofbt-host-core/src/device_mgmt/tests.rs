@@ -1,9 +1,10 @@
 use serde_json::json;
 
 use super::{
-    ChannelScope, DeviceAction, DeviceActionError, FirmwareCandidateSnapshot, FrozenTrackerTarget,
-    ManagedDeviceId, PairingSessionSnapshot, ReceiverAction, ReceiverCapabilities,
-    ReceiverManagementSnapshot, TrackerAction,
+    ChannelScope, CustomCommandLease, DeviceAction, DeviceActionError, DeviceActionOutcome,
+    DeviceOperation, FirmwareCandidateSnapshot, FrozenTrackerTarget, ManagedDeviceId,
+    PairingSessionSnapshot, ReceiverAction, ReceiverCapabilities, ReceiverManagementSnapshot,
+    TrackerAction,
 };
 
 #[test]
@@ -214,4 +215,188 @@ fn debug_and_receiver_test_mode_actions_round_trip_in_camel_case() {
             tps: None,
         }
     );
+}
+
+#[test]
+fn custom_actions_leases_and_outcomes_round_trip_in_camel_case() {
+    for (lease, wire) in [
+        (CustomCommandLease::SharedRead, json!("sharedRead")),
+        (
+            CustomCommandLease::ExclusiveControl,
+            json!("exclusiveControl"),
+        ),
+        (
+            CustomCommandLease::ExclusiveSession,
+            json!("exclusiveSession"),
+        ),
+    ] {
+        assert_eq!(json!(lease), wire);
+        assert_eq!(
+            serde_json::from_value::<CustomCommandLease>(wire).unwrap(),
+            lease
+        );
+    }
+
+    assert_eq!(
+        json!(DeviceOperation::CustomSession),
+        json!("customSession")
+    );
+    assert_eq!(
+        serde_json::from_value::<DeviceOperation>(json!("customSession")).unwrap(),
+        DeviceOperation::CustomSession
+    );
+
+    let rx_custom = DeviceAction::Receiver {
+        receiver_serial: "rx1".into(),
+        action: ReceiverAction::Custom {
+            namespace: "slimenrf".into(),
+            command: "setAllTestMode".into(),
+            lease: CustomCommandLease::ExclusiveControl,
+            payload: json!({"enabled": true, "tps": 250}),
+        },
+    };
+    let rx_wire = json!({
+        "receiver": {
+            "receiverSerial": "rx1",
+            "action": {
+                "custom": {
+                    "namespace": "slimenrf",
+                    "command": "setAllTestMode",
+                    "lease": "exclusiveControl",
+                    "payload": {"enabled": true, "tps": 250}
+                }
+            }
+        }
+    });
+    assert_eq!(json!(rx_custom), rx_wire);
+    assert_eq!(
+        serde_json::from_value::<DeviceAction>(rx_wire).unwrap(),
+        rx_custom
+    );
+
+    let rx_omitted_payload: ReceiverAction = serde_json::from_value(json!({
+        "custom": {
+            "namespace": "slimenrf",
+            "command": "capabilities",
+            "lease": "sharedRead"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        rx_omitted_payload,
+        ReceiverAction::Custom {
+            namespace: "slimenrf".into(),
+            command: "capabilities".into(),
+            lease: CustomCommandLease::SharedRead,
+            payload: serde_json::Value::Null,
+        }
+    );
+
+    let tr_custom = DeviceAction::Tracker {
+        target: FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 2,
+            identity: "usb-1".into(),
+        },
+        action: TrackerAction::Custom {
+            namespace: "slimenrf".into(),
+            command: "setTcal".into(),
+            lease: CustomCommandLease::ExclusiveSession,
+            payload: json!({"setting": "compensation", "enabled": true}),
+        },
+    };
+    let tr_wire = json!({
+        "tracker": {
+            "target": {
+                "directSerial": {
+                    "portId": "COM3",
+                    "portGen": 2,
+                    "identity": "usb-1"
+                }
+            },
+            "action": {
+                "custom": {
+                    "namespace": "slimenrf",
+                    "command": "setTcal",
+                    "lease": "exclusiveSession",
+                    "payload": {"setting": "compensation", "enabled": true}
+                }
+            }
+        }
+    });
+    assert_eq!(json!(tr_custom), tr_wire);
+    assert_eq!(
+        serde_json::from_value::<DeviceAction>(tr_wire).unwrap(),
+        tr_custom
+    );
+
+    let tr_omitted_payload: TrackerAction = serde_json::from_value(json!({
+        "custom": {
+            "namespace": "slimenrf",
+            "command": "meow",
+            "lease": "exclusiveControl"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        tr_omitted_payload,
+        TrackerAction::Custom {
+            namespace: "slimenrf".into(),
+            command: "meow".into(),
+            lease: CustomCommandLease::ExclusiveControl,
+            payload: serde_json::Value::Null,
+        }
+    );
+
+    let outcome = DeviceActionOutcome::CustomPayload {
+        namespace: "slimenrf".into(),
+        data: json!({"commands": ["capabilities", "meow"]}),
+    };
+    let outcome_wire = json!({
+        "customPayload": {
+            "namespace": "slimenrf",
+            "data": {"commands": ["capabilities", "meow"]}
+        }
+    });
+    assert_eq!(json!(outcome), outcome_wire);
+    assert_eq!(
+        serde_json::from_value::<DeviceActionOutcome>(outcome_wire).unwrap(),
+        outcome
+    );
+}
+
+#[test]
+fn tracker_identity_normalization_matches_hid_prefixed_and_bare_serials() {
+    assert_eq!(
+        ManagedDeviceId::normalized_tracker_key("hid:010203040506"),
+        "010203040506"
+    );
+    assert_eq!(
+        ManagedDeviceId::normalized_tracker_key("HID:010203040506"),
+        "010203040506"
+    );
+    assert_eq!(
+        ManagedDeviceId::normalized_tracker_key("010203040506"),
+        "010203040506"
+    );
+    assert_eq!(ManagedDeviceId::normalized_tracker_key("hid:"), "hid:");
+    assert_eq!(ManagedDeviceId::normalized_tracker_key("日本語"), "日本語");
+
+    assert!(ManagedDeviceId::same_tracker_identity(
+        "hid:010203040506",
+        "010203040506"
+    ));
+    assert!(ManagedDeviceId::same_tracker_identity(
+        "HID:010203040506",
+        "010203040506"
+    ));
+    assert!(ManagedDeviceId::same_tracker_identity(
+        "hid:aabbccddeeff",
+        "AABBCCDDEEFF"
+    ));
+    assert!(!ManagedDeviceId::same_tracker_identity(
+        "udp:AA:BB:CC:DD:EE:FF:1",
+        "AA:BB:CC:DD:EE:FF"
+    ));
+    assert!(!ManagedDeviceId::same_tracker_identity("hid:", ""));
 }

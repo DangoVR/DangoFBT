@@ -1,5 +1,6 @@
 //! Exclusive device operations and the receiver's ESB ABORT quiet period.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -9,6 +10,29 @@ use serde::{Deserialize, Serialize};
 use super::{DeviceActionError, FrozenTrackerTarget, ManagedDeviceId};
 
 const ABORT_COOLDOWN: Duration = Duration::from_secs(10);
+
+/// Lease protection level governing how a custom command contends with active operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CustomCommandLease {
+    /// Read-only query or stateless inspection; coexists with other shared reads,
+    /// but is blocked by any exclusive lease on an overlapping receiver or device.
+    SharedRead,
+    /// Mutating control command requiring exclusive access to overlapping targets.
+    ExclusiveControl,
+    /// Long-running exclusive custom session, mutually exclusive with OTA and calibration.
+    ExclusiveSession,
+}
+
+impl CustomCommandLease {
+    fn into_lease_params(self) -> (bool, DeviceOperation) {
+        match self {
+            Self::SharedRead => (true, DeviceOperation::DeviceAction),
+            Self::ExclusiveControl => (false, DeviceOperation::DeviceAction),
+            Self::ExclusiveSession => (false, DeviceOperation::CustomSession),
+        }
+    }
+}
 
 /// Work occupying a receiver, an individual device, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +49,8 @@ pub enum DeviceOperation {
     /// Firmware transfers outside ESB, including ESP, UF2 and OpenDFU.
     DeviceFirmwareUpdate,
     DeviceAction,
+    /// Protocol-namespaced exclusive custom session on a receiver or tracker.
+    CustomSession,
 }
 
 impl DeviceOperation {
@@ -45,24 +71,82 @@ impl DeviceOperation {
     }
 }
 
+fn tracker_key(device: &ManagedDeviceId) -> Option<&str> {
+    match device {
+        ManagedDeviceId::Tracker { persistent_id }
+        | ManagedDeviceId::WiredUsbTracker {
+            identity: persistent_id,
+            ..
+        } => Some(ManagedDeviceId::normalized_tracker_key(persistent_id)),
+        ManagedDeviceId::Receiver { .. } | ManagedDeviceId::BootloaderVolume { .. } => None,
+    }
+}
+
 /// One reservation, published only after all its keys are free.
 #[derive(Debug)]
 struct Lease {
     receiver: Option<Box<str>>,
     device: Option<ManagedDeviceId>,
+    canonical_device: Option<Box<str>>,
     operation: DeviceOperation,
+    shared: bool,
 }
 
 #[derive(Debug, Default)]
 struct LeaseState {
     active: Vec<Arc<Lease>>,
     cooldowns: HashMap<Box<str>, Instant>,
+    /// Lowercased normalized alias -> lowercased normalized canonical tracker key.
+    tracker_aliases: HashMap<Box<str>, Box<str>>,
 }
 
 impl LeaseState {
     fn cooldown_until(&mut self, serial: &str, now: Instant) -> Option<Instant> {
         self.cooldowns.retain(|_, until| *until > now);
         self.cooldowns.get(serial).copied()
+    }
+
+    fn resolve_tracker_key<'a>(&'a self, raw: &'a str) -> Cow<'a, str> {
+        let key = ManagedDeviceId::normalized_tracker_key(raw);
+        if self.tracker_aliases.is_empty() {
+            return Cow::Borrowed(key);
+        }
+        let lower = key.to_ascii_lowercase();
+        match self.tracker_aliases.get(lower.as_str()) {
+            Some(canonical) => Cow::Borrowed(canonical.as_ref()),
+            None => Cow::Borrowed(key),
+        }
+    }
+
+    fn devices_conflict(
+        &self,
+        held: &Lease,
+        requested: &ManagedDeviceId,
+        requested_canonical: Option<&str>,
+    ) -> bool {
+        let Some(held_device) = &held.device else {
+            return false;
+        };
+        match (tracker_key(held_device), tracker_key(requested)) {
+            (Some(held_raw), Some(req_raw)) => {
+                if held_raw.eq_ignore_ascii_case(req_raw) {
+                    return true;
+                }
+                let held_live = self.resolve_tracker_key(held_raw);
+                let req_live = requested_canonical.unwrap_or(req_raw);
+                if held_live.eq_ignore_ascii_case(req_live)
+                    || held_live.eq_ignore_ascii_case(req_raw)
+                    || held_raw.eq_ignore_ascii_case(req_live)
+                {
+                    return true;
+                }
+                held.canonical_device.as_deref().is_some_and(|held_snap| {
+                    held_snap.eq_ignore_ascii_case(req_live)
+                        || held_snap.eq_ignore_ascii_case(req_raw)
+                })
+            }
+            _ => held_device == requested,
+        }
     }
 }
 
@@ -89,7 +173,17 @@ impl DeviceOperationCoordinator {
         serial: &str,
         operation: DeviceOperation,
     ) -> Result<DeviceLeaseGuard, DeviceActionError> {
-        self.acquire(Some(serial.into()), None, operation, Instant::now())
+        self.acquire(Some(serial.into()), None, operation, false, Instant::now())
+    }
+
+    /// Reserves the receiver using a custom command's shared or exclusive lease level.
+    pub fn try_acquire_receiver_custom(
+        &self,
+        serial: &str,
+        lease: CustomCommandLease,
+    ) -> Result<DeviceLeaseGuard, DeviceActionError> {
+        let (shared, operation) = lease.into_lease_params();
+        self.acquire(Some(serial.into()), None, operation, shared, Instant::now())
     }
 
     /// Reserves a device by identity. Use [`Self::try_acquire_tracker`] for radio commands.
@@ -100,9 +194,24 @@ impl DeviceOperationCoordinator {
     ) -> Result<DeviceLeaseGuard, DeviceActionError> {
         match device {
             ManagedDeviceId::Receiver { serial, .. } => {
-                self.acquire(Some(serial), None, operation, Instant::now())
+                self.acquire(Some(serial), None, operation, false, Instant::now())
             }
-            id => self.acquire(None, Some(id), operation, Instant::now()),
+            id => self.acquire(None, Some(id), operation, false, Instant::now()),
+        }
+    }
+
+    /// Reserves a device by identity using a custom command's shared or exclusive lease level.
+    pub fn try_acquire_device_custom(
+        &self,
+        device: ManagedDeviceId,
+        lease: CustomCommandLease,
+    ) -> Result<DeviceLeaseGuard, DeviceActionError> {
+        let (shared, operation) = lease.into_lease_params();
+        match device {
+            ManagedDeviceId::Receiver { serial, .. } => {
+                self.acquire(Some(serial), None, operation, shared, Instant::now())
+            }
+            id => self.acquire(None, Some(id), operation, shared, Instant::now()),
         }
     }
 
@@ -116,8 +225,42 @@ impl DeviceOperationCoordinator {
             target.receiver_serial().map(Into::into),
             Some(target.device_id()),
             operation,
+            false,
             Instant::now(),
         )
+    }
+
+    /// Reserves the tracker (and its receiver, if wireless) using a custom command's lease level.
+    pub fn try_acquire_tracker_custom(
+        &self,
+        target: &FrozenTrackerTarget,
+        lease: CustomCommandLease,
+    ) -> Result<DeviceLeaseGuard, DeviceActionError> {
+        let (shared, operation) = lease.into_lease_params();
+        self.acquire(
+            target.receiver_serial().map(Into::into),
+            Some(target.device_id()),
+            operation,
+            shared,
+            Instant::now(),
+        )
+    }
+
+    /// Associates a transport-specific tracker alias (such as a USB serial number) with a
+    /// canonical physical tracker identity so leases on either route exclude each other.
+    pub fn associate_tracker_identity(&self, alias: &str, canonical_id: &str) {
+        if alias.trim().is_empty() || canonical_id.trim().is_empty() {
+            return;
+        }
+        let alias_key = ManagedDeviceId::normalized_tracker_key(alias).to_ascii_lowercase();
+        let canonical_key =
+            ManagedDeviceId::normalized_tracker_key(canonical_id).to_ascii_lowercase();
+        if alias_key == canonical_key {
+            return;
+        }
+        self.lock()
+            .tracker_aliases
+            .insert(alias_key.into_boxed_str(), canonical_key.into_boxed_str());
     }
 
     /// Returns the receiver's outstanding ESB ABORT deadline, if any.
@@ -131,6 +274,7 @@ impl DeviceOperationCoordinator {
         receiver: Option<Box<str>>,
         device: Option<ManagedDeviceId>,
         operation: DeviceOperation,
+        shared: bool,
         now: Instant,
     ) -> Result<DeviceLeaseGuard, DeviceActionError> {
         if operation.requires_receiver() && receiver.as_deref().is_none_or(str::is_empty) {
@@ -139,9 +283,18 @@ impl DeviceOperationCoordinator {
             });
         }
         let mut state = self.lock();
+        let canonical_device: Option<Box<str>> = device.as_ref().and_then(tracker_key).map(|raw| {
+            state
+                .resolve_tracker_key(raw)
+                .to_ascii_lowercase()
+                .into_boxed_str()
+        });
         if let Some(held) = state.active.iter().find(|held| {
-            (receiver.is_some() && held.receiver == receiver)
-                || (device.is_some() && held.device == device)
+            !(shared && held.shared)
+                && ((receiver.is_some() && held.receiver == receiver)
+                    || device.as_ref().is_some_and(|requested| {
+                        state.devices_conflict(held, requested, canonical_device.as_deref())
+                    }))
         }) {
             return Err(DeviceActionError::Busy {
                 operation: held.operation,
@@ -159,7 +312,9 @@ impl DeviceOperationCoordinator {
         let lease = Arc::new(Lease {
             receiver,
             device,
+            canonical_device,
             operation,
+            shared,
         });
         state.active.push(Arc::clone(&lease));
         Ok(DeviceLeaseGuard {
@@ -211,7 +366,9 @@ impl Drop for DeviceLeaseGuard {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{DeviceActionError, DeviceOperation as Op, DeviceOperationCoordinator};
+    use super::{
+        CustomCommandLease, DeviceActionError, DeviceOperation as Op, DeviceOperationCoordinator,
+    };
     use crate::device_mgmt::{FrozenTrackerTarget, ManagedDeviceId, ProtocolFamily};
 
     const RADIO: [Op; 7] = [
@@ -335,14 +492,14 @@ mod tests {
     }
 
     #[test]
-    fn direct_calibration_blocks_only_the_same_device_generation() {
+    fn direct_calibration_blocks_same_physical_device_across_generations() {
         let leases = DeviceOperationCoordinator::new();
         let target = FrozenTrackerTarget::DirectSerial {
             port_id: "COM3".into(),
             port_gen: 4,
             identity: "one".into(),
         };
-        let _guard = leases
+        let guard = leases
             .try_acquire_tracker(&target, Op::WiredCalibration)
             .unwrap();
         assert_eq!(
@@ -357,9 +514,137 @@ mod tests {
             identity: "one".into(),
             port_gen: 5,
         };
+        assert_eq!(
+            leases
+                .try_acquire_device(reconnected.clone(), Op::DeviceAction)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration
+            }
+        );
+        let different = ManagedDeviceId::WiredUsbTracker {
+            identity: "two".into(),
+            port_gen: 4,
+        };
         let _other = leases
+            .try_acquire_device(different, Op::DeviceAction)
+            .unwrap();
+        drop(guard);
+        let _reconnected = leases
             .try_acquire_device(reconnected, Op::DeviceAction)
             .unwrap();
+    }
+
+    #[test]
+    fn wireless_and_direct_serial_leases_exclude_each_other_for_same_physical_tracker() {
+        let leases = DeviceOperationCoordinator::new();
+        let radio = wireless("A", "AA:BB:CC:DD:EE:FF");
+        let direct = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 1,
+            identity: "AA:BB:CC:DD:EE:FF".into(),
+        };
+        let direct_lower = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 2,
+            identity: "aa:bb:cc:dd:ee:ff".into(),
+        };
+        let other_direct = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM4".into(),
+            port_gen: 1,
+            identity: "11:22:33:44:55:66".into(),
+        };
+
+        for op in [Op::WirelessCalibration, Op::WirelessOta] {
+            let held = leases.try_acquire_tracker(&radio, op).unwrap();
+            for usb in [&direct, &direct_lower] {
+                assert_eq!(
+                    leases
+                        .try_acquire_tracker(usb, Op::WiredCalibration)
+                        .unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+                for custom in [
+                    CustomCommandLease::SharedRead,
+                    CustomCommandLease::ExclusiveControl,
+                    CustomCommandLease::ExclusiveSession,
+                ] {
+                    assert_eq!(
+                        leases.try_acquire_tracker_custom(usb, custom).unwrap_err(),
+                        DeviceActionError::Busy { operation: op }
+                    );
+                }
+            }
+            let _unrelated = leases
+                .try_acquire_tracker(&other_direct, Op::WiredCalibration)
+                .unwrap();
+            drop(held);
+        }
+
+        // Reverse direction: direct USB lease excludes wireless operations on the same tracker.
+        let held = leases
+            .try_acquire_tracker(&direct, Op::WiredCalibration)
+            .unwrap();
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&radio, Op::WirelessCalibration)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&radio, Op::WirelessOta)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration
+            }
+        );
+        for custom in [
+            CustomCommandLease::SharedRead,
+            CustomCommandLease::ExclusiveControl,
+            CustomCommandLease::ExclusiveSession,
+        ] {
+            assert_eq!(
+                leases
+                    .try_acquire_tracker_custom(&radio, custom)
+                    .unwrap_err(),
+                DeviceActionError::Busy {
+                    operation: Op::WiredCalibration
+                }
+            );
+        }
+        let unrelated_radio = leases
+            .try_acquire_tracker(&wireless("A", "11:22:33:44:55:66"), Op::DeviceAction)
+            .unwrap();
+        drop((held, unrelated_radio));
+
+        // SharedRead coexists across wireless and direct routes for the same physical tracker,
+        // while blocking ExclusiveControl on either route.
+        let shared_radio = leases
+            .try_acquire_tracker_custom(&radio, CustomCommandLease::SharedRead)
+            .unwrap();
+        let shared_direct = leases
+            .try_acquire_tracker_custom(&direct, CustomCommandLease::SharedRead)
+            .unwrap();
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&direct, CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&radio, CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction
+            }
+        );
+        drop((shared_radio, shared_direct));
     }
 
     #[test]
@@ -399,16 +684,311 @@ mod tests {
                 for next in ota {
                     assert_eq!(
                         leases
-                            .acquire(Some("A".into()), None, next, until - before)
+                            .acquire(Some("A".into()), None, next, false, until - before)
                             .unwrap_err(),
                         DeviceActionError::AbortCooldown { remaining_ms }
                     );
                 }
             }
             for next in ota {
-                let _guard = leases.acquire(Some("A".into()), None, next, until).unwrap();
+                let _guard = leases
+                    .acquire(Some("A".into()), None, next, false, until)
+                    .unwrap();
             }
             assert_eq!(leases.abort_cooldown_until("A"), None);
         }
+    }
+
+    #[test]
+    fn shared_read_coexists_with_shared_read_but_excludes_and_yields_to_exclusive_leases() {
+        let leases = DeviceOperationCoordinator::new();
+        let tracker_a1 = wireless("A", "one");
+        let tracker_a2 = wireless("A", "two");
+        let tracker_b1 = wireless("B", "one");
+
+        // Multiple SharedRead leases coexist across overlapping receiver and tracker keys.
+        let r1 = leases
+            .try_acquire_receiver_custom("A", CustomCommandLease::SharedRead)
+            .unwrap();
+        let r2 = leases
+            .try_acquire_receiver_custom("A", CustomCommandLease::SharedRead)
+            .unwrap();
+        let t1 = leases
+            .try_acquire_tracker_custom(&tracker_a1, CustomCommandLease::SharedRead)
+            .unwrap();
+        let t2 = leases
+            .try_acquire_tracker_custom(&tracker_a2, CustomCommandLease::SharedRead)
+            .unwrap();
+
+        // Any exclusive lease on overlapping receiver or device keys is blocked by SharedRead.
+        assert_eq!(
+            leases
+                .try_acquire_receiver_custom("A", CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_receiver_custom("A", CustomCommandLease::ExclusiveSession)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&tracker_a1, CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&tracker_b1, Op::DeviceAction)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_receiver("A", Op::WirelessOta)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+
+        // Non-overlapping keys remain free.
+        let _other = leases
+            .try_acquire_tracker_custom(
+                &wireless("B", "three"),
+                CustomCommandLease::ExclusiveControl,
+            )
+            .unwrap();
+
+        // Dropping only some shared leases still blocks exclusive access until all drop.
+        drop((r1, t1, t2));
+        assert_eq!(
+            leases
+                .try_acquire_receiver_custom("A", CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        drop(r2);
+
+        // Active OTA / calibration blocks both SharedRead and ExclusiveControl with its operation.
+        for op in [Op::WirelessOta, Op::WirelessCalibration] {
+            let held = leases.try_acquire_tracker(&tracker_a1, op).unwrap();
+            for custom in [
+                CustomCommandLease::SharedRead,
+                CustomCommandLease::ExclusiveControl,
+                CustomCommandLease::ExclusiveSession,
+            ] {
+                assert_eq!(
+                    leases.try_acquire_receiver_custom("A", custom).unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+                assert_eq!(
+                    leases
+                        .try_acquire_tracker_custom(&tracker_a1, custom)
+                        .unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+                assert_eq!(
+                    leases
+                        .try_acquire_tracker_custom(&tracker_a2, custom)
+                        .unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+            }
+            drop(held);
+        }
+    }
+
+    #[test]
+    fn custom_session_works_on_direct_serial_without_receiver_and_reports_custom_session() {
+        let leases = DeviceOperationCoordinator::new();
+        let direct = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 7,
+            identity: "usb-1".into(),
+        };
+
+        let session = leases
+            .try_acquire_tracker_custom(&direct, CustomCommandLease::ExclusiveSession)
+            .unwrap();
+        assert_eq!(session.record_abort(), Err(DeviceActionError::Unsupported));
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&direct, CustomCommandLease::SharedRead)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::CustomSession,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&direct, Op::WiredCalibration)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::CustomSession,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_device_custom(direct.device_id(), CustomCommandLease::SharedRead)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::CustomSession,
+            }
+        );
+        drop(session);
+
+        let shared_a = leases
+            .try_acquire_tracker_custom(&direct, CustomCommandLease::SharedRead)
+            .unwrap();
+        let shared_b = leases
+            .try_acquire_device_custom(direct.device_id(), CustomCommandLease::SharedRead)
+            .unwrap();
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&direct, CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::DeviceAction,
+            }
+        );
+        drop((shared_a, shared_b));
+        let _next = leases
+            .try_acquire_tracker(&direct, Op::WiredCalibration)
+            .unwrap();
+    }
+
+    #[test]
+    fn hid_prefixed_wireless_and_bare_or_aliased_usb_serials_exclude_each_other() {
+        let leases = DeviceOperationCoordinator::new();
+        let radio = wireless("A", "hid:010203040506");
+        let direct_bare = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 1,
+            identity: "010203040506".into(),
+        };
+        let direct_lower = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM3".into(),
+            port_gen: 2,
+            identity: "010203040506".to_ascii_lowercase().into(),
+        };
+        let direct_alias = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM4".into(),
+            port_gen: 1,
+            identity: "USB-SERIAL-42".into(),
+        };
+        let unrelated = FrozenTrackerTarget::DirectSerial {
+            port_id: "COM5".into(),
+            port_gen: 1,
+            identity: "AABBCCDDEEFF".into(),
+        };
+
+        // Bare hex USB serial matches hid:<hex> without explicit alias registration.
+        for op in [Op::WirelessCalibration, Op::WirelessOta] {
+            let held = leases.try_acquire_tracker(&radio, op).unwrap();
+            for usb in [&direct_bare, &direct_lower] {
+                assert_eq!(
+                    leases
+                        .try_acquire_tracker_custom(usb, CustomCommandLease::SharedRead)
+                        .unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+                assert_eq!(
+                    leases
+                        .try_acquire_tracker(usb, Op::WiredCalibration)
+                        .unwrap_err(),
+                    DeviceActionError::Busy { operation: op }
+                );
+            }
+            let _free = leases
+                .try_acquire_tracker(&unrelated, Op::WiredCalibration)
+                .unwrap();
+            drop(held);
+        }
+
+        // Reverse: bare USB calibration excludes hid:<hex> wireless custom & OTA.
+        let wired = leases
+            .try_acquire_tracker(&direct_bare, Op::WiredCalibration)
+            .unwrap();
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&radio, CustomCommandLease::SharedRead)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&radio, Op::WirelessOta)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration,
+            }
+        );
+        drop(wired);
+
+        // Distinct USB serial associated via canonical alias excludes in both directions,
+        // even if the lease was acquired before the alias was registered.
+        let held = leases.try_acquire_tracker(&radio, Op::WirelessOta).unwrap();
+        leases.associate_tracker_identity("USB-SERIAL-42", "hid:010203040506");
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&direct_alias, CustomCommandLease::SharedRead)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WirelessOta,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&direct_alias, Op::WiredCalibration)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WirelessOta,
+            }
+        );
+        drop(held);
+
+        let wired_alias = leases
+            .try_acquire_tracker(&direct_alias, Op::WiredCalibration)
+            .unwrap();
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&radio, CustomCommandLease::SharedRead)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker_custom(&radio, CustomCommandLease::ExclusiveControl)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration,
+            }
+        );
+        assert_eq!(
+            leases
+                .try_acquire_tracker(&radio, Op::WirelessCalibration)
+                .unwrap_err(),
+            DeviceActionError::Busy {
+                operation: Op::WiredCalibration,
+            }
+        );
+        drop(wired_alias);
     }
 }

@@ -7,10 +7,18 @@ import { formatActionError, sameTarget, supportsWirelessCommand, wirelessCommand
 import { TrackerStatusBadge } from "../../components";
 import { matchingMountingDirection, MountingEditor, type ManualMountingPageProps } from "../calibration";
 import type { DateFormatPreference } from "../../lib/dateFormat";
-import { trackerPluginPanels, type PluginTrackerCapabilitiesSummary, type PluginTrackerContext } from "../../lib/plugins";
+import {
+  executePluginMenuAction,
+  summarizeTrackerCapabilities,
+  trackerMenuPluginActions,
+  trackerPluginPanels,
+  type PluginTrackerCapabilitiesSummary,
+  type PluginTrackerContext,
+  type PluginTrackerMenuAction,
+} from "../../lib/plugins";
 import { persistentTrackerId, trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
-import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Checkbox, Collapsible, Icon, IconButton, Input, NumberInput, Popover, Select, Switch, Tooltip } from "../../ui";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Checkbox, Collapsible, Icon, IconButton, Input, isIconName, NumberInput, Popover, Select, Switch, Tooltip } from "../../ui";
 import {
   conflictsOnBone,
   formatFirmwareCalibration,
@@ -469,26 +477,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const pid = persistentTrackerId(entry);
     const rawManaged = pid ? props.deviceMgmt?.trackerByPersistentId(pid) : undefined;
     const capabilities: PluginTrackerCapabilitiesSummary | undefined = rawManaged
-      ? {
-          family: typeof rawManaged.capabilities.family === "string"
-            ? rawManaged.capabilities.family
-            : rawManaged.capabilities.family.external,
-          link: rawManaged.capabilities.link === "external"
-            ? "external"
-            : "wirelessViaReceiver" in rawManaged.capabilities.link
-              ? "wireless"
-              : "directUsb" in rawManaged.capabilities.link
-                ? "directUsb"
-                : "wifiUdp",
-          identify: rawManaged.capabilities.identify,
-          powerControl: rawManaged.capabilities.power.womSleep || rawManaged.capabilities.power.shutdown || rawManaged.capabilities.power.reboot,
-          calibration: Object.values(rawManaged.capabilities.calibrations).some((status) => status === "available"),
-          firmwareUpdate: rawManaged.capabilities.firmwareUpdate.esbApp
-            || rawManaged.capabilities.firmwareUpdate.esbBootloader
-            || rawManaged.capabilities.firmwareUpdate.uf2 === "available"
-            || rawManaged.capabilities.firmwareUpdate.espArduinoOta === "available"
-            || rawManaged.capabilities.firmwareUpdate.espSerial === "available",
-        }
+      ? summarizeTrackerCapabilities(rawManaged.capabilities)
       : undefined;
     return {
       key: entry.key,
@@ -511,6 +500,33 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       }
     });
   });
+  const matchedPluginTrackerActions = computed(() => {
+    const ctx = pluginContext();
+    if (!ctx) return [];
+    return trackerMenuPluginActions().filter((item) => {
+      if (!item.matches) return true;
+      try {
+        return item.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
+  const standalonePluginActionBusy = signal(false);
+  const standalonePluginActionError = signal<string | null>(null);
+  async function runStandalonePluginTrackerAction(item: PluginTrackerMenuAction) {
+    const ctx = pluginContext();
+    if (!ctx || standalonePluginActionBusy()) return;
+    standalonePluginActionBusy.set(true);
+    standalonePluginActionError.set(null);
+    try {
+      await executePluginMenuAction(item, ctx, t("settings-profiles-cancel"));
+    } catch (cause) {
+      standalonePluginActionError.set(formatActionError(cause, t));
+    } finally {
+      standalonePluginActionBusy.set(false);
+    }
+  }
 
   return (
     <Scroll class="min-h-0 flex-1" testID="tracker-detail">
@@ -525,7 +541,60 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                 </Text>
                 <TrackerStatusBadge tracker={entry()} t={t} showTelemetry={false} />
               </View>
-              <If when={managedTracker()}>
+              <If when={managedTracker()} else={(
+                <If when={matchedPluginTrackerActions().length > 0 && pluginContext() !== null}>
+                  <Card testID="tracker-plugin-actions" class="gap-2">
+                    <CardTitle>{t("devices-tracker-controls")}</CardTitle>
+                    <View class={controlRow}>
+                      <Each of={matchedPluginTrackerActions()} key={(item) => item.id}>
+                        {(item) => (
+                          <View>
+                            <ErrorBoundary
+                              fallback={(error) => (
+                                <Text class="text-(length:--type-xs) text-destructive">
+                                  {t("settings-plugins-panel_error", { error: String(error) })}
+                                </Text>
+                              )}
+                            >
+                              {() => {
+                                try {
+                                  const entry = item();
+                                  const ctx = pluginContext()!;
+                                  const label = typeof entry.label === "function" ? entry.label() : entry.label;
+                                  const isDisabled = standalonePluginActionBusy() || Boolean(entry.disabled?.(ctx));
+                                  const icon = entry.icon && isIconName(entry.icon) ? entry.icon : undefined;
+                                  const destructive = entry.tone === "destructive" || entry.destructive === true;
+                                  return (
+                                    <Button
+                                      class={touch}
+                                      size="sm"
+                                      variant={destructive ? "destructive" : "secondary"}
+                                      icon={icon}
+                                      testID={entry.testID ?? `tracker-plugin-action-${entry.id}`}
+                                      label={label}
+                                      disabled={isDisabled}
+                                      onPress={() => { void runStandalonePluginTrackerAction(entry); }}
+                                    />
+                                  );
+                                } catch (error) {
+                                  return (
+                                    <Text class="text-(length:--type-xs) text-destructive">
+                                      {t("settings-plugins-panel_error", { error: String(error) })}
+                                    </Text>
+                                  );
+                                }
+                              }}
+                            </ErrorBoundary>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                    <If when={standalonePluginActionError()}>
+                      {(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}
+                    </If>
+                  </Card>
+                </If>
+              )}>
                 {(device) => (
                   <Each of={[controlTarget()]}>
                     {() => (
@@ -535,6 +604,8 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         persistentId={device().persistentId} t={t}
                         onOpenCalibration={props.onOpenCalibration} onOpenFirmware={props.onOpenFirmware}
                         forgetWarning={forgetWarning} onForgotten={back}
+                        pluginContext={pluginContext()}
+                        pluginActions={matchedPluginTrackerActions()}
                       />
                     )}
                   </Each>
@@ -951,6 +1022,8 @@ interface TrackerControlsProps {
   onOpenFirmware?: (targetId?: string) => void;
   forgetWarning: () => string;
   onForgotten: () => void;
+  pluginContext?: PluginTrackerContext | null;
+  pluginActions?: readonly PluginTrackerMenuAction[];
 }
 
 function TrackerControls(props: TrackerControlsProps) {
@@ -1045,10 +1118,10 @@ function TrackerControls(props: TrackerControlsProps) {
       }
       const result = await controller.executeAction({ tracker: { target, action } });
       if (disposed) return false;
-      if (typeof result === "object") minutes.set(result.womTimeout.minutes);
+      if (typeof result === "object" && "womTimeout" in result) minutes.set(result.womTimeout.minutes);
       else {
         if (action === "resetWomTimeout") minutes.set(null);
-        receipt.set(result === "complete" ? "devices-cal-complete" : result === "accepted" ? "devices-cal-accepted" : "devices-cal-sent");
+        receipt.set(result === "complete" || typeof result === "object" ? "devices-cal-complete" : result === "accepted" ? "devices-cal-accepted" : "devices-cal-sent");
         if (action === "forget" && result === "complete") props.onForgotten();
       }
       return true;
@@ -1075,7 +1148,24 @@ function TrackerControls(props: TrackerControlsProps) {
   ] as const;
   type Item = typeof maintenance[number];
   const supported = computed(() => props.target ? maintenance.filter((item) => item.available()) : []);
+  const pluginActions = () => props.pluginActions ?? [];
   const label = (item: Item) => t(item.label) + (item.id === "dfu-uf2" ? " UF2" : item.id === "dfu-ble" ? " BLE" : "");
+
+  async function runPluginTrackerAction(entry: PluginTrackerMenuAction) {
+    more.set(false);
+    const ctx = props.pluginContext;
+    if (disposed || disabled() || !ctx) return;
+    pending.set(true);
+    error.set(null);
+    receipt.set(null);
+    try {
+      await executePluginMenuAction(entry, ctx, t("settings-profiles-cancel"));
+    } catch (cause) {
+      if (!disposed) error.set(formatActionError(cause, t));
+    } finally {
+      if (!disposed) pending.set(false);
+    }
+  }
   function maintain(item: Item) {
     more.set(false);
     if (disabled() || !item.available()) return;
@@ -1137,12 +1227,12 @@ function TrackerControls(props: TrackerControlsProps) {
   }
 
   return (
-    <If when={quick() || supported().length > 0 || hasSettings() || hasTimeout()}>
+    <If when={quick() || supported().length > 0 || hasSettings() || hasTimeout() || pluginActions().length > 0}>
       <Card testID="tracker-device-controls" class="gap-3">
         <View class={controlRow}>
           <CardTitle class="min-w-32 flex-1">{t("devices-tracker-controls")}</CardTitle>
           <If when={disabled()}><Badge class="self-center" label={t("tracker-status-busy")} /></If>
-          <If when={supported().length > 0}>
+          <If when={supported().length > 0 || pluginActions().length > 0}>
             <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-64 p-1"
               trigger={<IconButton testID="tracker-maintenance-menu" icon="more" accessibilityLabel={t("navbar-more")}
                 tooltip={<Tooltip label={t("navbar-more")} />}
@@ -1159,6 +1249,52 @@ function TrackerControls(props: TrackerControlsProps) {
                       </View>
                     )}
                   </Each>
+                  <If when={pluginActions().length > 0 && props.pluginContext}>
+                    <View class={supported().length > 0 ? "border-t border-border mt-1 pt-1" : undefined}>
+                      <Each of={pluginActions()} key={(item) => item.id}>
+                        {(item) => (
+                          <View>
+                            <ErrorBoundary
+                              fallback={(err) => (
+                                <Text class="px-2 py-1 text-(length:--type-xs) text-destructive">
+                                  {t("settings-plugins-panel_error", { error: String(err) })}
+                                </Text>
+                              )}
+                            >
+                              {() => {
+                                try {
+                                  const entry = item();
+                                  const ctx = props.pluginContext!;
+                                  const text = typeof entry.label === "function" ? entry.label() : entry.label;
+                                  const isDisabled = disabled() || Boolean(entry.disabled?.(ctx));
+                                  const icon = entry.icon && isIconName(entry.icon) ? entry.icon : undefined;
+                                  const destructive = entry.tone === "destructive" || entry.destructive === true;
+                                  return (
+                                    <Button
+                                      class={`${touch} w-full justify-start${destructive ? " text-destructive hover:text-destructive" : ""}`}
+                                      testID={entry.testID ?? `tracker-plugin-action-${entry.id}`}
+                                      label={text}
+                                      disabled={isDisabled}
+                                      variant="ghost"
+                                      icon={icon}
+                                      iconTone={destructive ? "destructive" : "foreground"}
+                                      onPress={() => { void runPluginTrackerAction(entry); }}
+                                    />
+                                  );
+                                } catch (err) {
+                                  return (
+                                    <Text class="px-2 py-1 text-(length:--type-xs) text-destructive">
+                                      {t("settings-plugins-panel_error", { error: String(err) })}
+                                    </Text>
+                                  );
+                                }
+                              }}
+                            </ErrorBoundary>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                 </View>
               </Scroll>
             </Popover>

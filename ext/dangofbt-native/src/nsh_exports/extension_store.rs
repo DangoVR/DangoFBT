@@ -116,7 +116,7 @@ mod desktop {
         /// The highest known build installed under `updates/extensions/<id>/` or
         /// backed up under `updates/extensions-disabled/` (0 if none).
         pub installed_build: u64,
-        /// The host app id and host API version (`1.2`) it was built for.
+        /// The host app id and host API version (`2.0`) it was built for.
         pub host: Option<(String, String)>,
         /// Capabilities declared in the package header, if any.
         pub capabilities: Option<JsonValue>,
@@ -1134,7 +1134,7 @@ mod desktop {
                         "id": crate::APP_ID, "version": "1.0.0", "github": "o/r", "build": 1,
                         "packages": { "roots": [own.public().to_base64()] },
                         "extensions": {
-                            "api": "1.2",
+                            "api": "2.0",
                             "roots": [root.public().to_base64()],
                         },
                     })
@@ -1296,7 +1296,7 @@ mod desktop {
             let app = App::new("verifier");
             let id = extension_id();
             let file = app.dir.0.join("tools.nshpkg");
-            fs::write(&file, app.package(&id, crate::APP_ID, (1, 2), 1)).unwrap();
+            fs::write(&file, app.package(&id, crate::APP_ID, (2, 0), 1)).unwrap();
 
             let sys = System::default().with_updater(Some(Arc::new(RunningApp::of(&app))));
             let verify = build_verifier(sys.updater.clone(), app.updates()).unwrap();
@@ -1315,7 +1315,7 @@ mod desktop {
         fn inspect_reports_verified_metadata_without_touching_updates_dir() {
             let app = App::new("inspect");
             let id = extension_id();
-            let bytes = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let bytes = app.package(&id, crate::APP_ID, (2, 0), 2);
 
             let info = inspect_package(&app.updates(), &bytes, verifier_of(&app)).unwrap();
             assert_eq!(
@@ -1326,7 +1326,7 @@ mod desktop {
                     version: "0.1.2".into(),
                     build: 2,
                     installed_build: 0,
-                    host: Some((crate::APP_ID.into(), "1.2".into())),
+                    host: Some((crate::APP_ID.into(), "2.0".into())),
                     capabilities: None,
                     signer: app.root.public().id(),
                 }
@@ -1340,7 +1340,7 @@ mod desktop {
                     "build": 2,
                     "installedBuild": 0,
                     "host": crate::APP_ID,
-                    "api": "1.2",
+                    "api": "2.0",
                     "capabilities": null,
                     "signer": app.root.public().id(),
                 })
@@ -1353,7 +1353,7 @@ mod desktop {
             let app = App::new("inspect-reject");
             let id = extension_id();
             let updates = app.updates();
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
             app.write_active(&id, CURRENT, &build2);
 
             // Same build as active package is rejected.
@@ -1361,18 +1361,18 @@ mod desktop {
             assert!(err.contains("not newer"), "{err}");
 
             // Newer build reports installed_build = 2 and succeeds.
-            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
+            let build3 = app.package(&id, crate::APP_ID, (2, 0), 3);
             let info = inspect_package(&updates, &build3, verifier_of(&app)).unwrap();
             assert_eq!((info.build, info.installed_build), (3, 2));
 
             // Case-colliding id is rejected.
             let upper = format!("{}.TOOLS", crate::APP_ID);
-            let upper_pkg = app.package(&upper, crate::APP_ID, (1, 2), 1);
+            let upper_pkg = app.package(&upper, crate::APP_ID, (2, 0), 1);
             let case_err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
             assert!(case_err.contains("case-insensitive"), "{case_err}");
 
             // Foreign host and tampered bytes are rejected.
-            let foreign = app.package(&id, "com.example.other", (1, 2), 4);
+            let foreign = app.package(&id, "com.example.other", (2, 0), 4);
             assert!(inspect_package(&updates, &foreign, verifier_of(&app)).is_err());
 
             let mut tampered = build3;
@@ -1413,7 +1413,7 @@ mod desktop {
             assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
 
             // Active promoted package backs up cleanly.
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
             app.write_active(&id, CURRENT, &build2);
             backup_for_disable(&updates, &id).unwrap();
 
@@ -1425,7 +1425,7 @@ mod desktop {
                     name: "Tools".into(),
                     version: "0.1.2".into(),
                     build: 2,
-                    api: Some("1.2".into()),
+                    api: Some("2.0".into()),
                     signer: app.root.public().id(),
                 }]
             );
@@ -1436,14 +1436,14 @@ mod desktop {
                     "name": "Tools",
                     "version": "0.1.2",
                     "build": 2,
-                    "api": "1.2",
+                    "api": "2.0",
                     "signer": app.root.public().id(),
                 }])
             );
             assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build2);
 
             // Runtime trial upgrade (trying-<sha256>.nshpkg) takes precedence over older current.
-            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
+            let build3 = app.package(&id, crate::APP_ID, (2, 0), 3);
             app.write_active(&id, &format!("trying-{}.nshpkg", "a".repeat(64)), &build3);
             backup_for_disable(&updates, &id).unwrap();
             assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build3);
@@ -1451,7 +1451,7 @@ mod desktop {
 
             // Case collision against disabled backup is caught during inspect.
             let upper = format!("{}.TOOLS", crate::APP_ID);
-            let upper_pkg = app.package(&upper, crate::APP_ID, (1, 2), 1);
+            let upper_pkg = app.package(&upper, crate::APP_ID, (2, 0), 1);
             let err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
             assert!(err.contains("case-insensitive"), "{err}");
 
@@ -1487,7 +1487,7 @@ mod desktop {
 
             // A backup file whose signed header id does not match its filename is rejected and skipped.
             let other_id = format!("{}.other", crate::APP_ID);
-            let other_pkg = app.package(&other_id, crate::APP_ID, (1, 2), 1);
+            let other_pkg = app.package(&other_id, crate::APP_ID, (2, 0), 1);
             fs::create_dir_all(updates.join(DISABLED)).unwrap();
             fs::write(disabled_package_path(&updates, &id), &other_pkg).unwrap();
             assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
@@ -1504,9 +1504,9 @@ mod desktop {
             // 1. Legacy directory with current (2), next (3), and trying (4) migrates highest build (4).
             let legacy_dir = updates.join(DISABLED).join(&id);
             fs::create_dir_all(&legacy_dir).unwrap();
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
-            let build3 = app.package(&id, crate::APP_ID, (1, 2), 3);
-            let build4 = app.package(&id, crate::APP_ID, (1, 2), 4);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
+            let build3 = app.package(&id, crate::APP_ID, (2, 0), 3);
+            let build4 = app.package(&id, crate::APP_ID, (2, 0), 4);
             fs::write(legacy_dir.join(CURRENT), &build2).unwrap();
             fs::write(legacy_dir.join(NEXT), &build3).unwrap();
             fs::write(legacy_dir.join(TRYING), &build4).unwrap();
@@ -1518,7 +1518,7 @@ mod desktop {
             assert_eq!(read_disabled_bytes(&updates, &id).unwrap(), build4);
 
             // 2. If flat backup already holds an equal or higher build (5), legacy dir (3) does not downgrade it.
-            let build5 = app.package(&id, crate::APP_ID, (1, 2), 5);
+            let build5 = app.package(&id, crate::APP_ID, (2, 0), 5);
             fs::write(disabled_package_path(&updates, &id), &build5).unwrap();
             fs::create_dir_all(&legacy_dir).unwrap();
             fs::write(legacy_dir.join(CURRENT), &build3).unwrap();
@@ -1530,7 +1530,7 @@ mod desktop {
             let second_id = format!("{}.second", crate::APP_ID);
             let second_legacy = updates.join(DISABLED).join(&second_id);
             fs::create_dir_all(&second_legacy).unwrap();
-            let second_pkg = app.package(&second_id, crate::APP_ID, (1, 2), 2);
+            let second_pkg = app.package(&second_id, crate::APP_ID, (2, 0), 2);
             fs::write(second_legacy.join(NEXT), &second_pkg).unwrap();
             assert_eq!(
                 read_disabled_bytes(&updates, &second_id).unwrap(),
@@ -1543,7 +1543,7 @@ mod desktop {
             let third_id = format!("{}.third", crate::APP_ID);
             let third_legacy = updates.join(DISABLED).join(&third_id);
             fs::create_dir_all(&third_legacy).unwrap();
-            let third_pkg = app.package(&third_id, crate::APP_ID, (1, 2), 1);
+            let third_pkg = app.package(&third_id, crate::APP_ID, (2, 0), 1);
             fs::write(third_legacy.join(CURRENT), &third_pkg).unwrap();
             remove_disabled(&updates, &third_id).unwrap();
             assert!(!third_legacy.exists());
@@ -1557,9 +1557,9 @@ mod desktop {
             let updates = app.updates();
 
             // Flat disabled backup at build 5 rejects inspecting build 4 or 5, allows build 6.
-            let build4 = app.package(&id, crate::APP_ID, (1, 2), 4);
-            let build5 = app.package(&id, crate::APP_ID, (1, 2), 5);
-            let build6 = app.package(&id, crate::APP_ID, (1, 2), 6);
+            let build4 = app.package(&id, crate::APP_ID, (2, 0), 4);
+            let build5 = app.package(&id, crate::APP_ID, (2, 0), 5);
+            let build6 = app.package(&id, crate::APP_ID, (2, 0), 6);
             fs::create_dir_all(updates.join(DISABLED)).unwrap();
             fs::write(disabled_package_path(&updates, &id), &build5).unwrap();
 
@@ -1574,12 +1574,12 @@ mod desktop {
             let legacy_id = format!("{}.legacy", crate::APP_ID);
             let legacy_dir = updates.join(DISABLED).join(&legacy_id);
             fs::create_dir_all(&legacy_dir).unwrap();
-            let legacy_b4 = app.package(&legacy_id, crate::APP_ID, (1, 2), 4);
-            let legacy_b5 = app.package(&legacy_id, crate::APP_ID, (1, 2), 5);
+            let legacy_b4 = app.package(&legacy_id, crate::APP_ID, (2, 0), 4);
+            let legacy_b5 = app.package(&legacy_id, crate::APP_ID, (2, 0), 5);
             fs::write(legacy_dir.join(CURRENT), &legacy_b5).unwrap();
 
             let upper_legacy = format!("{}.LEGACY", crate::APP_ID);
-            let upper_pkg = app.package(&upper_legacy, crate::APP_ID, (1, 2), 1);
+            let upper_pkg = app.package(&upper_legacy, crate::APP_ID, (2, 0), 1);
             let case_err = inspect_package(&updates, &upper_pkg, verifier_of(&app)).unwrap_err();
             assert!(case_err.contains("case-insensitive"), "{case_err}");
 
@@ -1595,8 +1595,8 @@ mod desktop {
             let id = extension_id();
             let updates = app.updates();
 
-            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build1 = app.package(&id, crate::APP_ID, (2, 0), 1);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
             app.write_active(&id, CURRENT, &build2);
 
             // Case 1: Existing backup (build 1) is preserved in `.prev` and restored on rollback.
@@ -1634,8 +1634,8 @@ mod desktop {
             let id = extension_id();
             let updates = app.updates();
 
-            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build1 = app.package(&id, crate::APP_ID, (2, 0), 1);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
 
             // Sub-case A: Trial extension with no prior disabled backup.
             let trying_path = app.write_active(&id, TRYING, &build2);
@@ -1666,8 +1666,8 @@ mod desktop {
             let id = extension_id();
             let updates = app.updates();
 
-            let build1 = app.package(&id, crate::APP_ID, (1, 2), 1);
-            let build2 = app.package(&id, crate::APP_ID, (1, 2), 2);
+            let build1 = app.package(&id, crate::APP_ID, (2, 0), 1);
+            let build2 = app.package(&id, crate::APP_ID, (2, 0), 2);
             app.write_active(&id, CURRENT, &build2);
             fs::create_dir_all(updates.join(DISABLED)).unwrap();
             fs::write(disabled_package_path(&updates, &id), &build1).unwrap();
@@ -1726,12 +1726,12 @@ mod desktop {
                 .unwrap()
                 .set_len(MAX_PACKAGE_BYTES + 1)
                 .unwrap();
-            let mixed_pkg = app.package(&mixed_id, crate::APP_ID, (1, 2), 2);
+            let mixed_pkg = app.package(&mixed_id, crate::APP_ID, (2, 0), 2);
             fs::write(mixed_dir.join(CURRENT), &mixed_pkg).unwrap();
 
             // 4. Valid flat backup and valid legacy directory.
             let good_flat_id = format!("{}.good-flat", crate::APP_ID);
-            let good_flat_pkg = app.package(&good_flat_id, crate::APP_ID, (1, 2), 3);
+            let good_flat_pkg = app.package(&good_flat_id, crate::APP_ID, (2, 0), 3);
             fs::write(
                 disabled_package_path(&updates, &good_flat_id),
                 &good_flat_pkg,
@@ -1741,7 +1741,7 @@ mod desktop {
             let good_legacy_id = format!("{}.good-legacy", crate::APP_ID);
             let good_legacy_dir = disabled_dir.join(&good_legacy_id);
             fs::create_dir_all(&good_legacy_dir).unwrap();
-            let good_legacy_pkg = app.package(&good_legacy_id, crate::APP_ID, (1, 2), 4);
+            let good_legacy_pkg = app.package(&good_legacy_id, crate::APP_ID, (2, 0), 4);
             fs::write(good_legacy_dir.join(CURRENT), &good_legacy_pkg).unwrap();
 
             // 5. On Unix, also include a symlink-only legacy directory and a symlink inside `mixed`.

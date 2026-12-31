@@ -1,5 +1,7 @@
 //! Device controls exposed by a provider for the current connection.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use self::CapabilityAvailability::{
@@ -139,6 +141,9 @@ pub struct ReceiverCapabilities {
     pub remote_tracker_commands: RemoteTrackerCommands,
     pub firmware_update: ReceiverUpdateSupport,
     pub actions: ReceiverActions,
+    /// Protocol-namespaced capability metadata declared by the owning provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<Box<str>, serde_json::Value>,
 }
 
 impl ReceiverCapabilities {
@@ -160,6 +165,7 @@ impl ReceiverCapabilities {
             remote_tracker_commands: RemoteTrackerCommands::default(),
             firmware_update: ReceiverUpdateSupport::None,
             actions: ReceiverActions::default(),
+            extensions: BTreeMap::new(),
         }
     }
 
@@ -210,6 +216,9 @@ impl ReceiverCapabilities {
             };
         }
         receiver
+            .extensions
+            .insert("slimenrf".into(), slimenrf_receiver_extension(&receiver));
+        receiver
     }
 
     /// V3 can clear the table over HID even when pairing uses a console.
@@ -222,6 +231,9 @@ impl ReceiverCapabilities {
                 receiver.pairing = PairingCapability::ClearOnlyV3;
             }
         }
+        receiver
+            .extensions
+            .insert("slimenrf".into(), slimenrf_receiver_extension(&receiver));
         receiver
     }
 
@@ -244,7 +256,25 @@ impl ReceiverCapabilities {
             PairingCapability::PhysicalButtonOnly
         };
         receiver
+            .extensions
+            .insert("slimenrf".into(), slimenrf_receiver_extension(&receiver));
+        receiver
     }
+}
+
+fn slimenrf_receiver_extension(caps: &ReceiverCapabilities) -> serde_json::Value {
+    let set_all_test_mode = matches!(caps.pairing, PairingCapability::FullBinary { .. })
+        && caps.remote_tracker_commands.test_mode;
+    let mut commands = vec!["capabilities"];
+    if set_all_test_mode {
+        commands.push("setAllTestMode");
+    }
+    serde_json::json!({
+        "family": caps.family,
+        "commands": commands,
+        "setAllTestMode": set_all_test_mode,
+        "relayDiagnostics": caps.actions.relay_diag,
+    })
 }
 
 /// Current path to a tracker. Slot and port names are routing hints, not stable IDs.
@@ -342,6 +372,9 @@ pub struct TrackerCapabilities {
     #[serde(default)]
     pub debug: TrackerDebugSupport,
     pub wifi_provisioning: bool,
+    /// Protocol-namespaced capability metadata declared by the owning provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<Box<str>, serde_json::Value>,
 }
 
 impl TrackerCapabilities {
@@ -369,6 +402,7 @@ impl TrackerCapabilities {
             enter_dfu: DfuSupport::default(),
             debug: TrackerDebugSupport::default(),
             wifi_provisioning: false,
+            extensions: BTreeMap::new(),
         }
     }
 
@@ -413,6 +447,37 @@ impl TrackerCapabilities {
             tdma: true,
             meow: true,
         };
+        tracker
+            .extensions
+            .insert("slimenrf".into(), slimenrf_tracker_extension(&tracker));
+        tracker
+    }
+
+    /// A direct USB tracker whose HID interface is input-only with no associated CDC console.
+    #[must_use]
+    pub fn slime_nrf_usb_hid_only(port_id: impl Into<Box<str>>, has_mag: bool) -> Self {
+        let link = TrackerLinkKind::DirectUsb {
+            port_id: port_id.into(),
+        };
+        let mut tracker = Self::read_only(ProtocolFamily::SlimeNrfUsbDirect, link);
+        let mag = if has_mag {
+            RequiresDesktopConsole
+        } else {
+            Unsupported
+        };
+        tracker.calibrations = TrackerCalibrations {
+            zro: RequiresDesktopConsole,
+            accel_18pose: RequiresDesktopConsole,
+            gyro_sens_auto: RequiresDesktopConsole,
+            gyro_sens_manual: RequiresDesktopConsole,
+            mag_cal: mag.clone(),
+            mag_toggle: mag.clone(),
+            mag_online: mag,
+            tcal_settings: RequiresDesktopConsole,
+            tcal_heat: RequiresDesktopConsole,
+            tcal_dump_chart: RequiresDesktopConsole,
+        };
+        tracker.firmware_update.uf2 = Available;
         tracker
     }
 
@@ -493,7 +558,38 @@ impl TrackerCapabilities {
         };
         tracker.firmware_update.uf2 = RequiresWiredUsb;
         tracker
+            .extensions
+            .insert("slimenrf".into(), slimenrf_tracker_extension(&tracker));
+        tracker
     }
+}
+
+fn slimenrf_tracker_extension(caps: &TrackerCapabilities) -> serde_json::Value {
+    let set_tcal = caps.calibrations.tcal_settings == Available;
+    let set_test_mode_tps =
+        caps.debug.test_mode && !matches!(caps.link, TrackerLinkKind::DirectUsb { .. });
+    let mut commands = vec!["capabilities"];
+    if caps.debug.meow {
+        commands.push("meow");
+    }
+    if caps.debug.tdma {
+        commands.push("setTdma");
+    }
+    if caps.debug.test_mode {
+        commands.push("setTestMode");
+    }
+    if set_tcal {
+        commands.push("setTcal");
+    }
+    serde_json::json!({
+        "family": caps.family,
+        "commands": commands,
+        "meow": caps.debug.meow,
+        "setTdma": caps.debug.tdma,
+        "setTestMode": caps.debug.test_mode,
+        "setTestModeTps": set_test_mode_tps,
+        "setTcal": set_tcal,
+    })
 }
 
 #[cfg(test)]
@@ -779,5 +875,130 @@ mod tests {
             json!({"blockedByPolicy": {"reason": "external power required"}})
         );
         assert_eq!(from_value::<TrackerCapabilities>(value).unwrap(), tracker);
+    }
+
+    #[test]
+    fn slimenrf_capabilities_populate_extensions_and_non_slimenrf_omit_them() {
+        let external_rx = ReceiverCapabilities::external("driver");
+        assert!(external_rx.extensions.is_empty());
+        assert!(to_value(&external_rx).unwrap().get("extensions").is_none());
+
+        let external_tr = TrackerCapabilities::external("osc");
+        assert!(external_tr.extensions.is_empty());
+        assert!(to_value(&external_tr).unwrap().get("extensions").is_none());
+
+        let wifi_tr = TrackerCapabilities::esp_wifi("192.0.2.1", true);
+        assert!(wifi_tr.extensions.is_empty());
+        assert!(to_value(&wifi_tr).unwrap().get("extensions").is_none());
+
+        let custom_rx = ReceiverCapabilities::slime_nrf_custom(MAIN, 16);
+        assert_eq!(
+            custom_rx.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfCustom",
+                "commands": ["capabilities", "setAllTestMode"],
+                "setAllTestMode": true,
+                "relayDiagnostics": false,
+            }))
+        );
+
+        let console_only_rx = ReceiverCapabilities::slime_nrf_custom(
+            ChannelSupport {
+                hid_console: true,
+                ..Default::default()
+            },
+            16,
+        );
+        assert_eq!(
+            console_only_rx.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfCustom",
+                "commands": ["capabilities"],
+                "setAllTestMode": false,
+                "relayDiagnostics": false,
+            }))
+        );
+
+        let v3_rx = ReceiverCapabilities::slime_nrf_v3(MAIN);
+        assert_eq!(
+            v3_rx.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfV3",
+                "commands": ["capabilities"],
+                "setAllTestMode": false,
+                "relayDiagnostics": false,
+            }))
+        );
+
+        let legacy_rx = ReceiverCapabilities::slime_nrf_legacy(MAIN);
+        assert_eq!(
+            legacy_rx.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfLegacy",
+                "commands": ["capabilities"],
+                "setAllTestMode": false,
+                "relayDiagnostics": false,
+            }))
+        );
+
+        let wireless_custom = TrackerCapabilities::wireless(&custom_rx, "rx", 1, true);
+        assert_eq!(
+            wireless_custom.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfCustom",
+                "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                "meow": true,
+                "setTdma": true,
+                "setTestMode": true,
+                "setTestModeTps": true,
+                "setTcal": true,
+            }))
+        );
+
+        let wireless_legacy = TrackerCapabilities::wireless(&legacy_rx, "rx", 1, true);
+        assert_eq!(
+            wireless_legacy.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfLegacy",
+                "commands": ["capabilities"],
+                "meow": false,
+                "setTdma": false,
+                "setTestMode": false,
+                "setTestModeTps": false,
+                "setTcal": false,
+            }))
+        );
+
+        let direct_usb = TrackerCapabilities::slime_nrf_usb_direct("COM4", false);
+        assert_eq!(
+            direct_usb.extensions.get("slimenrf"),
+            Some(&json!({
+                "family": "slimeNrfUsbDirect",
+                "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                "meow": true,
+                "setTdma": true,
+                "setTestMode": true,
+                "setTestModeTps": false,
+                "setTcal": true,
+            }))
+        );
+
+        let hid_only = TrackerCapabilities::slime_nrf_usb_hid_only("usb-1", true);
+        assert!(hid_only.extensions.is_empty());
+        assert!(to_value(&hid_only).unwrap().get("extensions").is_none());
+        assert_eq!(hid_only.debug, TrackerDebugSupport::default());
+        assert!(!hid_only.enter_dfu.uf2);
+        assert_eq!(hid_only.firmware_update.uf2, Available);
+        assert_eq!(hid_only.calibrations.zro, RequiresDesktopConsole);
+        assert_eq!(hid_only.calibrations.mag_cal, RequiresDesktopConsole);
+        let hid_only_no_mag = TrackerCapabilities::slime_nrf_usb_hid_only("usb-1", false);
+        assert!(hid_only_no_mag.extensions.is_empty());
+        assert_eq!(hid_only_no_mag.calibrations.mag_cal, Unsupported);
+
+        // Older snapshots lacking the `extensions` key still deserialize cleanly.
+        let mut legacy_wire = to_value(&custom_rx).unwrap();
+        legacy_wire.as_object_mut().unwrap().remove("extensions");
+        let parsed: ReceiverCapabilities = from_value(legacy_wire).unwrap();
+        assert!(parsed.extensions.is_empty());
     }
 }

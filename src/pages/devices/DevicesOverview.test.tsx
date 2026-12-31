@@ -2,6 +2,11 @@ import { cleanup, host, mount, nativeModule, signal, Storage, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
 import {
+  registerTrackerMenuAction,
+  unregisterPluginByOwner,
+  type PluginTrackerContext,
+} from "../../lib/plugins";
+import {
   createDeviceManagementController, type CalibrationSessionSnapshot, type DeviceManagementBridge, type DeviceManagementSnapshot,
   type PairedTrackerNotice, type ReceiverManagementSnapshot, type TrackerManagementSnapshot,
 } from "../../store/deviceManagement";
@@ -152,7 +157,59 @@ function Fixture() {
   const controller = createDeviceManagementController(bridge as DeviceManagementBridge);
   cleanup(controller.dispose);
   const visible = signal(true);
+  const pluginContextsSeen: PluginTrackerContext[] = [];
+  let pluginOwner: string | null = null;
+  cleanup(() => {
+    if (pluginOwner) unregisterPluginByOwner(pluginOwner);
+  });
   cleanup(host.on("unmount", () => visible.set(false)));
+  cleanup(host.on<string>("enablePluginTrackerActions", (owner) => {
+    if (pluginOwner) unregisterPluginByOwner(pluginOwner);
+    pluginOwner = owner;
+    registerTrackerMenuAction({
+      id: `${owner}.any`,
+      pluginId: owner,
+      label: "Any Tracker Action",
+      testID: "plugin-trk-any",
+      matches: (ctx) => {
+        pluginContextsSeen.push(ctx);
+        void Storage.setItem("pluginContexts", JSON.stringify(pluginContextsSeen));
+        return true;
+      },
+      onRun: (ctx) => {
+        void record({
+          pluginAction: "any",
+          key: ctx.key,
+          persistentId: ctx.persistentId,
+          link: ctx.capabilities?.link,
+        });
+      },
+    });
+    registerTrackerMenuAction({
+      id: `${owner}.usb`,
+      pluginId: owner,
+      label: "Direct USB Plugin Action",
+      testID: "plugin-trk-usb",
+      matches: (ctx) => ctx.capabilities?.link === "directUsb",
+      onRun: (ctx) => {
+        void record({
+          pluginAction: "usb",
+          key: ctx.key,
+          persistentId: ctx.persistentId,
+          link: ctx.capabilities?.link,
+        });
+      },
+    });
+    registerTrackerMenuAction({
+      id: `${owner}.fail`,
+      pluginId: owner,
+      label: "Failing Tracker Action",
+      testID: "plugin-trk-fail",
+      onRun: async () => {
+        throw new Error("device response timed out");
+      },
+    });
+  }));
   cleanup(host.on<boolean>("operations", (active) => {
     operationsActive = active;
     if (active) {
@@ -1382,5 +1439,112 @@ if (host.params.devicesFixture) {
     expect(capabilityAvailabilityReasonKey("requiresDesktopConsole")).toBe("devices-requires-desktop");
     expect(capabilityAvailabilityReasonKey("available")).toBeNull();
     expect(formatRfAddr(paired.rfAddr)).toBe("00:01:02:03:AB:CE");
+  });
+
+  test("Management-only trackers without engine summaries never invoke tracker plugin actions with fabricated keys", async () => {
+    const app = await workspace({ empty: true });
+    const wifiId = "udp:192.168.0.55:0";
+    const wifiTracker: TrackerManagementSnapshot = {
+      ...tracker,
+      persistentId: wifiId,
+      target: null,
+      capabilities: {
+        ...tracker.capabilities,
+        family: "espWifi",
+        link: { wifiUdp: { host: "192.168.0.55" } },
+      },
+    };
+    await app.host.send("trackers", []);
+    await app.host.send("snapshot", {
+      receivers: [receiver],
+      trackers: [tracker, wifiTracker],
+      untrackedDevices: [],
+    });
+    await app.host.send("enablePluginTrackerActions", "test.overview.nofab");
+
+    // Neither management-only paired tracker nor standalone Wi-Fi tracker may synthesize a key or show plugin actions.
+    expect(app.shows(`id:devices-tracker-more-${wifiId}`)).toBe(false);
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+    expect(app.shows("id:plugin-trk-any")).toBe(false);
+    const seenBefore = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
+    expect(seenBefore).toEqual([]);
+
+    // Once a real engine TrackerSummary arrives, tracker plugin actions receive its exact key.
+    await app.host.send("trackers", [live]);
+    await app.waitFor("id:plugin-trk-any");
+    const seenAfter = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
+    expect(seenAfter.length).toBeGreaterThan(0);
+    expect(seenAfter.every((ctx) => ctx.key.slot === live.key.slot && ctx.key.generation === live.key.generation)).toBe(true);
+  });
+
+  test("Direct-USB wired trackers expose matching plugin tracker menu actions when an engine summary exists", async () => {
+    const app = await workspace({ empty: true });
+    const usbAddr: readonly [number, number, number, number, number, number] = [0, 1, 2, 3, 171, 208];
+    const usbId = "hid:00010203ABD0";
+    const usbTracker: TrackerManagementSnapshot = {
+      ...tracker,
+      persistentId: usbId,
+      target: { directSerial: { portId: "COM7", portGen: 2, identity: usbId } },
+      capabilities: {
+        ...tracker.capabilities,
+        family: "slimeNrfUsbDirect",
+        link: { directUsb: { portId: "COM7" } },
+      },
+    };
+    const usbLive: TrackerSummary = {
+      ...live,
+      key: { slot: 9, generation: 3 },
+      dongleId: null,
+      identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: usbAddr } },
+    };
+
+    await app.host.send("trackers", [usbLive]);
+    await app.host.send("snapshot", { receivers: [], trackers: [usbTracker], untrackedDevices: [] });
+    await app.host.send("enablePluginTrackerActions", "test.overview.usb");
+
+    await app.waitFor(`id:devices-tracker-more-${usbId}`);
+    await app.press(`id:devices-tracker-more-${usbId}`);
+    await app.waitFor("id:plugin-trk-usb");
+    await app.press("id:plugin-trk-usb");
+    await app.waitUntil(() => commands(app).length === 1);
+    expect(commands(app)[0]).toEqual({
+      pluginAction: "usb",
+      key: { slot: 9, generation: 3 },
+      persistentId: usbId,
+      link: "directUsb",
+    });
+  });
+
+  test("Standalone overview tracker plugin actions render formatted row-level errors on failure", async () => {
+    const app = await workspace({ empty: true });
+    const wifiHost = "192.168.0.66";
+    const wifiId = `udp:${wifiHost}:0`;
+    const wifiTracker: TrackerManagementSnapshot = {
+      ...tracker,
+      persistentId: wifiId,
+      target: null,
+      capabilities: {
+        ...tracker.capabilities,
+        family: "espWifi",
+        link: { wifiUdp: { host: wifiHost } },
+      },
+    };
+    const wifiLive: TrackerSummary = {
+      ...live,
+      key: { slot: 5, generation: 2 },
+      dongleId: null,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: wifiHost, sensorIndex: 0 } },
+    };
+
+    await app.host.send("trackers", [wifiLive]);
+    await app.host.send("snapshot", { receivers: [], trackers: [wifiTracker], untrackedDevices: [] });
+    await app.host.send("enablePluginTrackerActions", "test.overview.err");
+
+    await app.waitFor(`id:devices-tracker-more-${wifiId}`);
+    await app.press(`id:devices-tracker-more-${wifiId}`);
+    await app.waitFor("id:plugin-trk-fail");
+    await app.press("id:plugin-trk-fail");
+    await app.waitFor(`id:devices-tracker-feedback-${wifiId}`);
+    expect(app.texts(`id:devices-tracker-feedback-${wifiId}`)[0]).toContain("devices-error-timeout");
   });
 }

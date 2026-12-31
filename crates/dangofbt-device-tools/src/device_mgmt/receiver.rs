@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use dangofbt_domain::{HardwareTrackerId, TrackerIdentity};
 use dangofbt_host_core::{
-    CapabilityAvailability, ChannelScope, DeviceActionError as Error,
+    CapabilityAvailability, ChannelScope, CustomCommandLease, DeviceActionError as Error,
     DeviceActionOutcome as Outcome, DeviceLeaseGuard, DeviceOperation, DeviceOperationCoordinator,
     HidTapWriteStatus, PairedTrackerNotice, PairingCapability, PairingSessionSnapshot,
     ProtocolFamily, ReceiverAction,
@@ -16,12 +16,66 @@ use dangofbt_protocol::hid_cmd::{
 };
 use dangofbt_state::TrackerSummary;
 use dangofbt_transport_slimenrf::{PairedSlotInfo, ReceiverControlSnapshot};
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::inventory::{MAX_SLOTS, direct_hid, receiver_capabilities};
 use super::radio::{COMMAND_TIMEOUT, persistent_id};
 use super::{OverviewReader, SlimeNrfProvider};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
+
+const SLIMENRF_NAMESPACE: &str = "slimenrf";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TestModePayload {
+    enabled: bool,
+    #[serde(default)]
+    tps: Option<u16>,
+}
+
+fn ensure_empty_payload(payload: &Value) -> Result<()> {
+    match payload {
+        Value::Null => Ok(()),
+        Value::Object(map) if map.is_empty() => Ok(()),
+        _ => Err(Error::InvalidArgument {
+            reason: "command does not accept payload arguments".into(),
+        }),
+    }
+}
+
+fn parse_object_payload<T: serde::de::DeserializeOwned>(
+    command: &str,
+    payload: &Value,
+) -> Result<T> {
+    if !payload.is_object() {
+        return Err(Error::InvalidArgument {
+            reason: format!("invalid {command} payload: expected a JSON object").into(),
+        });
+    }
+    T::deserialize(payload).map_err(|err| Error::InvalidArgument {
+        reason: format!("invalid {command} payload: {err}").into(),
+    })
+}
+
+fn all_test_mode_command(enabled: bool, tps: Option<u16>) -> Result<HidCommand> {
+    let command = if enabled {
+        let tps = tps.unwrap_or(0);
+        if tps > 1000 {
+            return Err(Error::InvalidArgument {
+                reason: "test mode rate must be 0 through 1000 TPS".into(),
+            });
+        }
+        TrackerCommand::TestOn { tps }
+    } else {
+        TrackerCommand::TestOff
+    };
+    Ok(HidCommand::Tracker {
+        target: ReceiverTarget::All,
+        command,
+    })
+}
 
 #[derive(Default)]
 pub(super) struct ReceiverState(HashMap<Arc<str>, Runtime>);
@@ -244,6 +298,23 @@ impl SlimeNrfProvider {
             .lock()
             .expect("receiver state poisoned")
             .disconnect_old(serial, route.as_ref());
+        if let ReceiverAction::Custom {
+            namespace,
+            command,
+            lease,
+            payload,
+        } = action
+        {
+            return self.execute_receiver_custom(
+                coordinator,
+                serial,
+                route.as_ref(),
+                &namespace,
+                &command,
+                lease,
+                &payload,
+            );
+        }
         let route = route.ok_or(Error::NotConnected)?;
         if direct_hid(&route) {
             return Err(Error::Unsupported);
@@ -398,21 +469,7 @@ impl SlimeNrfProvider {
             ReceiverAction::SetAllTestMode { enabled, tps }
                 if binary && caps.remote_tracker_commands.test_mode =>
             {
-                let command = if enabled {
-                    let tps = tps.unwrap_or(0);
-                    if tps > 1000 {
-                        return Err(Error::InvalidArgument {
-                            reason: "test mode rate must be 0 through 1000 TPS".into(),
-                        });
-                    }
-                    TrackerCommand::TestOn { tps }
-                } else {
-                    TrackerCommand::TestOff
-                };
-                HidCommand::Tracker {
-                    target: ReceiverTarget::All,
-                    command,
-                }
+                all_test_mode_command(enabled, tps)?
             }
             ReceiverAction::Reboot if binary && caps.actions.reboot => HidCommand::Reboot,
             ReceiverAction::EnterDfu if binary && caps.actions.enter_dfu => {
@@ -442,6 +499,73 @@ impl SlimeNrfProvider {
                 .channel = channel;
         }
         Ok(Outcome::Complete)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal helper mirrors ReceiverAction::Custom fields and live route snapshot"
+    )]
+    fn execute_receiver_custom(
+        &self,
+        coordinator: &DeviceOperationCoordinator,
+        serial: &str,
+        route: Option<&ReceiverControlSnapshot>,
+        namespace: &str,
+        command: &str,
+        lease: CustomCommandLease,
+        payload: &Value,
+    ) -> Result<Outcome> {
+        let _lease = coordinator.try_acquire_receiver_custom(serial, lease)?;
+        let live = self.radio.snapshot(serial).ok_or(Error::NotConnected)?;
+        if let Some(route) = route
+            && !Arc::ptr_eq(&route.serial, &live.serial)
+        {
+            return Err(Error::TargetChanged);
+        }
+        if direct_hid(&live) {
+            return Err(Error::Unsupported);
+        }
+        if namespace != SLIMENRF_NAMESPACE {
+            return Err(Error::Unsupported);
+        }
+        match command {
+            "capabilities" => {
+                ensure_empty_payload(payload)?;
+                let channels = self.consoles.channels(serial);
+                let firmware = self.firmware.as_ref().and_then(|read| read(serial, None));
+                let mut caps = receiver_capabilities(&live, channels, firmware.as_ref());
+                let data = caps
+                    .extensions
+                    .remove(SLIMENRF_NAMESPACE)
+                    .unwrap_or_else(|| serde_json::json!({}));
+                Ok(Outcome::CustomPayload {
+                    namespace: SLIMENRF_NAMESPACE.into(),
+                    data,
+                })
+            }
+            "setAllTestMode" => {
+                let caps = receiver_capabilities(&live, (false, false), None);
+                let binary = matches!(caps.pairing, PairingCapability::FullBinary { .. });
+                if !(binary && caps.remote_tracker_commands.test_mode) {
+                    return Err(Error::Unsupported);
+                }
+                if lease == CustomCommandLease::SharedRead {
+                    return Err(Error::InvalidArgument {
+                        reason: "slimenrf setAllTestMode requires an exclusive lease".into(),
+                    });
+                }
+                let parsed: TestModePayload = parse_object_payload("setAllTestMode", payload)?;
+                let wire_command = all_test_mode_command(parsed.enabled, parsed.tps)?;
+                let reply = self.radio.send(serial, wire_command)?;
+                if reply.terminal.status != HidCmdStatus::Ok {
+                    Ok(Outcome::Accepted)
+                } else {
+                    Ok(Outcome::Complete)
+                }
+            }
+            "relayDiagnostics" => Err(Error::Unsupported),
+            _ => Err(Error::Unsupported),
+        }
     }
 
     fn forget_pairings(&self, serial: &Arc<str>, removed: Option<PairedSlotInfo>) {

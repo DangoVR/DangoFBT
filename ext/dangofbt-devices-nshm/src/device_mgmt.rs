@@ -146,20 +146,40 @@ impl Devices {
     fn inspect(&self) -> DeviceManagementSnapshot {
         let snapshot = self.engine.device_management().inspect_all();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let snapshot = self.usb.inspect(snapshot);
+        let snapshot = self
+            .usb
+            .inspect(snapshot, self.engine.device_management().coordinator());
         snapshot
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn sync_usb_aliases(&self, direct_identity: Option<&str>) {
+        let hub = self.engine.device_management();
+        let coordinator = hub.coordinator();
+        self.usb.sync_aliases(coordinator);
+        if let Some(identity) = direct_identity
+            && !self.usb.has_canonical_id(identity)
+        {
+            let snapshot = hub.inspect_all();
+            self.usb.learn_aliases_from_snapshot(&snapshot, coordinator);
+        }
     }
 
     fn execute(&self, action: DeviceAction) -> Result<DeviceActionOutcome, DeviceActionError> {
         let hub = self.engine.device_management();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let DeviceAction::Tracker {
-            target: FrozenTrackerTarget::DirectSerial { .. },
-            ..
-        } = &action
         {
-            use dangofbt_host::DeviceManagementProvider;
-            return self.usb.provider.execute(hub.coordinator(), action);
+            let direct_identity = match &action {
+                DeviceAction::Tracker {
+                    target: FrozenTrackerTarget::DirectSerial { identity, .. },
+                    ..
+                } => Some(identity.as_ref()),
+                _ => None,
+            };
+            self.sync_usb_aliases(direct_identity);
+            if direct_identity.is_some() {
+                return self.usb.execute(hub.coordinator(), action);
+            }
         }
         hub.execute(action)
     }
@@ -171,16 +191,15 @@ impl Devices {
     ) -> Result<CalibrationSessionSnapshot, DeviceActionError> {
         let hub = self.engine.device_management();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if matches!(target, FrozenTrackerTarget::DirectSerial { .. }) {
-            use dangofbt_host::SensorCalibrationProvider;
-            let mut session = self.usb.provider.calibration().start_calibration(
-                hub.coordinator(),
-                target,
-                kind,
-            )?;
-            session.session_id |= usb::SESSION_BIT;
-            self.usb.observe(&session);
-            return Ok(session);
+        {
+            let direct_identity = match &target {
+                FrozenTrackerTarget::DirectSerial { identity, .. } => Some(identity.as_ref()),
+                _ => None,
+            };
+            self.sync_usb_aliases(direct_identity);
+            if direct_identity.is_some() {
+                return self.usb.start_calibration(hub.coordinator(), target, kind);
+            }
         }
         hub.start_calibration(target, kind)
     }
@@ -421,10 +440,15 @@ impl DeviceHubSession {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         with_devices(this, move |devices| {
-            devices.usb.dump(
-                devices.engine.device_management().coordinator(),
-                device_input(target)?,
-            )
+            let target: FrozenTrackerTarget = device_input(target)?;
+            let direct_identity = match &target {
+                FrozenTrackerTarget::DirectSerial { identity, .. } => Some(identity.as_ref()),
+                _ => None,
+            };
+            devices.sync_usb_aliases(direct_identity);
+            devices
+                .usb
+                .dump(devices.engine.device_management().coordinator(), target)
         })
         .await
     }
@@ -500,13 +524,15 @@ pub(crate) mod usb {
     };
 
     use dangofbt_host::{
-        CalibrationSessionSnapshot, CapabilityAvailability, DeviceActionError as Error,
+        CalibrationSessionSnapshot, CapabilityAvailability, DeviceAction,
+        DeviceActionError as Error, DeviceActionOutcome, DeviceManagementProvider,
         DeviceManagementSnapshot, DeviceOperation, DeviceOperationCoordinator, DirectConsole,
-        DirectTracker, EngineHandle, FrozenTrackerTarget, SensorCalibrationProvider,
-        SlimeNrfProvider, TrackerCapabilities, TrackerLinkKind, UntrackedDeviceSnapshot, opendfu,
+        DirectTracker, EngineHandle, FrozenTrackerTarget, ManagedDeviceId, ReceiverControlRoutes,
+        SensorCalibrationKind, SensorCalibrationProvider, SlimeNrfProvider, TrackerCapabilities,
+        TrackerLinkKind, UntrackedDeviceSnapshot, opendfu,
         serial_console::{
             SerialConsoleManager, SerialDeviceKind, SerialLineEntry, SerialLineKind,
-            SerialPortInfo, enumerate_serial_ports,
+            SerialPortInfo, try_enumerate_serial_ports,
         },
         uf2,
     };
@@ -514,45 +540,130 @@ pub(crate) mod usb {
     // Direct sessions have their own local IDs. Keep both namespaces exact in a JS number.
     pub(super) const SESSION_BIT: u64 = 1 << 52;
 
+    type PortEnumerator = Arc<dyn Fn() -> Result<Vec<SerialPortInfo>, String> + Send + Sync>;
+
     pub(crate) struct Devices {
         pub(super) provider: SlimeNrfProvider,
         ports: Arc<Ports>,
     }
 
-    #[derive(Default)]
     struct Ports {
         inventory: Mutex<Inventory>,
         readers: Mutex<BTreeMap<Box<str>, Reader>>,
+        routes: Arc<ReceiverControlRoutes>,
+        enumerate: PortEnumerator,
+    }
+
+    impl Default for Ports {
+        fn default() -> Self {
+            Self::new(
+                Arc::new(ReceiverControlRoutes::new()),
+                Arc::new(try_enumerate_serial_ports),
+            )
+        }
+    }
+
+    impl Ports {
+        fn new(routes: Arc<ReceiverControlRoutes>, enumerate: PortEnumerator) -> Self {
+            Self {
+                inventory: Mutex::default(),
+                readers: Mutex::default(),
+                routes,
+                enumerate,
+            }
+        }
+
+        fn refresh_inventory(&self) -> Result<Vec<DirectTracker>, Error> {
+            let ports = (self.enumerate)().map_err(transport)?;
+            let routes = self.routes.snapshots();
+            let mut inventory = self.inventory.lock().expect("USB inventory");
+            inventory.reconcile_ports(ports, |serial| {
+                routes.iter().any(|route| {
+                    !route.is_direct_tracker()
+                        && !route.remote_forwarded
+                        && route.serial.trim().eq_ignore_ascii_case(serial.trim())
+                })
+            });
+            Ok(inventory.trackers.clone())
+        }
     }
 
     #[derive(Default)]
     pub(crate) struct Inventory {
         generation: u64,
         trackers: Vec<DirectTracker>,
+        canonical_ids: BTreeMap<Box<str>, Box<str>>,
+    }
+
+    fn format_hid_addr(rf_addr: [u8; 6]) -> String {
+        let [a, b, c, d, e, f] = rf_addr;
+        format!("hid:{a:02X}{b:02X}{c:02X}{d:02X}{e:02X}{f:02X}")
     }
 
     impl Devices {
         pub(super) fn new(engine: &EngineHandle) -> Arc<Self> {
-            let ports = Arc::new(Ports::default());
+            let routes = engine.hid_control_routes();
+            let ports = Arc::new(Ports::new(
+                routes.clone(),
+                Arc::new(try_enumerate_serial_ports),
+            ));
             let core = engine.core().clone();
-            let provider = SlimeNrfProvider::new(
-                engine.hid_control_routes(),
-                Arc::new(move || core.latest_overview()),
-            )
-            .with_direct_console(ports.clone());
+            let provider = SlimeNrfProvider::new(routes, Arc::new(move || core.latest_overview()))
+                .with_direct_console(ports.clone());
             Arc::new(Self { provider, ports })
+        }
+
+        pub(super) fn sync_aliases(&self, coordinator: &DeviceOperationCoordinator) {
+            self.ports
+                .inventory
+                .lock()
+                .expect("USB inventory")
+                .sync_aliases(coordinator);
+            for route in self.ports.routes.snapshots() {
+                if !route.is_direct_tracker() {
+                    continue;
+                }
+                for paired in &route.paired_trackers {
+                    coordinator.associate_tracker_identity(
+                        &route.serial,
+                        &format_hid_addr(paired.rf_addr),
+                    );
+                }
+            }
+        }
+
+        pub(super) fn has_canonical_id(&self, usb_identity: &str) -> bool {
+            self.ports
+                .inventory
+                .lock()
+                .expect("USB inventory")
+                .has_canonical_id(usb_identity)
+        }
+
+        pub(super) fn learn_aliases_from_snapshot(
+            &self,
+            snapshot: &DeviceManagementSnapshot,
+            coordinator: &DeviceOperationCoordinator,
+        ) {
+            let mut inventory = self.ports.inventory.lock().expect("USB inventory");
+            inventory.learn_from_snapshot(snapshot);
+            inventory.sync_aliases(coordinator);
         }
 
         pub(super) fn inspect(
             &self,
             mut snapshot: DeviceManagementSnapshot,
+            coordinator: &DeviceOperationCoordinator,
         ) -> DeviceManagementSnapshot {
-            let ports = enumerate_serial_ports();
-            self.ports
-                .inventory
-                .lock()
-                .expect("USB inventory")
-                .refresh(&mut snapshot, ports);
+            {
+                let mut inventory = self.ports.inventory.lock().expect("USB inventory");
+                inventory.learn_from_snapshot(&snapshot);
+                match (self.ports.enumerate)() {
+                    Ok(ports) => inventory.refresh(&mut snapshot, ports),
+                    Err(_) => inventory.apply_cached(&mut snapshot),
+                }
+            }
+            self.sync_aliases(coordinator);
             if let Ok(volumes) = uf2::discover() {
                 for volume in volumes {
                     let board = volume.board_id();
@@ -575,6 +686,31 @@ pub(crate) mod usb {
                 }
             }
             snapshot
+        }
+
+        pub(super) fn execute(
+            &self,
+            coordinator: &DeviceOperationCoordinator,
+            action: DeviceAction,
+        ) -> Result<DeviceActionOutcome, Error> {
+            self.sync_aliases(coordinator);
+            self.provider.execute(coordinator, action)
+        }
+
+        pub(super) fn start_calibration(
+            self: &Arc<Self>,
+            coordinator: &DeviceOperationCoordinator,
+            target: FrozenTrackerTarget,
+            kind: SensorCalibrationKind,
+        ) -> Result<CalibrationSessionSnapshot, Error> {
+            self.sync_aliases(coordinator);
+            let mut session =
+                self.provider
+                    .calibration()
+                    .start_calibration(coordinator, target, kind)?;
+            session.session_id |= SESSION_BIT;
+            self.observe(&session);
+            Ok(session)
         }
 
         pub(super) fn calibration(
@@ -627,6 +763,7 @@ pub(crate) mod usb {
             coordinator: &DeviceOperationCoordinator,
             target: FrozenTrackerTarget,
         ) -> Result<String, String> {
+            self.sync_aliases(coordinator);
             let result = self
                 .provider
                 .calibration()
@@ -643,7 +780,101 @@ pub(crate) mod usb {
         }
     }
 
+    fn tracker_port_identity(
+        port: SerialPortInfo,
+        mut is_local_receiver: impl FnMut(&str) -> bool,
+    ) -> Option<(Box<str>, Box<str>)> {
+        if port.kind != SerialDeviceKind::SlimeNrfTracker || port.id.starts_with("/dev/tty.") {
+            return None;
+        }
+        let serial = port.serial_number.filter(|s| !s.trim().is_empty())?;
+        if let Some((vid, pid)) = port.vid.zip(port.pid) {
+            let product = port.product.as_deref();
+            // Some CDC interfaces omit the receiver name reported by the sibling HID interface.
+            if dangofbt_protocol::hid::is_slimenrf_hid_receiver(vid, pid, product)
+                || (SerialDeviceKind::matches_receiver(vid, pid, product)
+                    && is_local_receiver(&serial))
+            {
+                return None;
+            }
+        }
+        Some((serial.into_boxed_str(), port.id.into_boxed_str()))
+    }
+
     impl Inventory {
+        fn record_canonical_id(&mut self, usb_identity: &str, persistent_id: &str) {
+            if usb_identity.trim().is_empty() || persistent_id.trim().is_empty() {
+                return;
+            }
+            self.canonical_ids.insert(
+                usb_identity.to_ascii_lowercase().into_boxed_str(),
+                persistent_id.into(),
+            );
+        }
+
+        fn has_canonical_id(&self, usb_identity: &str) -> bool {
+            self.canonical_ids
+                .contains_key(usb_identity.to_ascii_lowercase().as_str())
+        }
+
+        fn learn_from_snapshot(&mut self, snapshot: &DeviceManagementSnapshot) {
+            for row in &snapshot.trackers {
+                if let TrackerLinkKind::DirectUsb { port_id } = &row.capabilities.link {
+                    self.record_canonical_id(port_id, &row.persistent_id);
+                }
+            }
+        }
+
+        fn sync_aliases(&self, coordinator: &DeviceOperationCoordinator) {
+            for (alias, canonical) in &self.canonical_ids {
+                coordinator.associate_tracker_identity(alias, canonical);
+            }
+        }
+
+        fn apply_tracker_to_snapshot(
+            &mut self,
+            snapshot: &mut DeviceManagementSnapshot,
+            identity: Box<str>,
+            port_id: Box<str>,
+            port_gen: u64,
+            fallback_has_mag: bool,
+        ) -> DirectTracker {
+            let row = snapshot.trackers.iter_mut().find(|row| {
+                ManagedDeviceId::same_tracker_identity(&row.persistent_id, &identity)
+                    || matches!(&row.capabilities.link, TrackerLinkKind::DirectUsb { port_id }
+                        if port_id.eq_ignore_ascii_case(&identity))
+            });
+            let has_mag = row.as_ref().map_or(fallback_has_mag, |r| {
+                r.capabilities.calibrations.mag_cal != CapabilityAvailability::Unsupported
+            });
+            let capabilities = TrackerCapabilities::slime_nrf_usb_direct(port_id.clone(), has_mag);
+            let tracker = DirectTracker {
+                identity: identity.clone(),
+                port_id: port_id.clone(),
+                port_gen,
+                has_mag,
+            };
+            if let Some(row) = row {
+                self.record_canonical_id(&identity, &row.persistent_id);
+                row.capabilities = capabilities;
+                row.target = Some(FrozenTrackerTarget::DirectSerial {
+                    identity,
+                    port_id,
+                    port_gen,
+                });
+            } else {
+                snapshot
+                    .untracked_devices
+                    .push(UntrackedDeviceSnapshot::WiredUsbTracker {
+                        identity,
+                        port_id,
+                        port_gen,
+                        capabilities: Box::new(capabilities),
+                    });
+            }
+            tracker
+        }
+
         pub(crate) fn refresh(
             &mut self,
             snapshot: &mut DeviceManagementSnapshot,
@@ -651,30 +882,15 @@ pub(crate) mod usb {
         ) {
             let old = std::mem::take(&mut self.trackers);
             for port in ports {
-                if port.kind != SerialDeviceKind::SlimeNrfTracker
-                    || port.id.starts_with("/dev/tty.")
-                {
-                    continue;
-                }
-                let Some(serial) = port.serial_number.filter(|s| !s.trim().is_empty()) else {
+                let Some((identity, port_id)) = tracker_port_identity(port, |serial| {
+                    snapshot.receivers.iter().any(|receiver| {
+                        receiver.online
+                            && !receiver.capabilities.channels.remote_forwarded
+                            && receiver.serial.trim().eq_ignore_ascii_case(serial.trim())
+                    })
+                }) else {
                     continue;
                 };
-                if let Some((vid, pid)) = port.vid.zip(port.pid) {
-                    let product = port.product.as_deref();
-                    // Some CDC interfaces omit the receiver name reported by the sibling HID interface.
-                    if dangofbt_protocol::hid::is_slimenrf_hid_receiver(vid, pid, product)
-                        || (SerialDeviceKind::matches_receiver(vid, pid, product)
-                            && snapshot.receivers.iter().any(|receiver| {
-                                receiver.online
-                                    && !receiver.capabilities.channels.remote_forwarded
-                                    && receiver.serial.trim().eq_ignore_ascii_case(&serial)
-                            }))
-                    {
-                        continue;
-                    }
-                }
-                let identity = serial.into_boxed_str();
-                let port_id = port.id.into_boxed_str();
                 let port_gen = old
                     .iter()
                     .find(|p| p.port_id == port_id && p.identity == identity)
@@ -685,39 +901,53 @@ pub(crate) mod usb {
                         },
                         |p| p.port_gen,
                     );
-                let row = snapshot.trackers.iter_mut().find(|row| {
-                    row.persistent_id.eq_ignore_ascii_case(&identity)
-                        || matches!(&row.capabilities.link, TrackerLinkKind::DirectUsb { port_id }
-                            if port_id.eq_ignore_ascii_case(&identity))
-                });
-                let has_mag = row.as_ref().is_some_and(|r| {
-                    r.capabilities.calibrations.mag_cal != CapabilityAvailability::Unsupported
-                });
-                let capabilities =
-                    TrackerCapabilities::slime_nrf_usb_direct(port_id.clone(), has_mag);
+                let tracker =
+                    self.apply_tracker_to_snapshot(snapshot, identity, port_id, port_gen, false);
+                self.trackers.push(tracker);
+            }
+        }
+
+        fn apply_cached(&mut self, snapshot: &mut DeviceManagementSnapshot) {
+            let cached = std::mem::take(&mut self.trackers);
+            for tracker in cached {
+                let updated = self.apply_tracker_to_snapshot(
+                    snapshot,
+                    tracker.identity,
+                    tracker.port_id,
+                    tracker.port_gen,
+                    tracker.has_mag,
+                );
+                self.trackers.push(updated);
+            }
+        }
+
+        fn reconcile_ports(
+            &mut self,
+            ports: Vec<SerialPortInfo>,
+            mut is_local_receiver: impl FnMut(&str) -> bool,
+        ) {
+            let old = std::mem::take(&mut self.trackers);
+            for port in ports {
+                let Some((identity, port_id)) = tracker_port_identity(port, &mut is_local_receiver)
+                else {
+                    continue;
+                };
+                let (port_gen, has_mag) = match old
+                    .iter()
+                    .find(|p| p.port_id == port_id && p.identity == identity)
+                {
+                    Some(prev) => (prev.port_gen, prev.has_mag),
+                    None => {
+                        self.generation += 1;
+                        (self.generation, false)
+                    }
+                };
                 self.trackers.push(DirectTracker {
-                    identity: identity.clone(),
-                    port_id: port_id.clone(),
+                    identity,
+                    port_id,
                     port_gen,
                     has_mag,
                 });
-                if let Some(row) = row {
-                    row.capabilities = capabilities;
-                    row.target = Some(FrozenTrackerTarget::DirectSerial {
-                        identity,
-                        port_id,
-                        port_gen,
-                    });
-                } else {
-                    snapshot
-                        .untracked_devices
-                        .push(UntrackedDeviceSnapshot::WiredUsbTracker {
-                            identity,
-                            port_id,
-                            port_gen,
-                            capabilities: Box::new(capabilities),
-                        });
-                }
             }
         }
     }
@@ -755,11 +985,19 @@ pub(crate) mod usb {
 
     impl DirectConsole for Ports {
         fn trackers(&self) -> Vec<DirectTracker> {
-            self.inventory
-                .lock()
-                .expect("USB inventory")
-                .trackers
-                .clone()
+            match self.refresh_inventory() {
+                Ok(trackers) => trackers,
+                Err(_) => self
+                    .inventory
+                    .lock()
+                    .expect("USB inventory")
+                    .trackers
+                    .clone(),
+            }
+        }
+
+        fn try_trackers(&self) -> Result<Vec<DirectTracker>, Error> {
+            self.refresh_inventory()
         }
 
         fn send_line(
@@ -779,7 +1017,7 @@ pub(crate) mod usb {
             if opened.kind != SerialDeviceKind::SlimeNrfTracker
                 || opened.serial_number.as_deref() != Some(&tracker.identity)
                 || !self
-                    .trackers()
+                    .try_trackers()?
                     .iter()
                     .any(|p| p.port_id == *port && p.port_gen == tracker.port_gen)
             {
@@ -1000,6 +1238,586 @@ pub(crate) mod usb {
                 }
                 assert!(devices.ports.readers.lock().unwrap().is_empty());
                 assert_eq!(released.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+            }
+        }
+
+        #[test]
+        fn direct_serial_custom_commands_enforce_leases_and_dispatch_through_usb_provider() {
+            use dangofbt_host::{
+                CustomCommandLease, DeviceAction, DeviceActionOutcome, DeviceManagementProvider,
+                TrackerAction,
+            };
+            use serde_json::json;
+
+            #[derive(Default)]
+            struct RecordingConsole(Mutex<Vec<String>>);
+
+            impl DirectConsole for RecordingConsole {
+                fn trackers(&self) -> Vec<DirectTracker> {
+                    vec![DirectTracker {
+                        port_id: "COM7".into(),
+                        identity: "imu".into(),
+                        port_gen: 1,
+                        has_mag: true,
+                    }]
+                }
+
+                fn send_line(
+                    &self,
+                    tracker: &DirectTracker,
+                    line: &str,
+                ) -> Result<mpsc::Receiver<String>, Error> {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push(format!("{}:{line}", tracker.port_id));
+                    Ok(mpsc::channel().1)
+                }
+            }
+
+            let console = Arc::new(RecordingConsole::default());
+            let provider = SlimeNrfProvider::new(
+                Arc::new(ReceiverControlRoutes::new()),
+                Arc::new(|| unreachable!()),
+            )
+            .with_direct_console(console.clone());
+            let devices = Devices {
+                provider,
+                ports: Arc::default(),
+            };
+            let coordinator = DeviceOperationCoordinator::new();
+            let target = FrozenTrackerTarget::DirectSerial {
+                port_id: "COM7".into(),
+                identity: "imu".into(),
+                port_gen: 1,
+            };
+            let exec = |namespace: &str, command: &str, lease, payload| {
+                devices.provider.execute(
+                    &coordinator,
+                    DeviceAction::Tracker {
+                        target: target.clone(),
+                        action: TrackerAction::Custom {
+                            namespace: namespace.into(),
+                            command: command.into(),
+                            lease,
+                            payload,
+                        },
+                    },
+                )
+            };
+
+            // SharedRead capabilities query coexists with another SharedRead without serial I/O.
+            let shared = coordinator
+                .try_acquire_tracker_custom(&target, CustomCommandLease::SharedRead)
+                .unwrap();
+            assert_eq!(
+                exec(
+                    "slimenrf",
+                    "capabilities",
+                    CustomCommandLease::SharedRead,
+                    json!(null),
+                ),
+                Ok(DeviceActionOutcome::CustomPayload {
+                    namespace: "slimenrf".into(),
+                    data: json!({
+                        "family": "slimeNrfUsbDirect",
+                        "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                        "meow": true,
+                        "setTdma": true,
+                        "setTestMode": true,
+                        "setTestModeTps": false,
+                        "setTcal": true,
+                    }),
+                })
+            );
+            assert!(console.0.lock().unwrap().is_empty());
+            drop(shared);
+
+            // Active WiredCalibration blocks both SharedRead and ExclusiveControl.
+            let cal = coordinator
+                .try_acquire_tracker(&target, DeviceOperation::WiredCalibration)
+                .unwrap();
+            assert_eq!(
+                exec(
+                    "slimenrf",
+                    "capabilities",
+                    CustomCommandLease::SharedRead,
+                    json!({}),
+                ),
+                Err(Error::Busy {
+                    operation: DeviceOperation::WiredCalibration,
+                })
+            );
+            assert_eq!(
+                exec(
+                    "slimenrf",
+                    "meow",
+                    CustomCommandLease::ExclusiveControl,
+                    json!({}),
+                ),
+                Err(Error::Busy {
+                    operation: DeviceOperation::WiredCalibration,
+                })
+            );
+            drop(cal);
+
+            // Reject foreign namespace, SharedRead on mutations, and malformed payloads.
+            assert_eq!(
+                exec(
+                    "other",
+                    "capabilities",
+                    CustomCommandLease::SharedRead,
+                    json!({}),
+                ),
+                Err(Error::Unsupported)
+            );
+            assert!(matches!(
+                exec(
+                    "slimenrf",
+                    "setTdma",
+                    CustomCommandLease::SharedRead,
+                    json!({"enabled": true}),
+                ),
+                Err(Error::InvalidArgument { .. })
+            ));
+            assert!(matches!(
+                exec(
+                    "slimenrf",
+                    "setTcal",
+                    CustomCommandLease::ExclusiveControl,
+                    json!({"setting": "onBoot", "enabled": true, "extra": 1}),
+                ),
+                Err(Error::InvalidArgument { .. })
+            ));
+
+            // Valid mutating custom commands dispatch through the direct serial console.
+            for (cmd, payload) in [
+                ("meow", json!({})),
+                ("setTdma", json!({"enabled": true})),
+                ("setTestMode", json!({"enabled": true})),
+                ("setTestMode", json!({"enabled": false})),
+                (
+                    "setTcal",
+                    json!({"setting": "compensation", "enabled": true}),
+                ),
+            ] {
+                assert_eq!(
+                    exec(
+                        "slimenrf",
+                        cmd,
+                        CustomCommandLease::ExclusiveControl,
+                        payload
+                    ),
+                    Ok(DeviceActionOutcome::Dispatched)
+                );
+            }
+            assert_eq!(
+                *console.0.lock().unwrap(),
+                [
+                    "COM7:meow",
+                    "COM7:tdma on",
+                    "COM7:test on",
+                    "COM7:test off",
+                    "COM7:tcal on",
+                ]
+            );
+        }
+
+        #[test]
+        fn direct_usb_capabilities_revalidates_disconnect_and_port_replacement_under_lease() {
+            use dangofbt_host::{
+                CustomCommandLease, DeviceAction, DeviceActionOutcome, DeviceManagementProvider,
+                TrackerAction,
+            };
+            use serde_json::json;
+
+            let serial_port = |id: &str, serial: &str| SerialPortInfo {
+                id: id.into(),
+                label: "Tracker".into(),
+                vid: Some(0x1209),
+                pid: Some(0x7692),
+                serial_number: Some(serial.into()),
+                product: None,
+                kind: SerialDeviceKind::SlimeNrfTracker,
+                commands: vec![],
+            };
+
+            let live_ports = Arc::new(Mutex::new(vec![serial_port("COM7", "AA:BB:CC:DD:EE:FF")]));
+            let enumerator_ports = Arc::clone(&live_ports);
+            let routes = Arc::new(ReceiverControlRoutes::new());
+            let ports = Arc::new(Ports::new(
+                routes.clone(),
+                Arc::new(move || Ok(enumerator_ports.lock().unwrap().clone())),
+            ));
+            let provider = SlimeNrfProvider::new(routes, Arc::new(|| unreachable!()))
+                .with_direct_console(ports.clone());
+            let devices = Devices { provider, ports };
+            let coordinator = DeviceOperationCoordinator::new();
+
+            let mut snapshot = DeviceManagementSnapshot::default();
+            devices
+                .ports
+                .inventory
+                .lock()
+                .unwrap()
+                .refresh(&mut snapshot, live_ports.lock().unwrap().clone());
+            let UntrackedDeviceSnapshot::WiredUsbTracker {
+                identity,
+                port_id,
+                port_gen,
+                ..
+            } = &snapshot.untracked_devices[0]
+            else {
+                panic!("expected wired USB tracker");
+            };
+            let target = FrozenTrackerTarget::DirectSerial {
+                port_id: port_id.clone(),
+                port_gen: *port_gen,
+                identity: identity.clone(),
+            };
+            let capabilities = |target: FrozenTrackerTarget| {
+                devices.provider.execute(
+                    &coordinator,
+                    DeviceAction::Tracker {
+                        target,
+                        action: TrackerAction::Custom {
+                            namespace: "slimenrf".into(),
+                            command: "capabilities".into(),
+                            lease: CustomCommandLease::SharedRead,
+                            payload: json!(null),
+                        },
+                    },
+                )
+            };
+
+            assert!(matches!(
+                capabilities(target.clone()),
+                Ok(DeviceActionOutcome::CustomPayload { .. })
+            ));
+
+            // Disconnect without calling inspect(): capabilities must revalidate and report NotConnected.
+            live_ports.lock().unwrap().clear();
+            assert_eq!(capabilities(target.clone()), Err(Error::NotConnected));
+
+            // Reconnect the same tracker without calling inspect(): generation bumped -> TargetChanged.
+            *live_ports.lock().unwrap() = vec![serial_port("COM7", "AA:BB:CC:DD:EE:FF")];
+            assert_eq!(capabilities(target.clone()), Err(Error::TargetChanged));
+            let reconnected = FrozenTrackerTarget::DirectSerial {
+                port_id: "COM7".into(),
+                port_gen: *port_gen + 1,
+                identity: "AA:BB:CC:DD:EE:FF".into(),
+            };
+            assert!(matches!(
+                capabilities(reconnected.clone()),
+                Ok(DeviceActionOutcome::CustomPayload { .. })
+            ));
+
+            // Replace the tracker on the same COM port without calling inspect(): TargetChanged.
+            *live_ports.lock().unwrap() = vec![serial_port("COM7", "11:22:33:44:55:66")];
+            assert_eq!(capabilities(reconnected), Err(Error::TargetChanged));
+
+            // Lease check precedes fresh enumeration: an active wireless lease on the same physical
+            // tracker returns Busy even if the USB port is now gone.
+            let replacement = FrozenTrackerTarget::DirectSerial {
+                port_id: "COM7".into(),
+                port_gen: *port_gen + 2,
+                identity: "11:22:33:44:55:66".into(),
+            };
+            let wireless = FrozenTrackerTarget::Wireless {
+                receiver_serial: "rx".into(),
+                slot: 1,
+                rf_addr: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66],
+                persistent_id: "11:22:33:44:55:66".into(),
+            };
+            let held = coordinator
+                .try_acquire_tracker(&wireless, DeviceOperation::WirelessCalibration)
+                .unwrap();
+            live_ports.lock().unwrap().clear();
+            assert_eq!(
+                capabilities(replacement),
+                Err(Error::Busy {
+                    operation: DeviceOperation::WirelessCalibration,
+                })
+            );
+            drop(held);
+        }
+
+        #[test]
+        fn transient_serial_discovery_error_preserves_port_generation_and_reports_transport() {
+            use dangofbt_host::{
+                CustomCommandLease, DeviceAction, DeviceActionOutcome, TrackerAction,
+            };
+            use serde_json::json;
+
+            let serial_port = |id: &str, serial: &str| SerialPortInfo {
+                id: id.into(),
+                label: "Tracker".into(),
+                vid: Some(0x1209),
+                pid: Some(0x7692),
+                serial_number: Some(serial.into()),
+                product: None,
+                kind: SerialDeviceKind::SlimeNrfTracker,
+                commands: vec![],
+            };
+
+            let state: Arc<Mutex<Result<Vec<SerialPortInfo>, String>>> =
+                Arc::new(Mutex::new(Ok(vec![serial_port("COM7", "010203040506")])));
+            let read_state = Arc::clone(&state);
+            let routes = Arc::new(ReceiverControlRoutes::new());
+            let ports = Arc::new(Ports::new(
+                routes.clone(),
+                Arc::new(move || read_state.lock().unwrap().clone()),
+            ));
+            let provider = SlimeNrfProvider::new(routes, Arc::new(|| unreachable!()))
+                .with_direct_console(ports.clone());
+            let devices = Devices { provider, ports };
+            let coordinator = DeviceOperationCoordinator::new();
+
+            let initial = devices.inspect(DeviceManagementSnapshot::default(), &coordinator);
+            let UntrackedDeviceSnapshot::WiredUsbTracker {
+                identity,
+                port_id,
+                port_gen,
+                ..
+            } = &initial.untracked_devices[0]
+            else {
+                panic!("expected wired USB tracker");
+            };
+            let target = FrozenTrackerTarget::DirectSerial {
+                port_id: port_id.clone(),
+                port_gen: *port_gen,
+                identity: identity.clone(),
+            };
+            let capabilities = |target: FrozenTrackerTarget| {
+                devices.execute(
+                    &coordinator,
+                    DeviceAction::Tracker {
+                        target,
+                        action: TrackerAction::Custom {
+                            namespace: "slimenrf".into(),
+                            command: "capabilities".into(),
+                            lease: CustomCommandLease::SharedRead,
+                            payload: json!(null),
+                        },
+                    },
+                )
+            };
+
+            assert!(matches!(
+                capabilities(target.clone()),
+                Ok(DeviceActionOutcome::CustomPayload { .. })
+            ));
+
+            // Inject transient OS discovery failure: inspect preserves cached port_gen,
+            // DirectConsole::trackers preserves cached state, and capabilities returns Transport.
+            *state.lock().unwrap() = Err("udev busy".into());
+            let during_err = devices.inspect(DeviceManagementSnapshot::default(), &coordinator);
+            assert!(matches!(
+                during_err.untracked_devices.as_slice(),
+                [UntrackedDeviceSnapshot::WiredUsbTracker {
+                    port_id: cached_port,
+                    port_gen: cached_gen,
+                    ..
+                }] if cached_port == port_id && *cached_gen == *port_gen
+            ));
+            assert_eq!(devices.ports.trackers().len(), 1);
+            assert_eq!(devices.ports.trackers()[0].port_gen, *port_gen);
+            assert_eq!(
+                capabilities(target.clone()),
+                Err(Error::Transport {
+                    reason: "udev busy".into(),
+                })
+            );
+
+            // Recovery restores normal enumeration with the original port_gen intact.
+            *state.lock().unwrap() = Ok(vec![serial_port("COM7", "010203040506")]);
+            let recovered = devices.inspect(DeviceManagementSnapshot::default(), &coordinator);
+            assert!(matches!(
+                recovered.untracked_devices.as_slice(),
+                [UntrackedDeviceSnapshot::WiredUsbTracker {
+                    port_id: recovered_port,
+                    port_gen: recovered_gen,
+                    ..
+                }] if recovered_port == port_id && *recovered_gen == *port_gen
+            ));
+            assert!(matches!(
+                capabilities(target.clone()),
+                Ok(DeviceActionOutcome::CustomPayload { .. })
+            ));
+
+            // Moving the same USB tracker to another COM port reports TargetChanged, not NotConnected.
+            *state.lock().unwrap() = Ok(vec![serial_port("COM8", "010203040506")]);
+            assert_eq!(capabilities(target), Err(Error::TargetChanged));
+        }
+
+        #[test]
+        fn cross_route_leases_exclude_wireless_and_usb_for_hid_bare_and_associated_serials() {
+            use dangofbt_host::{
+                CustomCommandLease, DeviceAction, TrackerAction, TrackerManagementSnapshot,
+            };
+            use serde_json::json;
+
+            let serial_port = |id: &str, serial: &str| SerialPortInfo {
+                id: id.into(),
+                label: "Tracker".into(),
+                vid: Some(0x1209),
+                pid: Some(0x7692),
+                serial_number: Some(serial.into()),
+                product: None,
+                kind: SerialDeviceKind::SlimeNrfTracker,
+                commands: vec![],
+            };
+
+            let live_ports = Arc::new(Mutex::new(vec![
+                serial_port("COM7", "010203040506"),
+                serial_port("COM8", "USB-SERIAL-ASSOC"),
+            ]));
+            let read_ports = Arc::clone(&live_ports);
+            let routes = Arc::new(ReceiverControlRoutes::new());
+            let ports = Arc::new(Ports::new(
+                routes.clone(),
+                Arc::new(move || Ok(read_ports.lock().unwrap().clone())),
+            ));
+            let provider = SlimeNrfProvider::new(routes, Arc::new(|| unreachable!()))
+                .with_direct_console(ports.clone());
+            let devices = Arc::new(Devices { provider, ports });
+            let coordinator = DeviceOperationCoordinator::new();
+
+            let bare_radio = FrozenTrackerTarget::Wireless {
+                receiver_serial: "rx".into(),
+                slot: 1,
+                rf_addr: [1, 2, 3, 4, 5, 6],
+                persistent_id: "hid:010203040506".into(),
+            };
+            let assoc_radio = FrozenTrackerTarget::Wireless {
+                receiver_serial: "rx".into(),
+                slot: 2,
+                rf_addr: [0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f],
+                persistent_id: "hid:0A0B0C0D0E0F".into(),
+            };
+
+            let snapshot = DeviceManagementSnapshot {
+                trackers: vec![
+                    TrackerManagementSnapshot {
+                        persistent_id: "hid:010203040506".into(),
+                        online: true,
+                        firmware_version: None,
+                        battery_pct: None,
+                        rssi_dbm: None,
+                        mag_enabled: None,
+                        capabilities: TrackerCapabilities::slime_nrf_usb_hid_only(
+                            "010203040506",
+                            true,
+                        ),
+                        target: None,
+                    },
+                    TrackerManagementSnapshot {
+                        persistent_id: "hid:0A0B0C0D0E0F".into(),
+                        online: true,
+                        firmware_version: None,
+                        battery_pct: None,
+                        rssi_dbm: None,
+                        mag_enabled: None,
+                        capabilities: TrackerCapabilities::slime_nrf_usb_hid_only(
+                            "USB-SERIAL-ASSOC",
+                            true,
+                        ),
+                        target: None,
+                    },
+                ],
+                ..Default::default()
+            };
+            let merged = devices.inspect(snapshot, &coordinator);
+            let bare_direct = merged.trackers[0].target.clone().unwrap();
+            let assoc_direct = merged.trackers[1].target.clone().unwrap();
+            // USB targets retain the physical USB serial for CDC port verification.
+            assert!(matches!(
+                &bare_direct,
+                FrozenTrackerTarget::DirectSerial { identity, port_id, .. }
+                    if &**identity == "010203040506" && &**port_id == "COM7"
+            ));
+            assert!(matches!(
+                &assoc_direct,
+                FrozenTrackerTarget::DirectSerial { identity, port_id, .. }
+                    if &**identity == "USB-SERIAL-ASSOC" && &**port_id == "COM8"
+            ));
+
+            let exec_custom = |target: &FrozenTrackerTarget, command: &str, lease| {
+                devices.execute(
+                    &coordinator,
+                    DeviceAction::Tracker {
+                        target: target.clone(),
+                        action: TrackerAction::Custom {
+                            namespace: "slimenrf".into(),
+                            command: command.into(),
+                            lease,
+                            payload: json!(null),
+                        },
+                    },
+                )
+            };
+
+            for (radio_target, direct_target) in
+                [(&bare_radio, &bare_direct), (&assoc_radio, &assoc_direct)]
+            {
+                // Wireless OTA / calibration blocks direct USB custom commands and T-Cal dump.
+                for op in [
+                    DeviceOperation::WirelessCalibration,
+                    DeviceOperation::WirelessOta,
+                ] {
+                    let held = coordinator.try_acquire_tracker(radio_target, op).unwrap();
+                    assert_eq!(
+                        exec_custom(
+                            direct_target,
+                            "capabilities",
+                            CustomCommandLease::SharedRead
+                        ),
+                        Err(Error::Busy { operation: op })
+                    );
+                    assert_eq!(
+                        exec_custom(direct_target, "meow", CustomCommandLease::ExclusiveControl),
+                        Err(Error::Busy { operation: op })
+                    );
+                    assert_eq!(
+                        devices.start_calibration(
+                            &coordinator,
+                            direct_target.clone(),
+                            SensorCalibrationKind::GyroZro,
+                        ),
+                        Err(Error::Busy { operation: op })
+                    );
+                    assert!(
+                        devices
+                            .dump(&coordinator, direct_target.clone())
+                            .is_err_and(|msg| msg.contains("busy"))
+                    );
+                    drop(held);
+                }
+
+                // Direct USB calibration blocks wireless custom commands.
+                let wired = coordinator
+                    .try_acquire_tracker(direct_target, DeviceOperation::WiredCalibration)
+                    .unwrap();
+                assert_eq!(
+                    coordinator
+                        .try_acquire_tracker_custom(radio_target, CustomCommandLease::SharedRead)
+                        .unwrap_err(),
+                    Error::Busy {
+                        operation: DeviceOperation::WiredCalibration,
+                    }
+                );
+                assert_eq!(
+                    coordinator
+                        .try_acquire_tracker_custom(
+                            radio_target,
+                            CustomCommandLease::ExclusiveControl,
+                        )
+                        .unwrap_err(),
+                    Error::Busy {
+                        operation: DeviceOperation::WiredCalibration,
+                    }
+                );
+                drop(wired);
             }
         }
     }

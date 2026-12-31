@@ -1,17 +1,16 @@
 /**
- * Minimal DangoFBT extension template (Host API 1.2).
+ * Minimal DangoFBT extension template (Host API 2.0).
  *
  * Copy this folder, update `id` / `name` in `nsh.json`, then test live with:
  *   nsh run . --extension /path/to/your-plugin
  *
  * NSH component functions run once (SolidJS-style reactivity): always read
- * signals and `host.store.*()` getters inside JSX expressions or getter
- * functions, never capture them once in a top-level `const`.
+ * signals and `host.store.*()` / `host.i18n.t(...)` getters inside JSX
+ * expressions or getter functions, never capture them once in a top-level `const`.
  * Return a cleanup function from `activate(host)` so hot-upgrade, disable,
- * and uninstall tear down every registered page and panel cleanly.
+ * and uninstall tear down every registered slot and catalog cleanly.
  */
 import { Storage, Text, View, signal } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import type { DangoFbtPluginApi, PluginDongleContext, PluginTrackerContext } from "./host";
 import manifest from "./nsh.json";
 
@@ -21,28 +20,39 @@ const ENABLED_KEY = `${PLUGIN_ID}.enabled`;
 
 function isSupportedApi(version: string): boolean {
   const [major = 0, minor = 0] = version.split(".").map((part) => Number.parseInt(part, 10));
-  return major === 1 && minor >= 1;
-}
-
-function ActionButton(props: { readonly label: string; readonly onPress: () => void }) {
-  return (
-    <BaseButton
-      onPress={props.onPress}
-      class="items-center justify-center rounded-md bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80"
-    >
-      <Text class="text-sm font-medium text-primary-foreground">{props.label}</Text>
-    </BaseButton>
-  );
+  return major === 2 && minor >= 0;
 }
 
 export default function activate(host: DangoFbtPluginApi) {
   if (!isSupportedApi(host.apiVersion)) {
-    throw new Error(`${PLUGIN_ID}: requires DangoFBT plugin API >= 1.1 (got ${host.apiVersion})`);
+    throw new Error(`${PLUGIN_ID}: requires DangoFBT plugin API >= 2.0 (got ${host.apiVersion})`);
   }
 
+  const { Button } = host.ui;
   const enabled = signal(true);
-  const label = (en: string, zh: string) => () =>
-    host.store.locale().toLowerCase().startsWith("zh") ? zh : en;
+
+  const disposeCatalog = host.i18n.registerCatalog(PLUGIN_ID, {
+    en: {
+      "example.trackers": "Trackers: { $count }",
+      "example.receivers": "Receivers: { $count }",
+      "example.enabled": "Enabled",
+      "example.disabled": "Disabled",
+      "example.stored_state": "Stored state: { $state }",
+      "example.toggle": "Toggle state",
+      "example.quick_title": "Example Plugin: Toggle state",
+      "example.quick_desc": "Switch the Example Plugin enabled state",
+    },
+    "zh-Hans": {
+      "example.trackers": "追踪器数：{ $count }",
+      "example.receivers": "接收器数：{ $count }",
+      "example.enabled": "已启用",
+      "example.disabled": "已禁用",
+      "example.stored_state": "保存的状态：{ $state }",
+      "example.toggle": "切换状态",
+      "example.quick_title": "示例插件：切换状态",
+      "example.quick_desc": "切换示例插件的启用状态",
+    },
+  });
 
   void Storage.getItem(ENABLED_KEY).then((raw) => {
     if (raw === "false") enabled.set(false);
@@ -55,6 +65,7 @@ export default function activate(host: DangoFbtPluginApi) {
   };
 
   const disposers = [
+    disposeCatalog,
     host.registerNavPage({
       id: `${PLUGIN_ID}.main`,
       pluginId: PLUGIN_ID,
@@ -64,16 +75,16 @@ export default function activate(host: DangoFbtPluginApi) {
       render: () => (
         <View class="flex-col gap-3">
           <Text class="text-sm text-foreground">
-            {label("Trackers", "追踪器数")()}: {host.store.trackerKeys().length}
+            {host.i18n.t("example.trackers", { count: host.store.trackerKeys().length })}
           </Text>
           <Text class="text-sm text-muted-foreground">
-            {label("Receivers", "接收器数")()}: {host.store.dongles().length}
+            {host.i18n.t("example.receivers", { count: host.store.dongles().length })}
           </Text>
           <Text class="text-sm text-muted-foreground">
-            {enabled() ? label("Enabled", "已启用")() : label("Disabled", "已禁用")()}
+            {host.i18n.t(enabled() ? "example.enabled" : "example.disabled")}
           </Text>
           <View class="flex-row">
-            <ActionButton label={label("Toggle state", "切换状态")()} onPress={toggle} />
+            <Button variant="primary" size="sm" label={host.i18n.t("example.toggle")} onPress={toggle} />
           </View>
         </View>
       ),
@@ -85,10 +96,10 @@ export default function activate(host: DangoFbtPluginApi) {
       render: () => (
         <View class="flex-col gap-2">
           <Text class="text-sm text-muted-foreground">
-            {label("Stored state", "保存的状态")()}: {enabled() ? "on" : "off"}
+            {host.i18n.t("example.stored_state", { state: enabled() ? "on" : "off" })}
           </Text>
           <View class="flex-row">
-            <ActionButton label={label("Toggle state", "切换状态")()} onPress={toggle} />
+            <Button variant="primary" size="sm" label={host.i18n.t("example.toggle")} onPress={toggle} />
           </View>
         </View>
       ),
@@ -113,6 +124,14 @@ export default function activate(host: DangoFbtPluginApi) {
           {tracker.connected ? "connected" : "disconnected"})
         </Text>
       ),
+    }),
+    host.registerQuickCommand({
+      id: `${PLUGIN_ID}.toggle`,
+      pluginId: PLUGIN_ID,
+      title: () => host.i18n.t("example.quick_title"),
+      description: () => host.i18n.t("example.quick_desc"),
+      keywords: ["example", "plugin", "toggle"],
+      onSelect: toggle,
     }),
   ];
 

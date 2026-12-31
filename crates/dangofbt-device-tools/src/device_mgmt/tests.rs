@@ -5,12 +5,12 @@ use dangofbt_domain::{
 };
 use dangofbt_host_core::{
     BootloaderDeviceKind, CalibrationResetScope, CalibrationStage,
-    CapabilityAvailability as Availability, ChannelCapability, ChannelScope, DeviceAction,
-    DeviceActionError as Error, DeviceActionOutcome as Outcome, DeviceManagementProvider,
-    DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget, HidTapDevice,
-    PairingCapability, PairingSessionSnapshot, ProtocolFamily, ReceiverAction, ReceiverActions,
-    ReceiverUpdateSupport, RemoteTrackerCommands, SensorCalibrationKind, TcalSetting,
-    TrackerAction, TrackerDebugSupport, TrackerDfuMode, TrackerLinkKind, TrackerPower,
+    CapabilityAvailability as Availability, ChannelCapability, ChannelScope, CustomCommandLease,
+    DeviceAction, DeviceActionError as Error, DeviceActionOutcome as Outcome,
+    DeviceManagementProvider, DeviceOperation, DeviceOperationCoordinator, FrozenTrackerTarget,
+    HidTapDevice, PairingCapability, PairingSessionSnapshot, ProtocolFamily, ReceiverAction,
+    ReceiverActions, ReceiverUpdateSupport, RemoteTrackerCommands, SensorCalibrationKind,
+    TcalSetting, TrackerAction, TrackerDebugSupport, TrackerDfuMode, TrackerLinkKind, TrackerPower,
     TrackerResets, UntrackedDeviceSnapshot,
 };
 use dangofbt_protocol::FirmwareInfo;
@@ -508,6 +508,7 @@ fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
     assert_eq!(row.capabilities.family, ProtocolFamily::SlimeNrfUsbDirect);
     assert!(row.target.is_none() && !row.capabilities.identify && !row.capabilities.unpair);
     assert_eq!(row.capabilities.debug, TrackerDebugSupport::default());
+    assert!(row.capabilities.extensions.is_empty());
     assert_eq!(
         row.capabilities.firmware_update.uf2,
         Availability::Available
@@ -529,6 +530,18 @@ fn direct_hid_is_not_a_receiver_and_cdc_generation_is_frozen() {
             tdma: true,
             meow: true,
         }
+    );
+    assert_eq!(
+        row.capabilities.extensions.get("slimenrf"),
+        Some(&serde_json::json!({
+            "family": "slimeNrfUsbDirect",
+            "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+            "meow": true,
+            "setTdma": true,
+            "setTestMode": true,
+            "setTestModeTps": false,
+            "setTcal": true,
+        }))
     );
     assert_eq!(
         row.capabilities.calibrations.accel_18pose,
@@ -1685,4 +1698,1379 @@ fn hub_merges_provider_inventories_and_keeps_session_routes_after_disconnect() {
             .write_receipt
     );
     assert!(hub.calibration_session(0).is_err());
+}
+
+#[test]
+fn receiver_custom_slimenrf_commands_enforce_leases_validation_and_wire_parity() {
+    use serde_json::json;
+
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let exec = |namespace: &str, command: &str, lease, payload| {
+        provider.execute(
+            &coordinator,
+            receiver(ReceiverAction::Custom {
+                namespace: namespace.into(),
+                command: command.into(),
+                lease,
+                payload,
+            }),
+        )
+    };
+
+    // Foreign namespace, relayDiagnostics, and unknown slimenrf commands are Unsupported.
+    assert_eq!(
+        exec(
+            "other",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null)
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "relayDiagnostics",
+            CustomCommandLease::ExclusiveControl,
+            json!({})
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "unknownCmd",
+            CustomCommandLease::SharedRead,
+            json!({})
+        ),
+        Err(Error::Unsupported)
+    );
+
+    // capabilities accepts null or empty object, coexists with SharedRead, rejects non-empty payload.
+    let expected_caps = json!({
+        "family": "slimeNrfCustom",
+        "commands": ["capabilities", "setAllTestMode"],
+        "setAllTestMode": true,
+        "relayDiagnostics": false,
+    });
+    let shared_hold = coordinator
+        .try_acquire_receiver_custom("rx", CustomCommandLease::SharedRead)
+        .unwrap();
+    for payload in [json!(null), json!({})] {
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "capabilities",
+                CustomCommandLease::SharedRead,
+                payload
+            ),
+            Ok(Outcome::CustomPayload {
+                namespace: "slimenrf".into(),
+                data: expected_caps.clone(),
+            })
+        );
+    }
+    assert!(matches!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({"unexpected": 1})
+        ),
+        Err(Error::InvalidArgument { .. })
+    ));
+    // Exclusive mutating command is blocked while SharedRead is held.
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true})
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::DeviceAction,
+        })
+    );
+    drop(shared_hold);
+
+    // Active OTA or calibration blocks both SharedRead and ExclusiveControl with its operation.
+    for op in [
+        DeviceOperation::WirelessOta,
+        DeviceOperation::WirelessCalibration,
+    ] {
+        let held = coordinator.try_acquire_receiver("rx", op).unwrap();
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "capabilities",
+                CustomCommandLease::SharedRead,
+                json!(null)
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "setAllTestMode",
+                CustomCommandLease::ExclusiveControl,
+                json!({"enabled": true})
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        // Lease exclusion precedes range validation (matching typed SetAllTestMode).
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "setAllTestMode",
+                CustomCommandLease::ExclusiveControl,
+                json!({"enabled": true, "tps": 1001})
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        drop(held);
+    }
+
+    // Mutating setAllTestMode rejects SharedRead and malformed payloads without writing to radio.
+    assert!(matches!(
+        exec(
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::SharedRead,
+            json!({"enabled": true})
+        ),
+        Err(Error::InvalidArgument { .. })
+    ));
+    for bad in [
+        json!(null),
+        json!([]),
+        json!([true]),
+        json!([true, 250]),
+        json!([false]),
+        json!({}),
+        json!({"enabled": "yes"}),
+        json!({"enabled": true, "extra": 1}),
+        json!({"enabled": true, "tps": "250"}),
+        json!({"enabled": true, "tps": 1001}),
+    ] {
+        assert!(matches!(
+            exec(
+                "slimenrf",
+                "setAllTestMode",
+                CustomCommandLease::ExclusiveControl,
+                bad
+            ),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    assert!(radio.writes.lock().unwrap().is_empty());
+
+    // Valid setAllTestMode matches ReceiverAction::SetAllTestMode wire format and outcomes.
+    for (lease, payload, opcode, expected_payload) in [
+        (
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true}),
+            0x1f,
+            &[0, 0][..],
+        ),
+        (
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 250}),
+            0x1f,
+            &[250, 0],
+        ),
+        (
+            CustomCommandLease::ExclusiveSession,
+            json!({"enabled": true, "tps": 1000}),
+            0x1f,
+            &[0xe8, 3],
+        ),
+        (
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": false}),
+            0x20,
+            &[],
+        ),
+    ] {
+        assert_eq!(
+            exec("slimenrf", "setAllTestMode", lease, payload),
+            Ok(Outcome::Complete)
+        );
+        let wire = radio.writes.lock().unwrap().pop().unwrap();
+        assert_eq!((wire[2], wire[4]), (opcode, 0xff));
+        assert_eq!(&wire[5..5 + expected_payload.len()], expected_payload);
+    }
+
+    *radio.reply_status.lock().unwrap() = Some(HidCmdStatus::NotFound);
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 200})
+        ),
+        Ok(Outcome::Accepted)
+    );
+    *radio.reply_status.lock().unwrap() = None;
+
+    // Legacy receiver reports read-only capabilities and rejects setAllTestMode.
+    radio.live.lock().unwrap()[0].binary_cmd_supported = Some(false);
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({})
+        ),
+        Ok(Outcome::CustomPayload {
+            namespace: "slimenrf".into(),
+            data: json!({
+                "family": "slimeNrfLegacy",
+                "commands": ["capabilities"],
+                "setAllTestMode": false,
+                "relayDiagnostics": false,
+            }),
+        })
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true})
+        ),
+        Err(Error::Unsupported)
+    );
+    // Capability check precedes range validation on legacy receivers (matching typed SetAllTestMode).
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 1001})
+        ),
+        Err(Error::Unsupported)
+    );
+
+    // Disconnected receiver reports NotConnected.
+    radio.live.lock().unwrap().clear();
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null)
+        ),
+        Err(Error::NotConnected)
+    );
+}
+
+#[test]
+fn tracker_custom_slimenrf_commands_work_on_wireless_and_enforce_leases() {
+    use serde_json::json;
+
+    let (radio, provider) = fixture();
+    let coordinator = DeviceOperationCoordinator::new();
+    let exec = |namespace: &str, command: &str, lease, payload| {
+        provider.execute(
+            &coordinator,
+            tracker(TrackerAction::Custom {
+                namespace: namespace.into(),
+                command: command.into(),
+                lease,
+                payload,
+            }),
+        )
+    };
+
+    assert_eq!(
+        exec(
+            "foreign",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null)
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "noSuchCommand",
+            CustomCommandLease::SharedRead,
+            json!({})
+        ),
+        Err(Error::Unsupported)
+    );
+
+    // SharedRead coexistence on wireless tracker capabilities.
+    let shared_rx = coordinator
+        .try_acquire_receiver_custom("rx", CustomCommandLease::SharedRead)
+        .unwrap();
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null)
+        ),
+        Ok(Outcome::CustomPayload {
+            namespace: "slimenrf".into(),
+            data: json!({
+                "family": "slimeNrfCustom",
+                "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                "meow": true,
+                "setTdma": true,
+                "setTestMode": true,
+                "setTestModeTps": true,
+                "setTcal": true,
+            }),
+        })
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "meow",
+            CustomCommandLease::ExclusiveControl,
+            json!({})
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::DeviceAction,
+        })
+    );
+    drop(shared_rx);
+
+    // Active OTA / calibration blocks both SharedRead and ExclusiveControl.
+    for op in [
+        DeviceOperation::WirelessOta,
+        DeviceOperation::WirelessCalibration,
+    ] {
+        let held = coordinator
+            .try_acquire_tracker(&wireless_target("rx", PAIR), op)
+            .unwrap();
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "capabilities",
+                CustomCommandLease::SharedRead,
+                json!({})
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "setTdma",
+                CustomCommandLease::ExclusiveControl,
+                json!({"enabled": true})
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            exec(
+                "slimenrf",
+                "setTestMode",
+                CustomCommandLease::ExclusiveControl,
+                json!({"enabled": true, "tps": 1001})
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        drop(held);
+    }
+
+    // Mutating commands reject SharedRead and malformed payloads without touching radio.
+    for (cmd, valid_payload) in [
+        ("meow", json!({})),
+        ("setTdma", json!({"enabled": true})),
+        ("setTestMode", json!({"enabled": true, "tps": 200})),
+        (
+            "setTcal",
+            json!({"setting": "compensation", "enabled": true}),
+        ),
+    ] {
+        assert!(matches!(
+            exec(
+                "slimenrf",
+                cmd,
+                CustomCommandLease::SharedRead,
+                valid_payload
+            ),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    for (cmd, bad_payload) in [
+        ("meow", json!({"extra": 1})),
+        ("meow", json!(123)),
+        ("setTdma", json!({})),
+        ("setTdma", json!([true])),
+        ("setTdma", json!([false])),
+        ("setTdma", json!({"enabled": true, "extra": 1})),
+        ("setTestMode", json!([true, 250])),
+        ("setTestMode", json!([true])),
+        ("setTestMode", json!({"enabled": true, "extra": 1})),
+        ("setTestMode", json!({"enabled": true, "tps": 1001})),
+        ("setTcal", json!(["onBoot", true])),
+        ("setTcal", json!(["compensation", false])),
+        ("setTcal", json!({"setting": "unknown", "enabled": true})),
+        (
+            "setTcal",
+            json!({"setting": "onBoot", "enabled": true, "extra": false}),
+        ),
+    ] {
+        assert!(matches!(
+            exec(
+                "slimenrf",
+                cmd,
+                CustomCommandLease::ExclusiveControl,
+                bad_payload
+            ),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    assert!(radio.writes.lock().unwrap().is_empty());
+
+    // Valid mutating custom commands emit the exact same HID packets as typed TrackerAction.
+    for (cmd, lease, payload, opcode, expected_payload) in [
+        (
+            "meow",
+            CustomCommandLease::ExclusiveControl,
+            json!(null),
+            0x04,
+            &[][..],
+        ),
+        (
+            "meow",
+            CustomCommandLease::ExclusiveSession,
+            json!({}),
+            0x04,
+            &[],
+        ),
+        (
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true}),
+            0x1d,
+            &[],
+        ),
+        (
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": false}),
+            0x1e,
+            &[],
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true}),
+            0x1f,
+            &[0, 0],
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 200}),
+            0x1f,
+            &[200, 0],
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": false}),
+            0x20,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "compensation", "enabled": true}),
+            0x1b,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "compensation", "enabled": false}),
+            0x1c,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "autoSampling", "enabled": true}),
+            0x13,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "autoSampling", "enabled": false}),
+            0x14,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "onBoot", "enabled": true}),
+            0x16,
+            &[],
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "onBoot", "enabled": false}),
+            0x17,
+            &[],
+        ),
+    ] {
+        assert_eq!(
+            exec("slimenrf", cmd, lease, payload),
+            Ok(Outcome::Dispatched)
+        );
+        let wire = radio.writes.lock().unwrap().pop().unwrap();
+        assert_eq!((wire[2], wire[4]), (opcode, PAIR.slot));
+        assert_eq!(&wire[5..5 + expected_payload.len()], expected_payload);
+    }
+
+    // Legacy receiver reports capabilities-only and rejects mutating commands.
+    radio.live.lock().unwrap()[0].binary_cmd_supported = Some(false);
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({})
+        ),
+        Ok(Outcome::CustomPayload {
+            namespace: "slimenrf".into(),
+            data: json!({
+                "family": "slimeNrfLegacy",
+                "commands": ["capabilities"],
+                "meow": false,
+                "setTdma": false,
+                "setTestMode": false,
+                "setTestModeTps": false,
+                "setTcal": false,
+            }),
+        })
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "meow",
+            CustomCommandLease::ExclusiveControl,
+            json!({})
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 1001})
+        ),
+        Err(Error::Unsupported)
+    );
+
+    // Reused radio slot invalidates target even for capabilities.
+    radio.live.lock().unwrap()[0].paired_trackers[0].rf_addr = [9; 6];
+    assert_eq!(
+        exec(
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null)
+        ),
+        Err(Error::TargetChanged)
+    );
+}
+
+#[test]
+fn direct_serial_custom_slimenrf_commands_dispatch_and_enforce_leases() {
+    use serde_json::json;
+
+    let (radio, provider) = fixture();
+    let usb = Arc::new(Usb::default());
+    let coordinator = DeviceOperationCoordinator::new();
+    let mut hub = DeviceManagementHub::with_coordinator(coordinator.clone());
+    hub.register_provider(Box::new(provider.with_direct_console(usb.clone())));
+
+    let target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM1".into(),
+        identity: "other".into(),
+        port_gen: 5,
+    };
+    let exec_for = |target: FrozenTrackerTarget, namespace: &str, command: &str, lease, payload| {
+        hub.execute(DeviceAction::Tracker {
+            target,
+            action: TrackerAction::Custom {
+                namespace: namespace.into(),
+                command: command.into(),
+                lease,
+                payload,
+            },
+        })
+    };
+
+    // SharedRead capabilities query works without opening serial and coexists with SharedRead.
+    let shared_hold = coordinator
+        .try_acquire_tracker_custom(&target, CustomCommandLease::SharedRead)
+        .unwrap();
+    assert_eq!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null),
+        ),
+        Ok(Outcome::CustomPayload {
+            namespace: "slimenrf".into(),
+            data: json!({
+                "family": "slimeNrfUsbDirect",
+                "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                "meow": true,
+                "setTdma": true,
+                "setTestMode": true,
+                "setTestModeTps": false,
+                "setTcal": true,
+            }),
+        })
+    );
+    assert!(usb.0.lock().unwrap().is_empty());
+    drop(shared_hold);
+
+    // Active WiredCalibration blocks both SharedRead capabilities and ExclusiveControl mutations.
+    let cal_hold = coordinator
+        .try_acquire_tracker(&target, DeviceOperation::WiredCalibration)
+        .unwrap();
+    assert_eq!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({}),
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    assert_eq!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "meow",
+            CustomCommandLease::ExclusiveControl,
+            json!({}),
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    drop(cal_hold);
+
+    // Validation & foreign namespace checks.
+    assert_eq!(
+        exec_for(
+            target.clone(),
+            "foreign",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({}),
+        ),
+        Err(Error::Unsupported)
+    );
+    assert!(matches!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "meow",
+            CustomCommandLease::SharedRead,
+            json!({}),
+        ),
+        Err(Error::InvalidArgument { .. })
+    ));
+    assert!(matches!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 200}),
+        ),
+        Err(Error::InvalidArgument { .. })
+    ));
+    assert!(matches!(
+        exec_for(
+            target.clone(),
+            "slimenrf",
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "extra": 1}),
+        ),
+        Err(Error::InvalidArgument { .. })
+    ));
+    for (cmd, bad_array) in [
+        ("setTdma", json!([true])),
+        ("setTestMode", json!([true, 0])),
+        ("setTcal", json!(["onBoot", true])),
+    ] {
+        assert!(matches!(
+            exec_for(
+                target.clone(),
+                "slimenrf",
+                cmd,
+                CustomCommandLease::ExclusiveControl,
+                bad_array,
+            ),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+
+    // Stale port generation fails with TargetChanged.
+    let stale = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM1".into(),
+        identity: "other".into(),
+        port_gen: 4,
+    };
+    assert_eq!(
+        exec_for(
+            stale,
+            "slimenrf",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!(null),
+        ),
+        Err(Error::TargetChanged)
+    );
+
+    // Mutating commands dispatch identical serial lines to typed TrackerAction.
+    for (cmd, lease, payload) in [
+        ("meow", CustomCommandLease::ExclusiveControl, json!(null)),
+        (
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true}),
+        ),
+        (
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": false}),
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true}),
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveSession,
+            json!({"enabled": true, "tps": 0}),
+        ),
+        (
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": false}),
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "compensation", "enabled": true}),
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "autoSampling", "enabled": false}),
+        ),
+        (
+            "setTcal",
+            CustomCommandLease::ExclusiveControl,
+            json!({"setting": "onBoot", "enabled": true}),
+        ),
+    ] {
+        assert_eq!(
+            exec_for(target.clone(), "slimenrf", cmd, lease, payload),
+            Ok(Outcome::Dispatched)
+        );
+    }
+
+    assert_eq!(
+        *usb.0.lock().unwrap(),
+        [
+            "COM1:meow",
+            "COM1:tdma on",
+            "COM1:tdma off",
+            "COM1:test on",
+            "COM1:test on",
+            "COM1:test off",
+            "COM1:tcal on",
+            "COM1:tcal auto off",
+            "COM1:tcal boot on",
+        ]
+    );
+    assert!(radio.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn direct_usb_capabilities_and_cross_route_leases_track_physical_tracker() {
+    use serde_json::json;
+
+    struct LiveUsb(Mutex<Vec<DirectTracker>>);
+    impl DirectConsole for LiveUsb {
+        fn trackers(&self) -> Vec<DirectTracker> {
+            self.0.lock().unwrap().clone()
+        }
+        fn send_line(&self, _: &DirectTracker, _: &str) -> Result<mpsc::Receiver<String>, Error> {
+            Ok(mpsc::channel().1)
+        }
+    }
+
+    let (_, provider) = fixture();
+    let physical_id = "hid:010203040506";
+    let usb = Arc::new(LiveUsb(Mutex::new(vec![DirectTracker {
+        port_id: "COM9".into(),
+        port_gen: 1,
+        identity: physical_id.into(),
+        has_mag: true,
+    }])));
+    let provider = provider.with_direct_console(usb.clone());
+    let coordinator = DeviceOperationCoordinator::new();
+    let radio_target = wireless_target("rx", PAIR);
+    let direct_target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM9".into(),
+        port_gen: 1,
+        identity: physical_id.into(),
+    };
+    let custom = |target: FrozenTrackerTarget, command: &str, lease| {
+        provider.execute(
+            &coordinator,
+            DeviceAction::Tracker {
+                target,
+                action: TrackerAction::Custom {
+                    namespace: "slimenrf".into(),
+                    command: command.into(),
+                    lease,
+                    payload: json!(null),
+                },
+            },
+        )
+    };
+
+    // Wireless calibration / OTA blocks direct USB custom and typed actions for the same tracker.
+    for op in [
+        DeviceOperation::WirelessCalibration,
+        DeviceOperation::WirelessOta,
+    ] {
+        let held = coordinator.try_acquire_tracker(&radio_target, op).unwrap();
+        assert_eq!(
+            custom(
+                direct_target.clone(),
+                "capabilities",
+                CustomCommandLease::SharedRead
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            custom(
+                direct_target.clone(),
+                "meow",
+                CustomCommandLease::ExclusiveControl
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            provider.execute(
+                &coordinator,
+                DeviceAction::Tracker {
+                    target: direct_target.clone(),
+                    action: TrackerAction::Meow,
+                },
+            ),
+            Err(Error::Busy { operation: op })
+        );
+        drop(held);
+    }
+
+    // Direct USB calibration blocks wireless custom and typed actions for the same tracker.
+    let wired = coordinator
+        .try_acquire_tracker(&direct_target, DeviceOperation::WiredCalibration)
+        .unwrap();
+    assert_eq!(
+        custom(
+            radio_target.clone(),
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    assert_eq!(
+        custom(
+            radio_target.clone(),
+            "meow",
+            CustomCommandLease::ExclusiveControl
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    assert_eq!(
+        provider.execute(&coordinator, tracker(TrackerAction::Meow)),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    drop(wired);
+
+    // Direct USB capabilities succeeds while connected, then catches disconnect and replacement.
+    assert!(matches!(
+        custom(
+            direct_target.clone(),
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Ok(Outcome::CustomPayload { .. })
+    ));
+    usb.0.lock().unwrap().clear();
+    assert_eq!(
+        custom(
+            direct_target.clone(),
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Err(Error::NotConnected)
+    );
+    *usb.0.lock().unwrap() = vec![DirectTracker {
+        port_id: "COM9".into(),
+        port_gen: 2,
+        identity: physical_id.into(),
+        has_mag: true,
+    }];
+    assert_eq!(
+        custom(
+            direct_target.clone(),
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Err(Error::TargetChanged)
+    );
+    *usb.0.lock().unwrap() = vec![DirectTracker {
+        port_id: "COM9".into(),
+        port_gen: 1,
+        identity: "hid:070707070707".into(),
+        has_mag: true,
+    }];
+    assert_eq!(
+        custom(
+            direct_target,
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Err(Error::TargetChanged)
+    );
+}
+
+#[test]
+fn custom_commands_prioritize_lease_and_target_checks_over_validation_and_namespace() {
+    use serde_json::json;
+
+    struct LiveUsb(Mutex<Vec<DirectTracker>>);
+    impl DirectConsole for LiveUsb {
+        fn trackers(&self) -> Vec<DirectTracker> {
+            self.0.lock().unwrap().clone()
+        }
+        fn send_line(&self, _: &DirectTracker, _: &str) -> Result<mpsc::Receiver<String>, Error> {
+            Ok(mpsc::channel().1)
+        }
+    }
+
+    let (_, provider) = fixture();
+    let usb = Arc::new(LiveUsb(Mutex::new(Vec::new())));
+    let provider = provider.with_direct_console(usb.clone());
+    let coordinator = DeviceOperationCoordinator::new();
+
+    // Receiver: malformed setAllTestMode payload, SharedRead, and unknown namespace all return
+    // Busy during active WirelessOta instead of InvalidArgument / Unsupported.
+    let ota = coordinator
+        .try_acquire_receiver("rx", DeviceOperation::WirelessOta)
+        .unwrap();
+    for (namespace, command, lease, payload) in [
+        (
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": "not-a-bool"}),
+        ),
+        (
+            "slimenrf",
+            "setAllTestMode",
+            CustomCommandLease::SharedRead,
+            json!({"enabled": true}),
+        ),
+        (
+            "unknown",
+            "anything",
+            CustomCommandLease::SharedRead,
+            json!({"bad": 1}),
+        ),
+    ] {
+        assert_eq!(
+            provider.execute(
+                &coordinator,
+                receiver(ReceiverAction::Custom {
+                    namespace: namespace.into(),
+                    command: command.into(),
+                    lease,
+                    payload,
+                }),
+            ),
+            Err(Error::Busy {
+                operation: DeviceOperation::WirelessOta,
+            })
+        );
+    }
+    drop(ota);
+
+    // Direct USB tracker: disconnected tracker returns NotConnected even with malformed payloads
+    // or unknown namespace, and returns Busy during active WirelessCalibration on the same tracker.
+    let radio_target = wireless_target("rx", PAIR);
+    let direct_target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM7".into(),
+        port_gen: 1,
+        identity: "010203040506".into(),
+    };
+    let exec_direct = |namespace: &str, command: &str, lease, payload| {
+        provider.execute(
+            &coordinator,
+            DeviceAction::Tracker {
+                target: direct_target.clone(),
+                action: TrackerAction::Custom {
+                    namespace: namespace.into(),
+                    command: command.into(),
+                    lease,
+                    payload,
+                },
+            },
+        )
+    };
+
+    for (namespace, command, lease, payload) in [
+        (
+            "slimenrf",
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": "bad"}),
+        ),
+        (
+            "slimenrf",
+            "setTestMode",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": true, "tps": 200}),
+        ),
+        (
+            "slimenrf",
+            "setTdma",
+            CustomCommandLease::SharedRead,
+            json!({"enabled": true}),
+        ),
+        (
+            "foreign",
+            "capabilities",
+            CustomCommandLease::SharedRead,
+            json!({"extra": 1}),
+        ),
+    ] {
+        assert_eq!(
+            exec_direct(namespace, command, lease, payload),
+            Err(Error::NotConnected)
+        );
+    }
+    // Typed SetTestMode with unsupported TPS also checks connection before InvalidArgument.
+    assert_eq!(
+        provider.execute(
+            &coordinator,
+            DeviceAction::Tracker {
+                target: direct_target.clone(),
+                action: TrackerAction::SetTestMode {
+                    enabled: true,
+                    tps: Some(200),
+                },
+            },
+        ),
+        Err(Error::NotConnected)
+    );
+
+    // Active WirelessCalibration on hid:010203040506 blocks direct USB 010203040506 BEFORE
+    // disconnection, namespace, or payload validation.
+    let cal = coordinator
+        .try_acquire_tracker(&radio_target, DeviceOperation::WirelessCalibration)
+        .unwrap();
+    for (namespace, command, lease, payload) in [
+        (
+            "slimenrf",
+            "setTdma",
+            CustomCommandLease::ExclusiveControl,
+            json!({"enabled": "bad"}),
+        ),
+        (
+            "slimenrf",
+            "setTestMode",
+            CustomCommandLease::SharedRead,
+            json!(123),
+        ),
+        (
+            "foreign",
+            "anything",
+            CustomCommandLease::SharedRead,
+            json!(null),
+        ),
+    ] {
+        assert_eq!(
+            exec_direct(namespace, command, lease, payload),
+            Err(Error::Busy {
+                operation: DeviceOperation::WirelessCalibration,
+            })
+        );
+    }
+    drop(cal);
+}
+
+#[test]
+fn direct_usb_port_move_reports_target_changed_and_bare_or_aliased_cross_route_leases_block() {
+    use serde_json::json;
+
+    struct LiveUsb(Mutex<Vec<DirectTracker>>);
+    impl DirectConsole for LiveUsb {
+        fn trackers(&self) -> Vec<DirectTracker> {
+            self.0.lock().unwrap().clone()
+        }
+        fn send_line(&self, _: &DirectTracker, _: &str) -> Result<mpsc::Receiver<String>, Error> {
+            Ok(mpsc::channel().1)
+        }
+    }
+
+    let (radio, provider) = fixture();
+    let usb = Arc::new(LiveUsb(Mutex::new(vec![
+        DirectTracker {
+            port_id: "COM7".into(),
+            port_gen: 1,
+            identity: "010203040506".into(),
+            has_mag: true,
+        },
+        DirectTracker {
+            port_id: "COM9".into(),
+            port_gen: 1,
+            identity: "USB-HID-SER-99".into(),
+            has_mag: true,
+        },
+    ])));
+    let provider = provider.with_direct_console(usb.clone());
+    let coordinator = DeviceOperationCoordinator::new();
+
+    let radio_target = wireless_target("rx", PAIR);
+    let com7_target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM7".into(),
+        port_gen: 1,
+        identity: "010203040506".into(),
+    };
+    let custom = |target: &FrozenTrackerTarget, command: &str, lease| {
+        provider.execute(
+            &coordinator,
+            DeviceAction::Tracker {
+                target: target.clone(),
+                action: TrackerAction::Custom {
+                    namespace: "slimenrf".into(),
+                    command: command.into(),
+                    lease,
+                    payload: json!(null),
+                },
+            },
+        )
+    };
+
+    // Wireless hid:010203040506 <-> Direct USB 010203040506 cross-route exclusion.
+    for op in [
+        DeviceOperation::WirelessCalibration,
+        DeviceOperation::WirelessOta,
+    ] {
+        let held = coordinator.try_acquire_tracker(&radio_target, op).unwrap();
+        assert_eq!(
+            custom(&com7_target, "capabilities", CustomCommandLease::SharedRead),
+            Err(Error::Busy { operation: op })
+        );
+        assert_eq!(
+            custom(&com7_target, "meow", CustomCommandLease::ExclusiveControl),
+            Err(Error::Busy { operation: op })
+        );
+        drop(held);
+    }
+    let wired = coordinator
+        .try_acquire_tracker(&com7_target, DeviceOperation::WiredCalibration)
+        .unwrap();
+    assert_eq!(
+        custom(
+            &radio_target,
+            "capabilities",
+            CustomCommandLease::SharedRead
+        ),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    assert_eq!(
+        custom(&radio_target, "meow", CustomCommandLease::ExclusiveControl),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    drop(wired);
+
+    // Arbitrary USB serial mapped via direct-HID route excludes wireless in both directions.
+    radio.live.lock().unwrap().push(ReceiverControlSnapshot {
+        serial: "USB-HID-SER-99".into(),
+        protocol_version: Some(2),
+        input_only: true,
+        usb_ids: Some((0x1209, 0x7692)),
+        product: None,
+        remote_forwarded: false,
+        binary_cmd_supported: None,
+        tracker_events_supported: false,
+        paired_trackers: vec![PAIR],
+    });
+    let com9_target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM9".into(),
+        port_gen: 1,
+        identity: "USB-HID-SER-99".into(),
+    };
+    let wireless_ota = coordinator
+        .try_acquire_tracker(&radio_target, DeviceOperation::WirelessOta)
+        .unwrap();
+    assert_eq!(
+        custom(&com9_target, "capabilities", CustomCommandLease::SharedRead),
+        Err(Error::Busy {
+            operation: DeviceOperation::WirelessOta,
+        })
+    );
+    drop(wireless_ota);
+
+    let wired_assoc = coordinator
+        .try_acquire_tracker(&com9_target, DeviceOperation::WiredCalibration)
+        .unwrap();
+    assert_eq!(
+        custom(&radio_target, "meow", CustomCommandLease::ExclusiveControl),
+        Err(Error::Busy {
+            operation: DeviceOperation::WiredCalibration,
+        })
+    );
+    drop(wired_assoc);
+
+    // Moving the same USB tracker from COM7 to COM8 reports TargetChanged instead of NotConnected.
+    assert!(matches!(
+        custom(&com7_target, "capabilities", CustomCommandLease::SharedRead),
+        Ok(Outcome::CustomPayload { .. })
+    ));
+    *usb.0.lock().unwrap() = vec![DirectTracker {
+        port_id: "COM8".into(),
+        port_gen: 2,
+        identity: "010203040506".to_ascii_lowercase().into(),
+        has_mag: true,
+    }];
+    assert_eq!(
+        custom(&com7_target, "capabilities", CustomCommandLease::SharedRead),
+        Err(Error::TargetChanged)
+    );
+}
+
+#[test]
+fn transient_discovery_error_does_not_abort_active_wired_calibration() {
+    use std::time::Duration;
+
+    use dangofbt_host_core::SensorCalibrationProvider;
+
+    struct FlakyDiscoveryConsole {
+        fail_discovery: Arc<Mutex<bool>>,
+        lines: Mutex<Option<mpsc::Receiver<String>>>,
+    }
+
+    impl DirectConsole for FlakyDiscoveryConsole {
+        fn trackers(&self) -> Vec<DirectTracker> {
+            vec![DirectTracker {
+                port_id: "COM7".into(),
+                port_gen: 1,
+                identity: "010203040506".into(),
+                has_mag: true,
+            }]
+        }
+
+        fn try_trackers(&self) -> Result<Vec<DirectTracker>, Error> {
+            if *self.fail_discovery.lock().unwrap() {
+                return Err(Error::Transport {
+                    reason: "udev busy".into(),
+                });
+            }
+            Ok(self.trackers())
+        }
+
+        fn send_line(&self, _: &DirectTracker, _: &str) -> Result<mpsc::Receiver<String>, Error> {
+            Ok(self.lines.lock().unwrap().take().unwrap())
+        }
+    }
+
+    let fail_discovery = Arc::new(Mutex::new(false));
+    let (tx, rx) = mpsc::channel();
+    let console = Arc::new(FlakyDiscoveryConsole {
+        fail_discovery: Arc::clone(&fail_discovery),
+        lines: Mutex::new(Some(rx)),
+    });
+    let (_, provider) = fixture();
+    let provider = provider.with_direct_console(console);
+    let coordinator = DeviceOperationCoordinator::new();
+    let target = FrozenTrackerTarget::DirectSerial {
+        port_id: "COM7".into(),
+        port_gen: 1,
+        identity: "010203040506".into(),
+    };
+
+    let session = provider
+        .calibration()
+        .start_calibration(
+            &coordinator,
+            target,
+            SensorCalibrationKind::MagnetometerManual,
+        )
+        .unwrap();
+
+    // Inject transient discovery failure while calibration is actively observing.
+    *fail_discovery.lock().unwrap() = true;
+    tx.send("cal_mag: Mag cal requested".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    let mid = provider
+        .calibration()
+        .calibration_session(session.session_id)
+        .unwrap();
+    assert!(mid.observing);
+    assert!(mid.evidence.tracker_accepted);
+
+    // Complete calibration while discovery recovers; must reach Applied, not Uncertain/TargetChanged.
+    tx.send("cal_mag: Finished calibration".into()).unwrap();
+    *fail_discovery.lock().unwrap() = false;
+    let mut final_stage = None;
+    for _ in 0..40 {
+        let snap = provider
+            .calibration()
+            .calibration_session(session.session_id)
+            .unwrap();
+        if snap.stage == CalibrationStage::Applied {
+            final_stage = Some(snap.stage);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(final_stage, Some(CalibrationStage::Applied));
+    let _ = provider
+        .calibration()
+        .stop_observation(session.session_id)
+        .unwrap();
 }

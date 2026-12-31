@@ -47,9 +47,9 @@ test("loaded and disabled extensions display live badges and metadata without an
   await app.waitFor(enabledRow);
 
   expect(app.shows(`${enabledRow} >> text:Running`)).toBe(true);
-  expect(app.shows(`${enabledRow} >> text:v0.1.0 · API 1.2`)).toBe(true);
+  expect(app.shows(`${enabledRow} >> text:v0.1.0 · API 2.0`)).toBe(true);
   expect(app.shows(`${disabledRow} >> text:Disabled`)).toBe(true);
-  expect(app.shows(`${disabledRow} >> text:v0.1.0 · API 1.2`)).toBe(true);
+  expect(app.shows(`${disabledRow} >> text:v0.1.0 · API 2.0`)).toBe(true);
   expect(app.shows("id:extensions-restart-button")).toBe(false);
   expect(app.shows("text:Starts on next launch")).toBe(false);
 });
@@ -58,7 +58,7 @@ test("dev mode omits install zone and management controls while keeping runtime 
   const app = await openPlugins({}, {
     devMode: true,
     loaded: [
-      { id: "dev.example.devonly", version: "0.1.0", build: 1, api: "1.2", state: "running" },
+      { id: "dev.example.devonly", version: "0.1.0", build: 1, api: "2.0", state: "running" },
     ],
     disabled: [],
   });
@@ -74,10 +74,10 @@ test("dev mode omits install zone and management controls while keeping runtime 
 test("runtime states (running, trial, incompatible, failed) and disabled backups render distinct badges", async () => {
   const app = await openPlugins({}, {
     loaded: [
-      { id: "dev.example.running", version: "0.1.0", build: 2, api: "1.2", state: "running" },
-      { id: "dev.example.trial", version: "0.2.0", build: 3, api: "1.2", state: "trial" },
+      { id: "dev.example.running", version: "0.1.0", build: 2, api: "2.0", state: "running" },
+      { id: "dev.example.trial", version: "0.2.0", build: 3, api: "2.0", state: "trial" },
       { id: "dev.example.old", version: "0.0.9", build: 1, api: "0.9", state: "incompatible" },
-      { id: "dev.example.broken", version: "0.1.0", build: 2, api: "1.2", state: "failed" },
+      { id: "dev.example.broken", version: "0.1.0", build: 2, api: "2.0", state: "failed" },
     ],
     disabled: [
       {
@@ -85,7 +85,7 @@ test("runtime states (running, trial, incompatible, failed) and disabled backups
         name: "Disabled Tools",
         version: "0.1.0",
         build: 1,
-        api: "1.2",
+        api: "2.0",
         signer: "1a2b3c4d5e6f7a8b",
       },
     ],

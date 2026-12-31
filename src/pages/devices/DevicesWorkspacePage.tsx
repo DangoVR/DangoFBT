@@ -1,12 +1,14 @@
-import { cleanup, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, Scroll, signal, Text, View, type JSX } from "nsh";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
-import { Badge, Button, Icon, Tabs, type TabOption } from "../../ui";
+import { devicesWorkspacePluginTabs, isPluginTabVisible, type PluginDevicesWorkspaceTab } from "../../lib/plugins";
+import { Badge, Button, Card, Icon, Tabs, type TabOption } from "../../ui";
 import { DevicesOverviewTab, type DevicesOverviewTabProps } from "./DevicesOverviewTab";
 import { formatActionError } from "./deviceHelpers";
 import { isCalibrationObserving } from "./SensorCalibrationGuides";
 import { rememberCalibrationPoses, type CalibrationWorkspaceState } from "./workspaceState";
 
-export type DevicesWorkspaceTab = "overview" | "calibration" | "firmware" | "dev-tools";
+export type BuiltinDevicesWorkspaceTab = "overview" | "calibration" | "firmware" | "dev-tools";
+export type DevicesWorkspaceTab = BuiltinDevicesWorkspaceTab | (string & {});
 
 function pollInBackground(interval: number, refresh: () => Promise<unknown>) {
   let pending = false;
@@ -32,7 +34,46 @@ export interface DevicesWorkspacePageProps extends DevicesOverviewTabProps {
 export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
   const platform = getPlatformCapabilities();
   const showDevTools = () => props.developerMode && platform.developerRawTools;
-  const activeTab = () => props.activeTab === "dev-tools" && !showDevTools() ? "overview" : props.activeTab;
+  const visiblePluginTabs = computed(() =>
+    devicesWorkspacePluginTabs().filter((tab) =>
+      isPluginTabVisible(tab, { showDevTools: showDevTools() }),
+    ),
+  );
+  const pluginTabByValue = computed(() => {
+    const map = new Map<string, PluginDevicesWorkspaceTab>();
+    for (const tab of visiblePluginTabs()) {
+      if (!map.has(tab.value)) map.set(tab.value, tab);
+    }
+    return map;
+  });
+  const activeTab = (): DevicesWorkspaceTab => {
+    const current = props.activeTab;
+    if (current === "overview" || current === "firmware") return current;
+    if (current === "calibration") {
+      return pluginTabByValue().has("calibration") || props.renderCalibration ? current : "overview";
+    }
+    if (current === "dev-tools") {
+      return showDevTools() && (pluginTabByValue().has("dev-tools") || props.renderDevTools) ? current : "overview";
+    }
+    return pluginTabByValue().has(current) ? current : "overview";
+  };
+  const activePluginTab = computed<PluginDevicesWorkspaceTab | null>(() => {
+    const current = activeTab();
+    if (current === "overview" || current === "firmware") return null;
+    return pluginTabByValue().get(current) ?? null;
+  });
+  effect(() => {
+    const requested = props.activeTab;
+    const resolved = activeTab();
+    if (requested === resolved) return;
+    let cancelled = false;
+    cleanup(() => { cancelled = true; });
+    void Promise.resolve().then(() => {
+      if (!cancelled && props.activeTab === requested && activeTab() === resolved) {
+        props.onTabChange(resolved);
+      }
+    });
+  });
   const observingId = computed(() => {
     const session = props.controller.activeCalibration();
     return session && isCalibrationObserving(session) ? session.sessionId : undefined;
@@ -44,7 +85,7 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     }
   });
   effect(() => {
-    if (activeTab() === "calibration") return;
+    if (activeTab() === "calibration" && !activePluginTab()) return;
     const id = observingId();
     if (id === undefined) return;
     pollInBackground(500, async () => {
@@ -54,23 +95,61 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
       }
     });
   });
+  function buildPluginTabOption(pluginTab: PluginDevicesWorkspaceTab): TabOption<DevicesWorkspaceTab> {
+    let rawLabel = pluginTab.id;
+    try {
+      rawLabel = typeof pluginTab.label === "function" ? pluginTab.label() : pluginTab.label;
+    } catch {
+      rawLabel = pluginTab.id;
+    }
+    let badgeActive = false;
+    if (pluginTab.badgeActive) {
+      try {
+        badgeActive = pluginTab.badgeActive();
+      } catch {
+        badgeActive = false;
+      }
+    }
+    return {
+      value: pluginTab.value,
+      label: badgeActive ? props.t("devices-tab-active", { label: rawLabel }) : rawLabel,
+      testID: pluginTab.testID ?? `devices-tab-plugin-${pluginTab.value}`,
+    };
+  }
   const options = () => {
     const calLabel = props.t("devices-tab-calibration");
     const fwLabel = props.t("devices-tab-firmware");
+    const byValue = pluginTabByValue();
+    const pluginCal = byValue.get("calibration");
+    const pluginDevTools = showDevTools() ? byValue.get("dev-tools") : undefined;
     const tabs: TabOption<DevicesWorkspaceTab>[] = [
       { value: "overview", label: props.t("devices-tab-overview"), testID: "devices-tab-overview" },
-      {
+    ];
+    if (pluginCal) {
+      tabs.push(buildPluginTabOption(pluginCal));
+    } else if (props.renderCalibration) {
+      tabs.push({
         value: "calibration",
         label: observingId() !== undefined ? props.t("devices-tab-active", { label: calLabel }) : calLabel,
         testID: "devices-tab-calibration",
-      },
-      {
-        value: "firmware",
-        label: firmwareActive() ? props.t("devices-tab-active", { label: fwLabel }) : fwLabel,
-        testID: "devices-tab-firmware",
-      },
-    ];
-    if (showDevTools()) tabs.push({ value: "dev-tools", label: props.t("devices-tab-dev-tools"), testID: "devices-tab-dev-tools" });
+      });
+    }
+    tabs.push({
+      value: "firmware",
+      label: firmwareActive() ? props.t("devices-tab-active", { label: fwLabel }) : fwLabel,
+      testID: "devices-tab-firmware",
+    });
+    if (pluginDevTools) {
+      tabs.push(buildPluginTabOption(pluginDevTools));
+    } else if (showDevTools() && props.renderDevTools) {
+      tabs.push({ value: "dev-tools", label: props.t("devices-tab-dev-tools"), testID: "devices-tab-dev-tools" });
+    }
+    const usedValues = new Set<string>(tabs.map((tab) => tab.value));
+    for (const pluginTab of visiblePluginTabs()) {
+      if (usedValues.has(pluginTab.value)) continue;
+      usedValues.add(pluginTab.value);
+      tabs.push(buildPluginTabOption(pluginTab));
+    }
     return tabs;
   };
   const showOverviewActions = () => {
@@ -134,9 +213,37 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
       <If when={activeTab() === "overview"}>
         <DevicesOverviewTab {...props} />
       </If>
-      <If when={activeTab() === "calibration" ? props.renderCalibration : undefined}>{(render) => render()()}</If>
+      <If when={activeTab() === "calibration" && !activePluginTab() ? props.renderCalibration : undefined}>{(render) => render()()}</If>
       <If when={activeTab() === "firmware" ? props.renderFirmware : undefined}>{(render) => render()()}</If>
-      <If when={activeTab() === "dev-tools" ? props.renderDevTools : undefined}>{(render) => render()()}</If>
+      <If when={activeTab() === "dev-tools" && !activePluginTab() ? props.renderDevTools : undefined}>{(render) => render()()}</If>
+      <If when={activePluginTab()}>
+        {(tab) => (
+          <Each of={[tab()]}>
+            {(entry) => (
+              <ErrorBoundary
+                fallback={(error, reset) => (
+                  <View class="w-full max-w-6xl self-center p-4" testID={`devices-plugin-tab-error-${entry().value}`}>
+                    <Card class="gap-2">
+                      <Text class="text-(length:--type-xs) text-destructive">
+                        {props.t("settings-plugins-panel_error", { error: String(error) })}
+                      </Text>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        class="self-start"
+                        label={props.t("settings-plugins-panel_retry")}
+                        onPress={reset}
+                      />
+                    </Card>
+                  </View>
+                )}
+              >
+                {() => entry().render()}
+              </ErrorBoundary>
+            )}
+          </Each>
+        )}
+      </If>
     </View>
   );
 }

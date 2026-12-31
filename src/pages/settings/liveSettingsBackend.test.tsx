@@ -601,7 +601,7 @@ function baseAdapter(store: ReturnType<typeof mockStore>): NativeSettingsAdapter
 
 test("liveSettingsBackend hot-disables, hot-enables, rolls back failures, and hot-uninstalls extensions", async () => {
   const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
-    ["dev.example.enabled", { id: "dev.example.enabled", version: "1.0.0", build: 2, api: "1.2", state: "running" }],
+    ["dev.example.enabled", { id: "dev.example.enabled", version: "1.0.0", build: 2, api: "2.0", state: "running" }],
   ]);
   const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
     [
@@ -612,7 +612,7 @@ test("liveSettingsBackend hot-disables, hot-enables, rolls back failures, and ho
           name: "Disabled Tools",
           version: "0.5.0",
           build: 1,
-          api: "1.2",
+          api: "2.0",
           signer: "1a2b3c4d5e6f7a8b",
         },
         bytes: new Uint8Array([9, 9, 9]),
@@ -651,7 +651,7 @@ test("liveSettingsBackend hot-disables, hot-enables, rolls back failures, and ho
       calls.push(`host-install:${bytes.length}`);
       if (failInstall) throw new Error("activation boom");
       const id = bytes[0] === 9 ? "dev.example.disabled" : "dev.example.enabled";
-      loaded.set(id, { id, version: "1.0.0", build: 2, api: "1.2", state: "trial" });
+      loaded.set(id, { id, version: "1.0.0", build: 2, api: "2.0", state: "trial" });
       return { id, ok: true };
     },
     uninstallHostExtension: async (id) => {
@@ -712,10 +712,10 @@ test("liveSettingsBackend hot-disables, hot-enables, rolls back failures, and ho
 test("liveSettingsBackend preserves pre-existing disabled backup on failed disable rollback and treats post-enable backup cleanup failure as non-fatal warning", async () => {
   const id = "dev.example.transactional";
   const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
-    [id, { id, version: "2.0.0", build: 2, api: "1.2", state: "running" }],
+    [id, { id, version: "2.0.0", build: 2, api: "2.0", state: "running" }],
   ]);
   const prevBackup = {
-    meta: { id, name: "Prior Backup", version: "1.0.0", build: 1, api: "1.2", signer: "root" },
+    meta: { id, name: "Prior Backup", version: "1.0.0", build: 1, api: "2.0", signer: "root" },
     bytes: new Uint8Array([1, 1]),
   };
   const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
@@ -764,7 +764,7 @@ test("liveSettingsBackend preserves pre-existing disabled backup on failed disab
     },
     installHostExtension: async (bytes) => {
       calls.push(`host-install:${bytes.length}`);
-      loaded.set(id, { id, version: "2.0.0", build: 2, api: "1.2", state: "trial" });
+      loaded.set(id, { id, version: "2.0.0", build: 2, api: "2.0", state: "trial" });
       return { id, ok: true };
     },
     uninstallHostExtension: async (targetId) => {
@@ -808,13 +808,13 @@ test("liveSettingsBackend keys backup cleanup warnings by extension ID so unrela
   const idA = "dev.example.alpha";
   const idB = "dev.example.beta";
   const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
-    [idB, { id: idB, version: "1.0.0", build: 1, api: "1.2", state: "running" }],
+    [idB, { id: idB, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
   ]);
   const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>([
     [
       idA,
       {
-        meta: { id: idA, name: "Alpha", version: "1.0.0", build: 1, api: "1.2", signer: "root" },
+        meta: { id: idA, name: "Alpha", version: "1.0.0", build: 1, api: "2.0", signer: "root" },
         bytes: new Uint8Array([1]),
       },
     ],
@@ -848,7 +848,7 @@ test("liveSettingsBackend keys backup cleanup warnings by extension ID so unrela
     },
     installHostExtension: async (bytes) => {
       const id = bytes[0] === 1 ? idA : idB;
-      loaded.set(id, { id, version: "1.0.0", build: 1, api: "1.2", state: "trial" });
+      loaded.set(id, { id, version: "1.0.0", build: 1, api: "2.0", state: "trial" });
       return { id, ok: true };
     },
     uninstallHostExtension: async (targetId) => {
@@ -891,7 +891,7 @@ test("disabled extension entries are filtered for valid ids and normalized clean
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
     listDisabledExtensions: () => [
-      { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "1.2", signer: "abc" },
+      { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "2.0", signer: "abc" },
       { id: "dev.example.minimal" },
       { id: "", name: "Empty" },
       { name: "No ID" },
@@ -900,7 +900,7 @@ test("disabled extension entries are filtered for valid ids and normalized clean
   });
 
   expect(backend.disabledExtensions!()).toEqual([
-    { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "1.2", signer: "abc" },
+    { id: "dev.example.off", name: "Off Tools", version: "0.2.0", build: 3, api: "2.0", signer: "abc" },
     { id: "dev.example.minimal", name: "dev.example.minimal", version: "", build: 0, api: null, signer: "" },
   ]);
   store.dispose();
@@ -927,12 +927,12 @@ test("liveSettingsBackend reads an extension file once, inspects bytes, hot-inst
   const store = mockStore();
   const info = {
     id: "dev.example.new", name: "New Tools", version: "0.2.0", build: 3, installedBuild: 0,
-    host: "dev.dangovr.dangofbt", api: "1.2", capabilities: null, signer: "1a2b3c4d5e6f7a8b",
+    host: "dev.dangovr.dangofbt", api: "2.0", capabilities: null, signer: "1a2b3c4d5e6f7a8b",
   };
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
     listDisabledExtensions: () =>
-      Array.from(backups).map((id) => ({ id, name: id, version: "0.1.0", build: 1, api: "1.2", signer: "abc" })),
+      Array.from(backups).map((id) => ({ id, name: id, version: "0.1.0", build: 1, api: "2.0", signer: "abc" })),
     removeDisabledExtension: (id) => {
       calls.push(`remove-disabled:${id}`);
       backups.delete(id);
@@ -977,7 +977,7 @@ test("async listDisabledExtensions does not overwrite newer mutations when it re
       callCount += 1;
       return callCount === 1
         ? initialPromise
-        : [{ id: "dev.example.tools", name: "Tools", version: "1.0.0", build: 2, api: "1.2", signer: "abc" }];
+        : [{ id: "dev.example.tools", name: "Tools", version: "1.0.0", build: 2, api: "2.0", signer: "abc" }];
     },
     backupExtensionForDisable: () => {},
     readDisabledExtensionBytes: () => new Uint8Array([1]),

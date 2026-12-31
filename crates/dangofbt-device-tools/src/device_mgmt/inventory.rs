@@ -1,9 +1,9 @@
 use dangofbt_domain::{HardwareTrackerId, TrackerIdentity};
 use dangofbt_host_core::{
-    CapabilityAvailability, ChannelStateSnapshot, ChannelSupport, DeviceManagementSnapshot,
-    FrozenTrackerTarget, HidTapBridge, HidTapDevice, PairingCapability, ProtocolFamily,
-    ReceiverCapabilities, ReceiverManagementSnapshot, TrackerCapabilities,
-    TrackerManagementSnapshot, UntrackedDeviceSnapshot,
+    ChannelStateSnapshot, ChannelSupport, DeviceManagementSnapshot, FrozenTrackerTarget,
+    HidTapBridge, HidTapDevice, PairingCapability, ProtocolFamily, ReceiverCapabilities,
+    ReceiverManagementSnapshot, TrackerCapabilities, TrackerManagementSnapshot,
+    UntrackedDeviceSnapshot,
 };
 use dangofbt_protocol::FirmwareInfo;
 use dangofbt_state::TrackerSummary;
@@ -85,27 +85,7 @@ fn usb_capabilities(
         return TrackerCapabilities::slime_nrf_usb_direct(port.port_id.clone(), port.has_mag);
     }
     // The direct HID interface only streams input. A CDC association supplies the command route.
-    let mut caps = TrackerCapabilities::slime_nrf_usb_direct(serial, has_mag);
-    let cal = &mut caps.calibrations;
-    for feature in [
-        &mut cal.zro,
-        &mut cal.accel_18pose,
-        &mut cal.gyro_sens_auto,
-        &mut cal.gyro_sens_manual,
-        &mut cal.mag_cal,
-        &mut cal.mag_toggle,
-        &mut cal.mag_online,
-        &mut cal.tcal_settings,
-        &mut cal.tcal_heat,
-        &mut cal.tcal_dump_chart,
-    ] {
-        if *feature == CapabilityAvailability::Available {
-            *feature = CapabilityAvailability::RequiresDesktopConsole;
-        }
-    }
-    caps.enter_dfu.uf2 = false;
-    caps.debug = Default::default();
-    caps
+    TrackerCapabilities::slime_nrf_usb_hid_only(serial, has_mag)
 }
 
 impl SlimeNrfProvider {

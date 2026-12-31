@@ -17,6 +17,15 @@ pub struct DirectTracker {
 pub trait DirectConsole: Send + Sync {
     fn trackers(&self) -> Vec<DirectTracker>;
 
+    /// Lists directly attached USB trackers, surfacing OS serial discovery failures
+    /// instead of silently treating them as disconnects.
+    ///
+    /// # Errors
+    /// Returns [`Error::Transport`] when serial port enumeration fails.
+    fn try_trackers(&self) -> Result<Vec<DirectTracker>, Error> {
+        Ok(self.trackers())
+    }
+
     /// Recheck the USB generation and identity at write time. Return a fresh tap on complete
     /// lines starting at this write, without queued history. Close it on disconnect.
     fn send_line(
@@ -35,11 +44,14 @@ pub(super) struct Direct {
 impl Direct {
     pub(super) fn receive(&self, timeout: Duration) -> Result<Option<String>, Error> {
         let next = self.lines.recv_timeout(timeout);
-        if !self.console.trackers().iter().any(|live| {
-            live.port_id == self.tracker.port_id
-                && live.port_gen == self.tracker.port_gen
-                && live.identity == self.tracker.identity
-        }) {
+        // Transient enumeration errors must not invalidate an active calibration session.
+        if let Ok(live_trackers) = self.console.try_trackers()
+            && !live_trackers.iter().any(|live| {
+                live.port_id == self.tracker.port_id
+                    && live.port_gen == self.tracker.port_gen
+                    && live.identity == self.tracker.identity
+            })
+        {
             return Err(Error::TargetChanged);
         }
         match next {
@@ -61,11 +73,20 @@ impl SlimeNrfCalibrationEngine {
             return Err(Error::Unsupported);
         };
         let console = self.console.as_ref().ok_or(Error::Unsupported)?;
-        let tracker = console
-            .trackers()
-            .into_iter()
+        let trackers = console.try_trackers()?;
+        let Some(tracker) = trackers
+            .iter()
             .find(|tracker| tracker.port_id == *port_id)
-            .ok_or(Error::NotConnected)?;
+            .cloned()
+        else {
+            if trackers
+                .iter()
+                .any(|tracker| tracker.identity.eq_ignore_ascii_case(identity))
+            {
+                return Err(Error::TargetChanged);
+            }
+            return Err(Error::NotConnected);
+        };
         if tracker.port_gen != *port_gen || tracker.identity != *identity {
             return Err(Error::TargetChanged);
         }

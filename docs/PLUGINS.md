@@ -1,8 +1,9 @@
 # Writing DangoFBT plugins
 
-DangoFBT supports UI and control-plane plugins via **NSH extensions** (Host API **`1.2`**).
+DangoFBT supports UI and control-plane plugins via **NSH extensions** (Host API **`2.0`**).
 The plugin contract is declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts)
-and a minimal starter template lives in [`examples/plugin-template/`](../examples/plugin-template/).
+and [`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts), and a minimal starter template
+lives in [`examples/plugin-template/`](../examples/plugin-template/).
 
 ## Choose the right integration model
 
@@ -23,8 +24,11 @@ and a minimal starter template lives in [`examples/plugin-template/`](../example
 ## Quick start
 
 1. Copy [`examples/plugin-template/`](../examples/plugin-template/) to a new directory.
-   The template already includes `host.d.ts`; copy [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts)
-   as `host.d.ts` only when starting from scratch or upgrading the SDK types.
+   The template already includes both `host.d.ts` and `dango-plugin-ui.d.ts`. When starting
+   from scratch or upgrading SDK types, copy **both**
+   [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts) as `host.d.ts` **and**
+   [`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts) alongside it (keeping the
+   filename `dango-plugin-ui.d.ts`, because `host.d.ts` imports `./dango-plugin-ui`).
 2. Set a unique reverse-DNS `id` in `nsh.json`:
 
    ```json
@@ -63,29 +67,48 @@ and a minimal starter template lives in [`examples/plugin-template/`](../example
    ```
 
    Users install `.nshpkg` files in packaged desktop builds by dragging them onto
-   **Settings → Plugins** (or clicking **Choose package…**). Installing, updating, enabling,
-   disabling, or uninstalling an extension takes effect after DangoFBT restarts.
+   **Settings → Plugins** (or clicking **Choose package…**). Installing, upgrading, and
+   uninstalling an extension take effect live without restarting DangoFBT; return a
+   cleanup disposer from `activate(host)` so hot-upgrades and uninstalls tear down every
+   slot, catalog, and listener cleanly.
 
 ## Entry point and API versioning
 
-Export a default `activate(host)` function:
+Export a default `activate(host)` function (optionally returning a cleanup disposer):
 
 ```ts
 import type { DangoFbtPluginApi } from "./host";
 
 export default function activate(host: DangoFbtPluginApi) {
   // Check major and minor compatibility before calling newer APIs.
-  // Host API 1.1 guarantees registerNavPage and registerTrackerPanel.
+  // Host API 2.0 provides host.ui, host.i18n, host.devices, desktop host.devtools,
+  // and all eight UI extension slots.
+  const dispose = host.registerQuickCommand({
+    id: "dev.yourname.my-plugin.hello",
+    pluginId: "dev.yourname.my-plugin",
+    title: "My Plugin Action",
+    onSelect: () => {},
+  });
+  return () => dispose();
 }
 ```
 
-- DangoFBT declares `"extensions": { "api": "1.1", "roots": [...] }` in `nsh.json`.
+- DangoFBT declares `"extensions": { "api": "2.0", "roots": [...] }` in `nsh.json`.
 - NSH accepts an extension when `host.major === ext.major && host.minor >= ext.minor`.
 - Minor bumps add backwards-compatible fields or methods; breaking changes bump the major version.
-- `host.store` exposes the read-only `PluginHostStore` facade declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-plugin-api.d.ts), not DangoFBT's internal mutators.
 - Do not start background timers, sockets, or hardware connections inside `activate()` unless the
   user explicitly interacts with your panel.
 - Native `websocket`, `net`, and `openUrl` APIs are enabled in both `nsh run` and packaged desktop builds.
+
+### Host API 2.0 surfaces
+
+| Property | Purpose | Notes |
+| --- | --- | --- |
+| `host.store` | Read-only `PluginHostStore` facade (`locale()`, `themeId()`, `t()`, `dongles()`, `trackerKeys()`, `tracker()`, `trackingPaused()`) | Omits internal store mutators and unexposed tracker fields. |
+| `host.ui` | Host-injected themed UI kit ([`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts)) | Exposes DangoFBT's styled controls (`Button`, `Card`, `Badge`, `Input`, `Select`, `Tabs`, `AlertDialog`, `CalibrationPreview3D`, etc.) so plugins match the active theme without styling raw `nsh/base` controls. |
+| `host.i18n` | Localized message lookup (`locale()`, `t()`) and `registerCatalog(pluginId, bundles)` | Resolves active locale → base language tag → `en` → host Fluent strings with `{ $var }` interpolation; preserves per-plugin precedence across hot-upgrades/rollbacks and cleans up automatically on unload. |
+| `host.devices` | Lease-protected device management & custom-command gateway (`snapshot()`, `inspect()`, `onSnapshot()`, `executeReceiverAction()`, `executeTrackerAction()`, `executeBatchTrackerActions()`, `invokeCustom()`, `calibration`, desktop-only `readDirectTcalDump()`) | Returns deeply frozen isolated snapshots and results. Destructive actions and non-`sharedRead` custom commands trigger a host confirmation dialog for Tier B/C plugins (active official `dev.dangovr.*` extensions and host-declared Tier B vendor namespaces for their own namespace bypass the prompt). |
+| `host.devtools` | Desktop-only developer diagnostics gateway (`developerMode()`, `acquire(pluginId)`) | `undefined` on mobile; `acquire(pluginId)` is restricted to active official `dev.dangovr.*` extensions and returns frozen isolated data. |
 
 > **Maintainer note (packaged desktop features).** Plugin authors can skip this note. Packaged Linux and macOS builds keep `websocket` via `"features": ["websocket"]` in `nsh.json`, while the packaged Windows runner uses the `nsh-windows-app` feature list in [`ext/dangofbt-native/Cargo.toml`](../ext/dangofbt-native/Cargo.toml). Keep `updater`, `net` (without both, `UpdaterOverNetwork::host` returns `None` and extension installation fails with `"this build runs no extension packages"`), and `websocket` (without it, `connect` rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`). After changing that feature list, run `cargo metadata --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop` once to refresh `ext/dangofbt-native/Cargo.lock` before `scripts/package-windows.ps1` builds with `--locked`.
 
@@ -95,17 +118,22 @@ Every registration returns a dispose function tied to that specific registration
 
 | Method | Where it renders | Notes |
 | --- | --- | --- |
-| `registerNavPage(page)` | Desktop left rail (above Settings) and compact overflow menu, routed at `/plugin/<id>` | Added in API `1.1`. Supports optional `shortTitle` and `icon` (defaults to `"sliders"`, unknown names fall back to `"sliders"`). |
+| `registerNavPage(page)` | Desktop left rail (above Settings) and compact overflow menu, routed at `/plugin/<id>` | Supports optional `shortTitle` and `icon` (defaults to `"sliders"`, unknown names fall back to `"sliders"`). |
 | `registerSettingsPanel(panel)` | **Settings → Plugins** | Best for plugin configuration and diagnostics. |
-| `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext` (including optional read-only `capabilities` summary added in API `1.2`); filter with `matches(dongle)`. |
-| `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId` and optional read-only `capabilities` summary added in API `1.2`); filter with `matches(tracker)`. |
+| `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext` (including optional read-only `capabilities` summary); filter with `matches(dongle)`. |
+| `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId` and optional read-only `capabilities` summary); filter with `matches(tracker)`. |
+| `registerDevicesWorkspaceTab(tab)` | Devices workspace tab bar | Added in API `2.0`. `"overview"` and `"firmware"` are reserved by the host (throws if registered); cross-owner `value` conflicts throw; registering `"calibration"` or `"dev-tools"` replaces the built-in fallback while visible and restores it when hidden or unregistered; hiding or uninstalling an active custom tab returns the workspace to `"overview"`. |
+| `registerReceiverMenuAction(action)` | Receiver action menus (`DevicesOverviewTab`, `DongleDetailPage`) and `ReceiverBatchCommandsDialog` | Added in API `2.0`. `destructive` styles the item; `confirmMessage` adds a menu-level prompt (omit `confirmMessage` when delegating to a host-confirmed `host.devices` command to avoid double prompts). |
+| `registerTrackerMenuAction(action)` | Tracker action menus (`DevicesOverviewTab` paired, standalone, and direct-USB rows with a live engine tracker; `TrackerDetailPage`) | Added in API `2.0`. Same `destructive` and `confirmMessage` semantics as receiver menu actions. |
+| `registerQuickCommand(command)` | Quick Search (`Mod+K`) | Added in API `2.0`. Supports reactive `title`, `description`, `keywords`, and `visible`. |
 
-All four lists sort by ascending `order` (default `100`), breaking ties lexicographically by `id`.
+All eight registries sort by ascending `order` (default `100`), breaking ties lexicographically by `id`.
 Re-registering an existing `id` from the same `pluginId` replaces the previous entry; attempting to
 overwrite an `id` owned by another plugin throws an error.
 
-Each rendered panel is wrapped in an `ErrorBoundary` with a retry control. Throwing inside
-`render()` shows a contained error message without crashing the rest of DangoFBT.
+Each rendered panel, workspace tab, and menu item is wrapped in an `ErrorBoundary` (with a retry
+control for panels and tabs). Throwing inside `render()` shows a contained error message without
+crashing the rest of DangoFBT.
 
 ## Reactivity rules
 
@@ -127,9 +155,13 @@ state change:
 
 ## Styling controls
 
-Controls imported from `nsh/base` (such as `Button` and `Input`) are **unstyled** by default. Style
-them with DangoFBT's semantic theme tokens from [`theme.json`](../theme.json) so your plugin
-adapts to both dark and light themes:
+Prefer the themed components injected via `host.ui` (see
+[`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts)) so your plugin inherits DangoFBT's
+theme tokens, focus rings, touch sizing, and motion automatically.
+
+When composing custom `View` / `Text` layouts or raw controls from `nsh/base` (which are
+**unstyled** by default), use DangoFBT's semantic theme tokens from [`theme.json`](../theme.json)
+so your plugin adapts to both dark and light themes:
 
 - Surfaces: `bg-card`, `bg-secondary`, `bg-muted`, `bg-primary`, `bg-accent`, `bg-destructive/20`
 - Text: `text-foreground`, `text-muted-foreground`, `text-primary`, `text-primary-foreground`, `text-secondary-foreground`, `text-warning`, `text-destructive`

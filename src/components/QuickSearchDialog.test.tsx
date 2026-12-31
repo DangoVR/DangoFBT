@@ -1,7 +1,9 @@
 import { NativeI18n } from "dangofbt-native";
 import { expect, test } from "nsh/test";
 import { getPlatformCapabilities } from "../lib/platformCapabilities";
+import { quickCommandPluginEntries, registerQuickCommand, unregisterPluginByOwner } from "../lib/plugins";
 import {
+  buildPluginQuickCommandIndex,
   buildSearchDestinationsIndex,
   filterIndexedDestinations,
   getSettingsSearchDestinations,
@@ -188,4 +190,55 @@ test("every FTL key referenced by QuickSearch destinations resolves cleanly in e
 
   expect(unresolvedVars).toEqual([]);
   expect(missing).toEqual([]);
+});
+
+test("QuickSearch indexes visible plugin quick commands, filters hidden/throwing ones, and matches keywords", () => {
+  const calls: string[] = [];
+  let showDynamic = true;
+  registerQuickCommand({
+    id: "test.qs.ping",
+    pluginId: "test.qs",
+    title: () => "Ping SlimeNRF Receiver",
+    description: () => "Send a quick diagnostic ping",
+    keywords: () => ["rf", "diagnostic", "meow"],
+    visible: () => showDynamic,
+    onSelect: () => { calls.push("ping"); },
+  });
+  registerQuickCommand({
+    id: "test.qs.hidden",
+    pluginId: "test.qs",
+    title: "Hidden Command",
+    visible: () => false,
+    onSelect: () => { calls.push("hidden"); },
+  });
+  registerQuickCommand({
+    id: "test.qs.bad-vis",
+    pluginId: "test.qs",
+    title: "Broken Visibility",
+    visible: () => { throw new Error("vis boom"); },
+    onSelect: () => { calls.push("bad"); },
+  });
+  registerQuickCommand({
+    id: "test.qs.bad-title",
+    pluginId: "test.qs",
+    title: () => { throw new Error("title boom"); },
+    onSelect: () => { calls.push("bad-title"); },
+  });
+
+  try {
+    const indexed = buildPluginQuickCommandIndex(quickCommandPluginEntries().filter((c) => c.pluginId === "test.qs"));
+    expect(indexed.map((entry) => entry.pluginCommandId)).toEqual(["test.qs.ping"]);
+
+    const byKeyword = filterIndexedDestinations(indexed, "meow");
+    expect(byKeyword.length).toBe(1);
+    expect(byKeyword[0]?.title).toBe("Ping SlimeNRF Receiver");
+    byKeyword[0]?.onSelect();
+    expect(calls).toEqual(["ping"]);
+
+    showDynamic = false;
+    const afterHide = buildPluginQuickCommandIndex(quickCommandPluginEntries().filter((c) => c.pluginId === "test.qs"));
+    expect(afterHide).toEqual([]);
+  } finally {
+    unregisterPluginByOwner("test.qs");
+  }
 });

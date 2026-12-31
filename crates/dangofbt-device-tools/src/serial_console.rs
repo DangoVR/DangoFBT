@@ -460,9 +460,17 @@ fn scan_ports() -> serialport::Result<Vec<SerialPortInfo>> {
     Ok(collect_ports(ports, &interfaces))
 }
 
+/// Lists serial ports without opening them, surfacing OS discovery errors.
+///
+/// # Errors
+/// Returns a formatted error message when OS serial port enumeration fails.
+pub fn try_enumerate_serial_ports() -> Result<Vec<SerialPortInfo>, String> {
+    scan_ports().map_err(|err| format!("cannot enumerate serial ports: {err}"))
+}
+
 /// Lists serial ports without opening them. Returns an empty list if discovery is unavailable.
 pub fn enumerate_serial_ports() -> Vec<SerialPortInfo> {
-    scan_ports().unwrap_or_default()
+    try_enumerate_serial_ports().unwrap_or_default()
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -4,17 +4,25 @@ import { cleanup, computed, effect, ErrorBoundary, linkedSignal, Scroll, signal,
 import { TrackerStatusBadge } from "../../components";
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { SerialPort } from "../settings";
-import { donglePluginPanels, type PluginDongleContext, type PluginReceiverCapabilitiesSummary } from "../../lib/plugins";
+import {
+  donglePluginPanels,
+  executePluginMenuAction,
+  receiverMenuPluginActions,
+  summarizeReceiverCapabilities,
+  type PluginDongleContext,
+  type PluginReceiverCapabilitiesSummary,
+  type PluginReceiverMenuAction,
+} from "../../lib/plugins";
 import { confirmReceiverPowerAction } from "../../lib/receiverCommands";
 import { createPersistentTrackerVelocity, trackerGlowStyle } from "../../lib/trackerVelocity";
-import { persistentTrackerId, trackerRoute, type AppRouter, type DeviceFirmware, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
+import { persistentTrackerId, trackerRoute, type AppRouter, type DeviceFirmware, type DeviceMetadata, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
 import type { DeviceManagementController, FrozenTrackerTarget, ReceiverManagementSnapshot, TrackerManagementSnapshot } from "../../store/deviceManagement";
 import {
   canStartPairing, ChannelPanel, formatActionError, hasChannelControl, PairingDialog,
   ReceiverBatchCommandsDialog, sameTarget, supportsWirelessCommand, wirelessCommandTarget,
 } from "../devices";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
-import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, IconButton, Input, Popover, Tooltip } from "../../ui";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, IconButton, Input, isIconName, Popover, Tooltip } from "../../ui";
 import { trackerGlowMotion } from "../../ui/styles";
 import { detailAction, DetailMetric, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
@@ -62,6 +70,7 @@ export interface DongleDetailPageProps<T> {
   findSerialPort?: (dongleId: string) => SerialPort | null;
   onOpenSerialConsole?: (portId: string) => void;
   deviceMgmt?: DeviceManagementController;
+  metadata?: DeviceMetadata;
   onOpenFirmware?: (targetId?: string) => void;
 }
 
@@ -141,6 +150,23 @@ function pairedName(store: EngineStore, row: PairedRow, t: Translate) {
   return row.name ?? (entry ? trackerDisplayName(entry, t) : row.id);
 }
 
+type DongleMetaEntry = DeviceMetadata["dongles"][string];
+
+function mergeDongleMetadata(
+  primary: DongleMetaEntry | undefined,
+  secondary: DongleMetaEntry | undefined,
+): DongleMetaEntry | undefined {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  const merged: Record<string, unknown> = { ...secondary };
+  for (const [key, value] of Object.entries(primary)) {
+    if (value == null) continue;
+    if ((key === "board" || key === "model") && typeof value === "string" && !value.trim()) continue;
+    merged[key] = value;
+  }
+  return merged as DongleMetaEntry;
+}
+
 function sameReceiverCaps(
   a: PluginReceiverCapabilitiesSummary | undefined,
   b: PluginReceiverCapabilitiesSummary | undefined,
@@ -181,6 +207,7 @@ export function DongleDetailPage<T>(props: DongleDetailPageProps<T>) {
           findSerialPort={props.findSerialPort}
           onOpenSerialConsole={props.onOpenSerialConsole}
           deviceMgmt={props.deviceMgmt}
+          metadata={props.metadata}
           onOpenFirmware={props.onOpenFirmware}
         />
       )}
@@ -376,27 +403,51 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
       sent(op);
     });
   }
+  const batchMetadata = computed<DeviceMetadata | undefined>(() => {
+    const rx = managedReceiver();
+    const info = details.value();
+    const base = props.metadata;
+    if (!rx) return base;
+    const byDongleId = rx.dongleId ? base?.dongles[rx.dongleId] : undefined;
+    const bySerial = base?.dongles[rx.serial];
+    const existing = mergeDongleMetadata(byDongleId, bySerial);
+    if (!info && (!rx.dongleId || rx.dongleId === rx.serial || !byDongleId || !bySerial)) {
+      return base;
+    }
+    const merged: DongleMetaEntry = {
+      ...existing,
+      customName: info?.customName ?? existing?.customName,
+      manufacturer: info?.manufacturer ?? existing?.manufacturer,
+      model: info?.model?.trim() || existing?.model,
+      board: info?.board?.trim() || existing?.board,
+      hardwareRevision: info?.hardwareRevision ?? existing?.hardwareRevision,
+    };
+    const dongles: Record<string, DongleMetaEntry> = { ...(base?.dongles ?? {}) };
+    dongles[rx.serial] = merged;
+    if (rx.dongleId) dongles[rx.dongleId] = merged;
+    return {
+      trackers: base?.trackers ?? {},
+      dongles,
+    };
+  });
   const pluginContext = computed<PluginDongleContext | null>(() => {
     const entry = dongle();
     if (!entry) return null;
     const info = details.value();
     const rx = managedReceiver();
+    const metaInfo = mergeDongleMetadata(
+      props.metadata?.dongles[engineId()],
+      rx ? props.metadata?.dongles[rx.serial] : undefined,
+    );
     const capabilities: PluginReceiverCapabilitiesSummary | undefined = rx
-      ? {
-          family: typeof rx.capabilities.family === "string" ? rx.capabilities.family : rx.capabilities.family.external,
-          remoteForwarded: rx.capabilities.channels.remoteForwarded,
-          pairing: canStartPairing(rx.capabilities),
-          channelControl: hasChannelControl(rx.capabilities),
-          rssiScan: rx.capabilities.rssiScan === "available",
-          firmwareUpdate: rx.capabilities.firmwareUpdate !== "none",
-        }
+      ? summarizeReceiverCapabilities(rx.capabilities)
       : undefined;
     return {
       id: engineId(),
       connected: entry.connected,
-      manufacturer: info?.manufacturer,
-      model: info?.model,
-      board: info?.board,
+      manufacturer: info?.manufacturer ?? metaInfo?.manufacturer ?? undefined,
+      model: info?.model?.trim() || metaInfo?.model?.trim() || undefined,
+      board: info?.board?.trim() || metaInfo?.board?.trim() || undefined,
       capabilities,
     };
   }, { equals: sameDonglePluginContext });
@@ -412,6 +463,33 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
       }
     });
   });
+  const matchedPluginReceiverActions = computed(() => {
+    const ctx = pluginContext();
+    if (!ctx) return [];
+    return receiverMenuPluginActions().filter((action) => {
+      if (!action.matches) return true;
+      try {
+        return action.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
+
+  async function runPluginReceiverAction(pluginAction: PluginReceiverMenuAction) {
+    more.set(false);
+    const ctx = pluginContext();
+    if (!ctx || pending()) return;
+    pending.set(`plugin:${pluginAction.id}`);
+    feedback.set(null);
+    try {
+      await executePluginMenuAction(pluginAction, ctx, t("settings-profiles-cancel"));
+    } catch (error) {
+      if (mounted) feedback.set({ kind: "error", text: formatActionError(error, t) });
+    } finally {
+      if (mounted) pending.set(null);
+    }
+  }
 
   const rename = (submitted?: string) => {
     const source = props.source;
@@ -540,24 +618,70 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                             <Button class={touch} size="sm" icon="download" testID="dongle-firmware" label={t("firmware-update-title")}
                               onPress={() => props.onOpenFirmware?.(rx().serial)} />
                           </If>
-                          <If when={supported().length > 0}>
-                            <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-60 gap-0 p-1"
-                              trigger={<IconButton class={touchIcon} testID="dongle-maintenance-menu" icon="more" hasPopup expanded={more()}
-                                accessibilityLabel={t("navbar-more")} tooltip={<Tooltip label={t("navbar-more")} />} disabled={!!pending()} />}>
-                              <Each of={supported()} key={(item) => item.action}>
-                                {(item, index) => (
-                                  <View class={index() > 0 && item().action === "clearAllPairings" ? "border-t border-border mt-1 pt-1" : undefined}>
-                                    <Button class={`${menuItem}${item().tone === "destructive" ? " text-destructive hover:text-destructive" : ""}`}
-                                      variant="ghost" icon={item().icon} iconTone={item().tone}
-                                      testID={`dongle-${item().action}`} label={t(labels[item().action])}
-                                      disabled={!!pending()} onPress={() => maintain(item().action)} />
-                                  </View>
-                                )}
-                              </Each>
-                            </Popover>
-                          </If>
                         </>
                       )}
+                    </If>
+                    <If when={supported().length > 0 || matchedPluginReceiverActions().length > 0}>
+                      <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-60 gap-0 p-1"
+                        trigger={<IconButton class={touchIcon} testID="dongle-maintenance-menu" icon="more" hasPopup expanded={more()}
+                          accessibilityLabel={t("navbar-more")} tooltip={<Tooltip label={t("navbar-more")} />} disabled={!!pending()} />}>
+                        <Each of={supported()} key={(item) => item.action}>
+                          {(item, index) => (
+                            <View class={index() > 0 && item().action === "clearAllPairings" ? "border-t border-border mt-1 pt-1" : undefined}>
+                              <Button class={`${menuItem}${item().tone === "destructive" ? " text-destructive hover:text-destructive" : ""}`}
+                                variant="ghost" icon={item().icon} iconTone={item().tone}
+                                testID={`dongle-${item().action}`} label={t(labels[item().action])}
+                                disabled={!!pending()} onPress={() => maintain(item().action)} />
+                            </View>
+                          )}
+                        </Each>
+                        <If when={matchedPluginReceiverActions().length > 0 && pluginContext() !== null}>
+                          <View class={supported().length > 0 ? "border-t border-border mt-1 pt-1" : undefined}>
+                            <Each of={matchedPluginReceiverActions()} key={(item) => item.id}>
+                              {(item) => (
+                                <View>
+                                  <ErrorBoundary
+                                    fallback={(error) => (
+                                      <Text class="px-2 py-1 text-(length:--type-xs) text-destructive">
+                                        {t("settings-plugins-panel_error", { error: String(error) })}
+                                      </Text>
+                                    )}
+                                  >
+                                    {() => {
+                                      try {
+                                        const entry = item();
+                                        const ctx = pluginContext()!;
+                                        const label = typeof entry.label === "function" ? entry.label() : entry.label;
+                                        const isDisabled = !!pending() || Boolean(entry.disabled?.(ctx));
+                                        const icon = entry.icon && isIconName(entry.icon) ? entry.icon : undefined;
+                                        const destructive = entry.tone === "destructive" || entry.destructive === true;
+                                        return (
+                                          <Button
+                                            class={`${menuItem}${destructive ? " text-destructive hover:text-destructive" : ""}`}
+                                            variant="ghost"
+                                            icon={icon}
+                                            iconTone={destructive ? "destructive" : "foreground"}
+                                            testID={entry.testID ?? `dongle-plugin-rx-${entry.id}`}
+                                            label={label}
+                                            disabled={isDisabled}
+                                            onPress={() => { void runPluginReceiverAction(entry); }}
+                                          />
+                                        );
+                                      } catch (error) {
+                                        return (
+                                          <Text class="px-2 py-1 text-(length:--type-xs) text-destructive">
+                                            {t("settings-plugins-panel_error", { error: String(error) })}
+                                          </Text>
+                                        );
+                                      }
+                                    }}
+                                  </ErrorBoundary>
+                                </View>
+                              )}
+                            </Each>
+                          </View>
+                        </If>
+                      </Popover>
                     </If>
                   </View>
                 </View>
@@ -619,6 +743,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                       receiverName={details.value()?.customName || details.value()?.displayName || rx().serial}
                       trackers={props.deviceMgmt?.snapshot()?.trackers ?? []}
                       overviewTrackers={overviewTrackers()}
+                      metadata={batchMetadata()}
                       controller={props.deviceMgmt!}
                       t={t}
                     />

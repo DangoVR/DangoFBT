@@ -49,6 +49,31 @@ pub enum ManagedDeviceId {
     },
 }
 
+impl ManagedDeviceId {
+    /// Strips an optional ASCII case-insensitive `hid:` prefix when comparing
+    /// radio persistent IDs (`hid:010203040506`) against USB serials (`010203040506`).
+    #[must_use]
+    pub fn normalized_tracker_key(id: &str) -> &str {
+        if id
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("hid:"))
+            && let Some(rest) = id.get(4..)
+            && !rest.is_empty()
+        {
+            rest
+        } else {
+            id
+        }
+    }
+
+    /// Returns whether two tracker identifiers refer to the same physical tracker,
+    /// treating `hid:<serial>` and `<serial>` as equivalent ASCII case-insensitively.
+    #[must_use]
+    pub fn same_tracker_identity(a: &str, b: &str) -> bool {
+        Self::normalized_tracker_key(a).eq_ignore_ascii_case(Self::normalized_tracker_key(b))
+    }
+}
+
 /// The tracker and route selected by the caller, captured before queuing a command.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]

@@ -1,4 +1,11 @@
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, Scroll, signal, Text, untracked, View } from "nsh";
+import {
+  executePluginMenuAction,
+  receiverMenuPluginActions,
+  summarizeReceiverCapabilities,
+  type PluginDongleContext,
+  type PluginReceiverMenuAction,
+} from "../../lib/plugins";
 import {
   confirmReceiverPowerAction,
   receiverMatchesDongleId,
@@ -17,7 +24,7 @@ import type {
   TrackerManagementSnapshot,
 } from "../../store/deviceManagement";
 import { persistentTrackerId, type DeviceMetadata, type TrackerSummary, type Translate } from "../../store/types";
-import { AlertDialog, Badge, Button, CardDescription, Checkbox, Dialog, Icon, IconButton, NumberInput, Tooltip } from "../../ui";
+import { AlertDialog, Badge, Button, CardDescription, Checkbox, Dialog, Icon, IconButton, isIconName, NumberInput, Tooltip } from "../../ui";
 import { formatActionError, trackerDisplayName } from "./deviceHelpers";
 
 export interface ReceiverBatchCommandsDialogProps {
@@ -332,6 +339,44 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   const hasQuickActions = () => remote().identify || remote().meow || remote().scanImu || remote().fusionReset;
   const hasSettingsSection = () => remote().magToggle || remote().magAuto || remote().tcalSettings;
   const hasMaintenanceSection = () => remote().resetScopes || remote().enterDfuUf2 || remote().enterDfuBle;
+
+  const receiverPluginContext = computed<PluginDongleContext>(() => {
+    const current = rx();
+    const info = props.metadata?.dongles[current.dongleId ?? current.serial]
+      ?? props.metadata?.dongles[current.serial];
+    return {
+      id: current.dongleId ?? current.serial,
+      connected: current.online,
+      manufacturer: info?.manufacturer ?? undefined,
+      model: info?.model?.trim() || undefined,
+      board: info?.board?.trim() || undefined,
+      capabilities: summarizeReceiverCapabilities(current.capabilities),
+    };
+  });
+  const matchedPluginReceiverActions = computed(() => {
+    const ctx = receiverPluginContext();
+    return receiverMenuPluginActions().filter((action) => {
+      if (!action.matches) return true;
+      try {
+        return action.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
+
+  async function runPluginReceiverAction(action: PluginReceiverMenuAction) {
+    if (busy()) return;
+    pending.set(`plugin:${action.id}`);
+    feedback.set(null);
+    try {
+      await executePluginMenuAction(action, receiverPluginContext(), t("settings-profiles-cancel"));
+    } catch (cause) {
+      if (mounted) feedback.set({ kind: "error", text: formatActionError(cause, t) });
+    } finally {
+      if (mounted) pending.set(null);
+    }
+  }
 
   const magToggleEligible = computed(() => eligibleEntries("magToggle"));
   const magAutoEligible = computed(() => eligibleEntries("magAuto"));
@@ -1041,6 +1086,56 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                   </If>
                 </View>
               </If>
+            </View>
+          </If>
+
+          <If when={matchedPluginReceiverActions().length > 0}>
+            <View class={sectionClass} testID="batch-plugin-actions">
+              <View class={rowWrap}>
+                <Each of={matchedPluginReceiverActions()} key={(action) => action.id}>
+                  {(action) => (
+                    <View>
+                      <ErrorBoundary
+                        fallback={(error) => (
+                          <Text class="text-(length:--type-xs) text-destructive">
+                            {t("settings-plugins-panel_error", { error: String(error) })}
+                          </Text>
+                        )}
+                      >
+                        {() => {
+                          try {
+                            const item = action();
+                            const ctx = receiverPluginContext();
+                            const label = typeof item.label === "function" ? item.label() : item.label;
+                            const isDisabled = busy() || Boolean(item.disabled?.(ctx));
+                            const icon = item.icon && isIconName(item.icon) ? item.icon : undefined;
+                            const destructive = item.tone === "destructive" || item.destructive === true;
+                            return (
+                              <Button
+                                class={touch}
+                                size="sm"
+                                variant={destructive ? "destructive" : "secondary"}
+                                icon={icon}
+                                testID={item.testID ?? `batch-plugin-rx-${item.id}`}
+                                label={label}
+                                busy={pending() === `plugin:${item.id}`}
+                                disabled={isDisabled}
+                                onPress={() => { void runPluginReceiverAction(item); }}
+                              />
+                            );
+                          } catch (error) {
+                            return (
+                              <Text class="text-(length:--type-xs) text-destructive">
+                                {t("settings-plugins-panel_error", { error: String(error) })}
+                              </Text>
+                            );
+                          }
+                        }}
+                      </ErrorBoundary>
+                    </View>
+                  )}
+                </Each>
+              </View>
             </View>
           </If>
         </View>

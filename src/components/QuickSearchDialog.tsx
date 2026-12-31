@@ -6,6 +6,7 @@ import {
   supportsSteamVrOutputs,
   type PlatformCapabilities,
 } from "../lib/platformCapabilities";
+import { quickCommandPluginEntries, type PluginQuickCommand } from "../lib/plugins";
 import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
@@ -32,6 +33,17 @@ interface IndexedDestination {
   readonly highlightLabel?: string;
   readonly searchText: string;
 }
+
+interface IndexedPluginCommand {
+  readonly id: string;
+  readonly pluginCommandId: string;
+  readonly title: string;
+  readonly description: string;
+  readonly searchText: string;
+  readonly onSelect: () => void | Promise<void>;
+}
+
+type QuickSearchItem = IndexedDestination | IndexedPluginCommand;
 
 function buildSettingsMessages(
   caps: PlatformCapabilities,
@@ -595,10 +607,57 @@ export function buildSearchDestinationsIndex(
   });
 }
 
-export function filterIndexedDestinations(
-  indexed: readonly IndexedDestination[],
+export function buildPluginQuickCommandIndex(
+  commands: readonly PluginQuickCommand[],
+): readonly IndexedPluginCommand[] {
+  const entries: IndexedPluginCommand[] = [];
+  for (const command of commands) {
+    if (command.visible) {
+      try {
+        if (!command.visible()) continue;
+      } catch {
+        continue;
+      }
+    }
+    let title = "";
+    try {
+      title = typeof command.title === "function" ? command.title() : command.title;
+    } catch {
+      continue;
+    }
+    if (!title.trim()) continue;
+    let description = "";
+    if (command.description) {
+      try {
+        description = typeof command.description === "function" ? command.description() : command.description;
+      } catch {
+        description = "";
+      }
+    }
+    let keywords: readonly string[] = [];
+    if (command.keywords) {
+      try {
+        keywords = typeof command.keywords === "function" ? command.keywords() : command.keywords;
+      } catch {
+        keywords = [];
+      }
+    }
+    entries.push({
+      id: `plugin-cmd:${command.id}`,
+      pluginCommandId: command.id,
+      title,
+      description,
+      searchText: `${title} ${description} ${keywords.join(" ")}`.normalize("NFKC").toLowerCase(),
+      onSelect: command.onSelect,
+    });
+  }
+  return entries;
+}
+
+export function filterIndexedDestinations<T extends { readonly title: string; readonly searchText: string }>(
+  indexed: readonly T[],
   query: string,
-): readonly IndexedDestination[] {
+): readonly T[] {
   const normalized = query.normalize("NFKC").toLowerCase().trim();
   if (!normalized) return indexed;
   const terms = normalized.split(/\s+/);
@@ -636,7 +695,11 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
   const destinations = computed(() =>
     getSettingsSearchDestinations(getPlatformCapabilities(), props.developerMode, props.destinations),
   );
-  const indexed = computed(() => buildSearchDestinationsIndex(destinations(), props.t));
+  const pluginCommands = computed(() => buildPluginQuickCommandIndex(quickCommandPluginEntries()));
+  const indexed = computed<readonly QuickSearchItem[]>(() => [
+    ...buildSearchDestinationsIndex(destinations(), props.t),
+    ...pluginCommands(),
+  ]);
   const results = computed(() => filterIndexedDestinations(indexed(), query()));
   const selectedIndex = computed(() => Math.max(0, results().findIndex((result) => result.id === selected())));
   const currentResult = computed(() => results()[selectedIndex()]);
@@ -657,8 +720,19 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
     });
   }
 
-  function navigate(result: IndexedDestination) {
+  function activateResult(result: QuickSearchItem) {
     closeSearch();
+    if ("onSelect" in result) {
+      try {
+        const pending = result.onSelect();
+        if (pending && typeof pending.catch === "function") {
+          void pending.catch(() => undefined);
+        }
+      } catch {
+        // Isolate plugin quick-command errors from Quick Search.
+      }
+      return;
+    }
     props.navigate(result.route, result.highlightLabel ? { highlight: result.highlightLabel } : undefined);
   }
 
@@ -679,6 +753,10 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
       when: "always", overFocused: true, repeat: true,
     }));
   });
+
+  function itemTestId(item: QuickSearchItem): string | undefined {
+    return "pluginCommandId" in item ? `quick-search-plugin-${item.pluginCommandId}` : undefined;
+  }
 
   const shortcutLabel = platform.desktop ? (platform.os === "macos" ? "⌘ K" : "Ctrl K") : "";
   const listHeight = () => Math.min(420, Math.max(220, Math.round(windowSize().height * 0.52)));
@@ -732,7 +810,7 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
           }}
           onSubmit={() => {
             const result = currentResult();
-            if (!composing() && result) navigate(result);
+            if (!composing() && result) activateResult(result);
           }}
         />
         <List
@@ -748,15 +826,18 @@ export function QuickSearchDialog(props: QuickSearchDialogProps) {
         >
           {(result) => (
             <Button
+              testID={itemTestId(result())}
               variant={currentResult()?.id === result().id ? "secondary" : "ghost"}
               selected={currentResult()?.id === result().id}
-              accessibilityLabel={`${result().title}: ${result().description}`}
+              accessibilityLabel={result().description ? `${result().title}: ${result().description}` : result().title}
               class="w-full justify-start px-3 py-2"
-              onPress={() => navigate(result())}
+              onPress={() => activateResult(result())}
             >
               <View class="min-w-0 flex-1 gap-0.5">
                 <Text class="text-(length:--type-sm) font-medium text-foreground">{result().title}</Text>
-                <Text class="text-(length:--type-xs) text-muted-foreground">{result().description}</Text>
+                <If when={result().description}>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{result().description}</Text>
+                </If>
               </View>
             </Button>
           )}

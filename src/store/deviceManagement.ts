@@ -87,6 +87,7 @@ export interface ReceiverCapabilities {
   readonly remoteTrackerCommands: RemoteTrackerCommands;
   readonly firmwareUpdate: ReceiverUpdateSupport;
   readonly actions: ReceiverActions;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export type TrackerLinkKind =
@@ -158,6 +159,7 @@ export interface TrackerCapabilities {
   readonly enterDfu: DfuSupport;
   readonly debug: TrackerDebugSupport;
   readonly wifiProvisioning: boolean;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export interface DeviceManagementSnapshot {
@@ -238,6 +240,26 @@ export type DeviceAction =
   | { readonly receiver: { readonly receiverSerial: string; readonly action: ReceiverAction } }
   | { readonly tracker: { readonly target: FrozenTrackerTarget; readonly action: TrackerAction } };
 
+export type CustomCommandLease = "sharedRead" | "exclusiveControl" | "exclusiveSession";
+
+export interface CustomCommandAction {
+  readonly namespace: string;
+  readonly command: string;
+  readonly lease: CustomCommandLease;
+  readonly payload?: unknown;
+}
+
+export type CustomCommandTarget =
+  | { readonly kind: "receiver"; readonly receiverSerial: string }
+  | { readonly kind: "tracker"; readonly target: FrozenTrackerTarget };
+
+export interface CustomCommandRequest {
+  readonly namespace: string;
+  readonly command: string;
+  readonly lease?: CustomCommandLease;
+  readonly payload?: unknown;
+}
+
 export type ChannelScope = "local" | "coordinatedAll";
 type Toggle = { readonly enabled: boolean };
 type WomTimeout = { readonly minutes: number };
@@ -252,7 +274,8 @@ export type ReceiverAction =
   | "startRssiScan"
   | { readonly setAutoChannel: Toggle }
   | { readonly setAllTestMode: { readonly enabled: boolean; readonly tps?: number | null } }
-  | "reboot" | "enterDfu" | "relayDiagnostics";
+  | "reboot" | "enterDfu" | "relayDiagnostics"
+  | { readonly custom: CustomCommandAction };
 
 export type CalibrationResetScope = "zro" | "acc" | "bat" | "mag" | "tcal";
 export type TcalSetting = "compensation" | "autoSampling" | "onBoot";
@@ -273,13 +296,20 @@ export type TrackerAction =
   | { readonly enterDfu: { readonly mode: TrackerDfuMode } }
   | { readonly setTestMode: { readonly enabled: boolean; readonly tps?: number | null } }
   | { readonly setTdma: Toggle }
-  | "meow";
+  | "meow"
+  | { readonly custom: CustomCommandAction };
 
-export type DeviceActionOutcome = "dispatched" | "accepted" | "complete" | { readonly womTimeout: WomTimeout };
+export type DeviceActionOutcome =
+  | "dispatched"
+  | "accepted"
+  | "complete"
+  | { readonly womTimeout: WomTimeout }
+  | { readonly customPayload: { readonly namespace: string; readonly data: unknown } };
 
 export type DeviceOperation =
   | "pairing" | "rssiScan" | "channelMigration" | "wirelessCalibration" | "wirelessOta"
-  | "receiverSelfOta" | "rawCapture" | "wiredCalibration" | "deviceFirmwareUpdate" | "deviceAction";
+  | "receiverSelfOta" | "rawCapture" | "wiredCalibration" | "deviceFirmwareUpdate" | "deviceAction"
+  | "customSession";
 
 export type DeviceActionError =
   | "notConnected" | "targetChanged" | "unsupported"
@@ -474,6 +504,8 @@ export interface DeviceManagementController extends Omit<DeviceManagementBridge,
   trackerByPersistentId(id: string): TrackerManagementSnapshot | undefined;
   hasActiveFirmwareJobs(): boolean;
   refreshFirmwareJobs(): Promise<readonly UnifiedFirmwareJob[]>;
+  invokeCustom(target: CustomCommandTarget, req: CustomCommandRequest): Promise<DeviceActionOutcome>;
+  subscribeSnapshot(listener: (snapshot: DeviceManagementSnapshot | undefined) => void): Stop;
   dispose(): void;
 }
 
@@ -494,10 +526,22 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
   let jobsRevision = 0;
   let calibrationRevision = 0;
 
+  const snapshotListeners = new Set<(value: DeviceManagementSnapshot | undefined) => void>();
+  function publishSnapshot(value: DeviceManagementSnapshot) {
+    snapshot.set(value);
+    for (const listener of Array.from(snapshotListeners)) {
+      try {
+        listener(value);
+      } catch {
+        // One failing subscriber must not break remaining listeners or the controller.
+      }
+    }
+  }
+
   const stop = bridge.onSnapshot((value) => {
     if (disposed) return;
     snapshotRevision++;
-    snapshot.set(value);
+    publishSnapshot(value);
   });
 
   async function request<T>(send: () => Promise<T>, receive?: (value: T) => void): Promise<T> {
@@ -570,7 +614,7 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
       const snapshotAtStart = snapshotRevision;
       return request(() => bridge.inspect(), (value) => {
         if (revision !== inspectRevision) return;
-        if (snapshotAtStart === snapshotRevision) snapshot.set(value);
+        if (snapshotAtStart === snapshotRevision) publishSnapshot(value);
         error.set(null);
       }).catch(cause => {
         if (!disposed && revision === inspectRevision) error.set(cause instanceof Error ? cause.message : String(cause));
@@ -579,6 +623,33 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
     },
     executeAction: (action) => request(() => bridge.executeAction(action)),
     executeBatchActions: (targets, action) => request(() => bridge.executeBatchActions(targets, action)),
+    invokeCustom(target, req) {
+      const custom: CustomCommandAction = {
+        namespace: req.namespace,
+        command: req.command,
+        lease: req.lease ?? "exclusiveControl",
+        ...(req.payload !== undefined ? { payload: req.payload } : {}),
+      };
+      return request(() =>
+        bridge.executeAction(
+          target.kind === "receiver"
+            ? { receiver: { receiverSerial: target.receiverSerial, action: { custom } } }
+            : { tracker: { target: target.target, action: { custom } } },
+        ),
+      );
+    },
+    subscribeSnapshot(listener) {
+      if (disposed) return () => {};
+      snapshotListeners.add(listener);
+      try {
+        listener(snapshot());
+      } catch {
+        // Ignore synchronous error during initial snapshot delivery.
+      }
+      return () => {
+        snapshotListeners.delete(listener);
+      };
+    },
     startCalibration: (target, kind) => observe(() => bridge.startCalibration(target, kind)),
     pollCalibration: (id) => observe(() => bridge.pollCalibration(id)),
     stopCalibrationObservation: (id) => observe(() => bridge.stopCalibrationObservation(id)),
@@ -606,6 +677,7 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
     dispose() {
       if (disposed) return;
       disposed = true;
+      snapshotListeners.clear();
       stop();
       busy.set(false);
     },

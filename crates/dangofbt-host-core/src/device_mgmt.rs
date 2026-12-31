@@ -30,7 +30,9 @@ pub use firmware::{
     FirmwareUpdateKind, FirmwareUpdateProvider,
 };
 pub use identity::{BootloaderDeviceKind, FrozenTrackerTarget, ManagedDeviceId, ProtocolFamily};
-pub use leases::{DeviceLeaseGuard, DeviceOperation, DeviceOperationCoordinator};
+pub use leases::{
+    CustomCommandLease, DeviceLeaseGuard, DeviceOperation, DeviceOperationCoordinator,
+};
 pub use snapshots::{
     ChannelStateSnapshot, DeviceManagementSnapshot, PairedTrackerNotice, PairingSessionSnapshot,
     ReceiverManagementSnapshot, RssiChannelSample, RssiScanSnapshot, TrackerManagementSnapshot,

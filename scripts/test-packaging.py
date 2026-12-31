@@ -622,7 +622,7 @@ esac
             upd = json.loads(upd_member.read().decode("utf-8"))
             self.assertEqual(upd["publicKey"], TEST_KEY_A)
             self.assertEqual(upd["extensions"], manifest["extensions"])
-            self.assertEqual(upd["extensions"]["api"], "1.2")
+            self.assertEqual(upd["extensions"]["api"], "2.0")
             self.assertTrue(upd["extensions"]["roots"])
             self.assertNotIn("updater", upd)
 
@@ -640,6 +640,9 @@ esac
         sdk = (REPO_ROOT / "sdk" / "dango-plugin-api.d.ts").read_bytes()
         template = (REPO_ROOT / "examples" / "plugin-template" / "host.d.ts").read_bytes()
         self.assertEqual(sdk, template)
+        sdk_ui = (REPO_ROOT / "sdk" / "dango-plugin-ui.d.ts").read_bytes()
+        template_ui = (REPO_ROOT / "examples" / "plugin-template" / "dango-plugin-ui.d.ts").read_bytes()
+        self.assertEqual(sdk_ui, template_ui)
 
     def test_managed_linux_formats_exclude_standalone_inventory_and_preserve_canonical_id(self) -> None:
         expected_build = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))["build"]

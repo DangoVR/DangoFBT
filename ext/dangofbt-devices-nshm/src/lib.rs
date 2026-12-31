@@ -502,6 +502,15 @@ mod tests {
             json!({"fullBinary":{"maxSlots":16}})
         );
         assert_eq!(
+            receiver["capabilities"]["extensions"]["slimenrf"],
+            json!({
+                "family": "slimeNrfCustom",
+                "commands": ["capabilities", "setAllTestMode"],
+                "setAllTestMode": true,
+                "relayDiagnostics": false,
+            })
+        );
+        assert_eq!(
             receiver["channel"],
             json!({"currentChannel":null, "autoChannel":null, "onlineTrackers":0})
         );
@@ -510,6 +519,18 @@ mod tests {
         assert_eq!(
             usb["capabilities"]["calibrations"]["accel18pose"],
             "available"
+        );
+        assert_eq!(
+            usb["capabilities"]["extensions"]["slimenrf"],
+            json!({
+                "family": "slimeNrfUsbDirect",
+                "commands": ["capabilities", "meow", "setTdma", "setTestMode", "setTcal"],
+                "meow": true,
+                "setTdma": true,
+                "setTestMode": true,
+                "setTestModeTps": false,
+                "setTcal": true,
+            })
         );
         assert_eq!(
             usb["capabilities"]["link"],
@@ -522,9 +543,19 @@ mod tests {
 
         for input in [
             json!({"receiver":{"receiverSerial":"rx1","action":{"startPairing":{"targetCount":null}}}}),
+            json!({"receiver":{"receiverSerial":"rx1","action":{"custom":{
+                "namespace":"slimenrf","command":"setAllTestMode","lease":"exclusiveControl",
+                "payload":{"enabled":true,"tps":250}
+            }}}}),
             json!({"tracker":{
                 "target":{"wireless":{"receiverSerial":"rx1","slot":2,"rfAddr":[1,2,3,4,5,6],"persistentId":"hid:010203040506"}},
                 "action":{"setGyroSensitivity":{"xCdeg":-1,"yCdeg":2,"zCdeg":0}}
+            }}),
+            json!({"tracker":{
+                "target":{"directSerial":{"portId":"COM3","portGen":4,"identity":"imu"}},
+                "action":{"custom":{
+                    "namespace":"slimenrf","command":"capabilities","lease":"sharedRead","payload":null
+                }}
             }}),
         ] {
             let action: DeviceAction = device_input(input.clone()).unwrap();
@@ -532,7 +563,9 @@ mod tests {
         }
         let results = json!([
             {"Ok":"dispatched"}, {"Err":{"busy":{"operation":"wirelessOta"}}},
-            {"Ok":{"womTimeout":{"minutes":17}}}, {"Err":"targetChanged"}
+            {"Ok":{"womTimeout":{"minutes":17}}}, {"Err":"targetChanged"},
+            {"Ok":{"customPayload":{"namespace":"slimenrf","data":{"commands":["capabilities"]}}}},
+            {"Err":{"busy":{"operation":"customSession"}}}
         ]);
         let decoded: Vec<Result<DeviceActionOutcome, DeviceActionError>> =
             device_input(results.clone()).unwrap();

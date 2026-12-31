@@ -149,7 +149,12 @@ impl DeviceManagementProvider for EspWifiProvider {
         let FrozenTrackerTarget::WifiUdp { device_id, host } = &target else {
             return Err(DeviceActionError::Unsupported);
         };
-        let _lease = coordinator.try_acquire_tracker(&target, DeviceOperation::DeviceAction)?;
+        let _lease = match &action {
+            TrackerAction::Custom { lease, .. } => {
+                coordinator.try_acquire_tracker_custom(&target, *lease)?
+            }
+            _ => coordinator.try_acquire_tracker(&target, DeviceOperation::DeviceAction)?,
+        };
         let id: HardwareTrackerId = device_id
             .parse()
             .map_err(|_| DeviceActionError::TargetChanged)?;
@@ -410,6 +415,18 @@ mod tests {
             },
             TrackerAction::SetTdma { enabled: true },
             TrackerAction::Meow,
+            TrackerAction::Custom {
+                namespace: "slimenrf".into(),
+                command: "capabilities".into(),
+                lease: dangofbt_host_core::CustomCommandLease::SharedRead,
+                payload: serde_json::Value::Null,
+            },
+            TrackerAction::Custom {
+                namespace: "espwifi".into(),
+                command: "ping".into(),
+                lease: dangofbt_host_core::CustomCommandLease::ExclusiveControl,
+                payload: serde_json::json!({}),
+            },
         ] {
             assert_eq!(execute(action), Err(DeviceActionError::Unsupported));
         }
@@ -501,5 +518,91 @@ mod tests {
             assert_eq!(row.target, None);
             assert_eq!(row.capabilities, TrackerCapabilities::external(source));
         }
+    }
+
+    #[test]
+    fn custom_commands_enforce_leases_and_target_verification_before_unsupported() {
+        use dangofbt_host_core::CustomCommandLease;
+
+        let snapshot = Arc::new(Mutex::new(connected()));
+        let read_snapshot = Arc::clone(&snapshot);
+        let live_peers = Arc::new(Mutex::new(peers()));
+        let read_peers = Arc::clone(&live_peers);
+        let provider = EspWifiProvider::new(
+            Arc::new(move || read_snapshot.lock().unwrap().clone()),
+            move || read_peers.lock().unwrap().clone(),
+            |_| panic!("unexpected host write"),
+        );
+        let coordinator = DeviceOperationCoordinator::new();
+        let custom = |target: &FrozenTrackerTarget, lease| {
+            provider.execute(
+                &coordinator,
+                request(
+                    target,
+                    TrackerAction::Custom {
+                        namespace: "slimenrf".into(),
+                        command: "capabilities".into(),
+                        lease,
+                        payload: serde_json::Value::Null,
+                    },
+                ),
+            )
+        };
+
+        // Active firmware update blocks every custom lease level before Unsupported.
+        let ota = coordinator
+            .try_acquire_tracker(&wifi(), DeviceOperation::DeviceFirmwareUpdate)
+            .unwrap();
+        for lease in [
+            CustomCommandLease::SharedRead,
+            CustomCommandLease::ExclusiveControl,
+            CustomCommandLease::ExclusiveSession,
+        ] {
+            assert_eq!(
+                custom(&wifi(), lease),
+                Err(DeviceActionError::Busy {
+                    operation: DeviceOperation::DeviceFirmwareUpdate,
+                })
+            );
+        }
+        drop(ota);
+
+        // SharedRead coexists with SharedRead (reaching Unsupported) but blocks ExclusiveControl.
+        let shared = coordinator
+            .try_acquire_tracker_custom(&wifi(), CustomCommandLease::SharedRead)
+            .unwrap();
+        assert_eq!(
+            custom(&wifi(), CustomCommandLease::SharedRead),
+            Err(DeviceActionError::Unsupported)
+        );
+        assert_eq!(
+            custom(&wifi(), CustomCommandLease::ExclusiveControl),
+            Err(DeviceActionError::Busy {
+                operation: DeviceOperation::DeviceAction,
+            })
+        );
+        drop(shared);
+
+        // Connected idle tracker rejects custom commands with Unsupported.
+        assert_eq!(
+            custom(&wifi(), CustomCommandLease::ExclusiveControl),
+            Err(DeviceActionError::Unsupported)
+        );
+
+        // Stale peer address or missing tracker returns TargetChanged before Unsupported.
+        live_peers.lock().unwrap().insert(
+            DEVICE.to_ascii_lowercase().into(),
+            "192.0.2.9".parse().unwrap(),
+        );
+        assert_eq!(
+            custom(&wifi(), CustomCommandLease::SharedRead),
+            Err(DeviceActionError::TargetChanged)
+        );
+        *live_peers.lock().unwrap() = peers();
+        *snapshot.lock().unwrap() = overview([]);
+        assert_eq!(
+            custom(&wifi(), CustomCommandLease::SharedRead),
+            Err(DeviceActionError::TargetChanged)
+        );
     }
 }

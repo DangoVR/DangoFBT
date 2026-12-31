@@ -1,4 +1,4 @@
-import { appInfo, cleanup, computed, effect, LayoutAnimation, lifecycle, openUrl, reduceMotion, signal, untracked, windowSize } from "nsh";
+import { appInfo, cleanup, computed, effect, LayoutAnimation, lifecycle, linkedSignal, openUrl, reduceMotion, signal, untracked, windowSize } from "nsh";
 import { Application, currentWindow, FileDialog, isAvailable as isDesktopAvailable, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { setLocale as setNshLocale } from "nsh/i18n";
@@ -30,7 +30,7 @@ import {
 } from "../lib/androidNotifications";
 import { dispatchGamepadAction, isGamepadAction } from "../lib/gamepadNav";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../lib/platformCapabilities";
-import { activateHostExtensions, navPluginPages, type PluginNavPage } from "../lib/plugins";
+import { activateHostExtensions, devicesWorkspacePluginTabs, isPluginTabVisible, navPluginPages, type PluginNavPage } from "../lib/plugins";
 import { FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "../lib/resetCountdown";
 import { formatDongleDisplayName } from "../lib/trackerDisplay";
 import { createPersistentTrackerVelocity } from "../lib/trackerVelocity";
@@ -60,6 +60,7 @@ import {
   parsePluginRoute,
   persistentTrackerId,
   trackerRoute,
+  type AppRouter,
   type ChecklistDetails,
   type DangoFbtNativeBridge,
   type DeviceMetadata,
@@ -69,6 +70,7 @@ import {
   type TrackerKeyId,
   type TrackerSummary,
 } from "../store";
+import { renderCalibrationPreview3D } from "./AppRoutes";
 import { createAppDomainAdapters } from "./nativeDomainAdapters";
 import { createAppSettingsBackend } from "./nativeSettingsAdapter";
 
@@ -171,9 +173,6 @@ export function createAppRuntime(props: AppProps) {
   const wizardVrmBusy = signal(false);
   const consentBusy = signal(false);
   const capabilities = getPlatformCapabilities();
-  if (capabilities.desktopLifecycle && !props.bridge) {
-    void activateHostExtensions(store);
-  }
   const chooseBvhPath = nativeHandle && capabilities.desktopFileDialogs
     ? () => FileDialog.saveFile({
         title: store.t("bvh-save_title"),
@@ -195,7 +194,7 @@ export function createAppRuntime(props: AppProps) {
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
   const resolvedInitialWidth = props.initialWidth
     ?? (capabilities.isAndroid ? Math.min(windowSize().width || 390, 799) : undefined);
-  const router = createRouter(
+  const baseRouter = createRouter(
     props.initialRoute
       ?? (startupError()
         ? "/connecting"
@@ -204,6 +203,24 @@ export function createAppRuntime(props: AppProps) {
           : "/"),
     resolvedInitialWidth,
   );
+  const currentRoute = () => baseRouter.route();
+  const pendingCalibrationTarget = signal<string | null>(null);
+  const pendingFirmwareTarget = signal<string | null>(null);
+  const selectedPluginDevicesTab = linkedSignal<string | null>(() => {
+    currentRoute();
+    return null;
+  });
+  const router: AppRouter = {
+    ...baseRouter,
+    navigate(to, options) {
+      if (to === "/devices") {
+        pendingCalibrationTarget.set(null);
+        pendingFirmwareTarget.set(null);
+        selectedPluginDevicesTab.set(null);
+      }
+      baseRouter.navigate(to, options);
+    },
+  };
   if (!props.bridge && capabilities.isAndroid) {
     cleanup(BackHandler.on("press", () => {
       if (router.goBack()) return true;
@@ -269,8 +286,6 @@ export function createAppRuntime(props: AppProps) {
     await openAndroidNotificationSettings(capabilities);
     await refreshAndroidNotificationPermission();
   };
-
-  const currentRoute = () => router.route();
 
   if (androidNotificationsEnabled) {
     const keepAwake = computed(() => {
@@ -394,6 +409,18 @@ export function createAppRuntime(props: AppProps) {
         extensionRevocations,
       })
     : undefined;
+
+  if (capabilities.desktopLifecycle && !props.bridge) {
+    void activateHostExtensions(store, {
+      renderCalibrationPreview3D: (previewProps) =>
+        renderCalibrationPreview3D(previewProps, {
+          t: store.t,
+          windowVisible,
+          windowForeground,
+        }),
+      developerMode: () => settings?.values?.()?.developerMode === true,
+    });
+  }
 
   const ownedAudio = !props.audio;
   const audio = props.audio ?? createAudioController({
@@ -808,8 +835,6 @@ export function createAppRuntime(props: AppProps) {
     || (currentRoute() === "/firmware-update" && store.deviceMgmt !== undefined),
   );
   const devicesVelocityFor = createPersistentTrackerVelocity(store, () => windowVisible() && isDevices());
-  const pendingCalibrationTarget = signal<string | null>(null);
-  const pendingFirmwareTarget = signal<string | null>(null);
   const devicesWorkspaceState = createDevicesWorkspaceState();
   const allTrackers = computed<readonly TrackerSummary[]>(() =>
     store.trackerKeys()
@@ -828,21 +853,57 @@ export function createAppRuntime(props: AppProps) {
     pendingFirmwareTarget.set(targetId ?? null);
     router.navigate("/devices/firmware");
   };
+  const showDevToolsTab = () =>
+    settings?.values?.()?.developerMode === true && capabilities.developerRawTools;
+  effect(() => {
+    const selected = selectedPluginDevicesTab();
+    if (!selected) return;
+    const matched = devicesWorkspacePluginTabs().find(
+      (entry) => entry.value === selected && isPluginTabVisible(entry, { showDevTools: showDevToolsTab() }),
+    );
+    if (matched) return;
+    let cancelled = false;
+    cleanup(() => { cancelled = true; });
+    void Promise.resolve().then(() => {
+      if (!cancelled && selectedPluginDevicesTab() === selected) {
+        selectedPluginDevicesTab.set(null);
+      }
+    });
+  });
   const activeDevicesTab = (): DevicesWorkspaceTab => {
     const route = currentRoute();
     if (route === "/devices/calibration") return "calibration";
     if (route === "/devices/firmware" || route === "/firmware-update") return "firmware";
     if (route === "/devices/dev-tools") return "dev-tools";
+    if (route === "/devices" && selectedPluginDevicesTab()) return selectedPluginDevicesTab()!;
     return "overview";
   };
   const navigateDevicesTab = (tab: DevicesWorkspaceTab) => {
     pendingCalibrationTarget.set(null);
     pendingFirmwareTarget.set(null);
     switch (tab) {
-      case "overview": router.navigate("/devices"); break;
-      case "calibration": router.navigate("/devices/calibration"); break;
-      case "firmware": router.navigate("/devices/firmware"); break;
-      case "dev-tools": router.navigate("/devices/dev-tools"); break;
+      case "overview":
+        selectedPluginDevicesTab.set(null);
+        baseRouter.navigate("/devices");
+        break;
+      case "calibration":
+        selectedPluginDevicesTab.set(null);
+        baseRouter.navigate("/devices/calibration");
+        break;
+      case "firmware":
+        selectedPluginDevicesTab.set(null);
+        baseRouter.navigate("/devices/firmware");
+        break;
+      case "dev-tools":
+        selectedPluginDevicesTab.set(null);
+        baseRouter.navigate("/devices/dev-tools");
+        break;
+      default:
+        if (currentRoute() !== "/devices") {
+          baseRouter.navigate("/devices");
+        }
+        selectedPluginDevicesTab.set(tab);
+        break;
     }
   };
   const isWizardOnboarding = computed(() => isOnboarding() && !router.alonePage());

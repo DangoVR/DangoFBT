@@ -24,7 +24,7 @@ mount(() => {
   const initialLoaded: readonly ExtensionInfo[] = Array.isArray(host.params.loaded)
     ? (host.params.loaded as unknown as readonly ExtensionInfo[])
     : [
-        { id: "dev.example.enabled", version: "0.1.0", build: 2, api: "1.2", state: "running" },
+        { id: "dev.example.enabled", version: "0.1.0", build: 2, api: "2.0", state: "running" },
       ];
   const initialDisabled: readonly DisabledExtensionEntry[] = Array.isArray(host.params.disabled)
     ? (host.params.disabled as unknown as readonly DisabledExtensionEntry[])
@@ -34,7 +34,7 @@ mount(() => {
           name: "Disabled Tools",
           version: "0.1.0",
           build: 1,
-          api: "1.2",
+          api: "2.0",
           signer: "1a2b3c4d5e6f7a8b",
         },
       ];
@@ -69,7 +69,7 @@ mount(() => {
     build: 3,
     installedBuild: 0,
     host: "dev.dangovr.dangofbt",
-    api: "1.2",
+    api: "2.0",
     capabilities: null,
     signer: "1a2b3c4d5e6f7a8b",
   };
@@ -99,7 +99,7 @@ mount(() => {
                   name: id,
                   version: current?.version ?? "0.1.0",
                   build: current?.build ?? 1,
-                  api: current?.api ?? "1.2",
+                  api: current?.api ?? "2.0",
                   signer: "1a2b3c4d5e6f7a8b",
                 },
               ]);
@@ -112,7 +112,7 @@ mount(() => {
                   id,
                   version: backup?.version ?? "0.1.0",
                   build: backup?.build ?? 1,
-                  api: backup?.api ?? "1.2",
+                  api: backup?.api ?? "2.0",
                   state: "trial",
                 },
               ]);
@@ -151,7 +151,7 @@ mount(() => {
                 id: verified.id,
                 version: verified.version,
                 build: verified.build,
-                api: verified.api ?? "1.2",
+                api: verified.api ?? "2.0",
                 state: "trial",
               },
             ]);

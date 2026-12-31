@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DeviceOperation, FrozenTrackerTarget};
+use super::{CustomCommandLease, DeviceOperation, FrozenTrackerTarget};
 
 /// An addressed command. A tracker operation always carries the original route and identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +67,14 @@ pub enum ReceiverAction {
     Reboot,
     EnterDfu,
     RelayDiagnostics,
+    /// Protocol-namespaced custom command routed by the owning provider.
+    Custom {
+        namespace: Box<str>,
+        command: Box<str>,
+        lease: CustomCommandLease,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
 }
 
 /// Stored calibration data selectable independently of a factory reset.
@@ -152,6 +160,14 @@ pub enum TrackerAction {
         enabled: bool,
     },
     Meow,
+    /// Protocol-namespaced custom command routed by the owning provider.
+    Custom {
+        namespace: Box<str>,
+        command: Box<str>,
+        lease: CustomCommandLease,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
 }
 
 /// The strongest confirmation available when the call returns.
@@ -165,6 +181,11 @@ pub enum DeviceActionOutcome {
     Complete,
     WomTimeout {
         minutes: u16,
+    },
+    /// Structured data returned by a protocol-namespaced custom command.
+    CustomPayload {
+        namespace: Box<str>,
+        data: serde_json::Value,
     },
 }
 
