@@ -129,13 +129,14 @@ On desktop, use the built-in **USB Serial Console** to diagnose connection probl
 
 Tighten the straps, clear space for one step, face forward, and run a full reset. **Guided** is the default for new profiles.
 
-- Stand still with your feet parallel under your hips and your arms at your sides. Look straight ahead.
+- Stand still with your feet parallel under your hips and your arms at your sides. Look straight ahead. In **Guided** and **Quick Step**, the time to take your step starts when the step prompt appears. If you shift your weight or shuffle in place, wait for the prompt and take a full step.
 - When prompted, step forward with your **left** foot, bring your right foot alongside it, and stop. If you led with your right foot, repeat the step before changing any assignments.
+- If you look away or tilt your head and the standing prompt returns, face forward and stand still. **Guided** and **Quick Step** discard the interrupted stride. Wait for the next step prompt, then step again without pressing **Retry**.
 - For a knee bend, stand upright first, keep your heels down, and move your knees forward over your toes. Stand back up without bringing your knees together or spreading them apart.
 - For a heel raise, keep your toes in place. Lift both heels slowly, pause, then lower them together and wait for the next prompt.
 - Verify the result by lifting each knee in turn, then raising your toes one foot at a time. If the other leg moves in the preview, check the assignments.
 
-If you lean forward steadily during the knee bend, **Guided** reuses that measurement and skips the separate torso lean. If you lose your balance, stand still and repeat the movement only if prompted. Trackers without a reliable measurement keep their previous mounting, and you can retry only those trackers.
+If you lean forward steadily during the knee bend, **Guided** reuses that measurement and skips the separate torso lean. If prompted to repeat an action, move both sides as usual. **Guided** keeps the side it measured successfully and checks the other side again. Trackers without a reliable measurement keep their previous mounting, and you can retry just those trackers.
 
 In the preview, the yellow arrow points out of the tracker face and the cyan arrow points toward its top edge (the USB port on Chrysalis). You can wear a Chrysalis with the port up or down. If you turn a tracker over, repeat the full reset and mounting calibration.
 
