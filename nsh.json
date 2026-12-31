@@ -38,7 +38,13 @@
       "beta": "https://updates.dangovr.dev/dangofbt/beta/latest.json",
       "nightly": "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
     },
-    "publicKey": "t+aWwfi6JU1wT4sRdQTRZwT4Mw4dA+CpKuc0gUAEJk0="
+    "publicKey": "t+aWwfi6JU1wT4sRdQTRZwT4Mw4dA+CpKuc0gUAEJk0=",
+    "packages": {
+      "roots": [
+        "HOyCrnklsW5jxsGtsuxJ9nqiFBNC7I54IzMbgu+/rCA="
+      ],
+      "source": "runtime"
+    }
   },
   "android": {
     "targetSdk": 37,
