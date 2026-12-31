@@ -1,4 +1,4 @@
-import { computed, reduceMotion, split, Text } from "nsh";
+import { computed, reduceMotion, split, Text, windowSize } from "nsh";
 import {
   Dialog as BaseDialog,
   Popover as BasePopover,
@@ -23,12 +23,17 @@ export function Dialog(props: DialogProps) {
   const isOpen = computed(() => own.open !== false);
   const hasWidth = /(?:^|\s)(?:[a-z0-9_-]+:)*w-/.test(own.class ?? "");
   const hasMaxWidth = /(?:^|\s)(?:[a-z0-9_-]+:)*max-w-/.test(own.class ?? "");
+  // NSH 0.12 measures the popup before a percentage height can constrain its scroll area.
+  const heightLimit = computed(() => {
+    const percent = own.class?.match(/(?:^|\s)max-h-\[(\d+)%\](?:\s|$)/);
+    return percent ? { maxHeight: windowSize().height * Number(percent[1]) / 100 } : undefined;
+  });
   return (
     <BaseDialog
       {...rest}
       open={isOpen()}
       class={`m-auto ${hasWidth ? "" : "w-[90%] "}${hasMaxWidth ? "" : "max-w-sm "}gap-3 p-4 ${popupSurface} ${own.class ?? ""}`}
-      style={[activeSansStyle(), own.style]}
+      style={[activeSansStyle(), heightLimit(), own.style]}
       backdropClass={backdrop}
       animation={reduceMotion() && own.animation !== "none" ? "fade" : own.animation ?? "slide"}
     >

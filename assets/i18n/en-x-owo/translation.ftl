@@ -2158,6 +2158,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = da dwivew is disa
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = da dwivew is nawt instawwed.
 tracking_checklist-STEAMVR_DISCONNECTED-open = waunch SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = enaybwe dwivew
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Dwivew enaybwed. Stawt SteamVR manyuawwy, ow westawt it if it’s awweady wunnying.
 tracking_checklist-STEAMVR_HANDS_ENABLED = hand twackews toggwed on
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = u have enaybwed da SteamVR viwtuaw hand twackews. dis wiww cause button inputs to nawt wowk in SteamVR awnd in games.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = shown wen ur hands r wouted to SteamVR/Monado in a way dat wepwaces da input fwom ur weaw contwowwews.

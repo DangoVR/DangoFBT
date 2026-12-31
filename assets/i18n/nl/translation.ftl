@@ -2156,6 +2156,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = De driver is uitg
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = De driver is niet geïnstalleerd.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Open SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Driver inschakelen
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = De driver is ingeschakeld. Start SteamVR handmatig of start het opnieuw als het al actief is.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Handtrackers ingeschakeld
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Je hebt de virtuele handtrackers van SteamVR ingeschakeld. Hierdoor werkt knopinvoer niet in SteamVR en in games.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Wordt weergegeven wanneer je handen naar SteamVR/Monado worden gerouteerd op een manier die de invoer van je echte controllers vervangt.

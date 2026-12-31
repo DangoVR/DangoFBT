@@ -722,8 +722,8 @@ main() {
     pkg_args+=(--format "$format")
   fi
 
-  # Let Cargo check the embedded Fluent catalogs and build metadata outside NSH's input list.
-  rm -f .nsh/rust-describe/.built/*-nsh-app-*-"$target"-app-*---profile-runner.json
+  # Only Cargo checks external inputs such as assets/i18n and nsh.json.
+  rm -f .nsh/rust-describe/.built/*-nsh-app-*-"$target"-app*---profile-runner.json
 
   if [ "$target" = macos ]; then
     local work app_name app_bundle updater_tmp target_assets updater_dest app_json_dest app_json_before resign_needed=0
@@ -731,10 +731,9 @@ main() {
     _PACKAGE_WORK_DIR="$work"
     trap cleanup_work_dir EXIT
 
-    # NSH 0.11.x skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
-    # packaging when a native dependency is filtered out via `targets` in nsh.json.
-    if [ ! -f .nsh/tsconfig.json ] || [ ! -f .nsh/types/nsh/globals.d.ts ] || [ ! -f .nsh/types/dangofbt-native.d.ts ]; then
-      step "nsh build . --release (generate .nsh/tsconfig.json and .nsh/types)"
+    # NSH reuses a mobile tsconfig even when it lacks the desktop bridge declarations.
+    if [[ -f .nsh/tsconfig.json &&
+          ( ! -f .nsh/types/dangofbt-desktop-nshm.d.ts || ! -f .nsh/types/dangofbt-devtools-nshm.d.ts ) ]]; then
       nsh build . --release --out "$work/nsh-types-warmup"
     fi
 

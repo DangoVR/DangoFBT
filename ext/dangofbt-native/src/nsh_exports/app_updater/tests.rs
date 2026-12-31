@@ -1276,6 +1276,14 @@ mod desktop_tests {
                 "zh-Hans": { "url": "notes.zh-Hans.md", "sha256": zh_hash },
             },
             "platforms": {
+                "windows-x86_64": {
+                    "url": "portable.zip", "sha256": nsh_updater::sha256(b"zip"), "size": 3,
+                    "deltas": [{
+                        "from": TEST_RUNNING_VERSION, "base": nsh_updater::sha256(b"base"),
+                        "url": "portable.delta", "sha256": nsh_updater::sha256(b"patch"),
+                        "size": 5, "result": nsh_updater::sha256(b"tree"),
+                    }],
+                },
                 "windows-x86_64-setup": {
                     "url": "DangoFBT-26.12.0-windows-x86_64-setup.exe",
                     "sha256": payload_sha,
@@ -1287,6 +1295,10 @@ mod desktop_tests {
         routes.insert(
             "/stable/notes.zh-Hans.md".into(),
             static_ok(zh_notes.as_bytes().to_vec()),
+        );
+        routes.insert(
+            "/stable/DangoFBT-26.12.0-windows-x86_64-setup.exe".into(),
+            static_ok(payload.to_vec()),
         );
         let server = MockHttpServer::start(routes);
         let config = sample_updater_config_bytes(TEST_RUNNING_VERSION, server.base_url());
@@ -1305,6 +1317,15 @@ mod desktop_tests {
         assert_eq!(offer.notes.as_deref(), Some(zh_notes));
         assert_eq!(offer.size, payload.len() as u64);
         assert_eq!(offer.sha256, payload_sha);
+        let staging = TempDir::new();
+        let path = download_verified(
+            &offer,
+            staging.path(),
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(path).unwrap(), payload);
     }
 
     #[test]
@@ -1374,6 +1395,50 @@ mod desktop_tests {
         .unwrap()
         .expect("check should succeed with fallback notes");
         assert_eq!(offer.notes.as_deref(), Some("Default fallback notes"));
+    }
+
+    #[test]
+    fn signed_manifest_matches_packaged_identity_and_selected_source() {
+        let mut routes = BTreeMap::new();
+        let mut manifest = json!({
+            "id": "dev.dangovr.original",
+            "channel": "beta",
+            "version": "26.12.0",
+            "platforms": {}
+        });
+        signed_manifest_routes("/beta", &manifest, &mut routes);
+        signed_manifest_routes("/stable", &manifest, &mut routes);
+        let server = MockHttpServer::start(routes);
+        let mut probe = base_probe(TargetOs::Windows);
+        let mut config: JsonValue = serde_json::from_slice(&sample_updater_config_bytes(
+            TEST_RUNNING_VERSION,
+            server.base_url(),
+        ))
+        .unwrap();
+        config["manifestId"] = manifest["id"].clone();
+        probe.updater_config_bytes = Some(serde_json::to_vec(&config).unwrap());
+        let check = |probe: &super::InstallProbe, channel: &str| {
+            discovery::check(
+                probe,
+                DistributionKind::WindowsInstalled,
+                "x86_64",
+                channel,
+                "en",
+            )
+        };
+        assert_eq!(check(&probe, "beta").unwrap().unwrap().version, "26.12.0");
+        assert!(check(&probe, "stable").unwrap_err().contains("channel"));
+
+        manifest["id"] = json!("dev.dangovr.renamed");
+        manifest["replaces"] = json!([TEST_APP_ID]);
+        let mut routes = BTreeMap::new();
+        signed_manifest_routes("/beta", &manifest, &mut routes);
+        let server = MockHttpServer::start(routes);
+        probe.updater_config_bytes = Some(sample_updater_config_bytes(
+            TEST_RUNNING_VERSION,
+            server.base_url(),
+        ));
+        assert_eq!(check(&probe, "beta").unwrap().unwrap().version, "26.12.0");
     }
 
     #[test]

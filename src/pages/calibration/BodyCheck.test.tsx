@@ -24,6 +24,12 @@ test("compact VR check starts in free tape mode and closing the dialog keeps com
   expect(hide.clipped).toBe(false);
   expect(stop.x + stop.width).toBeLessThanOrEqual(390);
   expect(stop.y + stop.height).toBeLessThanOrEqual(540);
+  const scroll = app.layout("id:body-check-scroll")!;
+  expect(scroll.y + scroll.height).toBeLessThanOrEqual(Math.min(hide.y, stop.y));
+  await app.scroll("id:body-check-scroll", 1000);
+  expect(app.layout(`text:${message("tape-how")}`)!.clipped).toBe(false);
+  expect(app.layout("id:body-check-stop")).toEqual(stop);
+  expect(app.layout("id:body-check-hide")).toEqual(hide);
 
   // Escape dismisses the floating dialog without stopping the active VR comparison.
   await app.keyboard.press("Escape");

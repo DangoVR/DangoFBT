@@ -25,7 +25,7 @@ export interface ChecklistProps {
   onSetPersistentMute?: (step: ChecklistStepId, muted: boolean) => Promise<void>;
   /** Rich host evaluation details (enabled bits, public network adapters, SteamVR/Standable, affected trackers). */
   details?: () => ChecklistDetails | null;
-  /** Unblocks & enables the DangoFBT OpenVR driver in SteamVR and requests a SteamVR restart. */
+  /** Unblocks and enables the DangoFBT OpenVR driver in SteamVR. */
   onEnableSteamVrDriver?: () => Promise<void>;
   /** Disables Driver output routing on LeftHand & RightHand (matches upstream SteamVRHandsEnabled). */
   onDisableSteamVrHands?: () => Promise<void>;

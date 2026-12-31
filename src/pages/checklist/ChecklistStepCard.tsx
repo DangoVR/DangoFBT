@@ -1,7 +1,7 @@
 import { LayoutAnimation, openUrl, reduceMotion, signal, Text, View } from "nsh";
 import { createResetCountdown, MOUNTING_COUNTDOWN_MS } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore } from "../../store";
-import { Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
+import { AlertDialog, Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
 import { checklistLinks, setSessionMute, type ChecklistFix, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
 
 const statusLabels = {
@@ -48,6 +48,15 @@ export function ChecklistFixButton(props: {
       else if (action.kind === "enable-steamvr-driver") {
         if (!props.onEnableSteamVrDriver) throw new Error(props.store.t("tracking_checklist-error-run_action"));
         await props.onEnableSteamVrDriver();
+        const opened = await openUrl("vrmonitor://restartsystem").then((result) => result.opened, () => false);
+        if (!opened) {
+          await AlertDialog.show({
+            title: props.store.t("settings-maintenance-driver-title"),
+            description: props.store.t("tracking_checklist-STEAMVR_DISCONNECTED-restart_manually"),
+            actions: [{ id: "close", label: props.store.t("tracking_checklist-settings-close"), role: "cancel" }],
+            closeOnEscape: true,
+          });
+        }
       } else if (action.kind === "disable-steamvr-hands") {
         if (props.onDisableSteamVrHands) {
           await props.onDisableSteamVrHands();
@@ -60,7 +69,9 @@ export function ChecklistFixButton(props: {
         }
         await props.onRequestAndroidNotificationPermission();
       } else if (!(await openUrl(action.url)).opened) {
-        error.set(props.store.t("tracking_checklist-error-open_network"));
+        error.set(props.store.t(action.url === "ms-settings:network"
+          ? "tracking_checklist-error-open_network"
+          : "tracking_checklist-error-run_action"));
       }
     } catch (cause) {
       error.set(cause instanceof Error ? cause.message : props.store.t("tracking_checklist-error-run_action"));

@@ -2195,6 +2195,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Ovladač je v nas
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Ovladač není nainstalován.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Spusťte SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Povolit ovladač
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Ovladač je povolený. Spusťte SteamVR ručně. Pokud už běží, restartujte ho.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Trackery rukou zapnuty
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Zapnuli jste virtuální trackery rukou ve SteamVR. To způsobí, že vstupy tlačítek nebudou ve SteamVR ani ve hrách fungovat.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Zobrazí se, když jsou vaše ruce směrovány do SteamVR/Monado způsobem, který nahrazuje vstupy ze skutečných ovladačů.

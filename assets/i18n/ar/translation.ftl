@@ -2219,6 +2219,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = برنامج ال
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = برنامج التشغيل غير مثبّت.
 tracking_checklist-STEAMVR_DISCONNECTED-open = تشغيل SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = تمكين برنامج التشغيل
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = تم تفعيل برنامج التشغيل. شغّل SteamVR يدويًا أو أعد تشغيله إذا كان قيد التشغيل.
 tracking_checklist-STEAMVR_HANDS_ENABLED = متتبّعات اليدين مفعّلة
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = لقد فعّلت متتبّعات اليدين الافتراضية في SteamVR. سيؤدي ذلك إلى تعطّل إدخالات الأزرار في SteamVR وفي الألعاب.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = يظهر عندما يتم توجيه يديك إلى SteamVR/Monado بطريقة تحل محل إدخال وحدات التحكّم الحقيقية.

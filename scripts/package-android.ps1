@@ -268,11 +268,12 @@ if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
 Write-Host "ANDROID_HOME=$($env:ANDROID_HOME)" -ForegroundColor DarkGray
 Write-Host "ANDROID_NDK_HOME=$($env:ANDROID_NDK_HOME)" -ForegroundColor DarkGray
 
-# NSH 0.11.x skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
-# packaging when a native dependency is filtered out via `targets` in nsh.json.
+# Android omits the desktop modules that createNativeBridge.ts imports during type checking.
 if (-not (Test-Path -LiteralPath ".nsh\tsconfig.json" -PathType Leaf) -or
     -not (Test-Path -LiteralPath ".nsh\types\nsh\globals.d.ts" -PathType Leaf) -or
-    -not (Test-Path -LiteralPath ".nsh\types\dangofbt-native.d.ts" -PathType Leaf)) {
+    -not (Test-Path -LiteralPath ".nsh\types\dangofbt-native.d.ts" -PathType Leaf) -or
+    -not (Test-Path -LiteralPath ".nsh\types\dangofbt-desktop-nshm.d.ts" -PathType Leaf) -or
+    -not (Test-Path -LiteralPath ".nsh\types\dangofbt-devtools-nshm.d.ts" -PathType Leaf)) {
     $warmupOut = Join-Path ([IO.Path]::GetTempPath()) ("dangofbt-nsh-types-" + [Guid]::NewGuid().ToString("N"))
     $warmupArgs = @("build", ".", "--release", "--out", $warmupOut)
     if ($VerboseNsh) {
@@ -356,7 +357,10 @@ try {
             if ($fileSha) { $env:DANGOFBT_BUILD_GIT_SHA = $fileSha.Trim() }
         }
     }
-    Remove-Item ".nsh\rust*\.built\*android*.json" -Force -ErrorAction SilentlyContinue
+    # Only Cargo checks external inputs such as assets/i18n and nsh.json.
+    if (Test-Path -LiteralPath ".nsh\rust-describe\.built" -PathType Container) {
+        Remove-Item ".nsh\rust-describe\.built\*-nsh-app-*-android*---profile-runner.json" -Force
+    }
     & $NshExe @argsList
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {

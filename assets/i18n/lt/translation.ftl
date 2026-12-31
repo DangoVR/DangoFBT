@@ -2187,6 +2187,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Tvarkyklė išjun
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Tvarkyklė neįdiegta.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Paleisti SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Įjungti tvarkyklę
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Tvarkyklė įjungta. Paleiskite „SteamVR“ rankiniu būdu. Jei programa jau veikia, paleiskite ją iš naujo.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Rankų sekikliai įjungti
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Įjungėte virtualius SteamVR rankų sekiklius. Dėl to neveiks mygtukų įvestis SteamVR ir žaidimuose.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Rodoma, kai jūsų rankos nukreipiamos į SteamVR/Monado taip, kad pakeičia tikrųjų valdiklių įvestį.

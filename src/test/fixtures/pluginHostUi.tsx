@@ -283,7 +283,9 @@ function PluginHostUiFixture() {
         />
       </If>
       <If when={mode() === "navbar"}>
-        <Navbar router={router} t={store.t} />
+        <View class="min-h-0 flex-1 flex-row">
+          <Navbar router={router} t={store.t} />
+        </View>
       </If>
       <If when={mode() === "compact-navbar"}>
         <Navbar router={router} t={store.t} compact />

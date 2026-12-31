@@ -51,7 +51,16 @@ function SidebarAutoCollapseFixture() {
     (action) => action === "recent" ? { entries: [] } : { capture: { phase: "idle" }, replay: { phase: "closed" } },
     async () => null,
   );
-  const report = computed(() => readChecklist({ store, router }));
+  const driverEnabled = signal(!host.params.driverDisabled);
+  const details = () => host.params.driverDisabled ? {
+    enabledBits: 1 << 12,
+    pendingBits: store.checklistBits(),
+    publicAdapters: [],
+    affectedTrackers: {},
+    steamVr: { driverConnected: false, driverInstalled: true, driverBlockedBySafeMode: false, driverEnabled: driverEnabled() },
+    standableInstalled: false,
+  } : null;
+  const report = computed(() => readChecklist({ store, router, details }));
   const checklistCollapse = createChecklistCollapseState(() => report().completion);
 
   let skeletonMountCount = 0;
@@ -101,6 +110,8 @@ function SidebarAutoCollapseFixture() {
         <ChecklistSidebarWidget
           store={store}
           router={router}
+          details={details}
+          onEnableSteamVrDriver={async () => { driverEnabled.set(true); }}
           collapsed={collapsed()}
           onCollapsedChange={onCollapsedChange}
         />

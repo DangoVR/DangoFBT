@@ -2104,6 +2104,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = SteamVR 設定中
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = 未安裝驅動程式。
 tracking_checklist-STEAMVR_DISCONNECTED-open = 啟動 SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = 啟用驅動程式
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = 已啟用驅動程式。請手動啟動 SteamVR；如果已在執行，請重新啟動 SteamVR。
 tracking_checklist-STEAMVR_HANDS_ENABLED = 手部追蹤器已開啟
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = 已開啟 SteamVR 的手部追蹤器，這會導致 VR 控制器按鍵的輸入無法在 SteamVR 與遊戲中使用。
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = 當您的手部追蹤被導向至 SteamVR / Monado，並會取代實體控制器輸入時顯示。

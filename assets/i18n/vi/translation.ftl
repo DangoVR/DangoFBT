@@ -2114,6 +2114,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Trình điều kh
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Trình điều khiển chưa được cài đặt.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Khởi chạy SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Bật trình điều khiển
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Đã bật trình điều khiển. Hãy khởi động SteamVR theo cách thủ công hoặc khởi động lại nếu SteamVR đang chạy.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Đã bật bộ theo dõi tay
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Bạn đã bật bộ theo dõi tay ảo trong SteamVR. Điều này sẽ khiến các nút bấm không hoạt động trong SteamVR và trong trò chơi.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Hiển thị khi dữ liệu tay được chuyển hướng sang SteamVR/Monado theo cách thay thế tín hiệu từ tay cầm thật.

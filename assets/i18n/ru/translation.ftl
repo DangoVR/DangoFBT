@@ -2194,6 +2194,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Драйвер о
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Драйвер не установлен.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Запустить SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Включить драйвер
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Драйвер включён. Запустите SteamVR вручную. Если он уже работает, перезапустите его.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Трекеры рук включены
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Вы включили виртуальные трекеры рук SteamVR. Из-за этого нажатия кнопок не будут работать в SteamVR и играх.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Показывается, когда трекинг рук передаётся в SteamVR/Monado таким образом, что заменяет ввод с ваших реальных контроллеров.

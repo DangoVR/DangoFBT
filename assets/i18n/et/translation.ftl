@@ -2160,6 +2160,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Draiver on SteamV
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Draiver ei ole installitud.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Käivita SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Luba draiver
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Draiver on lubatud. Käivitage SteamVR käsitsi. Kui see juba töötab, taaskäivitage see.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Käejälgijad on sisse lülitatud
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Olete lubanud SteamVR-i virtuaalsed käejälgijad. See põhjustab olukorra, kus nupusisendid ei tööta SteamVR-is ega mängudes.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Kuvatakse, kui teie käed suunatakse SteamVR-i/Monadosse viisil, mis asendab teie päris kontrollerite sisendi.

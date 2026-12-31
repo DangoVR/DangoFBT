@@ -2799,6 +2799,17 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
 
     let bytes = fs::read(&built.manifest_path).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for channel in ["nightly", "beta"] {
+        manifest["channel"] = json!(channel);
+        let body = serde_json::to_vec(&manifest).unwrap();
+        write_file(&built.manifest_path, &body);
+        write_file(
+            &built.signature_path,
+            nsh_updater::sign(&secret, &body).unwrap().as_bytes(),
+        );
+        assert_eq!(verify_feed(&verify).is_ok(), channel == "nightly");
+    }
+    manifest.as_object_mut().unwrap().remove("channel");
     for wrong_page in [
         json!(github),
         json!(page.replace("example.org", "other.org")),
@@ -5208,9 +5219,28 @@ fn package_delta_and_build_manifest_with_package_and_deltas_roundtrip() {
     assert_eq!(verified.delta_count, 2);
     assert_eq!(verified.verified_local_assets, 4);
 
-    // Tampering with a generated .delta file MUST fail verify-feed --assets-dir.
     let win_delta_file =
         feed_out.join("DangoFBT-27.1.0-beta.2-windows-x86_64-from-27.1.0-beta.1.delta");
+    let installed = tmp.path().join("installed");
+    write_dir(&installed, &win_v1_files);
+    for name in ["unins000.exe", "unins000.dat", "UNINS001.MSG"] {
+        write_file(&installed.join(name), b"Inno Setup");
+    }
+    let delta = &manifest_doc["platforms"]["windows-x86_64"]["deltas"][0];
+    let apply = ApplyDeltaOptions {
+        base_path: installed.clone(),
+        delta_path: win_delta_file.clone(),
+        expected_base: Some(delta["base"].as_str().unwrap().into()),
+        expected_result: delta["result"].as_str().unwrap().into(),
+        kind: DeltaKind::Archive,
+        out_path: None,
+    };
+    let rebuilt = apply_delta(&apply).expect("ignore top-level Inno Setup files");
+    assert_eq!(rebuilt.result_sha256, apply.expected_result);
+    write_file(&installed.join("nsh/unins000.exe"), b"app file");
+    assert!(apply_delta(&apply).is_err());
+
+    // Tampering with a generated .delta file MUST fail verify-feed --assets-dir.
     let orig_delta = fs::read(&win_delta_file).unwrap();
     write_file(&win_delta_file, b"tampered-delta");
     assert!(
@@ -5299,6 +5329,32 @@ fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_
         native_abi_sha256: None,
     })
     .expect("build shell v21");
+
+    let without_roots = VerifyFeedOptions {
+        feed_dir: tmp.path().join("without-roots"),
+        expected_id: id.into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: None,
+        require_platforms: vec![],
+        expected_version: Some("27.1.0-main.21".into()),
+        package_roots: vec![],
+    };
+    let mut full: serde_json::Value =
+        serde_json::from_slice(&fs::read(shell_feed.join("latest.json")).unwrap()).unwrap();
+    full.as_object_mut().unwrap().remove("shellCapabilities");
+    for pinned in [false, true] {
+        if pinned {
+            full["channel"] = json!("nightly");
+        }
+        let body = serde_json::to_vec(&full).unwrap();
+        write_file(&without_roots.feed_dir.join("latest.json"), &body);
+        write_file(
+            &without_roots.feed_dir.join("latest.json.sig"),
+            nsh_updater::sign(&secret, &body).unwrap().as_bytes(),
+        );
+        assert_eq!(verify_feed(&without_roots).is_ok(), !pinned);
+    }
 
     // Step 2: Build Fast OTA release 27.1.0-main.25 (build 25) carrying v21 Shell platforms.
     let ota_assets = tmp.path().join("ota-assets");
@@ -5480,6 +5536,12 @@ fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_
         );
     };
 
+    check_tampered("wrong-channel", &|doc| {
+        doc["channel"] = json!("beta");
+    });
+    check_tampered("matching-channel", &|doc| {
+        doc["channel"] = json!("nightly");
+    });
     check_tampered("cross-origin-shell", &|doc| {
         doc["platforms"]["windows-x86_64"]["url"] = json!(
             "https://evil.example.org/dangofbt/releases/v27.1.0-main.21/DangoFBT-27.1.0-main.21-windows-x86_64.zip"
@@ -5956,7 +6018,7 @@ fn fast_ota_channel_policy_build_progression_and_promotion_checks() {
     .expect("build OTA 27 carrying older Shell 19");
 
     // Chained Fast OTA (Shell 21, Pkg 26) promoting over live (Shell 21, Pkg 25) -> PASS!
-    let promo_chained = check_promotion(&CheckPromotionOptions {
+    let promotion = CheckPromotionOptions {
         candidate_feed_dir: tmp.path().join("ota-26"),
         candidate_assets_dir: None,
         expected_id: id.into(),
@@ -5970,10 +6032,30 @@ fn fast_ota_channel_policy_build_progression_and_promotion_checks() {
         live_beta_build: None,
         live_nightly_manifest: Some(tmp.path().join("ota-25/latest.json")),
         live_nightly_build: None,
-        package_roots: vec![pkg_root.clone()],
-    })
-    .expect("chained Fast OTA with higher package build and equal shell build passes");
+        package_roots: vec![],
+    };
+    let promo_chained = check_promotion(&promotion)
+        .expect("chained Fast OTA with higher package build and equal shell build passes");
     assert_eq!(promo_chained.version, "27.1.0-main.26");
+
+    let pinned = tmp.path().join("pinned");
+    let mut live: serde_json::Value =
+        serde_json::from_slice(&fs::read(tmp.path().join("ota-25/latest.json")).unwrap()).unwrap();
+    live["channel"] = json!("nightly");
+    let body = serde_json::to_vec(&live).unwrap();
+    write_file(&pinned.join("latest.json"), &body);
+    write_file(
+        &pinned.join("latest.json.sig"),
+        nsh_updater::sign(&secret, &body).unwrap().as_bytes(),
+    );
+    assert!(
+        check_promotion(&CheckPromotionOptions {
+            live_nightly_manifest: Some(pinned.join("latest.json")),
+            ..promotion
+        })
+        .is_err(),
+        "a live Fast OTA feed pinned to nightly cannot be consumed by the runtime package client"
+    );
 
     // Shell downgrade (Shell 19, Pkg 27) promoting over live (Shell 21, Pkg 25) -> REJECTED!
     assert!(
@@ -7741,7 +7823,6 @@ fn build_and_verify_extension_manifest_round_trip_and_security_guards() {
         out_dir.join(format!("v{ext_ver}/{ext_id}-{ext_ver}.nshpkg"))
     );
 
-    // Check serialized Manifest JSON matches NSH 0.11.1 checkForExtension format.
     let manifest_json: serde_json::Value =
         serde_json::from_slice(&fs::read(&report.manifest_path).unwrap()).unwrap();
     assert_eq!(manifest_json["id"], ext_id);

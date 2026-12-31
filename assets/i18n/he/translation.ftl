@@ -2156,6 +2156,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = מנהל ההתק
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = מנהל ההתקן אינו מותקן.
 tracking_checklist-STEAMVR_DISCONNECTED-open = הפעל את SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = הפעל מנהל התקן
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = מנהל ההתקן הופעל. יש להפעיל את SteamVR ידנית, או להפעיל אותו מחדש אם הוא כבר פועל.
 tracking_checklist-STEAMVR_HANDS_ENABLED = גששי הידיים מופעלים
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = הפעלת את גששי הידיים הווירטואליים של SteamVR. הדבר יגרום לכך שקלט הכפתורים לא יעבוד ב-SteamVR ובמשחקים.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = מוצג כאשר הידיים שלך מנותבות אל SteamVR/Monado באופן שמחליף את הקלט מהבקרים האמיתיים שלך.

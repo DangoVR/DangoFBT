@@ -1,5 +1,5 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
-import type { EngineStore } from "../../store";
+import type { EngineStore, ProfileEpoch } from "../../store";
 import { activeSettingHighlight } from "../../store/router";
 import { Button, Card, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
 import type { SettingKey, SettingValues, SettingsBackend } from "./settingsBackend";
@@ -26,6 +26,7 @@ interface SettingsAction {
 }
 
 export interface SettingsForm extends SettingsAction {
+  profileEpoch: EngineStore["profileEpoch"];
   value: <K extends keyof SettingValues>(key: K) => SettingValues[K] | undefined;
   editable: <K extends keyof SettingValues>(key: K) => boolean;
   disabled: <K extends keyof SettingValues>(key: K) => boolean;
@@ -34,28 +35,33 @@ export interface SettingsForm extends SettingsAction {
   set: <K extends keyof SettingValues>(key: K, value: SettingValues[K], apply?: () => void) => void;
 }
 
-export function createAction(): SettingsAction {
+export function createAction(profileEpoch?: EngineStore["profileEpoch"]): SettingsAction {
   const pending = signal(false);
-  const error = signal<string | null>(null);
+  const failure = signal<{ epoch: ProfileEpoch | null | undefined; message: string } | null>(null);
+  const error = () => {
+    const failed = failure();
+    return failed && failed.epoch === profileEpoch?.() ? failed.message : null;
+  };
   const run = async (action: () => Promise<unknown>) => {
     if (pending()) return false;
+    const epoch = profileEpoch?.();
     pending.set(true);
-    error.set(null);
+    failure.set(null);
     try {
       await action();
       return true;
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+      failure.set({ epoch, message: cause instanceof Error ? cause.message : String(cause) });
       return false;
     } finally {
       pending.set(false);
     }
   };
-  return { pending, error, clearError: () => error.set(null), run };
+  return { pending, error, clearError: () => failure.set(null), run };
 }
 
 export function createSettingsForm(props: SettingsFormProps): SettingsForm {
-  const action = createAction();
+  const action = createAction(props.store.profileEpoch);
   const value = <K extends keyof SettingValues>(key: K) => props.settings?.values?.()?.[key];
   const editable = <K extends keyof SettingValues>(key: K) => !!props.settings?.set && value(key) !== undefined;
   const disabled = <K extends keyof SettingValues>(key: K) => !editable(key) || action.pending();
@@ -72,6 +78,7 @@ export function createSettingsForm(props: SettingsFormProps): SettingsForm {
   };
   return {
     ...action,
+    profileEpoch: props.store.profileEpoch,
     value,
     editable,
     disabled,
@@ -431,14 +438,30 @@ export function SettingAddress(props: {
   placeholder?: string;
   disabled?: boolean;
 }) {
-  const draft = signal<string | null>(null);
+  type AddressDraft = { epoch: ProfileEpoch | null; value: string };
+  const draft = signal<AddressDraft | null>(null);
+  const activeDraft = () => {
+    const edit = draft();
+    return edit?.epoch === props.form.profileEpoch() ? edit : null;
+  };
   const isDisabled = () => props.disabled || props.form.disabled(props.name);
   const current = () => props.form.value(props.name);
-  const modified = () => props.defaultValue !== undefined && current() !== undefined && current() !== props.defaultValue;
+  const modified = () => {
+    const stored = current();
+    return stored !== undefined && (stored !== props.defaultValue || (activeDraft()?.value ?? stored) !== props.defaultValue);
+  };
+  let submitted: AddressDraft | null = null;
+  function save(value: string) {
+    const edit = activeDraft();
+    submitted = edit;
+    props.form.set(props.name, value, () => {
+      if (draft() === edit) draft.set(null);
+    });
+  }
   function commit() {
-    const value = draft()?.trim();
-    if (value) props.form.set(props.name, value);
-    draft.set(null);
+    const value = activeDraft()?.value.trim();
+    if (value) save(value);
+    else draft.set(null);
   }
   const descriptionRef = signal<ViewRef | null>(null);
   return (
@@ -448,16 +471,16 @@ export function SettingAddress(props: {
       descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
-          modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
-          onReset={() => props.form.set(props.name, props.defaultValue!)}
+          modified={modified()} disabled={isDisabled()} label={`${props.label}: ${props.form.resetLabel()}`}
+          onReset={() => save(props.defaultValue!)}
         />
       ) : undefined}
     >
-      <Input class="w-full max-w-full sm:w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={draft() ?? current() ?? ""}
+      <Input class="w-full max-w-full sm:w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={activeDraft()?.value ?? current() ?? ""}
         placeholder={props.placeholder}
         autoCapitalize="none" autoCorrect={false} returnKeyType="done"
-        disabled={isDisabled()} onChange={({ value }) => draft.set(value)}
-        onSubmit={commit} onBlur={commit} />
+        disabled={isDisabled()} onChange={({ value }) => draft.set({ epoch: props.form.profileEpoch(), value })}
+        onSubmit={commit} onBlur={() => { if (activeDraft() !== submitted) commit(); }} />
     </SettingsField>
   );
 }

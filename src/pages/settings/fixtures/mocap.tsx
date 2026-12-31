@@ -22,18 +22,31 @@ mount(() => {
   store.applyDelta({ initial: true, activeSettingsProfile: "default", profileEpoch: 1, updatedTrackers: [], removedTrackers: [] });
   const router = createRouter("/settings/osc/vmc", windowSize().width);
   host.on<RouteId>("navigate", (route) => router.navigate(route));
-  const values = signal<Partial<SettingValues>>({ mocapMode: false, vmcEnabled: false, vmcAnchorHip: true, bvhDirectory: "" });
+  const values = signal<Partial<SettingValues>>({
+    mocapMode: false, vmcEnabled: false, vmcAnchorHip: true, bvhDirectory: "", fallbackFont: "", vmcHost: "127.0.0.1",
+    vrcOscQuery: false, vrcHost: "192.0.2.10",
+  });
+  host.on<Partial<SettingValues>>("settings", (patch) => values.set({ ...values(), ...patch }));
   host.on("vrchat", () => batch(() => {
     store.applyDelta({ initial: true, activeSettingsProfile: "VRChat", profileEpoch: 2, updatedTrackers: [], removedTrackers: [] });
     values.set({
       bvhDirectory: values().bvhDirectory, mocapMode: false, vmcEnabled: false, vmcAnchorHip: true,
       vrcEnabled: true, driverTrackerOutput: false, automaticRouting: false,
+      vrcOscQuery: false, vrcHost: "192.0.2.20", vmcHost: "192.0.2.21",
     });
   }));
+  const addressReady = host.params.holdAddress
+    ? new Promise<void>((resolve) => host.on("release", () => resolve()))
+    : undefined;
   const settings: SettingsBackend = {
     values,
     async set(key, value, epoch) {
       events.update((old) => [...old, `${epoch}:${key}=${value}`]);
+      if (key === "vmcHost" || key === "vrcHost") {
+        if (addressReady) await addressReady;
+        if (epoch !== store.profileEpoch()) throw new Error("The active profile changed.");
+        if (String(value).includes(" ")) throw new Error("Invalid address");
+      }
       await Promise.resolve();
       values.set({ ...values(), [key]: value });
     },

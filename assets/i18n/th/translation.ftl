@@ -2097,6 +2097,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = ไดรเว�
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = ยังไม่ได้ติดตั้งไดรเวอร์
 tracking_checklist-STEAMVR_DISCONNECTED-open = เปิด SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = เปิดใช้งานไดรเวอร์
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = เปิดใช้งานไดรเวอร์แล้ว โปรดเปิด SteamVR ด้วยตนเอง หากเปิดอยู่แล้ว ให้ปิดแล้วเปิดใหม่
 tracking_checklist-STEAMVR_HANDS_ENABLED = เปิดใช้งานแทร็กเกอร์มือแล้ว
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = คุณได้เปิดใช้งานแทร็กเกอร์มือเสมือนของ SteamVR ซึ่งจะทำให้การกดปุ่มไม่ทำงานใน SteamVR และในเกม
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = แสดงเมื่อมีการส่งข้อมูลมือไปยัง SteamVR/Monado ในลักษณะที่มาแทนที่อินพุตจากคอนโทรลเลอร์จริงของคุณ

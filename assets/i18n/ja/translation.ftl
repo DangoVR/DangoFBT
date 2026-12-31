@@ -2089,6 +2089,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = SteamVR の設定
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = ドライバーがインストールされていません。
 tracking_checklist-STEAMVR_DISCONNECTED-open = SteamVR を起動
 tracking_checklist-STEAMVR_DISCONNECTED-enable = ドライバーを有効化
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = ドライバーを有効にしました。SteamVR を手動で起動してください。すでに起動している場合は再起動してください。
 tracking_checklist-STEAMVR_HANDS_ENABLED = ハンドトラッカーが有効になっています
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = SteamVR の仮想ハンドトラッカーが有効になっています。これにより、SteamVR およびゲーム内でボタン入力が機能しなくなります。
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = 実際のコントローラーの入力を置き換える形で手が SteamVR / Monado にルーティングされている場合に表示されます。

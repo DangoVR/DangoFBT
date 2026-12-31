@@ -424,7 +424,11 @@ begin
   begin
     Res := 0;
     if (SendMessageTimeoutW(Wnds[I], WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 3000, Res) <> 0) and (Res <> 0) then
+    begin
+      GetWindowThreadProcessId(Wnds[I], Pid);
+      Log('Sending WM_ENDSESSION to PID ' + IntToStr(Pid) + '.');
       SendMessageTimeoutW(Wnds[I], WM_ENDSESSION, 1, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 5000, Res);
+    end;
   end;
 end;
 
@@ -445,6 +449,7 @@ begin
     begin
       Proc := Processes.ItemIndex(I);
       try
+        Log('Force terminating PID ' + String(Proc.ProcessId) + ': ' + FullPath);
         Proc.Terminate();
       except
         Log('Failed to terminate process ' + FullPath + ': ' + GetExceptionMessage);

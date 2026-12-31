@@ -2151,6 +2151,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Sürücü SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Sürücü yüklü değil.
 tracking_checklist-STEAMVR_DISCONNECTED-open = SteamVR'ı Başlat
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Sürücüyü etkinleştir
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Sürücü etkinleştirildi. SteamVR’ı elle başlatın. Zaten çalışıyorsa yeniden başlatın.
 tracking_checklist-STEAMVR_HANDS_ENABLED = El takipçileri açıldı
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = SteamVR sanal el takipçilerini etkinleştirdiniz. Bu durum SteamVR ve oyunlarda düğme girişlerinin çalışmamasına neden olur.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Elleriniz gerçek kontrolcülerinizin girişlerinin yerini alacak şekilde SteamVR/Monado'ya yönlendirildiğinde gösterilir.

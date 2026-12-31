@@ -463,6 +463,13 @@ export function AppearanceSettings(props: SettingsFormProps) {
     }
   });
 
+  function commitFallbackFont() {
+    const value = localFallbackFont();
+    if (value !== undefined && form.editable("fallbackFont")) {
+      form.set("fallbackFont", value, () => localFallbackFont.set(undefined));
+    }
+  }
+
   function selectTheme(id: DangoFbtThemeId) {
     form.set("themeId", id, () => props.store.setThemeId(id));
   }
@@ -541,8 +548,8 @@ export function AppearanceSettings(props: SettingsFormProps) {
               disabled={form.pending()}
               label={form.resetLabel()}
               onReset={() => {
-                if (form.editable("fallbackFont")) form.set("fallbackFont", "");
-                else localFallbackFont.set("");
+                localFallbackFont.set("");
+                commitFallbackFont();
               }}
             />
           )}
@@ -554,10 +561,9 @@ export function AppearanceSettings(props: SettingsFormProps) {
             placeholder={t("settings-interface-appearance-fallback_font-placeholder")}
             accessibilityLabel={t("settings-interface-appearance-fallback_font")}
             disabled={form.pending()}
-            onChange={({ value }) => {
-              if (form.editable("fallbackFont")) form.set("fallbackFont", value);
-              else localFallbackFont.set(value);
-            }}
+            onChange={({ value }) => localFallbackFont.set(value)}
+            onSubmit={commitFallbackFont}
+            onBlur={commitFallbackFont}
           />
         </SettingsField>
         <SettingNumber

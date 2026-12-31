@@ -132,6 +132,22 @@ fn is_valid_commit_sha(sha: &str) -> bool {
 }
 
 impl ReleaseManifest {
+    fn validate_source(&self, channel: Channel) -> Result<(), Error> {
+        if let Some(name) = &self.manifest.channel {
+            if self.manifest.package.is_some() {
+                return Err(Error::Manifest(format!(
+                    "manifest channel {name:?} must be omitted for runtime package feeds"
+                )));
+            }
+            if channel == Channel::Stable || name != channel.as_str() {
+                return Err(Error::Manifest(format!(
+                    "manifest channel {name:?} does not match the {channel} source"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Returns `true` when this manifest carries an earlier Shell (`manifest.version`)
     /// alongside a newer Fast OTA `package`.
     fn is_fast_ota(&self) -> bool {
@@ -903,6 +919,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
                 shell.manifest.id, opts.id
             )));
         }
+        shell.validate_source(opts.channel)?;
         let shell_ver = CalVer::parse(&shell.manifest.version)?;
         shell.validate_identity(&shell_ver)?;
         ensure_shell_allowed_for_channel(&shell_ver, opts.channel)?;
@@ -1459,6 +1476,7 @@ fn verify_feed_bytes(
 
     let release: ReleaseManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|e| Error::json(&manifest_path, e))?;
+    release.validate_source(opts.channel)?;
     let shell_calver = CalVer::parse(&release.manifest.version)?;
     release.validate_identity(&shell_calver)?;
     let effective_calver = CalVer::parse(release.effective_release_version())?;
@@ -1510,8 +1528,18 @@ fn verify_feed_bytes(
     let mut sim_config = Config::default();
     sim_config.id = opts.expected_id.clone();
     sim_config.version = "0.0.0".to_owned();
-    sim_config.url = Some("https://updates.dangovr.dev/dangofbt/latest.json".to_owned());
     sim_config.public_key = Some(expected_pk);
+    let url = format!(
+        "https://updates.dangovr.dev/dangofbt/{}/latest.json",
+        opts.channel
+    );
+    if opts.channel == Channel::Stable {
+        sim_config.url = Some(url);
+    } else {
+        let name = opts.channel.as_str();
+        sim_config.channels.insert(name.to_owned(), url);
+        sim_config = sim_config.channel(name)?;
+    }
     sim_config.validate()?;
 
     let mut at_shell_config = sim_config.clone();
@@ -1748,6 +1776,7 @@ fn verify_feed_bytes(
             if !explicit_package_roots.is_empty() {
                 simulate_check_package(
                     &sim_config,
+                    opts.channel,
                     &explicit_package_roots,
                     &manifest_bytes,
                     &sig_bytes,
@@ -1771,6 +1800,7 @@ fn verify_feed_bytes(
                 })?;
                 simulate_check_package(
                     &sim_config,
+                    opts.channel,
                     roots,
                     &manifest_bytes,
                     &sig_bytes,
@@ -1784,6 +1814,7 @@ fn verify_feed_bytes(
                 for (platform, _, host) in &platform_checks {
                     simulate_check_package(
                         &sim_config,
+                        opts.channel,
                         &explicit_package_roots,
                         &manifest_bytes,
                         &sig_bytes,
@@ -2073,6 +2104,7 @@ pub fn check_promotion(opts: &CheckPromotionOptions) -> Result<CheckPromotionRep
         let (live_effective_build, paired_equal_build) = if let Some(path) = path {
             let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
             let release = read_live(path, &bytes, opts)?;
+            release.validate_source(channel)?;
             // A retry must match the signed assets and notes, not just the version and build.
             if bytes == candidate_bytes {
                 candidate_effective_ver.ensure_channel_allowed(channel)?;
@@ -2399,6 +2431,7 @@ fn verify_package_against_roots(
 )]
 fn simulate_check_package(
     base_config: &Config,
+    channel: Channel,
     roots: &[String],
     manifest_bytes: &[u8],
     sig_bytes: &[u8],
@@ -2409,8 +2442,12 @@ fn simulate_check_package(
 ) -> Result<(), Error> {
     let mut pkg_sim_config = base_config.clone();
     let mut pkgs = Packages::default();
+    pkgs.source = Some(nsh_updater::PackageSource::Runtime);
     pkgs.roots = roots.to_vec();
     pkg_sim_config.packages = Some(pkgs);
+    if channel != Channel::Stable {
+        pkg_sim_config = pkg_sim_config.package_feed(&base_config.manifest_url())?;
+    }
     pkg_sim_config.validate()?;
 
     let offered = pkg_sim_config

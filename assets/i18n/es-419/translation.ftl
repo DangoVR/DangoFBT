@@ -2161,6 +2161,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = El driver está d
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = El driver no está instalado.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Abrir SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Habilitar driver
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Se habilitó el driver. Inicia SteamVR manualmente o reinícialo si ya está abierto.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Trackers de mano activados
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Has activado los trackers de mano virtuales de SteamVR. Esto causará que los botones no funcionarán en SteamVR ni en juegos.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Se muestra cuando tus manos están enrutadas a SteamVR/Monado de una manera que reemplaza la entrada de tus controles reales.

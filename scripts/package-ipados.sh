@@ -226,13 +226,14 @@ main() {
     [[ $(/usr/libexec/PlistBuddy -c "Print :Entitlements:$1" "$stage/profile.plist" 2>/dev/null) == true ]]
   }
 
-  # NSH 0.11.x skips generating .nsh/tsconfig.json and .nsh/types/ during cross-target
-  # packaging when a native dependency is filtered out via `targets` in nsh.json.
-  if [[ ! -f .nsh/tsconfig.json || ! -f .nsh/types/nsh/globals.d.ts || ! -f .nsh/types/dangofbt-native.d.ts ]]; then
+  # iOS omits the desktop modules that createNativeBridge.ts imports during type checking.
+  if [[ ! -f .nsh/tsconfig.json || ! -f .nsh/types/nsh/globals.d.ts || ! -f .nsh/types/dangofbt-native.d.ts ||
+        ! -f .nsh/types/dangofbt-desktop-nshm.d.ts || ! -f .nsh/types/dangofbt-devtools-nshm.d.ts ]]; then
     nsh build . --release --out "$stage/nsh-types-warmup"
   fi
 
-  rm -f .nsh/rust*/.built/*ios*.json
+  # Only Cargo checks external inputs such as assets/i18n and nsh.json.
+  rm -f .nsh/rust-describe/.built/*-nsh-app-*-ios-app*---profile-runner.json
 
   # NSH packages .appex targets only. Keep its intermediate IPA private until
   # the .dext and Settings.bundle have both been sealed into the app.

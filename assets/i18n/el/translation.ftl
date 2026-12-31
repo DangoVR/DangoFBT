@@ -2159,6 +2159,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Το πρόγρα
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Το πρόγραμμα οδήγησης δεν είναι εγκατεστημένο.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Εκκίνηση SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Ενεργοποίηση προγράμματος οδήγησης
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Το πρόγραμμα οδήγησης ενεργοποιήθηκε. Ξεκινήστε το SteamVR χειροκίνητα ή επανεκκινήστε το αν εκτελείται ήδη.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Οι ιχνηλάτες χεριών είναι ενεργοποιημένοι
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Έχετε ενεργοποιήσει τους εικονικούς ιχνηλάτες χεριών του SteamVR. Αυτό θα κάνει τα κουμπιά να μη λειτουργούν στο SteamVR και στα παιχνίδια.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Εμφανίζεται όταν τα χέρια σας δρομολογούνται στο SteamVR/Monado με τρόπο που αντικαθιστά την είσοδο από τα πραγματικά χειριστήριά σας.

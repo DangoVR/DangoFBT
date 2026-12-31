@@ -2156,6 +2156,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Ajuri on poistett
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Ajuria ei ole asennettu.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Käynnistä SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Ota ajuri käyttöön
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Ajuri on käytössä. Käynnistä SteamVR käsin. Jos se on jo käynnissä, käynnistä se uudelleen.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Käsipaikantimet käytössä
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Olet ottanut käyttöön SteamVR:n virtuaaliset käsipaikantimet. Tämä estää painikkeiden toiminnan SteamVR:ssä ja peleissä.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Näytetään, kun kätesi reititetään SteamVR:ään tai Monadoon tavalla, joka korvaa oikeiden ohjaintesi syötteet.

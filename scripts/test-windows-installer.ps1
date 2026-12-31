@@ -11,7 +11,8 @@ DangoFBT copy. Also loads and unit-tests the pure helper functions from
 `scripts/package-windows.ps1` (signing command quoting with spaces, leaf
 certificate publisher matching, build validation, updater config rules).
 When -RunLiveSetup is specified (and ISCC.exe is available), compiles isolated
-A and B test installers using a unique test AppId, AppName, and CLSID with
+A and B test installers and a live desktop installer from the packaged -AppDir
+using a unique test AppId, AppName, and CLSID with
 VR_PATHREG_OVERRIDE redirected to a temporary file so live install, Beta to Main
 and back, marker preservation, rejection, and uninstall checks
 never touch any real installation, Start Menu shortcut, registry key, or
@@ -1726,27 +1727,42 @@ exit 1
                 [string]$Version,
                 [int]$BuildNum,
                 [string]$DriverSrc,
-                [string]$DriverBuildId
+                [string]$DriverBuildId,
+                [switch]$PackagedDesktop
             )
             $subRoot = Join-Path $liveRoot $OutSubDir
             $stageApp = Join-Path $subRoot $testAppName
-            New-Item -ItemType Directory -Path (Join-Path $stageApp "nsh\assets") -Force | Out-Null
             New-Item -ItemType Directory -Path (Join-Path $stageApp "drivers") -Force | Out-Null
             New-Item -ItemType Directory -Path (Join-Path $stageApp "tools") -Force | Out-Null
             Copy-Item -LiteralPath $DriverSrc -Destination (Join-Path $stageApp "drivers") -Recurse -Force
             Assert-Condition (Test-Path -LiteralPath (Join-Path $stageApp "drivers\dangofbt\driver.vrdrivermanifest") -PathType Leaf) "Staged driver must not be nested under drivers\dangofbt\dangofbt"
             Copy-Item -LiteralPath $driverScriptSrc -Destination (Join-Path $stageApp "steamvr-driver.ps1")
             Copy-Item -LiteralPath $firewallScriptSrc -Destination (Join-Path $stageApp "tools\windows-firewall.ps1")
-            [IO.File]::WriteAllText((Join-Path $stageApp "$testAppName.exe"), "stub-exe-$Version", [Text.Encoding]::ASCII)
-            [IO.File]::WriteAllText((Join-Path $stageApp "nsh\app.json"), "{`"name`":`"$testAppName`",`"id`":`"$testAppId`",`"version`":`"$Version`",`"build`":$BuildNum}", [Text.UTF8Encoding]::new($false))
-            [IO.File]::WriteAllText((Join-Path $stageApp "nsh\assets\standalone-inventory.json"), '{"schemaVersion":1,"distribution":"standalone"}', [Text.UTF8Encoding]::new($false))
-            [IO.File]::WriteAllText((Join-Path $subRoot "current.txt"), $DriverBuildId, [Text.Encoding]::ASCII)
-            if ($iconSrc) {
-                Copy-Item -LiteralPath $iconSrc -Destination (Join-Path $stageApp "nsh\icon.ico")
+            if ($PackagedDesktop) {
+                Copy-Item -LiteralPath (Join-Path $AppDir "DangoFBT.exe") -Destination (Join-Path $stageApp "$testAppName.exe")
+                Copy-Item -LiteralPath (Join-Path $AppDir "dangofbt_native.dll") -Destination $stageApp
+                Copy-Item -LiteralPath (Join-Path $AppDir "..\dangofbt-updater-helper.exe") -Destination $subRoot
+                Copy-Item -LiteralPath (Join-Path $AppDir "nsh") -Destination $stageApp -Recurse
+                $appJson = Join-Path $stageApp "nsh\app.json"
+                $info = [IO.File]::ReadAllText($appJson) | ConvertFrom-Json
+                $info.id = $testAppId
+                $info.name = $testAppName
+                [IO.File]::WriteAllText($appJson, ($info | ConvertTo-Json -Depth 10 -Compress), $utf8NoBomTest)
+                $Version = $info.version
+                $BuildNum = $info.build
+            } else {
+                New-Item -ItemType Directory -Path (Join-Path $stageApp "nsh\assets") -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $stageApp "$testAppName.exe"), "stub-exe-$Version", [Text.Encoding]::ASCII)
+                [IO.File]::WriteAllText((Join-Path $stageApp "nsh\app.json"), "{`"name`":`"$testAppName`",`"id`":`"$testAppId`",`"version`":`"$Version`",`"build`":$BuildNum}", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $stageApp "nsh\assets\standalone-inventory.json"), '{"schemaVersion":1,"distribution":"standalone"}', $utf8NoBomTest)
+                if ($iconSrc) {
+                    Copy-Item -LiteralPath $iconSrc -Destination (Join-Path $stageApp "nsh\icon.ico")
+                }
             }
+            [IO.File]::WriteAllText((Join-Path $subRoot "current.txt"), $DriverBuildId, [Text.Encoding]::ASCII)
 
             $fileVer = ($Version -replace '-.*$', '') + ".$BuildNum"
-            $testIss = $issText
+            $testIss = $issText.Replace('{autoprograms}', '{app}\Start Menu').Replace('{autodesktop}', '{app}\Desktop')
             if (-not $iconSrc) {
                 $testIss = $testIss -replace '(?m)^SetupIconFile=.*\r?\n', ''
             }
@@ -1781,7 +1797,8 @@ exit 1
                 'en.UninstallPurgeConfirm=Permanently delete all settings and calibration profiles?'
             ) -join "`r`n")
             $testIss = $testIss.Replace('@SignDirectives@', '')
-            $testIss = $testIss.Replace('@UpdaterHelperFile@', '')
+            $helper = if ($PackagedDesktop) { 'Source: "dangofbt-updater-helper.exe"; DestDir: "{app}"; Flags: ignoreversion' } else { '' }
+            $testIss = $testIss.Replace('@UpdaterHelperFile@', $helper)
             Assert-Condition (-not $testIss.Contains('@ConfigDirName@')) "Isolated test .iss must substitute @ConfigDirName@"
             Assert-Condition ($testIss.Contains("{userappdata}\$testConfigDirName")) "Isolated test .iss must target sandboxed config directory"
 
@@ -2428,6 +2445,115 @@ exit 1
                 $legacyAppCfgAfter = Get-Content -LiteralPath (Join-Path $liveOvrDir "appconfig.json") -Raw -Encoding UTF8 | ConvertFrom-Json
                 Assert-Condition ($legacyAppCfgAfter.manifest_paths -is [array] -and $legacyAppCfgAfter.manifest_paths.Count -eq 0) "New UnregisterSteamVrDriver must remove manifest entry from appconfig.json after legacy upgrade"
                 Write-Host "Isolated live legacy [UninstallRun] RunOnceId supersession passed." -ForegroundColor Green
+
+                # 4o. A real, visible NSH desktop must exit via session shutdown, not WMI termination.
+                $setupDesktop = New-IsolatedTestSetup -OutSubDir "setup-desktop" -PackagedDesktop -DriverSrc $srcA -DriverBuildId $buildA
+                $installDir = Join-Path $liveRoot "running app"
+                $installedExePath = Join-Path $installDir "$testAppName.exe"
+                $unins = Join-Path $installDir "unins000.exe"
+                $env:DANGOFBT_CONFIG_DIR = Join-Path $liveRoot "desktop-config"
+                $silentArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+                $desktopInstall = [Diagnostics.Process]::Start($setupDesktop, "$silentArgs /SP- /DIR=`"$installDir`" /TASKS=steamvr_keep")
+                Assert-Condition ($desktopInstall.WaitForExit(60000)) "Packaged desktop setup timed out"
+                Assert-Condition ($desktopInstall.ExitCode -eq 0) "Packaged desktop setup failed (exit $($desktopInstall.ExitCode))"
+                $installedOnce = $true
+                $installedInfo = [IO.File]::ReadAllText((Join-Path $installDir "nsh\app.json")) | ConvertFrom-Json
+                Assert-Condition ($installedInfo.id -ceq $testAppId) "Refusing to launch a non-isolated NSH desktop"
+                $desktopFiles = @($installedExePath, (Join-Path $installDir "dangofbt_native.dll"),
+                    (Join-Path $installDir "dangofbt-updater-helper.exe"), (Join-Path $installDir "drivers\$buildA\dangofbt\driver.vrdrivermanifest"),
+                    (Join-Path $installDir "drivers\current.txt"), (Join-Path $installDir "drivers\keep"),
+                    (Join-Path $installDir "nsh\bundle.nshc"), (Join-Path $installDir "nsh\assets\assets\fonts\NotoSansSC-UI[wght].ttf"),
+                    (Join-Path $installDir "Start Menu\$testAppName.lnk"))
+                foreach ($file in $desktopFiles) {
+                    Assert-Condition (Test-Path -LiteralPath $file -PathType Leaf) "Packaged desktop missing $file"
+                }
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "nsh\assets\standalone-inventory.json"))) "Installed desktop must not use the portable ZIP inventory"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $installDir "drivers\dangofbt"))) "Installed desktop must use the versioned driver"
+                $start = [Diagnostics.ProcessStartInfo]::new($installedExePath)
+                $start.UseShellExecute = $false
+                $start.WorkingDirectory = $installDir
+                $childEnv = $start.EnvironmentVariables
+                foreach ($key in @($childEnv.Keys)) {
+                    if ($key -match '^(DANGOFBT_|SLIMEVR_|NSH_|VR_|STEAMVR_)') { $childEnv.Remove($key) }
+                }
+                $childEnv['APPDATA'] = Join-Path $liveRoot "roaming"
+                $childEnv['LOCALAPPDATA'] = Join-Path $liveRoot "local"
+                $childEnv['DANGOFBT_CONFIG_DIR'] = $env:DANGOFBT_CONFIG_DIR
+                $childEnv['DANGOFBT_DISABLE_IPC'] = '1'
+                $childEnv['DANGOFBT_DISABLE_HID'] = '1'
+                $childEnv['DANGOFBT_BIND_LOOPBACK'] = '1'
+                $childEnv['DANGOFBT_UDP_PORT'] = '0'
+                $childEnv['VR_PATHREG_OVERRIDE'] = $liveOvr.PathsFile
+                $childEnv['VR_CONFIG_PATH'] = $liveOvrDir
+                $childEnv['VR_LOG_PATH'] = $liveOvrDir
+                $childEnv['VR_OVERRIDE'] = $liveOvrDir
+                foreach ($dir in @($childEnv['APPDATA'], $childEnv['LOCALAPPDATA'], $env:DANGOFBT_CONFIG_DIR)) {
+                    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                }
+                [IO.File]::WriteAllText((Join-Path $env:DANGOFBT_CONFIG_DIR "ui_preferences.json"), '{"bindingsProviderAutoStart":false}', $utf8NoBomTest)
+
+                if (-not ('DangoInstallerWindow' -as [type])) {
+                    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class DangoInstallerWindow {
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+
+    public static bool Ready(IntPtr hwnd) {
+        var name = new StringBuilder(64);
+        IntPtr result;
+        return IsWindowVisible(hwnd) && GetClassName(hwnd, name, name.Capacity) > 0 && name.ToString() == "NshWindow"
+            && SendMessageTimeout(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 2, 500, out result) != IntPtr.Zero;
+    }
+}
+'@
+                }
+                $desktop = [Diagnostics.Process]::Start($start)
+                $toastKey = $null
+                try {
+                    $timer = [Diagnostics.Stopwatch]::StartNew()
+                    do {
+                        $desktop.Refresh()
+                        Assert-Condition (-not $desktop.HasExited) "Packaged desktop exited before showing its window"
+                        if ([DangoInstallerWindow]::Ready($desktop.MainWindowHandle)) { break }
+                        Assert-Condition ($timer.Elapsed.TotalSeconds -lt 45) "No responsive visible NshWindow for PID $($desktop.Id)"
+                        Start-Sleep -Milliseconds 100
+                    } while ($true)
+                    Write-Host "Visible NSH desktop: PID $($desktop.Id), HWND $($desktop.MainWindowHandle)"
+                    $activator = (Get-ItemProperty -LiteralPath "HKCU:\Software\Classes\AppUserModelId\$testAppId" -ErrorAction SilentlyContinue).CustomActivator
+                    if ($activator) {
+                        $toastKey = "HKCU:\Software\Classes\CLSID\$(([guid]$activator).ToString('B'))"
+                    }
+                    $desktopLog = Join-Path $liveRoot "uninstall-running.log"
+                    # Inno hands off to a temporary child that owns the uninstall log.
+                    $desktopUninstall = Start-Process -FilePath $unins -ArgumentList "$silentArgs /LOG=`"$desktopLog`"" -Wait -PassThru
+                    Assert-Condition ($desktopUninstall.ExitCode -eq 0) "Running desktop uninstall failed (exit $($desktopUninstall.ExitCode))"
+                    $installedOnce = $false
+                    Assert-Condition ($desktop.WaitForExit(5000)) "Uninstaller left desktop PID $($desktop.Id) running"
+                    Assert-Condition ($desktop.ExitCode -eq 0) "Desktop shutdown failed (exit $($desktop.ExitCode))"
+                    $logText = [IO.File]::ReadAllText($desktopLog)
+                    Assert-Condition ($logText.Contains("Sending WM_ENDSESSION to PID $($desktop.Id).")) "Uninstaller did not request session shutdown for the live desktop"
+                    Assert-Condition (-not $logText.Contains("Force terminating PID $($desktop.Id):")) "Uninstaller force terminated the desktop"
+                    foreach ($path in $desktopFiles + @($uninstallRegKey, "HKCU:\Software\Classes\AppUserModelId\$testAppId")) {
+                        Assert-Condition (-not (Test-Path -LiteralPath $path)) "Running desktop uninstall left $path"
+                    }
+                    Write-Host "Isolated running desktop uninstall passed." -ForegroundColor Green
+                } finally {
+                    if (-not $desktop.HasExited) {
+                        $desktop.Kill()
+                        [void]$desktop.WaitForExit(5000)
+                    }
+                    if ($toastKey -and (Test-Path -LiteralPath "$toastKey\LocalServer32")) {
+                        $command = (Get-Item -LiteralPath "$toastKey\LocalServer32").GetValue('')
+                        if ($command.StartsWith("`"$installedExePath`" ", [StringComparison]::OrdinalIgnoreCase)) {
+                            Remove-Item -LiteralPath $toastKey -Recurse -Force
+                        }
+                    }
+                }
             } finally {
                 $unins = Join-Path $installDir "unins000.exe"
                 try {
@@ -2438,6 +2564,7 @@ exit 1
                         }
                     }
                 } finally {
+                    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $testAppId -ErrorAction SilentlyContinue
                     foreach ($regKey in @(
                         "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${testAppId}_is1",
                         "HKCU:\Software\Classes\AppUserModelId\$testAppId",

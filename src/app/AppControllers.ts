@@ -1,4 +1,4 @@
-import { appInfo, cleanup, computed, effect, LayoutAnimation, lifecycle, linkedSignal, openUrl, reduceMotion, signal, untracked, windowSize } from "nsh";
+import { appInfo, cleanup, computed, effect, LayoutAnimation, lifecycle, linkedSignal, reduceMotion, signal, untracked, windowSize } from "nsh";
 import { Application, currentWindow, FileDialog, isAvailable as isDesktopAvailable, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { setLocale as setNshLocale } from "nsh/i18n";
@@ -874,10 +874,7 @@ export function createAppRuntime(props: AppProps) {
     return raw && typeof raw === "object" ? (raw as ChecklistDetails) : null;
   });
   const enableSteamVrDriver = nativeHandle && capabilities.steamvr
-    ? async () => {
-        await nativeHandle.session.enableSteamvrDriver();
-        await openUrl("vrmonitor://restartsystem");
-      }
+    ? () => nativeHandle.session.enableSteamvrDriver()
     : undefined;
   const disableSteamVrHands = settings?.setRouting
     ? async () => {

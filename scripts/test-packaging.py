@@ -1019,6 +1019,42 @@ esac
                     self.assertEqual(fp_app["id"], "dev.dangovr.dangofbt")
                     self.assertEqual(fp_app["build"], expected_build)
 
+    def test_macos_refreshes_only_incomplete_desktop_types(self) -> None:
+        scripts = self.tmp / "scripts"
+        scripts.mkdir()
+        write_stub_executable(
+            scripts / "nsh",
+            """#!/usr/bin/env bash
+echo "$1" >> calls
+if [[ $1 == package ]]; then exit 42; fi
+[[ $1 == build && $2 == . && $3 == --release && $4 == --out && -n $5 ]]
+""",
+        )
+        env = clean_updater_env({"PATH": f"{scripts}:{os.environ['PATH']}"})
+        for state, modules, expected in (
+            ("cold", None, ["package"]),
+            ("mobile", (), ["build", "package"]),
+            ("desktop only", ("desktop",), ["build", "package"]),
+            ("devtools only", ("devtools",), ["build", "package"]),
+            ("complete", ("desktop", "devtools"), ["package"]),
+        ):
+            with self.subTest(state=state):
+                root = self.tmp / state
+                (root / "scripts").mkdir(parents=True)
+                script = shutil.copy(PACKAGE_SH, root / "scripts")
+                shutil.copy(REPO_ROOT / "nsh.json", root)
+                if modules is not None:
+                    types = root / ".nsh" / "types"
+                    types.mkdir(parents=True)
+                    (types.parent / "tsconfig.json").write_text("{}")
+                    for module in modules:
+                        (types / f"dangofbt-{module}-nshm.d.ts").touch()
+                proc = subprocess.run(
+                    ["bash", script, "--target", "macos"], cwd=root, env=env, text=True, capture_output=True,
+                )
+                self.assertEqual(proc.returncode, 42, proc.stderr)
+                self.assertEqual((root / "calls").read_text().splitlines(), expected)
+
     def test_macos_notarize_and_flag_guards(self) -> None:
         res_adhoc = subprocess.run(
             ["bash", str(PACKAGE_SH), "--target", "macos", "--notarize"],
@@ -1516,7 +1552,8 @@ class TestMobileBuilds(unittest.TestCase):
             (root / ".nsh" / "types" / "nsh").mkdir(parents=True)
             (root / ".nsh" / "tsconfig.json").write_text("{}", encoding="utf-8")
             (root / ".nsh" / "types" / "nsh" / "globals.d.ts").write_text("", encoding="utf-8")
-            (root / ".nsh" / "types" / "dangofbt-native.d.ts").write_text("", encoding="utf-8")
+            for module in ("dangofbt-native", "dangofbt-desktop-nshm", "dangofbt-devtools-nshm"):
+                (root / ".nsh" / "types" / f"{module}.d.ts").write_text("", encoding="utf-8")
 
             original_manifest = {
                 "name": "DangoFBT",

@@ -2097,6 +2097,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = SlimeVR 驱动在
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = 未安装 SlimeVR 驱动。
 tracking_checklist-STEAMVR_DISCONNECTED-open = 启动 SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = 启用驱动
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = 已启用驱动。请手动启动 SteamVR；如果已在运行，请重启 SteamVR。
 tracking_checklist-STEAMVR_HANDS_ENABLED = 已启用虚拟手部追踪器
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = 你已经启用了SteamVR的虚拟手部追踪器。这会导致SteamVR和游戏中的按键输入无法使用。
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = 当手部被路由到 SteamVR / Monado 并可能替代真实手柄输入时显示。

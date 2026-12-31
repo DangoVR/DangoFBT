@@ -2168,6 +2168,7 @@ tracking_checklist-STEAMVR_DISCONNECTED-driver_disabled-desc = Upravljački prog
 tracking_checklist-STEAMVR_DISCONNECTED-driver_not_installed-desc = Upravljački program nije instaliran.
 tracking_checklist-STEAMVR_DISCONNECTED-open = Pokreni SteamVR
 tracking_checklist-STEAMVR_DISCONNECTED-enable = Omogući upravljački program
+tracking_checklist-STEAMVR_DISCONNECTED-restart_manually = Upravljački program je omogućen. Ručno pokrenite SteamVR ili ga ponovno pokrenite ako je već pokrenut.
 tracking_checklist-STEAMVR_HANDS_ENABLED = Uređaji za praćenje ruku su uključeni
 tracking_checklist-STEAMVR_HANDS_ENABLED-desc = Uključili ste virtualne uređaje za praćenje ruku u SteamVR-u. Zbog toga unosi gumbima neće raditi u SteamVR-u i u igrama.
 tracking_checklist-STEAMVR_HANDS_ENABLED-settings_desc = Prikazuje se kada su vaše ruke usmjerene u SteamVR/Monado na način koji zamjenjuje unos vaših stvarnih kontrolera.

@@ -1,10 +1,35 @@
 import { signal, View } from "nsh";
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { registerDevicesWorkspaceTab, unregisterPluginByOwner } from "../../lib/plugins";
 import { CHECKLIST_STEPS, createRouter, type ChecklistDetails, type ChecklistStepId } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
 import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist";
+
+test("an unregistered SteamVR restart protocol leaves the driver enabled and explains the manual step", async () => {
+  const notices: string[] = [];
+  const app = await open("../../test/fixtures/sidebarAutoCollapse.tsx", {
+    width: 1280, height: 900, platform: "windows", reducedMotion: true,
+    host: { params: { locale: "en", driverDisabled: true } },
+    modules: {
+      "nsh/base": {
+        "AlertDialog.show": async ({ description }: { description: string }) => {
+          notices.push(description);
+          return { action: "close", value: null };
+        },
+      },
+    },
+  });
+  await app.failOpenUrls("vrmonitor://restartsystem");
+  await app.host.send("checklistBits", 1 << 12);
+  await app.press("role:button[Enable driver]");
+  await app.waitFor("role:button[Launch SteamVR]");
+  expect(app.openedUrls()).toEqual(["vrmonitor://restartsystem"]);
+  expect(notices).toEqual(["Driver enabled. Start SteamVR manually, or restart it if it’s already running."]);
+  await app.failOpenUrls("steam://run/250820");
+  await app.press("role:button[Launch SteamVR]");
+  await app.waitFor("text:Couldn't run this action.");
+});
 
 test("checklist visibility, SteamVR driver remedies, public adapters, and Home tracker warnings match upstream", () => {
   const { store, pushOverview } = createTestStore();

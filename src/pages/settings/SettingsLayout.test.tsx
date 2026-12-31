@@ -33,6 +33,91 @@ function selectedLinks(node: AccessibilityNode): string[] {
   return node.children.flatMap(selectedLinks);
 }
 
+test("a settings refresh preserves unfinished text until the user submits it", async () => {
+  const app = await open("./fixtures/mocap.tsx", { width: 1280, height: 1800, platform: "linux", host: {} });
+  const address = `label:${NativeI18n.format("en", "settings-osc-vmc-network-address")}`;
+  await app.clear(address);
+  await app.type(address, "192.0.2.");
+  await app.host.send("settings", { vmcHost: "127.0.0.2" });
+  expect(app.value(address)).toBe("192.0.2.");
+  await app.type(address, "43");
+  await app.submit(address);
+  await app.waitFor("text:events:1:vmcHost=192.0.2.43");
+
+  await app.host.send("navigate", "/settings/appearance");
+  const font = "id:appearance-fallback-font-input";
+  await app.waitFor(font);
+  await app.type(font, "Noto Sans");
+  await app.host.send("settings", { fallbackFont: "Arial" });
+  expect(app.value(font)).toBe("Noto Sans");
+  await app.type(font, " CJK");
+  await app.submit(font);
+  await app.waitFor("text:events:1:vmcHost=192.0.2.43|1:fallbackFont=Noto Sans CJK");
+});
+
+test("reset discards a rejected VMC address without rewriting an already default host", async () => {
+  const app = await open("./fixtures/mocap.tsx", { width: 1280, height: 1800, platform: "linux", host: {} });
+  const address = "label:Network address";
+  const reset = "label:Network address: Reset to default";
+  await app.clear(address);
+  await app.type(address, "192.0. 2.1");
+  await app.submit(address);
+  await app.waitFor("text:Invalid address");
+  expect(app.value(address)).toBe("192.0. 2.1");
+  await app.press(reset);
+  expect(app.value(address)).toBe("127.0.0.1");
+  expect(app.enabled(reset)).toBe(false);
+  expect(app.shows("text:Invalid address")).toBe(false);
+  await app.submit(address);
+  expect(app.texts().find((text) => text.startsWith("events:"))).toBe("events:1:vmcHost=192.0. 2.1");
+});
+
+test("reset replaces a rejected VRChat address and persists the default", async () => {
+  const app = await open("./fixtures/mocap.tsx", { width: 1280, height: 1800, platform: "linux", host: {} });
+  await app.host.send("navigate", "/settings/osc/vrchat");
+  const address = "label:Network address";
+  await app.waitUntil(() => app.value(address) === "192.0.2.10");
+  await app.clear(address);
+  await app.type(address, "192.0. 2.1");
+  await app.submit(address);
+  await app.waitFor("text:Invalid address");
+  await app.press("label:Network address: Reset to default");
+  await app.waitFor("text:events:1:vrcHost=192.0. 2.1|1:vrcHost=127.0.0.1");
+  expect(app.value(address)).toBe("127.0.0.1");
+  expect(app.shows("text:Invalid address")).toBe(false);
+});
+
+test("a profile switch drops the rejected OSC draft before another submission", async () => {
+  const app = await open("./fixtures/mocap.tsx", { width: 1280, height: 1800, platform: "linux", host: {} });
+  const address = "label:Network address";
+  await app.clear(address);
+  await app.type(address, "192.0. 2.1");
+  await app.submit(address);
+  await app.waitFor("text:Invalid address");
+  await app.host.send("vrchat");
+  expect(app.value(address)).toBe("192.0.2.21");
+  expect(app.shows("text:Invalid address")).toBe(false);
+  await app.type(address, "1");
+  await app.submit(address);
+  await app.waitFor("text:events:1:vmcHost=192.0. 2.1|2:vmcHost=192.0.2.211");
+});
+
+test("a late OSC save rejection belongs to the previous profile", async () => {
+  const app = await open("./fixtures/mocap.tsx", {
+    width: 1280, height: 1800, platform: "linux", host: { params: { holdAddress: true } },
+  });
+  const address = "label:Network address";
+  await app.clear(address);
+  await app.type(address, "192.0.2.43");
+  await app.submit(address);
+  await app.waitFor("text:events:1:vmcHost=192.0.2.43");
+  await app.host.send("vrchat");
+  await app.host.send("release");
+  await app.waitUntil(() => app.enabled(address));
+  expect(app.value(address)).toBe("192.0.2.21");
+  expect(app.shows("text:The active profile changed.")).toBe(false);
+});
+
 test("Bone Routing opens Game offsets in Body Proportions workspace and Settings omits standalone Game offsets", async () => {
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1200, height: 1060, platform: "linux" });
   await app.press("id:nav-/settings");

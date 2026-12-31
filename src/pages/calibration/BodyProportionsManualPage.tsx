@@ -355,17 +355,9 @@ function MeasuredHeightsPanel(props: {
   const activeDraft = (draft: { epoch: ProfileEpoch | null; value: string } | null) =>
     draft && draft.epoch === props.epoch() ? draft.value : null;
 
-  const hipValue = () => {
-    const h = currentHeights();
-    return activeDraft(hipDraft()) ?? (h ? (h.hip * 100).toFixed(1) : "");
-  };
-  const kneeValue = () => {
-    const h = currentHeights();
-    return activeDraft(kneeDraft()) ?? (h ? (h.knee * 100).toFixed(1) : "");
-  };
-  const eyeValue = () => {
-    const h = currentHeights();
-    return activeDraft(eyeDraft()) ?? (h ? (h.eye * 100).toFixed(1) : "");
+  const savedHeight = (field: "hip" | "knee" | "eye") => {
+    const heights = currentHeights();
+    return heights ? (heights[field] * 100).toFixed(1) : "";
   };
 
   const hasDraft = () =>
@@ -448,7 +440,7 @@ function MeasuredHeightsPanel(props: {
                   size="sm"
                   class="tabular-nums"
                   accessibilityLabel={`${props.t("calibration-measured_heights-hip")} (${props.t("unit-cm")})`}
-                  value={hipValue()}
+                  value={activeDraft(hipDraft()) ?? savedHeight("hip")}
                   disabled={props.disabled}
                   keyboardType="numbers-and-punctuation"
                   autoCorrect={false}
@@ -468,7 +460,7 @@ function MeasuredHeightsPanel(props: {
                   size="sm"
                   class="tabular-nums"
                   accessibilityLabel={`${props.t("calibration-measured_heights-knee")} (${props.t("unit-cm")})`}
-                  value={kneeValue()}
+                  value={activeDraft(kneeDraft()) ?? savedHeight("knee")}
                   disabled={props.disabled}
                   keyboardType="numbers-and-punctuation"
                   autoCorrect={false}
@@ -488,7 +480,7 @@ function MeasuredHeightsPanel(props: {
                   size="sm"
                   class="tabular-nums"
                   accessibilityLabel={`${props.t("calibration-measured_heights-eye")} (${props.t("unit-cm")})`}
-                  value={eyeValue()}
+                  value={activeDraft(eyeDraft()) ?? savedHeight("eye")}
                   disabled={props.disabled}
                   keyboardType="numbers-and-punctuation"
                   autoCorrect={false}

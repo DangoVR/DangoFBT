@@ -604,10 +604,20 @@ pub(super) fn check(
 
     let mut release: SignedRelease = serde_json::from_slice(&manifest_bytes)
         .map_err(|err| format!("invalid update manifest JSON: {err}"))?;
-    if release.manifest.id != probe.app_id {
+    let manifest = &release.manifest;
+    let own_id =
+        |id: &str| id == selected_config.id || selected_config.manifest_id.as_deref() == Some(id);
+    if !own_id(&manifest.id) && !manifest.replaces.iter().any(|id| own_id(id)) {
         return Err(format!(
             "update manifest app id {:?} does not match {:?}",
-            release.manifest.id, probe.app_id
+            manifest.id, probe.app_id
+        ));
+    }
+    if let Some(channel) = &manifest.channel
+        && (effective_channel == "stable" || channel != effective_channel)
+    {
+        return Err(format!(
+            "update manifest channel {channel:?} does not match the {effective_channel} source"
         ));
     }
     let status = release.classify(

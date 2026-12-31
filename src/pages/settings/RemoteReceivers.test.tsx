@@ -70,10 +70,12 @@ test("HID relay gates local network access and supports discovery, rejection and
   expect(app.shows("id:hid-battery-opt")).toBe(false);
   await app.press("role:tab[Forward]");
   await app.waitFor("id:hid-target");
+  await app.type("id:hid-target", "192.0.2.");
   await app.press("id:hid-keep-awake");
   await app.waitFor("text:keepAwake");
   await app.press("id:hid-browse");
   await app.waitFor("id:hid-discovered-fixture");
+  expect(app.value("id:hid-target")).toBe("192.0.2.");
   expect(app.shows("id:hid-approve-test")).toBe(false);
   await app.press("id:hid-discovered-fixture");
   await app.waitFor("text:192.0.2.42:21120");
