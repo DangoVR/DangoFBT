@@ -248,6 +248,56 @@ impl Rig {
 }
 
 #[test]
+fn turning_from_the_menu_to_face_forward_keeps_the_attempt_and_saves_the_stride() {
+    for algorithm in ["quick", "enhanced"] {
+        let mut rig = Rig::new(0.4, 0.0, 0.2);
+        rig.advance(
+            3,
+            [
+                command(5, Command::CancelStepMounting),
+                command(
+                    6,
+                    Command::SetEngineSetting {
+                        key: "stepMountingAlgorithm".into(),
+                        json: format!("\"{algorithm}\"").into(),
+                    },
+                ),
+                command(7, Command::Reset(ResetKind::MountingStep)),
+            ],
+        );
+        let attempt = rig.core.calibration_status().step_attempt_id;
+        for t in (20..=900).step_by(20) {
+            let yaw = 0.6 * ((900 - t) as f32 / 400.0).min(1.0);
+            let head = input(
+                channel(1, 0),
+                t,
+                t,
+                Some(Basis::from_euler_yxz(0.0, yaw, 0.0)),
+                None,
+                Some([0.0, 1.65, 0.0]),
+            );
+            rig.advance(t, [head, sample(channel(2, 0), t, 0.0)]);
+        }
+        assert_eq!(rig.mounting(), None);
+        for t in (920..=5000).step_by(20) {
+            rig.frame(t, false, None);
+            if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+                break;
+            }
+        }
+        let status = rig.core.calibration_status();
+        assert_eq!(status.step_attempt_id, attempt);
+        assert_eq!(
+            status.step_mounting_status,
+            StepMountingStatus::Done,
+            "{algorithm}"
+        );
+        let saved = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+        assert!(saved.angle_between(Basis::IDENTITY) < 2.0_f32.to_radians());
+    }
+}
+
+#[test]
 fn guided_pause_discards_an_unfinished_stride_without_losing_the_attempt() {
     let mut rig = Rig::new(0.4, 0.0, 0.2);
     for t in (20..=2100).step_by(20) {
@@ -1371,7 +1421,7 @@ fn guided_step_waits_for_new_poses_after_a_baselined_foot_starts_moving() {
     select_foot_between_reports(TrackerRestState::NotRest);
 }
 
-fn select_foot_between_reports(state: TrackerRestState) {
+fn start_foot_between_reports(state: TrackerRestState) -> Rig {
     let mut rig = Rig::new(0.0, 0.0, 0.2);
     let foot = channel(2, 0);
     rig.advance(
@@ -1408,6 +1458,12 @@ fn select_foot_between_reports(state: TrackerRestState) {
         rig.core.calibration_status().step_progress.bones[Bone::RightFoot.index()],
         Some(StepIssue::Pending)
     );
+    rig
+}
+
+fn select_foot_between_reports(state: TrackerRestState) {
+    let mut rig = start_foot_between_reports(state);
+    let foot = channel(2, 0);
     for t in (1020..=1720).step_by(20) {
         rig.advance(t, [rig.head(t, 0.0)]);
     }
@@ -1421,6 +1477,60 @@ fn select_foot_between_reports(state: TrackerRestState) {
     });
     assert_eq!(poses.next(), Some(ms(1721)));
     assert_eq!(poses.next(), None);
+}
+
+#[test]
+fn guided_heel_raise_wakes_a_one_hz_foot_but_does_not_bridge_a_lost_stream() {
+    for lost in [false, true] {
+        let mut rig = start_foot_between_reports(TrackerRestState::Rest);
+        let foot = channel(2, 0);
+        let mut cue = None;
+        let mut active = None;
+        for t in (1020..=10_000).step_by(20) {
+            let progress = rig.core.calibration_status().step_progress;
+            let (distance, _) = smooth_step((t as f32 - 2400.0) / 1000.0);
+            let mut events = vec![rig.head(t, distance)];
+            if progress.motion == StepMotion::Heels {
+                cue.get_or_insert(t);
+                if progress.prepare_seconds == 0 {
+                    active.get_or_insert(t);
+                }
+            }
+            if lost && t == 3400 {
+                events.push(WorldInput::Ingress(IngressEvent::ContinuityGap {
+                    session: foot.session,
+                    channel: Some(foot),
+                    dropped_packets: std::num::NonZeroU16::MIN,
+                }));
+            } else if let Some(start) = active {
+                let phase = ((t - start) as f32 / 1000.0 - 0.5).clamp(0.0, 1.0);
+                let pitch = -0.6 * (std::f32::consts::PI * phase).sin();
+                let pose = Basis::from_axis_angle(Vector::X, pitch);
+                events.push(input(foot, t, t, Some(pose), None, None));
+            } else if t <= 3020 || (!lost && t % 1000 == 20) {
+                // The leading foot is already planted while the trailing foot catches up.
+                events.push(sample(foot, t, 0.0));
+            }
+            rig.advance(t, events);
+            if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+                break;
+            }
+        }
+        let status = rig.core.calibration_status();
+        if lost {
+            assert_eq!(cue, None);
+            assert_eq!(rig.mounting(), None);
+        } else {
+            let age = cue.expect("heel raise prompt") - 3020;
+            assert!((420..1000).contains(&age), "last foot pose age: {age} ms");
+            assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
+            assert_eq!(
+                status.step_progress.bones[Bone::RightFoot.index()],
+                Some(StepIssue::Applied)
+            );
+            assert!(rig.mounting().is_some());
+        }
+    }
 }
 
 #[test]
@@ -1878,6 +1988,109 @@ fn full_neutral_reference_averages_recent_raw_rotations() {
         q.angle_between(Basis::IDENTITY) < 0.3_f32.to_radians(),
         "neutral reference followed the final packet: {q:?}"
     );
+}
+
+#[test]
+fn step_after_full_reset_uses_quiet_hid_history_while_fusion_still_reports_motion() {
+    use dangofbt_solver::StepMountingAlgorithm;
+
+    for (name, algorithm) in [
+        ("quick", StepMountingAlgorithm::Quick),
+        ("enhanced", StepMountingAlgorithm::Enhanced),
+        ("classic", StepMountingAlgorithm::Classic),
+    ] {
+        let allow_hold = algorithm != StepMountingAlgorithm::Classic;
+        for (turn, acceleration, age, gap, safe) in [
+            (0.02, 0.04, 750, false, allow_hold),
+            (0.02, 0.04, 1500, false, allow_hold),
+            (0.02, 0.04, 750, true, false),
+            (0.3, 0.04, 750, false, false),
+            (0.02, 1.5, 750, false, false),
+            (0.02, 0.04, 1501, false, false),
+        ] {
+            let mut rig = Rig::new(0.0, 0.0, 0.2);
+            let chest = channel(2, 0);
+            rig.advance(
+                4,
+                [
+                    command(40, Command::CancelStepMounting),
+                    command(
+                        41,
+                        Command::SetEngineSetting {
+                            key: "stepMountingAlgorithm".into(),
+                            json: format!("\"{name}\"").into(),
+                        },
+                    ),
+                    rest(3, TrackerRestState::NotRest),
+                    firmware(
+                        4,
+                        TrackerFirmwareEventKind::FusionRest {
+                            state: FusionRestState::NotRestDetected,
+                            backend: FusionBackend::Vqf,
+                        },
+                    ),
+                ],
+            );
+            rig.advance(100, [sample(chest, 100, 0.4)]);
+            let pose = Basis::from_euler_yxz(0.0, 0.4 + turn, 0.0);
+            rig.advance(
+                1100,
+                [input(
+                    chest,
+                    1100,
+                    1100,
+                    Some(pose),
+                    Some(Vector::new(acceleration, 0.0, 0.0)),
+                    None,
+                )],
+            );
+            if gap {
+                rig.advance(
+                    1400,
+                    [WorldInput::Ingress(IngressEvent::ContinuityGap {
+                        session: chest.session,
+                        channel: Some(chest),
+                        dropped_packets: std::num::NonZeroU16::MIN,
+                    })],
+                );
+            }
+            let reset = 1100 + age;
+            rig.advance(
+                reset,
+                [
+                    rig.head(reset, 0.0),
+                    command(42, Command::Reset(ResetKind::Full)),
+                ],
+            );
+            let t = reset + 20;
+            if safe {
+                let status = rig.core.calibration_status();
+                assert!(status.step_has_trackers && !status.step_mounting_needs_full);
+            }
+            if !safe || age == 750 {
+                rig.advance(t, [input(chest, t, t, Some(pose), None, None)]);
+            }
+            let status = rig.core.calibration_status();
+            assert!(status.step_has_trackers);
+            assert_eq!(status.step_mounting_needs_full, !safe);
+            let start = rig.advance(
+                t + 1,
+                [command(43, Command::Reset(ResetKind::MountingStep))],
+            );
+            assert!(start.effects.iter().any(|effect| matches!(
+                effect,
+                EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == 43
+                    && matches!((safe, result),
+                        (true, Ok(_)) | (false, Err(CommandError::Precondition("full reset required"))))
+            )));
+            if safe {
+                let status = rig.core.calibration_status();
+                assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Running);
+                assert_eq!(status.step_progress.algorithm, algorithm);
+                assert!(status.step_progress.bones[Bone::UpperChest.index()].is_some());
+            }
+        }
+    }
 }
 
 #[test]

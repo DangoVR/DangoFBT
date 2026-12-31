@@ -130,7 +130,9 @@ impl StepMounting {
             if self.progress.bones[i] == Some(StepIssue::ReadyEstimate) {
                 self.progress.bones[i] = Some(StepIssue::Gap);
             }
-            if self.status == StepMountingStatus::Recording || self.supplementing() {
+            if self.status == StepMountingStatus::Recording
+                || (self.supplementing() && self.progress.prepare_seconds == 0)
+            {
                 self.movement[i].gap = true;
             } else {
                 self.accel_preroll[i].clear();
@@ -155,6 +157,7 @@ impl StepMounting {
     ) {
         if !self.running()
             || self.progress.algorithm == StepMountingAlgorithm::Classic
+            || self.looking_away()
             || at < self.phase_started
         {
             return;
@@ -189,6 +192,11 @@ impl StepMounting {
         }
     }
 
+    fn looking_away(&self) -> bool {
+        // Keep tracking continuity even when there is no usable facing for calibration.
+        self.head_pose.is_some() && self.head_facing.is_none()
+    }
+
     pub fn observe_head_pose(
         &mut self,
         at: MonoTime,
@@ -198,78 +206,103 @@ impl StepMounting {
         if !self.running() || self.head_pose.is_some_and(|p| at < p.at) {
             return;
         }
+        let classic = self.progress.algorithm == StepMountingAlgorithm::Classic;
+        if !classic && !rotation.xyzw().iter().all(|v| v.is_finite()) {
+            self.invalidate_head();
+            return;
+        }
+        let mut fast_turn = false;
         if let Some(prev) = self.head_pose {
             let dt = at.checked_since(prev.at).unwrap_or_default();
-            let turn = prev.rotation.angle_between(rotation);
-            if dt > HEAD_FRESH || turn > 0.15 + 5.0 * dt.as_secs_f32() {
+            if dt > HEAD_FRESH {
                 self.invalidate_head();
                 return;
             }
-            if let Some(reference) = self.reference_yaw {
-                let yaw = rotation.euler_heading().into_space();
-                if reference.angle_between(yaw) > 20_f32.to_radians() {
-                    self.invalidate_head();
-                    return;
-                }
-            }
+            fast_turn = prev.rotation.angle_between(rotation) > 0.15 + 5.0 * dt.as_secs_f32();
         }
-        self.head_pose = Some(StepPose { at, rotation });
+        let looking_away = self.looking_away();
+        let pose = StepPose { at, rotation };
+        self.head_pose = Some(pose);
+        let sample = HeadSample { at, position };
+        if !self.valid_head_position(sample) {
+            return;
+        }
+        let turned = self.reference_yaw.is_some_and(|reference| {
+            reference.angle_between(rotation.euler_heading().into_space()) > 20_f32.to_radians()
+        });
+        // Looking up from a menu translates the headset by an unknown neck lever arm.
+        let tilted = !classic
+            && !self.supplementing()
+            && rotation.rotate_vector(Vector::Y).0[1] < 18_f32.to_radians().cos();
+        if fast_turn || turned || tilted {
+            if classic {
+                self.invalidate_head();
+                return;
+            }
+            if !looking_away {
+                self.resume_motion(at);
+                self.head_pose = Some(pose);
+            }
+            self.last_head = Some(sample);
+            return;
+        }
+        if looking_away {
+            self.phase_started = at;
+        }
         if self
             .head_facing
             .is_none_or(|p| p.rotation.angle_between(rotation) > 3_f32.to_radians())
         {
-            self.head_facing = self.head_pose;
+            self.head_facing = Some(pose);
             self.head_rest = None;
         }
-        if self.progress.algorithm != StepMountingAlgorithm::Classic && !self.supplementing() {
-            // Looking up from a menu translates the headset by an unknown neck lever arm.
-            let tilt = rotation.rotate_vector(Vector::Y).0[1];
-            if tilt < 18_f32.to_radians().cos() {
-                if self.status == StepMountingStatus::Recording {
-                    self.invalidate_head();
-                } else {
-                    self.progress.motion = StepMotion::Stand;
-                    self.head_preroll.clear();
-                    self.head_rest = None;
-                    self.last_head = None;
-                }
-                return;
-            }
-        }
-        self.observe_head(at, position);
+        self.record_head(sample);
     }
 
     pub fn observe_head(&mut self, at: MonoTime, position: Point<WorldSpace>) {
-        if !self.running() {
-            return;
+        let sample = HeadSample { at, position };
+        if self.running() && self.valid_head_position(sample) {
+            self.record_head(sample);
         }
+    }
+
+    fn valid_head_position(&mut self, sample: HeadSample) -> bool {
         if self.progress.algorithm != StepMountingAlgorithm::Classic
-            && !position.0.iter().all(|v| v.is_finite())
+            && !sample.position.0.iter().all(|v| v.is_finite())
         {
             self.invalidate_head();
-            return;
+            return false;
         }
-        let sample = HeadSample { at, position };
         if let Some(last) = self.last_head {
-            let Some(dt) = at.checked_since(last.at) else {
-                return;
+            let Some(dt) = sample.at.checked_since(last.at) else {
+                return false;
             };
             if self.head_pose.is_some()
-                && (position - last.position).length() > 0.08 + 4.0 * dt.as_secs_f32()
+                && (sample.position - last.position).length() > 0.08 + 4.0 * dt.as_secs_f32()
             {
                 self.invalidate_head();
-                return;
+                return false;
             }
         }
+        true
+    }
+
+    fn record_head(&mut self, sample: HeadSample) {
+        let HeadSample { at, position } = sample;
         self.last_head = Some(sample);
         if self
             .head_rest
             .is_none_or(|anchor| (position - anchor.position).length() > 0.018)
         {
             self.head_rest = Some(sample);
+            if self.progress.motion == StepMotion::Stand {
+                // The displacement fit must start at the final stance, not the walk up to it.
+                self.head_preroll.clear();
+            }
         }
         if self.progress.motion == StepMotion::Stand && self.head_quiet(STAND_TIME) {
             self.progress.motion = StepMotion::Step;
+            self.phase_started = at;
             if self.reference_yaw.is_none() {
                 self.reference_yaw = self.head_facing.zip(self.head_pose).map(|(start, end)| {
                     start
@@ -327,6 +360,7 @@ impl StepMounting {
     pub fn observe_acceleration(&mut self, bone: Bone, sample: AccelerationSample) {
         let i = bone.index();
         if !self.running()
+            || self.looking_away()
             || self.results[i].is_some()
             || self.supplementing()
             || self.progress.prepare_seconds > 0
@@ -373,7 +407,7 @@ impl StepMounting {
 
     fn begin_segment(&mut self, at: MonoTime) {
         self.status = StepMountingStatus::Recording;
-        self.recording_started.get_or_insert(at);
+        self.recording_started = Some(at);
         self.segment_started = Some(at);
         if self.progress.algorithm != StepMountingAlgorithm::Classic {
             self.head_samples.extend(self.head_preroll.drain(..));
@@ -400,14 +434,15 @@ impl StepMounting {
             self.invalidate_head();
             return;
         }
+        if self.looking_away() {
+            return;
+        }
         if self.progress.prepare_seconds > 0 {
             self.progress.prepare_seconds =
                 u64::from(PREPARE_SECONDS).saturating_sub(elapsed.as_secs()) as u8;
             if self.progress.prepare_seconds == 0 {
                 self.phase_started = at;
-                if !self.supplementing() {
-                    self.recording_started = Some(at);
-                } else if self.progress.motion == StepMotion::Bend
+                if self.progress.motion == StepMotion::Bend
                     && let Some(start) = self.last_head
                 {
                     // Track cue start, highest point and lowest point to detect a reversed squat.
@@ -427,12 +462,12 @@ impl StepMounting {
             .recording_started
             .and_then(|start| at.checked_since(start))
             .unwrap_or_default();
-        if self.status == WaitingForMovement && elapsed >= WAIT_TIMEOUT {
-            self.status = if self.head_pose.is_some() && self.progress.motion == StepMotion::Stand {
-                ErrorHeadTracking
+        if self.status != Recording && elapsed >= WAIT_TIMEOUT {
+            self.finish(if self.status == NeedMoreMovement {
+                ErrorThresholdExceeded
             } else {
                 ErrorTimeout
-            };
+            });
             return;
         }
         if self.progress.algorithm == StepMountingAlgorithm::Classic {
@@ -443,18 +478,9 @@ impl StepMounting {
             }
             return;
         }
-        if total >= RECORD_TIMEOUT {
-            // Never use an unfinished stride as a zero-velocity observation.
-            self.finish(if self.status == Recording {
-                ErrorTimeout
-            } else {
-                ErrorThresholdExceeded
-            });
-            return;
-        }
         if self.status != Recording {
             if self.progress.motion == StepMotion::Step
-                && head_preroll_has_horizontal_motion(&self.head_preroll)
+                && head_preroll_has_horizontal_motion(&self.head_preroll, self.phase_started)
                 && self
                     .movement
                     .iter()
@@ -462,6 +488,11 @@ impl StepMounting {
             {
                 self.begin_segment(at);
             }
+            return;
+        }
+        if total >= RECORD_TIMEOUT {
+            // Never use an unfinished stride as a zero-velocity observation.
+            self.finish(ErrorTimeout);
             return;
         }
         if !self.head_quiet(REST_SETTLE_DURATION)
@@ -484,6 +515,24 @@ impl StepMounting {
     fn evaluate_segment(&mut self, at: MonoTime) {
         use StepMountingStatus::*;
         let outcome = self.accumulate_active_segment();
+        self.head_samples.clear();
+        for samples in &mut self.tracker_samples {
+            samples.clear();
+        }
+        self.segment_started = Option::None;
+        self.recording_started = Option::None;
+        if outcome == SegmentAccumulation::TooSmallHeadMotion {
+            // Keep the original wait deadline and any evidence from earlier strides.
+            self.status = if self.automatic_retry {
+                NeedMoreMovement
+            } else {
+                WaitingForMovement
+            };
+            for m in &mut self.movement {
+                m.reset_stride();
+            }
+            return;
+        }
         if self.automatic_retry {
             for (i, issue) in self.progress.bones.iter().enumerate() {
                 if matches!(issue, Some(StepIssue::Gap | StepIssue::Missing)) {
@@ -494,11 +543,6 @@ impl StepMounting {
                 }
             }
         }
-        self.head_samples.clear();
-        for samples in &mut self.tracker_samples {
-            samples.clear();
-        }
-        self.segment_started = Option::None;
         if self.progress.algorithm == StepMountingAlgorithm::Quick {
             for issue in self.progress.bones.iter_mut().flatten() {
                 if *issue == StepIssue::Pending {
@@ -516,15 +560,6 @@ impl StepMounting {
             } else {
                 ErrorThresholdExceeded
             });
-        } else if outcome == SegmentAccumulation::TooSmallHeadMotion
-            && self.total_head_path_metres == 0.0
-            && self.reference_yaw.is_none()
-        {
-            self.recording_started = Option::None;
-            self.status = WaitingForMovement;
-            for m in &mut self.movement {
-                m.clear_segment();
-            }
         } else if self
             .progress
             .bones
@@ -579,7 +614,7 @@ impl StepMounting {
                 self.progress.motion = StepMotion::Stand;
             }
             for movement in &mut self.movement {
-                *movement = Movement::default();
+                movement.reset_stride();
             }
         }
     }
@@ -649,7 +684,7 @@ impl StepMounting {
         while let Some(&motion) = ACTIONS.get(self.motion_index) {
             self.motion_index += 1;
             if Bone::ALL.into_iter().any(|b| {
-                self.needs_motion(b, motion) && self.movement[b.index()].pose_available(at)
+                self.needs_motion(b, motion) && self.movement[b.index()].pose_for_prompt(at)
             }) {
                 if motion == StepMotion::Lean {
                     for bone in Bone::ALL.into_iter().filter(|&b| is_torso_bone(b)) {
@@ -818,7 +853,20 @@ impl StepMounting {
         let mut landed = [None; BONE_COUNT];
         // Evaluate a bilateral movement together so one early return cannot restart the other leg.
         if !expired {
-            if elapsed < functional::MIN_RECORDING || !self.head_quiet(STAND_TIME) {
+            if !self.head_quiet(STAND_TIME) {
+                return;
+            }
+            if matches!(
+                motion,
+                StepMotion::Bend | StepMotion::Heels | StepMotion::Lean
+            ) {
+                for bone in Bone::ALL {
+                    if functional::supports(bone, motion) {
+                        self.movement[bone.index()].settle_stance_adjustment(at);
+                    }
+                }
+            }
+            if elapsed < functional::MIN_RECORDING {
                 return;
             }
             let mut attempted = false;
@@ -918,19 +966,34 @@ impl StepMounting {
                     && !returned
                     && matches!(self.estimates[i], StepEstimate::Candidate(travel)
                         if travel.stride.is_some_and(reliable_travel));
-                let fit = functional::fit_axis(
-                    &m.poses,
-                    bone,
-                    motion,
-                    reference,
-                    self.progress.algorithm,
-                    if held_heel {
-                        functional::Evidence::HeelTravel
-                    } else {
-                        functional::Evidence::None
-                    },
-                );
-                if (!check_stride && !expired && m.attempted(motion))
+                // A peer can delay evaluation until timeout. Let the full fit judge closure
+                // against its measured peak for the same quiet returns as before timeout.
+                let near_return = !check_stride
+                    && !returned
+                    && settled
+                    && m.attempted(motion)
+                    && (!expired || m.settled_near_return(bone, motion, at));
+                let fit_axis = |evidence| {
+                    functional::fit_axis(
+                        &m.poses,
+                        bone,
+                        motion,
+                        reference,
+                        self.progress.algorithm,
+                        evidence,
+                    )
+                };
+                let fit = if held_heel {
+                    match fit_axis(functional::Evidence::HeelTravel) {
+                        Err(StepIssue::Moving) if near_return => {
+                            fit_axis(functional::Evidence::None)
+                        }
+                        fit => fit,
+                    }
+                } else {
+                    fit_axis(functional::Evidence::None)
+                };
+                if near_return
                     || matches!(fit, Err(StepIssue::Gap | StepIssue::Missing))
                     || returned
                     || held_heel
@@ -1031,7 +1094,7 @@ impl StepMounting {
                         self.accumulated[i] = AccumulatedBone::default();
                     }
                     self.progress.bones[i] = Some(issue);
-                    repeat |= self.movement[i].pose_available(at);
+                    repeat |= self.movement[i].pose_for_prompt(at);
                 }
             }
         }
@@ -1484,6 +1547,125 @@ mod tests {
                 step.result(LEG).is_some(),
                 expected == StepIssue::ReadyEstimate
             );
+        }
+    }
+
+    #[test]
+    fn guided_yaw_adjustment_does_not_spend_a_flexion_retry() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        for (bone, motion, degrees, early) in [
+            (Bone::LeftLowerLeg, StepMotion::Bend, 6.0_f32, false),
+            (Bone::RightFoot, StepMotion::Heels, 14.0, false),
+            (Bone::RightFoot, StepMotion::Heels, 14.0, true),
+            (Bone::Hip, StepMotion::Lean, 6.0, false),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+            let mut start = None;
+            for ms in (0..=10_000).step_by(20) {
+                let walk = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                let p = step.progress();
+                let t = if p.motion == motion && p.prepare_seconds == 0 {
+                    (ms - *start.get_or_insert(ms)) as f32 * 0.001
+                } else {
+                    0.0
+                };
+                let (pivot, delay) = if early {
+                    ((t / 0.2).min(1.0), 0.3)
+                } else {
+                    (bend_pulse(t), 2.2)
+                };
+                let yaw = degrees.to_radians() * pivot;
+                let flexion = -0.6 * bend_pulse(t - delay);
+                let pose = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, flexion)
+                    * Rotation::from_axis_angle(Vector::Y, yaw);
+                step.observe_head_pose(
+                    at(ms),
+                    Point::new(0.0, 1.6, -0.6 * walk),
+                    Rotation::IDENTITY,
+                );
+                step.observe_tracker_pose(1, at(ms), pose);
+                step.advance(at(ms));
+                assert_eq!(step.progress().retry, 0, "{motion:?}");
+                if !step.running() {
+                    break;
+                }
+            }
+            assert!(start.is_some());
+            let yaw = step.result(bone).expect("clean flexion").heading_alignment;
+            assert!(yaw.angle_between(Rotation::IDENTITY) < 0.01, "{motion:?}");
+        }
+    }
+
+    #[test]
+    fn guided_bend_timeout_keeps_the_settled_shin_and_retries_only_its_peer() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let [left, right] = [Bone::LeftLowerLeg, Bone::RightLowerLeg];
+        for (residual, expected) in [
+            (Some(0.0_f32), StepIssue::Ready),
+            (Some(5.3), StepIssue::Moving),
+            (None, StepIssue::Gap),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(left, 1), (right, 2)],
+            );
+            let mut starts = [None; 2];
+            for ms in (0..=32_000).step_by(20) {
+                let walk = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                let p = step.progress();
+                let mut pitches = [0.0; 2];
+                if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                    let start = *starts[usize::from(p.retry)].get_or_insert(ms);
+                    let t = (ms - start) as f32 * 0.001;
+                    let bend = -28_f32.to_radians() * bend_pulse(t);
+                    let landing = ((t - 1.0) / 0.6).clamp(0.0, 1.0);
+                    if p.retry == 0 {
+                        // 4.9° is within 18% of 28°, but outside 18% of the early 95% peak.
+                        pitches[0] = bend - 4.9_f32.to_radians() * landing;
+                        pitches[1] = if t < 1.6 {
+                            bend
+                        } else {
+                            0.08 * (20.0 * t).sin()
+                        };
+                    } else {
+                        assert_eq!(p.bones[left.index()], Some(StepIssue::Ready));
+                        pitches = [
+                            -bend,
+                            bend - residual.unwrap_or_default().to_radians() * landing,
+                        ];
+                    }
+                }
+                step.observe_head_pose(
+                    at(ms),
+                    Point::new(0.0, 1.6, -0.6 * walk),
+                    Rotation::IDENTITY,
+                );
+                for (i, pitch) in pitches.into_iter().enumerate() {
+                    if i == 1 && p.retry > 0 && residual.is_none() {
+                        continue;
+                    }
+                    let pose = Rotation::from_axis_angle(Vector::X, pitch);
+                    step.observe_tracker_pose(i as u64 + 1, at(ms), pose);
+                }
+                step.advance(at(ms));
+                if !step.running() {
+                    break;
+                }
+            }
+            assert!(starts[1].is_some());
+            let yaw = step.result(left).unwrap().heading_alignment;
+            assert!(yaw.angle_between(Rotation::IDENTITY) < 0.01);
+            assert_eq!(step.progress().bones[right.index()], Some(expected));
+            if expected == StepIssue::Ready {
+                assert_eq!(step.status(), StepMountingStatus::Done);
+                assert!(step.result(right).is_some());
+            } else {
+                assert_eq!(step.status(), StepMountingStatus::Partial);
+                assert!(step.result(right).is_none());
+            }
         }
     }
 

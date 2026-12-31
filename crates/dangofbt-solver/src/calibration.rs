@@ -678,13 +678,20 @@ fn sample_head_deque_at(
     Some(lo.position + delta.scale(t))
 }
 
-fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>) -> bool {
-    if preroll.len() < 4 {
-        return false;
-    }
-    let (Some(first), Some(last)) = (preroll.front(), preroll.back()) else {
+fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>, since: MonoTime) -> bool {
+    // The fit still needs the quiet lead-in, but only motion after the cue can start it.
+    let (Some(front), Some(last)) = (preroll.front(), preroll.back()) else {
         return false;
     };
+    let start = if front.at < since {
+        preroll.partition_point(|s| s.at < since)
+    } else {
+        0
+    };
+    if preroll.len() - start < 4 {
+        return false;
+    }
+    let first = &preroll[start];
     // Guard against burst-coalesced IPC frames stamped within < 40 ms right after clicking Start.
     if last
         .at
@@ -696,7 +703,7 @@ fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>) -> bool {
     let anchor_pos = first.position;
     let disp_ok = (last.position - anchor_pos).project_xz().length()
         >= HEAD_TRIGGER_MIN_DISP_XZ_METRES
-        || preroll.iter().any(|s| {
+        || preroll.range(start..).any(|s| {
             (s.position - anchor_pos).project_xz().length() >= HEAD_TRIGGER_MIN_DISP_XZ_METRES
         });
     if !disp_ok {
@@ -916,11 +923,7 @@ impl StepMounting {
             && head_disp_len.is_finite()
             && forward.is_some_and(|d| d >= head_disp_len * std::f32::consts::FRAC_1_SQRT_2);
         if quick && !forward_stride {
-            return if forward.is_some() {
-                SegmentAccumulation::TooSmallHeadMotion
-            } else {
-                SegmentAccumulation::NoData
-            };
+            return SegmentAccumulation::NoData;
         }
         let oblique =
             quick && forward.is_some_and(|d| d < head_disp_len * 20_f32.to_radians().cos());
@@ -2225,9 +2228,12 @@ mod tests {
     }
 
     #[test]
-    fn quick_stride_rejects_tiny_backward_and_invalid_translation_without_retry() {
+    fn quick_stride_waits_after_a_shuffle_but_rejects_backward_and_invalid_translation() {
         use Bone::LeftFoot;
-        for distance in [-0.12, 0.6] {
+        for (distance, expected) in [
+            (-0.12, StepMountingStatus::WaitingForMovement),
+            (0.6, StepMountingStatus::ErrorThresholdExceeded),
+        ] {
             let step = quick_stride(&[LeftFoot], distance, 0.0, |step, ms, t, a| {
                 let pitch = 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
                 step.observe_tracker_pose(0, at(ms), flexion(0.0, pitch));
@@ -2239,7 +2245,7 @@ mod tests {
                     },
                 );
             });
-            assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
+            assert_eq!(step.status(), expected);
             assert!(step.result(LeftFoot).is_none());
         }
 
@@ -3096,15 +3102,42 @@ mod tests {
 
     #[test]
     fn step_weak_and_missing_acceleration_recover_without_redoing_the_torso() {
-        recover_missing_acceleration(false);
+        recover_missing_acceleration(|_| 0);
     }
 
     #[test]
     fn paused_bend_keeps_the_completed_stride_and_finishes_the_same_cues() {
-        recover_missing_acceleration(true);
+        recover_missing_acceleration(|step| {
+            step.pause_motion();
+            step.advance(at(42_800));
+            step.resume_motion(at(42_800));
+            40_000
+        });
     }
 
-    fn recover_missing_acceleration(pause: bool) {
+    #[test]
+    fn turning_during_a_bend_restarts_only_that_cue() {
+        recover_missing_acceleration(|step| {
+            let position = Point::new(0.0, 1.65, -0.6);
+            for ms in (2820..=8200).step_by(20) {
+                let turned = (5000..8200).contains(&ms);
+                let yaw = if turned { 0.7 } else { 0.0 };
+                step.observe_head_pose(at(ms), position, crate::yaw_rotation(yaw).into_space());
+                step.observe_tracker_pose(1, at(ms), flexion(1.0, 0.6));
+                step.advance(at(ms));
+                if ms == 4980 {
+                    assert_eq!(step.progress().prepare_seconds, 0);
+                }
+                if turned {
+                    assert_eq!(step.progress().prepare_seconds, 2);
+                    assert_eq!(step.phase_started, at(5000));
+                }
+            }
+            5400
+        });
+    }
+
+    fn recover_missing_acceleration(interrupt: impl Fn(&mut StepMounting) -> u64) {
         let mut step = StepMounting::default();
         let leg = Bone::RightLowerLeg;
         let chest = Bone::UpperChest;
@@ -3115,16 +3148,17 @@ mod tests {
             [(leg, 1), (chest, 2), (hand, 3)],
         );
         let yaw = -2.25;
+        let mut offset = 0;
         for ms in (0..=12_500).step_by(20) {
             let t = ms as f32 / 1000.0;
             let (z, a) = smooth_step_kinematics(t - 0.7, 1.0, -0.6);
             let bend = (std::f32::consts::PI * ((t - 5.0) / 1.35).clamp(0.0, 1.0)).sin();
             let lift = (std::f32::consts::PI * ((t - 9.8) / 1.4).clamp(0.0, 1.0)).sin();
-            let stamp = at(if pause && ms > 2800 { ms + 40_000 } else { ms });
+            let stamp = at(ms + offset);
             step.observe_head_pose(
                 stamp,
                 Point::new(0.0, 1.65 - 0.2 * bend, z),
-                Rotation::IDENTITY,
+                flexion(0.0, -0.5 * bend),
             );
             step.observe_tracker_pose(1, stamp, flexion(yaw, -0.45 * bend));
             step.observe_tracker_pose(2, stamp, Rotation::IDENTITY);
@@ -3148,10 +3182,8 @@ mod tests {
                 assert_eq!(step.progress().motion, StepMotion::Bend);
                 assert_eq!(step.progress().bones[chest.index()], Some(StepIssue::Ready));
                 assert!(step.result(chest).is_none());
-                if pause {
-                    step.pause_motion();
-                    step.advance(at(42_800));
-                    step.resume_motion(at(42_800));
+                offset = interrupt(&mut step);
+                if offset != 0 {
                     assert_eq!(step.progress().motion, StepMotion::Bend);
                     assert_eq!(step.progress().prepare_seconds, 2);
                     assert_eq!(step.progress().retry, 0);
@@ -3250,29 +3282,285 @@ mod tests {
     }
 
     #[test]
-    fn step_rejects_head_recenter_turn_and_stale_reference() {
-        for failure in 0..3 {
+    fn step_wait_begins_after_standing_and_ignores_earlier_sway() {
+        for algorithm in [
+            StepMountingAlgorithm::Quick,
+            StepMountingAlgorithm::Enhanced,
+        ] {
+            for settles in [false, true] {
+                let mut step = StepMounting::default();
+                step.start_with_trackers(at(0), algorithm, [(Bone::Hip, 5)]);
+                let deadline = if settles { 19_660 } else { 10_000 };
+                for ms in (0..=deadline).step_by(20) {
+                    let x = if settles && ms >= 9400 {
+                        0.0
+                    } else {
+                        0.12 * (ms as f32 % 400.0 / 200.0 - 1.0).abs()
+                    };
+                    let shift = if ms >= 9680 { -0.025 } else { 0.0 };
+                    let z = shift + smooth_step_kinematics(ms as f32 * 0.001 - 16.0, 0.6, -0.12).0;
+                    step.observe_head_pose(at(ms), Point::new(x, 1.6, z), Rotation::IDENTITY);
+                    step.observe_tracker_pose(5, at(ms), Rotation::IDENTITY);
+                    step.advance(at(ms));
+                    if ms < deadline && !(16_000..18_000).contains(&ms) {
+                        assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+                    }
+                }
+                assert_eq!(step.status(), StepMountingStatus::ErrorTimeout);
+            }
+        }
+    }
+
+    #[test]
+    fn a_shuffle_immediately_after_the_cue_does_not_include_the_walk_to_the_start() {
+        for algorithm in [
+            StepMountingAlgorithm::Quick,
+            StepMountingAlgorithm::Enhanced,
+        ] {
             let mut step = StepMounting::default();
-            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(Bone::Hip, 5)]);
-            for ms in (0..=1000).step_by(20) {
-                let z = if failure == 0 && ms == 1000 { 0.6 } else { 0.0 };
-                let yaw = if failure == 1 {
-                    (ms as f32 - 400.0).max(0.0) * 0.001
-                } else {
-                    0.0
-                };
+            step.start_with_trackers(at(0), algorithm, [(Bone::Hip, 5)]);
+            for ms in (0..=2200).step_by(20) {
+                let t = ms as f32 * 0.001;
+                let x = smooth_step_kinematics(t, 0.22, 0.24).0;
+                let z = smooth_step_kinematics(t - 0.48, 0.18, -0.12).0;
+                step.observe_head_pose(at(ms), Point::new(x, 1.6, z), Rotation::IDENTITY);
+                step.observe_tracker_pose(5, at(ms), Rotation::IDENTITY);
+                step.advance(at(ms));
+                if ms == 680 {
+                    assert_eq!(step.status(), StepMountingStatus::Recording);
+                }
+            }
+            assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+            assert_eq!(step.progress().retry, 0);
+            assert_eq!(step.progress().motion, StepMotion::Step);
+        }
+    }
+
+    #[test]
+    fn step_discards_shuffles_and_returning_sway_before_a_clean_stride() {
+        for algorithm in [
+            StepMountingAlgorithm::Quick,
+            StepMountingAlgorithm::Enhanced,
+        ] {
+            let bone = Bone::UpperChest;
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), algorithm, [(bone, 5)]);
+            for ms in (0..=7000).step_by(20) {
+                let t = ms as f32 * 0.001;
+                let shuffle = smooth_step_kinematics(t - 0.6, 0.6, -0.12).0;
+                let sway = smooth_step_kinematics(t - 2.6, 0.5, 0.14).0
+                    - smooth_step_kinematics(t - 3.1, 0.5, 0.14).0;
+                let (z, a) = smooth_step_kinematics(t - 4.6, 1.0, -0.6);
                 step.observe_head_pose(
                     at(ms),
-                    Point::new(0.0, 1.6, z),
+                    Point::new(sway, 1.6, shuffle + z),
+                    Rotation::IDENTITY,
+                );
+                step.observe_tracker_pose(5, at(ms), Rotation::IDENTITY);
+                step.observe_tracker_acceleration(
+                    5,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::Z.scale(if ms == 3200 { f32::NAN } else { a }),
+                    },
+                );
+                step.advance(at(ms));
+                if matches!(ms, 1200 | 3200) {
+                    assert_eq!(step.status(), StepMountingStatus::Recording);
+                }
+                if matches!(ms, 2400 | 4400) {
+                    assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+                    assert_eq!(
+                        (step.progress().retry, step.progress().prepare_seconds),
+                        (0, 0)
+                    );
+                }
+            }
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            let alignment = step.result(bone).unwrap().heading_alignment;
+            assert!(alignment.angle_between(Rotation::IDENTITY) < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_gap_during_the_countdown_requires_a_new_neutral_pose() {
+        for recover in [false, true] {
+            let bone = Bone::LeftLowerLeg;
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 5)]);
+            let mut cue = None;
+            for ms in (0..=6000).step_by(20) {
+                let z = smooth_step_kinematics(ms as f32 * 0.001 - 0.8, 1.0, -0.6).0;
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                if step.progress().motion == StepMotion::Bend {
+                    cue.get_or_insert(ms);
+                }
+                let gap = cue.map(|start| start + if recover { 1400 } else { 1900 });
+                if gap == Some(ms) {
+                    step.tracker_gap(5);
+                } else if recover || gap.is_none_or(|at| ms < at) {
+                    step.observe_tracker_pose(5, at(ms), Rotation::IDENTITY);
+                }
+                step.advance(at(ms));
+                if cue.is_some() && step.progress().prepare_seconds == 0 {
+                    break;
+                }
+            }
+            assert_eq!(step.progress().motion, StepMotion::Bend);
+            assert_eq!(step.progress().prepare_seconds, 0);
+            assert_eq!(
+                step.accepts_held_pose(bone, at(cue.unwrap() + 2000)),
+                recover
+            );
+        }
+    }
+
+    #[test]
+    fn guided_repeat_waits_for_a_stride_before_timing_the_recording() {
+        let mut step = StepMounting::default();
+        step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(Bone::Hip, 5)]);
+        for ms in (0..=24_100).step_by(20) {
+            let z = -0.0004 * (ms as f32 - 11_800.0).max(0.0);
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+            step.observe_tracker_pose(5, at(ms), Rotation::IDENTITY);
+            step.advance(at(ms));
+            if ms == 400 {
+                assert!(step.repeat_motion(at(ms), StepMotion::Step, 0));
+            }
+            if ms == 23_980 {
+                assert_eq!(step.status(), StepMountingStatus::Recording);
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::ErrorTimeout);
+        assert_eq!(step.progress().retry, 1);
+    }
+
+    #[test]
+    fn step_rejects_head_recenter_invalid_position_and_stale_reference_even_while_tilted() {
+        let tilt = flexion(0.0, 0.5);
+        for rotation in [Rotation::IDENTITY, tilt] {
+            for z in [Some(0.6), Some(f32::NAN), None] {
+                let mut step = StepMounting::default();
+                step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(Bone::Hip, 5)]);
+                step.observe_head_pose(at(0), Point::ORIGIN, Rotation::IDENTITY);
+                step.observe_head_pose(at(20), Point::ORIGIN, rotation);
+                if let Some(z) = z {
+                    step.observe_head_pose(at(40), Point::new(0.0, 0.0, z), rotation);
+                } else {
+                    step.advance(at(230));
+                }
+                assert_eq!(step.status(), StepMountingStatus::ErrorHeadTracking);
+                assert!(step.result(Bone::Hip).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_stride_matches_a_clean_fit_after_looking_up() {
+        let bone = Bone::UpperChest;
+        let fit = |algorithm, interrupted| {
+            let mut step = StepMounting::default();
+            let start = if interrupted { 0 } else { 12_040 };
+            step.start_with_trackers(at(start), algorithm, [(bone, 5)]);
+            if interrupted {
+                for ms in (0..=12_000).step_by(20) {
+                    let x = smooth_step_kinematics(ms as f32 * 0.001 - 0.5, 1.0, 0.6).0;
+                    let tilt = ((ms as f32 - 980.0) * 0.005).clamp(0.0, 0.5);
+                    let head = if ms < 6000 {
+                        flexion(0.0, tilt)
+                    } else {
+                        flexion(std::f32::consts::FRAC_PI_2, tilt)
+                    };
+                    step.observe_head_pose(at(ms), Point::new(x.min(0.6 - x), 1.6, 0.0), head);
+                    step.observe_tracker_pose(5, at(ms), flexion(0.8, tilt));
+                    step.observe_tracker_acceleration(
+                        5,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: Vector::X.scale(8.0),
+                        },
+                    );
+                    step.advance(at(ms));
+                    if ms == 1000 {
+                        assert_eq!(step.status(), StepMountingStatus::Recording);
+                    }
+                }
+                assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+                assert_eq!(step.progress().motion, StepMotion::Stand);
+                assert_eq!(step.phase_started, at(1060));
+                assert!(step.head_samples.is_empty() && step.head_preroll.is_empty());
+                assert!(step.movement[bone.index()].poses.is_empty());
+                assert!(step.tracker_samples[bone.index()].is_empty());
+                assert!(step.accel_preroll[bone.index()].is_empty());
+                step.observe_head_pose(at(12_020), Point::new(0.0, 1.6, 0.0), Rotation::IDENTITY);
+            }
+            let basis = crate::yaw_rotation(-0.6);
+            for ms in (0..=3200).step_by(20) {
+                let stamp = at(12_040 + ms);
+                let (z, a) = smooth_step_kinematics(ms as f32 * 0.001 - 0.8, 1.0, -0.6);
+                step.observe_head_pose(stamp, Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+                step.observe_tracker_pose(5, stamp, Rotation::IDENTITY);
+                step.observe_tracker_acceleration(
+                    5,
+                    AccelerationSample {
+                        at: stamp,
+                        acceleration: basis.rotate_vector(Vector::Z.scale(a)),
+                    },
+                );
+                step.advance(stamp);
+            }
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            assert_eq!(step.progress().retry, 0);
+            step.result(bone).unwrap()
+        };
+        for algorithm in [
+            StepMountingAlgorithm::Quick,
+            StepMountingAlgorithm::Enhanced,
+        ] {
+            assert_eq!(fit(algorithm, true), fit(algorithm, false));
+        }
+    }
+
+    #[test]
+    fn step_reacquires_a_stable_heading_after_turning_away_from_a_menu() {
+        for algorithm in [
+            StepMountingAlgorithm::Quick,
+            StepMountingAlgorithm::Enhanced,
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_algorithm(at(0), algorithm);
+            for ms in (0..=1680).step_by(20) {
+                let yaw = ((1400.0 - ms as f32) * 0.001).clamp(0.0, 1.0);
+                step.observe_head_pose(
+                    at(ms),
+                    Point::ORIGIN,
                     crate::yaw_rotation(yaw).into_space(),
                 );
                 step.advance(at(ms));
+                if (800..=1500).contains(&ms) {
+                    assert_eq!(step.progress().motion, StepMotion::Stand);
+                }
             }
-            if failure == 2 {
-                step.advance(at(1210));
+            assert_eq!(step.progress().motion, StepMotion::Step);
+            assert!(
+                step.reference_yaw
+                    .unwrap()
+                    .angle_between(Rotation::IDENTITY)
+                    < 0.03
+            );
+            step.observe_head_pose(
+                at(1700),
+                Point::ORIGIN,
+                crate::yaw_rotation(0.3).into_space(),
+            );
+            assert_eq!(step.progress().motion, StepMotion::Stand);
+            for ms in (1720..=11_980).step_by(20) {
+                step.observe_head_pose(at(ms), Point::ORIGIN, Rotation::IDENTITY);
+                step.advance(at(ms));
             }
-            assert_eq!(step.status(), StepMountingStatus::ErrorHeadTracking);
-            assert!(step.result(Bone::Hip).is_none());
+            assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+            step.advance(at(12_000));
+            assert_eq!(step.status(), StepMountingStatus::ErrorTimeout);
         }
     }
 

@@ -134,11 +134,12 @@ pub(super) fn full_reset_stationary_hid_rotation(
     row: &dangofbt_state::TrackerSummary,
     input: &TrackerInput,
     bone: Bone,
-    stamp: PoseTime,
+    at: MonoTime,
+    algorithm: StepMountingAlgorithm,
 ) -> bool {
     hid_wearable_has_rotation(input, bone)
         && (row.status == TrackerStatus::Active(ActiveStatus::Sleeping)
-            || (row.status == OK && held_step_baseline(row, input, stamp)))
+            || (row.status == OK && held_step_baseline(row, input, at, algorithm)))
 }
 
 fn hid_resting(row: &dangofbt_state::TrackerSummary, input: &TrackerInput) -> bool {
@@ -153,17 +154,19 @@ fn hid_resting(row: &dangofbt_state::TrackerSummary, input: &TrackerInput) -> bo
 fn held_step_baseline(
     row: &dangofbt_state::TrackerSummary,
     input: &TrackerInput,
-    stamp: PoseTime,
+    at: MonoTime,
+    algorithm: StepMountingAlgorithm,
 ) -> bool {
     if hid_resting(row, input) {
         return true;
     }
-    if matches!(
+    let Some((stamp, _)) = input.raw else {
+        return false;
+    };
+    let fusion_moving = matches!(
         row.firmware_state.fusion_rest,
         Some((FusionRestState::NotRestDetected, _))
-    ) {
-        return false;
-    }
+    );
     let silent_past = |t: CaptureTime| {
         input
             .last_seen
@@ -171,11 +174,18 @@ fn held_step_baseline(
             .is_some_and(|quiet| quiet > MAX_SENSOR_AGE)
     };
     if let Some((t, accel)) = input.accel_history.latest()
-        && accel.length() > 0.35
         && (t > stamp || fresh(stamp.0, t.0))
-        && !input.last_accel_at.is_some_and(silent_past)
+        && (fusion_moving || !input.last_accel_at.is_some_and(silent_past))
+        && (!accel.0.iter().all(|v| v.is_finite()) || accel.length() > 0.35)
     {
         return false;
+    }
+    if fusion_moving {
+        // Fusion can lag the switch to 1 Hz. Silence alone cannot establish rest.
+        return algorithm != StepMountingAlgorithm::Classic
+            && !input.heading_gap_pending
+            && rotation_within(input, at, MAX_STATIONARY_HOLD)
+            && quiet_held_raw(input, stamp.0);
     }
     let telemetry_quiet = !input.firmware_moving()
         && input.last_rotation_at.is_some_and(silent_past)
@@ -351,9 +361,12 @@ impl World {
                 // Step Mounting only selects identities here; only later packets enter the fit.
                 OK => {
                     self.has_valid_step_baseline(row, input, bone)
-                        || input
-                            .raw
-                            .is_some_and(|(stamp, _)| held_step_baseline(row, input, stamp))
+                        || held_step_baseline(
+                            row,
+                            input,
+                            at,
+                            resets.options.step_mounting_algorithm,
+                        )
                 }
                 TrackerStatus::Active(ActiveStatus::Sleeping) => true,
                 _ => false,

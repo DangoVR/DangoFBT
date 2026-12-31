@@ -477,7 +477,7 @@ impl World {
             let Some(input) = self.inputs.get(&row.key) else {
                 continue;
             };
-            let Some((stamp, mut raw)) = input.raw else {
+            let Some((_, mut raw)) = input.raw else {
                 continue;
             };
             let Some(bone) = row.assigned_bone else {
@@ -509,15 +509,18 @@ impl World {
                     continue;
                 }
                 if matches!(kind, ResetKind::Full) {
-                    let stationary_hid =
-                        step_mounting::full_reset_stationary_hid_rotation(row, input, bone, stamp);
-                    if row.status != super::super::OK && !stationary_hid {
-                        continue;
-                    }
                     if row.status == super::super::OK && step_mounting::fresh_rotation(input, at) {
                         raw = step_mounting::neutral_raw(input, at).unwrap_or(raw);
-                    } else if !stationary_hid {
-                        if !step_mounting::held_hid_rotation(input, bone, at) {
+                    } else if !step_mounting::full_reset_stationary_hid_rotation(
+                        row,
+                        input,
+                        bone,
+                        at,
+                        self.calibration.resets.options.step_mounting_algorithm,
+                    ) {
+                        if row.status != super::super::OK
+                            || !step_mounting::held_hid_rotation(input, bone, at)
+                        {
                             continue;
                         }
                         step_id = None;

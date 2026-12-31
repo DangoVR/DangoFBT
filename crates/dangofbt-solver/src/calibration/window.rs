@@ -157,6 +157,16 @@ impl Movement {
         )
     }
 
+    pub(super) fn pose_for_prompt(&self, at: MonoTime) -> bool {
+        // A resting IMU can report at 1 Hz. Only the prompt may use this longer interval.
+        let limit = if self.gap {
+            super::functional::MAX_REST_GAP
+        } else {
+            Duration::from_millis(1500)
+        };
+        recent(at, self.poses.last().map(|p| p.at), limit)
+    }
+
     fn quiet_tail(&self) -> bool {
         self.poses.last_chunk::<3>().is_some_and(|[a, b, c]| {
             recent(c.at, Some(b.at), super::functional::MAX_REST_GAP)
@@ -195,7 +205,29 @@ impl Movement {
         } else {
             4.0_f32.to_radians()
         };
-        self.excursion >= threshold
+        self.return_excursion(motion) >= threshold
+    }
+
+    pub(super) fn settle_stance_adjustment(&mut self, at: MonoTime) {
+        if self.gap
+            || self.swing_excursion > POSE_DRIFT
+            || self.excursion < 4_f32.to_radians()
+            || !self.pose_settled(at)
+        {
+            return;
+        }
+        // Only discard a pivot followed by a recorded hold, never silence or a motion gap.
+        if self
+            .poses
+            .last()
+            .is_some_and(|end| !recent(end.at, self.pose_motion, HOLD))
+            && self
+                .poses
+                .windows(2)
+                .all(|pair| recent(pair[1].at, Some(pair[0].at), MAX_GAP))
+        {
+            self.begin_action(at);
+        }
     }
 
     fn return_excursion(&self, motion: super::StepMotion) -> f32 {
@@ -303,6 +335,14 @@ impl Movement {
         }
         self.poses.drain(..start);
         self.reset_activity();
+    }
+
+    pub(super) fn reset_stride(&mut self) {
+        self.poses.clear();
+        *self = Self {
+            poses: std::mem::take(&mut self.poses),
+            ..Self::default()
+        };
     }
 
     pub(super) fn clear_segment(&mut self) {
