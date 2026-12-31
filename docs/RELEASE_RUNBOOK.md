@@ -35,8 +35,7 @@ nsh keygen dangofbt-ext-release
 nsh certify \
   --root dangofbt-ext-root.secret \
   --key dangofbt-ext-release.pub \
-  --apps dev.dangovr.slimenrf \
-  --apps 'dev.dangovr.slimenrf.*' \
+  --apps 'dev.dangovr.dangofbt.*' \
   -o dangofbt-ext-release.cert
 ```
 
@@ -61,7 +60,7 @@ Configure the resulting keys as follows:
 
 - Store `dangofbt-pkg-release.secret` and `dangofbt-pkg-release.cert` as environment secrets `DANGOFBT_PKG_SIGN_KEY` and `DANGOFBT_PKG_SIGN_CERT` in both `main-sign` and `release-sign`, then set repository variable `DANGOFBT_PKG_SIGN_ENABLED=true`.
 - For optional official extensions (`extensions/slimenrf-manager`, `extensions/slimenrf-devtools`), put `dangofbt-ext-root.pub` in `nsh.json` (`extensions.roots`) and optional repository variable `DANGOFBT_EXT_ROOT_PUBLIC_KEY`, store `dangofbt-ext-release.secret` and `dangofbt-ext-release.cert` as environment secrets `DANGOFBT_EXT_SIGN_KEY` and `DANGOFBT_EXT_SIGN_CERT` in both `main-sign` and `release-sign`, and set repository variable `DANGOFBT_EXT_SIGN_ENABLED=true` (requires `DANGOFBT_PKG_SIGN_ENABLED=true` because `build-package` builds both app and extension `.nshpkg` artifacts).
-- `nsh certify` uses dot-delimited wildcards (`dev.dangovr.slimenrf.*`), so cover both `dev.dangovr.slimenrf` and `dev.dangovr.slimenrf.*` explicitly rather than `dev.dangovr.slimenrf*`.
+- `nsh certify` uses dot-delimited wildcards, so `--apps 'dev.dangovr.dangofbt.*'` covers all official first-party extensions (`dev.dangovr.dangofbt.slimenrf`, `dev.dangovr.dangofbt.slimenrf.devtools`, etc.) without covering the host app ID `dev.dangovr.dangofbt`.
 
 Key hygiene rules:
 
@@ -298,19 +297,19 @@ When `DANGOFBT_EXT_SIGN_ENABLED=true` (with `DANGOFBT_PKG_SIGN_ENABLED=true`), `
 
 ```sh
 cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- build-extension-manifest \
-  --package dist-extensions/dev.dangovr.slimenrf.nshpkg \
-  --expected-id dev.dangovr.slimenrf \
+  --package dist-extensions/dev.dangovr.dangofbt.slimenrf.nshpkg \
+  --expected-id dev.dangovr.dangofbt.slimenrf \
   --expected-host dev.dangovr.dangofbt \
   --expected-api 2.0 \
   --extension-root "$DANGOFBT_EXT_ROOT_PUBLIC_KEY" \
-  --base-url "${DANGOFBT_UPDATES_ORIGIN%/}/extensions/dev.dangovr.slimenrf" \
+  --base-url "${DANGOFBT_UPDATES_ORIGIN%/}/extensions/dev.dangovr.dangofbt.slimenrf" \
   --secret-key-env DANGOFBT_UPDATER_SECRET_KEY \
   --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
-  --out staging/extensions/dev.dangovr.slimenrf
+  --out staging/extensions/dev.dangovr.dangofbt.slimenrf
 
 cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- verify-extension-feed \
-  --feed-dir staging/extensions/dev.dangovr.slimenrf \
-  --expected-id dev.dangovr.slimenrf \
+  --feed-dir staging/extensions/dev.dangovr.dangofbt.slimenrf \
+  --expected-id dev.dangovr.dangofbt.slimenrf \
   --expected-host dev.dangovr.dangofbt \
   --expected-api 2.0 \
   --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \

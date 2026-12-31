@@ -10,9 +10,9 @@ lives in [`examples/plugin-template/`](../examples/plugin-template/).
 DangoFBT ships its SlimeNRF device-management and developer-diagnostics surfaces as first-party
 NSH extensions under `extensions/`:
 
-- [`extensions/slimenrf-manager/`](../extensions/slimenrf-manager/) (`dev.dangovr.slimenrf`): RF
+- [`extensions/slimenrf-manager/`](../extensions/slimenrf-manager/) (`dev.dangovr.dangofbt.slimenrf`): RF
   channel management, RSSI spectrum scan, sensor calibration guides, and SlimeNRF custom commands.
-- [`extensions/slimenrf-devtools/`](../extensions/slimenrf-devtools/) (`dev.dangovr.slimenrf.devtools`):
+- [`extensions/slimenrf-devtools/`](../extensions/slimenrf-devtools/) (`dev.dangovr.dangofbt.slimenrf.devtools`):
   desktop HID packet log, raw sensor capture, and offline VQF replay.
 
 Packaged desktop builds bundle signed `.nshpkg` artifacts for both official extensions and
@@ -131,9 +131,9 @@ export default function activate(host: DangoFbtPluginApi) {
 | --- | --- | --- |
 | `host.store` | Read-only `PluginHostStore` facade (`locale()`, `themeId()`, `t()`, `dongles()`, `trackerKeys()`, `tracker()`, `trackingPaused()`) | Omits internal store mutators and unexposed tracker fields. |
 | `host.ui` | Host-injected themed UI kit ([`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts)) | Exposes DangoFBT's styled controls (`Button`, `Card`, `Badge`, `Input`, `Select`, `Tabs`, `AlertDialog`, `CalibrationPreview3D`, etc.) so plugins match the active theme without styling raw `nsh/base` controls. |
-| `host.i18n` | Localized message lookup (`locale()`, `t()`) and `registerCatalog(pluginId, bundles)` | Resolves active locale → base language tag → `en` → host Fluent strings with `{ $var }` interpolation; preserves per-plugin precedence across hot-upgrades/rollbacks and cleans up automatically on unload. |
-| `host.devices` | Lease-protected device management & custom-command gateway (`snapshot()`, `inspect()`, `onSnapshot()`, `executeReceiverAction()`, `executeTrackerAction()`, `executeBatchTrackerActions()`, `invokeCustom()`, `calibration`, desktop-only `readDirectTcalDump()`) | Returns deeply frozen isolated snapshots and results. Destructive actions and non-`sharedRead` custom commands trigger a host confirmation dialog for Tier B/C plugins (active official `dev.dangovr.*` extensions and host-declared Tier B vendor namespaces for their own namespace bypass the prompt). |
-| `host.devtools` | Desktop-only developer diagnostics gateway (`developerMode()`, `acquire(pluginId)`) | `undefined` on mobile; `acquire(pluginId)` is restricted to active official `dev.dangovr.*` extensions and returns frozen isolated data. |
+| `host.i18n` | Localized message lookup (`locale()`, `t()`, `pick()`) and `registerCatalog(pluginId, bundles)` | Resolves active locale through the full fallback chain (exact → regional/script alias → BCP-47 parent → same-language sibling → English → first available non-empty locale), falling back to host Fluent strings only when no registered catalog defines the key; supports `{ $var }` interpolation, preserves per-plugin precedence across hot-upgrades/rollbacks, and cleans up automatically on unload. |
+| `host.devices` | Lease-protected device management & custom-command gateway (`snapshot()`, `inspect()`, `onSnapshot()`, `executeReceiverAction()`, `executeTrackerAction()`, `executeBatchTrackerActions()`, `invokeCustom()`, `calibration`, desktop-only `readDirectTcalDump()`) | Returns deeply frozen isolated snapshots and results. Destructive actions and non-`sharedRead` custom commands trigger a host confirmation dialog for Tier B/C plugins (active official `dev.dangovr.dangofbt.*` extensions and host-declared Tier B vendor namespaces for their own namespace bypass the prompt). |
+| `host.devtools` | Desktop-only developer diagnostics gateway (`developerMode()`, `acquire(pluginId)`) | `undefined` on mobile; `acquire(pluginId)` is restricted to active official `dev.dangovr.dangofbt.*` extensions and returns frozen isolated data. |
 
 > **Maintainer note (packaged desktop features).** Plugin authors can skip this note. Packaged Linux and macOS builds keep `websocket` via `"features": ["websocket"]` in `nsh.json`, while the packaged Windows runner uses the `nsh-windows-app` feature list in [`ext/dangofbt-native/Cargo.toml`](../ext/dangofbt-native/Cargo.toml). Keep `updater`, `net` (without both, `UpdaterOverNetwork::host` returns `None` and extension installation fails with `"this build runs no extension packages"`), and `websocket` (without it, `connect` rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`). After changing that feature list, run `cargo metadata --manifest-path ext/dangofbt-native/Cargo.toml --features windows-desktop` once to refresh `ext/dangofbt-native/Cargo.lock` before `scripts/package-windows.ps1` builds with `--locked`.
 
@@ -151,6 +151,7 @@ Every registration returns a dispose function tied to that specific registration
 | `registerReceiverMenuAction(action)` | Receiver action menus (`DevicesOverviewTab`, `DongleDetailPage`) and `ReceiverBatchCommandsDialog` | Added in API `2.0`. `destructive` styles the item; `confirmMessage` adds a menu-level prompt (omit `confirmMessage` when delegating to a host-confirmed `host.devices` command to avoid double prompts). |
 | `registerTrackerMenuAction(action)` | Tracker action menus (`DevicesOverviewTab` paired, standalone, and direct-USB rows with a live engine tracker; `TrackerDetailPage`) | Added in API `2.0`. Same `destructive` and `confirmMessage` semantics as receiver menu actions. |
 | `registerQuickCommand(command)` | Quick Search (`Mod+K`) | Added in API `2.0`. Supports reactive `title`, `description`, `keywords`, and `visible`. |
+| `registerPluginMetadata(meta)` | **Settings → Plugins** row name and description | Added in API `2.0`. Accepts `PluginLocalizedText` (`string`, `() => string`, or `Record<string, string>` locale map) for `name` and `description`, and automatically caches sanitized metadata in host storage so disabled extensions keep localized titles and descriptions across locale changes until uninstalled. |
 
 All eight registries sort by ascending `order` (default `100`), breaking ties lexicographically by `id`.
 Re-registering an existing `id` from the same `pluginId` replaces the previous entry; attempting to
@@ -159,6 +160,35 @@ overwrite an `id` owned by another plugin throws an error.
 Each rendered panel, workspace tab, and menu item is wrapped in an `ErrorBoundary` (with a retry
 control for panels and tabs). Throwing inside `render()` shows a contained error message without
 crashing the rest of DangoFBT.
+
+## Localization and plugin metadata
+
+Extensions own their own strings instead of adding keys to DangoFBT's host `.ftl` catalogs:
+
+- Register per-locale message bundles with `host.i18n.registerCatalog(pluginId, bundles)` and read
+  them with `host.i18n.t(key, args)` (which interpolates Fluent-style `{ $var }` placeholders and
+  falls back to host Fluent messages when no registered plugin catalog owns `key`).
+- Use `host.i18n.pick(localized, args)` for inline `Record<string, string>` locale maps.
+- Pass `PluginLocalizedText` (`string`, `() => string`, or `Record<string, string>`) to
+  `host.registerPluginMetadata({ pluginId, name, description })`. Passing a locale map (like
+  [`examples/plugin-template/index.tsx`](../examples/plugin-template/index.tsx)) is recommended
+  because DangoFBT caches the static map in host storage and re-localizes your extension's row in
+  **Settings → Plugins** dynamically even while the extension is disabled. Cache entries are cleared
+  automatically when the extension is uninstalled.
+
+Partial translations are supported safely. Both `host.i18n.t()` (for keys owned by a plugin
+catalog) and `host.i18n.pick()` / `registerPluginMetadata()` resolve locales in this order:
+
+1. Exact normalized locale tag (lowercased, `_` → `-`, e.g. `zh-hans`, `es-419`, `pt-br`).
+2. Regional/script alias normalization (`zh-cn`/`zh-sg`/`zh-my` → `zh-hans`,
+   `zh-tw`/`zh-hk`/`zh-mo` → `zh-hant`, `nb`/`no` → `nb-no`, `pt` → `pt-br`,
+   `es` → `es-es`/`es-419`, `sv` → `sv-se`, `hr` → `hr-hr`).
+3. BCP-47 parent prefixes (`zh-hans-cn` → `zh-hans` → `zh`, `es-419` → `es`, `en-us` → `en`).
+4. Same primary-language sibling available in the map or catalog (deterministic order, e.g.
+   `zh-Hant` → `zh-Hans`, `es-ES` → `es-419`, `en-GB` → `en-US`).
+5. English fallback (`en`, or an `en-*` sibling if only regional English is provided).
+6. First available non-empty locale in the map or catalog, so single-language plugins still display
+   readable copy instead of blank strings or raw message keys.
 
 ## Reactivity rules
 
