@@ -3,8 +3,8 @@
 use crate::{
     AnkleOffsetMode, ArmReachError, BONE_COUNT, BindingOffset,
     Bone::*,
-    BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport, HipOutputAnchor, Metres, Point,
-    Rotation, Vector, WorldSpace,
+    BoneState, ChestOutputAnchor, GAME_OFFSET_BONES, GameProportions, GameSupport, HipOutputAnchor,
+    Metres, Point, Rotation, Vector, WorldSpace,
     bone::{JointTarget, game_joint},
 };
 
@@ -162,6 +162,16 @@ fn sole_pair_adjustment(legs: &[Leg; 2], left: &BoneState, right: &BoneState) ->
     ((r - l) - measured).scale(0.5 * weight)
 }
 
+fn blend_orientations(point: &mut BoneState, target: &BoneState, weight: f32) {
+    point.rotation = point.rotation.slerp(target.rotation, weight);
+    point.geometric_orientation = point
+        .geometric_orientation
+        .slerp(target.geometric_orientation, weight);
+    point.output_orientation = point
+        .output_orientation
+        .slerp(target.output_orientation, weight);
+}
+
 impl GamePose {
     /// Returns the tracker reference before foot anchoring and binding offsets.
     ///
@@ -177,22 +187,47 @@ impl GamePose {
         let mut point = self.points[slot];
         match GAME_OFFSET_BONES[slot] {
             Hip if p.hip_anchor != HipOutputAnchor::Legs => {
-                point.tail = point.head;
-                point.length = Metres(0.0);
+                let percent = p.hip_anchor.percent();
                 let mut waist = bones[LowerWaist.index()];
-                if p.hip_anchor == HipOutputAnchor::Waist && waist.length.0 > 0.0 {
+                point.tail = if percent < 50 {
+                    point.tail.lerp(point.head, f32::from(percent) / 50.0)
+                } else if percent > 50 && waist.length.0 > 0.0 {
                     if let Some(spine) = &self.spine {
                         waist = redirected(waist, spine[3], spine[4]);
                     }
-                    point.tail = point.head.lerp(waist.head, 0.5);
+                    let weight = f32::from(percent - 50) / 100.0;
+                    blend_orientations(&mut point, &waist, weight);
+                    point.head.lerp(waist.head, weight)
+                } else {
+                    point.head
+                };
+                point.head = point.tail;
+                point.length = Metres(0.0);
+            }
+            UpperChest
+                if p.chest_anchor != ChestOutputAnchor::Upper || p.chest_rotation_percent != 0 =>
+            {
+                let lower = bones[LowerChest.index()];
+                if lower.length.0 > 0.0 {
+                    let tail = self.spine.as_ref().map_or(lower.tail, |spine| spine[2]);
+                    point.tail = match p.chest_anchor {
+                        ChestOutputAnchor::Upper => point.tail,
+                        ChestOutputAnchor::Center => point.tail.lerp(tail, 0.5),
+                        ChestOutputAnchor::Lower => tail,
+                    };
                     point.head = point.tail;
-                    point.rotation = point.rotation.slerp(waist.rotation, 0.5);
-                    point.geometric_orientation = point
-                        .geometric_orientation
-                        .slerp(waist.geometric_orientation, 0.5);
-                    point.output_orientation = point
-                        .output_orientation
-                        .slerp(waist.output_orientation, 0.5);
+                    point.length = Metres(0.0);
+                    if p.chest_rotation_percent != 0 {
+                        let lower = self
+                            .spine
+                            .as_ref()
+                            .map_or(lower, |spine| redirected(lower, spine[1], tail));
+                        blend_orientations(
+                            &mut point,
+                            &lower,
+                            f32::from(p.chest_rotation_percent) / 100.0,
+                        );
+                    }
                 }
             }
             LeftFoot | RightFoot if p.ankle_mode == AnkleOffsetMode::Tracker => {

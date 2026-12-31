@@ -18,6 +18,7 @@ function MotionFixture() {
     armPercent: 100, legPercent: 100, torsoPercent: 100, shoulderPercent: 100, hipPercent: 100,
     elbowShiftCm: 0, kneeShiftCm: 0, ankleHeightCm: 0, ankleShiftCm: 0, chestShiftCm: 0,
     hipAnchor: "legs" as const, ankleMode: "skeleton" as const,
+    chestAnchor: "upper" as const, chestRotationPercent: 0,
   };
   const settings = {
     gameOffsets: () => ({
@@ -26,7 +27,10 @@ function MotionFixture() {
     }),
     listGameAvatars: () => ({
       avtr_walk: { ...general, legPercent: 106 },
-      avtr_reach: { ...general, armPercent: 104 },
+      avtr_reach: {
+        ...general, armPercent: 104, hipAnchor: 35, chestAnchor: "center" as const, chestRotationPercent: 65,
+        points: Array.from({ length: 8 }, (_, i) => ({ up: 0, forward: i === 1 ? -3 : 0 })),
+      },
     }),
     gameAvatarNames: () => ({
       avtr_walk: "Walking Cat",

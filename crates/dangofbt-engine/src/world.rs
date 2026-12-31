@@ -322,9 +322,7 @@ impl World {
         self.profiles.user.game_offsets
     }
 
-    pub(crate) fn game_avatars(
-        &self,
-    ) -> (&BTreeMap<String, dangofbt_domain::GameProportions>, bool) {
+    pub(crate) fn game_avatars(&self) -> (&BTreeMap<String, dangofbt_domain::GameAvatar>, bool) {
         (
             &self.profiles.user.game_avatars,
             self.profiles.settings.vrchat_avatar_info(),

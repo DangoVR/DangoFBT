@@ -2,7 +2,8 @@
 //! and `dangofbt-steamvr-nshm`.
 
 use dangofbt_domain::{
-    AnkleOffsetMode, BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, HipOutputAnchor, Metres,
+    AnkleOffsetMode, BindingOffset, Bone, ChestOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
+    HipOutputAnchor, Metres,
 };
 use serde::{Deserialize, Serialize};
 
@@ -79,12 +80,30 @@ enum BoneDef {
 pub struct WireBone(#[serde(with = "BoneDef")] pub Bone);
 
 /// # Errors
-/// Rejects anything other than `legs`, `pelvis` or `waist`.
+/// Accepts only `legs`, `pelvis`, `waist` or an integer percentage in `0..=100`.
 pub fn hip_anchor<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<HipOutputAnchor, D::Error> {
-    HipOutputAnchor::parse(&String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("invalid hip anchor"))
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Anchor {
+        Preset(String),
+        Percent(u8),
+    }
+    match Anchor::deserialize(deserializer)? {
+        Anchor::Preset(name) => HipOutputAnchor::parse(&name),
+        Anchor::Percent(percent) => HipOutputAnchor::from_percent(percent),
+    }
+    .ok_or_else(|| serde::de::Error::custom("invalid hip anchor"))
+}
+
+/// # Errors
+/// Rejects anything other than `upper`, `center` or `lower`.
+pub fn chest_anchor<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ChestOutputAnchor, D::Error> {
+    ChestOutputAnchor::parse(&String::deserialize(deserializer)?)
+        .ok_or_else(|| serde::de::Error::custom("invalid chest anchor"))
 }
 
 /// # Errors
@@ -137,6 +156,23 @@ mod tests {
         assert_eq!(json, serde_json::json!("LeftLowerLeg"));
         let decoded: WireBone = serde_json::from_value(json).unwrap();
         assert_eq!(decoded.0, Bone::LeftLowerLeg);
+    }
+
+    #[test]
+    fn hip_percentages_preserve_presets_and_reject_non_integer_inputs() {
+        for (percent, preset) in [(0, "legs"), (50, "pelvis"), (100, "waist")] {
+            assert_eq!(
+                hip_anchor(serde_json::json!(percent)).unwrap(),
+                hip_anchor(serde_json::json!(preset)).unwrap()
+            );
+        }
+        assert_eq!(hip_anchor(serde_json::json!(49)).unwrap().percent(), 49);
+        for invalid in serde_json::json!([-1, 101, 12.5, "25", "custom"])
+            .as_array()
+            .unwrap()
+        {
+            assert!(hip_anchor(invalid).is_err());
+        }
     }
 
     #[test]

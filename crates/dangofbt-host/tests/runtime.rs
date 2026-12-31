@@ -1322,6 +1322,51 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     let adjusted = bound_knee(0.02);
     assert_ne!(adjusted, moved);
     assert!(engine.is_game_avatar(None));
+    let save_points = |id: &str, up| {
+        let mut edit = GameOffsets {
+            avatar_points: true,
+            knee_shift: Metres(0.02),
+            proportions_enabled: false,
+            ..offsets
+        };
+        edit.points[3].up = Metres(up);
+        apply(Command::SetAvatarGameOffsets {
+            avatar_id: id.into(),
+            offsets: edit,
+            remove: false,
+            epoch,
+        });
+    };
+    save_points("avtr_A", -0.02);
+    save_points("avtr_B", 0.06);
+    check(moved, Some(moved));
+    switch("avtr_A");
+    check(previewed, Some(previewed));
+    switch("avtr_B");
+    let raised = [x, y + 0.06, z - 0.025];
+    check(raised, Some(raised));
+    save_points("avtr_B", -0.02);
+    check(previewed, Some(previewed));
+    assert_eq!(
+        engine.persistent_snapshot().user().game_offsets.points,
+        offsets.points
+    );
+    apply(Command::SetGameOffsets {
+        offsets: GameOffsets {
+            points_enabled: false,
+            proportions_enabled: false,
+            ..offsets
+        },
+        epoch,
+    });
+    check(knee, Some(knee));
+    apply(Command::SetAvatarGameOffsets {
+        avatar_id: "avtr_B".into(),
+        offsets,
+        remove: false,
+        epoch,
+    });
+    check(moved, Some(moved));
     save(0.02, false);
     check(moved, Some(moved));
     switch("avtr_A");

@@ -42,7 +42,7 @@ import {
   type FootOutputAnchor,
   type GameOffsets,
   type GameOffsetEdit,
-  type GameProportions,
+  type GameAvatar,
   type GameOffsetLimits,
   type IntegrationCleanupStepResult,
   type LogEntry,
@@ -435,20 +435,30 @@ function parseFootOutputAnchor(raw: unknown): FootOutputAnchor {
   return raw === "instep" || raw === "ankle" || raw === "classic" ? raw : "ankle";
 }
 
-function normalizeGameProportions(raw: GameProportions): GameProportions {
-  const hipAnchor = raw.hipAnchor === "pelvis" || raw.hipAnchor === "waist" ? raw.hipAnchor : "legs";
+function parseHipAnchor(value: GameAvatar["hipAnchor"]): GameAvatar["hipAnchor"] {
+  if (value === "pelvis" || value === 50) return "pelvis";
+  if (value === "waist" || value === 100) return "waist";
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value < 100 ? value : "legs";
+}
+
+function normalizeGameProportions(raw: GameAvatar): GameAvatar {
+  const hipAnchor = parseHipAnchor(raw.hipAnchor);
+  const chestAnchor = raw.chestAnchor === "center" || raw.chestAnchor === "lower" ? raw.chestAnchor : "upper";
+  const rotation = raw.chestRotationPercent;
+  const chestRotationPercent = Number.isInteger(rotation) && rotation >= 0 && rotation <= 100 ? rotation : 0;
   const ankleMode = raw.ankleMode === "tracker" ? "tracker" : "skeleton";
   if (hipAnchor === raw.hipAnchor && ankleMode === raw.ankleMode && raw.torsoPercent != null
+    && chestAnchor === raw.chestAnchor && chestRotationPercent === raw.chestRotationPercent
     && raw.ankleHeightCm != null && raw.ankleShiftCm != null) return raw;
   return {
-    ...raw, hipAnchor, ankleMode,
+    ...raw, hipAnchor, chestAnchor, chestRotationPercent, ankleMode,
     torsoPercent: raw.torsoPercent ?? 100,
     ankleHeightCm: raw.ankleHeightCm ?? 0,
     ankleShiftCm: raw.ankleShiftCm ?? 0,
   };
 }
 
-function normalizeGameAvatars(raw: Record<string, GameProportions>) {
+function normalizeGameAvatars(raw: Record<string, GameAvatar>) {
   let profiles = raw;
   for (const id in raw) {
     const profile = raw[id]!;
@@ -477,7 +487,7 @@ interface EngineSettingsSnapshot {
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
   gameOffsets?: GameOffsets;
-  gameAvatars?: Record<string, GameProportions>;
+  gameAvatars?: Record<string, GameAvatar>;
   gameAvatarNames?: Record<string, string>;
   gameOffsetLimits?: GameOffsetLimits;
   manualTrackerOverlap?: boolean;
@@ -1315,7 +1325,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     gameAvatarNames: () => engine().gameAvatarNames,
     listGameAvatars: adapter.listGameAvatars && ((epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
-      return normalizeGameAvatars(adapter.listGameAvatars!(epoch) as Record<string, GameProportions>);
+      return normalizeGameAvatars(adapter.listGameAvatars!(epoch) as Record<string, GameAvatar>);
     }),
     clearGameAvatar: adapter.clearGameAvatar && (async (epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");

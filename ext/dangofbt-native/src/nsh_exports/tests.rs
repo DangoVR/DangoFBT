@@ -1081,10 +1081,18 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(edit["footAnchor"], "ankle");
     let mut legacy = edit.clone();
     legacy.as_object_mut().unwrap().remove("hipAnchor");
+    legacy.as_object_mut().unwrap().remove("chestAnchor");
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("chestRotationPercent");
     legacy.as_object_mut().unwrap().remove("ankleMode");
     session.preview_game_offsets(legacy.clone(), 0).unwrap();
     let defaults = session.set_game_offsets(legacy, 0).unwrap();
     assert_eq!(defaults["gameOffsets"]["hipAnchor"], "legs");
+    assert_eq!(defaults["gameOffsets"]["chestAnchor"], "upper");
+    assert_eq!(defaults["gameOffsets"]["chestRotationPercent"], 0);
+    assert!(defaults["gameOffsets"].get("avatarPoints").is_none());
     assert_eq!(defaults["gameOffsets"]["ankleMode"], "skeleton");
     // footAnchor persists and round-trips even while enabled is false.
     for (label, expected) in [
@@ -1120,7 +1128,9 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     edit["chestShiftCm"] = json!(10.0);
     edit["shoulderPercent"] = json!(97);
     edit["hipPercent"] = json!(114);
-    edit["hipAnchor"] = json!("waist");
+    edit["hipAnchor"] = json!(73);
+    edit["chestAnchor"] = json!("center");
+    edit["chestRotationPercent"] = json!(26);
     edit["ankleMode"] = json!("tracker");
     edit["elbowShiftCm"] = json!(-10.0);
     edit["kneeShiftCm"] = json!(10.0);
@@ -1181,6 +1191,26 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(profiles["avtr_saved"]["hipAnchor"], "pelvis");
     assert_eq!(profiles["avtr_saved"]["ankleMode"], "skeleton");
     assert_eq!(profiles["avtr_saved"]["chestShiftCm"], 10.0);
+    assert_eq!(profiles["avtr_saved"]["chestAnchor"], "center");
+    assert_eq!(profiles["avtr_saved"]["chestRotationPercent"], 26);
+    assert!(profiles["avtr_saved"].get("points").is_none());
+    let mut independent = saved.user().game_offsets;
+    independent.avatar_points = true;
+    independent.points[3].up = dangofbt_domain::Metres(-0.125);
+    session
+        .run_command(Command::SetAvatarGameOffsets {
+            avatar_id: "avtr_saved".into(),
+            offsets: independent,
+            remove: false,
+            epoch: ProfileEpoch(0),
+        })
+        .unwrap();
+    let profiles = session.list_game_avatars(0).unwrap();
+    let mut expected_points = edit["points"].clone();
+    expected_points[3]["up"] = json!(-12.5);
+    assert_eq!(profiles["avtr_saved"]["points"], expected_points);
+    assert_eq!(profiles["avtr_saved"]["hipAnchor"], 73);
+    assert_eq!(session.get_engine_settings()["gameOffsets"], edit);
     let mut remove = edit.clone();
     remove["avatarId"] = json!("avtr_saved");
     remove["pointsEnabled"] = json!(true);
@@ -1224,7 +1254,9 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     }
     let mut preview = edit.clone();
     preview["armPercent"] = json!(96);
+    preview["avatarPoints"] = json!(true);
     session.preview_game_offsets(preview.clone(), 0).unwrap();
+    assert!(session.set_game_offsets(preview.clone(), 0).is_err());
     assert_eq!(session.get_engine_settings()["gameOffsets"], edit);
     assert!(session.preview_game_offsets(preview, 1).is_err());
     session.preview_game_offsets(JsonValue::Null, 0).unwrap();
@@ -1239,6 +1271,12 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         ("shoulderPercent", json!(79)),
         ("hipPercent", json!(121)),
         ("hipAnchor", json!("ankle")),
+        ("hipAnchor", json!(101)),
+        ("chestAnchor", json!("middle")),
+        ("chestAnchor", JsonValue::Null),
+        ("chestRotationPercent", json!(101)),
+        ("chestRotationPercent", json!(22.5)),
+        ("avatarPoints", json!(1)),
         ("ankleMode", json!("foot")),
         ("hipAnchor", JsonValue::Null),
         ("ankleMode", json!(false)),

@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use dangofbt_domain::{
-    AnkleOffsetMode, BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch,
-    FallbackChainTier, FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
-    GameProportions, HipOutputAnchor, Metres, ProfileEpoch, Revision,
+    AnkleOffsetMode, BindingOffset, Bone, ChestOutputAnchor, Command, CommandReceipt,
+    DriverSettingsPatch, FallbackChainTier, FallbackHandAvailability, FootOutputAnchor,
+    GAME_OFFSET_BONES, GameAvatar, GameOffsets, GameProportions, HipOutputAnchor, Metres,
+    ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -57,20 +58,50 @@ fn default_game_percent() -> u8 {
 }
 
 fn game_proportions_json(p: GameProportions) -> JsonValue {
-    json!({
+    let mut value = json!({
         "armPercent": p.arm_percent,
         "legPercent": p.leg_percent,
         "torsoPercent": p.torso_percent,
         "shoulderPercent": p.shoulder_percent,
         "hipPercent": p.hip_percent,
-        "hipAnchor": p.hip_anchor.as_str(),
+        "chestAnchor": p.chest_anchor.as_str(),
+        "chestRotationPercent": p.chest_rotation_percent,
         "ankleMode": p.ankle_mode.as_str(),
         "elbowShiftCm": p.elbow_shift.0 * 100.0,
         "kneeShiftCm": p.knee_shift.0 * 100.0,
         "ankleHeightCm": p.ankle_height.0 * 100.0,
         "ankleShiftCm": p.ankle_shift.0 * 100.0,
         "chestShiftCm": p.chest_shift.0 * 100.0,
-    })
+    });
+    value["hipAnchor"] = match p.hip_anchor {
+        HipOutputAnchor::Custom(percent) => percent.into(),
+        preset => preset.as_str().into(),
+    };
+    value
+}
+
+fn game_points_json(points: &[BindingOffset; GAME_OFFSET_BONES.len()]) -> JsonValue {
+    let limit = GameOffsets::LIMIT_CM;
+    let point_cm = |m: Metres| (m.0 * 100.0).clamp(-limit, limit);
+    JsonValue::Array(
+        points
+            .iter()
+            .map(|point| {
+                json!({
+                    "up": point_cm(point.up),
+                    "forward": point_cm(point.forward),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn game_avatar_json(avatar: &GameAvatar) -> JsonValue {
+    let mut value = game_proportions_json(avatar.proportions);
+    if let Some(points) = &avatar.points {
+        value["points"] = game_points_json(points);
+    }
+    value
 }
 
 impl DangoFbtEngineSession {
@@ -754,22 +785,12 @@ impl DangoFbtEngineSession {
         game_offsets["proportionsEnabled"] = offsets.proportions_enabled.into();
         game_offsets["pointsEnabled"] = offsets.points_enabled.into();
         game_offsets["footAnchor"] = offsets.foot_anchor.as_str().into();
-        let limit = GameOffsets::LIMIT_CM;
-        let point_cm = |m: Metres| (m.0 * 100.0).clamp(-limit, limit);
-        game_offsets["points"] = offsets
-            .points
-            .map(|point| {
-                json!({
-                    "up": point_cm(point.up),
-                    "forward": point_cm(point.forward),
-                })
-            })
-            .into();
+        game_offsets["points"] = game_points_json(&offsets.points);
         let mut avatars = Map::new();
         if let Some(id) = vrc_osc_status["avatarId"].as_str()
-            && let Some(p) = snapshot.user().game_avatars.get(id)
+            && let Some(avatar) = snapshot.user().game_avatars.get(id)
         {
-            avatars.insert(id.to_owned(), game_proportions_json(*p));
+            avatars.insert(id.to_owned(), game_avatar_json(avatar));
         }
         let avatar_names: Map<String, JsonValue> = snapshot
             .user()
@@ -870,7 +891,7 @@ impl DangoFbtEngineSession {
                 .user()
                 .game_avatars
                 .iter()
-                .map(|(id, p)| (id.clone(), game_proportions_json(*p)))
+                .map(|(id, avatar)| (id.clone(), game_avatar_json(avatar)))
                 .collect(),
         ))
     }
@@ -916,6 +937,10 @@ impl DangoFbtEngineSession {
             hip_percent: u8,
             #[serde(default, deserialize_with = "super::wire::hip_anchor")]
             hip_anchor: HipOutputAnchor,
+            #[serde(default, deserialize_with = "super::wire::chest_anchor")]
+            chest_anchor: ChestOutputAnchor,
+            #[serde(default)]
+            chest_rotation_percent: u8,
             #[serde(default, deserialize_with = "super::wire::ankle_mode")]
             ankle_mode: AnkleOffsetMode,
             chest_shift_cm: f32,
@@ -929,6 +954,8 @@ impl DangoFbtEngineSession {
             avatar_id: Option<String>,
             #[serde(default)]
             remove_avatar: bool,
+            #[serde(default)]
+            avatar_points: bool,
             proportions_enabled: bool,
             points_enabled: bool,
             #[serde(default)]
@@ -966,6 +993,8 @@ impl DangoFbtEngineSession {
             shoulder_percent: edit.shoulder_percent,
             hip_percent: edit.hip_percent,
             hip_anchor: edit.hip_anchor,
+            chest_anchor: edit.chest_anchor,
+            chest_rotation_percent: edit.chest_rotation_percent,
             ankle_mode: edit.ankle_mode,
             chest_shift: Metres(edit.chest_shift_cm / 100.0),
             elbow_shift: Metres(edit.elbow_shift_cm / 100.0),
@@ -976,6 +1005,7 @@ impl DangoFbtEngineSession {
             points_enabled: edit.points_enabled,
             foot_anchor,
             points: edit.points,
+            avatar_points: edit.avatar_points,
         };
         Ok((offsets, edit.avatar_id, edit.remove_avatar))
     }
@@ -988,10 +1018,11 @@ impl DangoFbtEngineSession {
         let offsets = if value.is_null() {
             None
         } else {
-            let (offsets, _, remove) = self.parse_game_offsets(value)?;
+            let (mut offsets, _, remove) = self.parse_game_offsets(value)?;
             if remove {
                 return Err("cannot preview avatar deletion".into());
             }
+            offsets.avatar_points = false;
             Some(offsets)
         };
         self.overview
@@ -1020,6 +1051,7 @@ impl DangoFbtEngineSession {
                 remove,
                 epoch,
             },
+            None if offsets.avatar_points => return Err("missing avatar ID".into()),
             None => Command::SetGameOffsets { offsets, epoch },
         })?;
         Ok(self.get_engine_settings_impl())

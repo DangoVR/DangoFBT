@@ -249,13 +249,26 @@ impl World {
                         return Err(CommandError::Precondition("invalid avatar ID"));
                     }
                     shared = offsets.with_proportions(user.game_offsets.proportions());
+                    if offsets.avatar_points {
+                        shared.points = user.game_offsets.points;
+                        shared.avatar_points = false;
+                    }
                     if *remove {
                         changed = user.game_avatars.remove(avatar_id).is_some();
-                    } else if user.game_avatars.get(avatar_id) != Some(&offsets.proportions()) {
-                        user.game_avatars
-                            .insert(avatar_id.clone(), offsets.proportions());
-                        changed = true;
+                    } else {
+                        let avatar = dangofbt_domain::GameAvatar {
+                            proportions: offsets.proportions(),
+                            points: offsets.avatar_points.then_some(offsets.points),
+                        };
+                        if user.game_avatars.get(avatar_id) != Some(&avatar) {
+                            user.game_avatars.insert(avatar_id.clone(), avatar);
+                            changed = true;
+                        }
                     }
+                } else if offsets.avatar_points {
+                    return Err(CommandError::Precondition(
+                        "avatar points require an avatar",
+                    ));
                 }
                 changed |= user.game_offsets != shared;
                 user.game_offsets = shared;

@@ -796,7 +796,32 @@ fn game_offsets_tag_7_keeps_avatar_choices_when_layers_are_disabled() {
         };
         let bytes =
             bincode::encode_to_vec(Command::SetGameOffsets { offsets, epoch }, config).unwrap();
-        assert_eq!(bytes[1], 7);
+        let legacy = (
+            100_u8,
+            Metres(0.0),
+            100_u8,
+            Metres(0.0),
+            Metres(0.0),
+            Metres(0.0),
+            100_u8,
+            Metres(0.0),
+            100_u8,
+            100_u8,
+            hip_anchor,
+            ankle_mode,
+        );
+        let expected = (
+            50_u32,
+            7_u8,
+            false,
+            legacy,
+            false,
+            false,
+            0_u8,
+            offsets.points,
+            epoch,
+        );
+        assert_eq!(bytes, bincode::encode_to_vec(expected, config).unwrap());
         let (decoded, used) = bincode::decode_from_slice::<Command, _>(&bytes, config).unwrap();
         let Command::SetGameOffsets {
             offsets: actual,
@@ -809,6 +834,84 @@ fn game_offsets_tag_7_keeps_avatar_choices_when_layers_are_disabled() {
         assert_eq!(actual_epoch, epoch);
         assert_eq!(used, bytes.len());
     }
+}
+
+#[test]
+fn game_offsets_tag_8_preserves_independent_output_choices_and_epoch() {
+    let config = bincode::config::standard();
+    let epoch = ProfileEpoch(2468);
+    for (hip_anchor, chest_anchor, chest_rotation_percent, avatar_points) in [
+        (
+            HipOutputAnchor::Custom(23),
+            ChestOutputAnchor::Upper,
+            0,
+            false,
+        ),
+        (HipOutputAnchor::Legs, ChestOutputAnchor::Center, 0, false),
+        (HipOutputAnchor::Legs, ChestOutputAnchor::Upper, 100, false),
+        (HipOutputAnchor::Legs, ChestOutputAnchor::Upper, 0, true),
+        (
+            HipOutputAnchor::Custom(81),
+            ChestOutputAnchor::Lower,
+            34,
+            true,
+        ),
+    ] {
+        let mut offsets = GameOffsets {
+            hip_anchor,
+            chest_anchor,
+            chest_rotation_percent,
+            avatar_points,
+            points_enabled: false,
+            proportions_enabled: false,
+            ..GameOffsets::default()
+        };
+        offsets.points[7].forward = Metres(-0.15);
+        assert!(offsets.is_valid());
+        let bytes = bincode::encode_to_vec((offsets, epoch), config).unwrap();
+        assert_eq!(bytes[0], 8);
+        let (decoded, used) =
+            bincode::decode_from_slice::<(GameOffsets, ProfileEpoch), _>(&bytes, config).unwrap();
+        assert_eq!(decoded, (offsets, epoch));
+        assert_eq!(used, bytes.len());
+    }
+}
+
+#[test]
+fn game_offsets_validate_anchor_percentages_and_avatar_points() {
+    for (value, anchor) in [
+        (0, HipOutputAnchor::Legs),
+        (1, HipOutputAnchor::Custom(1)),
+        (50, HipOutputAnchor::Pelvis),
+        (99, HipOutputAnchor::Custom(99)),
+        (100, HipOutputAnchor::Waist),
+    ] {
+        assert_eq!(HipOutputAnchor::from_percent(value), Some(anchor));
+        assert_eq!(anchor.percent(), value);
+    }
+    assert_eq!(HipOutputAnchor::from_percent(101), None);
+    let config = bincode::config::standard();
+    for offsets in [
+        GameOffsets {
+            hip_anchor: HipOutputAnchor::Custom(101),
+            ..GameOffsets::default()
+        },
+        GameOffsets {
+            chest_rotation_percent: 101,
+            ..GameOffsets::default()
+        },
+    ] {
+        assert!(!offsets.is_valid());
+        let bytes = bincode::encode_to_vec(offsets, config).unwrap();
+        assert!(bincode::decode_from_slice::<GameOffsets, _>(&bytes, config).is_err());
+    }
+    let mut points = GameOffsets::default().points;
+    points[7].up = Metres(0.16);
+    let avatar = GameAvatar {
+        points: Some(points),
+        ..GameAvatar::default()
+    };
+    assert!(!avatar.is_valid());
 }
 
 #[test]
@@ -837,7 +940,7 @@ fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
             proportions_enabled: true,
             points_enabled: true,
             foot_anchor: anchor,
-            points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
+            ..GameOffsets::default()
         };
         offsets.points[2] = BindingOffset {
             up: Metres(-0.02),

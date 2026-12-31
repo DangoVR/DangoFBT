@@ -5,7 +5,7 @@ import { formatAvatarDisplay } from "../../lib/avatarDisplay";
 import { formatLocalDateTime, type DateFormatPreference } from "../../lib/dateFormat";
 import type { AppRouter, ProfileEpoch, Translate } from "../../store";
 import { Button, Card, Icon, IconButton, Select, Slider, Tooltip } from "../../ui";
-import type { GameProportions, SettingsBackend } from "../settings";
+import type { GameAvatar, SettingsBackend } from "../settings";
 import { MotionMarkers, type MotionMarker } from "./MotionMarkers";
 
 export const RECORDING_EXTENSION = "dangofbt_rec";
@@ -380,9 +380,9 @@ function Player(props: Pick<RecordingsPageProps, "session" | "settings" | "profi
   const s = props.session;
   const t = s.t;
   const offsets = computed(() => props.settings?.gameOffsets?.());
-  const profiles = computed<{ avatars: Record<string, GameProportions>; error?: string }>(() => {
+  const profiles = computed<{ avatars: Record<string, GameAvatar>; error?: string }>(() => {
     const epoch = props.profileEpoch?.();
-    const avatars: Record<string, GameProportions> = {};
+    const avatars: Record<string, GameAvatar> = {};
     if (epoch == null || !props.settings?.listGameAvatars) return { avatars };
     try {
       return { avatars: props.settings.listGameAvatars(epoch) };
@@ -410,10 +410,11 @@ function Player(props: Pick<RecordingsPageProps, "session" | "settings" | "profi
       const base = offsets();
       const id = selection();
       if (!base || id === "@off") return undefined;
-      const proportions = id === "@general" ? base : profiles().avatars[id];
-      if (!proportions) return undefined;
+      const profile = id === "@general" ? base : profiles().avatars[id];
+      if (!profile) return undefined;
       return {
-        ...proportions, footAnchor: base.footAnchor, points: base.points, proportionsEnabled: true, pointsEnabled: true,
+        ...profile, footAnchor: base.footAnchor, points: profile.points ?? base.points,
+        proportionsEnabled: true, pointsEnabled: true,
         bone: "Hip" as const, view: "live" as const, detail: false,
       };
     });

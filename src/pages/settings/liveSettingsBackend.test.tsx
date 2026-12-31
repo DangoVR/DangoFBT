@@ -101,6 +101,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
     enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
     ankleHeightCm: 3.5, ankleShiftCm: -1.5,
     hipAnchor: "pelvis" as const, ankleMode: "tracker" as const,
+    chestAnchor: "upper" as const, chestRotationPercent: 0,
     currentAvatarId: "avtr_a", legPercent: 102, torsoPercent: 88, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
     proportionsEnabled: true, pointsEnabled: false, footAnchor: "instep" as const,
     points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
@@ -121,7 +122,9 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   expect(backend.vrcOscStatus?.()?.avatarId).toBe("avtr_b");
   await backend.clearGameAvatar!(3);
   expect(backend.vrcOscStatus?.()?.avatarId).toBeNull();
-  expect(backend.listGameAvatars!(3).avtr_other).toMatchObject({ armPercent: 98, hipAnchor: "legs", ankleMode: "skeleton" });
+  expect(backend.listGameAvatars!(3).avtr_other).toMatchObject({
+    armPercent: 98, hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "upper", chestRotationPercent: 0,
+  });
   await expect(backend.setRouting!(["Hip"], "vrchat", false, 999)).rejects.toThrow("The active profile changed.");
 
   const picked = await backend.pickVmcAvatar!([".vrm", ".glb"]);
@@ -1283,7 +1286,10 @@ test("game output modes default for legacy profiles and round-trip on preview an
     profiles: { settings: ["default"], user: ["default"] },
     mutedChecklist: [],
     gameOffsets: { ...baseOffsets },
-    gameAvatars: { avtr_legacy: { armPercent: 96 } },
+    gameAvatars: {
+      avtr_legacy: { armPercent: 96 },
+      avtr_invalid: { hipAnchor: 32.5, chestAnchor: "unknown", chestRotationPercent: 101 },
+    },
   };
   const previews: unknown[] = [];
   const saves: unknown[] = [];
@@ -1298,6 +1304,7 @@ test("game output modes default for legacy profiles and round-trip on preview an
     deleteProfile: () => engineState,
     setChecklistMuted: () => engineState,
     readRawConfig: () => "{}",
+    listGameAvatars: () => engineState.gameAvatars,
     previewGameOffsets: (offsets) => { previews.push(offsets); },
     setGameOffsets: (offsets) => {
       saves.push(offsets);
@@ -1309,9 +1316,11 @@ test("game output modes default for legacy profiles and round-trip on preview an
     },
   });
 
-  const defaults = { footAnchor: "ankle", hipAnchor: "legs", ankleMode: "skeleton" };
+  const profileDefaults = { hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "upper", chestRotationPercent: 0 };
+  const defaults = { ...profileDefaults, footAnchor: "ankle" };
   expect(backend.gameOffsets?.()).toMatchObject(defaults);
-  const modes = { hipAnchor: "waist", ankleMode: "tracker" } as const;
+  expect(backend.gameAvatars?.()?.avtr_invalid).toMatchObject(profileDefaults);
+  const modes = { hipAnchor: "waist", ankleMode: "tracker", chestAnchor: "lower", chestRotationPercent: 62 } as const;
   backend.previewGameOffsets!({ ...baseOffsets, ...modes, enabled: true, footAnchor: "instep" }, 3);
   expect(previews).toHaveLength(1);
   expect(previews[0]).toMatchObject({ ...modes, footAnchor: "instep" });
@@ -1319,17 +1328,31 @@ test("game output modes default for legacy profiles and round-trip on preview an
   await backend.setGameOffsets!({ ...baseOffsets, ...modes, enabled: false, footAnchor: "classic" }, 3);
   expect(saves[0]).toMatchObject({ ...modes, footAnchor: "classic" });
   expect(backend.gameOffsets?.()).toMatchObject({ ...modes, footAnchor: "classic" });
-  expect(backend.gameAvatars?.()?.avtr_legacy).toMatchObject({ hipAnchor: "legs", ankleMode: "skeleton" });
+  expect(backend.gameAvatars?.()?.avtr_legacy).toMatchObject(profileDefaults);
+  expect(backend.gameAvatars?.()?.avtr_legacy?.points).toBeUndefined();
 
   await backend.setGameOffsets!({ ...baseOffsets, ...modes, enabled: false, footAnchor: "instep" }, 3);
   expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
 
+  const override = {
+    ...baseOffsets, ...modes, hipAnchor: 73, footAnchor: "ankle" as const, avatarPoints: true,
+    points: baseOffsets.points.map((point, i) => i === 0 ? { up: -2, forward: 3 } : point),
+  };
+  backend.previewGameOffsets!(override, 3);
+  expect(previews[1]).toMatchObject({ hipAnchor: 73, points: override.points, avatarPoints: true });
+  await backend.setGameOffsets!({ ...override, avatarId: "avtr_local" }, 3);
+  expect(saves[2]).toMatchObject({ hipAnchor: 73, avatarId: "avtr_local", avatarPoints: true, points: override.points });
+
   engineState = {
     ...engineState,
     gameOffsets: { ...baseOffsets, footAnchor: "unexpected", hipAnchor: "unknown", ankleMode: "foot" },
+    gameAvatars: { avtr_local: { hipAnchor: 73, points: override.points } },
   };
   await backend.createProfile!("settings", "p2");
   expect(backend.gameOffsets?.()).toMatchObject(defaults);
+  expect(backend.listGameAvatars!(3).avtr_local).toMatchObject({
+    hipAnchor: 73, chestAnchor: "upper", chestRotationPercent: 0, points: override.points,
+  });
 });
 
 const TEST_ANNOUNCEMENTS_URL = "https://updates.dangovr.dev/dangofbt/announcements/latest.json";

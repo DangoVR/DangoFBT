@@ -159,9 +159,11 @@ export interface GameProportions {
   ankleShiftCm: number;
   torsoPercent: number;
   chestShiftCm: number;
+  chestAnchor: "upper" | "center" | "lower";
+  chestRotationPercent: number;
   shoulderPercent: number;
   hipPercent: number;
-  hipAnchor: "legs" | "pelvis" | "waist";
+  hipAnchor: "legs" | "pelvis" | "waist" | number;
 }
 export interface GameOffsets extends GameProportions {
   enabled: boolean;
@@ -170,9 +172,13 @@ export interface GameOffsets extends GameProportions {
   footAnchor: FootOutputAnchor;
   points: readonly { up: number; forward: number }[];
 }
+export interface GameAvatar extends GameProportions {
+  points?: GameOffsets["points"];
+}
 export interface GameOffsetEdit extends GameOffsets {
   currentAvatarId?: string | null;
   avatarId?: string;
+  avatarPoints?: boolean;
   removeAvatar?: boolean;
 }
 export interface GameOffsetLimits {
@@ -466,9 +472,9 @@ export interface SettingsBackend {
   setShortcutRecording?: (recording: boolean) => void;
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
-  gameAvatars?: () => Record<string, GameProportions> | undefined;
+  gameAvatars?: () => Record<string, GameAvatar> | undefined;
   gameAvatarNames?: () => Record<string, string> | undefined;
-  listGameAvatars?: (epoch: ProfileEpoch) => Record<string, GameProportions>;
+  listGameAvatars?: (epoch: ProfileEpoch) => Record<string, GameAvatar>;
   clearGameAvatar?: (epoch: ProfileEpoch) => Promise<void>;
   setGameAvatarName?: (avatarId: string, name: string | null, epoch: ProfileEpoch | null) => Promise<void>;
   gameOffsetLimits?: () => GameOffsetLimits | undefined;

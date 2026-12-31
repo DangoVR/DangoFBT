@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
     ActiveStatus, AnkleOffsetMode, ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion,
-    BoneSide, BoneSpace, BoneState, FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions,
-    GameSupport, HipOutputAnchor, Metres, Point, Rotation, SensorSpace, SkeletonProportions,
-    TrackerKey, TrackerStatus, Vector, WorldSpace, game_pose,
+    BoneSide, BoneSpace, BoneState, ChestOutputAnchor, FootOutputAnchor, GAME_OFFSET_BONES,
+    GamePose, GameProportions, GameSupport, HipOutputAnchor, Metres, Point, Rotation, SensorSpace,
+    SkeletonProportions, TrackerKey, TrackerStatus, Vector, WorldSpace, game_pose,
 };
 use dangofbt_host::{
     EngineHandle, OverviewCadence, OverviewSubscription, TelemetrySample, TelemetryTopic,
@@ -32,7 +32,9 @@ use dangofbt_native_core::runtime_singleton::try_shared_engine_handle;
 use dangofbt_native_core::viewport_presenter::{
     GameInputs, Generation, ImuSample, ViewportPresenter, preview_target_spec,
 };
-use dangofbt_native_core::wire_core::{WireBone, ankle_mode, game_points_cm, hip_anchor};
+use dangofbt_native_core::wire_core::{
+    WireBone, ankle_mode, chest_anchor, game_points_cm, hip_anchor,
+};
 
 mod picking;
 
@@ -618,6 +620,15 @@ where
     }
 }
 
+fn deserialize_chest_rotation<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    match u8::deserialize(deserializer)? {
+        percent @ 0..=100 => Ok(percent),
+        _ => Err(serde::de::Error::custom("invalid chest rotation percent")),
+    }
+}
+
 fn default_game_percent() -> u8 {
     100
 }
@@ -641,6 +652,10 @@ struct GamePoint {
     ankle_mode: AnkleOffsetMode,
     #[serde(default, deserialize_with = "hip_anchor")]
     hip_anchor: HipOutputAnchor,
+    #[serde(default, deserialize_with = "chest_anchor")]
+    chest_anchor: ChestOutputAnchor,
+    #[serde(default, deserialize_with = "deserialize_chest_rotation")]
+    chest_rotation_percent: u8,
     leg_percent: u8,
     #[serde(default = "default_game_percent")]
     torso_percent: u8,
@@ -696,6 +711,8 @@ impl GamePoint {
         if self.proportions_enabled {
             GameProportions {
                 hip_anchor: self.hip_anchor,
+                chest_anchor: self.chest_anchor,
+                chest_rotation_percent: self.chest_rotation_percent,
                 ankle_mode: self.ankle_mode,
                 arm_percent: self.arm_percent,
                 elbow_shift: Metres(self.elbow_shift_cm / 100.0),
@@ -2690,6 +2707,84 @@ pub(crate) mod tests {
             assert_eq!(pixel(126, 102), [255, 209, 71], "connector");
             assert_eq!(pixel(126, 78), [255, 209, 71], "draft above toe");
             assert_ne!(pixel(126, 126), [255, 209, 71], "open center");
+        }
+    }
+
+    #[test]
+    fn live_torso_markers_use_output_axes_and_remain_pickable() {
+        let mut scene = Scene::default();
+        let mut config = game_config("UpperChest", "live", false);
+        config["gamePoint"]["hipAnchor"] = json!(25);
+        config["gamePoint"]["chestAnchor"] = json!("center");
+        config["gamePoint"]["chestRotationPercent"] = json!(100);
+        config["gamePoint"]["points"][5]["forward"] = json!(14);
+        scene.configure(&config.to_string());
+        let now = Instant::now();
+        scene.last_tick = Some(now);
+        let mut pose = example_pose(None);
+        let lower = &mut pose.bones[Bone::LowerChest.index()];
+        lower.rotation = Rotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2);
+        scene.presenter.stage_replay(Some(&pose));
+        let target = scene.software_target().unwrap();
+        scene.refresh(now, target);
+
+        let hip = pose.bones[Bone::Hip.index()];
+        let chest = pose.bones[Bone::UpperChest.index()];
+        let center = chest
+            .tail
+            .lerp(pose.bones[Bone::LowerChest.index()].tail, 0.5);
+        let matrix = scene.camera().view_projection_matrix(1.0);
+        for (slot, expected) in [
+            (0, hip.tail.lerp(hip.head, 0.5)),
+            (5, center + Vector::new(-0.14, 0.0, 0.0)),
+        ] {
+            let (_, marker) = scene
+                .indexed_game_markers()
+                .find(|(i, _)| *i == slot)
+                .unwrap();
+            assert_eq!(
+                marker.original,
+                pose.bones[GAME_OFFSET_BONES[slot].index()].tail.0
+            );
+            let [x, y, z] = marker.draft;
+            assert!(Point::new(x, y, z).distance(expected) < 1e-5);
+            let [x, y, z] = expected.0;
+            let [x, y, _, w] = transform(&matrix, [x, y, z, 1.0]);
+            config["pick"] =
+                json!({"id": slot, "x": (1.0 + x / w) * 0.5, "y": (1.0 - y / w) * 0.5});
+            scene.configure(&config.to_string());
+            scene.refresh(now, target);
+            assert_eq!(scene.interaction_event(target).unwrap()["pick"], slot);
+        }
+        assert_eq!(scene.pose().bones, pose.bones);
+        assert!(
+            scene
+                .game_overlay()
+                .all(|o| matches!(o, GameOverlay::Marker(_)))
+        );
+    }
+
+    #[test]
+    fn invalid_torso_settings_do_not_replace_the_preview() {
+        let mut scene = Scene::default();
+        let mut config = game_config("Hip", "front", true);
+        config["gamePoint"]["hipAnchor"] = json!("pelvis");
+        scene.configure(&config.to_string());
+        let target = scene.software_target().unwrap();
+        for (key, value) in [
+            ("hipAnchor", json!(101)),
+            ("chestAnchor", json!("unknown")),
+            ("chestRotationPercent", json!(101)),
+            ("chestRotationPercent", json!(33.5)),
+        ] {
+            let mut invalid = game_config("Hip", "front", true);
+            invalid["gamePoint"][key] = value;
+            scene.configure(&invalid.to_string());
+            scene.refresh(Instant::now(), target);
+            assert_eq!(
+                scene.game_markers().next().unwrap().draft,
+                scene.pose().bones[Bone::Hip.index()].head.0
+            );
         }
     }
 

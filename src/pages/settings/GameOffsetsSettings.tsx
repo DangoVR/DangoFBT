@@ -25,7 +25,7 @@ import {
   Tooltip,
 } from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
-import type { FootOutputAnchor, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
+import type { FootOutputAnchor, GameAvatar, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
 
 export interface GameOffsetsSettingsProps extends SettingsFormProps {
   router?: AppRouter;
@@ -59,11 +59,14 @@ type Section = typeof sections[number];
 const neutral: GameProportions = {
   armPercent: 100, elbowShiftCm: 0,
   legPercent: 100, kneeShiftCm: 0, ankleMode: "skeleton", ankleHeightCm: 0, ankleShiftCm: 0,
-  torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, hipAnchor: "legs",
+  torsoPercent: 100, chestShiftCm: 0, chestAnchor: "upper", chestRotationPercent: 0,
+  shoulderPercent: 100, hipPercent: 100, hipAnchor: "legs",
 };
 const proportionKeys = Object.keys(neutral) as (keyof GameProportions)[];
 const differ = (a: GameProportions, b: GameProportions) => proportionKeys.some((key) => a[key] !== b[key]);
-type Draft = Partial<Omit<GameOffsets, "enabled" | "footAnchor">>;
+type Draft = Partial<Omit<GameOffsets, "enabled" | "footAnchor">> & { avatarPoints?: boolean };
+const hipPositions = { legs: 0, pelvis: 50, waist: 100 };
+const chestRotations = { upper: 0, center: 50, lower: 100 };
 const views = ["live", "front", "side", "lift", "bend", "reach"] as const;
 const axes = ["up", "forward"] as const;
 type Axis = typeof axes[number];
@@ -127,7 +130,7 @@ export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
     if (!base) return null;
     const id = avatarId();
     const override = id && props.settings?.gameAvatars?.()?.[id];
-    return id && override ? { ...base, ...override, avatarId: id } : base;
+    return id && override ? { ...base, ...override, avatarId: id, avatarPoints: !!override.points } : base;
   });
   return (
     <If when={!!saved() && !!props.settings?.setGameOffsets && !!props.settings.gameOffsetLimits?.()} else={
@@ -208,8 +211,9 @@ function Editor(props: GameOffsetsSettingsProps & {
   const avatar = props.avatarId;
   const general = signal(false);
   const editingGeneral = () => !!props.saved.avatarId && general();
-  const saved = () => editingGeneral() ? props.settings!.gameOffsets!()! : props.saved;
-  const profiles = signal<Record<string, GameProportions> | null>(null);
+  const shared = () => props.settings!.gameOffsets!()!;
+  const saved = (): GameOffsetEdit => editingGeneral() ? shared() : props.saved;
+  const profiles = signal<Record<string, GameAvatar> | null>(null);
   const deleting = signal<string | null>(null);
   const revealAvatarIds = signal(false);
   const renaming = signal<string | null>(null);
@@ -232,6 +236,8 @@ function Editor(props: GameOffsetsSettingsProps & {
     torso: [
       { key: "torsoPercent", id: "torso", label: "torso-length" },
       { key: "chestShiftCm", id: "chest-shift", label: "chest-shift" },
+      { key: "chestAnchor", id: "chest-anchor", label: "chest-anchor" },
+      { key: "chestRotationPercent", id: "chest-rotation", label: "chest-rotation" },
       { key: "shoulderPercent", id: "shoulder-width", label: "shoulder-width" },
       { key: "hipPercent", id: "hip-width", label: "hip-width" },
       { key: "hipAnchor", id: "hip-anchor", label: "hip-anchor" },
@@ -254,11 +260,23 @@ function Editor(props: GameOffsetsSettingsProps & {
   const index = () => group().first + (group().paired ? side() : 0);
   const bone = () => bones[index()]!;
   const linkOverrides = signal<Partial<Record<number, boolean>>>({});
-  const linked = () => group().paired && (linkOverrides()[group().first]
-    ?? equal(props.saved.points[group().first]!, props.saved.points[group().first + 1]!));
   const draft = signal<Draft>({});
-  const offsets = computed(() => ({ ...saved(), ...draft(), currentAvatarId: avatar }));
+  const offsets = computed(() => {
+    const next = { ...saved(), ...draft(), currentAvatarId: avatar };
+    if (next.avatarPoints && avatar) next.avatarId = avatar;
+    else if (!next.avatarId) delete next.avatarPoints;
+    return next;
+  });
   const points = () => offsets().points;
+  const linked = () => {
+    const { first, paired } = group();
+    const base = offsets().avatarPoints ? props.saved : shared();
+    return paired && (linkOverrides()[first] ?? equal(base.points[first]!, base.points[first + 1]!));
+  };
+  const hipPosition = () => {
+    const anchor = offsets().hipAnchor;
+    return typeof anchor === "number" ? anchor : hipPositions[anchor];
+  };
   const limbStatus = signal<readonly ArmStatus[]>([]);
   const sectionChanged = computed(() => fields[section()].some(({ key }) => offsets()[key] !== neutral[key]));
   function resetSection() {
@@ -270,14 +288,18 @@ function Editor(props: GameOffsetsSettingsProps & {
   const blocked = () => error.up() || error.forward();
   const sharedChanged = computed(() => {
     const next = offsets();
-    const base = props.saved;
+    const base = shared();
     return next.proportionsEnabled !== base.proportionsEnabled || next.pointsEnabled !== base.pointsEnabled
-      || next.footAnchor !== base.footAnchor
-      || next.points.some((p, i) => !equal(p, base.points[i]!));
+      || (!next.avatarPoints && next.points.some((p, i) => !equal(p, base.points[i]!)));
   });
-  const proportionsChanged = computed(() => differ(offsets(), saved()));
-  const changed = () => proportionsChanged() || sharedChanged();
-  const mixed = () => !!props.saved.avatarId && !editingGeneral() && proportionsChanged() && sharedChanged();
+  const profileChanged = computed(() => {
+    const next = offsets();
+    const base = saved();
+    return differ(next, base) || !!next.avatarPoints !== !!base.avatarPoints
+      || (!!next.avatarPoints && next.points.some((p, i) => !equal(p, base.points[i]!)));
+  });
+  const changed = () => profileChanged() || sharedChanged();
+  const mixed = () => !!offsets().avatarId && profileChanged() && sharedChanged();
   const dirty = () => blocked() || changed();
   const scope = (i: number) => i === index() || (linked() && (i === group().first || i === group().first + 1));
   const canReset = () => blocked() || points().some((p, i) => scope(i) && displaced(p));
@@ -432,7 +454,8 @@ function Editor(props: GameOffsetsSettingsProps & {
     else {
       const target = sections.find((id) => highlight.label === t(`game-offsets-${id}`)
         || fields[id].some(({ label }) => highlight.label === t(`game-offsets-${label}`)));
-      if (target) untracked(() => selectSection(target));
+      if (highlight.label === t("game-offsets-hip-position")) untracked(() => selectSection("torso"));
+      else if (target) untracked(() => selectSection(target));
     }
   });
 
@@ -449,6 +472,17 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   function editPoints(values: Partial<Points[number]>) {
     patch({ points: points().map((p, i) => scope(i) ? { ...p, ...values } : p) });
+  }
+
+  function setAvatarPoints(checked: boolean) {
+    clearText();
+    linkOverrides.set({});
+    patch({ avatarPoints: checked, points: checked ? points() : shared().points });
+  }
+
+  function copyProportions(id: string) {
+    const { points: _, ...body } = profiles()![id]!;
+    patch(body);
   }
 
   function resetPoints() {
@@ -471,8 +505,11 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   function saveAvatar() {
     if (!avatar || blocked() || editingGeneral()) return;
-    const { points, pointsEnabled, proportionsEnabled, footAnchor } = props.saved;
-    void save({ ...offsets(), avatarId: avatar, points, pointsEnabled, proportionsEnabled, footAnchor }, true, sharedChanged());
+    const { points, pointsEnabled, proportionsEnabled } = shared();
+    const next = offsets();
+    void save({
+      ...next, avatarId: avatar, points: next.avatarPoints ? next.points : points, pointsEnabled, proportionsEnabled,
+    }, true, sharedChanged());
   }
 
   function loadProfiles() {
@@ -482,7 +519,7 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   function removeProfile(id: string) {
     if (dirty() || deleting() !== id) return;
-    void save({ ...props.settings!.gameOffsets!()!, currentAvatarId: avatar, avatarId: id, removeAvatar: true }, true);
+    void save({ ...shared(), currentAvatarId: avatar, avatarId: id, removeAvatar: true }, true);
   }
 
   function startRename(id: string) {
@@ -508,7 +545,8 @@ function Editor(props: GameOffsetsSettingsProps & {
     if (action.pending() || epoch !== props.store.profileEpoch() || avatar !== props.avatarId) return false;
     const before = props.saved;
     const remaining = keepShared ? {
-      points: offsets().points, pointsEnabled: offsets().pointsEnabled, proportionsEnabled: offsets().proportionsEnabled,
+      ...(!offsets().avatarPoints && { points: offsets().points }),
+      pointsEnabled: offsets().pointsEnabled, proportionsEnabled: offsets().proportionsEnabled,
     } : null;
     notice.set(null);
     const ok = await action.run(() => props.settings!.setGameOffsets!(next, epoch));
@@ -558,7 +596,7 @@ function Editor(props: GameOffsetsSettingsProps & {
     );
     const scopeText = !avatar
       ? t("game-offsets-scope-general")
-      : !props.saved.avatarId
+      : !props.saved.avatarId && !offsets().avatarPoints
         ? t("game-offsets-scope-general-for-avatar", { id: avatarLabel(avatar) })
         : editingGeneral()
           ? t("game-offsets-scope-general-overridden", { id: avatarLabel(avatar) })
@@ -701,6 +739,18 @@ function Editor(props: GameOffsetsSettingsProps & {
               <Badge status="disconnected" label={t("settings-driver-status-badge-disabled")} />
             </If>
           </View>
+          <If when={avatar && !editingGeneral()}>
+            <Switch
+              size="sm"
+              testID="game-offsets-avatar-points"
+              label={t("game-offsets-avatar-points")}
+              class={activeSettingHighlight()?.label === t("game-offsets-avatar-points") ? "bg-primary/15 ring-1 ring-primary" : ""}
+              checked={!!offsets().avatarPoints}
+              disabled={blocked() || action.pending()}
+              onChange={({ checked }) => setAvatarPoints(checked)}
+            />
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("game-offsets-avatar-points-desc")}</Text>
+          </If>
           <View class="flex-row flex-wrap gap-1.5">
             <Each of={groups} key={(item) => item.id}>
               {(item) => (
@@ -796,11 +846,21 @@ function Editor(props: GameOffsetsSettingsProps & {
             <Each of={fields[section()]} key={(field) => field.key}>
               {(field) => {
                 const key = field().key;
-                if (key === "hipAnchor" || key === "ankleMode") {
+                if (key === "hipAnchor" || key === "chestAnchor" || key === "ankleMode") {
                   const id = `game-offsets-${field().id}`;
                   const description = signal<ViewRef | null>(null);
-                  const choices = key === "hipAnchor" ? ["legs", "pelvis", "waist"] : ["skeleton", "tracker"];
-                  const items = computed(() => choices.map((value) => ({ value, title: t(`${id}-${value}`) })));
+                  const choices = key === "hipAnchor" ? Object.keys(hipPositions)
+                    : key === "chestAnchor" ? Object.keys(chestRotations) : ["skeleton", "tracker"];
+                  const selected = computed(() => {
+                    const value = offsets()[key];
+                    return typeof value === "number" ? "custom" : value;
+                  });
+                  const items = computed(() => {
+                    const presets = choices.map((value) => ({ value, title: t(`${id}-${value}`) }));
+                    return selected() === "custom"
+                      ? [...presets, { value: "custom", title: t("game-offsets-hip-anchor-custom"), disabled: true }]
+                      : presets;
+                  });
                   return (
                     <View class={`min-w-0 gap-1.5 ${activeSettingHighlight()?.label === t(id) ? "bg-primary/15 ring-1 ring-primary" : ""}`}>
                       <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(id)}</Text>
@@ -809,16 +869,37 @@ function Editor(props: GameOffsetsSettingsProps & {
                         class="w-full"
                         accessibilityLabel={t(id)}
                         accessibilityDescribedBy={description()}
-                        value={offsets()[key]}
+                        value={selected()}
                         items={items()}
                         disabled={action.pending()}
                         onChange={({ value }) => {
-                          if (value && choices.includes(value) && value !== offsets()[key]) patch({ [key]: value });
+                          if (!value || !choices.includes(value)) return;
+                          if (key === "chestAnchor") {
+                            const chestAnchor = value as GameProportions["chestAnchor"];
+                            patch({ chestAnchor, chestRotationPercent: chestRotations[chestAnchor] });
+                          } else patch({ [key]: value });
                         }}
                       />
                       <Text ref={(el) => description.set(el ?? null)} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
                         {t(`${id}-desc`)}
                       </Text>
+                      <If when={key === "hipAnchor"}>
+                        <ProportionSlider id="game-hip-position" label={t("game-offsets-hip-position")}
+                          unit="%" step={1} min={0} max={100} value={hipPosition()} disabled={action.pending()}
+                          onChange={(value) => patch({
+                            hipAnchor: value === 0 ? "legs" : value === 50 ? "pelvis" : value === 100 ? "waist" : value,
+                          })} />
+                      </If>
+                    </View>
+                  );
+                }
+                if (key === "chestRotationPercent") {
+                  return (
+                    <View class="min-w-0 gap-1">
+                      <ProportionSlider id="game-chest-rotation" label={t("game-offsets-chest-rotation")}
+                        unit="%" step={1} min={0} max={100} value={offsets().chestRotationPercent}
+                        disabled={action.pending()} onChange={(chestRotationPercent) => patch({ chestRotationPercent })} />
+                      <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("game-offsets-chest-rotation-desc")}</Text>
                     </View>
                   );
                 }
@@ -938,7 +1019,8 @@ function Editor(props: GameOffsetsSettingsProps & {
           hipAnchor: offsets().hipAnchor, ankleMode: offsets().ankleMode,
           ankleHeightCm: offsets().ankleHeightCm, ankleShiftCm: offsets().ankleShiftCm,
           legPercent: offsets().legPercent, torsoPercent: offsets().torsoPercent,
-          chestShiftCm: offsets().chestShiftCm,
+          chestShiftCm: offsets().chestShiftCm, chestAnchor: offsets().chestAnchor,
+          chestRotationPercent: offsets().chestRotationPercent,
           shoulderPercent: offsets().shoulderPercent, hipPercent: offsets().hipPercent,
           proportionsEnabled: offsets().proportionsEnabled, pointsEnabled: offsets().pointsEnabled,
           footAnchor: offsets().footAnchor,
@@ -1024,7 +1106,7 @@ function Editor(props: GameOffsetsSettingsProps & {
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="min-w-44 flex-1 flex-row flex-wrap items-center gap-1.5">
           <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">
-            {t(!avatar ? "game-offsets-no-avatar" : !props.saved.avatarId || editingGeneral() ? "game-offsets-general" : "game-offsets-avatar")}
+            {t(!avatar ? "game-offsets-no-avatar" : !offsets().avatarId ? "game-offsets-general" : "game-offsets-avatar")}
           </Text>
           <If when={avatar}>
             <View class="min-w-0 flex-row items-center gap-1">
@@ -1062,7 +1144,7 @@ function Editor(props: GameOffsetsSettingsProps & {
         <If when={props.saved.avatarId}>
           <Switch size="sm" testID="game-offsets-edit-general" label={t("game-offsets-edit-general")}
             checked={editingGeneral()} disabled={dirty() || action.pending()}
-            onChange={({ checked }) => { discard(); general.set(checked); }} />
+            onChange={({ checked }) => { discard(); linkOverrides.set({}); general.set(checked); }} />
         </If>
       </View>
       <If when={avatar && renaming() === avatar}>
@@ -1122,7 +1204,7 @@ function Editor(props: GameOffsetsSettingsProps & {
                   />
                 </If>
                 <Button size="sm" testID={`game-offsets-copy-${id()}`} label={t("game-offsets-copy")}
-                  disabled={blocked() || action.pending()} onPress={() => patch(profiles()![id()]!)} />
+                  disabled={blocked() || action.pending()} onPress={() => copyProportions(id())} />
                 <Button size="sm" testID={`game-offsets-delete-${id()}`} label={t("settings-profiles-delete")}
                   disabled={dirty() || action.pending()} onPress={() => { cancelRename(); deleting.set(id()); }} />
               </>}>

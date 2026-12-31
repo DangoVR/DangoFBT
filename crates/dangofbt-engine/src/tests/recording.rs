@@ -25,13 +25,14 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             offsets.points[0].forward.0 = 0.15;
             let edit = Command::SetGameOffsets { offsets, epoch };
             admit(&mut ring, 0, command(1, edit.clone()));
+            let mut custom = offsets;
+            custom.leg_percent = 106;
+            custom.avatar_points = true;
+            custom.points[7].forward.0 = -0.09;
             let avatar = Command::SetAvatarGameOffsets {
                 epoch,
                 avatar_id: "avtr_sensitive".into(),
-                offsets: dangofbt_domain::GameOffsets {
-                    leg_percent: 106,
-                    ..offsets
-                },
+                offsets: custom,
                 remove: false,
             };
             admit(&mut ring, 0, command(4, avatar.clone()));
@@ -47,16 +48,9 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
 
             assert!(!bytes.windows(14).any(|s| s == b"avtr_sensitive"));
             assert_eq!(restored.game_offsets().1, offsets);
-            assert_eq!(
-                restored
-                    .game_avatars()
-                    .0
-                    .values()
-                    .next()
-                    .unwrap()
-                    .leg_percent,
-                106
-            );
+            let profile = restored.game_avatars().0.values().next().unwrap();
+            assert_eq!(profile.proportions.leg_percent, 106);
+            assert_eq!(profile.points, Some(custom.points));
             admit(&mut ring, 1, command(2, edit));
             admit(&mut ring, 1, command(5, avatar));
             let reset = Command::SetGameOffsets {

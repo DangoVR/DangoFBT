@@ -493,9 +493,13 @@ const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-torso",
   "game-offsets-torso-length",
   "game-offsets-chest-shift",
+  "game-offsets-chest-anchor",
+  "game-offsets-chest-rotation",
   "game-offsets-shoulder-width",
   "game-offsets-hip-width",
   "game-offsets-hip-anchor",
+  "game-offsets-hip-position",
+  "game-offsets-avatar-points",
   "game-offsets-proportions-enabled",
   "game-offsets-points-enabled",
 ];

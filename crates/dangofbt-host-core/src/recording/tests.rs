@@ -106,7 +106,12 @@ fn record(path: &Path) -> PoseFrame {
         ring.admit(ms(2), e).unwrap();
     }
     core.advance(ring.seal(ms(2)), &mut live);
-    assert_eq!(core.game_avatars().0[PRIVATE_AVATAR].leg_percent, 104);
+    assert_eq!(
+        core.game_avatars().0[PRIVATE_AVATAR]
+            .proportions
+            .leg_percent,
+        104
+    );
     let mut writer = TakeWriter::new(
         File::create_new(path).unwrap(),
         core.recording_checkpoint(),

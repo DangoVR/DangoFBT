@@ -627,15 +627,38 @@ pub enum HipOutputAnchor {
     Legs,
     Pelvis,
     Waist,
+    Custom(u8),
 }
 
 impl HipOutputAnchor {
+    #[must_use]
+    pub const fn from_percent(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Legs),
+            50 => Some(Self::Pelvis),
+            100 => Some(Self::Waist),
+            1..=49 | 51..=99 => Some(Self::Custom(value)),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn percent(self) -> u8 {
+        match self {
+            Self::Legs => 0,
+            Self::Pelvis => 50,
+            Self::Waist => 100,
+            Self::Custom(value) => value,
+        }
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Legs => "legs",
             Self::Pelvis => "pelvis",
             Self::Waist => "waist",
+            Self::Custom(_) => "custom",
         }
     }
 
@@ -645,6 +668,35 @@ impl HipOutputAnchor {
             "legs" => Some(Self::Legs),
             "pelvis" => Some(Self::Pelvis),
             "waist" => Some(Self::Waist),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
+pub enum ChestOutputAnchor {
+    #[default]
+    Upper,
+    Center,
+    Lower,
+}
+
+impl ChestOutputAnchor {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Upper => "upper",
+            Self::Center => "center",
+            Self::Lower => "lower",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "upper" => Some(Self::Upper),
+            "center" => Some(Self::Center),
+            "lower" => Some(Self::Lower),
             _ => None,
         }
     }
@@ -676,7 +728,19 @@ impl AnkleOffsetMode {
     }
 }
 
-/// Avatar-specific proportions and output references. Switches and binding offsets stay global.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GameAvatar {
+    pub proportions: GameProportions,
+    pub points: Option<[BindingOffset; GAME_OFFSET_BONES.len()]>,
+}
+
+impl GameAvatar {
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.proportions.is_valid() && self.points.as_ref().is_none_or(valid_game_points)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct GameProportions {
     pub arm_percent: u8,
@@ -691,6 +755,8 @@ pub struct GameProportions {
     pub hip_percent: u8,
     pub hip_anchor: HipOutputAnchor,
     pub ankle_mode: AnkleOffsetMode,
+    pub chest_anchor: ChestOutputAnchor,
+    pub chest_rotation_percent: u8,
 }
 
 #[derive(bincode::Encode, bincode::Decode)]
@@ -747,6 +813,8 @@ impl GameProportions {
         scale.contains(&self.arm_percent)
             && scale.contains(&self.shoulder_percent)
             && scale.contains(&self.hip_percent)
+            && self.hip_anchor.percent() <= 100
+            && self.chest_rotation_percent <= 100
             && (GameOffsets::MIN_LEG_PERCENT..=GameOffsets::MAX_LEG_PERCENT)
                 .contains(&self.leg_percent)
             && (GameOffsets::MIN_TORSO_PERCENT..=GameOffsets::MAX_TORSO_PERCENT)
@@ -866,10 +934,14 @@ pub struct GameOffsets {
     pub ankle_shift: Metres,
     pub ankle_mode: AnkleOffsetMode,
     pub hip_anchor: HipOutputAnchor,
+    pub chest_anchor: ChestOutputAnchor,
+    pub chest_rotation_percent: u8,
     /// Positive shifts transfer length from waist to chest.
     pub chest_shift: Metres,
     pub proportions_enabled: bool,
     pub points_enabled: bool,
+    /// SetAvatarGameOffsets writes the full point set to this avatar instead of global settings.
+    pub avatar_points: bool,
     pub foot_anchor: FootOutputAnchor,
     pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
 }
@@ -889,9 +961,12 @@ impl Default for GameOffsets {
             ankle_shift: Metres(0.0),
             ankle_mode: AnkleOffsetMode::Skeleton,
             hip_anchor: HipOutputAnchor::Legs,
+            chest_anchor: ChestOutputAnchor::Upper,
+            chest_rotation_percent: 0,
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
+            avatar_points: false,
             foot_anchor: FootOutputAnchor::Ankle,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
         }
@@ -923,6 +998,8 @@ impl GameOffsets {
             hip_percent: self.hip_percent,
             hip_anchor: self.hip_anchor,
             ankle_mode: self.ankle_mode,
+            chest_anchor: self.chest_anchor,
+            chest_rotation_percent: self.chest_rotation_percent,
         }
     }
 
@@ -941,19 +1018,23 @@ impl GameOffsets {
             hip_percent: p.hip_percent,
             hip_anchor: p.hip_anchor,
             ankle_mode: p.ankle_mode,
+            chest_anchor: p.chest_anchor,
+            chest_rotation_percent: p.chest_rotation_percent,
             ..self
         }
     }
 
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        let limit = Self::LIMIT_CM / 100.0;
-        self.proportions().is_valid()
-            && self
-                .points
-                .iter()
-                .all(|p| p.up.0.abs() <= limit && p.forward.0.abs() <= limit)
+        self.proportions().is_valid() && valid_game_points(&self.points)
     }
+}
+
+fn valid_game_points(points: &[BindingOffset; GAME_OFFSET_BONES.len()]) -> bool {
+    let limit = GameOffsets::LIMIT_CM / 100.0;
+    points
+        .iter()
+        .all(|p| p.up.0.abs() <= limit && p.forward.0.abs() <= limit)
 }
 
 fn encode_foot_anchor(anchor: FootOutputAnchor) -> u8 {
@@ -983,36 +1064,52 @@ impl bincode::Encode for GameOffsets {
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.hip_anchor != HipOutputAnchor::Legs || self.ankle_mode != AnkleOffsetMode::Skeleton
+        let tag = if self.avatar_points
+            || self.chest_anchor != ChestOutputAnchor::Upper
+            || self.chest_rotation_percent != 0
+            || matches!(self.hip_anchor, HipOutputAnchor::Custom(_))
         {
-            (
-                7_u8,
-                self.enabled,
-                self.proportions(),
-                self.proportions_enabled,
-                self.points_enabled,
-                encode_foot_anchor(self.foot_anchor),
-            )
-                .encode(encoder)?;
+            Some(8_u8)
+        } else if self.hip_anchor != HipOutputAnchor::Legs
+            || self.ankle_mode != AnkleOffsetMode::Skeleton
+        {
+            Some(7)
         } else if self.torso_percent != 100
             || self.ankle_height.0 != 0.0
             || self.ankle_shift.0 != 0.0
         {
+            Some(6)
+        } else {
+            None
+        };
+        if let Some(tag) = tag {
             (
-                6_u8,
+                tag,
                 self.enabled,
+                self.arm_percent,
+                self.elbow_shift,
+                self.leg_percent,
+                self.knee_shift,
+                self.ankle_height,
+                self.ankle_shift,
+                self.torso_percent,
+                self.chest_shift,
+                self.shoulder_percent,
+                self.hip_percent,
+            )
+                .encode(encoder)?;
+            if tag >= 7 {
+                (self.hip_anchor, self.ankle_mode).encode(encoder)?;
+            }
+            if tag == 8 {
                 (
-                    self.arm_percent,
-                    self.elbow_shift,
-                    self.leg_percent,
-                    self.knee_shift,
-                    self.ankle_height,
-                    self.ankle_shift,
-                    self.torso_percent,
-                    self.chest_shift,
-                    self.shoulder_percent,
-                    self.hip_percent,
-                ),
+                    self.chest_anchor,
+                    self.chest_rotation_percent,
+                    self.avatar_points,
+                )
+                    .encode(encoder)?;
+            }
+            (
                 self.proportions_enabled,
                 self.points_enabled,
                 encode_foot_anchor(self.foot_anchor),
@@ -1109,39 +1206,44 @@ impl<C> bincode::Decode<C> for GameOffsets {
                 offsets = offsets.with_proportions(proportions.into());
                 offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
             }
-            6 => {
-                let anchor_tag: u8;
+            tag @ 6..=8 => {
                 (
                     offsets.enabled,
+                    offsets.arm_percent,
+                    offsets.elbow_shift,
+                    offsets.leg_percent,
+                    offsets.knee_shift,
+                    offsets.ankle_height,
+                    offsets.ankle_shift,
+                    offsets.torso_percent,
+                    offsets.chest_shift,
+                    offsets.shoulder_percent,
+                    offsets.hip_percent,
+                ) = bincode::Decode::decode(decoder)?;
+                if tag >= 7 {
+                    (offsets.hip_anchor, offsets.ankle_mode) = bincode::Decode::decode(decoder)?;
+                    if let HipOutputAnchor::Custom(value) = offsets.hip_anchor
+                        && (tag == 7 || value > 100)
+                    {
+                        return Err(bincode::error::DecodeError::Other("invalid hip anchor"));
+                    }
+                }
+                if tag == 8 {
                     (
-                        offsets.arm_percent,
-                        offsets.elbow_shift,
-                        offsets.leg_percent,
-                        offsets.knee_shift,
-                        offsets.ankle_height,
-                        offsets.ankle_shift,
-                        offsets.torso_percent,
-                        offsets.chest_shift,
-                        offsets.shoulder_percent,
-                        offsets.hip_percent,
-                    ),
-                    offsets.proportions_enabled,
-                    offsets.points_enabled,
-                    anchor_tag,
-                ) = bincode::Decode::decode(decoder)?;
-                offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
-            }
-            7 => {
-                let proportions: GameProportions;
+                        offsets.chest_anchor,
+                        offsets.chest_rotation_percent,
+                        offsets.avatar_points,
+                    ) = bincode::Decode::decode(decoder)?;
+                    if offsets.chest_rotation_percent > 100 {
+                        return Err(bincode::error::DecodeError::Other("invalid chest rotation"));
+                    }
+                }
                 let anchor_tag: u8;
                 (
-                    offsets.enabled,
-                    proportions,
                     offsets.proportions_enabled,
                     offsets.points_enabled,
                     anchor_tag,
                 ) = bincode::Decode::decode(decoder)?;
-                offsets = offsets.with_proportions(proportions);
                 offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
             }
             tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),

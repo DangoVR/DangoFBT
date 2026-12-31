@@ -458,6 +458,66 @@ mod tests {
     }
 
     #[test]
+    fn torso_bindings_follow_blended_axes_without_moving_either_skeleton() {
+        use dangofbt_domain::{ChestOutputAnchor, HipOutputAnchor, Metres};
+
+        let mut pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: None,
+        };
+        let yaw = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        for (bone, y, rotation) in [
+            (Bone::UpperChest, 1.5, Rotation::IDENTITY),
+            (Bone::LowerChest, 1.4, yaw),
+            (Bone::UpperWaist, 1.3, Rotation::IDENTITY),
+            (Bone::LowerWaist, 1.2, yaw),
+            (Bone::Hip, 1.1, Rotation::IDENTITY),
+        ] {
+            pose.bones[bone.index()] = BoneState::new(
+                Point::new(0.0, y, 0.0),
+                Point::new(0.0, y - 0.1, 0.0),
+                rotation,
+            );
+        }
+        let layers = Layers {
+            game: true,
+            bindings: true,
+            ..Default::default()
+        };
+        let mut offsets = GameOffsets {
+            hip_anchor: HipOutputAnchor::Custom(75),
+            chest_anchor: ChestOutputAnchor::Lower,
+            chest_rotation_percent: 50,
+            ..Default::default()
+        };
+        offsets.points[0].forward = Metres(0.1);
+        offsets.points[5].forward = Metres(0.1);
+        let mut frame = BodyFrame::default();
+        let meta = FallbackFrameMeta::default();
+        layers.project(&mut frame, &pose, &meta, &offsets);
+        assert_eq!(frame.bindings[0], [0, 1000, 0]);
+        assert_eq!(frame.bindings[5], [0, 1400, 0]);
+        let physical = frame.segments.clone();
+        let game = frame.game.clone();
+
+        offsets.enabled = true;
+        layers.project(&mut frame, &pose, &meta, &offsets);
+        assert_eq!(frame.bindings[0], [-38, 1125, -92]);
+        assert_eq!(frame.bindings[5], [-71, 1300, -71]);
+        assert_eq!(frame.segments, physical);
+        assert_eq!(frame.game, game);
+
+        offsets.proportions_enabled = false;
+        layers.project(&mut frame, &pose, &meta, &offsets);
+        assert_eq!(frame.bindings[0], [0, 1000, -100]);
+        assert_eq!(frame.bindings[5], [0, 1400, -100]);
+    }
+
+    #[test]
     fn bindings_layer_places_feet_at_selected_anchor_even_when_offsets_disabled() {
         use dangofbt_domain::{
             AnkleOffsetMode, BindingOffset, FootOutputAnchor, HipOutputAnchor, Metres,

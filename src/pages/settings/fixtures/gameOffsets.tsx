@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { createEngineStore, createRouter, type RouteId } from "../../../store";
 import { GameOffsetsSettings } from "../GameOffsetsSettings";
-import type { GameOffsetEdit, GameOffsets, GameProportions, SettingsBackend } from "../settingsBackend";
+import type { GameAvatar, GameOffsetEdit, GameOffsets, SettingsBackend } from "../settingsBackend";
 
 mount(() => {
   const resets = signal<string[]>([]);
@@ -26,11 +26,11 @@ mount(() => {
   const neutral = {
     legPercent: 100, torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
     ankleHeightCm: 0, ankleShiftCm: 0,
-    hipAnchor: "legs" as const, ankleMode: "skeleton" as const,
+    hipAnchor: "legs" as const, chestAnchor: "upper" as const, chestRotationPercent: 0, ankleMode: "skeleton" as const,
   };
   const avatar = signal<string | null>(null);
   const modesRead = signal(false);
-  const avatars = signal<Record<string, GameProportions>>({});
+  const avatars = signal<Record<string, GameAvatar>>({});
   const avatarNames = signal<Record<string, string>>({});
   host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
@@ -122,7 +122,8 @@ mount(() => {
     },
     async setGameOffsets(offsets, epoch) {
       if (reject) throw new Error("internal error");
-      const { avatarId, removeAvatar, currentAvatarId, enabled, proportionsEnabled, pointsEnabled, footAnchor, points, ...body } = offsets;
+      const { avatarId, avatarPoints, removeAvatar, currentAvatarId, enabled, proportionsEnabled, pointsEnabled, footAnchor, points, ...body } = offsets;
+      if (avatarPoints && !avatarId) throw new Error("Missing avatar");
       if (currentAvatarId !== avatar()) throw new Error("Avatar changed");
       writes.set([...writes(), JSON.stringify({ epoch, ...offsets })]);
       preview.set(null);
@@ -132,10 +133,10 @@ mount(() => {
       }
       const map = { ...avatars() };
       if (removeAvatar) delete map[avatarId];
-      else map[avatarId] = body;
+      else map[avatarId] = avatarPoints ? { ...body, points } : body;
       batch(() => {
         avatars.set(map);
-        saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, footAnchor, points });
+        saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, footAnchor, points: avatarPoints ? saved().points : points });
       });
     },
     routing,

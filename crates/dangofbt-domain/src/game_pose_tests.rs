@@ -155,6 +155,24 @@ fn hip_references_follow_the_bent_game_spine_without_moving_the_legs() {
             .rotate_vector(Vector::Y)
             .scale(0.03 * f32::from(torso_percent) / 100.0);
         near(waist.tail.distance(hip.head + half_span), 0.0);
+        let mut previous = hip.tail;
+        for percent in 0..=100 {
+            p.hip_anchor = HipOutputAnchor::from_percent(percent).unwrap();
+            let reference = pose.output_reference(&bones, 0, p);
+            let above = f32::from(percent.saturating_sub(50)) / 50.0;
+            let below = f32::from(50_u8.saturating_sub(percent)) / 50.0;
+            let target = hip.head + (hip.tail - hip.head).scale(below) + half_span.scale(above);
+            near(reference.tail.distance(target), 0.0);
+            assert!(reference.tail.distance(previous) < 0.0012);
+            previous = reference.tail;
+            near(
+                reference
+                    .rotation
+                    .rotate_vector(Vector::Z)
+                    .distance(pitch(-0.2 + 0.5 * above).rotate_vector(Vector::Z)),
+                0.0,
+            );
+        }
         for (rotation, angle) in [
             (waist.rotation, 0.3),
             (waist.geometric_orientation, 0.4),
@@ -177,6 +195,76 @@ fn hip_references_follow_the_bent_game_spine_without_moving_the_legs() {
     let waist = pose.output_reference(&bones, 0, p);
     assert_eq!(waist.tail, bones[Hip.index()].head);
     assert_eq!(waist.rotation, bones[Hip.index()].rotation);
+}
+
+#[test]
+fn chest_position_and_rotation_are_independent_on_physical_and_game_spines() {
+    let bones = rig([0.0, FRAC_PI_2, 0.4, 0.2], [[0.8, -0.7]; 2], 0.0);
+    let binding = BindingOffset {
+        up: Metres(0.03),
+        forward: Metres(0.15),
+    };
+    for torso_percent in [100, 112] {
+        let mut p = GameProportions {
+            torso_percent,
+            ..Default::default()
+        };
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let upper = pose.points[5].tail;
+        let span = Vector::new(0.0, 0.0, -0.12 * f32::from(torso_percent) / 100.0);
+        for (anchor, fraction) in [
+            (ChestOutputAnchor::Upper, 0.0),
+            (ChestOutputAnchor::Center, 0.5),
+            (ChestOutputAnchor::Lower, 1.0),
+        ] {
+            p.chest_anchor = anchor;
+            let target = upper + span.scale(fraction);
+            for weight in [0, 25, 50, 100] {
+                p.chest_rotation_percent = weight;
+                assert_eq!(game_pose(&bones, [None; 2], [FREE; 2], p), pose);
+                let chest = pose.output_reference(&bones, 5, p);
+                near(chest.tail.distance(target), 0.0);
+                let (sin, cos) = (FRAC_PI_2 * f32::from(weight) / 100.0).sin_cos();
+                let offset = Vector::new(0.0, 0.03 * cos + 0.15 * sin, 0.03 * sin - 0.15 * cos);
+                near(binding.position(&chest).distance(target + offset), 0.0);
+                for rotation in [chest.geometric_orientation, chest.output_orientation] {
+                    near(
+                        rotation
+                            .rotate_vector(Vector::Y)
+                            .distance(Vector::new(0.0, cos, sin)),
+                        0.0,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chest_rotation_follows_the_solved_lower_segment_and_ignores_missing_input() {
+    let mut bones = rig([0.2, 0.7, 0.3, 0.2], [[0.8, -0.7]; 2], 0.0);
+    let p = GameProportions {
+        chest_anchor: ChestOutputAnchor::Lower,
+        chest_rotation_percent: 100,
+        ..Default::default()
+    };
+    let mut pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+    let mut spine = [pose.points[5].tail; 6];
+    spine[2] = spine[1] + Vector::Y.scale(-0.12);
+    pose.spine = Some(spine);
+    let chest = pose.output_reference(&bones, 5, p);
+    assert_eq!(chest.tail, spine[2]);
+    near(
+        chest.rotation.rotate_vector(Vector::Y).distance(Vector::Y),
+        0.0,
+    );
+
+    bones[LowerChest.index()] = BoneState::DEFAULT;
+    for torso_percent in [100, 112] {
+        let p = GameProportions { torso_percent, ..p };
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+        assert_eq!(pose.output_reference(&bones, 5, p), pose.points[5]);
+    }
 }
 
 #[test]

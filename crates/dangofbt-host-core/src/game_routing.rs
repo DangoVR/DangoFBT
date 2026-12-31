@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    AnkleOffsetMode, BONE_COUNT, BindingOffset, Bone, BoneState, CommandError, FallbackFrameMeta,
-    FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
-    GameSupport, GameWrist, HipOutputAnchor, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER,
-    ROUTE_VRCHAT, Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
+    AnkleOffsetMode, BONE_COUNT, BindingOffset, Bone, BoneState, ChestOutputAnchor, CommandError,
+    FallbackFrameMeta, FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameAvatar,
+    GameOffsets, GameProportions, GameSupport, GameWrist, HipOutputAnchor, PoseFrame, PoseTime,
+    ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT, Revision, Rotation, RoutingOutput, TrackerKey,
+    Vector, WorldSpace, game_pose,
 };
 
 const MAX_GAP: Duration = Duration::from_millis(100);
@@ -153,10 +154,10 @@ pub struct GameRouting {
 #[derive(Debug, Default)]
 pub struct GameRoutingState {
     saved: GameRouting,
-    avatars: BTreeMap<String, GameProportions>,
+    avatars: BTreeMap<String, GameAvatar>,
     pub avatar_info: bool,
     active_avatar_id: Option<String>,
-    selected: Option<GameProportions>,
+    selected: Option<GameAvatar>,
     draft: Option<GameOffsets>,
     history: LimbHistory,
 }
@@ -213,7 +214,10 @@ impl GameRoutingState {
         GameRouting {
             epoch: self.saved.epoch,
             offsets: self.draft.unwrap_or_else(|| match self.selected {
-                Some(value) => self.saved.offsets.with_proportions(value),
+                Some(avatar) => GameOffsets {
+                    points: avatar.points.unwrap_or(self.saved.offsets.points),
+                    ..self.saved.offsets.with_proportions(avatar.proportions)
+                },
                 None => self.saved.offsets,
             }),
         }
@@ -223,7 +227,7 @@ impl GameRoutingState {
     pub fn sync(
         &mut self,
         (epoch, offsets): (ProfileEpoch, GameOffsets),
-        (avatars, avatar_info): (&BTreeMap<String, GameProportions>, bool),
+        (avatars, avatar_info): (&BTreeMap<String, GameAvatar>, bool),
     ) -> bool {
         let previous = self.effective();
         let saved = GameRouting { epoch, offsets };
@@ -541,7 +545,12 @@ impl LimbHistory {
                 Bone::Hip => {
                     pose.spine.is_some() || proportions.hip_anchor != HipOutputAnchor::Legs
                 }
-                _ => pose.spine.is_some(),
+                Bone::UpperChest => {
+                    pose.spine.is_some()
+                        || proportions.chest_anchor != ChestOutputAnchor::Upper
+                        || proportions.chest_rotation_percent != 0
+                }
+                _ => false,
             });
         } else {
             self.points = GAME_OFFSET_BONES.map(|bone| frame.bones[bone.index()]);
@@ -923,10 +932,13 @@ mod tests {
             ankle_shift: Metres(0.02),
             ..Default::default()
         };
-        let avatar = GameProportions {
-            hip_anchor: HipOutputAnchor::Waist,
-            ankle_mode: AnkleOffsetMode::Tracker,
-            ..saved.proportions()
+        let avatar = GameAvatar {
+            proportions: GameProportions {
+                hip_anchor: HipOutputAnchor::Waist,
+                ankle_mode: AnkleOffsetMode::Tracker,
+                ..saved.proportions()
+            },
+            points: None,
         };
         let avatars = BTreeMap::from([("avatar".to_owned(), avatar)]);
         let mut state = GameRoutingState::default();
@@ -977,6 +989,63 @@ mod tests {
                 let shin = physical.bones[Bone::LeftLowerLeg.index()];
                 let expected = physical.bones[foot].head + shin.rotation.rotate_vector(shift);
                 assert!(driver[foot].tail.distance(expected) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn chest_only_references_differentiate_routed_output_and_reset_on_change() {
+        let mut state = GameRoutingState::default();
+        let mut routes = [0; BONE_COUNT];
+        let chest = Bone::UpperChest.index();
+        routes[chest] = ROUTE_DRIVER | ROUTE_VRCHAT;
+        let meta = FallbackFrameMeta::default();
+        let mut offsets = GameOffsets {
+            enabled: true,
+            points_enabled: false,
+            chest_anchor: ChestOutputAnchor::Center,
+            ..Default::default()
+        };
+        for sequence in 1..=5 {
+            if sequence == 3 {
+                offsets.chest_anchor = ChestOutputAnchor::Upper;
+                offsets.chest_rotation_percent = 50;
+            } else if sequence == 5 {
+                offsets.proportions_enabled = false;
+            }
+            let mut physical = standing(sequence, 0.01 * sequence as f32);
+            physical.bones[chest].linear_velocity = Vector::Y;
+            physical.bones[chest].angular_velocity = Vector::Z;
+            let lower = &mut physical.bones[Bone::LowerChest.index()];
+            *lower = BoneState::new(
+                lower.head,
+                lower.tail,
+                Rotation::from_axis_angle(Vector::X, 0.02 * sequence as f32),
+            );
+            state.sync((physical.profile_epoch, offsets), (&BTreeMap::new(), false));
+            for output in [RoutingOutput::Driver, RoutingOutput::VrChat] {
+                let mut frame = physical;
+                let key = state.effective().frame_key(&physical, &meta);
+                state.map_frame(&mut frame, &routes, output, key);
+                let point = frame.bones[chest];
+                if sequence == 5 {
+                    assert_eq!(point, physical.bones[chest]);
+                    continue;
+                }
+                let y = if sequence <= 2 { 1.35 } else { 1.4 };
+                assert!((point.tail.0[1] - y).abs() < 1e-6);
+                let linear = if sequence % 2 == 0 {
+                    Vector::X
+                } else {
+                    Vector::ZERO
+                };
+                let angular = if sequence == 4 {
+                    Vector::X
+                } else {
+                    Vector::ZERO
+                };
+                assert!((point.linear_velocity - linear).length() < 1e-5);
+                assert!((point.angular_velocity - angular).length() < 1e-4);
             }
         }
     }

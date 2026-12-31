@@ -912,7 +912,9 @@ fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
     assert_eq!(user.game_offsets.proportions(), general);
     assert_eq!(user.game_offsets.points, offsets.points);
     assert!(!user.game_offsets.points_enabled);
-    assert_eq!(user.game_avatars["avtr_a"], offsets.proportions());
+    let profile = user.game_avatars["avtr_a"];
+    assert_eq!(profile.proportions, offsets.proportions());
+    assert_eq!(profile.points, None);
     let mut rig = Rig::restart(&out);
     rig.core
         .register_user_profile("other".into(), Default::default());
@@ -921,7 +923,7 @@ fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
     let stale = rig.advance(3, [command(1, avatar(true))]);
     assert_eq!(reply(&stale, 1), Err(CommandError::StaleEpoch));
     rig.edit(4, Command::SwitchUserProfile("default".into()));
-    assert_eq!(rig.core.game_avatars().0["avtr_a"], offsets.proportions());
+    assert_eq!(rig.core.game_avatars().0["avtr_a"], profile);
     let out = rig.edit(
         5,
         Command::SetAvatarGameOffsets {
@@ -934,6 +936,65 @@ fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
     assert!(saved(&out).user().game_avatars.is_empty());
     assert_eq!(rig.core.game_offsets().1, offsets.with_proportions(general));
     assert_eq!(rig.core.skeleton_proportions(), physical);
+}
+
+#[test]
+fn game_avatar_points_override_and_revert_without_replacing_shared_points() {
+    let mut rig = Rig::new();
+    let (epoch, mut shared) = rig.core.game_offsets();
+    shared.points[0].up = Metres(0.04);
+    rig.edit(
+        0,
+        Command::SetGameOffsets {
+            offsets: shared,
+            epoch,
+        },
+    );
+
+    let mut custom = shared;
+    custom.enabled = true;
+    custom.proportions_enabled = false;
+    custom.foot_anchor = dangofbt_domain::FootOutputAnchor::Instep;
+    custom.avatar_points = true;
+    custom.points[0].up = Metres(-0.05);
+    custom.points[7].forward = Metres(0.12);
+    let invalid = Command::SetGameOffsets {
+        offsets: custom,
+        epoch,
+    };
+    let out = rig.advance(1, [command(1, invalid)]);
+    assert!(matches!(reply(&out, 1), Err(CommandError::Precondition(_))));
+    assert_eq!(rig.core.game_offsets().1, shared);
+
+    let avatar = |offsets, remove| Command::SetAvatarGameOffsets {
+        epoch,
+        avatar_id: "avtr_a".into(),
+        offsets,
+        remove,
+    };
+    let out = rig.edit(2, avatar(custom, false));
+    let mut rig = Rig::restart(&out);
+    shared.enabled = true;
+    shared.proportions_enabled = false;
+    shared.foot_anchor = custom.foot_anchor;
+    assert_eq!(rig.core.game_offsets().1, shared);
+    assert_eq!(
+        rig.core.game_avatars().0["avtr_a"].points,
+        Some(custom.points)
+    );
+
+    custom.points_enabled = false;
+    rig.edit(3, avatar(custom, false));
+    shared.points_enabled = false;
+    assert_eq!(rig.core.game_offsets().1, shared);
+    rig.edit(4, avatar(shared, false));
+    assert_eq!(rig.core.game_avatars().0["avtr_a"].points, None);
+    assert_eq!(rig.core.game_offsets().1, shared);
+
+    rig.edit(5, avatar(custom, false));
+    let out = rig.edit(6, avatar(custom, true));
+    assert!(saved(&out).user().game_avatars.is_empty());
+    assert_eq!(saved(&out).user().game_offsets, shared);
 }
 
 #[test]

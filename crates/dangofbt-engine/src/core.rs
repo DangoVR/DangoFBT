@@ -342,7 +342,7 @@ impl TrackingCore {
     pub fn game_avatars(
         &self,
     ) -> (
-        &std::collections::BTreeMap<String, dangofbt_domain::GameProportions>,
+        &std::collections::BTreeMap<String, dangofbt_domain::GameAvatar>,
         bool,
     ) {
         self.world.game_avatars()

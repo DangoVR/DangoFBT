@@ -1,5 +1,6 @@
 import { computed, effect, gpuView, linkedSignal, nativeComponent, platform, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "dangofbt-viewport-nshm";
+import type { GameOffsets } from "../pages/settings/settingsBackend";
 import type { Bone, Translate } from "../store/types";
 
 export type GuideMotion =
@@ -40,26 +41,10 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   scene: "skeleton" | "imu";
   replay?: boolean;
   replaySide?: "a" | "b";
-  gamePoint?: {
+  gamePoint?: Omit<GameOffsets, "enabled"> & {
     bone: Bone;
-    points: readonly { up: number; forward: number }[];
     view: "live" | "front" | "side" | "lift" | "bend" | "reach";
     detail: boolean;
-    armPercent: number;
-    elbowShiftCm: number;
-    kneeShiftCm: number;
-    ankleMode?: "skeleton" | "tracker";
-    ankleHeightCm?: number;
-    ankleShiftCm?: number;
-    legPercent: number;
-    torsoPercent?: number;
-    chestShiftCm: number;
-    shoulderPercent: number;
-    hipPercent: number;
-    hipAnchor?: "legs" | "pelvis" | "waist";
-    proportionsEnabled: boolean;
-    pointsEnabled: boolean;
-    footAnchor?: "instep" | "ankle" | "classic";
   };
   onGamePick?: (index: number) => void;
   onArmStatus?: (status: readonly ArmStatus[]) => void;

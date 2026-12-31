@@ -19,7 +19,7 @@ const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
   ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
-  footAnchor: "ankle", hipAnchor: "legs", ankleMode: "skeleton",
+  footAnchor: "ankle", hipAnchor: "legs", chestAnchor: "upper", chestRotationPercent: 0, ankleMode: "skeleton",
 };
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
@@ -327,6 +327,40 @@ test("hip and ankle choices preview, reset by section and stay with their avatar
   expect(app.shows(message("hip-anchor-waist"))).toBe(true);
 });
 
+test("hip position follows presets and chest rotation stays adjustable after selecting a reference", async () => {
+  const app = await open(fixture, { ...options, height: 1900 });
+  const choose = async (id: string, value: string) => {
+    await app.press(`id:game-offsets-${id}`);
+    await app.press(`role:option[${NativeI18n.format("en", `game-offsets-${id}-${value}`)}]`);
+  };
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-torso");
+  expect(app.enabled("id:game-hip-position-less")).toBe(false);
+  await choose("chest-anchor", "center");
+  expect(preview(app.texts())).toMatchObject({ chestAnchor: "center", chestRotationPercent: 50 });
+  await app.press("id:game-chest-rotation-less");
+  await choose("hip-anchor", "pelvis");
+  await app.press("id:game-hip-position-more");
+  expect(app.shows(message("hip-anchor-custom"))).toBe(true);
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: 51, chestAnchor: "center", chestRotationPercent: 49 });
+  await app.press("id:game-hip-position-less");
+  expect(preview(app.texts()).hipAnchor).toBe("pelvis");
+  await app.press("id:game-hip-position-less");
+  await choose("hip-anchor", "waist");
+  expect(app.enabled("id:game-hip-position-more")).toBe(false);
+  await choose("chest-anchor", "lower");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "waist", chestAnchor: "lower", chestRotationPercent: 100 });
+  await app.press("id:game-hip-position-less");
+  await app.press("id:game-chest-rotation-less");
+  await app.press(apply);
+  expect(writes(app.texts())[1]).toMatchObject({ hipAnchor: 99, chestAnchor: "lower", chestRotationPercent: 99 });
+  await app.press("id:game-torso-reset");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "legs", chestAnchor: "upper", chestRotationPercent: 0 });
+  await app.press("id:game-offsets-cancel");
+  expect(app.shows(message("hip-anchor-custom"))).toBe(true);
+  expect(app.shows(message("chest-anchor-lower"))).toBe(true);
+});
+
 test("saving muted hip and ankle choices only prompts for calibration when proportions resume", async () => {
   const app = await open(fixture, { ...options, height: 1600 });
   await app.press("id:game-offsets-enabled");
@@ -555,6 +589,84 @@ test("avatar-only save leaves shared edits pending and general editing keeps the
   await app.host.send("avatar", "avtr_a");
   await app.press("id:game-offsets-arm");
   expect(app.texts()).toContain("101%");
+});
+
+test("avatar points isolate the first save, shared switches, general edits and removal", async () => {
+  const app = await open(fixture, { ...options, height: 1700 });
+  const local = "id:game-offsets-avatar-points";
+  const general = "id:game-offsets-edit-general";
+  expect(app.shows(local)).toBe(false);
+  await app.press("id:game-offsets-enabled");
+  await app.host.send("avatar", "avtr_a");
+  await app.press(local);
+  await app.clear(up);
+  await app.type(up, "5");
+  expect(preview(app.texts())).toMatchObject({ avatarId: "avtr_a", avatarPoints: true });
+  await app.press(points);
+  await app.press("id:game-offsets-avatar-save");
+  const saved = writes(app.texts())[1];
+  expect(saved).toMatchObject({ avatarId: "avtr_a", avatarPoints: true, pointsEnabled: true });
+  expect(saved.points[0].up).toBe(5);
+  expect(preview(app.texts())).toMatchObject({ avatarPoints: true, pointsEnabled: false });
+  await app.press("id:game-offsets-cancel");
+  await app.press(general);
+  expect(app.shows(local)).toBe(false);
+  expect(app.value(up)).toBe("0");
+  await app.clear(up);
+  await app.type(up, "2");
+  await app.press(apply);
+  expect(writes(app.texts())[2].avatarId).toBe(undefined);
+  await app.press(general);
+  expect(app.value(up)).toBe("5");
+  await app.press(local);
+  expect(app.value(up)).toBe("2");
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${NativeI18n.format("en", "game-offsets-foot-anchor-classic")}]`);
+  expect(preview(app.texts()).points[0].up).toBe(2);
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-cancel");
+  expect(app.value(up)).toBe("5");
+  await app.host.send("avatar", "avtr_b");
+  expect(app.value(up)).toBe("2");
+  expect(app.shows(message("foot-anchor-classic"))).toBe(true);
+  await app.host.send("avatar", "avtr_a");
+  expect(app.value(up)).toBe("5");
+  await app.press(local);
+  await app.press(apply);
+  await app.host.send("avatar", "avtr_b");
+  await app.clear(up);
+  await app.type(up, "4");
+  await app.press(apply);
+  await app.host.send("avatar", "avtr_a");
+  expect(app.value(up)).toBe("4");
+});
+
+test("applying independent points directly targets the avatar and copying proportions excludes its points", async () => {
+  const app = await open(fixture, { ...options, height: 1700 });
+  await app.host.send("avatar", "avtr_a");
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-avatar-points");
+  await app.clear(up);
+  await app.type(up, "7");
+  await app.press("id:game-offsets-torso");
+  await app.press("id:game-hip-position-more");
+  await app.press(apply);
+  expect(writes(app.texts())[1]).toMatchObject({ avatarId: "avtr_a", avatarPoints: true, hipAnchor: 1 });
+  await app.host.send("avatar", "avtr_b");
+  await app.press("id:game-offsets-profiles");
+  await app.press("id:game-offsets-copy-avtr_a");
+  expect(preview(app.texts()).hipAnchor).toBe(1);
+  expect(preview(app.texts()).points[0].up).toBe(0);
+  await app.press(apply);
+  await app.host.send("avatar", "avtr_a");
+  expect(app.value(up)).toBe("7");
+  await app.press("id:game-offsets-avatar-points");
+  await app.clear(up);
+  await app.type(up, "3");
+  await app.press("id:game-offsets-avatar-save");
+  expect(preview(app.texts()).points[0].up).toBe(3);
+  await app.press("id:game-offsets-cancel");
+  expect(app.value(up)).toBe("0");
 });
 
 test("copying from an inactive avatar changes the draft only and deleting it requires confirmation", async () => {

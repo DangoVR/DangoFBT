@@ -866,7 +866,7 @@ fn osc_number(arg: &OscArg) -> Option<f32> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use dangofbt_domain::{GameOffsets, GameProportions, Metres};
+    use dangofbt_domain::{GameAvatar, GameOffsets, Metres};
     use dangofbt_protocol::osc;
 
     use super::*;
@@ -1278,8 +1278,8 @@ mod tests {
             ..Default::default()
         };
         saved_offsets.points[6].forward = Metres(0.04);
-        let mut avatars = BTreeMap::from([("avtr_A".to_owned(), GameProportions::default())]);
-        let sync = |epoch, avatars: &BTreeMap<String, GameProportions>| {
+        let mut avatars = BTreeMap::from([("avtr_A".to_owned(), GameAvatar::default())]);
+        let sync = |epoch, avatars: &BTreeMap<String, GameAvatar>| {
             game_routing
                 .lock()
                 .unwrap()
@@ -1307,7 +1307,12 @@ mod tests {
             .unwrap();
         sync(saved_epoch, &avatars);
         assert_eq!(effective(saved_epoch), draft);
-        avatars.get_mut("avtr_A").unwrap().arm_percent = 115;
+        let mut points = saved_offsets.points;
+        points[6].forward = Metres(-0.03);
+        avatars.get_mut("avtr_A").unwrap().points = Some(points);
+        sync(saved_epoch, &avatars);
+        assert_eq!(effective(saved_epoch).points, points);
+        avatars.get_mut("avtr_A").unwrap().proportions.arm_percent = 115;
         let next = ProfileEpoch(saved_epoch.0 + 1);
         sync(next, &avatars);
         assert_eq!(effective(next).arm_percent, 115);
@@ -1323,6 +1328,7 @@ mod tests {
         assert!(output_availability.vrchat_osc_output_active());
         osc.recover_avatar(|_| Some("avtr_A".into()));
         assert_eq!(effective(next).arm_percent, 115);
+        assert_eq!(effective(next).points, points);
         osc.reset(false, false);
         assert!(!output_availability.vrchat_osc_output_active());
         assert_eq!(effective(next), saved_offsets);
