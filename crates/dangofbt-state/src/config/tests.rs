@@ -646,6 +646,34 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
 }
 
 #[test]
+fn tracker_action_defaults_enable_only_yaw_after_one_second() {
+    let actions = SettingsProfile::default().tracker_action_config();
+    assert!(actions.yaw.enabled);
+    assert_eq!(actions.yaw.delay_secs, 1.0);
+    assert!(!actions.full.enabled);
+    assert!(!actions.mounting.enabled);
+}
+
+#[test]
+fn tracker_action_defaults_fill_only_missing_profile_fields() {
+    let settings = SettingsProfile::from_json(
+        r#"{"trackerActionConfig":{
+            "yawResetAction":{"enabled":false,"delay":0.2},
+            "fullResetAction":{"enabled":true},
+            "mountingResetAction":{"enabled":true}
+        }}"#,
+    )
+    .unwrap();
+    let actions = settings.tracker_action_config();
+    assert!(!actions.yaw.enabled);
+    assert_eq!(actions.yaw.delay_secs, 0.2);
+    assert!(actions.full.enabled);
+    assert_eq!(actions.full.delay_secs, 1.4);
+    assert!(actions.mounting.enabled);
+    assert_eq!(actions.mounting.delay_secs, 1.0);
+}
+
+#[test]
 fn recording_keeps_motion_fields_without_free_form_profile_data() {
     let mut settings = SettingsProfile::from_json(r#"{
         "secret": {"login": "secret"},

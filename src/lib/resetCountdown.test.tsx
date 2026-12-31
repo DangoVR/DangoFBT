@@ -168,7 +168,6 @@ test("On-screen Full Reset runs 3s and Yaw Reset runs 2s regardless of tracker t
   await app.press("id:reset-full");
   expect(app.enabled("id:reset-yaw")).toBe(true);
 
-  // Yaw Reset ignores default yawResetDelaySeconds (0.2s) and runs a 2s countdown (2s -> 1s) before completing at 2s.
   await app.press("id:reset-yaw");
   expect(app.shows("id:reset-yaw >> text:2s")).toBe(true);
   await app.clock!.runFor(1_000);

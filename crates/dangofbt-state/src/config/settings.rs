@@ -49,9 +49,9 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
     "driverConfig": {"enabled":true,"trackerOutput":true,"sendVelocity":false,"keepOutputOnExit":false,"controllerTrackingFallback":false,"controllerTrackingFallbackPoseDeadzone":0.2,"controllerTrackingFallbackInterpolation":true,"controllerTrackingFallbackInterpolationRange":0.5},
     "trackerActionConfig": {
-        "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
-        "fullResetAction":{"enabled":true,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},
-        "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
+        "yawResetAction":{"enabled":true,"delay":1.0,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
+        "fullResetAction":{"enabled":false,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},
+        "mountingResetAction":{"enabled":false,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
     "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":0.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
@@ -196,9 +196,9 @@ impl SettingsProfile {
             .unwrap_or(1)
             .clamp(1, 20) as usize;
         TrackerActionConfig {
-            yaw: self.tracker_action_entry("yawResetAction", 0.2, 2),
-            full: self.tracker_action_entry("fullResetAction", 1.4, 3),
-            mounting: self.tracker_action_entry("mountingResetAction", 1.0, 3),
+            yaw: self.tracker_action_entry("yawResetAction", true, 1.0, 2),
+            full: self.tracker_action_entry("fullResetAction", false, 1.4, 3),
+            mounting: self.tracker_action_entry("mountingResetAction", false, 1.0, 3),
             taps_trackers_over_threshold: threshold,
         }
     }
@@ -206,6 +206,7 @@ impl SettingsProfile {
     fn tracker_action_entry(
         &self,
         section_key: &str,
+        default_enabled: bool,
         default_delay: f32,
         default_taps: u8,
     ) -> TrackerActionEntry {
@@ -216,7 +217,7 @@ impl SettingsProfile {
         let enabled = section
             .get("enabled")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(default_enabled);
         let delay_secs = section
             .get("delay")
             .and_then(Value::as_f32)

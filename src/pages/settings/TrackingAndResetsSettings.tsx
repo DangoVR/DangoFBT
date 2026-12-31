@@ -364,7 +364,7 @@ const ACTION_ROWS: readonly ActionRowSpec[] = [
     methodKey: "tapYawResetMethod",
     tapsKey: "tapYawResetTaps",
     delayKey: "yawResetDelaySeconds",
-    defaults: { enabled: true, bodyPart: "UPPER_CHEST", method: "BOTH", taps: 2, delay: 0.2 },
+    defaults: { enabled: true, bodyPart: "UPPER_CHEST", method: "BOTH", taps: 2, delay: 1.0 },
   },
   {
     id: "fullReset",
@@ -374,7 +374,7 @@ const ACTION_ROWS: readonly ActionRowSpec[] = [
     methodKey: "tapFullResetMethod",
     tapsKey: "tapFullResetTaps",
     delayKey: "fullResetDelaySeconds",
-    defaults: { enabled: true, bodyPart: "LEFT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.4 },
+    defaults: { enabled: false, bodyPart: "LEFT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.4 },
   },
   {
     id: "mountingReset",
@@ -384,7 +384,7 @@ const ACTION_ROWS: readonly ActionRowSpec[] = [
     methodKey: "tapMountingResetMethod",
     tapsKey: "tapMountingResetTaps",
     delayKey: "mountingResetDelaySeconds",
-    defaults: { enabled: true, bodyPart: "RIGHT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.0 },
+    defaults: { enabled: false, bodyPart: "RIGHT_UPPER_LEG", method: "BOTH", taps: 3, delay: 1.0 },
   },
 ];
 
