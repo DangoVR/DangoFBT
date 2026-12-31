@@ -5,9 +5,13 @@
 #       Run `nsh check` on official extensions and the starter plugin template.
 #
 #   scripts/build-extensions.sh --key <secret> --cert <cert> [--root <pub>] [--out <dir>]
+#                               [--app-version <version>] [--build <build>]
 #       Build and sign `.nshpkg` packages for every official extension under
 #       `extensions/` via `nsh publish --extension --app .`, and verify each
 #       package with `nsh verify --root <pub>` when `--root` is provided.
+#       When `--app-version` / `--build` are provided, they override the version
+#       and build from each extension's `nsh.json` (used by release pipelines so
+#       Main/Beta/Stable bundled extensions match the release's monotonic build).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,9 +30,13 @@ key_path=""
 cert_path=""
 root_path=""
 out_dir="${REPO_ROOT}/dist/extensions"
+app_version=""
+has_app_version=0
+build_num=""
+has_build_num=0
 
 usage() {
-  sed -n '2,12p' "$0"
+  sed -n '2,14p' "$0"
 }
 
 resolve_abs() {
@@ -61,6 +69,18 @@ while [[ $# -gt 0 ]]; do
       out_dir="$(resolve_abs "$2")"
       shift 2
       ;;
+    --app-version)
+      [[ $# -ge 2 ]] || { echo "missing value for --app-version" >&2; exit 2; }
+      app_version="$2"
+      has_app_version=1
+      shift 2
+      ;;
+    --build)
+      [[ $# -ge 2 ]] || { echo "missing value for --build" >&2; exit 2; }
+      build_num="$2"
+      has_build_num=1
+      shift 2
+      ;;
     -h | --help)
       usage
       exit 0
@@ -87,6 +107,20 @@ if [[ "$run_check" -eq 0 && "$run_publish" -eq 0 ]]; then
   exit 2
 fi
 
+if [[ "$has_app_version" -eq 1 ]]; then
+  if [[ -z "$app_version" || "$app_version" =~ [[:space:]] || "$app_version" == -* ]]; then
+    echo "invalid --app-version: $app_version" >&2
+    exit 2
+  fi
+fi
+
+if [[ "$has_build_num" -eq 1 ]]; then
+  if [[ ! "$build_num" =~ ^[1-9][0-9]{0,4}$ ]] || (( 10#$build_num > 65535 )); then
+    echo "invalid --build (expected integer 1..65535): $build_num" >&2
+    exit 2
+  fi
+fi
+
 cd "$REPO_ROOT"
 
 if [[ "$run_check" -eq 1 ]]; then
@@ -98,15 +132,23 @@ fi
 
 if [[ "$run_publish" -eq 1 ]]; then
   mkdir -p "$out_dir"
+  publish_args=(
+    --extension
+    --app "$REPO_ROOT"
+    --key "$key_path"
+    --cert "$cert_path"
+  )
+  if [[ "$has_app_version" -eq 1 ]]; then
+    publish_args+=(--app-version "$app_version")
+  fi
+  if [[ "$has_build_num" -eq 1 ]]; then
+    publish_args+=(--build "$build_num")
+  fi
   for ext in "${OFFICIAL_EXTENSIONS[@]}"; do
     ext_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["id"])' "${ext}/nsh.json")"
     pkg="${out_dir}/${ext_id}.nshpkg"
     printf '\n== nsh publish --extension %s -> %s ==\n' "$ext" "$pkg"
-    nsh publish --extension --app "$REPO_ROOT" \
-      --key "$key_path" \
-      --cert "$cert_path" \
-      -o "$pkg" \
-      "$ext"
+    nsh publish "${publish_args[@]}" -o "$pkg" "$ext"
     if [[ -n "$root_path" ]]; then
       printf '== nsh verify %s ==\n' "$pkg"
       nsh verify "$pkg" --root "$root_path"

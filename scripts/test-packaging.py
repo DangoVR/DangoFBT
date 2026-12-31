@@ -971,6 +971,67 @@ esac
             f"expected build-extensions.sh to fail with unrelated --root:\n{wrong_root_res.stdout}\n{wrong_root_res.stderr}",
         )
 
+        # Verify --app-version and --build override the manifest values in signed packages.
+        stamped_out = self.tmp / "ext-out-stamped"
+        stamped_res = subprocess.run(
+            [
+                str(build_extensions_sh),
+                "--key",
+                str(keys_dir / "release.secret"),
+                "--cert",
+                str(keys_dir / "release.cert"),
+                "--root",
+                str(keys_dir / "root.pub"),
+                "--app-version",
+                "26.12.0-main.99",
+                "--build",
+                "99",
+                "--out",
+                str(stamped_out),
+            ],
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(stamped_res.returncode, 0, stamped_res.stderr + stamped_res.stdout)
+        for ext_id in ("dev.dangovr.dangofbt.slimenrf", "dev.dangovr.dangofbt.slimenrf.devtools"):
+            pkg = stamped_out / f"{ext_id}.nshpkg"
+            verify_stamped = subprocess.run(
+                ["nsh", "verify", str(pkg), "--root", str(keys_dir / "root.pub")],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(verify_stamped.returncode, 0, verify_stamped.stderr + verify_stamped.stdout)
+            self.assertIn("26.12.0-main.99 (build 99),", verify_stamped.stdout)
+
+        for bad_flags in (
+            ["--build", ""],
+            ["--build", "0"],
+            ["--build", "65536"],
+            ["--build", "18446744073709551617"],
+            ["--build", "not-a-num"],
+            ["--app-version", ""],
+            ["--app-version", "-bad"],
+            ["--app-version", "bad version"],
+        ):
+            bad_res = subprocess.run(
+                [
+                    str(build_extensions_sh),
+                    "--key",
+                    str(keys_dir / "release.secret"),
+                    "--cert",
+                    str(keys_dir / "release.cert"),
+                    *bad_flags,
+                    "--out",
+                    str(self.tmp / "ext-out-bad"),
+                ],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(bad_res.returncode, 2, f"expected exit 2 for {bad_flags}: {bad_res.stderr}")
+
     def test_managed_linux_formats_exclude_standalone_inventory_and_preserve_canonical_id(self) -> None:
         expected_build = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))["build"]
         for fmt in ("deb", "rpm", "appimage", "flatpak"):

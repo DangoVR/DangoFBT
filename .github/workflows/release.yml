@@ -1421,6 +1421,9 @@ jobs:
 
       - name: Build ephemerally signed official extensions (optional)
         if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          BUILD_NUM: ${{ needs.validate.outputs.build }}
         run: |
           set -euo pipefail
           eph_dir="$RUNNER_TEMP/ephemeral-ext-keys"
@@ -1440,6 +1443,8 @@ jobs:
             --key "$eph_dir/ext-rel.secret" \
             --cert "$eph_dir/ext-rel.cert" \
             --root "$eph_dir/ext-root.pub" \
+            --app-version "$VERSION" \
+            --build "$BUILD_NUM" \
             --out dist-extensions
 
       - name: Upload unsigned .nshpkg package staging artifact
