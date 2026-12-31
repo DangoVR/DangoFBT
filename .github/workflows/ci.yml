@@ -78,6 +78,14 @@ jobs:
           python3 -m unittest scripts/test-packaging.py
           python3 -m unittest scripts/test_ci_trim_cargo_cache.py
 
+      - name: Run iPadOS DriverKit protocol C++20 tests
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d "${RUNNER_TEMP}/dangofbt-hid.XXXXXX")"
+          trap 'rm -rf "$test_dir"' EXIT
+          g++ -std=c++20 -Wall -Wextra -Werror ios/tests/ProtocolTests.cpp -o "$test_dir/protocol"
+          "$test_dir/protocol"
+
   # ============================================================================
   # Linux: clippy, unit/GPU/NSH tests + unsigned tar.gz & headless server
   # Caches huacnlee/cargo shared-deps only; PRs restore read-only, main saves.
@@ -243,6 +251,7 @@ jobs:
             nsh test crates/dangofbt-overlay/ui
 
       - name: Package unsigned Linux tar.gz, headless server & inspect archive
+        if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
         run: |
           set -euo pipefail
           export DANGOFBT_BUILD_GIT_SHA="$(git rev-parse HEAD)"
@@ -266,6 +275,7 @@ jobs:
           scripts/package-server.sh --out dist/ci-linux
 
       - name: Upload unsigned Linux CI artifacts
+        if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-linux-x86_64
@@ -275,11 +285,19 @@ jobs:
 
       - name: Trim post-build shared-deps cache before saving (main only)
         if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
+        env:
+          SKIP_PACKAGING: ${{ github.repository == 'DangoVR/DangoFBT' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DANGOFBT_MAIN_PREVIEWS == 'true' }}
         run: |
+          drop_profiles="describe"
+          max_mib="2800"
+          if [ "$SKIP_PACKAGING" = "true" ]; then
+            drop_profiles="describe,release"
+            max_mib="2000"
+          fi
           python3 scripts/ci-trim-cargo-cache.py \
             --subdir shared-deps \
-            --drop-profiles describe \
-            --max-targets-mib 2800 \
+            --drop-profiles "$drop_profiles" \
+            --max-targets-mib "$max_mib" \
             --build-start-epoch "$CI_BUILD_START_EPOCH"
 
       - name: Save huacnlee/cargo shared-deps cache (Linux, main only)
@@ -386,6 +404,7 @@ jobs:
             huacnlee-cargo-windows-v2-
 
       - name: Ensure Inno Setup 6 is installed
+        if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -457,7 +476,16 @@ jobs:
           cargo.exe test --locked -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip captures_live_dangofbt_client --skip live_room_view_matches_raw_head
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run Windows installer & packaging helper unit tests (main preview fast path)
+        if: github.repository == 'DangoVR/DangoFBT' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DANGOFBT_MAIN_PREVIEWS == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\test-windows-installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package unsigned Windows ZIP + Setup, test driver/installer, and inspect
+        if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
@@ -494,6 +522,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload unsigned Windows CI artifacts
+        if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-windows-x86_64
@@ -504,11 +533,15 @@ jobs:
       - name: Trim post-build shared-deps cache before saving (main only)
         if: github.ref == 'refs/heads/main' && steps.cache-cargo.outputs.cache-hit != 'true'
         shell: pwsh
+        env:
+          SKIP_PACKAGING: ${{ github.repository == 'DangoVR/DangoFBT' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DANGOFBT_MAIN_PREVIEWS == 'true' }}
         run: |
+          $dropProfiles = if ($env:SKIP_PACKAGING -eq "true") { "describe,release" } else { "describe" }
+          $maxMib = if ($env:SKIP_PACKAGING -eq "true") { "2000" } else { "2800" }
           python scripts/ci-trim-cargo-cache.py `
             --subdir shared-deps `
-            --drop-profiles describe `
-            --max-targets-mib 2800 `
+            --drop-profiles $dropProfiles `
+            --max-targets-mib $maxMib `
             --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
 
       - name: Save huacnlee/cargo shared-deps cache (Windows, main only)
@@ -527,6 +560,7 @@ jobs:
   # ============================================================================
   android:
     name: Package Android APK (${{ matrix.abi }}, debug-signed)
+    if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -619,6 +653,7 @@ jobs:
           key: huacnlee-cargo-android-${{ matrix.abi }}-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             huacnlee-cargo-android-${{ matrix.abi }}-v2-
+            huacnlee-cargo-android-release-v2-
 
       - name: Ensure Android SDK platform 37 is installed
         shell: powershell
@@ -727,6 +762,7 @@ jobs:
   # ============================================================================
   macos:
     name: Package macOS arm64 (ad-hoc, cross-compiled on macos-15-intel)
+    if: github.repository != 'DangoVR/DangoFBT' || github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.DANGOFBT_MAIN_PREVIEWS != 'true'
     runs-on: macos-15-intel
     timeout-minutes: 55
     steps:
@@ -896,9 +932,12 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           prefixes = (
               "huacnlee-cargo-linux-v2-",
+              "huacnlee-cargo-linux-release-v2-",
               "huacnlee-cargo-windows-v2-",
+              "huacnlee-cargo-windows-release-v2-",
               "huacnlee-cargo-android-arm64-v8a-v2-",
               "huacnlee-cargo-android-x86_64-v2-",
+              "huacnlee-cargo-android-release-v2-",
               "huacnlee-cargo-macos-v2-",
           )
 
@@ -922,13 +961,16 @@ jobs:
                   cid = old["id"]
                   sz = int(old.get("size_in_bytes", 0))
                   print(f"Deleting superseded cache {cid}: {old['key']} ({sz / 1048576:.1f} MiB compressed)")
-                  subprocess.run(
+                  res = subprocess.run(
                       ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
                       check=False,
                       stdout=subprocess.DEVNULL,
                   )
-                  deleted += 1
-                  freed_bytes += sz
+                  if res.returncode == 0:
+                      deleted += 1
+                      freed_bytes += sz
+                  else:
+                      print(f"Warning: failed to delete cache {cid}: {old['key']} (exit {res.returncode})")
 
           remaining = list_caches()
           total_mib = sum(int(c.get("size_in_bytes", 0)) for c in remaining) / 1048576

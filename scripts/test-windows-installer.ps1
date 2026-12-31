@@ -205,16 +205,6 @@ Assert-Condition (-not (Test-PublisherMatchesLeafCertificate -Subject 'CN=Unrela
 
 # 2d. Updater config allowHttp rule and manifest without updater block.
 $validKey = [Convert]::ToBase64String([byte[]](0..31))
-$noUpdaterManifest = [PSCustomObject]@{
-    id      = "dev.dangovr.dangofbt"
-    name    = "DangoFBT"
-    version = "26.12.0-beta.2"
-    build   = 2
-}
-$noUpdaterResult = Build-UpdaterConfigJson -Manifest $noUpdaterManifest -BuildNumber 2 -RequireAppUpdater $false
-Assert-Condition ($null -eq $noUpdaterResult) "Manifest without updater block must succeed and return null when updater not required"
-
-# 2d-i. Nightly channel URL default injection, manifest preservation, env override, blank fallback, and rejection.
 $savedNightlyEnv = $env:DANGOFBT_UPDATER_NIGHTLY_URL
 $savedBetaEnv = $env:DANGOFBT_UPDATER_BETA_URL
 $savedStableEnv = $env:DANGOFBT_UPDATER_URL
@@ -225,6 +215,16 @@ try {
     Remove-Item Env:DANGOFBT_UPDATER_URL -ErrorAction SilentlyContinue
     Remove-Item Env:DANGOFBT_UPDATER_PUBLIC_KEY -ErrorAction SilentlyContinue
 
+    $noUpdaterManifest = [PSCustomObject]@{
+        id      = "dev.dangovr.dangofbt"
+        name    = "DangoFBT"
+        version = "26.12.0-beta.2"
+        build   = 2
+    }
+    $noUpdaterResult = Build-UpdaterConfigJson -Manifest $noUpdaterManifest -BuildNumber 2 -RequireAppUpdater $false
+    Assert-Condition ($null -eq $noUpdaterResult) "Manifest without updater block must succeed and return null when updater not required"
+
+    # 2d-i. Nightly channel URL default injection, manifest preservation, env override, blank fallback, and rejection.
     $defaultChannelsManifest = [PSCustomObject]@{
         id      = "dev.dangovr.dangofbt"
         name    = "DangoFBT"
@@ -262,51 +262,53 @@ try {
 
     $env:DANGOFBT_UPDATER_NIGHTLY_URL = "http://insecure.example/nightly/latest.json"
     Assert-Throws { Build-UpdaterConfigJson -Manifest $customNightlyManifest -BuildNumber 2 -RequireAppUpdater $true } "Insecure non-loopback nightly URL must fail"
+    Remove-Item Env:DANGOFBT_UPDATER_NIGHTLY_URL -ErrorAction SilentlyContinue
+
+    $badAllowHttpManifest = [PSCustomObject]@{
+        id      = "dev.dangovr.dangofbt"
+        name    = "DangoFBT"
+        version = "26.12.0-beta.2"
+        build   = 2
+        updater = [PSCustomObject]@{
+            publicKey = $validKey
+            allowHttp = $true
+        }
+    }
+    Assert-Throws { Build-UpdaterConfigJson -Manifest $badAllowHttpManifest -BuildNumber 2 -RequireAppUpdater $true } "allowHttp without source=runtime must fail"
+    foreach ($nonBool in @("false", "true", 1, 0, $null)) {
+        $badBoolManifest = [PSCustomObject]@{
+            id      = "dev.dangovr.dangofbt"
+            name    = "DangoFBT"
+            version = "26.12.0-beta.2"
+            build   = 2
+            updater = [PSCustomObject]@{
+                publicKey = $validKey
+                source    = "runtime"
+                allowHttp = $nonBool
+            }
+        }
+        Assert-Throws { Build-UpdaterConfigJson -Manifest $badBoolManifest -BuildNumber 2 -RequireAppUpdater $true } "Non-boolean updater.allowHttp ($nonBool) must fail"
+        $badPkgBoolManifest = [PSCustomObject]@{
+            id      = "dev.dangovr.dangofbt"
+            name    = "DangoFBT"
+            version = "26.12.0-beta.2"
+            build   = 2
+            updater = [PSCustomObject]@{
+                publicKey = $validKey
+                packages  = [PSCustomObject]@{
+                    roots     = @($validKey)
+                    source    = "runtime"
+                    allowHttp = $nonBool
+                }
+            }
+        }
+        Assert-Throws { Build-UpdaterConfigJson -Manifest $badPkgBoolManifest -BuildNumber 2 -RequireAppUpdater $true } "Non-boolean packages.allowHttp ($nonBool) must fail"
+    }
 } finally {
     if ($null -eq $savedNightlyEnv) { Remove-Item Env:DANGOFBT_UPDATER_NIGHTLY_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_NIGHTLY_URL = $savedNightlyEnv }
     if ($null -eq $savedBetaEnv) { Remove-Item Env:DANGOFBT_UPDATER_BETA_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_BETA_URL = $savedBetaEnv }
     if ($null -eq $savedStableEnv) { Remove-Item Env:DANGOFBT_UPDATER_URL -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_URL = $savedStableEnv }
     if ($null -eq $savedKeyEnv) { Remove-Item Env:DANGOFBT_UPDATER_PUBLIC_KEY -ErrorAction SilentlyContinue } else { $env:DANGOFBT_UPDATER_PUBLIC_KEY = $savedKeyEnv }
-}
-$badAllowHttpManifest = [PSCustomObject]@{
-    id      = "dev.dangovr.dangofbt"
-    name    = "DangoFBT"
-    version = "26.12.0-beta.2"
-    build   = 2
-    updater = [PSCustomObject]@{
-        publicKey = $validKey
-        allowHttp = $true
-    }
-}
-Assert-Throws { Build-UpdaterConfigJson -Manifest $badAllowHttpManifest -BuildNumber 2 -RequireAppUpdater $true } "allowHttp without source=runtime must fail"
-foreach ($nonBool in @("false", "true", 1, 0, $null)) {
-    $badBoolManifest = [PSCustomObject]@{
-        id      = "dev.dangovr.dangofbt"
-        name    = "DangoFBT"
-        version = "26.12.0-beta.2"
-        build   = 2
-        updater = [PSCustomObject]@{
-            publicKey = $validKey
-            source    = "runtime"
-            allowHttp = $nonBool
-        }
-    }
-    Assert-Throws { Build-UpdaterConfigJson -Manifest $badBoolManifest -BuildNumber 2 -RequireAppUpdater $true } "Non-boolean updater.allowHttp ($nonBool) must fail"
-    $badPkgBoolManifest = [PSCustomObject]@{
-        id      = "dev.dangovr.dangofbt"
-        name    = "DangoFBT"
-        version = "26.12.0-beta.2"
-        build   = 2
-        updater = [PSCustomObject]@{
-            publicKey = $validKey
-            packages  = [PSCustomObject]@{
-                roots     = @($validKey)
-                source    = "runtime"
-                allowHttp = $nonBool
-            }
-        }
-    }
-    Assert-Throws { Build-UpdaterConfigJson -Manifest $badPkgBoolManifest -BuildNumber 2 -RequireAppUpdater $true } "Non-boolean packages.allowHttp ($nonBool) must fail"
 }
 
 $driverScriptSrc = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "steamvr-driver.ps1")).ProviderPath

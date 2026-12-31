@@ -189,7 +189,7 @@ jobs:
             esac
           fi
           if [[ -n "$CI_RUN_ID" ]]; then
-            [[ "$GITHUB_REPOSITORY" == DangoVR/DangoFBT && "$PREVIEWS" == true && "$CI_SHA" == "$commit_sha" ]]
+            [[ "$GITHUB_REPOSITORY" == DangoVR/DangoFBT && "${PREVIEWS,,}" == true && "$CI_SHA" == "$commit_sha" ]]
             channel=nightly
             source_args=(--ci-run-id "$CI_RUN_ID")
           else
@@ -430,12 +430,30 @@ jobs:
     if: needs.validate.outputs.version != '' && needs.validate.outputs.fast_ota != 'true'
     runs-on: windows-latest
     steps:
+      - name: Record build start timestamp
+        shell: pwsh
+        run: |
+          "CI_BUILD_START_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Checkout exact validated commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (Windows release)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-windows-release-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-windows-release-v2-
+            huacnlee-cargo-windows-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -510,17 +528,6 @@ jobs:
             throw "Unexpected NSH version: $verOut"
           }
 
-      - name: Restore huacnlee/cargo shared-deps cache (Windows, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-windows-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-windows-v2-
-
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh
         run: |
@@ -550,6 +557,12 @@ jobs:
           .\scripts\package-windows.ps1 -RequireInno -RequireUpdater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          .\scripts\test-windows-driver.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\scripts\test-windows-installer.ps1 -RunLiveSetup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $stage = "dist\windows-unsigned"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item -LiteralPath ".nsh\out\DangoFBT" -Destination (Join-Path $stage "DangoFBT") -Recurse -Force
@@ -569,18 +582,54 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Trim post-build shared-deps cache before saving (Windows release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/ci-trim-cargo-cache.py `
+            --subdir shared-deps `
+            --drop-profiles describe,debug `
+            --max-targets-mib 1600 `
+            --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
+
+      - name: Save huacnlee/cargo shared-deps cache (Windows release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
   build-linux:
     name: Build Linux x86_64 (tar.gz + optional Flatpak)
     needs: [validate]
     if: needs.validate.outputs.version != '' && needs.validate.outputs.fast_ota != 'true'
     runs-on: ubuntu-24.04
     steps:
+      - name: Record build start timestamp
+        run: echo "CI_BUILD_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout exact validated commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (Linux release)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-release-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-release-v2-
+            huacnlee-cargo-linux-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -677,17 +726,6 @@ jobs:
               ;;
           esac
 
-      - name: Restore huacnlee/cargo shared-deps cache (Linux, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-linux-v2-
-
       - name: Build dangofbt-release for local Linux archive inspection
         run: cargo build --locked --release --manifest-path tools/dangofbt-release/Cargo.toml
 
@@ -753,18 +791,52 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Trim post-build shared-deps cache before saving (Linux release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/ci-trim-cargo-cache.py \
+            --subdir shared-deps \
+            --drop-profiles describe,debug \
+            --max-targets-mib 1600 \
+            --build-start-epoch "$CI_BUILD_START_EPOCH"
+
+      - name: Save huacnlee/cargo shared-deps cache (Linux release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
   build-macos:
     name: Build macOS arm64 (ad-hoc .app, cross-compiled on macos-15-intel)
     needs: [validate]
     if: needs.validate.outputs.version != '' && needs.validate.outputs.fast_ota != 'true' && (github.event_name == 'push' || inputs.build_macos)
     runs-on: macos-15-intel
     steps:
+      - name: Record build start timestamp
+        run: echo "CI_BUILD_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout exact validated commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (macOS)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'ext/dangofbt-devtools-nshm/Cargo.lock', 'ext/dangofbt-desktop-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-macos-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -847,16 +919,13 @@ jobs:
               ;;
           esac
 
-      - name: Restore huacnlee/cargo shared-deps cache (macOS, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-macos-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'ext/dangofbt-devtools-nshm/Cargo.lock', 'ext/dangofbt-desktop-nshm/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-macos-v2-
+      - name: Run iPadOS DriverKit protocol C++20 tests
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d "${RUNNER_TEMP}/dangofbt-hid.XXXXXX")"
+          trap 'rm -rf "$test_dir"' EXIT
+          xcrun clang++ -std=c++20 -Wall -Wextra -Werror ios/tests/ProtocolTests.cpp -o "$test_dir/protocol"
+          "$test_dir/protocol"
 
       - name: Build ad-hoc macOS .app archive
         env:
@@ -883,18 +952,55 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Trim post-build shared-deps cache before saving (macOS, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/ci-trim-cargo-cache.py \
+            --subdir shared-deps \
+            --drop-profiles describe,debug \
+            --max-targets-mib 2200 \
+            --build-start-epoch "$CI_BUILD_START_EPOCH"
+
+      - name: Save huacnlee/cargo shared-deps cache (macOS, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
   build-android:
     name: Build Android APK (unsigned)
     needs: [validate]
     if: needs.validate.outputs.version != '' && needs.validate.outputs.fast_ota != 'true' && (github.event_name == 'push' || inputs.build_android)
     runs-on: windows-latest
     steps:
+      - name: Record build start timestamp
+        shell: pwsh
+        run: |
+          "CI_BUILD_START_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Checkout exact validated commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (Android release)
+        id: cache-cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-android-release-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-android-release-v2-
+            huacnlee-cargo-android-arm64-v8a-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -969,17 +1075,6 @@ jobs:
           if ($verOut -notmatch "^nsh $([regex]::Escape($env:NSH_VERSION))\b") {
             throw "Unexpected NSH version: $verOut"
           }
-
-      - name: Restore huacnlee/cargo shared-deps cache (Android arm64-v8a baseline, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-android-arm64-v8a-v2-${{ hashFiles('Cargo.lock', 'ext/dangofbt-native/Cargo.lock', 'ext/dangofbt-viewport-nshm/Cargo.lock', 'ext/dangofbt-devices-nshm/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-android-arm64-v8a-v2-
 
       - name: Ensure Android SDK platform 37 and build-tools are installed
         shell: powershell
@@ -1067,6 +1162,26 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Trim post-build shared-deps cache before saving (Android release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/ci-trim-cargo-cache.py `
+            --subdir shared-deps `
+            --drop-profiles describe,debug `
+            --max-targets-mib 2200 `
+            --build-start-epoch "$($env:CI_BUILD_START_EPOCH)"
+
+      - name: Save huacnlee/cargo shared-deps cache (Android release, main only)
+        if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && steps.cache-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: ${{ steps.cache-cargo.outputs.cache-primary-key }}
+
   build-server:
     name: Build headless dangofbt-server (optional)
     needs: [validate]
@@ -1079,6 +1194,18 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (Linux release, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-release-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-release-v2-
+            huacnlee-cargo-linux-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1138,17 +1265,6 @@ jobs:
               ;;
           esac
 
-      - name: Restore huacnlee/cargo shared-deps cache (Linux, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-linux-v2-
-
       - name: Package headless server archive
         env:
           DANGOFBT_BUILD_GIT_SHA: ${{ needs.validate.outputs.commit_sha }}
@@ -1175,6 +1291,18 @@ jobs:
           ref: ${{ needs.validate.outputs.commit_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Restore huacnlee/cargo shared-deps cache (Linux release, read-only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/targets/shared-deps
+          key: huacnlee-cargo-linux-release-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            huacnlee-cargo-linux-release-v2-
+            huacnlee-cargo-linux-v2-
 
       - name: Apply validated release inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1260,17 +1388,6 @@ jobs:
               exit 1
               ;;
           esac
-
-      - name: Restore huacnlee/cargo shared-deps cache (Linux, read-only)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/targets/shared-deps
-          key: huacnlee-cargo-linux-v2-${{ hashFiles('Cargo.lock', 'ext/*/Cargo.lock', 'tools/dangofbt-release/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            huacnlee-cargo-linux-v2-
 
       - name: Build ephemerally signed app .nshpkg (re-signed in privileged stage-release)
         env:
@@ -3539,7 +3656,7 @@ jobs:
           if [[ "$advance_beta" == true || "$recover_beta_switch" == true ]]; then channels+=(beta); fi
 
           if [[ "$TARGET_CHANNEL" == nightly ]]; then
-            test "$PREVIEWS" = true
+            test "${PREVIEWS,,}" = true
           else
             python3 tools/dangofbt-release/release_plan.py require-current candidate/latest.json --owner-run-id "$OWNER_RUN_ID"
             python3 tools/dangofbt-release/release_page.py candidate --publish
@@ -3569,3 +3686,71 @@ jobs:
             live_verify_args+=(--package-root "$DANGOFBT_PKG_ROOT_PUBLIC_KEY")
           fi
           "$release_bin" "${live_verify_args[@]}"
+
+  prune-superseded-caches:
+    name: Prune superseded release caches
+    if: github.ref == 'refs/heads/main' && needs.validate.outputs.commit_sha == github.sha && needs.validate.outputs.fast_ota != 'true' && always()
+    needs: [validate, build-windows, build-linux, build-macos, build-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded main release lockfile caches & report compressed usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          prefixes = (
+              "huacnlee-cargo-linux-release-v2-",
+              "huacnlee-cargo-windows-release-v2-",
+              "huacnlee-cargo-android-release-v2-",
+              "huacnlee-cargo-macos-v2-",
+          )
+
+          def list_caches() -> list[dict]:
+              raw = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/caches?per_page=100", "--jq", ".actions_caches[] | @json"],
+                  text=True,
+              )
+              return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+          caches = list_caches()
+          deleted = 0
+          freed_bytes = 0
+          for prefix in prefixes:
+              matched = [
+                  c for c in caches
+                  if c.get("ref") == "refs/heads/main" and str(c.get("key", "")).startswith(prefix)
+              ]
+              matched.sort(key=lambda c: str(c.get("created_at", "")), reverse=True)
+              for old in matched[1:]:
+                  cid = old["id"]
+                  sz = int(old.get("size_in_bytes", 0))
+                  print(f"Deleting superseded cache {cid}: {old['key']} ({sz / 1048576:.1f} MiB compressed)")
+                  res = subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                      check=False,
+                      stdout=subprocess.DEVNULL,
+                  )
+                  if res.returncode == 0:
+                      deleted += 1
+                      freed_bytes += sz
+                  else:
+                      print(f"Warning: failed to delete cache {cid}: {old['key']} (exit {res.returncode})")
+
+          remaining = list_caches()
+          total_mib = sum(int(c.get("size_in_bytes", 0)) for c in remaining) / 1048576
+          print(
+              f"Release cache cleanup done: deleted {deleted} superseded entries ({freed_bytes / 1048576:.1f} MiB); "
+              f"repo total compressed cache: {total_mib:.1f} MiB / 10240.0 MiB ({total_mib / 10240.0 * 100:.1f}%)"
+          )
+          for c in sorted(remaining, key=lambda x: int(x.get("size_in_bytes", 0)), reverse=True):
+              print(f"  - {c['key']} [{c.get('ref')}]: {int(c.get('size_in_bytes', 0)) / 1048576:.1f} MiB")
+          PY
