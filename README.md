@@ -118,8 +118,10 @@ This Windows 11 comparison used **9 physical SlimeNRF trackers** instead of simu
 
 1. For Wi-Fi trackers, connect your computer or mobile device to the same network as the trackers and allow UDP `6969` for tracker data and `35903` for discovery. For SlimeNRF, plug in the USB receiver. Desktop and Android USB OTG support HID v2 and v3 receivers (`1209:7690`–`7693`, `4E76:D2xx`) and opt-in direct trackers (`1209:7692`). M-series iPadOS via USBDriverKit supports `1209:7690` and `1209:7692` (physical hardware is currently verified on v2 receivers; see the [iPadOS guide](docs/IPADOS.md)).
 2. Open DangoFBT and assign each tracker to a body part. To reuse an existing SlimeVR configuration, open **Settings → Advanced → Import from SlimeVR**, choose `vrconfig.yml` for v21 (standalone or Steam) or the folder containing `global.json` for v22, and import into a new profile to keep your current settings.
-3. Check your [height](#height-and-body-proportions), calibrate [tracker mounting](#step-mounting), and adjust your body proportions. Confirm that the preview moves on the same side as your body.
+3. Calibrate [tracker mounting](#step-mounting), choose gaming or motion capture, then check your [height and body proportions](#height-and-body-proportions). Confirm that the preview moves on the same side as your body.
 4. On Windows or Linux, follow the [SteamVR setup guide](docs/STEAMVR.md) to enable the bundled `dangofbt` driver. Run one tracker driver at a time. Before opening VRChat, verify output settings if you send poses over [VRChat OSC](docs/STEAMVR.md#using-vrchat-osc-with-steamvr). VMC applications use ports `39539` and `39540`.
+
+To add trackers or revisit a stage, go to **Settings → Advanced → Setup Wizard** and select **Open**. The wizard checks your connected devices and saved settings before suggesting where to resume. If it restores all your assignments, select **Assign** to review them.
 
 To use a receiver plugged into another computer or Android device, open **Settings → Remote receivers**. Start **Receive** on the tracking host, choose **Forward** on the USB device, and confirm that the codes match on both screens. See [HID forwarding](docs/HID_FORWARDING.md) for pairing links, network setup, and the headless relay.
 
@@ -145,6 +147,8 @@ In the preview, the yellow arrow points out of the tracker face and the cyan arr
 **Quick Step** estimates every direction from one stride even when uncertain. **Classic** uses the upstream SlimeVR displacement algorithm. DangoFBT retains the latest eight step logs as `step-*.tsv`. Replay a log with `cargo run -p dangofbt-host --example replay_step -- step-recording.tsv`.
 
 ## Height and body proportions
+
+Adjust your real measurements in **Height & legs**. Check standing height first. If your feet slide forward when you bend at the hips with straight legs, lower hip height. If they slide forward only when you squat, raise knee height. Measure arm span last. If your feet stay in place in the preview but the avatar does not match, use [Game offsets](docs/STEAMVR.md#adjust-virtual-tracker-positions) for that avatar.
 
 **Standing height** is the distance from the floor to the top of your head, and **Standing eye height** is the distance to your eyes. Enter either value or measure eye height with a headset and controller. DangoFBT shows an estimate until you enter a height. Editing **Standing height** when eye height is estimated scales your bone lengths proportionally while keeping custom ratios. Saving a manual or VR-measured **Standing eye height** scales the skeleton to match. When both values are stored, editing **Standing height** saves it for reference and you can choose **Scale from standing height** or **Scale from eye height** to rescale. You can also [measure individual segments in VR](docs/STEAMVR.md#check-your-skeleton-in-vr).
 
