@@ -161,9 +161,10 @@ Local and Actions publishers serialize feed changes through `promotion.json` on 
    - Beta: `YY.M.PATCH-beta.N` (`N >= 1`, continues increasing across month boundaries such as `26.12.0-beta.2` to `27.1.0-beta.3`, resets only after a stable release).
 2. Increment integer `build` in `nsh.json` (`1..=65535` for Windows `FILEVERSION`). With shared reservations, the source value is a minimum. Check the final build in the signed `latest.json`.
 3. Keep exact version agreement across `nsh.json` (`version` and every `ext/*` dependency, with `dependencies.<name>.version` set to `"=<version>"` for `dangofbt-native`, `dangofbt-viewport-nshm`, and `dangofbt-steamvr-nshm`), `nsh.lock`, root `Cargo.toml` (`[workspace.package].version`), root `Cargo.lock`, and each `ext/*/Cargo.toml` and `ext/*/Cargo.lock` (including declared sibling entries inside `ext/dangofbt-native/Cargo.lock`).
-4. Keep independent crates (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) on explicit string versions (never `version.workspace = true`), and bump them only when those crates or the driver change.
-5. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md`.
-6. Verify locally before tagging:
+4. Update `version` and integer `build` in `extensions/*/nsh.json` (`extensions/slimenrf-manager/nsh.json` and `extensions/slimenrf-devtools/nsh.json`) for every new Beta/Stable release (especially when official extensions changed or before publishing standalone extension OTA feeds). Release builds in `release.yml` automatically stamp bundled official `.nshpkg` packages with the release's `version` and `build` via `scripts/build-extensions.sh --app-version --build`, keeping Main previews and app releases aligned with the app's globally monotonic build ledger. Because NSH requires `new.build > installed.build` and standalone extension OTA publishes do not share the `release-builds` ledger automatically, coordinate standalone extension `build` numbers with app releases so bundled builds stay ahead of previously published standalone extension builds when new extension changes ship. Keep official extensions backward-compatible with their declared `extensions.api` (bump `extensions.api` if adding required host APIs so switching back to an older host remains safe).
+5. Keep independent crates (`crates/dangofbt-domain`, `crates/dangofbt-protocol`, `crates/dangofbt-openvr-driver`) on explicit string versions (never `version.workspace = true`), and bump them only when those crates or the driver change.
+6. Add matching `## [<version>] - YYYY-MM-DD` sections to both `CHANGELOG.md` and `CHANGELOG.zh.md`.
+7. Verify locally before tagging:
 
 ```sh
 # Set PREVIOUS_VERSION and PREVIOUS_BUILD to the latest live release on the target channel.
@@ -178,12 +179,12 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
   --require-notes
 ```
 
-7. Stage the signed candidate in one of two ways:
+8. Stage the signed candidate in one of two ways:
    - Push tag `v<version>`. This builds, signs after `release-sign` approval, stages `staged-release-candidate`, and creates a GitHub Draft Release without auto-promoting.
    - Run `workflow_dispatch` with `promote=true`. This pauses at `release-promote` approval after staging.
-8. Test the staged Windows Setup, Windows portable ZIP, and Linux `tar.gz` upgrade paths on isolated test installations, and run the [SteamVR release acceptance](#steamvr-release-acceptance) checks on each shipped SteamVR target.
-9. Check the draft against the candidate and the commit you reviewed. Leave it as a draft. Approval publishes the release and verifies its public tag and attachments before requesting the feed change. Publishing a GitHub release by itself does not change a feed.
-10. Promote the exact verified candidate **without rebuilding**:
+9. Test the staged Windows Setup, Windows portable ZIP, and Linux `tar.gz` upgrade paths on isolated test installations, and run the [SteamVR release acceptance](#steamvr-release-acceptance) checks on each shipped SteamVR target.
+10. Check the draft against the candidate and the commit you reviewed. Leave it as a draft. Approval publishes the release and verifies its public tag and attachments before requesting the feed change. Publishing a GitHub release by itself does not change a feed.
+11. Promote the exact verified candidate **without rebuilding**:
    - If you dispatched with `promote=true`, approve the waiting `release-promote` gate on that same run.
    - If you staged from a `v*` tag push or a `promote=false` run, dispatch `workflow_dispatch` with `channel=<beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. `promote-channel` downloads `staged-release-candidate` from that run, checks version and build progression, verifies anonymous HTTPS downloads of the files, and switches the channel. Stable can advance an older Beta feed with the same signed pair. Neither release changes Main.
 
