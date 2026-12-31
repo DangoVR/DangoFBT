@@ -365,13 +365,23 @@ fn read_bounded(
         })
 }
 
+fn deserialize_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SignedRelease {
     #[serde(flatten)]
     manifest: Manifest,
-    build: u64,
-    commit_sha: String,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    build: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    commit_sha: Option<String>,
     release_page: Option<String>,
 }
 
@@ -391,8 +401,8 @@ pub(super) struct Update {
     pub(super) version: String,
     pub(super) notes: Option<String>,
     pub(super) asset: Option<Asset>,
-    build: u64,
-    commit_sha: String,
+    build: Option<u64>,
+    commit_sha: Option<String>,
     release_page: Option<String>,
 }
 
@@ -423,13 +433,21 @@ impl SignedRelease {
         let version = Version::parse(&self.manifest.version)
             .map_err(|err| format!("invalid update version: {err}"))?;
         let current = Version::parse(running_version).map_err(|err| err.to_string())?;
-        if self.commit_sha.len() != 40
-            || !self.commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
+        if let Some(commit_sha) = &self.commit_sha {
+            if commit_sha.len() != 40 || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("invalid update commitSha".into());
+            }
+        } else if channel == "nightly" {
             return Err("invalid update commitSha".into());
         }
-        if !matches!(self.build, 1..=65535)
-            || !version.build.is_empty()
+        if let Some(build) = self.build {
+            if !matches!(build, 1..=65535) {
+                return Err("invalid release version or build".into());
+            }
+        } else if channel == "nightly" {
+            return Err("invalid release version or build".into());
+        }
+        if !version.build.is_empty()
             || !(10..=99).contains(&version.major)
             || !(1..=12).contains(&version.minor)
             || version.patch > u64::from(u16::MAX)
@@ -438,7 +456,13 @@ impl SignedRelease {
         }
         let target = match (channel, version.pre.split_once('.')) {
             ("stable" | "beta", None) if version.pre.is_empty() => "stable",
-            ("nightly", Some(("main", n))) if n.parse::<u64>() == Ok(self.build) => "nightly",
+            ("nightly", Some(("main", n)))
+                if self
+                    .build
+                    .is_some_and(|build| n.parse::<u64>() == Ok(build)) =>
+            {
+                "nightly"
+            }
             ("beta", Some(("beta", n))) if n.parse::<u64>().is_ok_and(|n| n > 0) => "beta",
             _ => return Err("invalid update prerelease for channel or build".into()),
         };
@@ -447,17 +471,57 @@ impl SignedRelease {
         if order == Ordering::Equal {
             return Ok(Status::Current);
         }
-        if self.build < running_build && os == TargetOs::Android {
+        if os == TargetOs::Android
+            && self
+                .build
+                .map_or(order != Ordering::Greater, |build| build < running_build)
+        {
             return Ok(Status::Older);
         }
         if channel != installed && target != installed {
             return Ok(Status::Switch);
         }
-        if self.build > running_build && order == Ordering::Greater {
+        if order == Ordering::Greater && self.build.is_none_or(|build| build > running_build) {
             Ok(Status::Newer)
         } else {
             Ok(Status::Older)
         }
+    }
+
+    fn effective_release_version(&self) -> Result<&str, String> {
+        let Some(pkg) = &self.manifest.package else {
+            return Ok(self.manifest.version.as_str());
+        };
+        let parsed = Version::parse(&pkg.version)
+            .map_err(|err| format!("invalid package update version: {err}"))?;
+        if !parsed.build.is_empty()
+            || !(10..=99).contains(&parsed.major)
+            || !(1..=12).contains(&parsed.minor)
+            || parsed.patch > u64::from(u16::MAX)
+        {
+            return Err("invalid package release version".into());
+        }
+        Ok(pkg.version.as_str())
+    }
+
+    fn validate_release_page(&self, manifest_url: &str, channel: &str) -> Result<(), String> {
+        let release_version = self.effective_release_version()?;
+        if channel == "nightly" {
+            let origin = manifest_url
+                .strip_suffix("/nightly/latest.json")
+                .filter(|base| !base.contains(['?', '#']))
+                .ok_or("invalid Main update feed URL")?;
+            let expected = format!("{origin}/releases/v{release_version}/index.html");
+            if self.release_page.as_deref() != Some(expected.as_str()) {
+                return Err("releasePage does not match Main update origin and version".into());
+            }
+        } else if let Some(page) = &self.release_page
+            && page
+                != &format!("https://github.com/DangoVR/DangoFBT/releases/tag/v{release_version}")
+        {
+            return Err("releasePage does not match update version".into());
+        }
+        Ok(())
     }
 }
 
@@ -552,21 +616,7 @@ pub(super) fn check(
         probe.os,
         effective_channel,
     )?;
-    let version = &release.manifest.version;
-    if effective_channel == "nightly" {
-        let origin = manifest_url
-            .strip_suffix("/nightly/latest.json")
-            .filter(|base| !base.contains(['?', '#']))
-            .ok_or("invalid Main update feed URL")?;
-        let expected = format!("{origin}/releases/v{version}/index.html");
-        if release.release_page.as_deref() != Some(expected.as_str()) {
-            return Err("releasePage does not match Main update origin and version".into());
-        }
-    } else if let Some(page) = &release.release_page
-        && page != &format!("https://github.com/DangoVR/DangoFBT/releases/tag/v{version}")
-    {
-        return Err("releasePage does not match update version".into());
-    }
+    release.validate_release_page(&manifest_url, effective_channel)?;
     let manifest = &mut release.manifest;
     let mut asset = take_asset(manifest, probe.os, arch, distribution);
     if let Some(asset) = &mut asset {
@@ -688,7 +738,222 @@ mod tests {
             assert!(classify(&signed(target, build)).is_err());
         }
         let mut release = signed("26.12.0-main.21", 21);
-        release.commit_sha = SHA[..10].into();
+        release.commit_sha = Some(SHA[..10].into());
         assert!(classify(&release).is_err());
+
+        let missing_build: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0-main.21",
+            "commitSha": SHA,
+        }))
+        .unwrap();
+        assert!(classify(&missing_build).is_err());
+
+        let missing_sha: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0-main.21",
+            "build": 21,
+        }))
+        .unwrap();
+        assert!(classify(&missing_sha).is_err());
+    }
+
+    #[test]
+    fn legacy_beta_and_stable_manifests_without_build_or_commit_sha_remain_compatible() {
+        let legacy_beta: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0-beta.9",
+        }))
+        .unwrap();
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-beta.9", 20, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Current
+        );
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-beta.8", 19, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Newer
+        );
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-beta.10", 22, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Older
+        );
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-main.21", 21, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Switch
+        );
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-main.21", 21, TargetOs::Android, "beta")
+                .unwrap(),
+            Status::Older
+        );
+        assert_eq!(
+            legacy_beta
+                .classify("26.12.0-beta.8", 19, TargetOs::Android, "beta")
+                .unwrap(),
+            Status::Newer
+        );
+        assert_eq!(
+            serde_json::from_value::<SignedRelease>(json!({
+                "id": "dev.dangovr.dangofbt",
+                "version": "27.1.0-beta.1",
+            }))
+            .unwrap()
+            .classify("26.12.0-main.21", 21, TargetOs::Android, "beta")
+            .unwrap(),
+            Status::Switch
+        );
+
+        let legacy_stable: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0",
+        }))
+        .unwrap();
+        assert_eq!(
+            legacy_stable
+                .classify("26.12.0-beta.9", 20, TargetOs::Windows, "stable")
+                .unwrap(),
+            Status::Switch
+        );
+        assert_eq!(
+            legacy_stable
+                .classify("26.12.0-beta.9", 20, TargetOs::Android, "stable")
+                .unwrap(),
+            Status::Switch
+        );
+        assert_eq!(
+            legacy_stable
+                .classify("26.12.0-beta.9", 20, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Newer
+        );
+        assert_eq!(
+            legacy_stable
+                .classify("26.12.0", 20, TargetOs::Windows, "stable")
+                .unwrap(),
+            Status::Current
+        );
+
+        // Beta/stable manifest missing only commitSha must still enforce signed build comparison.
+        let build_only_beta: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0-beta.10",
+            "build": 19,
+        }))
+        .unwrap();
+        assert_eq!(
+            build_only_beta
+                .classify("26.12.0-beta.9", 20, TargetOs::Windows, "beta")
+                .unwrap(),
+            Status::Older
+        );
+
+        // Explicit null build or commitSha must be rejected (only omitted legacy fields are allowed).
+        assert!(
+            serde_json::from_value::<SignedRelease>(json!({
+                "id": "dev.dangovr.dangofbt",
+                "version": "26.12.0-beta.9",
+                "build": null,
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<SignedRelease>(json!({
+                "id": "dev.dangovr.dangofbt",
+                "version": "26.12.0-beta.9",
+                "commitSha": null,
+            }))
+            .is_err()
+        );
+
+        // Present-but-malformed build or commitSha must still be rejected on legacy channels.
+        let mut bad_build = legacy_beta;
+        bad_build.build = Some(0);
+        assert!(
+            bad_build
+                .classify("26.12.0-beta.8", 19, TargetOs::Windows, "beta")
+                .is_err()
+        );
+        bad_build.build = None;
+        bad_build.commit_sha = Some("not-a-sha".into());
+        assert!(
+            bad_build
+                .classify("26.12.0-beta.8", 19, TargetOs::Windows, "beta")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fast_ota_release_page_validates_against_effective_package_version() {
+        let nightly_fast_ota: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.0-main.21",
+            "build": 21,
+            "commitSha": SHA,
+            "releasePage": "https://updates.dangovr.dev/dangofbt/releases/v26.12.0-main.22/index.html",
+            "package": {
+                "version": "26.12.0-main.22",
+                "build": 22,
+                "minRuntime": "0.11.1",
+                "url": "https://updates.dangovr.dev/dangofbt/releases/v26.12.0-main.22/DangoFBT-26.12.0-main.22.nshpkg",
+                "sha256": "a".repeat(64),
+                "size": 1024,
+            },
+        }))
+        .unwrap();
+        assert!(
+            nightly_fast_ota
+                .validate_release_page(
+                    "https://updates.dangovr.dev/dangofbt/nightly/latest.json",
+                    "nightly",
+                )
+                .is_ok()
+        );
+
+        let mut stale_nightly_page = nightly_fast_ota;
+        stale_nightly_page.release_page = Some(
+            "https://updates.dangovr.dev/dangofbt/releases/v26.12.0-main.21/index.html".into(),
+        );
+        assert!(
+            stale_nightly_page
+                .validate_release_page(
+                    "https://updates.dangovr.dev/dangofbt/nightly/latest.json",
+                    "nightly",
+                )
+                .is_err()
+        );
+
+        let stable_fast_ota: SignedRelease = serde_json::from_value(json!({
+            "id": "dev.dangovr.dangofbt",
+            "version": "26.12.1",
+            "build": 25,
+            "commitSha": SHA,
+            "releasePage": "https://github.com/DangoVR/DangoFBT/releases/tag/v26.12.2",
+            "package": {
+                "version": "26.12.2",
+                "build": 26,
+                "minRuntime": "0.11.1",
+                "url": "https://updates.dangovr.dev/dangofbt/releases/v26.12.2/DangoFBT-26.12.2.nshpkg",
+                "sha256": "b".repeat(64),
+                "size": 1024,
+            },
+        }))
+        .unwrap();
+        assert!(
+            stable_fast_ota
+                .validate_release_page(
+                    "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+                    "stable",
+                )
+                .is_ok()
+        );
     }
 }

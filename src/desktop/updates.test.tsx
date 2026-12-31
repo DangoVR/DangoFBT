@@ -3472,3 +3472,195 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
   pendingRemovals.add("com.thirdparty.extra");
   expect(await validCheck("com.thirdparty.extra")).toBe(false);
 });
+
+test("legacy beta/stable manifests without build or commitSha respect SemVer precedence against running and staged packages", async () => {
+  // 1. Running newer stable package (26.12.2) over Shell 26.12.0 suppresses older legacy shell offer (26.12.1, build: null).
+  const runningNewerStable = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 24,
+      availableChannels: ["stable", "beta"],
+    },
+    shell: { version: "26.12.0", build: 24, nshVersion: "0.11.1", packages: true },
+    runningPackage: { version: "26.12.2", build: 26 },
+    checkAppUpdate: async (channel) => ({
+      status: "newer",
+      channel,
+      version: "26.12.1",
+      build: null,
+      commitSha: null,
+      assetUrl: "https://updates.dangovr.dev/setup-26.12.1.exe",
+      setup: {
+        offerId: 31,
+        channel,
+        version: "26.12.1",
+        notes: "Legacy 26.12.1",
+        size: 10_000_000,
+        sha256: "b".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshCheckForPackage: async () => null,
+  });
+  expect(await runningNewerStable.controller.checkForUpdates()).toBeNull();
+  expect(runningNewerStable.controller.phase()).toBe("up-to-date");
+  expect(runningNewerStable.controller.offer()).toBeNull();
+  runningNewerStable.controller.dispose();
+
+  // 2. Stable Shell running Beta Package 26.12.1-beta.2 suppresses older legacy Beta shell switch (26.12.1-beta.1, build: null).
+  const runningNewerBeta = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 24,
+      availableChannels: ["stable", "beta"],
+    },
+    shell: { version: "26.12.0", build: 24, nshVersion: "0.11.1", packages: true },
+    runningPackage: { version: "26.12.1-beta.2", build: 26 },
+    checkAppUpdate: async (channel) => ({
+      status: "switch",
+      channel,
+      version: "26.12.1-beta.1",
+      build: null,
+      commitSha: null,
+      assetUrl: "https://updates.dangovr.dev/setup-beta1.exe",
+      setup: {
+        offerId: 32,
+        channel,
+        version: "26.12.1-beta.1",
+        notes: "Older legacy beta",
+        size: 10_000_000,
+        sha256: "c".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshCheckForPackage: async () => null,
+  });
+  expect(await runningNewerBeta.controller.checkForUpdates()).toBeNull();
+  expect(runningNewerBeta.controller.phase()).toBe("up-to-date");
+  runningNewerBeta.controller.dispose();
+
+  // 3. Older legacy Shell (26.12.1, build: null) must NOT preempt a newer available Package (26.12.2)
+  //    nor overwrite an already-staged Package (26.12.2) when package feed transiently fails.
+  let pkgCheckMode: "available" | "fail" = "available";
+  let shellVersion = "26.12.1";
+  const pkgPriority = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 24,
+      availableChannels: ["stable", "beta"],
+    },
+    shell: { version: "26.12.0", build: 24, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "newer",
+      channel,
+      version: shellVersion,
+      build: null,
+      commitSha: null,
+      assetUrl: `https://updates.dangovr.dev/setup-${shellVersion}.exe`,
+      setup: {
+        offerId: 33,
+        channel,
+        version: shellVersion,
+        notes: `Legacy ${shellVersion}`,
+        size: 10_000_000,
+        sha256: "d".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshCheckForPackage: async () => {
+      if (pkgCheckMode === "fail") {
+        throw new Error("transient package feed error");
+      }
+      return {
+        version: "26.12.2",
+        build: 26,
+        notes: "Newer package 26.12.2",
+        size: 250_000,
+      };
+    },
+  });
+
+  const pkgOffer = await pkgPriority.controller.checkForUpdates();
+  expect(pkgOffer?.route).toBe("package");
+  expect(pkgOffer?.version).toBe("26.12.2");
+
+  // Stage the 26.12.2 package, then recheck while package feed fails: staged 26.12.2 must remain ready-to-install.
+  expect(await pkgPriority.controller.downloadUpdate()).toBe(true);
+  expect(pkgPriority.controller.phase()).toBe("ready-to-install");
+  pkgCheckMode = "fail";
+  const rechecked = await pkgPriority.controller.checkForUpdates();
+  expect(pkgPriority.controller.phase()).toBe("ready-to-install");
+  expect(rechecked?.route).toBe("package");
+  expect(rechecked?.version).toBe("26.12.2");
+
+  // A strictly newer legacy Shell (26.12.3, build: null) DOES preempt the older staged 26.12.2 package.
+  shellVersion = "26.12.3";
+  const newerShell = await pkgPriority.controller.checkForUpdates();
+  expect(pkgPriority.controller.phase()).toBe("available");
+  expect(newerShell?.route).toBe("windows-setup");
+  expect(newerShell?.version).toBe("26.12.3");
+  expect(newerShell?.build).toBeNull();
+  expect(newerShell?.commitSha).toBeNull();
+  pkgPriority.controller.dispose();
+
+  // 4. Beta channel mirroring Stable (both "newer" 26.12.1 and "current" 26.12.0) while running newer Stable Package 26.12.2
+  //    must treat mirrored Stable as same-channel (not a switch) and suppress to up-to-date.
+  let mirroredShellResponse: Record<string, unknown> = {
+    status: "newer",
+    channel: "beta",
+    version: "26.12.1",
+    build: null,
+    commitSha: null,
+    assetUrl: "https://updates.dangovr.dev/setup-26.12.1.exe",
+    setup: {
+      offerId: 34,
+      channel: "beta",
+      version: "26.12.1",
+      notes: "Mirrored legacy 26.12.1",
+      size: 10_000_000,
+      sha256: "e".repeat(64),
+      alreadyStaged: false,
+    },
+  };
+  const mirroredStable = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 24,
+      availableChannels: ["stable", "beta"],
+    },
+    shell: { version: "26.12.0", build: 24, nshVersion: "0.11.1", packages: true },
+    runningPackage: { version: "26.12.2", build: 26 },
+    checkAppUpdate: async () => mirroredShellResponse,
+    nshCheckForPackage: async () => null,
+  });
+  expect(await mirroredStable.controller.checkForUpdates()).toBeNull();
+  expect(mirroredStable.controller.phase()).toBe("up-to-date");
+
+  mirroredShellResponse = {
+    status: "current",
+    channel: "beta",
+    version: "26.12.0",
+    build: null,
+    commitSha: null,
+    assetUrl: "https://updates.dangovr.dev/setup-26.12.0.exe",
+  };
+  expect(await mirroredStable.controller.checkForUpdates()).toBeNull();
+  expect(mirroredStable.controller.phase()).toBe("up-to-date");
+  mirroredStable.controller.dispose();
+});

@@ -24,6 +24,7 @@ import {
   type UpdateProgress,
 } from "nsh/updater";
 import { displayVersion, RELEASES_URL } from "../brand";
+import { compareSemVer, parseSemVer } from "./announcementsFeed";
 import { isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 
 /** Cooldown for automatic startup checks on stable and beta channels (15 minutes). */
@@ -607,7 +608,12 @@ function parseCheckResult(
   }
   const { status, version } = obj;
   if (status === "current") {
-    if (!runningPkg || inferChannelFromVersion(runningPkg.version) === channel) {
+    const runningChannel = runningPkg ? inferChannelFromVersion(runningPkg.version) : null;
+    if (
+      !runningPkg
+      || runningChannel === channel
+      || inferChannelFromVersion(version) === runningChannel
+    ) {
       return { phase: "up-to-date", offer: null };
     }
     const releasePage = typeof obj.releasePage === "string" ? obj.releasePage : "";
@@ -672,6 +678,19 @@ function parseCheckResult(
   return { phase: offer.alreadyStaged ? "ready-to-install" : "available", offer };
 }
 
+function compareSemVerVersions(a: string, b: string): number | null {
+  try {
+    return compareSemVer(parseSemVer(a), parseSemVer(b));
+  } catch {
+    return null;
+  }
+}
+
+function isLegacyShellNewerThanVersion(shellVersion: string, targetVersion: string): boolean {
+  const cmp = compareSemVerVersions(shellVersion, targetVersion);
+  return cmp !== null && cmp > 0;
+}
+
 function normalizeShellResultForRunningPackage(
   result: CheckResult,
   runningPkg: RunningPackage | null,
@@ -682,7 +701,9 @@ function normalizeShellResultForRunningPackage(
     return result;
   }
   const effectiveRunningChannel = inferChannelFromVersion(runningPkg.version);
-  const isEffectiveSwitch = targetChannel !== effectiveRunningChannel;
+  const isEffectiveSwitch =
+    targetChannel !== effectiveRunningChannel
+    && inferChannelFromVersion(result.offer.version) !== effectiveRunningChannel;
   const offerBuild = result.offer.build;
   const hasValidBuild = typeof offerBuild === "number" && Number.isFinite(offerBuild) && offerBuild > 0;
 
@@ -698,8 +719,11 @@ function normalizeShellResultForRunningPackage(
       if (offerBuild <= runningPkg.build) {
         return { phase: "up-to-date", offer: null };
       }
-    } else if (result.offer.version === runningPkg.version) {
-      return { phase: "up-to-date", offer: null };
+    } else {
+      const cmp = compareSemVerVersions(result.offer.version, runningPkg.version);
+      if (cmp !== null ? cmp <= 0 : result.offer.version === runningPkg.version) {
+        return { phase: "up-to-date", offer: null };
+      }
     }
     if (result.offer.isSwitch) {
       return { phase: result.phase, offer: { ...result.offer, isSwitch: false } };
@@ -1271,7 +1295,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         && (shellResult.phase === "available" || shellResult.phase === "ready-to-install")
         && (
           (typeof shellOffer.build === "number" && Number.isFinite(shellOffer.build) && shellOffer.build > pkgBuild)
-          || (shellOffer.build == null && shellOffer.version !== pkgVersion)
+          || (shellOffer.build == null && isLegacyShellNewerThanVersion(shellOffer.version, pkgVersion))
         );
       if (!shellNeedsNewerNative) {
         const sameReleaseShell = shellOffer !== null && shellOffer.version === pkgVersion
@@ -1293,7 +1317,8 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           build: pkgBuild,
           channel: targetChannel,
           commitSha: sameReleaseShell?.commitSha ?? null,
-          isSwitch: targetChannel !== effectiveRunningChannel,
+          isSwitch: targetChannel !== effectiveRunningChannel
+            && inferChannelFromVersion(pkgVersion) !== effectiveRunningChannel,
           notes: pkgNotes,
           size: pkgSize,
           url: null,
@@ -1328,7 +1353,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         && (shellOutcome.result.phase === "available" || shellOutcome.result.phase === "ready-to-install")
         && (
           (typeof shellBuild === "number" && Number.isFinite(shellBuild) && shellBuild > (restored.build ?? 0))
-          || (shellBuild == null && shellOffer.version !== restored.version)
+          || (shellBuild == null && isLegacyShellNewerThanVersion(shellOffer.version, restored.version))
         );
       if (!shellStrictlyNewerThanStaged) {
         return { phase: "ready-to-install", offer: restored };
