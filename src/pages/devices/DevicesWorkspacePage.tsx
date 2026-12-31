@@ -4,6 +4,7 @@ import {
   devicesWorkspacePluginTabs,
   hostExtensionsReady,
   isPluginTabVisible,
+  SLIMENRF_EXTENSION_ID,
   type PluginDevicesWorkspaceTab,
 } from "../../lib/plugins";
 import type { CalibrationSessionSnapshot } from "../../store/deviceManagement";
@@ -135,7 +136,7 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
   effect(() => {
     // SlimeNRF's own calibration tab polls at 350ms while mounted; avoid double-polling while
     // still keeping background polling alive off-tab, on render failure, and for third-party calibration overrides.
-    const isSlimeNrfCalibrationTab = activePluginTab()?.pluginId === "dev.dangovr.slimenrf";
+    const isSlimeNrfCalibrationTab = activePluginTab()?.pluginId === SLIMENRF_EXTENSION_ID;
     if (activeTab() === "calibration" && !calibrationPluginErrored() && isSlimeNrfCalibrationTab) return;
     const id = observingId();
     if (id === undefined) return;

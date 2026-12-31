@@ -105,7 +105,7 @@ test("waitForSettledSync waits for deferred_trial retry completion, proceeds off
   const scheduled: { delayMs: number; fn: () => void; cancelled: boolean }[] = [];
   const responses: unknown[] = [
     { status: "deferred_trial", revokedInstalledIds: [] },
-    { status: "updated", sequence: 4, revokedInstalledIds: ["dev.dangovr.slimenrf"] },
+    { status: "updated", sequence: 4, revokedInstalledIds: ["dev.dangovr.dangofbt.slimenrf"] },
   ];
   const controller = createExtensionRevocationsController({
     enabled: true,
@@ -141,10 +141,10 @@ test("waitForSettledSync waits for deferred_trial retry completion, proceeds off
   expect(settledValue).toEqual({
     status: "updated",
     sequence: 4,
-    revokedInstalledIds: ["dev.dangovr.slimenrf"],
+    revokedInstalledIds: ["dev.dangovr.dangofbt.slimenrf"],
   });
   expect(finalResult).toEqual(settledValue);
-  expect(controller.revokedInstalledIds()).toEqual(["dev.dangovr.slimenrf"]);
+  expect(controller.revokedInstalledIds()).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
   controller.dispose();
 
   // 2. Offline errors and 404 not_found resolve immediately so offline startup proceeds.
@@ -263,7 +263,7 @@ test("dispose immediately resolves waitForSettledSync while initial syncExtensio
   resolveNativeSync({
     status: "updated",
     sequence: 9,
-    revokedInstalledIds: ["dev.dangovr.slimenrf"],
+    revokedInstalledIds: ["dev.dangovr.dangofbt.slimenrf"],
   });
   await Promise.resolve();
   await Promise.resolve();

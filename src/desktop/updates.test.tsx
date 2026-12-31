@@ -2139,8 +2139,8 @@ test("runningPackage ahead of shell suppresses older or same-build Shell offers 
 
 test("Tier 1 Extension OTA discovers updates, skips staging during active work, stages when idle, and isolates feed errors", async () => {
   const installed: InstalledExtension[] = [
-    { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
-    { id: "dev.dangovr.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    { id: "dev.dangovr.dangofbt.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     { id: "../malicious", version: "1.0.0", build: 1, api: "2.0", state: "running" },
   ];
   let failSecondExt = true;
@@ -2156,7 +2156,7 @@ test("Tier 1 Extension OTA discovers updates, skips staging during active work, 
     blockers: { calibrating: true },
     nshInstalledExtensions: () => installed,
     nshCheckForExtension: async (id) => {
-      if (id === "dev.dangovr.slimenrf.devtools" && failSecondExt) {
+      if (id === "dev.dangovr.dangofbt.slimenrf.devtools" && failSecondExt) {
         throw new Error("503 extension feed unavailable");
       }
       return { id, version: "1.1.0", build: 2, notes: `Update for ${id}`, size: 42_000 };
@@ -2171,15 +2171,15 @@ test("Tier 1 Extension OTA discovers updates, skips staging during active work, 
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(h.calls.nshExtensionChecks).toEqual([
     {
-      id: "dev.dangovr.slimenrf",
-      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf/latest.json", locale: "zh-Hans" },
+      id: "dev.dangovr.dangofbt.slimenrf",
+      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.dangofbt.slimenrf/latest.json", locale: "zh-Hans" },
     },
     {
-      id: "dev.dangovr.slimenrf.devtools",
-      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf.devtools/latest.json", locale: "zh-Hans" },
+      id: "dev.dangovr.dangofbt.slimenrf.devtools",
+      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.dangofbt.slimenrf.devtools/latest.json", locale: "zh-Hans" },
     },
   ]);
-  expect(h.controller.extensionUpdates().map((u) => u.id)).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.controller.extensionUpdates().map((u) => u.id)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
   expect(h.calls.nshExtensionDownloads).toEqual([]);
   expect(h.controller.stagedExtensionIds()).toEqual([]);
 
@@ -2196,16 +2196,16 @@ test("Tier 1 Extension OTA discovers updates, skips staging during active work, 
   await h.controller.checkForUpdates();
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(h.controller.extensionUpdates().map((u) => u.id)).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h.controller.stagedExtensionIds()).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
 
   // 4. Subsequent check for the same already-staged builds does not re-download them.
@@ -2551,7 +2551,7 @@ test("[H4][M1] Tier 1 extension staging runs decoupled from activeOp so manual c
       size: 200_000,
     }),
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async () => {
       extCheckCalls += 1;
@@ -2598,12 +2598,12 @@ test("[M2] extension staging rechecks blockers before each individual download a
       return currentBlockersOverride;
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
-      { id: "dev.dangovr.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 10_000 }),
     nshDownloadExtension: async (ext) => {
-      if (ext.id === "dev.dangovr.ext1") {
+      if (ext.id === "dev.dangovr.dangofbt.ext1") {
         firstDlStarted.resolve();
         await firstDl.promise;
       }
@@ -2621,14 +2621,14 @@ test("[M2] extension staging rechecks blockers before each individual download a
   throwOnBlockerRead = false;
   await h.controller.checkForUpdates();
   await firstDlStarted.promise;
-  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.ext1"]);
+  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.dangofbt.ext1"]);
 
   currentBlockersOverride = makeBlockers({ bvhRecording: true });
   firstDl.resolve();
   await new Promise((resolve) => setTimeout(resolve, 10));
 
-  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.ext1"]);
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.ext1"]);
+  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.dangofbt.ext1"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.ext1"]);
   h.controller.dispose();
 });
 
@@ -2648,13 +2648,13 @@ test("[M3] extension staging serializes operations, drops stale completions on c
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
-      { id: "dev.dangovr.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: `1.0.${extBuild}`, build: extBuild, notes: null, size: 10_000 }),
     nshDownloadExtension: async (ext) => {
       extDownloadAttempts += 1;
-      if (extDownloadAttempts === 1 && ext.id === "dev.dangovr.ext1") {
+      if (extDownloadAttempts === 1 && ext.id === "dev.dangovr.dangofbt.ext1") {
         firstDlStarted.resolve();
         await firstDl.promise;
       }
@@ -2676,8 +2676,8 @@ test("[M3] extension staging serializes operations, drops stale completions on c
   await new Promise((resolve) => setTimeout(resolve, 15));
 
   // ext1 was recorded once on completion and beta's queued run staged ext2 without re-downloading ext1.
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.ext1", "dev.dangovr.ext2"]);
-  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.ext1", "dev.dangovr.ext2"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.ext1", "dev.dangovr.dangofbt.ext2"]);
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.dangofbt.ext1", "dev.dangovr.dangofbt.ext2"]);
   const countAfterBuild3 = h.calls.nshExtensionDownloads.length;
 
   // 2. Monotonic builds: older build 2 returned by feed must NEVER re-download or downgrade staged build 3!
@@ -2697,7 +2697,7 @@ test("[M3] extension staging serializes operations, drops stale completions on c
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.ext3", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.ext3", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: "1.0.4", build: 4, notes: null, size: 10_000 }),
     nshDownloadExtension: async () => {
@@ -2796,7 +2796,7 @@ test("[M5] discovery errors are isolated across Shell, Package, and Extension ti
       return pkgResult;
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 12_000 }),
   });
@@ -2809,7 +2809,7 @@ test("[M5] discovery errors are isolated across Shell, Package, and Extension ti
   expect(h.controller.phase()).toBe("available");
   expect(h.controller.error()).toBeNull();
   await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
 
   // 2. Shell discovery fails and Package discovery returns null -> reports Shell error cleanly!
   pkgResult = null;
@@ -2885,13 +2885,13 @@ test("superseded extension download still commits staging record and avoids re-d
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.extA", version: "1.0.0", build: 1, api: "2.0", state: "running" },
-      { id: "dev.dangovr.extB", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.extA", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.extB", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: "1.2.0", build: 5, notes: null, size: 12_000 }),
     nshDownloadExtension: async (ext) => {
       downloadEvents.push(`start:${ext.id}`);
-      if (ext.id === "dev.dangovr.extA") {
+      if (ext.id === "dev.dangovr.dangofbt.extA") {
         extADownloads += 1;
         if (extADownloads === 1) {
           dlAStarted.resolve();
@@ -2909,18 +2909,18 @@ test("superseded extension download still commits staging record and avoids re-d
 
   // Supersede with a newer manual check while extA's download is still in flight.
   await h.controller.checkForUpdates();
-  expect(downloadEvents).toEqual(["start:dev.dangovr.extA"]);
+  expect(downloadEvents).toEqual(["start:dev.dangovr.dangofbt.extA"]);
 
   // Resolving extA must record it in stagedExtensionIds before stopping the stale run,
   // and the superseding check must NOT re-download extA build 5.
   dlA.resolve();
   await new Promise((resolve) => setTimeout(resolve, 20));
 
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.extA", "dev.dangovr.extB"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.extA", "dev.dangovr.dangofbt.extB"]);
   expect(extADownloads).toBe(1);
   expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual([
-    "dev.dangovr.extA",
-    "dev.dangovr.extB",
+    "dev.dangovr.dangofbt.extA",
+    "dev.dangovr.dangofbt.extB",
   ]);
 
   // Another check for the same builds downloads nothing.
@@ -2997,7 +2997,7 @@ test("promoting an in-flight background check to manual still stages extensions 
     },
     checkAppUpdate: () => activeCheckDef.promise,
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 24_000 }),
   });
@@ -3022,8 +3022,8 @@ test("promoting an in-flight background check to manual still stages extensions 
   expect(h.controller.phase()).toBe("failed");
 
   await new Promise((resolve) => setTimeout(resolve, 15));
-  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.slimenrf"]);
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
   h.controller.dispose();
 });
 
@@ -3039,8 +3039,8 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
     },
     nshInstalledExtensions: () => [],
     candidateOfficialExtensionIds: () => [
-      "dev.dangovr.slimenrf",
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
     ],
     nshCheckForExtension: async (id) => ({
       id,
@@ -3055,31 +3055,31 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(h1.calls.nshExtensionChecks).toEqual([
     {
-      id: "dev.dangovr.slimenrf",
+      id: "dev.dangovr.dangofbt.slimenrf",
       options: {
-        url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf/latest.json",
+        url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.dangofbt.slimenrf/latest.json",
         locale: "ja",
       },
     },
     {
-      id: "dev.dangovr.slimenrf.devtools",
+      id: "dev.dangovr.dangofbt.slimenrf.devtools",
       options: {
-        url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf.devtools/latest.json",
+        url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.dangofbt.slimenrf.devtools/latest.json",
         locale: "ja",
       },
     },
   ]);
   expect(h1.controller.extensionUpdates().map((u) => u.id)).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h1.calls.nshExtensionDownloads.map((u) => u.id)).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h1.controller.stagedExtensionIds()).toEqual([
-    "dev.dangovr.slimenrf",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   h1.controller.dispose();
 
@@ -3092,12 +3092,12 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.extra", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     candidateOfficialExtensionIds: async () => [
-      "dev.dangovr.slimenrf",
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
       "../malicious",
     ],
     nshCheckForExtension: async (id) => ({
@@ -3112,14 +3112,14 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
   await h2.controller.checkForUpdates();
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(h2.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual([
-    "dev.dangovr.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf",
     "com.thirdparty.extra",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h2.controller.stagedExtensionIds()).toEqual([
-    "dev.dangovr.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf",
     "com.thirdparty.extra",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   h2.controller.dispose();
 
@@ -3132,7 +3132,7 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [],
-    candidateOfficialExtensionIds: async () => ["dev.dangovr.slimenrf"],
+    candidateOfficialExtensionIds: async () => ["dev.dangovr.dangofbt.slimenrf"],
     nshCheckForExtension: async (id) => ({
       id,
       version: "1.0.0",
@@ -3144,15 +3144,15 @@ test("Tier 1 Extension OTA discovers and stages not-yet-installed official exten
 
   await h3.controller.checkForUpdates();
   await new Promise((resolve) => setTimeout(resolve, 15));
-  expect(h3.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual(["dev.dangovr.slimenrf"]);
-  expect(h3.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h3.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
+  expect(h3.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
   h3.controller.dispose();
 });
 
 test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensions before check, before downloadExtension, and fails closed on errors", async () => {
   // 1. Mid-session disable/uninstall BEFORE check: IDs remain in launch-time installedExtensions()
   // snapshot, yet authoritative eligibility filter excludes both official and third-party IDs.
-  const eligibleBefore = new Set(["dev.dangovr.slimenrf.devtools", "com.thirdparty.active"]);
+  const eligibleBefore = new Set(["dev.dangovr.dangofbt.slimenrf.devtools", "com.thirdparty.active"]);
   const h1 = createHarness({
     env: {
       distribution: "windows-installed",
@@ -3161,13 +3161,13 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.removed", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.active", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     candidateOfficialExtensionIds: () => [
-      "dev.dangovr.slimenrf",
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
     ],
     isExtensionUpdateEligible: async (id) => eligibleBefore.has(id),
     nshCheckForExtension: async (id) => ({
@@ -3183,21 +3183,21 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(h1.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual([
     "com.thirdparty.active",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h1.calls.nshExtensionDownloads.map((entry) => entry.id)).toEqual([
     "com.thirdparty.active",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   expect(h1.controller.stagedExtensionIds()).toEqual([
     "com.thirdparty.active",
-    "dev.dangovr.slimenrf.devtools",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
   ]);
   h1.controller.dispose();
 
   // 2. Mid-session disable/uninstall DURING network check (before downloadExtension):
   // pre-download recheck cancels staging and removes the cancelled entry from extensionUpdates().
-  const eligibleMidFlight = new Set(["dev.dangovr.slimenrf", "com.thirdparty.keep"]);
+  const eligibleMidFlight = new Set(["dev.dangovr.dangofbt.slimenrf", "com.thirdparty.keep"]);
   const h2 = createHarness({
     env: {
       distribution: "windows-installed",
@@ -3206,14 +3206,14 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.keep", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     isExtensionUpdateEligible: async (id) => eligibleMidFlight.has(id),
     nshCheckForExtension: async (id) => {
-      if (id === "dev.dangovr.slimenrf") {
+      if (id === "dev.dangovr.dangofbt.slimenrf") {
         // Simulate user disabling/uninstalling while latest.json fetch was in flight.
-        eligibleMidFlight.delete("dev.dangovr.slimenrf");
+        eligibleMidFlight.delete("dev.dangovr.dangofbt.slimenrf");
       }
       return {
         id,
@@ -3228,7 +3228,7 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
   await h2.controller.checkForUpdates();
   await new Promise((resolve) => setTimeout(resolve, 15));
   expect(h2.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual([
-    "dev.dangovr.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf",
     "com.thirdparty.keep",
   ]);
   expect(h2.calls.nshExtensionDownloads.map((entry) => entry.id)).toEqual(["com.thirdparty.keep"]);
@@ -3246,7 +3246,7 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.extra", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     isExtensionUpdateEligible: async () => {
@@ -3270,7 +3270,7 @@ test("isExtensionUpdateEligible blocks mid-session disabled/uninstalled extensio
 });
 
 test("in-flight extension download coordinates via waitForExtensionDownload and skips staging if eligibility flips mid-download", async () => {
-  const eligible = new Set(["dev.dangovr.slimenrf", "com.thirdparty.keep"]);
+  const eligible = new Set(["dev.dangovr.dangofbt.slimenrf", "com.thirdparty.keep"]);
   const slimenrfDlStarted = deferred<void>();
   const slimenrfDlDone = deferred<void>();
   const keepDlDone = deferred<void>();
@@ -3284,7 +3284,7 @@ test("in-flight extension download coordinates via waitForExtensionDownload and 
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.keep", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     isExtensionUpdateEligible: async (id) => eligible.has(id),
@@ -3296,7 +3296,7 @@ test("in-flight extension download coordinates via waitForExtensionDownload and 
       size: 16_000,
     }),
     nshDownloadExtension: async (extUpdate) => {
-      if (extUpdate.id === "dev.dangovr.slimenrf") {
+      if (extUpdate.id === "dev.dangovr.dangofbt.slimenrf") {
         slimenrfDlStarted.resolve();
         await slimenrfDlDone.promise;
         return;
@@ -3307,21 +3307,21 @@ test("in-flight extension download coordinates via waitForExtensionDownload and 
   });
 
   // Non-in-flight ID resolves immediately.
-  await h.controller.waitForExtensionDownload("dev.dangovr.slimenrf");
+  await h.controller.waitForExtensionDownload("dev.dangovr.dangofbt.slimenrf");
 
   await h.controller.checkForUpdates();
   await slimenrfDlStarted.promise;
 
   // User starts disabling/uninstalling while downloadExtension is in flight.
   let waitSettled = false;
-  const waitP = h.controller.waitForExtensionDownload("dev.dangovr.slimenrf").then(() => {
+  const waitP = h.controller.waitForExtensionDownload("dev.dangovr.dangofbt.slimenrf").then(() => {
     waitSettled = true;
   });
   await Promise.resolve();
   expect(waitSettled).toBe(false);
 
   // Flip eligibility to false before the in-flight download finishes.
-  eligible.delete("dev.dangovr.slimenrf");
+  eligible.delete("dev.dangovr.dangofbt.slimenrf");
   slimenrfDlDone.resolve();
   await waitP;
   expect(waitSettled).toBe(true);
@@ -3341,7 +3341,7 @@ test("in-flight extension download coordinates via waitForExtensionDownload and 
 });
 
 test("per-candidate eligibility check runs right before each checkForExtension so mid-loop ineligibility skips candidate B", async () => {
-  const eligible = new Set(["dev.dangovr.slimenrf", "com.thirdparty.b"]);
+  const eligible = new Set(["dev.dangovr.dangofbt.slimenrf", "com.thirdparty.b"]);
   const checkAStarted = deferred<void>();
   const checkADone = deferred<ExtensionUpdate | null>();
 
@@ -3353,12 +3353,12 @@ test("per-candidate eligibility check runs right before each checkForExtension s
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.b", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     isExtensionUpdateEligible: async (id) => eligible.has(id),
     nshCheckForExtension: async (id) => {
-      if (id === "dev.dangovr.slimenrf") {
+      if (id === "dev.dangovr.dangofbt.slimenrf") {
         checkAStarted.resolve();
         return await checkADone.promise;
       }
@@ -3372,7 +3372,7 @@ test("per-candidate eligibility check runs right before each checkForExtension s
   // Candidate B becomes ineligible while candidate A's checkForExtension is still pending.
   eligible.delete("com.thirdparty.b");
   checkADone.resolve({
-    id: "dev.dangovr.slimenrf",
+    id: "dev.dangovr.dangofbt.slimenrf",
     version: "1.1.0",
     build: 2,
     notes: null,
@@ -3380,15 +3380,15 @@ test("per-candidate eligibility check runs right before each checkForExtension s
   });
 
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(h.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual(["dev.dangovr.slimenrf"]);
-  expect(h.calls.nshExtensionDownloads.map((entry) => entry.id)).toEqual(["dev.dangovr.slimenrf"]);
-  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.calls.nshExtensionChecks.map((entry) => entry.id)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
+  expect(h.calls.nshExtensionDownloads.map((entry) => entry.id)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
   h.controller.dispose();
 });
 
 test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing Storage for both official and third-party extensions", async () => {
   const installed = [
-    { id: "dev.dangovr.slimenrf" },
+    { id: "dev.dangovr.dangofbt.slimenrf" },
     { id: "com.thirdparty.extra" },
   ];
 
@@ -3402,8 +3402,8 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
     readLiveInstalledExtensions: () => installed,
     storage: corruptStorage,
   });
-  expect(await corruptCheck("dev.dangovr.slimenrf")).toBe(false);
-  expect(await corruptCheck("dev.dangovr.slimenrf.devtools")).toBe(false);
+  expect(await corruptCheck("dev.dangovr.dangofbt.slimenrf")).toBe(false);
+  expect(await corruptCheck("dev.dangovr.dangofbt.slimenrf.devtools")).toBe(false);
   expect(await corruptCheck("com.thirdparty.extra")).toBe(false);
 
   // 2. Throwing Storage.getItem fails closed for BOTH official and third-party extensions,
@@ -3417,7 +3417,7 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
     readLiveInstalledExtensions: () => installed,
     storage: failingStorage,
   });
-  expect(await failingCheck("dev.dangovr.slimenrf")).toBe(false);
+  expect(await failingCheck("dev.dangovr.dangofbt.slimenrf")).toBe(false);
   expect(await failingCheck("com.thirdparty.extra")).toBe(false);
 
   const h = createHarness({
@@ -3428,7 +3428,7 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
       extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
     },
     nshInstalledExtensions: () => [
-      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       { id: "com.thirdparty.extra", version: "1.0.0", build: 1, api: "2.0", state: "running" },
     ],
     isExtensionUpdateEligible: failingCheck,
@@ -3451,7 +3451,7 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
   const validStorage: StorageLike = {
     getItem: async (key) => (
       key === UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY
-        ? JSON.stringify(["dev.dangovr.slimenrf"])
+        ? JSON.stringify(["dev.dangovr.dangofbt.slimenrf"])
         : null
     ),
     setItem: async () => {},
@@ -3463,8 +3463,8 @@ test("createExtensionUpdateEligibilityCheck fails closed on corrupt or throwing 
     readLiveInstalledExtensions: () => installed,
     storage: validStorage,
   });
-  expect(await validCheck("dev.dangovr.slimenrf")).toBe(false);
-  expect(await validCheck("dev.dangovr.slimenrf.devtools")).toBe(true);
+  expect(await validCheck("dev.dangovr.dangofbt.slimenrf")).toBe(false);
+  expect(await validCheck("dev.dangovr.dangofbt.slimenrf.devtools")).toBe(true);
   expect(await validCheck("com.thirdparty.extra")).toBe(true);
   expect(await validCheck("com.thirdparty.notinstalled")).toBe(false);
 

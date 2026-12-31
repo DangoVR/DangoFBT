@@ -2,10 +2,6 @@ export { DevicesWorkspacePage, type DevicesWorkspacePageProps, type DevicesWorks
 export { DevicesOverviewTab, type DevicesOverviewTabProps } from "./DevicesOverviewTab";
 export { PairingDialog, type PairingDialogProps } from "./PairingDialog";
 export {
-  ReceiverBatchCommandsDialog,
-  type ReceiverBatchCommandsDialogProps,
-} from "./ReceiverBatchCommandsDialog";
-export {
   CalibrationProgress,
   calibrationStageActive,
   calibrationStageStatus,
@@ -37,8 +33,6 @@ export {
 export {
   createDevicesWorkspaceState,
   type DevicesWorkspaceState,
-  type FirmwareSelectionMap,
-  type FirmwareStagedItem,
   type FirmwareWorkspaceState,
 } from "./workspaceState";
 export {

@@ -11,12 +11,61 @@
  * and uninstall tear down every registered slot and catalog cleanly.
  */
 import { Storage, Text, View, signal } from "nsh";
-import type { DangoFbtPluginApi, PluginDongleContext, PluginTrackerContext } from "./host";
+import type {
+  DangoFbtPluginApi,
+  PluginDongleContext,
+  PluginI18nCatalog,
+  PluginTrackerContext,
+} from "./host";
 import manifest from "./nsh.json";
 
 const PLUGIN_ID = manifest.id;
 const PLUGIN_NAME = manifest.name;
 const ENABLED_KEY = `${PLUGIN_ID}.enabled`;
+
+/**
+ * Partial locale maps are safe for third-party extensions: DangoFBT resolves
+ * exact locale -> regional/script aliases -> BCP-47 parents -> same-language
+ * sibling -> English -> first available locale, and caches these maps so the
+ * extension keeps its localized name and description even while disabled.
+ */
+const PLUGIN_META_NAME: Readonly<Record<string, string>> = {
+  en: PLUGIN_NAME,
+  "zh-Hans": "示例插件",
+};
+
+const PLUGIN_META_DESCRIPTION: Readonly<Record<string, string>> = {
+  en: "Sample extension demonstrating navigation pages, panels, quick commands, and extension-owned localization.",
+  "zh-Hans": "演示导航页面、面板、快捷指令与扩展自有本地化的示例扩展。",
+};
+
+const I18N_CATALOG: PluginI18nCatalog = {
+  en: {
+    "example.trackers": "Trackers: { $count }",
+    "example.receivers": "Receivers: { $count }",
+    "example.enabled": "Enabled",
+    "example.disabled": "Disabled",
+    "example.stored_state": "Stored state: { $state }",
+    "example.toggle": "Toggle state",
+    "example.quick_title": "Example Plugin: Toggle state",
+    "example.quick_desc": "Switch the Example Plugin enabled state",
+  },
+  "zh-Hans": {
+    "example.trackers": "追踪器数：{ $count }",
+    "example.receivers": "接收器数：{ $count }",
+    "example.enabled": "已启用",
+    "example.disabled": "已禁用",
+    "example.stored_state": "保存的状态：{ $state }",
+    "example.toggle": "切换状态",
+    "example.quick_title": "示例插件：切换状态",
+    "example.quick_desc": "切换示例插件的启用状态",
+  },
+};
+
+const FALLBACK_HINT: Readonly<Record<string, string>> = {
+  en: "Active locale: { $locale } (missing locales fall back automatically via host.i18n)",
+  "zh-Hans": "当前语言：{ $locale }（缺失语言会由 host.i18n 自动回退）",
+};
 
 function isSupportedApi(version: string): boolean {
   const [major = 0, minor = 0] = version.split(".").map((part) => Number.parseInt(part, 10));
@@ -31,28 +80,7 @@ export default function activate(host: DangoFbtPluginApi) {
   const { Button } = host.ui;
   const enabled = signal(true);
 
-  const disposeCatalog = host.i18n.registerCatalog(PLUGIN_ID, {
-    en: {
-      "example.trackers": "Trackers: { $count }",
-      "example.receivers": "Receivers: { $count }",
-      "example.enabled": "Enabled",
-      "example.disabled": "Disabled",
-      "example.stored_state": "Stored state: { $state }",
-      "example.toggle": "Toggle state",
-      "example.quick_title": "Example Plugin: Toggle state",
-      "example.quick_desc": "Switch the Example Plugin enabled state",
-    },
-    "zh-Hans": {
-      "example.trackers": "追踪器数：{ $count }",
-      "example.receivers": "接收器数：{ $count }",
-      "example.enabled": "已启用",
-      "example.disabled": "已禁用",
-      "example.stored_state": "保存的状态：{ $state }",
-      "example.toggle": "切换状态",
-      "example.quick_title": "示例插件：切换状态",
-      "example.quick_desc": "切换示例插件的启用状态",
-    },
-  });
+  const disposeCatalog = host.i18n.registerCatalog(PLUGIN_ID, I18N_CATALOG);
 
   void Storage.getItem(ENABLED_KEY).then((raw) => {
     if (raw === "false") enabled.set(false);
@@ -64,7 +92,14 @@ export default function activate(host: DangoFbtPluginApi) {
     void Storage.setItem(ENABLED_KEY, String(next)).catch(() => {});
   };
 
+  const disposeMetadata = host.registerPluginMetadata?.({
+    pluginId: PLUGIN_ID,
+    name: PLUGIN_META_NAME,
+    description: PLUGIN_META_DESCRIPTION,
+  });
+
   const disposers = [
+    ...(disposeMetadata ? [disposeMetadata] : []),
     disposeCatalog,
     host.registerNavPage({
       id: `${PLUGIN_ID}.main`,
@@ -82,6 +117,9 @@ export default function activate(host: DangoFbtPluginApi) {
           </Text>
           <Text class="text-sm text-muted-foreground">
             {host.i18n.t(enabled() ? "example.enabled" : "example.disabled")}
+          </Text>
+          <Text class="text-xs text-muted-foreground">
+            {host.i18n.pick(FALLBACK_HINT, { locale: host.i18n.locale() })}
           </Text>
           <View class="flex-row">
             <Button variant="primary" size="sm" label={host.i18n.t("example.toggle")} onPress={toggle} />

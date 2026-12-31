@@ -8,14 +8,22 @@ import activateSlimeNrfDevTools, {
 } from "../../../../extensions/slimenrf-devtools/index";
 import { getPlatformCapabilities } from "../../../lib/platformCapabilities";
 import {
+  SLIMENRF_DEVTOOLS_EXTENSION_ID,
+  SLIMENRF_EXTENSION_ID,
+  activateHostExtensions,
+  clearDevToolsCaptureShutdownError,
   createPluginHostDevices,
   createPluginHostDevTools,
   createPluginHostI18n,
   createPluginHostPlatform,
   createPluginHostStore,
+  devToolsCaptureShutdownError,
   devicesWorkspacePluginTabs,
+  extensionListError,
+  isExtensionActive,
   isPluginTabVisible,
   PLUGIN_HOST_API_VERSION,
+  refreshLoadedNshExtensions,
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
@@ -25,9 +33,13 @@ import {
   registerSettingsPanel,
   registerTrackerMenuAction,
   registerTrackerPanel,
+  releaseHostExtensionsForStore,
+  setExtensionsRuntimeForTest,
+  uninstallHostExtension,
   unregisterPluginByOwner,
   unregisterPluginPanel,
   type DangoFbtPluginApi,
+  type HostExtensionsRuntime,
 } from "../../../lib/plugins";
 import { createPluginUiHost } from "../../../lib/pluginUi";
 import { createDevToolsController, type DevToolsBridge, type HidLogEntry, type RawCapturePreview, type VqfReplaySnapshot } from "../../../store/devTools";
@@ -1036,6 +1048,7 @@ if (host.params.devToolsFixture) {
         i18n: createPluginHostI18n(engineStore),
         devices: createPluginHostDevices(engineStore),
         ...(caps.developerRawTools ? { devtools: createPluginHostDevTools(controller, () => devMode()) } : {}),
+        isExtensionActive: (id) => id === "dev.dangovr.dangofbt.slimenrf",
         registerDonglePanel,
         registerTrackerPanel,
         registerSettingsPanel,
@@ -1065,6 +1078,608 @@ if (host.params.devToolsFixture) {
       disposeDesktop();
       expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
     } finally {
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("slimenrf-devtools hides the dev-tools tab and avoids acquiring controller when dev.dangovr.dangofbt.slimenrf is inactive", () => {
+    const devMode = signal(true);
+    const controller = createDevToolsController(fixtureBridge());
+    const testStore = createTestStore();
+    const engineStore: EngineStore = {
+      ...testStore.store,
+      t: translate,
+      devTools: controller,
+    };
+    const baseDevTools = createPluginHostDevTools(controller, () => devMode());
+    let acquireCalls = 0;
+    const devtools = {
+      developerMode: () => baseDevTools.developerMode(),
+      acquire: (pluginId: string) => {
+        acquireCalls += 1;
+        return baseDevTools.acquire(pluginId);
+      },
+    };
+    const buildHost = (withActiveCheck: boolean): DangoFbtPluginApi => {
+      const caps = getPlatformCapabilities("linux", "desktop");
+      return {
+        apiVersion: PLUGIN_HOST_API_VERSION,
+        platform: createPluginHostPlatform(caps),
+        store: createPluginHostStore(engineStore),
+        ui: createPluginUiHost(),
+        i18n: createPluginHostI18n(engineStore),
+        devices: createPluginHostDevices(engineStore),
+        devtools,
+        ...(withActiveCheck ? { isExtensionActive: () => false } : {}),
+        registerDonglePanel,
+        registerTrackerPanel,
+        registerSettingsPanel,
+        registerNavPage,
+        registerDevicesWorkspaceTab,
+        registerReceiverMenuAction,
+        registerTrackerMenuAction,
+        registerQuickCommand,
+        unregister: unregisterPluginPanel,
+      };
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    try {
+      const disposeInactive = activateSlimeNrfDevTools(buildHost(true));
+      const inactiveTab = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(inactiveTab).toBeDefined();
+      expect(inactiveTab!.visible?.()).toBe(false);
+      expect(isPluginTabVisible(inactiveTab!, { showDevTools: true })).toBe(false);
+      expect(inactiveTab!.render()).toBeNull();
+      expect(acquireCalls).toBe(0);
+      disposeInactive();
+
+      expect(() => activateSlimeNrfDevTools(buildHost(false))).toThrow(/requires host\.isExtensionActive/);
+      expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
+      expect(acquireCalls).toBe(0);
+    } finally {
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("slimenrf-devtools reactively stops active HID log recording and raw capture when dev.dangovr.dangofbt.slimenrf becomes inactive and restores visibility on re-enable", async () => {
+    const devMode = signal(true);
+    const slimenrfActive = signal(true);
+    const baseBridge = fixtureBridge();
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    let stopHidSettled: Promise<unknown> | null = null;
+    let stopRawSettled: Promise<unknown> | null = null;
+    const controller = createDevToolsController({
+      ...baseBridge,
+      stopHidLogRecording: () => {
+        stopHidCalls += 1;
+        stopHidSettled = baseBridge.stopHidLogRecording();
+        return stopHidSettled as ReturnType<DevToolsBridge["stopHidLogRecording"]>;
+      },
+      stopRawCapture: () => {
+        stopRawCalls += 1;
+        stopRawSettled = baseBridge.stopRawCapture();
+        return stopRawSettled as ReturnType<DevToolsBridge["stopRawCapture"]>;
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = {
+      ...testStore.store,
+      t: translate,
+      devTools: controller,
+    };
+    const caps = getPlatformCapabilities("linux", "desktop");
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(caps),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      devtools: createPluginHostDevTools(controller, () => devMode()),
+      isExtensionActive: (id) => id === "dev.dangovr.dangofbt.slimenrf" && slimenrfActive(),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    let disposeDesktop: (() => void) | null = null;
+    try {
+      disposeDesktop = activateSlimeNrfDevTools(pluginHost);
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered).toBeDefined();
+      expect(registered!.visible?.()).toBe(true);
+
+      // Render once while active so the plugin lazily acquires the DevTools controller.
+      expect(registered!.render()).not.toBeNull();
+
+      await controller.queryHidLog({
+        receiverSerial: null,
+        trackerSlot: null,
+        category: null,
+        direction: null,
+        afterSeq: 0,
+        limit: 16,
+      });
+      await controller.startHidLogRecording("/logs/reactive.hidlog");
+      await controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/reactive.slimecap");
+      expect(controller.hidLog()?.recording).toBe(true);
+      expect(controller.rawCaptureStartedAtMs()).not.toBeNull();
+      expect(controller.rawCaptureEndedAtMs()).toBeNull();
+
+      slimenrfActive.set(false);
+      await Promise.all([stopHidSettled, stopRawSettled]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(registered!.visible?.()).toBe(false);
+      expect(stopHidCalls).toBe(1);
+      expect(stopRawCalls).toBe(1);
+      expect(controller.hidLog()?.recording).toBe(false);
+      expect(controller.rawCaptureStartedAtMs()).toBeNull();
+      expect(registered!.render()).toBeNull();
+
+      slimenrfActive.set(true);
+      expect(registered!.visible?.()).toBe(true);
+    } finally {
+      disposeDesktop?.();
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("disposing slimenrf-devtools while dev.dangovr.dangofbt.slimenrf remains active does not stop active captures", async () => {
+    const devMode = signal(true);
+    const slimenrfActive = signal(true);
+    const baseBridge = fixtureBridge();
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    const controller = createDevToolsController({
+      ...baseBridge,
+      stopHidLogRecording: () => {
+        stopHidCalls += 1;
+        return baseBridge.stopHidLogRecording();
+      },
+      stopRawCapture: () => {
+        stopRawCalls += 1;
+        return baseBridge.stopRawCapture();
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = {
+      ...testStore.store,
+      t: translate,
+      devTools: controller,
+    };
+    const caps = getPlatformCapabilities("linux", "desktop");
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(caps),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      devtools: createPluginHostDevTools(controller, () => devMode()),
+      isExtensionActive: (id) => id === "dev.dangovr.dangofbt.slimenrf" && slimenrfActive(),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    try {
+      const disposeDesktop = activateSlimeNrfDevTools(pluginHost);
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered).toBeDefined();
+      expect(registered!.render()).not.toBeNull();
+
+      await controller.queryHidLog({
+        receiverSerial: null,
+        trackerSlot: null,
+        category: null,
+        direction: null,
+        afterSeq: 0,
+        limit: 16,
+      });
+      await controller.startHidLogRecording("/logs/hotreload.hidlog");
+      await controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/hotreload.slimecap");
+      expect(controller.hidLog()?.recording).toBe(true);
+      expect(controller.rawCaptureStartedAtMs()).not.toBeNull();
+
+      // Dispose slimenrf-devtools (e.g. hot-reload) while dev.dangovr.dangofbt.slimenrf stays active.
+      disposeDesktop();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+      expect(controller.hidLog()?.recording).toBe(true);
+      expect(controller.rawCaptureStartedAtMs()).not.toBeNull();
+
+      // Subsequent deactivation of dev.dangovr.dangofbt.slimenrf must not fire the disposed watcher either.
+      slimenrfActive.set(false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+    } finally {
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("disabling Manager mid-start awaits deferred HID and raw capture starts and stops each exactly once after settle", async () => {
+    const devMode = signal(true);
+    const slimenrfActive = signal(true);
+    const baseBridge = fixtureBridge();
+    let resolveHidStart!: () => void;
+    let resolveRawStart!: (preview: RawCapturePreview) => void;
+    let rejectSecondHidStart!: (error: Error) => void;
+    let hidStartCalls = 0;
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    let stopHidDone!: () => void;
+    let stopRawDone!: () => void;
+    const stopHidPromise = new Promise<void>((resolve) => { stopHidDone = resolve; });
+    const stopRawPromise = new Promise<void>((resolve) => { stopRawDone = resolve; });
+    const preview: RawCapturePreview = { sampleCount: 10, tracks: [], warnings: [], error: null };
+
+    const controller = createDevToolsController({
+      ...baseBridge,
+      startHidLogRecording: () => {
+        hidStartCalls += 1;
+        if (hidStartCalls === 1) {
+          return new Promise<void>((resolve) => { resolveHidStart = resolve; });
+        }
+        return new Promise<void>((_resolve, reject) => { rejectSecondHidStart = reject; });
+      },
+      stopHidLogRecording: async () => {
+        stopHidCalls += 1;
+        const result = await baseBridge.stopHidLogRecording();
+        stopHidDone();
+        return result;
+      },
+      startRawCapture: () => new Promise<RawCapturePreview>((resolve) => { resolveRawStart = resolve; }),
+      stopRawCapture: async () => {
+        stopRawCalls += 1;
+        const result = await baseBridge.stopRawCapture();
+        stopRawDone();
+        return result;
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = { ...testStore.store, t: translate, devTools: controller };
+    const caps = getPlatformCapabilities("linux", "desktop");
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(caps),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      devtools: createPluginHostDevTools(controller, () => devMode()),
+      isExtensionActive: (id) => id === SLIMENRF_EXTENSION_ID && slimenrfActive(),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    let disposeDesktop: (() => void) | null = null;
+    try {
+      clearDevToolsCaptureShutdownError();
+      disposeDesktop = activateSlimeNrfDevTools(pluginHost);
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered!.render()).not.toBeNull();
+
+      // Start both HID recording and raw capture with unresolved start promises.
+      const pendingHid = controller.startHidLogRecording("/logs/deferred.hidlog");
+      const pendingRaw = controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/deferred.slimecap");
+      expect(controller.hidRecordingPending?.()).toBe(true);
+      expect(controller.capturePending()).toBe(true);
+
+      // Disable Manager while both starts are still in flight -> must NOT call native stop prematurely.
+      slimenrfActive.set(false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+
+      // Resolve both starts -> deduplicated teardown stops each exactly once!
+      resolveHidStart();
+      resolveRawStart(preview);
+      await Promise.all([pendingHid, pendingRaw, stopHidPromise, stopRawPromise]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(stopHidCalls).toBe(1);
+      expect(stopRawCalls).toBe(1);
+      expect(controller.hidRecordingActive?.()).toBe(false);
+      expect(controller.rawCapture()).toBeNull();
+      expect(devToolsCaptureShutdownError()).toBeNull();
+
+      // If a deferred start rejects while Manager becomes inactive, no stop is invoked and no shutdown error is surfaced.
+      slimenrfActive.set(true);
+      const failingStart = controller.startHidLogRecording("/logs/fail.hidlog");
+      slimenrfActive.set(false);
+      rejectSecondHidStart(new Error("cannot open file"));
+      await expect(failingStart).rejects.toThrow("cannot open file");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(stopHidCalls).toBe(1);
+      expect(devToolsCaptureShutdownError()).toBeNull();
+    } finally {
+      disposeDesktop?.();
+      clearDevToolsCaptureShutdownError();
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("hot-reloaded slimenrf-devtools generation B stops active captures when Manager deactivates even without rendering B", async () => {
+    const devMode = signal(true);
+    const slimenrfActive = signal(true);
+    const baseBridge = fixtureBridge();
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    let stopHidDone!: () => void;
+    let stopRawDone!: () => void;
+    const stopHidPromise = new Promise<void>((resolve) => { stopHidDone = resolve; });
+    const stopRawPromise = new Promise<void>((resolve) => { stopRawDone = resolve; });
+
+    const controller = createDevToolsController({
+      ...baseBridge,
+      stopHidLogRecording: async () => {
+        stopHidCalls += 1;
+        const result = await baseBridge.stopHidLogRecording();
+        stopHidDone();
+        return result;
+      },
+      stopRawCapture: async () => {
+        stopRawCalls += 1;
+        const result = await baseBridge.stopRawCapture();
+        stopRawDone();
+        return result;
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = { ...testStore.store, t: translate, devTools: controller };
+    const caps = getPlatformCapabilities("linux", "desktop");
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(caps),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      devtools: createPluginHostDevTools(controller, () => devMode()),
+      isExtensionActive: (id) => id === SLIMENRF_EXTENSION_ID && slimenrfActive(),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    let disposeB: (() => void) | null = null;
+    try {
+      // Generation A activates, renders, and starts both captures.
+      const disposeA = activateSlimeNrfDevTools(pluginHost);
+      const tabA = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(tabA!.render()).not.toBeNull();
+      await controller.startHidLogRecording("/logs/gen-a.hidlog");
+      await controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/gen-a.slimecap");
+
+      // Hot-reload: dispose Generation A and activate Generation B WITHOUT rendering B's tab!
+      disposeA();
+      disposeB = activateSlimeNrfDevTools(pluginHost);
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+
+      // Disabling Manager must STILL stop both captures cleanly!
+      slimenrfActive.set(false);
+      await Promise.all([stopHidPromise, stopRawPromise]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(stopHidCalls).toBe(1);
+      expect(stopRawCalls).toBe(1);
+      expect(controller.hidRecordingActive?.()).toBe(false);
+      expect(controller.rawCapture()).toBeNull();
+    } finally {
+      disposeB?.();
+      disposeOfficial();
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("transient Extensions.list() error keeps captures running while failed Manager uninstall hides tab and stops captures", async () => {
+    const devMode = signal(true);
+    const baseBridge = fixtureBridge();
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    let stopHidDone!: () => void;
+    let stopRawDone!: () => void;
+    const stopHidPromise = new Promise<void>((resolve) => { stopHidDone = resolve; });
+    const stopRawPromise = new Promise<void>((resolve) => { stopRawDone = resolve; });
+
+    const controller = createDevToolsController({
+      ...baseBridge,
+      stopHidLogRecording: async () => {
+        stopHidCalls += 1;
+        const result = await baseBridge.stopHidLogRecording();
+        stopHidDone();
+        return result;
+      },
+      stopRawCapture: async () => {
+        stopRawCalls += 1;
+        const result = await baseBridge.stopRawCapture();
+        stopRawDone();
+        return result;
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = { ...testStore.store, t: translate, devTools: controller };
+    let listShouldThrow = false;
+    const disposeDevToolsRef: { current: (() => void) | null } = { current: null };
+    const loaded: import("nsh/extensions").ExtensionInfo[] = [
+      { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ];
+    const runtime: HostExtensionsRuntime = {
+      list: () => {
+        if (listShouldThrow) throw new Error("transient IPC timeout");
+        return [...loaded];
+      },
+      activate: async (rawApi) => {
+        disposeDevToolsRef.current = activateSlimeNrfDevTools(rawApi as DangoFbtPluginApi);
+        return [
+          { id: SLIMENRF_EXTENSION_ID, ok: true },
+          { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, ok: true },
+        ];
+      },
+      install: async () => ({ id: SLIMENRF_EXTENSION_ID, ok: true }),
+      uninstall: async () => {
+        // Simulates locked extension directory: uninstall throws while runtime still lists running.
+        throw new Error("EBUSY: extension directory locked");
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(engineStore, { developerMode: () => devMode() });
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered).toBeDefined();
+      expect(registered!.visible?.()).toBe(true);
+      expect(registered!.render()).not.toBeNull();
+
+      await controller.startHidLogRecording("/logs/host.hidlog");
+      await controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/host.slimecap");
+
+      // Transient Extensions.list() throw preserves last snapshot, records extensionListError, and does NOT stop captures.
+      listShouldThrow = true;
+      refreshLoadedNshExtensions();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(extensionListError()).toContain("transient IPC timeout");
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(true);
+      expect(registered!.visible?.()).toBe(true);
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+
+      // Next successful list clears the error cleanly.
+      listShouldThrow = false;
+      refreshLoadedNshExtensions();
+      expect(extensionListError()).toBeNull();
+
+      // Failed uninstall leaves Manager listed as "running" in Extensions.list(), yet marks activation ok: false ->
+      // isExtensionActive becomes false, DevTools tab hides, and both active captures stop!
+      await expect(uninstallHostExtension(SLIMENRF_EXTENSION_ID)).rejects.toThrow("EBUSY");
+      await Promise.all([stopHidPromise, stopRawPromise]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(registered!.visible?.()).toBe(false);
+      expect(stopHidCalls).toBe(1);
+      expect(stopRawCalls).toBe(1);
+    } finally {
+      disposeDevToolsRef.current?.();
+      releaseHostExtensionsForStore(engineStore);
+      setExtensionsRuntimeForTest(null);
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("native stop rejection during dependency shutdown surfaces visible shutdown error instead of swallowing it", async () => {
+    const devMode = signal(true);
+    const slimenrfActive = signal(true);
+    const baseBridge = fixtureBridge();
+    let stopAttempted = 0;
+    const controller = createDevToolsController({
+      ...baseBridge,
+      stopHidLogRecording: async () => {
+        stopAttempted += 1;
+        throw new Error("HID disk full during shutdown");
+      },
+      stopRawCapture: async () => {
+        stopAttempted += 1;
+        throw new Error("Raw receiver stop rejected");
+      },
+    });
+    const testStore = createTestStore();
+    const engineStore: EngineStore = { ...testStore.store, t: translate, devTools: controller };
+    const caps = getPlatformCapabilities("linux", "desktop");
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(caps),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      devtools: createPluginHostDevTools(controller, () => devMode()),
+      isExtensionActive: (id) => id === SLIMENRF_EXTENSION_ID && slimenrfActive(),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+    let disposeDesktop: (() => void) | null = null;
+    try {
+      clearDevToolsCaptureShutdownError();
+      disposeDesktop = activateSlimeNrfDevTools(pluginHost);
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered!.render()).not.toBeNull();
+
+      await controller.startHidLogRecording("/logs/reject.hidlog");
+      await controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/reject.slimecap");
+
+      slimenrfActive.set(false);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(stopAttempted).toBe(2);
+      expect(devToolsCaptureShutdownError()).toContain("HID disk full during shutdown");
+      expect(devToolsCaptureShutdownError()).toContain("Raw receiver stop rejected");
+      expect(controller.error()).toContain("HID disk full during shutdown");
+
+      clearDevToolsCaptureShutdownError();
+      expect(devToolsCaptureShutdownError()).toBeNull();
+    } finally {
+      disposeDesktop?.();
+      clearDevToolsCaptureShutdownError();
       disposeOfficial();
       unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
       testStore.store.dispose();

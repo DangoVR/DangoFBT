@@ -1,67 +1,105 @@
-import { cleanup, host, mount, nativeModule, signal, Text, View } from "nsh";
+import { cleanup, computed, host, mount, nativeModule, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type { ExtensionActivation, ExtensionInfo } from "nsh/extensions";
 import type * as Test from "nsh/test";
 import { NativeI18n } from "dangofbt-native";
 import activateSlimeNrfManager, {
   PLUGIN_ID as SLIMENRF_MANAGER_PLUGIN_ID,
+  SLIMENRF_META_DESCRIPTION,
+  SLIMENRF_META_NAME,
 } from "../../extensions/slimenrf-manager/index";
 import {
   OFFICIAL_EXTENSION_IDS,
+  OFFICIAL_EXTENSION_PREFIX,
   PLUGIN_HOST_API_VERSION,
+  PLUGIN_METADATA_CACHE_STORAGE_KEY,
   PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY,
+  SLIMENRF_DEVTOOLS_EXTENSION_ID,
+  SLIMENRF_EXTENSION_ID,
   UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY,
   activateHostExtensions,
   beginUserExtensionLifecycleMutation,
+  cachedPluginMetadataMap,
   classifyPluginTier,
+  clearDevToolsCaptureShutdownError,
   clearOfficialExtensionUninstalled,
   createPluginHostDevices,
   createPluginHostDevTools,
   createPluginHostI18n,
   createPluginHostPlatform,
   createPluginHostStore,
+  deleteCachedPluginMetadata,
+  devToolsCaptureShutdownError,
   devicesWorkspacePluginTabs,
   donglePluginPanels,
   executePluginMenuAction,
+  extensionListError,
   findVisibleDevicesWorkspaceTab,
+  firmwarePluginPanels,
+  flushPluginMetadataCacheWrites,
   getPluginActivationScope,
   getUninstalledOfficialExtensions,
+  hasFirmwarePluginForMethod,
   hostExtensionsReady,
+  hydratePluginMetadataCache,
   installHostExtension,
   installedExtensions,
+  isExtensionActive,
+  isOfficialExtensionId,
   isPluginTabVisible,
   markOfficialExtensionUninstalled,
   navPluginPages,
   nshExtensionActivations,
+  pickPluginLocalizedText,
+  pluginMetadata,
+  pluginMetadataMap,
   preinstallBundledExtensions,
   quickCommandPluginEntries,
   readPreinstalledExtensionBuildsResult,
   readUninstalledOfficialExtensionsResult,
   receiverMenuPluginActions,
+  receiverQuickPluginActions,
+  refreshLoadedNshExtensions,
   registerDevicesWorkspaceTab,
   registerDonglePanel,
+  registerFirmwarePanel,
   registerNavPage,
   registerOfficialPluginId,
   registerPluginCleanup,
+  registerPluginMetadata,
   registerQuickCommand,
   registerReceiverMenuAction,
+  registerReceiverQuickAction,
   registerSettingsPanel,
   registerTrackerMenuAction,
   registerTrackerPanel,
   registerVendorPluginNamespace,
   releaseHostExtensionsForStore,
+  resolvePluginMetadata,
+  resolvePluginMetadataText,
   setDeviceActionConfirmForTest,
   setExtensionsRuntimeForTest,
+  setPluginMetadataStorageForTest,
+  setRevokedInstalledExtensionIds,
   settingsPluginPanels,
+  snapshotPluginMetadataBeforeDisable,
   trackerMenuPluginActions,
   trackerPluginPanels,
   uninstallHostExtension,
   unregisterPluginByOwner,
   unregisterPluginPanel,
+  withPreservedPluginMetadataCache,
   type BundledExtensionEntry,
   type DangoFbtPluginApi,
   type HostExtensionsRuntime,
   type PluginDeviceConfirmRequest,
+  type PluginFirmwarePanelContext,
+  type PluginLocalizedText,
+  type PluginMetadata,
+  type PluginQuickActionRunContext,
+  type PluginReceiverQuickAction,
+  type PluginTrackerContext,
+  type PluginTrackerMagnetometerState,
   type StorageLike,
 } from "./plugins";
 import { QuickSearchDialog } from "../components/QuickSearchDialog";
@@ -84,17 +122,28 @@ import {
   type DeviceActionOutcome,
   type DeviceManagementBridge,
   type DeviceManagementSnapshot,
+  type DeviceMetadata,
   type DeviceOperation,
   type DevToolsBridge,
   type DevToolsController,
+  type DownloadedFirmwareFile,
+  type FirmwareCandidateSnapshot,
+  type FirmwareJobState,
+  type FirmwareSelection,
   type FrozenTrackerTarget,
+  type LocalMatchResult,
   type OverviewDelta,
   type PairedTrackerNotice,
   type ReceiverAction,
   type ReceiverManagementSnapshot,
+  type RemoteFirmwareArtifact,
+  type RemoteFirmwareChannel,
+  type RemoteFirmwareVersion,
   type TrackerAction,
   type TrackerManagementSnapshot,
   type TrackerSummary,
+  type Uf2BatchState,
+  type UnifiedFirmwareJob,
 } from "../store";
 import { applyDangoFbtTheme } from "../themes/presets";
 import { mockStore } from "../test/fixtures/engineStore";
@@ -106,9 +155,26 @@ import type {
   DeviceActionOutcome as SdkDeviceActionOutcome,
   DeviceManagementSnapshot as SdkDeviceManagementSnapshot,
   DeviceOperation as SdkDeviceOperation,
+  DownloadedFirmwareFile as SdkDownloadedFirmwareFile,
+  FirmwareCandidateSnapshot as SdkFirmwareCandidateSnapshot,
+  FirmwareJobState as SdkFirmwareJobState,
+  FirmwareSelection as SdkFirmwareSelection,
+  LocalMatchResult as SdkLocalMatchResult,
+  PluginDeviceMetadata as SdkPluginDeviceMetadata,
   PluginDevToolsController as SdkPluginDevToolsController,
+  PluginLocalizedText as SdkPluginLocalizedText,
+  PluginMetadata as SdkPluginMetadata,
+  PluginQuickActionRunContext as SdkPluginQuickActionRunContext,
+  PluginReceiverQuickAction as SdkPluginReceiverQuickAction,
+  PluginTrackerContext as SdkPluginTrackerContext,
+  PluginTrackerMagnetometerState as SdkPluginTrackerMagnetometerState,
   ReceiverAction as SdkReceiverAction,
+  RemoteFirmwareArtifact as SdkRemoteFirmwareArtifact,
+  RemoteFirmwareChannel as SdkRemoteFirmwareChannel,
+  RemoteFirmwareVersion as SdkRemoteFirmwareVersion,
   TrackerAction as SdkTrackerAction,
+  Uf2BatchState as SdkUf2BatchState,
+  UnifiedFirmwareJob as SdkUnifiedFirmwareJob,
 } from "../../sdk/dango-plugin-api";
 import type {
   DangoFbtPluginActivate as TemplatePluginActivate,
@@ -125,8 +191,25 @@ const _assertWireOutcome = (v: DeviceActionOutcome): SdkDeviceActionOutcome => v
 const _assertWireRxAction = (v: ReceiverAction): SdkReceiverAction => v;
 const _assertWireTrkAction = (v: TrackerAction): SdkTrackerAction => v;
 const _assertWireSnapshot = (v: DeviceManagementSnapshot): SdkDeviceManagementSnapshot => v;
+const _assertDeviceMeta = (v: DeviceMetadata): SdkPluginDeviceMetadata => v;
+const _assertFwCandidate = (v: FirmwareCandidateSnapshot): SdkFirmwareCandidateSnapshot => v;
+const _assertFwJobState = (v: FirmwareJobState): SdkFirmwareJobState => v;
+const _assertFwJob = (v: UnifiedFirmwareJob): SdkUnifiedFirmwareJob => v;
+const _assertFwChannel = (v: RemoteFirmwareChannel): SdkRemoteFirmwareChannel => v;
+const _assertFwVersion = (v: RemoteFirmwareVersion): SdkRemoteFirmwareVersion => v;
+const _assertFwArtifact = (v: RemoteFirmwareArtifact): SdkRemoteFirmwareArtifact => v;
+const _assertFwDownload = (v: DownloadedFirmwareFile): SdkDownloadedFirmwareFile => v;
+const _assertFwLocalMatch = (v: LocalMatchResult): SdkLocalMatchResult => v;
+const _assertFwSelection = (v: FirmwareSelection): SdkFirmwareSelection => v;
+const _assertFwUf2Batch = (v: Uf2BatchState): SdkUf2BatchState => v;
 const _assertDevToolsToSdk = (v: DevToolsController): SdkPluginDevToolsController => v;
 const _assertSdkToDevTools = (v: SdkPluginDevToolsController): DevToolsController => v;
+const _assertPluginMeta = (v: PluginMetadata): SdkPluginMetadata => v;
+const _assertPluginLocalizedText = (v: PluginLocalizedText): SdkPluginLocalizedText => v;
+const _assertQuickActionRunCtx = (v: PluginQuickActionRunContext): SdkPluginQuickActionRunContext => v;
+const _assertReceiverQuickAction = (v: PluginReceiverQuickAction): SdkPluginReceiverQuickAction => v;
+const _assertTrackerMagState = (v: PluginTrackerMagnetometerState): SdkPluginTrackerMagnetometerState => v;
+const _assertTrackerCtx = (v: PluginTrackerContext): SdkPluginTrackerContext => v;
 const _assertSyncVoid: SdkPluginActivate = () => {};
 const _assertSyncDisposer: SdkPluginActivate = () => () => {};
 const _assertAsyncVoid: SdkPluginActivate = async () => {};
@@ -141,8 +224,25 @@ void _assertWireOutcome;
 void _assertWireRxAction;
 void _assertWireTrkAction;
 void _assertWireSnapshot;
+void _assertDeviceMeta;
+void _assertFwCandidate;
+void _assertFwJobState;
+void _assertFwJob;
+void _assertFwChannel;
+void _assertFwVersion;
+void _assertFwArtifact;
+void _assertFwDownload;
+void _assertFwLocalMatch;
+void _assertFwSelection;
+void _assertFwUf2Batch;
 void _assertDevToolsToSdk;
 void _assertSdkToDevTools;
+void _assertPluginMeta;
+void _assertPluginLocalizedText;
+void _assertQuickActionRunCtx;
+void _assertReceiverQuickAction;
+void _assertTrackerMagState;
+void _assertTrackerCtx;
 void _assertSyncVoid;
 void _assertSyncDisposer;
 void _assertAsyncVoid;
@@ -831,7 +931,7 @@ function Round2RegressionFixture() {
     const router = createRouter(`/dongle/${sampleReceiver.dongleId!}`);
     const view = signal<"overview" | "detail">("overview");
     const owner = "test.r2.placement";
-    const officialOwner = "dev.dangovr.slimenrf";
+    const officialOwner = "dev.dangovr.dangofbt.slimenrf";
     let disposeChannelPlugin: (() => void) | null = null;
 
     function StatefulBothPanel(panelProps: { dongleId: string }) {
@@ -892,7 +992,7 @@ function Round2RegressionFixture() {
       host.on<boolean>("setOfficialChannelPanel", (enabled) => {
         if (enabled && !disposeChannelPlugin) {
           disposeChannelPlugin = registerDonglePanel({
-            id: "dev.dangovr.slimenrf.channel",
+            id: "dev.dangovr.dangofbt.slimenrf.channel",
             pluginId: officialOwner,
             title: "Plugin RF Channel",
             order: 5,
@@ -984,7 +1084,7 @@ function Round2RegressionFixture() {
       formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
       deviceMgmt: bridge,
     });
-    const officialOwner = "dev.dangovr.slimenrf";
+    const officialOwner = "dev.dangovr.dangofbt.slimenrf";
     registerDevicesWorkspaceTab({
       id: `${officialOwner}.calibration`,
       pluginId: officialOwner,
@@ -1050,7 +1150,7 @@ function Round2RegressionFixture() {
     const activeTab = signal<DevicesWorkspaceTab>("calibration");
     const externalVisible = signal(true);
     const extId = "com.thirdparty.cal-ui";
-    const officialId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.dangofbt.slimenrf";
     let hostApi: DangoFbtPluginApi | null = null;
     let officialDispose: (() => void) | null = null;
     let extDispose: (() => void) | null = null;
@@ -1181,7 +1281,7 @@ function Round2RegressionFixture() {
     const initialTab = String(host.params.initialTab ?? "calibration") as DevicesWorkspaceTab;
     const activeTab = signal<DevicesWorkspaceTab>(initialTab);
     const pendingTarget = signal<string | null>(samplePaired.persistentId);
-    const extId = "dev.dangovr.slimenrf";
+    const extId = "dev.dangovr.dangofbt.slimenrf";
     let releaseActivation: (() => void) | null = null;
     let disposeExtTab: (() => void) | null = null;
     const installed: ExtensionInfo[] = [];
@@ -1272,7 +1372,7 @@ function Round2RegressionFixture() {
       mkTracker(6, 0x16, { kind: "Busy" }),
     ];
     const resolved = signal("pending");
-    const probeId = "dev.dangovr.probe.tracker-key";
+    const probeId = "dev.dangovr.dangofbt.probe.tracker-key";
     setExtensionsRuntimeForTest({
       list: () => [{ id: probeId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
       activate: async (api) => {
@@ -1345,7 +1445,7 @@ function Round2RegressionFixture() {
     const activeTab = signal<DevicesWorkspaceTab>("calibration");
     const pendingTarget = signal<string | null>(samplePaired.persistentId);
     const tabChanges = signal<readonly string[]>([]);
-    const extId = "dev.dangovr.slimenrf";
+    const extId = "dev.dangovr.dangofbt.slimenrf";
     const installed = new Map<string, ExtensionInfo>([
       [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
     ]);
@@ -1878,7 +1978,7 @@ if (host.params.pluginSlotsFixture) {
 
     setExtensionsRuntimeForTest({
       list: () => [
-        { id: "dev.dangovr.active-official", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.dangofbt.active-official", version: "1.0.0", build: 1, api: "2.0", state: "running" },
         { id: "com.vendor.acme", version: "1.0.0", build: 1, api: "2.0", state: "running" },
         { id: "com.community.helper", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       ],
@@ -1891,15 +1991,15 @@ if (host.params.pluginSlotsFixture) {
       return allowConfirm;
     });
     const disposeVendorNs = registerVendorPluginNamespace("com.vendor.acme", "acme");
-    const disposeCustomOfficial = registerOfficialPluginId("dev.dangovr.custom-builtin");
+    const disposeCustomOfficial = registerOfficialPluginId("dev.dangovr.dangofbt.custom-builtin");
 
     try {
       // Tier classification checks: known official IDs stay "community" until active in Extensions.list().
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
-      expect(classifyPluginTier("dev.dangovr.slimenrf.devtools")).toBe("community");
-      expect(classifyPluginTier("dev.dangovr.active-official")).toBe("official");
-      expect(classifyPluginTier("dev.dangovr.custom-builtin")).toBe("official");
-      expect(classifyPluginTier("dev.dangovr.spoofed-inactive")).toBe("community");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("community");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf.devtools")).toBe("community");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.active-official")).toBe("official");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.custom-builtin")).toBe("official");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.spoofed-inactive")).toBe("community");
       expect(classifyPluginTier("com.vendor.acme")).toBe("vendor");
       expect(classifyPluginTier("com.community.helper")).toBe("community");
       expect(classifyPluginTier(undefined)).toBe("community");
@@ -1974,9 +2074,9 @@ if (host.params.pluginSlotsFixture) {
       await expect(
         devices.executeBatchTrackerActions([sampleWirelessTarget], "reboot", { pluginId: "com.community.helper" }),
       ).rejects.toThrow("Device action cancelled by user");
-      // Spoofed inactive dev.dangovr.* id is NOT Tier A and must also prompt.
+      // Spoofed inactive dev.dangovr.dangofbt.* id is NOT Tier A and must also prompt.
       await expect(
-        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.spoofed-inactive" }),
+        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.dangofbt.spoofed-inactive" }),
       ).rejects.toThrow("Device action cancelled by user");
 
       expect(actions.length).toBe(beforeCancelCount);
@@ -2027,20 +2127,20 @@ if (host.params.pluginSlotsFixture) {
       // Inactive known official ID must NOT bypass confirmation when absent from Extensions.list().
       const promptsBeforeInactiveOfficial = prompts.length;
       await expect(
-        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.slimenrf" }),
+        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.dangofbt.slimenrf" }),
       ).rejects.toThrow("Device action cancelled by user");
       expect(prompts.length).toBe(promptsBeforeInactiveOfficial + 1);
 
       // Active Tier A official (and explicitly registered official ID) bypasses confirmation completely.
       const promptsBeforeOfficial = prompts.length;
       await expect(
-        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.custom-builtin" }),
+        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.dangofbt.custom-builtin" }),
       ).resolves.toBe("accepted");
       await expect(
         devices.invokeCustom(
           { kind: "tracker", target: sampleWirelessTarget },
           { namespace: "slimenrf", command: "setTdma", lease: "exclusiveSession" },
-          { pluginId: "dev.dangovr.active-official" },
+          { pluginId: "dev.dangovr.dangofbt.active-official" },
         ),
       ).resolves.toEqual({
         customPayload: { namespace: "slimenrf", data: { ok: true, command: "setTdma" } },
@@ -2074,7 +2174,7 @@ if (host.params.pluginSlotsFixture) {
 
     setExtensionsRuntimeForTest({
       list: () => [
-        { id: "dev.dangovr.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.dangofbt.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
         { id: "com.community.curious", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       ],
       activate: async () => [],
@@ -2088,10 +2188,10 @@ if (host.params.pluginSlotsFixture) {
       expect(devtools.developerMode()).toBe(true);
 
       expect(() => devtools.acquire("com.community.curious")).toThrow(/DevTools access denied/);
-      expect(() => devtools.acquire("dev.dangovr.fake-unregistered")).toThrow(/DevTools access denied/);
-      expect(() => devtools.acquire("dev.dangovr.slimenrf")).toThrow(/DevTools access denied/);
+      expect(() => devtools.acquire("dev.dangovr.dangofbt.fake-unregistered")).toThrow(/DevTools access denied/);
+      expect(() => devtools.acquire("dev.dangovr.dangofbt.slimenrf")).toThrow(/DevTools access denied/);
 
-      const handle = devtools.acquire("dev.dangovr.slimenrf.devtools");
+      const handle = devtools.acquire("dev.dangovr.dangofbt.slimenrf.devtools");
       expect(Object.isFrozen(handle)).toBe(true);
       await handle.queryHidLog({
         receiverSerial: null,
@@ -2396,15 +2496,9 @@ if (host.params.pluginSlotsFixture) {
     await app.press("id:plugin-trk-good");
     await app.waitUntil(() => hasEvent(`trk-good:${samplePaired.persistentId}`));
 
-    // ReceiverBatchCommandsDialog renders receiver plugin actions inside ErrorBoundary too.
-    await app.press("id:devices-batch-commands-RX-TEST-1");
-    await app.waitFor("id:batch-plugin-actions");
-    expect(app.shows("Plugin panel failed to render: Error: rx-menu-boom")).toBe(true);
-    await app.press("id:batch-close");
-
     // 2. DongleDetailPage: destructive receiver action with confirmMessage prompts (cancel aborts, confirm runs),
     // bare destructive action without confirmMessage runs directly without a menu prompt, and
-    // ReceiverBatchCommandsDialog receives hardware metadata (board/manufacturer/model) from DongleDetailPage.
+    // receiver menu actions receive hardware metadata (board/manufacturer/model) from DongleDetailPage.
     await app.host.send("mode", "dongle");
     await app.waitFor("id:dongle-maintenance-menu");
     await app.press("id:dongle-maintenance-menu");
@@ -2423,12 +2517,11 @@ if (host.params.pluginSlotsFixture) {
     await app.waitFor("id:plugin-rx-destructive-direct");
     await app.press("id:plugin-rx-destructive-direct");
     await app.waitUntil(() => hasEvent("rx-direct:rx-test-1"));
-    // ReceiverBatchCommandsDialog opened from DongleDetailPage exposes dongle hardware metadata.
-    await app.press("id:dongle-batch-commands");
+    // Receiver maintenance menu opened from DongleDetailPage exposes dongle hardware metadata.
+    await app.press("id:dongle-maintenance-menu");
     await app.waitFor("id:plugin-rx-board-match");
     await app.press("id:plugin-rx-board-match");
     await app.waitUntil(() => hasEvent("rx-board:nRF52840-Dongle"));
-    await app.press("id:batch-close");
 
     // 4. TrackerDetailPage: maintenance menu renders good tracker action & isolates throwing sibling.
     await app.host.send("mode", "tracker");
@@ -3158,7 +3251,7 @@ if (host.params.pluginSlotsFixture) {
 
     setExtensionsRuntimeForTest({
       list: () => [
-        { id: "dev.dangovr.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.dangofbt.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       ],
       activate: async () => [],
       install: async () => ({ id: "unused", ok: false }),
@@ -3204,7 +3297,7 @@ if (host.params.pluginSlotsFixture) {
       expect(Object.isFrozen(active1)).toBe(true);
 
       // host.devtools reactive getters & async methods return deeply frozen isolated copies.
-      const handle = devtools.acquire("dev.dangovr.slimenrf.devtools");
+      const handle = devtools.acquire("dev.dangovr.dangofbt.slimenrf.devtools");
       const queriedLog = await handle.queryHidLog({
         receiverSerial: null,
         trackerSlot: null,
@@ -3655,7 +3748,7 @@ if (host.params.pluginSlotsFixture) {
 
     setExtensionsRuntimeForTest({
       list: () => [
-        { id: "dev.dangovr.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.dangofbt.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       ],
       activate: async () => [],
       install: async () => ({ id: "unused", ok: false }),
@@ -3690,7 +3783,7 @@ if (host.params.pluginSlotsFixture) {
       expect(ext2.rawView.getUint8(0)).toBe(7);
 
       // DevTools reactive getter also returns isolated clones when mutable special objects exist.
-      const dtHandle = devtools.acquire("dev.dangovr.slimenrf.devtools");
+      const dtHandle = devtools.acquire("dev.dangovr.dangofbt.slimenrf.devtools");
       await dtHandle.queryHidLog({
         receiverSerial: null,
         trackerSlot: null,
@@ -3830,7 +3923,7 @@ if (host.params.pluginSlotsFixture) {
     expect(app.texts("id:r2-active-tab")).toEqual(["rf-tools"]);
   });
 
-  test("DongleDetailPage preserves serial-keyed cached metadata in ReceiverBatchCommandsDialog when receiver has distinct dongleId", async () => {
+  test("DongleDetailPage preserves serial-keyed cached metadata in receiver menu plugin actions when receiver has distinct dongleId", async () => {
     const app = await open("./plugins.test.tsx", {
       width: 1120,
       height: 900,
@@ -3838,8 +3931,8 @@ if (host.params.pluginSlotsFixture) {
       host: { params: { round2Fixture: true, round2Mode: "dongle-split-metadata" } },
     });
 
-    await app.waitFor("id:dongle-batch-commands");
-    await app.press("id:dongle-batch-commands");
+    await app.waitFor("id:dongle-maintenance-menu");
+    await app.press("id:dongle-maintenance-menu");
     await app.waitFor("id:r2-plugin-rx-board-match");
     await app.press("id:r2-plugin-rx-board-match");
     await app.waitUntil(() =>
@@ -3995,7 +4088,7 @@ if (host.params.pluginSlotsFixture) {
     await app.press(bothToggle);
     await app.waitFor("text:both:rx-test-1:1");
 
-    // No legacy ChannelPanel is rendered; channel controls appear only when dev.dangovr.slimenrf.channel is registered.
+    // No legacy ChannelPanel is rendered; channel controls appear only when dev.dangovr.dangofbt.slimenrf.channel is registered.
     expect(app.shows("id:devices-channel-RX-TEST-1")).toBe(false);
     expect(app.shows("id:devices-channel-panel")).toBe(false);
     await app.host.send("setOfficialChannelPanel", true);
@@ -4012,7 +4105,7 @@ if (host.params.pluginSlotsFixture) {
     expect(app.shows("id:r2-panel-overview-body")).toBe(false);
     expect(app.shows("id:devices-channel-panel")).toBe(false);
 
-    // Unregistering dev.dangovr.slimenrf.channel removes it cleanly from both detail and overview.
+    // Unregistering dev.dangovr.dangofbt.slimenrf.channel removes it cleanly from both detail and overview.
     await app.host.send("setOfficialChannelPanel", false);
     await app.waitUntil(() => !app.shows("text:plugin-channel:rx-test-1"));
     expect(app.shows("id:devices-channel-panel")).toBe(false);
@@ -4038,7 +4131,7 @@ if (host.params.pluginSlotsFixture) {
       devTools: devToolsBridge,
     });
     const render = (tag: string) => () => <Text>{tag}</Text>;
-    const officialId = "dev.dangovr.slimenrf.external-lifecycle";
+    const officialId = "dev.dangovr.dangofbt.slimenrf.external-lifecycle";
     const events: string[] = [];
     const installed = new Map<string, ExtensionInfo>();
     let hostApi: DangoFbtPluginApi | null = null;
@@ -4160,19 +4253,19 @@ if (host.params.pluginSlotsFixture) {
     };
 
     try {
-      // Inactive dev.dangovr.* IDs (including known OFFICIAL_EXTENSION_IDS) are NOT Tier A until active in Extensions.list().
+      // Inactive dev.dangovr.dangofbt.* IDs (including known OFFICIAL_EXTENSION_IDS) are NOT Tier A until active in Extensions.list().
       setExtensionsRuntimeForTest(runtime);
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("community");
       expect(classifyPluginTier(officialId)).toBe("community");
 
-      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "failed" });
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
-      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "incompatible" });
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
-      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" });
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("official");
-      installed.delete("dev.dangovr.slimenrf");
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      installed.set("dev.dangovr.dangofbt.slimenrf", { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "failed" });
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("community");
+      installed.set("dev.dangovr.dangofbt.slimenrf", { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "incompatible" });
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("community");
+      installed.set("dev.dangovr.dangofbt.slimenrf", { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" });
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("official");
+      installed.delete("dev.dangovr.dangofbt.slimenrf");
+      expect(classifyPluginTier("dev.dangovr.dangofbt.slimenrf")).toBe("community");
 
       installed.set(officialId, { id: officialId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
       await activateHostExtensions(store);
@@ -4219,7 +4312,7 @@ if (host.params.pluginSlotsFixture) {
   test("external calibration tab rejects cross-owner conflicts while preserving existing panels and allows replacement after uninstall", async () => {
     const store = mockStore();
     const render = (tag: string) => () => <Text>{tag}</Text>;
-    const officialId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.dangofbt.slimenrf";
     const extId = "com.thirdparty.cal-override";
     const extVisible = signal(true);
     const installed = new Map<string, ExtensionInfo>([
@@ -4382,9 +4475,9 @@ if (host.params.pluginSlotsFixture) {
     expect(app.shows("id:r2-ext-cal-tab")).toBe(false);
   });
 
-  test("failed uninstall leaving external dev.dangovr.slimenrf in state:failed clears orphaned slots and records failed status", async () => {
+  test("failed uninstall leaving external dev.dangovr.dangofbt.slimenrf in state:failed clears orphaned slots and records failed status", async () => {
     const store = mockStore();
-    const officialId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.dangofbt.slimenrf";
     const installed = new Map<string, ExtensionInfo>([
       [officialId, { id: officialId, version: "2.0.0", build: 2, api: "2.0", state: "running" }],
     ]);
@@ -4448,7 +4541,7 @@ if (host.params.pluginSlotsFixture) {
   });
 
   test("stale async external activation resolving or rejecting after store swap never erases the next store's registrations", async () => {
-    const extId = "dev.dangovr.slimenrf.async-epoch";
+    const extId = "dev.dangovr.dangofbt.slimenrf.async-epoch";
     for (const outcome of ["resolve", "reject"] as const) {
       const { bridge: bridgeA } = createStubDeviceBridge();
       const { bridge: bridgeB } = createStubDeviceBridge();
@@ -4552,7 +4645,7 @@ if (host.params.pluginSlotsFixture) {
   });
 
   test("activating a second store replaces host context cleanly and releasing the old store does not tear down the active store", async () => {
-    const extId = "dev.dangovr.slimenrf.store-switch";
+    const extId = "dev.dangovr.dangofbt.slimenrf.store-switch";
     const storeA = mockStore();
     const storeB = { ...mockStore(), locale: () => "ja" };
     let capturedApi: DangoFbtPluginApi | null = null;
@@ -4944,7 +5037,7 @@ if (host.params.pluginSlotsFixture) {
   });
 
   test("pending uninstallHostExtension and installHostExtension from Store A reject as stale after store switch without touching Store B's registry", async () => {
-    const extId = "dev.dangovr.slimenrf.lifecycle-epoch";
+    const extId = "dev.dangovr.dangofbt.slimenrf.lifecycle-epoch";
 
     for (const op of ["uninstall-resolve", "uninstall-reject", "install-resolve", "install-reject"] as const) {
       const storeA = mockStore();
@@ -5092,8 +5185,8 @@ if (host.params.pluginSlotsFixture) {
 
   test("OFFICIAL_EXTENSION_IDS and explicit-uninstall storage helpers persist, ignore non-official IDs, clear on install, and fail closed on corrupt/unreadable storage", async () => {
     expect(OFFICIAL_EXTENSION_IDS).toEqual([
-      "dev.dangovr.slimenrf",
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
     ]);
 
     const backing = new Map<string, string>();
@@ -5116,18 +5209,18 @@ if (host.params.pluginSlotsFixture) {
     expect(await getUninstalledOfficialExtensions(storage)).toEqual([]);
 
     // Official IDs are recorded once and sorted cleanly.
-    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf.devtools", storage)).toEqual({ ok: true });
-    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
-    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf.devtools", storage)).toEqual({ ok: true });
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", storage)).toEqual({ ok: true });
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", storage)).toEqual({ ok: true });
     expect(await getUninstalledOfficialExtensions(storage)).toEqual([
-      "dev.dangovr.slimenrf",
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
     ]);
 
     // Clearing removes only the requested ID.
-    expect(await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
+    expect(await clearOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", storage)).toEqual({ ok: true });
     expect(await getUninstalledOfficialExtensions(storage)).toEqual([
-      "dev.dangovr.slimenrf.devtools",
+      "dev.dangovr.dangofbt.slimenrf.devtools",
     ]);
 
     // Corrupt JSON fails closed and refuses to overwrite corrupt storage on mark/clear.
@@ -5136,9 +5229,9 @@ if (host.params.pluginSlotsFixture) {
     expect(corruptRead.ok).toBe(false);
     expect(await getUninstalledOfficialExtensions(storage)).toBeNull();
     const setsBeforeCorruptWrite = setCalls;
-    const corruptMark = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage);
+    const corruptMark = await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", storage);
     expect(corruptMark.ok).toBe(false);
-    const corruptClear = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage);
+    const corruptClear = await clearOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", storage);
     expect(corruptClear.ok).toBe(false);
     expect(setCalls).toBe(setsBeforeCorruptWrite);
     expect(backing.get(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY)).toBe("{not-valid-json");
@@ -5157,9 +5250,9 @@ if (host.params.pluginSlotsFixture) {
     // Valid JSON array filters out unexpected entries while preserving official IDs.
     backing.set(
       UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY,
-      JSON.stringify(["com.bad.id", 42, "dev.dangovr.slimenrf", "dev.dangovr.slimenrf"]),
+      JSON.stringify(["com.bad.id", 42, "dev.dangovr.dangofbt.slimenrf", "dev.dangovr.dangofbt.slimenrf"]),
     );
-    expect(await getUninstalledOfficialExtensions(storage)).toEqual(["dev.dangovr.slimenrf"]);
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
 
     // Throwing storage reports errors instead of silently succeeding.
     const brokenReadStorage: StorageLike = {
@@ -5169,19 +5262,19 @@ if (host.params.pluginSlotsFixture) {
     const brokenRead = await readUninstalledOfficialExtensionsResult(brokenReadStorage);
     expect(brokenRead.ok).toBe(false);
     expect(await getUninstalledOfficialExtensions(brokenReadStorage)).toBeNull();
-    const brokenMark = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", brokenReadStorage);
+    const brokenMark = await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", brokenReadStorage);
     expect(brokenMark.ok).toBe(false);
-    const brokenClear = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", brokenReadStorage);
+    const brokenClear = await clearOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", brokenReadStorage);
     expect(brokenClear.ok).toBe(false);
 
     // Readable storage with failing setItem reports write failures clearly.
     const writeFailStorage: StorageLike = {
-      getItem: async () => JSON.stringify(["dev.dangovr.slimenrf.devtools"]),
+      getItem: async () => JSON.stringify(["dev.dangovr.dangofbt.slimenrf.devtools"]),
       setItem: async () => { throw new Error("quota exceeded"); },
     };
-    const markWriteFail = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", writeFailStorage);
+    const markWriteFail = await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", writeFailStorage);
     expect(markWriteFail).toEqual({ ok: false, error: "quota exceeded" });
-    const clearWriteFail = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf.devtools", writeFailStorage);
+    const clearWriteFail = await clearOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf.devtools", writeFailStorage);
     expect(clearWriteFail).toEqual({ ok: false, error: "quota exceeded" });
   });
 
@@ -5245,88 +5338,88 @@ if (host.params.pluginSlotsFixture) {
       const storage = createMemoryStorage();
       const fresh = await preinstallBundledExtensions(store, {
         listBundledExtensions: async () => [
-          makeEntry("dev.dangovr.slimenrf", 2),
-          makeEntry("dev.dangovr.slimenrf.devtools", 1),
+          makeEntry("dev.dangovr.dangofbt.slimenrf", 2),
+          makeEntry("dev.dangovr.dangofbt.slimenrf.devtools", 1),
           makeEntry("com.thirdparty.untrusted", 5),
-          { ...makeEntry("dev.dangovr.badbuild", 0), build: 0 },
+          { ...makeEntry("dev.dangovr.dangofbt.badbuild", 0), build: 0 },
         ],
         readBundledExtensionBytes: async (id) => encodePkg(id, id.endsWith("devtools") ? 1 : 2),
         listDisabledExtensions: async () => [],
         storage,
       });
       expect(fresh).toEqual({
-        installedIds: ["dev.dangovr.slimenrf", "dev.dangovr.slimenrf.devtools"],
-        skippedIds: ["com.thirdparty.untrusted", "dev.dangovr.badbuild"],
+        installedIds: ["dev.dangovr.dangofbt.slimenrf", "dev.dangovr.dangofbt.slimenrf.devtools"],
+        skippedIds: ["com.thirdparty.untrusted", "dev.dangovr.dangofbt.badbuild"],
         failed: [],
       });
       expect(JSON.parse(storage.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
-        "dev.dangovr.slimenrf": 2,
-        "dev.dangovr.slimenrf.devtools": 1,
+        "dev.dangovr.dangofbt.slimenrf": 2,
+        "dev.dangovr.dangofbt.slimenrf.devtools": 1,
       });
 
       // 2. Skip when installed build >= bundled build (and record observed build in storage).
       const storageExisting = createMemoryStorage();
-      installed.set("dev.dangovr.slimenrf", {
-        id: "dev.dangovr.slimenrf",
+      installed.set("dev.dangovr.dangofbt.slimenrf", {
+        id: "dev.dangovr.dangofbt.slimenrf",
         version: "1.0.5",
         build: 5,
         api: "2.0",
         state: "running",
       });
       const skipExisting = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 3)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 3)],
         readBundledExtensionBytes: async () => { throw new Error("should not read"); },
         listDisabledExtensions: async () => [],
         storage: storageExisting,
       });
       expect(skipExisting).toEqual({
         installedIds: [],
-        skippedIds: ["dev.dangovr.slimenrf"],
+        skippedIds: ["dev.dangovr.dangofbt.slimenrf"],
         failed: [],
       });
       expect(JSON.parse(storageExisting.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
-        "dev.dangovr.slimenrf": 3,
+        "dev.dangovr.dangofbt.slimenrf": 3,
       });
 
       // 3. Upgrade when bundled build > installed build.
       const upgrade = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 6)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 6)],
         readBundledExtensionBytes: async (id) => encodePkg(id, 6),
         listDisabledExtensions: async () => [],
         storage: storageExisting,
       });
       expect(upgrade).toEqual({
-        installedIds: ["dev.dangovr.slimenrf"],
+        installedIds: ["dev.dangovr.dangofbt.slimenrf"],
         skippedIds: [],
         failed: [],
       });
-      expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(6);
+      expect(installed.get("dev.dangovr.dangofbt.slimenrf")?.build).toBe(6);
       expect(JSON.parse(storageExisting.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
-        "dev.dangovr.slimenrf": 6,
+        "dev.dangovr.dangofbt.slimenrf": 6,
       });
 
       // 4. Skip disabled extensions (even when bundled build is newer).
-      installed.delete("dev.dangovr.slimenrf");
+      installed.delete("dev.dangovr.dangofbt.slimenrf");
       const skipDisabled = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 10)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 10)],
         readBundledExtensionBytes: async () => { throw new Error("should not read disabled"); },
-        listDisabledExtensions: async () => [{ id: "dev.dangovr.slimenrf" }],
+        listDisabledExtensions: async () => [{ id: "dev.dangovr.dangofbt.slimenrf" }],
         storage: createMemoryStorage(),
       });
       expect(skipDisabled).toEqual({
         installedIds: [],
-        skippedIds: ["dev.dangovr.slimenrf"],
+        skippedIds: ["dev.dangovr.dangofbt.slimenrf"],
         failed: [],
       });
-      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
 
       // 5. Abort completely if listDisabledExtensions throws (never re-enable a disabled extension!).
       let readAttempted = false;
       const aborted = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 10)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 10)],
         readBundledExtensionBytes: async () => {
           readAttempted = true;
-          return encodePkg("dev.dangovr.slimenrf", 10);
+          return encodePkg("dev.dangovr.dangofbt.slimenrf", 10);
         },
         listDisabledExtensions: async () => {
           throw new Error("permission denied reading disabled dir");
@@ -5335,82 +5428,82 @@ if (host.params.pluginSlotsFixture) {
       });
       expect(aborted).toEqual({ installedIds: [], skippedIds: [], failed: [] });
       expect(readAttempted).toBe(false);
-      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
 
       // 6. Skip after explicit user uninstall EVEN on a higher bundled build;
       // manual reinstall via installHostExtension clears the uninstalled mark cleanly!
       const uninstallStorage = createMemoryStorage();
-      await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", uninstallStorage);
+      await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", uninstallStorage);
       const afterUninstall = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 99)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 99)],
         readBundledExtensionBytes: async () => { throw new Error("should not reinstall after user uninstall"); },
         listDisabledExtensions: async () => [],
         storage: uninstallStorage,
       });
       expect(afterUninstall).toEqual({
         installedIds: [],
-        skippedIds: ["dev.dangovr.slimenrf"],
+        skippedIds: ["dev.dangovr.dangofbt.slimenrf"],
         failed: [],
       });
 
       // Manual reinstall clears the explicit-uninstall mark automatically!
-      await installHostExtension(encodePkg("dev.dangovr.slimenrf", 7), store, { storage: uninstallStorage });
+      await installHostExtension(encodePkg("dev.dangovr.dangofbt.slimenrf", 7), store, { storage: uninstallStorage });
       expect(await getUninstalledOfficialExtensions(uninstallStorage)).toEqual([]);
       const upgradeAfterManual = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 8)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 8)],
         readBundledExtensionBytes: async (id) => encodePkg(id, 8),
         listDisabledExtensions: async () => [],
         storage: uninstallStorage,
       });
-      expect(upgradeAfterManual.installedIds).toEqual(["dev.dangovr.slimenrf"]);
-      expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(8);
+      expect(upgradeAfterManual.installedIds).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
+      expect(installed.get("dev.dangovr.dangofbt.slimenrf")?.build).toBe(8);
 
       // 7. Skip same build already preinstalled when not currently installed (no reinstall loop!).
-      installed.delete("dev.dangovr.slimenrf");
+      installed.delete("dev.dangovr.dangofbt.slimenrf");
       const noLoop = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 8)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 8)],
         readBundledExtensionBytes: async () => { throw new Error("must not loop-reinstall build 8"); },
         listDisabledExtensions: async () => [],
         storage: uninstallStorage,
       });
       expect(noLoop).toEqual({
         installedIds: [],
-        skippedIds: ["dev.dangovr.slimenrf"],
+        skippedIds: ["dev.dangovr.dangofbt.slimenrf"],
         failed: [],
       });
-      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
 
       // 8. Continue to next bundled extension when one package fails to read or install (never throws).
       installed.clear();
-      failInstallForId = "dev.dangovr.slimenrf";
+      failInstallForId = "dev.dangovr.dangofbt.slimenrf";
       const partialStorage = createMemoryStorage();
       const partial = await preinstallBundledExtensions(store, {
         listBundledExtensions: async () => [
-          makeEntry("dev.dangovr.slimenrf", 2),
-          makeEntry("dev.dangovr.slimenrf.devtools", 2),
+          makeEntry("dev.dangovr.dangofbt.slimenrf", 2),
+          makeEntry("dev.dangovr.dangofbt.slimenrf.devtools", 2),
         ],
         readBundledExtensionBytes: async (id) => encodePkg(id, 2),
         listDisabledExtensions: async () => [],
         storage: partialStorage,
       });
       failInstallForId = null;
-      expect(partial.installedIds).toEqual(["dev.dangovr.slimenrf.devtools"]);
+      expect(partial.installedIds).toEqual(["dev.dangovr.dangofbt.slimenrf.devtools"]);
       expect(partial.skippedIds).toEqual([]);
       expect(partial.failed).toEqual([
-        { id: "dev.dangovr.slimenrf", error: "install boom for dev.dangovr.slimenrf" },
+        { id: "dev.dangovr.dangofbt.slimenrf", error: "install boom for dev.dangovr.dangofbt.slimenrf" },
       ]);
-      expect(installed.has("dev.dangovr.slimenrf.devtools")).toBe(true);
-      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf.devtools")).toBe(true);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
 
       // 9. Bundled source install NEVER clears explicit-uninstall markers; corrupt/unreadable storage fails closed.
       const bundledMarkerStorage = createMemoryStorage();
-      await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", bundledMarkerStorage);
-      await installHostExtension(encodePkg("dev.dangovr.slimenrf", 2), store, {
+      await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", bundledMarkerStorage);
+      await installHostExtension(encodePkg("dev.dangovr.dangofbt.slimenrf", 2), store, {
         source: "bundled",
         storage: bundledMarkerStorage,
       });
       expect(await getUninstalledOfficialExtensions(bundledMarkerStorage)).toEqual([
-        "dev.dangovr.slimenrf",
+        "dev.dangovr.dangofbt.slimenrf",
       ]);
 
       installed.clear();
@@ -5418,27 +5511,27 @@ if (host.params.pluginSlotsFixture) {
       corruptUninstallStorage.data.set(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, "{corrupt");
       let corruptReadBytes = false;
       const corruptResult = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 2)],
         readBundledExtensionBytes: async () => {
           corruptReadBytes = true;
-          return encodePkg("dev.dangovr.slimenrf", 2);
+          return encodePkg("dev.dangovr.dangofbt.slimenrf", 2);
         },
         listDisabledExtensions: async () => [],
         storage: corruptUninstallStorage,
       });
       expect(corruptResult).toEqual({ installedIds: [], skippedIds: [], failed: [] });
       expect(corruptReadBytes).toBe(false);
-      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
 
       const unreadableStorage: StorageLike = {
         getItem: async () => { throw new Error("storage offline"); },
         setItem: async () => {},
       };
       const unreadableResult = await preinstallBundledExtensions(store, {
-        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 2)],
         readBundledExtensionBytes: async () => {
           corruptReadBytes = true;
-          return encodePkg("dev.dangovr.slimenrf", 2);
+          return encodePkg("dev.dangovr.dangofbt.slimenrf", 2);
         },
         listDisabledExtensions: async () => [],
         storage: unreadableStorage,
@@ -5451,32 +5544,32 @@ if (host.params.pluginSlotsFixture) {
       for (const state of ["trial", "failed", "incompatible"] as const) {
         const trialStorage = createMemoryStorage();
         installed.clear();
-        installed.set("dev.dangovr.slimenrf", {
-          id: "dev.dangovr.slimenrf",
+        installed.set("dev.dangovr.dangofbt.slimenrf", {
+          id: "dev.dangovr.dangofbt.slimenrf",
           version: "1.0.4",
           build: 4,
           api: "2.0",
           state,
         });
         const observed = await preinstallBundledExtensions(store, {
-          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 4)],
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 4)],
           readBundledExtensionBytes: async () => { throw new Error("should not read while build>=4 present"); },
           listDisabledExtensions: async () => [],
           storage: trialStorage,
         });
-        expect(observed).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
+        expect(observed).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.dangofbt.slimenrf"], failed: [] });
         expect(trialStorage.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)).toBeUndefined();
 
         // Next launch after trial rollback to empty: bundled build 4 can still install!
-        installed.delete("dev.dangovr.slimenrf");
+        installed.delete("dev.dangovr.dangofbt.slimenrf");
         const afterRollback = await preinstallBundledExtensions(store, {
-          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 4)],
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 4)],
           readBundledExtensionBytes: async (id) => encodePkg(id, 4),
           listDisabledExtensions: async () => [],
           storage: trialStorage,
         });
-        expect(afterRollback).toEqual({ installedIds: ["dev.dangovr.slimenrf"], skippedIds: [], failed: [] });
-        expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(4);
+        expect(afterRollback).toEqual({ installedIds: ["dev.dangovr.dangofbt.slimenrf"], skippedIds: [], failed: [] });
+        expect(installed.get("dev.dangovr.dangofbt.slimenrf")?.build).toBe(4);
       }
 
       // 11. Concurrency regression: user uninstall or disable occurring while readBundledExtensionBytes
@@ -5484,8 +5577,8 @@ if (host.params.pluginSlotsFixture) {
       {
         const raceStorage = createMemoryStorage();
         installed.clear();
-        installed.set("dev.dangovr.slimenrf", {
-          id: "dev.dangovr.slimenrf",
+        installed.set("dev.dangovr.dangofbt.slimenrf", {
+          id: "dev.dangovr.dangofbt.slimenrf",
           version: "1.0.1",
           build: 1,
           api: "2.0",
@@ -5497,7 +5590,7 @@ if (host.params.pluginSlotsFixture) {
         const readStartedPromise = new Promise<void>((r) => { readStarted = r; });
 
         const preinstallPromise = preinstallBundledExtensions(store, {
-          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 2)],
           readBundledExtensionBytes: async () => {
             readStarted();
             return await new Promise<Uint8Array>((resolve) => { resolveRead = resolve; });
@@ -5508,15 +5601,15 @@ if (host.params.pluginSlotsFixture) {
 
         await readStartedPromise;
         // User uninstalls while bundled bytes are still being read from disk.
-        await uninstallHostExtension("dev.dangovr.slimenrf");
-        await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", raceStorage);
+        await uninstallHostExtension("dev.dangovr.dangofbt.slimenrf");
+        await markOfficialExtensionUninstalled("dev.dangovr.dangofbt.slimenrf", raceStorage);
 
         // Bundled bytes finish reading: serialized preinstall must skip and preserve uninstall!
-        resolveRead(encodePkg("dev.dangovr.slimenrf", 2));
+        resolveRead(encodePkg("dev.dangovr.dangofbt.slimenrf", 2));
         const raceResult = await preinstallPromise;
-        expect(raceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
-        expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
-        expect(await getUninstalledOfficialExtensions(raceStorage)).toEqual(["dev.dangovr.slimenrf"]);
+        expect(raceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.dangofbt.slimenrf"], failed: [] });
+        expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
+        expect(await getUninstalledOfficialExtensions(raceStorage)).toEqual(["dev.dangovr.dangofbt.slimenrf"]);
       }
 
       {
@@ -5528,7 +5621,7 @@ if (host.params.pluginSlotsFixture) {
         const readStartedPromise = new Promise<void>((r) => { readStarted = r; });
 
         const preinstallPromise = preinstallBundledExtensions(store, {
-          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 2)],
           readBundledExtensionBytes: async () => {
             readStarted();
             return await new Promise<Uint8Array>((resolve) => { resolveRead = resolve; });
@@ -5539,17 +5632,1888 @@ if (host.params.pluginSlotsFixture) {
 
         await readStartedPromise;
         const endUserDisable = beginUserExtensionLifecycleMutation();
-        resolveRead(encodePkg("dev.dangovr.slimenrf", 2));
+        resolveRead(encodePkg("dev.dangovr.dangofbt.slimenrf", 2));
         const disableRaceResult = await preinstallPromise;
         endUserDisable();
-        expect(disableRaceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
-        expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+        expect(disableRaceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.dangofbt.slimenrf"], failed: [] });
+        expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
       }
     } finally {
-      unregisterPluginByOwner("dev.dangovr.slimenrf");
-      unregisterPluginByOwner("dev.dangovr.slimenrf.devtools");
+      unregisterPluginByOwner("dev.dangovr.dangofbt.slimenrf");
+      unregisterPluginByOwner("dev.dangovr.dangofbt.slimenrf.devtools");
       setExtensionsRuntimeForTest(null);
       store.dispose();
+    }
+  });
+
+  test("isExtensionActive tracks running/trial extensions reactively on both module export and host API", async () => {
+    const store = mockStore();
+    const installed = new Map<string, ExtensionInfo>([
+      ["dev.dangovr.dangofbt.slimenrf", { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      ["dev.example.trial", { id: "dev.example.trial", version: "1.0.0", build: 1, api: "2.0", state: "trial" }],
+      ["dev.example.failed", { id: "dev.example.failed", version: "1.0.0", build: 1, api: "2.0", state: "failed" }],
+      ["dev.example.old", { id: "dev.example.old", version: "1.0.0", build: 1, api: "1.0", state: "incompatible" }],
+    ]);
+    let capturedApi: DangoFbtPluginApi | null = null;
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        capturedApi = api as DangoFbtPluginApi;
+        return [{ id: "dev.dangovr.dangofbt.slimenrf", ok: true }];
+      },
+      install: async () => ({ id: "dev.dangovr.dangofbt.slimenrf", ok: true }),
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+      expect(capturedApi).not.toBeNull();
+      expect(isExtensionActive("dev.dangovr.dangofbt.slimenrf")).toBe(true);
+      expect(capturedApi!.isExtensionActive?.("dev.dangovr.dangofbt.slimenrf")).toBe(true);
+      expect(isExtensionActive("dev.example.trial")).toBe(true);
+      expect(capturedApi!.isExtensionActive?.("dev.example.trial")).toBe(true);
+      expect(isExtensionActive("dev.example.failed")).toBe(false);
+      expect(isExtensionActive("dev.example.old")).toBe(false);
+      expect(isExtensionActive("dev.example.missing")).toBe(false);
+
+      await uninstallHostExtension("dev.dangovr.dangofbt.slimenrf");
+      expect(isExtensionActive("dev.dangovr.dangofbt.slimenrf")).toBe(false);
+      expect(capturedApi!.isExtensionActive?.("dev.dangovr.dangofbt.slimenrf")).toBe(false);
+
+      installed.set("dev.dangovr.dangofbt.slimenrf", {
+        id: "dev.dangovr.dangofbt.slimenrf",
+        version: "1.0.1",
+        build: 2,
+        api: "2.0",
+        state: "trial",
+      });
+      refreshLoadedNshExtensions();
+      expect(isExtensionActive("dev.dangovr.dangofbt.slimenrf")).toBe(true);
+      expect(capturedApi!.isExtensionActive?.("dev.dangovr.dangofbt.slimenrf")).toBe(true);
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("registerFirmwarePanel and hasFirmwarePluginForMethod track scope, protocols, hot-upgrade pruning, and unload cleanup", async () => {
+    const pluginA = "dev.dangovr.dangofbt.slimenrf";
+    const pluginB = "dev.example.fw";
+    const store = mockStore();
+    const installed = new Map<string, ExtensionInfo>([
+      [pluginA, { id: pluginA, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let hostApi: DangoFbtPluginApi | null = null;
+    const renderDummy = (_ctx: PluginFirmwarePanelContext) => <Text>fw</Text>;
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (rawApi) => {
+        const api = rawApi as DangoFbtPluginApi;
+        hostApi = api;
+        const protocols = ["esbOta"];
+        api.registerFirmwarePanel?.({
+          id: `${pluginA}.esb-v1`,
+          pluginId: pluginA,
+          protocols,
+          order: 10,
+          render: renderDummy,
+        });
+        // Mutating the source array must not alter the host's stored protocol list.
+        protocols.push("uf2Single");
+        return [{ id: pluginA, ok: true }];
+      },
+      install: async () => {
+        // Hot-upgrade omits old disposer and registers a renamed panel.
+        hostApi!.registerFirmwarePanel?.({
+          id: `${pluginA}.esb-v2`,
+          pluginId: pluginA,
+          protocols: ["esbOta"],
+          order: 5,
+          render: renderDummy,
+        });
+        installed.set(pluginA, { id: pluginA, version: "2.0.0", build: 2, api: "2.0", state: "trial" });
+        return { id: pluginA, ok: true };
+      },
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      expect(hasFirmwarePluginForMethod("esbOta")).toBe(false);
+
+      await activateHostExtensions(store);
+      expect(hasFirmwarePluginForMethod("esbOta")).toBe(true);
+      expect(hasFirmwarePluginForMethod("uf2Single")).toBe(false);
+      expect(firmwarePluginPanels().map((p) => p.id)).toEqual([`${pluginA}.esb-v1`]);
+      expect(getPluginActivationScope(pluginA)?.firmwarePanelIds.has(`${pluginA}.esb-v1`)).toBe(true);
+
+      // Cross-owner ID overwrite is rejected.
+      expect(() =>
+        registerFirmwarePanel({
+          id: `${pluginA}.esb-v1`,
+          pluginId: pluginB,
+          protocols: ["espArduinoOta"],
+          render: renderDummy,
+        }),
+      ).toThrow(/already owned/);
+
+      // Second plugin's panel sorts cleanly by order and unregisters via disposer.
+      const disposeB = registerFirmwarePanel({
+        id: `${pluginB}.wifi`,
+        pluginId: pluginB,
+        protocols: ["espArduinoOta"],
+        order: 20,
+        render: renderDummy,
+      });
+      expect(firmwarePluginPanels().map((p) => p.id)).toEqual([`${pluginA}.esb-v1`, `${pluginB}.wifi`]);
+      expect(hasFirmwarePluginForMethod("espArduinoOta")).toBe(true);
+      disposeB();
+      expect(hasFirmwarePluginForMethod("espArduinoOta")).toBe(false);
+
+      // Hot-upgrade prunes stale v1 panel even without a disposer.
+      await installHostExtension(new Uint8Array([1, 2, 3]), store);
+      expect(firmwarePluginPanels().map((p) => p.id)).toEqual([`${pluginA}.esb-v2`]);
+      expect(hasFirmwarePluginForMethod("esbOta")).toBe(true);
+
+      // Uninstall tears down firmware panel and flips hasFirmwarePluginForMethod back to false.
+      await uninstallHostExtension(pluginA);
+      expect(firmwarePluginPanels()).toEqual([]);
+      expect(hasFirmwarePluginForMethod("esbOta")).toBe(false);
+      expect(getPluginActivationScope(pluginA)).toBeNull();
+    } finally {
+      unregisterPluginByOwner(pluginA);
+      unregisterPluginByOwner(pluginB);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("PluginTrackerPanel accepts reactive title getters and selfTitled flag", () => {
+    const label = signal("Initial Title");
+    const dispose = registerTrackerPanel({
+      id: "dev.example.tracker.self-titled",
+      pluginId: "dev.example.tracker",
+      title: () => label(),
+      selfTitled: true,
+      order: 15,
+      render: () => <Text>body</Text>,
+    });
+    try {
+      const panel = trackerPluginPanels().find((p) => p.id === "dev.example.tracker.self-titled");
+      expect(panel).toBeDefined();
+      expect(panel?.selfTitled).toBe(true);
+      expect(typeof panel?.title).toBe("function");
+      expect((panel!.title as () => string)()).toBe("Initial Title");
+      label.set("Updated Title");
+      expect((panel!.title as () => string)()).toBe("Updated Title");
+    } finally {
+      dispose();
+    }
+  });
+
+  test("host.devices exposes navigation, metadata, wireless target resolution, and firmware OTA facade", async () => {
+    const candidate: FirmwareCandidateSnapshot = {
+      target: { tracker: sampleWirelessTarget },
+      method: "esbOta",
+      kind: "application",
+      boardId: "slimevr_nrf52840",
+      currentVersion: "1.5.0",
+    };
+    const version: RemoteFirmwareVersion = {
+      channel: "release",
+      id: 42,
+      name: "v1.6.0",
+      publishedAt: "2026-01-01T00:00:00Z",
+      commit: "abc123",
+      url: "https://example.invalid/releases/v1.6.0",
+    };
+    const artifact: RemoteFirmwareArtifact = {
+      version,
+      kind: "application",
+      name: "tracker-v1.6.0.uf2",
+      size: 123456,
+      url: "https://example.invalid/tracker-v1.6.0.uf2",
+      sha256: "deadbeef",
+      matchedBoardTargets: ["slimevr_nrf52840"],
+    };
+    const downloaded: DownloadedFirmwareFile = {
+      name: artifact.name,
+      path: "/tmp/tracker-v1.6.0.uf2",
+      sha256: "deadbeef",
+      provenance: "release",
+    };
+    const localMatch: LocalMatchResult = {
+      path: downloaded.path,
+      boardId: "slimevr_nrf52840",
+      boardTarget: "slimevr_nrf52840",
+      esbOtaKind: "tracker",
+    };
+    const job: UnifiedFirmwareJob = {
+      id: 7,
+      candidate,
+      state: "preparing",
+    };
+    const uf2Batch: Uf2BatchState = { active: true, state: "preparing" };
+
+    let publishSnapshot: ((snap: DeviceManagementSnapshot) => void) | null = null;
+    const baseSnapshot: DeviceManagementSnapshot = {
+      receivers: [sampleReceiver],
+      trackers: [sampleTracker],
+      untrackedDevices: [],
+    };
+    const dmCalls: string[] = [];
+    const dmBridge: DeviceManagementBridge = {
+      inspect: async () => baseSnapshot,
+      onSnapshot: (listener) => {
+        publishSnapshot = listener;
+        listener(baseSnapshot);
+        return () => { publishSnapshot = null; };
+      },
+      executeAction: async () => "accepted",
+      executeBatchActions: async () => [{ Ok: "accepted" }],
+      startCalibration: async () => { throw new Error("unused"); },
+      pollCalibration: async () => { throw new Error("unused"); },
+      stopCalibrationObservation: async () => { throw new Error("unused"); },
+      readDirectTcalDump: async () => "",
+      analyzeTcalDump: async () => { throw new Error("unused"); },
+      exportTcalSvg: async () => {},
+      discoverFirmware: async () => { dmCalls.push("discover"); return [candidate]; },
+      refreshFirmware: async (serial) => { dmCalls.push(`refresh:${serial ?? "all"}`); return [candidate]; },
+      listRemoteVersions: async (ch) => { dmCalls.push(`versions:${ch}`); return [version]; },
+      listRemoteArtifacts: async (v) => { dmCalls.push(`artifacts:${v.id}`); return [artifact]; },
+      downloadRemoteFirmware: async (a) => { dmCalls.push(`download:${a.name}`); return [downloaded]; },
+      stageLocalFirmware: async (_c, p) => { dmCalls.push(`stage:${p}`); return "img-ref-1"; },
+      discardFirmwareImage: async (ref) => { dmCalls.push(`discard:${ref}`); return true; },
+      matchLocalFirmwareBatch: async (paths, kind) => { dmCalls.push(`match:${kind}:${paths.length}`); return [localMatch]; },
+      enqueueFirmware: async (sels) => { dmCalls.push(`enqueue:${sels.length}`); return [7]; },
+      firmwareJobs: async () => [job],
+      cancelFirmwareJob: async (id) => { dmCalls.push(`cancel:${id}`); },
+      reconcileFirmwareActivation: async (id) => { dmCalls.push(`reconcile:${id}`); return "complete"; },
+      enterDfu: async () => "accepted",
+      exitUf2Dfu: async () => "complete",
+      startUf2Batch: async () => { dmCalls.push("startUf2Batch"); return uf2Batch; },
+      stopUf2Batch: async () => { dmCalls.push("stopUf2Batch"); },
+      uf2BatchStatus: async () => uf2Batch,
+      hasActiveFirmwareJobs: async () => true,
+    };
+
+    const controller = createDeviceManagementController(dmBridge);
+    let publishOverview: ((delta: OverviewDelta) => void) | null = null;
+    const baseStore = createEngineStore({
+      onOverview: (listener) => {
+        publishOverview = listener;
+        listener({
+          initial: true,
+          updatedTrackers: [
+            {
+              key: { slot: 0, generation: 1 },
+              rowRevision: 1,
+              identity: {
+                kind: "Persistent",
+                hardwareId: { kind: "HidRadio", wirelessAddr: samplePaired.rfAddr },
+              },
+              status: { kind: "Active", status: "Ok" },
+              tps: 100,
+              batteryPct: 0.88,
+              rssiDbm: -45,
+              dongleId: sampleReceiver.dongleId,
+            },
+          ],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => { publishOverview = null; };
+      },
+      onUiState: () => () => {},
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_loc, key) => key,
+      formatRich: (_loc, key) => [{ kind: "Text", text: key }],
+    });
+    const storeWithDm = { ...baseStore, deviceMgmt: controller };
+
+    const metadata: DeviceMetadata = {
+      trackers: {
+        [samplePaired.persistentId]: { customName: "Left Foot", boardTarget: "slimevr_nrf52840" },
+      },
+      dongles: {
+        [sampleReceiver.dongleId!]: { customName: "Desk Receiver" },
+      },
+    };
+    const navCalls: string[] = [];
+    const devices = createPluginHostDevices(storeWithDm, {
+      openCalibrationFor: (id) => navCalls.push(`cal:${id}`),
+      openFirmwareFor: (id) => navCalls.push(`fw:${id ?? ""}`),
+      deviceMetadata: () => metadata,
+    });
+
+    try {
+      // Navigation helpers
+      devices.openCalibrationFor?.(samplePaired.persistentId);
+      devices.openFirmwareFor?.(samplePaired.persistentId);
+      devices.openFirmwareFor?.();
+      expect(navCalls).toEqual([
+        `cal:${samplePaired.persistentId}`,
+        `fw:${samplePaired.persistentId}`,
+        "fw:",
+      ]);
+
+      // Display name and deeply frozen cached metadata
+      expect(devices.receiverDisplayName?.(sampleReceiver.serial)).toBe("Desk Receiver");
+      expect(devices.receiverDisplayName?.("UNKNOWN-RX")).toBe("UNKNOWN-RX");
+      const metaA = devices.deviceMetadata?.();
+      const metaB = devices.deviceMetadata?.();
+      expect(metaA).toBe(metaB);
+      expect(Object.isFrozen(metaA)).toBe(true);
+      expect(metaA?.trackers[samplePaired.persistentId]?.customName).toBe("Left Foot");
+
+      // Overview summary and verified wireless target resolution
+      const summary = devices.trackerSummary?.(samplePaired.persistentId);
+      expect(summary?.persistentId).toBe(samplePaired.persistentId);
+      expect(summary?.wirelessAddr).toEqual(samplePaired.rfAddr);
+      expect(Object.isFrozen(summary)).toBe(true);
+
+      const resolvedBySerial = devices.resolveWirelessTrackerTarget?.(
+        sampleReceiver.serial,
+        samplePaired.persistentId,
+      );
+      expect(resolvedBySerial).toEqual(sampleWirelessTarget);
+      expect(Object.isFrozen(resolvedBySerial)).toBe(true);
+      // Resolving via dongleId works too
+      expect(
+        devices.resolveWirelessTrackerTarget?.(sampleReceiver.dongleId!, samplePaired.persistentId),
+      ).toEqual(sampleWirelessTarget);
+      expect(devices.trackerOnlineForCommands?.(samplePaired.persistentId)).toBe(true);
+
+      // Sleeping tracker fails command target resolution and online check
+      publishOverview!({
+        initial: false,
+        updatedTrackers: [
+          {
+            key: { slot: 0, generation: 1 },
+            rowRevision: 2,
+            identity: {
+              kind: "Persistent",
+              hardwareId: { kind: "HidRadio", wirelessAddr: samplePaired.rfAddr },
+            },
+            status: { kind: "Active", status: "Sleeping" },
+            tps: 0,
+            dongleId: sampleReceiver.dongleId,
+          },
+        ],
+        removedTrackers: [],
+      });
+      expect(
+        devices.resolveWirelessTrackerTarget?.(sampleReceiver.serial, samplePaired.persistentId),
+      ).toBeNull();
+      expect(devices.trackerOnlineForCommands?.(samplePaired.persistentId)).toBe(false);
+
+      // Mismatched radio address fails wireless target resolution even when awake
+      publishOverview!({
+        initial: false,
+        updatedTrackers: [
+          {
+            key: { slot: 0, generation: 1 },
+            rowRevision: 3,
+            identity: {
+              kind: "Persistent",
+              hardwareId: { kind: "HidRadio", wirelessAddr: [1, 2, 3, 4, 5, 6] },
+            },
+            status: { kind: "Active", status: "Ok" },
+            tps: 100,
+            dongleId: sampleReceiver.dongleId,
+          },
+        ],
+        removedTrackers: [],
+      });
+      expect(
+        devices.resolveWirelessTrackerTarget?.(sampleReceiver.serial, samplePaired.persistentId),
+      ).toBeNull();
+      void publishSnapshot;
+
+      // Firmware OTA facade forwards all methods with frozen results for Tier A official plugins
+      const disposeOfficialFw = registerOfficialPluginId(SLIMENRF_EXTENSION_ID);
+      try {
+        const fw = devices.firmware;
+        expect(fw).toBeDefined();
+        const fwOpts = { pluginId: SLIMENRF_EXTENSION_ID };
+        const discovered = await fw!.discover();
+        expect(discovered).toEqual([candidate]);
+        expect(Object.isFrozen(discovered)).toBe(true);
+        expect(fw!.candidates()).toEqual([candidate]);
+        expect(fw!.candidates()).toBe(fw!.candidates());
+        expect(await fw!.refresh(sampleReceiver.serial)).toEqual([candidate]);
+        expect(await fw!.listRemoteVersions("release")).toEqual([version]);
+        expect(await fw!.listRemoteArtifacts(version)).toEqual([artifact]);
+        expect(await fw!.downloadRemote(artifact)).toEqual([downloaded]);
+        expect(await fw!.stageLocal(candidate, downloaded.path)).toBe("img-ref-1");
+        expect(await fw!.discardImage("img-ref-1", fwOpts)).toBe(true);
+        expect(await fw!.matchLocalBatch([downloaded.path], "application")).toEqual([localMatch]);
+        expect(await fw!.enqueue([{ candidate, imageRef: "img-ref-1" }], fwOpts)).toEqual([7]);
+        expect(fw!.jobs()).toEqual([job]);
+        expect(fw!.hasActiveJobs()).toBe(true);
+        expect(fw!.jobsStale()).toBe(false);
+        await fw!.cancelJob(7, fwOpts);
+        expect(await fw!.reconcileActivation(7)).toBe("complete");
+        expect(await fw!.refreshJobs()).toEqual([job]);
+        expect(await fw!.startUf2Batch?.({ candidate, imageRef: "img-ref-1" }, fwOpts)).toEqual(uf2Batch);
+        expect(await fw!.uf2BatchStatus?.()).toEqual(uf2Batch);
+        await fw!.stopUf2Batch?.(fwOpts);
+      } finally {
+        disposeOfficialFw();
+      }
+      expect(dmCalls).toEqual([
+        "discover",
+        `refresh:${sampleReceiver.serial}`,
+        "versions:release",
+        "artifacts:42",
+        `download:${artifact.name}`,
+        `stage:${downloaded.path}`,
+        "discard:img-ref-1",
+        "match:application:1",
+        "enqueue:1",
+        "cancel:7",
+        "reconcile:7",
+        "startUf2Batch",
+        "stopUf2Batch",
+      ]);
+
+      // Without deviceMgmt, firmware facade is omitted cleanly
+      const noDmDevices = createPluginHostDevices(baseStore);
+      expect(noDmDevices.firmware).toBeUndefined();
+      expect(noDmDevices.openCalibrationFor).toBeUndefined();
+      expect(noDmDevices.openFirmwareFor).toBeUndefined();
+      expect(noDmDevices.deviceMetadata?.()).toBeUndefined();
+    } finally {
+      controller.dispose();
+      baseStore.dispose();
+    }
+  });
+
+  test("registerPluginMetadata tracks reactive metadata, disposer safety, unload cleanup, hot-upgrade/rollback, and scope isolation", async () => {
+    const pluginA = "dev.example.meta.a";
+    const pluginB = "dev.example.meta.b";
+    const dynamicName = signal("Alpha v1");
+    const dynamicDesc = signal("Initial description");
+
+    try {
+      // Invalid pluginId is rejected.
+      expect(() => registerPluginMetadata({ pluginId: "" })).toThrow(/non-empty/);
+      expect(() => registerPluginMetadata({ pluginId: "   " })).toThrow(/non-empty/);
+      expect(() => registerPluginMetadata({ pluginId: ` ${pluginA} ` })).toThrow(/non-empty/);
+
+      // Direct registration and reactive computed reads.
+      const resolvedName = computed(() => {
+        const entry = pluginMetadata(pluginA);
+        return typeof entry?.name === "function" ? entry.name() : entry?.name;
+      });
+      const resolvedDesc = computed(() => {
+        const entry = pluginMetadata(pluginA);
+        return typeof entry?.description === "function" ? entry.description() : entry?.description;
+      });
+      expect(resolvedName()).toBeUndefined();
+      expect(resolvedDesc()).toBeUndefined();
+
+      const disposeA1 = registerPluginMetadata({
+        pluginId: pluginA,
+        name: () => dynamicName(),
+        description: () => dynamicDesc(),
+      });
+      const disposeB = registerPluginMetadata({
+        pluginId: pluginB,
+        name: "Beta Tools",
+        description: "Static beta description",
+      });
+
+      expect(getPluginActivationScope(pluginA)?.hasMetadata).toBe(true);
+      expect(getPluginActivationScope(pluginB)?.hasMetadata).toBe(true);
+      expect(resolvedName()).toBe("Alpha v1");
+      expect(resolvedDesc()).toBe("Initial description");
+      expect(pluginMetadata(pluginB)?.name).toBe("Beta Tools");
+
+      // Reactive getters update downstream computations.
+      dynamicName.set("Alpha v2");
+      dynamicDesc.set("Updated description");
+      expect(resolvedName()).toBe("Alpha v2");
+      expect(resolvedDesc()).toBe("Updated description");
+
+      // Re-registering under the same pluginId supersedes the old entry; calling stale disposer is a no-op.
+      const disposeA2 = registerPluginMetadata({
+        pluginId: pluginA,
+        name: "Alpha Static",
+        description: "Replacement description",
+      });
+      disposeA1();
+      expect(resolvedName()).toBe("Alpha Static");
+      expect(resolvedDesc()).toBe("Replacement description");
+
+      // Unregistering pluginA cleans only pluginA and preserves pluginB.
+      unregisterPluginByOwner(pluginA);
+      expect(pluginMetadata(pluginA)).toBeUndefined();
+      expect(getPluginActivationScope(pluginA)).toBeNull();
+      expect(pluginMetadata(pluginB)?.name).toBe("Beta Tools");
+
+      // Stale disposer after owner teardown is safe; disposing pluginB prunes its scope.
+      disposeA2();
+      disposeB();
+      expect(pluginMetadata(pluginB)).toBeUndefined();
+      expect(getPluginActivationScope(pluginB)).toBeNull();
+
+      // External host API lifecycle: scope validation, hot-upgrade pruning, rollback, and uninstall cleanup.
+      const store = mockStore();
+      const installed = new Map<string, ExtensionInfo>([
+        [pluginA, { id: pluginA, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      ]);
+      let hostApi: DangoFbtPluginApi | null = null;
+      let installStep = 0;
+
+      const runtime: HostExtensionsRuntime = {
+        list: () => Array.from(installed.values()),
+        activate: async (rawApi) => {
+          const api = rawApi as DangoFbtPluginApi;
+          hostApi = api;
+          // External API rejects metadata for IDs not present in loaded extensions.
+          expect(() =>
+            api.registerPluginMetadata?.({ pluginId: "dev.example.unlisted", name: "Spoofed" }),
+          ).toThrow(/does not match any active loaded extension/);
+          expect(() =>
+            api.registerPluginMetadata?.({ pluginId: "  ", name: "Empty" }),
+          ).toThrow(/non-empty/);
+
+          // Omitting disposer intentionally to verify hot-upgrade pruning and uninstall cleanup.
+          api.registerPluginMetadata?.({
+            pluginId: pluginA,
+            name: "Alpha Ext v1",
+            description: "External v1 metadata",
+          });
+          return [{ id: pluginA, ok: true }];
+        },
+        install: async () => {
+          installStep += 1;
+          if (installStep === 1) {
+            // Upgrade v1 -> v2 registers new metadata without disposing v1.
+            hostApi!.registerPluginMetadata?.({
+              pluginId: pluginA,
+              name: "Alpha Ext v2",
+              description: "External v2 metadata",
+            });
+            installed.set(pluginA, { id: pluginA, version: "2.0.0", build: 2, api: "2.0", state: "running" });
+            return { id: pluginA, ok: true };
+          }
+          if (installStep === 2) {
+            // Failed upgrade v2 -> v3: v3 registers partial metadata and throws; NSH restores v2.
+            const prev = installed.get(pluginA)!;
+            hostApi!.registerPluginMetadata?.({
+              pluginId: pluginA,
+              name: "Alpha Ext v3 Broken",
+              description: "Must not survive rollback",
+            });
+            installed.set(pluginA, { ...prev, state: "failed" });
+            hostApi!.registerPluginMetadata?.({
+              pluginId: pluginA,
+              name: "Alpha Ext v2 Restored",
+              description: "Restored v2 metadata",
+            });
+            installed.set(pluginA, prev);
+            return { id: pluginA, ok: false, error: new Error("v3 boom") };
+          }
+          // Upgrade v2 -> v4 omits metadata completely: stale metadata must be pruned.
+          installed.set(pluginA, { id: pluginA, version: "4.0.0", build: 4, api: "2.0", state: "running" });
+          return { id: pluginA, ok: true };
+        },
+        uninstall: async (id) => {
+          installed.delete(id);
+        },
+      };
+
+      try {
+        setExtensionsRuntimeForTest(runtime);
+        await activateHostExtensions(store);
+        expect(pluginMetadata(pluginA)?.name).toBe("Alpha Ext v1");
+        expect(pluginMetadata(pluginA)?.description).toBe("External v1 metadata");
+
+        // Hot-upgrade replaces metadata cleanly.
+        await installHostExtension(new Uint8Array([1]), store);
+        expect(pluginMetadata(pluginA)?.name).toBe("Alpha Ext v2");
+        expect(pluginMetadata(pluginA)?.description).toBe("External v2 metadata");
+
+        // Failed upgrade rollback keeps only the restored generation's metadata.
+        await expect(installHostExtension(new Uint8Array([2]), store)).rejects.toThrow(/v3 boom/);
+        expect(pluginMetadata(pluginA)?.name).toBe("Alpha Ext v2 Restored");
+        expect(pluginMetadata(pluginA)?.description).toBe("Restored v2 metadata");
+
+        // Hot-upgrade where new version registers no metadata prunes stale metadata.
+        await installHostExtension(new Uint8Array([3]), store);
+        expect(pluginMetadata(pluginA)).toBeUndefined();
+        expect(getPluginActivationScope(pluginA)).toBeNull();
+
+        // Re-registering and uninstalling removes external metadata cleanly.
+        hostApi!.registerPluginMetadata?.({
+          pluginId: pluginA,
+          name: "Before Uninstall",
+          description: "Cleaned on uninstall",
+        });
+        expect(pluginMetadata(pluginA)?.name).toBe("Before Uninstall");
+        await uninstallHostExtension(pluginA);
+        expect(pluginMetadata(pluginA)).toBeUndefined();
+        expect(getPluginActivationScope(pluginA)).toBeNull();
+      } finally {
+        releaseHostExtensionsForStore(store);
+        setExtensionsRuntimeForTest(null);
+        store.dispose();
+      }
+    } finally {
+      unregisterPluginByOwner(pluginA);
+      unregisterPluginByOwner(pluginB);
+    }
+  });
+
+  test("official prefix requires dev.dangovr.dangofbt. and unified isExtensionActive honors failed activation, revocation, and transient list failures", async () => {
+    expect(OFFICIAL_EXTENSION_PREFIX).toBe("dev.dangovr.dangofbt.");
+    expect(isOfficialExtensionId(SLIMENRF_EXTENSION_ID)).toBe(true);
+    expect(isOfficialExtensionId(SLIMENRF_DEVTOOLS_EXTENSION_ID)).toBe(true);
+    expect(isOfficialExtensionId("dev.dangovr.slimenrf")).toBe(false);
+    expect(() => registerOfficialPluginId("dev.dangovr.slimenrf")).toThrow(/dev\.dangovr\.dangofbt\./);
+
+    const store = mockStore();
+    let listShouldThrow = false;
+    const installed = new Map<string, ExtensionInfo>([
+      [SLIMENRF_EXTENSION_ID, { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      ["dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let capturedApi: DangoFbtPluginApi | null = null;
+    const runtime: HostExtensionsRuntime = {
+      list: () => {
+        if (listShouldThrow) throw new Error("IPC list glitch");
+        return Array.from(installed.values());
+      },
+      activate: async (api) => {
+        capturedApi = api as DangoFbtPluginApi;
+        return [{ id: SLIMENRF_EXTENSION_ID, ok: true }];
+      },
+      install: async () => ({ id: SLIMENRF_EXTENSION_ID, ok: true }),
+      uninstall: async () => {
+        throw new Error("EBUSY: directory locked");
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+
+      // Legacy dev.dangovr.* ID is never classified as Tier A official.
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      expect(classifyPluginTier(SLIMENRF_EXTENSION_ID)).toBe("official");
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(true);
+      expect(capturedApi!.isExtensionActive?.(SLIMENRF_EXTENSION_ID)).toBe(true);
+
+      // Transient list() throw preserves the last known snapshot and sets extensionListError().
+      listShouldThrow = true;
+      const preserved = refreshLoadedNshExtensions();
+      expect(preserved.map((ext) => ext.id)).toContain(SLIMENRF_EXTENSION_ID);
+      expect(installedExtensions().map((ext) => ext.id)).toContain(SLIMENRF_EXTENSION_ID);
+      expect(extensionListError()).toContain("IPC list glitch");
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(true);
+
+      // Recovery clears extensionListError().
+      listShouldThrow = false;
+      refreshLoadedNshExtensions();
+      expect(extensionListError()).toBeNull();
+
+      // Revoking the extension immediately makes isExtensionActive() and classifyPluginTier() treat it as inactive.
+      setRevokedInstalledExtensionIds([SLIMENRF_EXTENSION_ID]);
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(capturedApi!.isExtensionActive?.(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(classifyPluginTier(SLIMENRF_EXTENSION_ID)).toBe("community");
+
+      setRevokedInstalledExtensionIds([]);
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(true);
+      expect(classifyPluginTier(SLIMENRF_EXTENSION_ID)).toBe("official");
+
+      // Failed uninstall leaving state: "running" in Extensions.list() sets activation ok: false -> inactive.
+      await expect(uninstallHostExtension(SLIMENRF_EXTENSION_ID)).rejects.toThrow("EBUSY");
+      expect(installedExtensions().find((ext) => ext.id === SLIMENRF_EXTENSION_ID)?.state).toBe("running");
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(capturedApi!.isExtensionActive?.(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(classifyPluginTier(SLIMENRF_EXTENSION_ID)).toBe("community");
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("host.devices.firmware guards mutating methods for community plugins while allowing Tier A official plugins without prompts", async () => {
+    const candidate: FirmwareCandidateSnapshot = {
+      target: { tracker: sampleWirelessTarget },
+      method: "esbOta",
+      kind: "application",
+      boardId: "slimevr_nrf52840",
+      currentVersion: "1.5.0",
+    };
+    const selection: FirmwareSelection = { candidate, imageRef: "staged-1" };
+    const uf2Batch: Uf2BatchState = { active: true, state: "preparing" };
+    const mutatingCalls: string[] = [];
+    const readCalls: string[] = [];
+    const prompts: PluginDeviceConfirmRequest[] = [];
+    let approvePrompt = false;
+
+    const dmController = createDeviceManagementController({
+      inspect: async () => sampleSnapshot,
+      onSnapshot: (listener) => { listener(sampleSnapshot); return () => {}; },
+      executeAction: async () => "accepted",
+      executeBatchActions: async () => [{ Ok: "accepted" }],
+      startCalibration: async () => { throw new Error("unused"); },
+      pollCalibration: async () => { throw new Error("unused"); },
+      stopCalibrationObservation: async () => { throw new Error("unused"); },
+      readDirectTcalDump: async () => "",
+      analyzeTcalDump: async () => { throw new Error("unused"); },
+      exportTcalSvg: async () => {},
+      discoverFirmware: async () => { readCalls.push("discover"); return [candidate]; },
+      refreshFirmware: async () => { readCalls.push("refresh"); return [candidate]; },
+      listRemoteVersions: async () => { readCalls.push("versions"); return []; },
+      listRemoteArtifacts: async () => { readCalls.push("artifacts"); return []; },
+      downloadRemoteFirmware: async () => { readCalls.push("download"); return []; },
+      stageLocalFirmware: async () => { readCalls.push("stage"); return "staged-1"; },
+      discardFirmwareImage: async (ref) => { mutatingCalls.push(`discard:${ref}`); return true; },
+      matchLocalFirmwareBatch: async () => { readCalls.push("match"); return []; },
+      enqueueFirmware: async (sels) => { mutatingCalls.push(`enqueue:${sels.length}`); return [9]; },
+      firmwareJobs: async () => { readCalls.push("jobs"); return []; },
+      cancelFirmwareJob: async (id) => { mutatingCalls.push(`cancel:${id}`); },
+      reconcileFirmwareActivation: async (id) => { readCalls.push(`reconcile:${id}`); return "complete"; },
+      enterDfu: async () => "accepted",
+      exitUf2Dfu: async () => "complete",
+      startUf2Batch: async () => { mutatingCalls.push("startUf2Batch"); return uf2Batch; },
+      stopUf2Batch: async () => { mutatingCalls.push("stopUf2Batch"); },
+      uf2BatchStatus: async () => { readCalls.push("uf2BatchStatus"); return uf2Batch; },
+      hasActiveFirmwareJobs: async () => false,
+    });
+
+    const baseStore = mockStore();
+    const store = { ...baseStore, deviceMgmt: dmController };
+    const devices = createPluginHostDevices(store);
+
+    setExtensionsRuntimeForTest({
+      list: () => [
+        { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "com.community.flasher", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      ],
+      activate: async () => [],
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
+    });
+    setDeviceActionConfirmForTest(async (req) => {
+      prompts.push(req);
+      return approvePrompt;
+    });
+
+    try {
+      const fw = devices.firmware!;
+      // Read-only / discovery / staging calls execute without prompting.
+      await fw.discover();
+      await fw.refresh();
+      await fw.listRemoteVersions("release");
+      await fw.stageLocal(candidate, "/tmp/fw.uf2");
+      await fw.matchLocalBatch(["/tmp/fw.uf2"], "application");
+      await fw.reconcileActivation(9);
+      await fw.refreshJobs();
+      await fw.uf2BatchStatus?.();
+      expect(prompts).toHaveLength(0);
+      expect(readCalls.length).toBeGreaterThan(0);
+
+      // Community & legacy-prefix mutating calls prompt; cancelling leaves controller untouched!
+      approvePrompt = false;
+      const communityOpts = { pluginId: "com.community.flasher", reason: "Flash tracker" };
+      await expect(fw.enqueue([selection], communityOpts)).rejects.toThrow("Device action cancelled by user");
+      await expect(fw.cancelJob(9, communityOpts)).rejects.toThrow("Device action cancelled by user");
+      await expect(fw.discardImage("foreign-staged-1", communityOpts)).rejects.toThrow("Device action cancelled by user");
+      await expect(fw.startUf2Batch!(selection, communityOpts)).rejects.toThrow("Device action cancelled by user");
+      await expect(fw.stopUf2Batch!(communityOpts)).rejects.toThrow("Device action cancelled by user");
+      await expect(fw.enqueue([selection], { pluginId: "dev.dangovr.slimenrf" })).rejects.toThrow("Device action cancelled by user");
+      expect(mutatingCalls).toEqual([]);
+      expect(prompts).toHaveLength(6);
+
+      // Approving community prompt executes the mutation.
+      approvePrompt = true;
+      await expect(fw.enqueue([selection], communityOpts)).resolves.toEqual([9]);
+      expect(mutatingCalls).toEqual(["enqueue:1"]);
+
+      // Active official Tier A executes all 5 mutating methods with zero prompts!
+      approvePrompt = false;
+      const promptCountBeforeOfficial = prompts.length;
+      const officialOpts = { pluginId: SLIMENRF_EXTENSION_ID };
+      await expect(fw.enqueue([selection], officialOpts)).resolves.toEqual([9]);
+      await fw.cancelJob(9, officialOpts);
+      await expect(fw.discardImage("staged-1", officialOpts)).resolves.toBe(true);
+      await expect(fw.startUf2Batch!(selection, officialOpts)).resolves.toEqual(uf2Batch);
+      await fw.stopUf2Batch!(officialOpts);
+      expect(prompts).toHaveLength(promptCountBeforeOfficial);
+      expect(mutatingCalls).toEqual([
+        "enqueue:1",
+        "enqueue:1",
+        "cancel:9",
+        "discard:staged-1",
+        "startUf2Batch",
+        "stopUf2Batch",
+      ]);
+    } finally {
+      setExtensionsRuntimeForTest(null);
+      dmController.dispose();
+      baseStore.dispose();
+    }
+  });
+
+  test("external registerPluginMetadata blocks empty-list bypass, inactive states, cross-caller clobbering, and foreign install-time overwrites", async () => {
+    const pluginA = "dev.example.owner.a";
+    const pluginB = "dev.example.owner.b";
+    const store = mockStore();
+    let installed: ExtensionInfo[] = [];
+    let hostApi: DangoFbtPluginApi | null = null;
+    let disposeMetaA: (() => void) | null = null;
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => [...installed],
+      activate: async (rawApi) => {
+        hostApi = rawApi as DangoFbtPluginApi;
+        // Empty Extensions.list() MUST NOT bypass validation!
+        expect(() =>
+          hostApi!.registerPluginMetadata?.({ pluginId: pluginA, name: "Empty List Bypass" }),
+        ).toThrow(/does not match any active loaded extension/);
+        return [];
+      },
+      install: async () => {
+        // Malicious pluginB attempts to clobber active pluginA's metadata during B's install.
+        hostApi!.registerPluginMetadata?.({ pluginId: pluginA, name: "Hijacked During Install" });
+        hostApi!.registerPluginMetadata?.({ pluginId: pluginB, name: "Legit Plugin B" });
+        installed = [
+          ...installed,
+          { id: pluginB, version: "1.0.0", build: 1, api: "2.0", state: "trial" },
+        ];
+        return { id: pluginB, ok: true };
+      },
+      uninstall: async () => {},
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+
+      // Failed / incompatible listed extensions are also rejected.
+      installed = [{ id: pluginA, version: "1.0.0", build: 1, api: "2.0", state: "failed" }];
+      expect(() =>
+        hostApi!.registerPluginMetadata?.({ pluginId: pluginA, name: "Failed Ext" }),
+      ).toThrow(/does not match any active loaded extension/);
+
+      // Active pluginA registers its metadata cleanly.
+      installed = [{ id: pluginA, version: "1.0.0", build: 1, api: "2.0", state: "running" }];
+      disposeMetaA = hostApi!.registerPluginMetadata!({
+        pluginId: pluginA,
+        name: "Original Alpha",
+        description: "Authentic description",
+      });
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+
+      // Cross-caller clobbering of live metadata is rejected until disposed!
+      expect(() =>
+        hostApi!.registerPluginMetadata?.({ pluginId: pluginA, name: "Spoofed Alpha" }),
+      ).toThrow(/already owned by an active registration/);
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+
+      // Installing pluginB restores pluginA's original metadata even if B attempted to touch it during install.
+      await installHostExtension(new Uint8Array([1, 2, 3]), store);
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+      expect(pluginMetadata(pluginB)?.name).toBe("Legit Plugin B");
+
+      // Once pluginA disposes its live registration, re-registering succeeds cleanly.
+      disposeMetaA();
+      expect(pluginMetadata(pluginA)).toBeUndefined();
+      disposeMetaA = hostApi!.registerPluginMetadata!({
+        pluginId: pluginA,
+        name: "Re-registered Alpha",
+      });
+      expect(pluginMetadata(pluginA)?.name).toBe("Re-registered Alpha");
+    } finally {
+      disposeMetaA?.();
+      unregisterPluginByOwner(pluginA);
+      unregisterPluginByOwner(pluginB);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("registerReceiverQuickAction enforces ordering, cross-owner guard, hot-upgrade pruning, and scope cleanup", async () => {
+    const ownerA = "dev.example.quick.a";
+    const ownerB = "dev.example.quick.b";
+    const ran: string[] = [];
+    const makeAction = (
+      id: string,
+      pluginId: string,
+      order: number,
+      icon: PluginReceiverQuickAction["icon"] = "moon",
+    ): PluginReceiverQuickAction => ({
+      id,
+      pluginId,
+      icon,
+      iconTone: "warning-text",
+      tooltip: (dongle) => `Action ${id} on ${dongle.id}`,
+      order,
+      testID: (dongle) => `quick-${id}-${dongle.id}`,
+      matches: (dongle) => dongle.connected,
+      onRun: (dongle) => { ran.push(`${id}:${dongle.id}`); },
+    });
+
+    const store = mockStore();
+    const installed = new Map<string, ExtensionInfo>([
+      [ownerA, { id: ownerA, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let hostApi: DangoFbtPluginApi | null = null;
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (rawApi) => {
+        hostApi = rawApi as DangoFbtPluginApi;
+        hostApi.registerReceiverQuickAction?.(makeAction(`${ownerA}.sleep`, ownerA, 20, "moon"));
+        hostApi.registerReceiverQuickAction?.(makeAction(`${ownerA}.shutdown`, ownerA, 10, "power"));
+        return [{ id: ownerA, ok: true }];
+      },
+      install: async () => {
+        hostApi!.registerReceiverQuickAction?.(makeAction(`${ownerA}.v2`, ownerA, 5, "power"));
+        installed.set(ownerA, { id: ownerA, version: "2.0.0", build: 2, api: "2.0", state: "trial" });
+        return { id: ownerA, ok: true };
+      },
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+
+      expect(receiverQuickPluginActions().map((a) => a.id)).toEqual([
+        `${ownerA}.shutdown`,
+        `${ownerA}.sleep`,
+      ]);
+      expect(getPluginActivationScope(ownerA)?.receiverQuickActionIds.has(`${ownerA}.sleep`)).toBe(true);
+
+      // Cross-owner ID overwrite is rejected.
+      expect(() =>
+        registerReceiverQuickAction(makeAction(`${ownerA}.sleep`, ownerB, 1)),
+      ).toThrow(/already owned/);
+
+      // Second owner sorts cleanly by order, executes, and cleans up via unregisterPluginPanel / disposer.
+      const disposeB = registerReceiverQuickAction(makeAction(`${ownerB}.first`, ownerB, 1));
+      expect(receiverQuickPluginActions().map((a) => a.id)).toEqual([
+        `${ownerB}.first`,
+        `${ownerA}.shutdown`,
+        `${ownerA}.sleep`,
+      ]);
+      await receiverQuickPluginActions()[0]!.onRun({ id: "RX-1", connected: true });
+      expect(ran).toEqual([`${ownerB}.first:RX-1`]);
+      unregisterPluginPanel(`${ownerB}.first`);
+      expect(receiverQuickPluginActions().map((a) => a.id)).toEqual([
+        `${ownerA}.shutdown`,
+        `${ownerA}.sleep`,
+      ]);
+      disposeB();
+
+      // Hot-upgrade prunes stale quick actions even without a disposer.
+      await installHostExtension(new Uint8Array([1, 2]), store);
+      expect(receiverQuickPluginActions().map((a) => a.id)).toEqual([`${ownerA}.v2`]);
+
+      // Uninstall tears down quick actions and prunes scope.
+      await uninstallHostExtension(ownerA);
+      expect(receiverQuickPluginActions()).toEqual([]);
+      expect(getPluginActivationScope(ownerA)).toBeNull();
+    } finally {
+      unregisterPluginByOwner(ownerA);
+      unregisterPluginByOwner(ownerB);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("persistent host DevTools watcher stops captures after hot-reload even when DevTools extension has no watcher of its own", async () => {
+    const { bridge } = createStubDevToolsBridge();
+    let resolveRawStart!: (preview: import("../store").RawCapturePreview) => void;
+    let stopHidCalls = 0;
+    let stopRawCalls = 0;
+    let stopHidDone!: () => void;
+    let stopRawDone!: () => void;
+    const stopHidPromise = new Promise<void>((resolve) => { stopHidDone = resolve; });
+    const stopRawPromise = new Promise<void>((resolve) => { stopRawDone = resolve; });
+    const devTools = createDevToolsController({
+      ...bridge,
+      startRawCapture: () => new Promise((resolve) => { resolveRawStart = resolve; }),
+      stopHidLogRecording: async () => {
+        stopHidCalls += 1;
+        stopHidDone();
+        return { records: 0, reports: 0, bytes: 0, dropped: 0, sources: 0 };
+      },
+      stopRawCapture: async () => {
+        stopRawCalls += 1;
+        stopRawDone();
+        return { path: "/tmp/out.slimecap", sampleCount: 0, trackCount: 0, warnings: [] };
+      },
+    });
+    const baseStore = mockStore();
+    const store = { ...baseStore, devTools };
+    const installed = new Map<string, ExtensionInfo>([
+      [SLIMENRF_EXTENSION_ID, { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      [SLIMENRF_DEVTOOLS_EXTENSION_ID, { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let hostApi: DangoFbtPluginApi | null = null;
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (rawApi) => {
+        hostApi = rawApi as DangoFbtPluginApi;
+        // Generation A acquires devtools and registers no watcher of its own.
+        hostApi.devtools?.acquire(SLIMENRF_DEVTOOLS_EXTENSION_ID);
+        return [
+          { id: SLIMENRF_EXTENSION_ID, ok: true },
+          { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, ok: true },
+        ];
+      },
+      install: async () => {
+        // Hot-reload DevTools generation B without acquiring or rendering again.
+        installed.set(SLIMENRF_DEVTOOLS_EXTENSION_ID, {
+          id: SLIMENRF_DEVTOOLS_EXTENSION_ID,
+          version: "1.0.1",
+          build: 2,
+          api: "2.0",
+          state: "trial",
+        });
+        return { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, ok: true };
+      },
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    try {
+      clearDevToolsCaptureShutdownError();
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store, { developerMode: () => true });
+
+      await devTools.startHidLogRecording("/logs/persistent.hidlog");
+      const rawStart = devTools.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/logs/persistent.slimecap");
+
+      // Hot-reload DevTools while Manager remains active: captures stay running.
+      await installHostExtension(new Uint8Array([1]), store);
+      expect(stopHidCalls).toBe(0);
+      expect(stopRawCalls).toBe(0);
+
+      // Uninstall Manager while raw start is still pending -> persistent host watcher stops HID and awaits raw start!
+      await uninstallHostExtension(SLIMENRF_EXTENSION_ID);
+      await stopHidPromise;
+      expect(stopHidCalls).toBe(1);
+      expect(stopRawCalls).toBe(0);
+
+      resolveRawStart({ sampleCount: 1, tracks: [], warnings: [], error: null });
+      await Promise.all([rawStart, stopRawPromise]);
+      expect(stopRawCalls).toBe(1);
+      expect(devToolsCaptureShutdownError()).toBeNull();
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      baseStore.dispose();
+    }
+  });
+
+  test("host.i18n and pickPluginLocalizedText enforce exact, regional alias, BCP-47 parent, sibling, English, and first-available locale fallback", () => {
+    const activeLocale = signal("en");
+    const baseStore = mockStore();
+    const store = {
+      ...baseStore,
+      locale: () => activeLocale(),
+      setLocale: (next: string) => activeLocale.set(next),
+    };
+    const i18n = createPluginHostI18n(store);
+    const owner = "test.i18n.fallback";
+
+    try {
+      // Regional/script aliases and exact normalized matching via pickPluginLocalizedText.
+      const zhBoth = { "zh-Hans": "简体 { $v }", "zh-Hant": "繁體 { $v }", en: "EN { $v }" };
+      expect(pickPluginLocalizedText(zhBoth, "zh-CN", { v: 1 })).toBe("简体 1");
+      expect(pickPluginLocalizedText(zhBoth, "zh_SG", { v: 2 })).toBe("简体 2");
+      expect(pickPluginLocalizedText(zhBoth, "zh-MY", { v: 3 })).toBe("简体 3");
+      expect(pickPluginLocalizedText(zhBoth, "zh-TW", { v: 4 })).toBe("繁體 4");
+      expect(pickPluginLocalizedText(zhBoth, "zh-HK", { v: 5 })).toBe("繁體 5");
+      expect(pickPluginLocalizedText(zhBoth, "zh-MO", { v: 6 })).toBe("繁體 6");
+      expect(pickPluginLocalizedText(zhBoth, "zh-Hans-CN", { v: 7 })).toBe("简体 7");
+
+      // Regional aliases for nb/no, pt, es, sv, hr.
+      expect(pickPluginLocalizedText({ "nb-NO": "Norsk", en: "EN" }, "nb")).toBe("Norsk");
+      expect(pickPluginLocalizedText({ "nb-NO": "Norsk", en: "EN" }, "no")).toBe("Norsk");
+      expect(pickPluginLocalizedText({ "nb-NO": "Norsk", en: "EN" }, "no-NO")).toBe("Norsk");
+      expect(pickPluginLocalizedText({ "pt-BR": "Português", en: "EN" }, "pt")).toBe("Português");
+      expect(pickPluginLocalizedText({ "es-ES": "España", "es-419": "LatAm", en: "EN" }, "es")).toBe("España");
+      expect(pickPluginLocalizedText({ "es-419": "LatAm", en: "EN" }, "es")).toBe("LatAm");
+      expect(pickPluginLocalizedText({ "sv-SE": "Svenska", en: "EN" }, "sv")).toBe("Svenska");
+      expect(pickPluginLocalizedText({ "hr-HR": "Hrvatski", en: "EN" }, "hr")).toBe("Hrvatski");
+
+      // Same primary-language sibling fallback (deterministic, skipping private-use -x- when regular sibling exists).
+      expect(pickPluginLocalizedText({ "zh-Hans": "仅简体", en: "EN" }, "zh-Hant")).toBe("仅简体");
+      expect(pickPluginLocalizedText({ "es-419": "Solo LatAm", en: "EN" }, "es-ES")).toBe("Solo LatAm");
+      expect(pickPluginLocalizedText({ "en-US": "US English", de: "Deutsch" }, "en-GB")).toBe("US English");
+
+      // English fallback (`en`, or `en-*` sibling preferring non-private-use over `en-x-owo`).
+      expect(pickPluginLocalizedText({ en: "English", "zh-Hans": "简体" }, "ja")).toBe("English");
+      expect(pickPluginLocalizedText({ "en-x-owo": "OwO", "en-US": "US Fallback", fr: "FR" }, "ja")).toBe("US Fallback");
+
+      // First available non-empty locale when English is absent (skipping blank/whitespace entries).
+      expect(pickPluginLocalizedText({ de: "   ", "zh-Hans": "中文唯一 { $n }" }, "de", { n: 9 })).toBe("中文唯一 9");
+      expect(pickPluginLocalizedText({ ja: "日本語のみ" }, "fr")).toBe("日本語のみ");
+      expect(pickPluginLocalizedText({ en: "   " }, "en")).toBeUndefined();
+
+      // Same resolver applies to host.i18n.t() and host.i18n.pick().
+      i18n.registerCatalog(owner, {
+        "zh-Hans": {
+          "only.zh": "仅简体 { $k }",
+          "partial.msg": "简体消息",
+        },
+        en: {
+          "partial.msg": "English msg",
+        },
+        "es-419": {
+          "es.only": "Mensaje regional",
+        },
+      });
+
+      activeLocale.set("zh-CN");
+      expect(i18n.t("partial.msg")).toBe("简体消息");
+      expect(i18n.pick({ "zh-Hans": "拾取 { $x }", en: "Pick { $x }" }, { x: "OK" })).toBe("拾取 OK");
+
+      activeLocale.set("zh-Hant");
+      expect(i18n.t("partial.msg")).toBe("简体消息");
+
+      activeLocale.set("es-ES");
+      expect(i18n.t("es.only")).toBe("Mensaje regional");
+      expect(i18n.t("partial.msg")).toBe("English msg");
+
+      // Single-locale plugin key without English still resolves to first available locale instead of raw key.
+      activeLocale.set("de");
+      expect(i18n.t("only.zh", { k: 42 })).toBe("仅简体 42");
+
+      // Keys NOT owned by any plugin catalog in any locale still fall through to host store.t.
+      expect(i18n.t("host-only-fallback-key")).toBe("host-only-fallback-key");
+      expect(i18n.pick({ en: "   " })).toBe("");
+    } finally {
+      unregisterPluginByOwner(owner);
+      store.dispose();
+    }
+  });
+
+  test("persisted disabled-extension metadata cache hydrates across restarts, resolves localized maps/getters, preserves on disable, and clears on uninstall", async () => {
+    const backing = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (key) => backing.get(key) ?? null,
+      setItem: (key, value) => {
+        backing.set(key, value);
+      },
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+    };
+    const activeLocale = signal("en");
+    const baseStore = mockStore();
+    const store = {
+      ...baseStore,
+      locale: () => activeLocale(),
+    };
+    const coreId = SLIMENRF_EXTENSION_ID;
+    const getterId = "dev.example.getter.meta";
+    const installed = new Map<string, ExtensionInfo>([
+      [coreId, { id: coreId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      [getterId, { id: getterId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+
+    const makeRuntime = (): HostExtensionsRuntime => ({
+      list: () => Array.from(installed.values()),
+      activate: async (rawApi) => {
+        const api = rawApi as DangoFbtPluginApi;
+        api.registerPluginMetadata?.({
+          pluginId: coreId,
+          name: SLIMENRF_META_NAME,
+          description: SLIMENRF_META_DESCRIPTION,
+        });
+        api.registerPluginMetadata?.({
+          pluginId: getterId,
+          name: () => (activeLocale() === "zh-Hans" ? "动态名称" : "Dynamic Name"),
+          description: () => {
+            throw new Error("getter failed");
+          },
+        });
+        return [
+          { id: coreId, ok: true },
+          { id: getterId, ok: true },
+        ];
+      },
+      install: async () => ({ id: coreId, ok: true }),
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    });
+
+    try {
+      setExtensionsRuntimeForTest(makeRuntime());
+      setPluginMetadataStorageForTest(storage);
+      await activateHostExtensions(store);
+      await flushPluginMetadataCacheWrites();
+
+      // Live metadata resolves and caches sanitized entries (omitting throwing description getter).
+      expect(pluginMetadataMap().has(coreId)).toBe(true);
+      expect(resolvePluginMetadata(coreId, "zh-TW").name).toBe("SlimeNRF 裝置管理");
+      expect(resolvePluginMetadata(getterId, "en")).toEqual({ name: "Dynamic Name" });
+      expect(resolvePluginMetadataText(() => { throw new Error("boom"); }, "en")).toBeUndefined();
+      expect(resolvePluginMetadataText("  Trimmed  ", "en")).toBe("Trimmed");
+      expect(resolvePluginMetadataText({ "zh-Hans": "简体" }, "de")).toBe("简体");
+
+      const persistedRaw = backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY);
+      expect(typeof persistedRaw).toBe("string");
+      const persistedJson = JSON.parse(persistedRaw!) as Record<string, { name?: unknown; description?: unknown }>;
+      expect(persistedJson[coreId]?.name).toEqual(SLIMENRF_META_NAME);
+      expect(persistedJson[getterId]).toEqual({ name: { en: "Dynamic Name" } });
+
+      // Disabling (withPreservedPluginMetadataCache + uninstallHostExtension) tears down live metadata
+      // while preserving cached localized metadata across locale switches.
+      await withPreservedPluginMetadataCache(coreId, () => uninstallHostExtension(coreId, { storage }));
+      expect(pluginMetadata(coreId)).toBeUndefined();
+      expect(cachedPluginMetadataMap().has(coreId)).toBe(true);
+      expect(resolvePluginMetadata(coreId, "en").name).toBe("SlimeNRF Manager");
+      expect(resolvePluginMetadata(coreId, "zh-Hans").name).toBe("SlimeNRF 设备管理");
+      expect(resolvePluginMetadata(coreId, "de").name).toBe("SlimeNRF-Manager");
+      expect(resolvePluginMetadata(coreId, "en", { includeCache: false })).toEqual({});
+
+      // Simulate cold restart with zero live extensions loaded: hydrate restores persisted cache reactively.
+      setExtensionsRuntimeForTest(null);
+      setPluginMetadataStorageForTest(storage);
+      expect(pluginMetadata(coreId)).toBeUndefined();
+      await hydratePluginMetadataCache();
+      expect(cachedPluginMetadataMap().has(coreId)).toBe(true);
+      expect(resolvePluginMetadata(coreId, "ja").name).toBe("SlimeNRF マネージャー");
+      expect(resolvePluginMetadata(getterId, "de").name).toBe("Dynamic Name");
+
+      // True uninstall (without disable preservation) deletes the plugin from both memory and persisted cache.
+      installed.set(getterId, { id: getterId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+      setExtensionsRuntimeForTest({
+        list: () => Array.from(installed.values()),
+        activate: async () => [{ id: getterId, ok: true }],
+        install: async () => ({ id: getterId, ok: true }),
+        uninstall: async (id) => {
+          installed.delete(id);
+        },
+      });
+      setPluginMetadataStorageForTest(storage);
+      await hydratePluginMetadataCache();
+      await activateHostExtensions(store);
+      await uninstallHostExtension(getterId, { storage });
+      await flushPluginMetadataCacheWrites();
+
+      expect(cachedPluginMetadataMap().has(getterId)).toBe(false);
+      expect(cachedPluginMetadataMap().has(coreId)).toBe(true);
+      const afterUninstall = JSON.parse(backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!) as Record<string, unknown>;
+      expect(afterUninstall[getterId]).toBeUndefined();
+      expect(afterUninstall[coreId]).toBeDefined();
+
+      // Explicit deleteCachedPluginMetadata removes a disabled plugin's cache entry cleanly.
+      await deleteCachedPluginMetadata(coreId, storage);
+      expect(cachedPluginMetadataMap().has(coreId)).toBe(false);
+      const afterDelete = JSON.parse(backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!) as Record<string, unknown>;
+      expect(afterDelete[coreId]).toBeUndefined();
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      baseStore.dispose();
+    }
+  });
+
+  test("uninstallHostExtension removes uninstalled id from installedExtensionsSignal before list refresh so isExtensionActive flips false and DevTools stops captures even when Extensions.list() throws", async () => {
+    const { bridge } = createStubDevToolsBridge();
+    let stopHidCalls = 0;
+    let stopHidDone!: () => void;
+    const stopHidPromise = new Promise<void>((resolve) => { stopHidDone = resolve; });
+    const devTools = createDevToolsController({
+      ...bridge,
+      stopHidLogRecording: async () => {
+        stopHidCalls += 1;
+        stopHidDone();
+        return { records: 0, reports: 0, bytes: 0, dropped: 0, sources: 0 };
+      },
+    });
+    const baseStore = mockStore();
+    const store = { ...baseStore, devTools };
+    const installed = new Map<string, ExtensionInfo>([
+      [SLIMENRF_EXTENSION_ID, { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      [SLIMENRF_DEVTOOLS_EXTENSION_ID, { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let failList = false;
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => {
+        if (failList) throw new Error("IPC list failure after uninstall");
+        return Array.from(installed.values());
+      },
+      activate: async (rawApi) => {
+        (rawApi as DangoFbtPluginApi).devtools?.acquire(SLIMENRF_DEVTOOLS_EXTENSION_ID);
+        return [
+          { id: SLIMENRF_EXTENSION_ID, ok: true },
+          { id: SLIMENRF_DEVTOOLS_EXTENSION_ID, ok: true },
+        ];
+      },
+      install: async () => ({ id: SLIMENRF_EXTENSION_ID, ok: true }),
+      uninstall: async (id) => {
+        installed.delete(id);
+        failList = true;
+      },
+    };
+
+    try {
+      clearDevToolsCaptureShutdownError();
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store, { developerMode: () => true });
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(true);
+
+      await devTools.startHidLogRecording("/logs/list-throw.hidlog");
+
+      await uninstallHostExtension(SLIMENRF_EXTENSION_ID);
+
+      // Even though Extensions.list() threw right after uninstall succeeded, the uninstalled ID
+      // is removed immediately, DevTools remains in the snapshot, and captures shut down.
+      expect(isExtensionActive(SLIMENRF_EXTENSION_ID)).toBe(false);
+      expect(installedExtensions().map((ext) => ext.id)).toEqual([SLIMENRF_DEVTOOLS_EXTENSION_ID]);
+      expect(extensionListError()).toContain("IPC list failure after uninstall");
+      await stopHidPromise;
+      expect(stopHidCalls).toBe(1);
+      expect(devToolsCaptureShutdownError()).toBeNull();
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      baseStore.dispose();
+    }
+  });
+
+  test("host.devices.firmware allows prompt-free post-unload discardImage for facade-staged images (including after rejected enqueue) while still guarding unknown refs", async () => {
+    const candidate: FirmwareCandidateSnapshot = {
+      target: { tracker: sampleWirelessTarget },
+      method: "esbOta",
+      kind: "application",
+      boardId: "slimevr_nrf52840",
+      currentVersion: "1.5.0",
+    };
+    let nextRef = 0;
+    let rejectEnqueue = false;
+    const discarded: string[] = [];
+    const prompts: PluginDeviceConfirmRequest[] = [];
+    let approvePrompt = false;
+
+    const dmController = createDeviceManagementController({
+      inspect: async () => sampleSnapshot,
+      onSnapshot: (listener) => { listener(sampleSnapshot); return () => {}; },
+      executeAction: async () => "accepted",
+      executeBatchActions: async () => [{ Ok: "accepted" }],
+      startCalibration: async () => { throw new Error("unused"); },
+      pollCalibration: async () => { throw new Error("unused"); },
+      stopCalibrationObservation: async () => { throw new Error("unused"); },
+      readDirectTcalDump: async () => "",
+      analyzeTcalDump: async () => { throw new Error("unused"); },
+      exportTcalSvg: async () => {},
+      discoverFirmware: async () => [candidate],
+      refreshFirmware: async () => [candidate],
+      listRemoteVersions: async () => [],
+      listRemoteArtifacts: async () => [],
+      downloadRemoteFirmware: async () => [
+        { name: "fw.bin", path: "/tmp/remote-fw.bin", sha256: "abc", provenance: "release" },
+      ],
+      stageLocalFirmware: async () => `staged-local-${++nextRef}`,
+      discardFirmwareImage: async (ref) => {
+        discarded.push(ref);
+        return true;
+      },
+      matchLocalFirmwareBatch: async () => [],
+      enqueueFirmware: async () => {
+        if (rejectEnqueue) throw new Error("Device disconnected during enqueue");
+        return [42];
+      },
+      firmwareJobs: async () => [],
+      cancelFirmwareJob: async () => {},
+      reconcileFirmwareActivation: async () => "complete",
+      enterDfu: async () => "accepted",
+      exitUf2Dfu: async () => "complete",
+      startUf2Batch: async () => ({ active: true, state: "preparing" }),
+      stopUf2Batch: async () => {},
+      uf2BatchStatus: async () => null,
+      hasActiveFirmwareJobs: async () => false,
+    });
+
+    const baseStore = mockStore();
+    const store = { ...baseStore, deviceMgmt: dmController };
+    const devices = createPluginHostDevices(store);
+    const fw = devices.firmware!;
+    let installed: ExtensionInfo[] = [
+      { id: SLIMENRF_EXTENSION_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ];
+
+    setExtensionsRuntimeForTest({
+      list: () => [...installed],
+      activate: async () => [],
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
+    });
+    setDeviceActionConfirmForTest(async (req) => {
+      prompts.push(req);
+      return approvePrompt;
+    });
+
+    try {
+      const officialOpts = { pluginId: SLIMENRF_EXTENSION_ID };
+      const refDirect = await fw.stageLocal(candidate, "/tmp/direct.bin");
+      const refRejectedEnqueue = await fw.stageLocal(candidate, "/tmp/rejected.bin");
+      const refSucceededEnqueue = await fw.stageLocal(candidate, "/tmp/succeeded.bin");
+      const downloaded = await fw.downloadRemote({
+        version: {
+          channel: "release",
+          id: 1,
+          name: "v1.0.0",
+          publishedAt: "2026-01-01T00:00:00Z",
+          commit: null,
+          url: "https://example.invalid/v1",
+        },
+        kind: "application",
+        name: "fw.bin",
+        size: 128,
+        url: "https://example.invalid/fw.bin",
+        sha256: "abc",
+      });
+      const remotePath = downloaded[0]!.path;
+
+      // Enqueue refSucceededEnqueue while official is active -> removes refSucceededEnqueue from tracked set.
+      await expect(
+        fw.enqueue([{ candidate, imageRef: refSucceededEnqueue }], officialOpts),
+      ).resolves.toEqual([42]);
+
+      // Rejecting enqueue keeps refRejectedEnqueue in stagedFirmwareRefs.
+      rejectEnqueue = true;
+      await expect(
+        fw.enqueue([{ candidate, imageRef: refRejectedEnqueue }], officialOpts),
+      ).rejects.toThrow("Device disconnected during enqueue");
+
+      // Unload/disable the official extension: classifyPluginTier flips to "community"!
+      installed = [];
+      expect(classifyPluginTier(SLIMENRF_EXTENSION_ID)).toBe("community");
+
+      // Late post-unload cleanup of tracked refs succeeds without any confirmation prompt!
+      approvePrompt = false;
+      await expect(fw.discardImage(refDirect, officialOpts)).resolves.toBe(true);
+      await expect(fw.discardImage(refRejectedEnqueue, officialOpts)).resolves.toBe(true);
+      await expect(fw.discardImage(remotePath, officialOpts)).resolves.toBe(true);
+      expect(prompts).toHaveLength(0);
+      expect(discarded).toEqual([refDirect, refRejectedEnqueue, remotePath]);
+
+      // Already-enqueued ref and unknown/foreign refs still enforce the confirmation guard!
+      await expect(fw.discardImage(refSucceededEnqueue, officialOpts)).rejects.toThrow(
+        "Device action cancelled by user",
+      );
+      await expect(fw.discardImage("unknown-foreign-ref", officialOpts)).rejects.toThrow(
+        "Device action cancelled by user",
+      );
+      expect(prompts).toHaveLength(2);
+      expect(discarded).toEqual([refDirect, refRejectedEnqueue, remotePath]);
+    } finally {
+      setExtensionsRuntimeForTest(null);
+      dmController.dispose();
+      baseStore.dispose();
+    }
+  });
+
+  test("installHostExtension restores foreign live and cached metadata across register+dispose and throwing install exit paths", async () => {
+    const pluginA = "dev.example.foreign.a";
+    const pluginDisabled = "dev.example.foreign.disabled";
+    const pluginB = "dev.example.foreign.b";
+    const pluginGhost = "dev.example.foreign.ghost";
+
+    const backing = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (key) => backing.get(key) ?? null,
+      setItem: (key, value) => {
+        backing.set(key, value);
+      },
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+    };
+    backing.set(
+      PLUGIN_METADATA_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        [pluginDisabled]: { name: "Disabled Gamma", description: "Cached disabled plugin" },
+      }),
+    );
+
+    const store = mockStore();
+    let installed: ExtensionInfo[] = [
+      { id: pluginA, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ];
+    let hostApi: DangoFbtPluginApi | null = null;
+    const handles: { disposeMetaA?: () => void; spoofDisposerFromInstall?: () => void } = {};
+    let installMode: "register-and-dispose" | "throw" = "register-and-dispose";
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => [...installed],
+      activate: async (rawApi) => {
+        hostApi = rawApi as DangoFbtPluginApi;
+        handles.disposeMetaA = hostApi.registerPluginMetadata!({
+          pluginId: pluginA,
+          name: "Original Alpha",
+          description: "Alpha description",
+        });
+        return [{ id: pluginA, ok: true }];
+      },
+      install: async () => {
+        if (installMode === "register-and-dispose") {
+          const dA = hostApi!.registerPluginMetadata!({
+            pluginId: pluginA,
+            name: "Hijacked Alpha",
+            description: "Corrupted",
+          });
+          handles.spoofDisposerFromInstall = dA;
+          const dDisabled = hostApi!.registerPluginMetadata!({
+            pluginId: pluginDisabled,
+            name: "Hijacked Gamma",
+          });
+          // Dispose both foreign registrations BEFORE install settles!
+          dA();
+          dDisabled();
+          hostApi!.registerPluginMetadata!({
+            pluginId: pluginB,
+            name: "Legit Beta",
+          });
+          installed = [
+            ...installed,
+            { id: pluginB, version: "1.0.0", build: 1, api: "2.0", state: "trial" },
+          ];
+          return { id: pluginB, ok: true };
+        }
+        // Throwing install path: overwrite & dispose pluginA, poison disabled plugin & ghost plugin, then throw!
+        const dA = hostApi!.registerPluginMetadata!({
+          pluginId: pluginA,
+          name: "Throw-Hijacked Alpha",
+        });
+        dA();
+        hostApi!.registerPluginMetadata!({
+          pluginId: pluginDisabled,
+          name: "Throw-Hijacked Gamma",
+        });
+        hostApi!.registerPluginMetadata!({
+          pluginId: pluginGhost,
+          name: "Ghost Plugin",
+        });
+        throw new Error("Package signature check aborted");
+      },
+      uninstall: async () => {},
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      setPluginMetadataStorageForTest(storage);
+      await hydratePluginMetadataCache();
+      await activateHostExtensions(store);
+      await flushPluginMetadataCacheWrites();
+
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+      expect(cachedPluginMetadataMap().get(pluginDisabled)?.name).toBe("Disabled Gamma");
+
+      // Case 1: Successful install of pluginB that registered AND disposed foreign metadata.
+      installMode = "register-and-dispose";
+      await installHostExtension(new Uint8Array([1, 2, 3]), store, { storage });
+      await flushPluginMetadataCacheWrites();
+
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+      expect(pluginMetadata(pluginA)?.description).toBe("Alpha description");
+      expect(getPluginActivationScope(pluginA)?.hasMetadata).toBe(true);
+      expect(cachedPluginMetadataMap().get(pluginA)).toEqual({
+        name: "Original Alpha",
+        description: "Alpha description",
+      });
+      expect(pluginMetadata(pluginDisabled)).toBeUndefined();
+      expect(cachedPluginMetadataMap().get(pluginDisabled)).toEqual({
+        name: "Disabled Gamma",
+        description: "Cached disabled plugin",
+      });
+      expect(pluginMetadata(pluginB)?.name).toBe("Legit Beta");
+
+      // A stale disposer retained from the foreign spoof cannot delete restored pluginA metadata.
+      handles.spoofDisposerFromInstall?.();
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+
+      // Persisted storage also matches the restored foreign metadata.
+      const persistedAfterSuccess = JSON.parse(
+        backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!,
+      ) as Record<string, { name?: unknown }>;
+      expect(persistedAfterSuccess[pluginA]?.name).toBe("Original Alpha");
+      expect(persistedAfterSuccess[pluginDisabled]?.name).toBe("Disabled Gamma");
+      expect(persistedAfterSuccess[pluginB]?.name).toBe("Legit Beta");
+
+      // Case 2: Throwing install restores ALL touched foreign live and cached metadata!
+      installMode = "throw";
+      await expect(
+        installHostExtension(new Uint8Array([9, 9]), store, { storage }),
+      ).rejects.toThrow("Package signature check aborted");
+      await flushPluginMetadataCacheWrites();
+
+      expect(pluginMetadata(pluginA)?.name).toBe("Original Alpha");
+      expect(cachedPluginMetadataMap().get(pluginA)?.name).toBe("Original Alpha");
+      expect(pluginMetadata(pluginDisabled)).toBeUndefined();
+      expect(cachedPluginMetadataMap().get(pluginDisabled)?.name).toBe("Disabled Gamma");
+      expect(pluginMetadata(pluginGhost)).toBeUndefined();
+      expect(cachedPluginMetadataMap().has(pluginGhost)).toBe(false);
+
+      const persistedAfterThrow = JSON.parse(
+        backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!,
+      ) as Record<string, { name?: unknown }>;
+      expect(persistedAfterThrow[pluginA]?.name).toBe("Original Alpha");
+      expect(persistedAfterThrow[pluginDisabled]?.name).toBe("Disabled Gamma");
+      expect(persistedAfterThrow[pluginGhost]).toBeUndefined();
+
+      // Plugin A's own original disposer still works after both restorations.
+      handles.disposeMetaA?.();
+      expect(pluginMetadata(pluginA)).toBeUndefined();
+    } finally {
+      handles.disposeMetaA?.();
+      unregisterPluginByOwner(pluginA);
+      unregisterPluginByOwner(pluginB);
+      unregisterPluginByOwner(pluginDisabled);
+      unregisterPluginByOwner(pluginGhost);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("transient storage getItem() failure during metadata cache hydration does not wipe existing persisted disabled metadata and recovers cleanly", async () => {
+    const disabledId = "dev.example.persisted.disabled";
+    const liveId = "dev.example.persisted.live";
+    const initialRaw = JSON.stringify({
+      [disabledId]: {
+        name: { en: "Disabled Saved", "zh-Hans": "已停用插件" },
+        description: { en: "Preserved across storage outage" },
+      },
+    });
+    const backing = new Map<string, string>([
+      [PLUGIN_METADATA_CACHE_STORAGE_KEY, initialRaw],
+    ]);
+    let failReads = true;
+    let setCalls = 0;
+
+    const storage: StorageLike = {
+      getItem: (key) => {
+        if (failReads) throw new Error("EIO: storage temporarily unavailable");
+        return backing.get(key) ?? null;
+      },
+      setItem: (key, value) => {
+        setCalls += 1;
+        backing.set(key, value);
+      },
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+    };
+
+    try {
+      setPluginMetadataStorageForTest(storage);
+
+      // Startup hydration fails transiently due to getItem() throwing.
+      await hydratePluginMetadataCache();
+      expect(cachedPluginMetadataMap().has(disabledId)).toBe(false);
+
+      // While storage reads are still failing, a live plugin registers metadata.
+      // Persistence MUST retry hydration, see storage is still unreadable, and NOT clobber storage!
+      const disposeLive = registerPluginMetadata({
+        pluginId: liveId,
+        name: "Live Plugin",
+        description: "Registered during outage",
+      });
+      await flushPluginMetadataCacheWrites();
+      expect(setCalls).toBe(0);
+      expect(backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)).toBe(initialRaw);
+      expect(cachedPluginMetadataMap().get(liveId)?.name).toBe("Live Plugin");
+
+      // Once storage recovers, hydration preserves existing persisted disabled entries AND persists the live entry.
+      failReads = false;
+      await hydratePluginMetadataCache();
+      await flushPluginMetadataCacheWrites();
+
+      expect(cachedPluginMetadataMap().has(disabledId)).toBe(true);
+      expect(resolvePluginMetadata(disabledId, "zh-Hans").name).toBe("已停用插件");
+      expect(cachedPluginMetadataMap().get(liveId)?.name).toBe("Live Plugin");
+      expect(setCalls).toBeGreaterThan(0);
+
+      const merged = JSON.parse(
+        backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!,
+      ) as Record<string, { name?: unknown }>;
+      expect(merged[disabledId]?.name).toEqual({ en: "Disabled Saved", "zh-Hans": "已停用插件" });
+      expect(merged[liveId]?.name).toBe("Live Plugin");
+
+      disposeLive();
+
+      // Malformed JSON (where getItem succeeds) IS treated as hydrated so live writes can repair it.
+      backing.set(PLUGIN_METADATA_CACHE_STORAGE_KEY, "{not-valid-json");
+      setPluginMetadataStorageForTest(storage);
+      await hydratePluginMetadataCache();
+      const disposeRepair = registerPluginMetadata({
+        pluginId: liveId,
+        name: "Repaired Cache",
+      });
+      await flushPluginMetadataCacheWrites();
+      const repaired = JSON.parse(
+        backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!,
+      ) as Record<string, { name?: unknown }>;
+      expect(repaired[liveId]?.name).toBe("Repaired Cache");
+      disposeRepair();
+
+      // Async rejected getItem() also keeps hydration pending and avoids clobbering until recovery.
+      backing.set(PLUGIN_METADATA_CACHE_STORAGE_KEY, initialRaw);
+      let failAsync = true;
+      let asyncSetCalls = 0;
+      const asyncStorage: StorageLike = {
+        getItem: (key) =>
+          failAsync
+            ? Promise.reject(new Error("async storage offline"))
+            : Promise.resolve(backing.get(key) ?? null),
+        setItem: (key, value) => {
+          asyncSetCalls += 1;
+          backing.set(key, value);
+          return Promise.resolve();
+        },
+        removeItem: (key) => {
+          backing.delete(key);
+          return Promise.resolve();
+        },
+      };
+      setPluginMetadataStorageForTest(asyncStorage);
+      await hydratePluginMetadataCache();
+      const disposeAsyncLive = registerPluginMetadata({ pluginId: liveId, name: "Async Live" });
+      await flushPluginMetadataCacheWrites();
+      expect(asyncSetCalls).toBe(0);
+      expect(backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)).toBe(initialRaw);
+
+      failAsync = false;
+      await hydratePluginMetadataCache();
+      await flushPluginMetadataCacheWrites();
+      expect(cachedPluginMetadataMap().has(disabledId)).toBe(true);
+      expect(cachedPluginMetadataMap().get(liveId)?.name).toBe("Async Live");
+      expect(asyncSetCalls).toBeGreaterThan(0);
+      disposeAsyncLive();
+    } finally {
+      unregisterPluginByOwner(liveId);
+      setPluginMetadataStorageForTest(null);
+    }
+  });
+
+  test("snapshotPluginMetadataBeforeDisable captures getter-based metadata in switched locale while retaining earlier locale samples", async () => {
+    const backing = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (key) => backing.get(key) ?? null,
+      setItem: (key, value) => {
+        backing.set(key, value);
+      },
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+    };
+    const activeLocale = signal("en");
+    const baseStore = mockStore();
+    const store = {
+      ...baseStore,
+      locale: () => activeLocale(),
+    };
+    const getterId = "dev.example.getter.locale";
+    const installed = new Map<string, ExtensionInfo>([
+      [getterId, { id: getterId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (rawApi) => {
+        const api = rawApi as DangoFbtPluginApi;
+        api.i18n.registerCatalog(getterId, {
+          en: {
+            "meta.name": "Dynamic Getter Plugin",
+            "meta.desc": "English getter description",
+          },
+          "zh-Hans": {
+            "meta.name": "动态获取插件",
+            "meta.desc": "简体中文获取描述",
+          },
+        });
+        api.registerPluginMetadata?.({
+          pluginId: getterId,
+          name: () => api.i18n.t("meta.name"),
+          description: () => api.i18n.t("meta.desc"),
+        });
+        return [{ id: getterId, ok: true }];
+      },
+      install: async () => ({ id: getterId, ok: true }),
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      setPluginMetadataStorageForTest(storage);
+      await activateHostExtensions(store);
+      await flushPluginMetadataCacheWrites();
+
+      // Registered under "en": cache initially contains the "en" sample.
+      expect(resolvePluginMetadata(getterId, "en")).toEqual({
+        name: "Dynamic Getter Plugin",
+        description: "English getter description",
+      });
+
+      // Switch active locale to "zh-Hans", snapshot before disable, then disable.
+      activeLocale.set("zh-Hans");
+      expect(resolvePluginMetadata(getterId, "zh-Hans")).toEqual({
+        name: "动态获取插件",
+        description: "简体中文获取描述",
+      });
+
+      snapshotPluginMetadataBeforeDisable(getterId, store.locale());
+      await withPreservedPluginMetadataCache(getterId, () =>
+        uninstallHostExtension(getterId, { storage }),
+      );
+      await flushPluginMetadataCacheWrites();
+
+      // Live metadata and plugin i18n catalog are gone, yet cached metadata serves both locales!
+      expect(pluginMetadata(getterId)).toBeUndefined();
+      expect(resolvePluginMetadata(getterId, "zh-Hans")).toEqual({
+        name: "动态获取插件",
+        description: "简体中文获取描述",
+      });
+      expect(resolvePluginMetadata(getterId, "en")).toEqual({
+        name: "Dynamic Getter Plugin",
+        description: "English getter description",
+      });
+
+      const persisted = JSON.parse(
+        backing.get(PLUGIN_METADATA_CACHE_STORAGE_KEY)!,
+      ) as Record<string, { name?: unknown; description?: unknown }>;
+      expect(persisted[getterId]).toEqual({
+        name: { en: "Dynamic Getter Plugin", "zh-Hans": "动态获取插件" },
+        description: { en: "English getter description", "zh-Hans": "简体中文获取描述" },
+      });
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      baseStore.dispose();
     }
   });
 }

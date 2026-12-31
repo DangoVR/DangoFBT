@@ -45,7 +45,7 @@ mod desktop {
     const BUNDLED: &str = "bundled-extensions";
 
     /// Required extension id prefix for official bundled extensions.
-    const OFFICIAL_EXTENSION_PREFIX: &str = "dev.dangovr.";
+    const OFFICIAL_EXTENSION_PREFIX: &str = "dev.dangovr.dangofbt.";
 
     /// Upper bound on an extension `.nshpkg` read into memory or verified.
     pub(super) const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -1436,10 +1436,10 @@ mod desktop {
             TRYING, backup_for_disable, build_verifier, bundled_extensions_dir_for,
             bundled_list_json, check_package_size, disabled_list_json, disabled_package_path,
             disabled_prev_backup_path, finish_disable_backup, info_json, inspect_package,
-            list_bundled_extensions_in, list_disabled, migrate_legacy_disabled_dir,
-            read_bundled_extension_bytes_in, read_disabled_bytes, read_package_file,
-            read_package_file_with_limit, remove_disabled, support_dir, support_dir_in,
-            updates_dir_for,
+            is_official_bundled_id, list_bundled_extensions_in, list_disabled,
+            migrate_legacy_disabled_dir, read_bundled_extension_bytes_in, read_disabled_bytes,
+            read_package_file, read_package_file_with_limit, remove_disabled, support_dir,
+            support_dir_in, updates_dir_for,
         };
 
         struct TempDir(PathBuf);
@@ -2368,10 +2368,7 @@ mod desktop {
 
         #[test]
         fn list_bundled_extensions_returns_empty_when_dir_is_missing() {
-            let app = App::with_scopes(
-                "bundled-missing",
-                &["dev.dangovr.*".into(), "dev.dangovr.*.*".into()],
-            );
+            let app = App::with_scopes("bundled-missing", &["dev.dangovr.dangofbt.*".into()]);
             let missing = app.dir.0.join("no-such-bundled-dir");
             assert_eq!(
                 list_bundled_extensions_in(&missing, verifier_of(&app)).unwrap(),
@@ -2381,18 +2378,12 @@ mod desktop {
 
         #[test]
         fn list_bundled_extensions_returns_verified_official_packages_sorted_even_when_installed() {
-            let app = App::with_scopes(
-                "bundled-sorted",
-                &[
-                    "dev.dangovr.slimenrf".into(),
-                    "dev.dangovr.slimenrf.devtools".into(),
-                ],
-            );
+            let app = App::with_scopes("bundled-sorted", &["dev.dangovr.dangofbt.*".into()]);
             let bundled_dir = app.resources.join("assets").join(BUNDLED);
             fs::create_dir_all(&bundled_dir).unwrap();
 
-            let devtools_id = "dev.dangovr.slimenrf.devtools";
-            let manager_id = "dev.dangovr.slimenrf";
+            let devtools_id = "dev.dangovr.dangofbt.slimenrf.devtools";
+            let manager_id = "dev.dangovr.dangofbt.slimenrf";
             let devtools_pkg = app.package(devtools_id, crate::APP_ID, (2, 0), 20);
             let manager_pkg = app.package(manager_id, crate::APP_ID, (2, 0), 20);
 
@@ -2460,28 +2451,43 @@ mod desktop {
             let app = App::with_scopes(
                 "bundled-filtering",
                 &[
+                    "dev.dangovr.dangofbt.*".into(),
                     "dev.dangovr.slimenrf".into(),
-                    "dev.dangovr.slimenrf.devtools".into(),
-                    "dev.dangovr.wronghost".into(),
-                    "dev.dangovr.other".into(),
-                    "dev.dangovr.symlinked".into(),
                     "com.example.thirdparty".into(),
                 ],
             );
-            let untrusted_app =
-                App::with_scopes("bundled-untrusted", &["dev.dangovr.untrusted".into()]);
+            let untrusted_app = App::with_scopes(
+                "bundled-untrusted",
+                &["dev.dangovr.dangofbt.untrusted".into()],
+            );
             let bundled_dir = app.resources.join("assets").join(BUNDLED);
             fs::create_dir_all(&bundled_dir).unwrap();
 
+            assert!(is_official_bundled_id("dev.dangovr.dangofbt.slimenrf"));
+            assert!(is_official_bundled_id(
+                "dev.dangovr.dangofbt.slimenrf.devtools"
+            ));
+            assert!(!is_official_bundled_id("dev.dangovr.slimenrf"));
+            assert!(!is_official_bundled_id("dev.dangovr.slimenrf.devtools"));
+            assert!(!is_official_bundled_id("dev.dangovr.dangofbt"));
+
             // Valid official package that must still be returned.
-            let valid_id = "dev.dangovr.slimenrf";
+            let valid_id = "dev.dangovr.dangofbt.slimenrf";
             let valid_pkg = app.package(valid_id, crate::APP_ID, (2, 0), 5);
             fs::write(bundled_dir.join(format!("{valid_id}.nshpkg")), &valid_pkg).unwrap();
 
             // Non-.nshpkg file.
             fs::write(bundled_dir.join("README.txt"), b"ignore me").unwrap();
 
-            // Non-`dev.dangovr.*` package (even if signed by the app's trusted root).
+            // Legacy `dev.dangovr.*` package without `.dangofbt.` must be rejected even if
+            // signed by the app's trusted root.
+            let legacy_id = "dev.dangovr.slimenrf";
+            let legacy_pkg = app.package(legacy_id, crate::APP_ID, (2, 0), 1);
+            let legacy_path = bundled_dir.join(format!("{legacy_id}.nshpkg"));
+            fs::write(&legacy_path, &legacy_pkg).unwrap();
+            assert!(verifier_of(&app)(&legacy_path, legacy_id, 0).is_ok());
+
+            // Non-`dev.dangovr.dangofbt.*` package (even if signed by the app's trusted root).
             let third_party = app.package("com.example.thirdparty", crate::APP_ID, (2, 0), 1);
             fs::write(
                 bundled_dir.join("com.example.thirdparty.nshpkg"),
@@ -2490,43 +2496,48 @@ mod desktop {
             .unwrap();
 
             // Mismatched stem vs signed header id.
-            let other_pkg = app.package("dev.dangovr.other", crate::APP_ID, (2, 0), 1);
+            let other_pkg = app.package("dev.dangovr.dangofbt.other", crate::APP_ID, (2, 0), 1);
             fs::write(
-                bundled_dir.join("dev.dangovr.mismatched.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.mismatched.nshpkg"),
                 &other_pkg,
             )
             .unwrap();
 
             // Non-matching host app id.
-            let foreign_host = app.package("dev.dangovr.wronghost", "com.example.other", (2, 0), 1);
+            let foreign_host = app.package(
+                "dev.dangovr.dangofbt.wronghost",
+                "com.example.other",
+                (2, 0),
+                1,
+            );
             fs::write(
-                bundled_dir.join("dev.dangovr.wronghost.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.wronghost.nshpkg"),
                 &foreign_host,
             )
             .unwrap();
 
             // Signed by an untrusted root (fails verifier).
             let untrusted_pkg =
-                untrusted_app.package("dev.dangovr.untrusted", crate::APP_ID, (2, 0), 1);
+                untrusted_app.package("dev.dangovr.dangofbt.untrusted", crate::APP_ID, (2, 0), 1);
             fs::write(
-                bundled_dir.join("dev.dangovr.untrusted.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.untrusted.nshpkg"),
                 &untrusted_pkg,
             )
             .unwrap();
 
             // Corrupt bytes and non-regular directory with `.nshpkg` suffix.
             fs::write(
-                bundled_dir.join("dev.dangovr.corrupt.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.corrupt.nshpkg"),
                 b"not-a-package",
             )
             .unwrap();
-            fs::create_dir_all(bundled_dir.join("dev.dangovr.folder.nshpkg")).unwrap();
+            fs::create_dir_all(bundled_dir.join("dev.dangovr.dangofbt.folder.nshpkg")).unwrap();
 
             // Symlinked package file on Unix: valid, trusted package outside `bundled_dir`
             // with matching stem == header id so symlink rejection alone excludes it.
             #[cfg(unix)]
             {
-                let symlinked_id = "dev.dangovr.symlinked";
+                let symlinked_id = "dev.dangovr.dangofbt.symlinked";
                 let symlinked_pkg = app.package(symlinked_id, crate::APP_ID, (2, 0), 3);
                 let external_pkg_path = app.dir.0.join(format!("{symlinked_id}.nshpkg"));
                 fs::write(&external_pkg_path, &symlinked_pkg).unwrap();
@@ -2564,17 +2575,25 @@ mod desktop {
             let app = App::with_scopes(
                 "bundled-read",
                 &[
+                    "dev.dangovr.dangofbt.*".into(),
                     "dev.dangovr.slimenrf".into(),
-                    "dev.dangovr.other".into(),
-                    "dev.dangovr.wronghost".into(),
                 ],
             );
             let bundled_dir = app.resources.join("assets").join(BUNDLED);
             fs::create_dir_all(&bundled_dir).unwrap();
 
-            let id = "dev.dangovr.slimenrf";
+            let id = "dev.dangovr.dangofbt.slimenrf";
             let bytes = app.package(id, crate::APP_ID, (2, 0), 7);
             fs::write(bundled_dir.join(format!("{id}.nshpkg")), &bytes).unwrap();
+
+            // Write a signed legacy `dev.dangovr.slimenrf.nshpkg` to confirm prefix rejection
+            // happens even when the file is present and signed by the trusted root.
+            let legacy_bytes = app.package("dev.dangovr.slimenrf", crate::APP_ID, (2, 0), 7);
+            fs::write(
+                bundled_dir.join("dev.dangovr.slimenrf.nshpkg"),
+                &legacy_bytes,
+            )
+            .unwrap();
 
             // Happy path returns exact raw bytes.
             assert_eq!(
@@ -2582,17 +2601,20 @@ mod desktop {
                 bytes
             );
 
-            // Rejects path traversal, invalid ids, and non-`dev.dangovr.*` ids.
+            // Rejects path traversal, invalid ids, legacy `dev.dangovr.*` ids, and non-`dev.dangovr.dangofbt.*` ids.
             for bad in [
                 "",
                 ".",
                 "..",
-                "../dev.dangovr.slimenrf",
-                "dev.dangovr.slimenrf/../other",
-                "dev.dangovr.sub/dir",
-                "dev.dangovr.sub\\dir",
-                "dev.dangovr.",
-                "dev.dangovr..slimenrf",
+                "../dev.dangovr.dangofbt.slimenrf",
+                "dev.dangovr.dangofbt.slimenrf/../other",
+                "dev.dangovr.dangofbt.sub/dir",
+                "dev.dangovr.dangofbt.sub\\dir",
+                "dev.dangovr.dangofbt",
+                "dev.dangovr.dangofbt.",
+                "dev.dangovr.dangofbt..slimenrf",
+                "dev.dangovr.slimenrf",
+                "dev.dangovr.slimenrf.devtools",
                 "com.example.tools",
             ] {
                 let err = read_bundled_extension_bytes_in(&bundled_dir, bad).unwrap_err();
@@ -2604,49 +2626,63 @@ mod desktop {
 
             // Missing official package fails cleanly.
             let missing_err =
-                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.missing").unwrap_err();
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.dangofbt.missing")
+                    .unwrap_err();
             assert!(
                 missing_err.starts_with("bundled extension is not present:"),
                 "{missing_err}"
             );
 
             // Stem/header id mismatch fails.
-            let other_pkg = app.package("dev.dangovr.other", crate::APP_ID, (2, 0), 1);
+            let other_pkg = app.package("dev.dangovr.dangofbt.other", crate::APP_ID, (2, 0), 1);
             fs::write(
-                bundled_dir.join("dev.dangovr.mismatched.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.mismatched.nshpkg"),
                 &other_pkg,
             )
             .unwrap();
             let mismatch_err =
-                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.mismatched")
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.dangofbt.mismatched")
                     .unwrap_err();
-            assert!(mismatch_err.contains("dev.dangovr.other"), "{mismatch_err}");
+            assert!(
+                mismatch_err.contains("dev.dangovr.dangofbt.other"),
+                "{mismatch_err}"
+            );
 
             // Wrong host app id fails.
-            let foreign_pkg = app.package("dev.dangovr.wronghost", "com.example.other", (2, 0), 1);
+            let foreign_pkg = app.package(
+                "dev.dangovr.dangofbt.wronghost",
+                "com.example.other",
+                (2, 0),
+                1,
+            );
             fs::write(
-                bundled_dir.join("dev.dangovr.wronghost.nshpkg"),
+                bundled_dir.join("dev.dangovr.dangofbt.wronghost.nshpkg"),
                 &foreign_pkg,
             )
             .unwrap();
             let host_err =
-                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.wronghost").unwrap_err();
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.dangofbt.wronghost")
+                    .unwrap_err();
             assert!(host_err.contains("different host app"), "{host_err}");
 
             // Non-regular directory named `<id>.nshpkg` fails.
-            fs::create_dir_all(bundled_dir.join("dev.dangovr.folder.nshpkg")).unwrap();
-            assert!(read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.folder").is_err());
+            fs::create_dir_all(bundled_dir.join("dev.dangovr.dangofbt.folder.nshpkg")).unwrap();
+            assert!(
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.dangofbt.folder")
+                    .is_err()
+            );
 
             // Symlinked file and symlinked bundled directory both fail on Unix.
             #[cfg(unix)]
             {
                 std::os::unix::fs::symlink(
                     bundled_dir.join(format!("{id}.nshpkg")),
-                    bundled_dir.join("dev.dangovr.symlink.nshpkg"),
+                    bundled_dir.join("dev.dangovr.dangofbt.symlink.nshpkg"),
                 )
                 .unwrap();
-                let file_err = read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.symlink")
-                    .unwrap_err();
+                let file_err =
+                    read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.dangofbt.symlink")
+                        .unwrap_err();
                 assert!(file_err.contains("symlink"), "{file_err}");
 
                 let linked_dir = app.dir.0.join("linked-read-dir");

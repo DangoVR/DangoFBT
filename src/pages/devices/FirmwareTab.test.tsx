@@ -1,15 +1,57 @@
-import { cleanup, host, mount, nativeModule, signal, Storage, View } from "nsh";
+import { cleanup, host, mount, nativeModule, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Test from "nsh/test";
+import activateSlimeNrf, { PLUGIN_ID as SLIMENRF_MANIFEST_PLUGIN_ID } from "../../../extensions/slimenrf-manager/index";
+import { registerSlimeNrfWirelessFirmwarePanel } from "../../../extensions/slimenrf-manager/firmware/registerFirmware";
+import {
+  classifyPluginTier,
+  createPluginHostDevices,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  devicesWorkspacePluginTabs,
+  donglePluginPanels,
+  firmwarePluginPanels,
+  getPluginActivationScope,
+  PLUGIN_HOST_API_VERSION,
+  pluginMetadata,
+  quickCommandPluginEntries,
+  receiverMenuPluginActions,
+  receiverQuickPluginActions,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerFirmwarePanel,
+  registerNavPage,
+  registerOfficialPluginId,
+  registerPluginMetadata,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerReceiverQuickAction,
+  registerSettingsPanel,
+  registerTrackerMenuAction,
+  registerTrackerPanel,
+  trackerMenuPluginActions,
+  trackerPluginPanels,
+  unregisterPluginByOwner,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
+  type PluginFirmwarePanelContext,
+} from "../../lib/plugins";
+import { createPluginUiHost } from "../../lib/pluginUi";
 import {
   createDeviceManagementController, type DeviceManagementBridge, type FirmwareCandidateSnapshot,
   type ReceiverManagementSnapshot, type TrackerCapabilities, type TrackerManagementSnapshot, type Uf2BatchState, type UnifiedFirmwareJob,
 } from "../../store/deviceManagement";
-import type { TrackerStatus, TrackerSummary, Translate } from "../../store/types";
+import type { EngineStore } from "../../store";
+import type { DeviceMetadata, TrackerStatus, TrackerSummary, Translate } from "../../store/types";
+import { createTestStore } from "../../test/fixtures/engineStore";
 import { applyDangoFbtTheme } from "../../themes/presets";
+import { Card } from "../../ui";
 import { firmwareSize } from "./FirmwareReviewDialog";
 import { FirmwareTab } from "./FirmwareTab";
 import { createDevicesWorkspaceState } from "./workspaceState";
+
+const SLIMENRF_PLUGIN_ID = "dev.dangovr.dangofbt.slimenrf";
 
 const board = "promicro_uf2/nrf52840/spi";
 const image = "SlimeNRF_ProMicro_StackedSmol_Tracker_SPI.uf2";
@@ -49,6 +91,11 @@ const awakened: FirmwareCandidateSnapshot = {
   ...right, target: { tracker: { wireless: paired } }, buildTime: "16:42",
 };
 const bootloader: FirmwareCandidateSnapshot = { ...tracker, kind: "bootloader" };
+const bootloaderOnlyCandidate: FirmwareCandidateSnapshot = {
+  ...tracker,
+  kind: "bootloader",
+  target: { tracker: { wireless: { persistentId: "boot-only", receiverSerial: "RX1", slot: 2, rfAddr: [1, 2, 3, 4, 5, 19] } } },
+};
 const batch: FirmwareCandidateSnapshot = { ...volume, method: "uf2Batch" };
 const wifi: FirmwareCandidateSnapshot = {
   ...tracker, method: "espArduinoOta", boardId: "esp32", target: { tracker: { wifiUdp: { host: "192.0.2.1", deviceId: "ESP1" } } },
@@ -77,7 +124,15 @@ function Fixture() {
   let currentBatch: Uf2BatchState | null = null;
   const visible = signal(true);
   const workspaceState = host.params.workspace ? createDevicesWorkspaceState().firmware : undefined;
-  const initialTarget = signal<string | null>(host.params.preselectSleeping ? paired.persistentId : host.params.preselect ? "left" : null);
+  const initialTarget = signal<string | null>(
+    typeof host.params.initialTarget === "string"
+      ? host.params.initialTarget
+      : host.params.preselectSleeping
+        ? paired.persistentId
+        : host.params.preselect
+          ? "left"
+          : null,
+  );
   const statuses: TrackerStatus[] = [{ kind: "Active", status: "Ok" }, { kind: "Active", status: "TimedOut" }, { kind: "Disconnected" }];
   const rows: TrackerSummary[] = statuses.map((status, slot) => ({
     key: { slot, generation: 1 }, rowRevision: 1, status, tps: 0,
@@ -88,6 +143,25 @@ function Fixture() {
     status: { kind: "Active", status: "Sleeping" }, tps: 0,
     identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: paired.rfAddr } },
   });
+  if (host.params.sleepingWifi) rows.push({
+    key: { slot: 5, generation: 1 }, rowRevision: 1,
+    status: { kind: "Active", status: "Sleeping" }, tps: 0,
+    identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "ESP_SLEEP", sensorIndex: 0 } },
+  });
+  if (host.params.sleepingNonWireless) {
+    rows.push(
+      {
+        key: { slot: 6, generation: 1 }, rowRevision: 1,
+        status: { kind: "Active", status: "Sleeping" }, tps: 0,
+        identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "steamvr-tracker-1" } },
+      },
+      {
+        key: { slot: 7, generation: 1 }, rowRevision: 1,
+        status: { kind: "Active", status: "Sleeping" }, tps: 0,
+        identity: { kind: "Ephemeral", origin: "VrChatOsc", name: "osc-hip" },
+      },
+    );
+  }
   let batteryFraction = host.params.liveBattery ? 0.196 : undefined;
   if (batteryFraction != null) rows.push({
     key: { slot: 4, generation: 1 }, rowRevision: 1, status: { kind: "Active", status: "Ok" }, tps: 0,
@@ -100,7 +174,12 @@ function Fixture() {
   let awake = false;
   let receiverOnline = !host.params.reconnect;
   let rightDevice: FirmwareCandidateSnapshot | null = right;
-  let wifiStatus = { host: "192.0.2.1", batteryPct: batteryFraction == null ? null : Math.round(batteryFraction * 100) };
+  let wifiStatus: { host: string; batteryPct: number | null; online?: boolean; otaBlocked?: boolean } = {
+    host: "192.0.2.1",
+    batteryPct: batteryFraction == null ? null : Math.round(batteryFraction * 100),
+    online: host.params.wifiOffline ? false : true,
+    otaBlocked: Boolean(host.params.wifiIneligible),
+  };
   host.on<number>("battery", value => {
     batteryFraction = value;
     trackers.update(items => items.map(row => row.key.slot === 4
@@ -123,11 +202,15 @@ function Fixture() {
     if (rightDevice) result[index] = rightDevice;
     else result.splice(index, 1);
     if (awake) result.push(awakened);
+    if (host.params.bootloaderOnly) result.push(bootloaderOnlyCandidate);
     if (direct) result.push({ ...wifi, method: "espSerial", target: { tracker: { directSerial: direct } } });
     if (host.params.wifi) {
       const index = result.indexOf(wifi);
-      if ((batteryFraction ?? (wifiStatus.batteryPct ?? 100) / 100) < 0.2) result.splice(index, 1);
-      else result[index] = { ...wifi, target: { tracker: { wifiUdp: { host: wifiStatus.host, deviceId: "ESP1" } } } };
+      if (!host.params.keepStaleWifiCandidate && (batteryFraction ?? (wifiStatus.batteryPct ?? 100) / 100) < 0.2) {
+        result.splice(index, 1);
+      } else {
+        result[index] = { ...wifi, target: { tracker: { wifiUdp: { host: wifiStatus.host, deviceId: "ESP1" } } } };
+      }
     }
     return result.map(item => ({ ...(item === volume ? volumeDevice : item) }));
   }
@@ -174,18 +257,51 @@ function Fixture() {
             firmwareUpdate: { esbApp: true }, enterDfu: { uf2: true, ble: false } },
         } as TrackerManagementSnapshot);
         const capabilities = { enterDfu: { uf2: false, ble: false } } as TrackerCapabilities;
-        if (host.params.wifi) devices.push({
-          persistentId: "udp:ESP1:0", online: true, target: { wifiUdp: { deviceId: "ESP1", host: wifiStatus.host } },
-          capabilities, firmwareVersion: null, batteryPct: wifiStatus.batteryPct, rssiDbm: null,
-        });
+        if (host.params.wifi) {
+          const wifiOnline = wifiStatus.online !== false;
+          const wifiEligible = wifiOnline
+            && !wifiStatus.otaBlocked
+            && (batteryFraction ?? (wifiStatus.batteryPct ?? 100) / 100) >= 0.2;
+          devices.push({
+            persistentId: "udp:ESP1:0",
+            online: wifiOnline,
+            target: { wifiUdp: { deviceId: "ESP1", host: wifiStatus.host } },
+            capabilities: {
+              ...capabilities,
+              link: { wifiUdp: { host: wifiStatus.host } },
+              firmwareUpdate: {
+                esbApp: false,
+                esbBootloader: false,
+                uf2: "unsupported",
+                espSerial: "requiresWiredUsb",
+                espArduinoOta: wifiEligible ? "available" : { blockedByPolicy: { reason: "Unavailable" } },
+              },
+            } as TrackerCapabilities,
+            firmwareVersion: null,
+            batteryPct: wifiStatus.batteryPct,
+            rssiDbm: null,
+          });
+        }
         if (direct && !host.params.untracked) devices.push({
           persistentId: direct.identity, online: true, target: { directSerial: direct }, capabilities,
           firmwareVersion: null, batteryPct: null, rssiDbm: null,
         });
-        listener({ trackers: devices, receivers: [{
+        const receivers: ReceiverManagementSnapshot[] = [{
           serial: "RX1", online: receiverOnline, capabilities: { actions: { enterDfu: true }, firmwareUpdate: host.params.openDfuOnly
             ? { wiredOnly: { kind: "openDfu", reason: null } } : { selfOta: { app: true, uf2Bootloader: true } } },
-        } as ReceiverManagementSnapshot], untrackedDevices: [
+        } as ReceiverManagementSnapshot];
+        if (host.params.wiredOnlyReceiver) {
+          receivers.push({
+            serial: "RX-OPEN-DFU",
+            online: true,
+            capabilities: {
+              family: "slimeNrfLegacy",
+              actions: { enterDfu: true },
+              firmwareUpdate: { wiredOnly: { kind: "openDfu", reason: null } },
+            },
+          } as ReceiverManagementSnapshot);
+        }
+        listener({ trackers: devices, receivers, untrackedDevices: [
           ...(usb.uf2 ? [{ uf2Volume: { volumeIdentity: "USB1", boardId: volume.boardId } }] : []),
           ...(usb.openDfu ? [{ openDfuBootloader: { identity: "DFU1", portId: "COM5" } }] : []),
           ...(direct && host.params.untracked ? [{ wiredUsbTracker: { ...direct, capabilities } }] : []),
@@ -218,6 +334,7 @@ function Fixture() {
     },
     refreshFirmware: host.params.force ? async serial => {
       await record("probe", { serial });
+      if (host.params.holdProbe) await waitForHost("probeReady");
       if (host.params.failProbe && calls.probe.length === 1) throw new Error("Refresh failed");
       return inventory();
     } : undefined,
@@ -284,6 +401,9 @@ function Fixture() {
     },
     async cancelFirmwareJob(id) {
       await record("cancel", id);
+      if (host.params.failCancelOnce && calls.cancel.length === 1) {
+        throw new Error("DirectRequired");
+      }
       const index = jobs.findIndex(job => job.id === id);
       jobs[index] = { ...jobs[index], state: "cancelled" };
     },
@@ -299,6 +419,169 @@ function Fixture() {
   };
   const controller = createDeviceManagementController(bridge as DeviceManagementBridge);
   cleanup(controller.dispose);
+  cleanup(host.on("finishJobs", () => {
+    for (let i = 0; i < jobs.length; i++) {
+      const state = jobs[i]!.state;
+      if (state === "preparing" || state === "activating" || state === "activationUnconfirmed" || (typeof state === "object" && "transferring" in state)) {
+        jobs[i] = { ...jobs[i]!, state: "complete" };
+      }
+    }
+    void controller.refreshFirmwareJobs().catch(() => undefined);
+  }));
+  const metadata = signal<DeviceMetadata>({
+    trackers: {
+      [paired.persistentId]: { customName: "Right knee" },
+      left: { customName: "Left foot", firmwareDate: "2026-12-20", buildTime: "09:10", bootloaderVersion: "0.10.0", firmwareSize: 410 * 1024 },
+      right: { firmwareVersion: "1.1", firmwareDate: "2025-01-01", firmwareSize: 100 * 1024 },
+    },
+    dongles: {
+      RX1: {
+        customName: host.params.named ? "Studio receiver" : undefined,
+        firmwareVersion: "1.5",
+        firmwareDate: "2026-10-08",
+        buildTime: "20:12",
+        bootloaderType: "UF2",
+        bootloaderVersion: "0.9.0",
+        firmwareSize: 95 * 1024,
+      },
+    },
+  });
+  cleanup(host.on<DeviceMetadata>("metadata", (next) => metadata.set(next)));
+  const testStore = createTestStore();
+  cleanup(() => testStore.store.dispose());
+  const engineStore: EngineStore = {
+    ...testStore.store,
+    t,
+    deviceMgmt: controller,
+  };
+  const pluginHost: DangoFbtPluginApi = {
+    apiVersion: PLUGIN_HOST_API_VERSION,
+    platform: createPluginHostPlatform(),
+    store: createPluginHostStore(engineStore),
+    ui: createPluginUiHost(),
+    i18n: createPluginHostI18n(engineStore),
+    devices: createPluginHostDevices(engineStore, {
+      deviceMetadata: () => metadata(),
+      trackerVelocity: (id) => velocities()[id] ?? 0,
+    }),
+    registerDonglePanel,
+    registerTrackerPanel,
+    registerSettingsPanel,
+    registerNavPage,
+    registerDevicesWorkspaceTab,
+    registerFirmwarePanel,
+    registerReceiverMenuAction,
+    registerReceiverQuickAction,
+    registerTrackerMenuAction,
+    registerQuickCommand,
+    registerPluginMetadata,
+    unregister: unregisterPluginPanel,
+  };
+  let disposeOfficialAuth: (() => void) | null = null;
+  let disposeSlimeNrfFirmware: (() => void) | null = null;
+  function recordContributions() {
+    const scope = getPluginActivationScope(SLIMENRF_PLUGIN_ID);
+    const snapshot = {
+      tier: classifyPluginTier(SLIMENRF_PLUGIN_ID),
+      scopePresent: scope !== null,
+      i18nCatalogCount: scope?.i18nCatalogCount ?? 0,
+      hasMetadata: pluginMetadata(SLIMENRF_PLUGIN_ID) !== undefined,
+      donglePanels: donglePluginPanels().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      trackerPanels: trackerPluginPanels().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      devicesTabs: devicesWorkspacePluginTabs().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      firmwarePanels: firmwarePluginPanels().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      receiverMenuActions: receiverMenuPluginActions().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      receiverQuickActions: receiverQuickPluginActions().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      trackerMenuActions: trackerMenuPluginActions().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+      quickCommands: quickCommandPluginEntries().filter((entry) => entry.pluginId === SLIMENRF_PLUGIN_ID).length,
+    };
+    void Storage.setItem("slimeNrfContributions", JSON.stringify(snapshot));
+  }
+  function setSlimeNrfActive(active: boolean) {
+    if (active) {
+      if (!disposeOfficialAuth) {
+        disposeOfficialAuth = registerOfficialPluginId(SLIMENRF_PLUGIN_ID);
+      }
+      if (!disposeSlimeNrfFirmware) {
+        disposeSlimeNrfFirmware = host.params.fullExtension
+          ? activateSlimeNrf(pluginHost)
+          : registerSlimeNrfWirelessFirmwarePanel(pluginHost, SLIMENRF_PLUGIN_ID);
+      }
+    } else {
+      if (disposeOfficialAuth) {
+        const revoke = disposeOfficialAuth;
+        disposeOfficialAuth = null;
+        revoke();
+      }
+      if (disposeSlimeNrfFirmware) {
+        const dispose = disposeSlimeNrfFirmware;
+        disposeSlimeNrfFirmware = null;
+        dispose();
+      }
+    }
+    recordContributions();
+  }
+  if (!host.params.noSlimeNrf) setSlimeNrfActive(true);
+  else recordContributions();
+  if (host.params.throwingThirdPartyPlugin) {
+    const disposeBroken = registerFirmwarePanel({
+      id: "com.example.broken.ota",
+      pluginId: "com.example.broken",
+      protocols: ["customOta"],
+      order: 0,
+      render: () => {
+        throw new Error("Broken plugin boom");
+      },
+    });
+    cleanup(() => {
+      disposeBroken();
+      unregisterPluginByOwner("com.example.broken");
+    });
+  }
+  if (host.params.thirdPartyPlugin) {
+    const disposeThirdParty = registerFirmwarePanel({
+      id: "com.example.thirdparty.ota",
+      pluginId: "com.example.thirdparty",
+      protocols: ["customOta"],
+      order: 1,
+      render: (ctx: PluginFirmwarePanelContext) => {
+        void record("thirdPartyRender");
+        return (
+          <Card testID="fw-third-party" class="gap-1">
+            <Text testID="fw-third-party-meta">
+              {ctx.metadata?.dongles.RX1?.customName ?? "unnamed"}
+            </Text>
+            <Text testID="fw-third-party-topology">
+              {`trackers:${ctx.wirelessTrackers.size};awake:${[...ctx.wirelessTrackers.values()].filter((row) => row.online).length}`}
+            </Text>
+            <Text testID="fw-third-party-refreshing">
+              {`refreshing:${ctx.refreshing}`}
+            </Text>
+          </Card>
+        );
+      },
+    });
+    cleanup(() => {
+      disposeThirdParty();
+      unregisterPluginByOwner("com.example.thirdparty");
+    });
+  }
+  cleanup(host.on<boolean>("slimeNrf", (active) => setSlimeNrfActive(active)));
+  cleanup(host.on("hotReloadSlimeNrf", () => {
+    const previous = disposeSlimeNrfFirmware;
+    if (!disposeOfficialAuth) {
+      disposeOfficialAuth = registerOfficialPluginId(SLIMENRF_PLUGIN_ID);
+    }
+    disposeSlimeNrfFirmware = host.params.fullExtension
+      ? activateSlimeNrf(pluginHost)
+      : registerSlimeNrfWirelessFirmwarePanel(pluginHost, SLIMENRF_PLUGIN_ID);
+    previous?.();
+    recordContributions();
+  }));
+  cleanup(() => {
+    setSlimeNrfActive(false);
+    unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
+  });
   host.on("leave", () => visible.set(false));
   host.on("return", () => visible.set(true));
   const picks = host.params.wired ? ["dongle.zip", "esp.bin", "update.uf2"] : host.params.wifi ? ["esp.bin", "bootloader.uf2"] : [];
@@ -308,16 +591,7 @@ function Fixture() {
       <If when={visible()}>
         <FirmwareTab controller={controller} trackers={trackers()} t={t}
           velocityFor={(id) => velocities()[id] ?? 0}
-          metadata={{
-          trackers: {
-            [paired.persistentId]: { customName: "Right knee" },
-            left: { customName: "Left foot", firmwareDate: "2026-12-20", buildTime: "09:10", bootloaderVersion: "0.10.0", firmwareSize: 410 * 1024 },
-            right: { firmwareVersion: "1.1", firmwareDate: "2025-01-01", firmwareSize: 100 * 1024 },
-          },
-          dongles: { RX1: { customName: host.params.named ? "Studio receiver" : undefined,
-            firmwareVersion: "1.5", firmwareDate: "2026-10-08", buildTime: "20:12",
-            bootloaderType: "UF2", bootloaderVersion: "0.9.0", firmwareSize: 95 * 1024 } },
-        }}
+          metadata={metadata()}
           workspaceState={workspaceState} initialTargetId={initialTarget()}
           onInitialTargetConsumed={workspaceState ? () => { initialTarget.set(null); void record("consumed"); } : undefined}
           pickFirmwareFiles={host.params.mobile ? undefined : pick} />
@@ -331,11 +605,14 @@ if (host.params.fixture) {
   mount(() => <Window id="main" title="Firmware updates"><Fixture /></Window>);
 } else {
   const { expect, open, test } = nativeModule<typeof Test>("nsh/test");
-  const launch = (params: Record<string, boolean> = {}) => open("./FirmwareTab.test.tsx", {
-    platform: params.mobile ? "android" : "linux", width: params.mobile ? 360 : params.wide ? 1360 : 860, height: 2250,
+  const launch = (params: Record<string, unknown> = {}) => open("./FirmwareTab.test.tsx", {
+    platform: params.mobile ? "android" : "linux",
+    width: params.mobile ? 360 : params.wide ? 1360 : 860,
+    height: typeof params.height === "number" ? params.height : 2250,
     clock: {}, reducedMotion: true, host: { params: { fixture: true, ...params } },
   });
   const sent = (app: Test.App, name: string): unknown[] => JSON.parse(app.storage()[name] ?? "[]");
+  const contributions = (app: Test.App) => JSON.parse(app.storage().slimeNrfContributions ?? "{}");
 
   function expectSummary(text: string, fields: string[]) {
     for (const field of fields) expect(text).toContain(field);
@@ -500,13 +777,13 @@ if (host.params.fixture) {
     const app = await launch({ wifi: true });
     await app.waitFor("id:fw-target-ESP1");
     await app.press("id:fw-target-ESP1");
-    await app.press("id:fw-local-single");
+    await app.press("id:fw-wifi-local-single");
     const host = "192.0.2.2";
     await app.host.send("wifi", { host, batteryPct: null });
     await app.clock!.runFor(610);
     expect(sent(app, "discover").length).toBe(2);
     expect(sent(app, "discard")).toEqual(["image:esp32"]);
-    expect(app.enabled("id:fw-wireless-review")).toBe(false);
+    expect(app.enabled("id:fw-wifi-review")).toBe(false);
     for (const [batteryPct, discoveries, eligible] of [
       [65, 2, true], [20, 2, true], [19, 3, false], [10, 3, false], [20, 4, true],
     ] as const) {
@@ -1016,15 +1293,12 @@ if (host.params.fixture) {
     await app.host.send("initial", "right");
     expect(sent(app, "discard")).toEqual(["ref:1", "ref:2", "ref:3"]);
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 1 1");
-    await app.press("id:fw-target-ESP1");
-    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2", "ref:3", "ref:4"]);
-    await app.press("id:fw-target-left");
-    await app.press("id:fw-local-single");
     await app.press("id:fw-kind-bootloader");
+    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2", "ref:3", "ref:4"]);
     await app.press("id:fw-target-RX1");
     await app.press("id:fw-local-single");
     await app.press("id:fw-target-left");
-    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2", "ref:3", "ref:4", "ref:5", "ref:6"]);
+    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2", "ref:3", "ref:4", "ref:5"]);
   });
 
   test("leaving and changing targets during submission never discards a queued ref", async () => {
@@ -1135,8 +1409,11 @@ if (host.params.fixture) {
   test("Wi-Fi and bootloader selections replace other targets and show the safety warning", async () => {
     const app = await launch({ preselect: true, wifi: true });
     await app.press("id:fw-target-ESP1");
-    await app.press("id:fw-local-single");
+    await app.press("id:fw-wifi-local-single");
     expect(sent(app, "stage")).toEqual([{ candidate: wifi, path: "D:\\images\\esp.bin" }]);
+    await app.press("id:fw-wifi-review");
+    expect(app.texts("id:fw-review-warning")).toEqual(["devices-fw-esp-warning"]);
+    await app.press("id:fw-review-cancel");
     await app.press("id:fw-kind-bootloader");
     expect(app.enabled("id:fw-wireless-review")).toBe(false);
     await app.press("id:fw-target-RX1");
@@ -1451,5 +1728,462 @@ if (host.params.fixture) {
 
     await app.host.send("velocities", {});
     expect(app.viewStyle("id:fw-target-ESP1")?.boxShadow).toBeFalsy();
+  });
+
+  test("without SlimeNRF extension active, FirmwareTab hides ESB OTA and sleeping banner while keeping USB and Wi-Fi OTA working", async () => {
+    const app = await launch({ noSlimeNrf: true, sleeping: true, wifi: true, wide: true });
+    await app.waitFor("id:fw-wired");
+    await app.waitFor("id:fw-target-ESP1");
+    for (const id of [
+      "id:fw-wireless",
+      "id:fw-source",
+      "id:fw-group-RX1",
+      "id:fw-group-RX2",
+      "id:fw-target-left",
+      "id:fw-target-right",
+      "id:fw-target-RX1",
+      "id:fw-kind-application",
+      "id:fw-kind-bootloader",
+      "id:fw-sleeping",
+    ]) {
+      expect(app.shows(id)).toBe(false);
+    }
+    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
+    expect(app.shows("id:fw-opendfu-pick-DFU1-Holyiot")).toBe(true);
+    expect(app.shows("id:fw-serial-pick-ESP2")).toBe(true);
+    expect(app.shows("id:fw-wifi")).toBe(true);
+
+    await app.press("id:fw-target-ESP1");
+    await app.press("id:fw-wifi-local-single");
+    expect(app.texts("id:fw-wifi-ready")[0]).toContain("devices-fw-ready 1 1");
+    await app.press("id:fw-wifi-review");
+    await app.waitFor("id:fw-review-dialog");
+    expect(app.texts("id:fw-review-warning")).toEqual(["devices-fw-esp-warning"]);
+    await app.press("id:fw-review-confirm");
+    expect(sent(app, "enqueue")).toEqual([[{ candidate: wifi, imageRef: "image:esp32" }]]);
+    expect(app.shows("id:fw-job-10")).toBe(true);
+  });
+
+  test("without SlimeNRF extension and without Wi-Fi candidates, FirmwareTab shows only USB flashing without empty wireless cards", async () => {
+    const app = await launch({ noSlimeNrf: true, sleeping: true, wifi: true, liveBattery: true });
+    await app.waitFor("id:fw-wired");
+    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
+    expect(app.shows("id:fw-wifi")).toBe(false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(app.shows("id:fw-source")).toBe(false);
+    expect(app.shows("id:fw-sleeping")).toBe(false);
+  });
+
+  test("sleeping Wi-Fi tracker still shows the sleeping banner when SlimeNRF extension is inactive", async () => {
+    const app = await launch({ noSlimeNrf: true, sleeping: true, sleepingWifi: true });
+    await app.waitFor("id:fw-sleeping");
+    expect(app.texts("id:fw-sleeping")[0]).toContain("devices-fw-sleeping 1");
+    expect(app.shows("id:fw-wireless")).toBe(false);
+  });
+
+  test("toggling SlimeNRF extension off keeps pre-existing ESB jobs actionable and re-enabling restores ESB OTA end-to-end", async () => {
+    const app = await launch({ jobs: true, wide: true });
+    await app.waitFor("id:fw-target-left");
+    await app.waitFor("id:fw-reconcile-1");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(app.shows("id:fw-group-RX1")).toBe(false);
+    expect(app.shows("id:fw-source")).toBe(false);
+    expect(app.shows("id:fw-wired")).toBe(true);
+    expect(app.shows("id:fw-queue")).toBe(true);
+    expect(app.shows("id:fw-reconcile-1")).toBe(true);
+    expect(app.shows("id:fw-cancel-5")).toBe(true);
+    await app.press("id:fw-reconcile-1");
+    expect(sent(app, "reconcile")).toEqual([1]);
+    await app.press("id:fw-cancel-5");
+    expect(sent(app, "cancel")).toEqual([5]);
+
+    await app.host.send("slimeNrf", true);
+    await app.waitFor("id:fw-target-left");
+    await app.press("id:fw-target-RX1");
+    await app.press("id:fw-target-left");
+    await app.press("id:fw-local-batch");
+    await app.press("id:fw-wireless-review");
+    await app.waitFor("id:fw-review-dialog");
+    await app.press("id:fw-review-confirm");
+    expect(sent(app, "enqueue")).toEqual([[
+      { candidate: tracker, imageRef: `image:${board}` },
+      { candidate: receiver, imageRef: "image:dongle" },
+    ]]);
+  });
+
+  test("sleeping non-wireless trackers do not inflate the sleeping banner count", async () => {
+    const app = await launch({ sleeping: true, sleepingWifi: true, sleepingNonWireless: true });
+    await app.waitFor("id:fw-sleeping");
+    expect(app.texts("id:fw-sleeping")[0]).toContain("devices-fw-sleeping 2");
+    await app.host.send("slimeNrf", false);
+    expect(app.texts("id:fw-sleeping")[0]).toContain("devices-fw-sleeping 1");
+  });
+
+  test("disabling SlimeNRF with staged ESB images discards each unsubmitted reference exactly once", async () => {
+    const app = await launch({ uniqueRefs: true });
+    await app.waitFor("id:fw-select-all-RX1");
+    await app.press("id:fw-select-all-RX1");
+    await app.press("id:fw-local-single");
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 2 2");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2"]);
+    await app.host.send("slimeNrf", true);
+    await app.waitFor("id:fw-target-left");
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 0");
+    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2"]);
+  });
+
+  test("disabling SlimeNRF during an in-flight successful ESB enqueue does not discard the submitting reference", async () => {
+    const app = await launch({ preselect: true, hold: true, uniqueRefs: true });
+    await app.waitFor("id:fw-local-single");
+    await app.press("id:fw-local-single");
+    await app.press("id:fw-wireless-review");
+    await app.press("id:fw-review-confirm");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(sent(app, "discard")).toEqual([]);
+    await app.host.send("continue");
+    await app.waitFor("id:fw-job-10");
+    expect(sent(app, "discard")).toEqual([]);
+    expect(app.shows("id:fw-job-10")).toBe(true);
+  });
+
+  test("disabling SlimeNRF during an in-flight rejected ESB enqueue discards references after revoking official auth without prompting", async () => {
+    const app = await launch({ hold: true, rejectQueue: true, uniqueRefs: true });
+    await app.waitFor("id:fw-select-all-RX1");
+    await app.press("id:fw-select-all-RX1");
+    await app.press("id:fw-local-single");
+    await app.press("id:fw-wireless-review");
+    await app.press("id:fw-review-confirm");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(contributions(app).tier).toBe("community");
+    expect(sent(app, "discard")).toEqual([]);
+    await app.host.send("continue");
+    expect(sent(app, "discard")).toEqual(["ref:1", "ref:2"]);
+    expect(app.dialogs()).toEqual([]);
+  });
+
+  test("disabling SlimeNRF while ESB staging is pending discards the late image after revoking official auth without prompting", async () => {
+    const app = await launch({ holdStage: true, uniqueRefs: true });
+    await app.waitFor("id:fw-target-left");
+    await app.press("id:fw-target-left");
+    await app.press("id:fw-local-single");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(contributions(app).tier).toBe("community");
+    expect(sent(app, "discard")).toEqual([]);
+    await app.host.send("stageReady");
+    expect(sent(app, "discard")).toEqual(["ref:1"]);
+    expect(app.dialogs()).toEqual([]);
+    await app.host.send("slimeNrf", true);
+    await app.waitFor("id:fw-target-left");
+    expect(app.accessibility("id:fw-target-left")?.checked).toBe("false");
+    expect(app.texts("id:fw-target-left")[0]).not.toContain("devices-fw-matched");
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 0");
+  });
+
+  test("leaving FirmwareTab during a rejected Wi-Fi enqueue discards the staged Wi-Fi image exactly once", async () => {
+    const app = await launch({ wifi: true, hold: true, rejectQueue: true, uniqueRefs: true });
+    await app.waitFor("id:fw-target-ESP1");
+    await app.press("id:fw-target-ESP1");
+    await app.press("id:fw-wifi-local-single");
+    await app.press("id:fw-wifi-review");
+    await app.press("id:fw-review-confirm");
+    await app.host.send("leave");
+    expect(app.shows("id:fw-tab")).toBe(false);
+    expect(sent(app, "discard")).toEqual([]);
+    await app.host.send("continue");
+    expect(sent(app, "discard")).toEqual(["ref:1"]);
+  });
+
+  test("disabling SlimeNRF during an active continuous UF2 batch keeps WiredFlashPanel mounted with zero stopUf2Batch calls", async () => {
+    const app = await launch({ wide: true });
+    await app.waitFor("id:fw-batch-pick-USB1");
+    await app.press("id:fw-batch-pick-USB1");
+    await app.press("id:fw-review-confirm");
+    await app.waitFor("id:fw-batch-stop");
+    expect(sent(app, "start").length).toBe(1);
+    expect(sent(app, "stop")).toEqual([]);
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(app.shows("id:fw-wired")).toBe(true);
+    expect(app.shows("id:fw-batch-stop")).toBe(true);
+    expect(sent(app, "stop")).toEqual([]);
+    await app.host.send("slimeNrf", true);
+    await app.waitFor("id:fw-target-left");
+    expect(app.shows("id:fw-batch-stop")).toBe(true);
+    expect(sent(app, "stop")).toEqual([]);
+    await app.press("id:fw-batch-stop");
+    expect(sent(app, "stop").length).toBe(1);
+  });
+
+  test("a first-order third-party firmware plugin keeps host WiredFlashPanel and shared job queue rendered exactly once", async () => {
+    const app = await launch({ thirdPartyPlugin: true, jobs: true, wide: true });
+    await app.waitFor("id:fw-third-party");
+    await app.waitFor("id:fw-target-left");
+    expect(app.count("id:fw-third-party")).toBe(1);
+    expect(app.count("id:fw-wireless")).toBe(1);
+    expect(app.count("id:fw-wired")).toBe(1);
+    expect(app.count("id:fw-queue")).toBe(1);
+  });
+
+  test("focusing an esbApp-only target from bootloader mode switches to application mode, selects it, and consumes focus once", async () => {
+    const app = await launch({ workspace: true, sleeping: true });
+    await app.waitFor("id:fw-kind-bootloader");
+    await app.press("id:fw-kind-bootloader");
+    expect(app.shows("id:fw-select-all-RX1")).toBe(false);
+    expect(app.shows("id:fw-target-right")).toBe(false);
+    await app.host.send("initial", paired.persistentId);
+    expect(sent(app, "consumed")).toEqual([]);
+    expect(app.shows("id:fw-select-all-RX1")).toBe(false);
+    await app.host.send("initial", "right");
+    await app.waitFor("id:fw-target-right");
+    expect(app.shows("id:fw-select-all-RX1")).toBe(true);
+    expect(app.accessibility("id:fw-target-right")?.checked).toBe("true");
+    expect(sent(app, "consumed").length).toBe(1);
+  });
+
+  test("focusing a bootloader-only target from application mode switches to bootloader mode, selects it, and consumes focus once", async () => {
+    const app = await launch({ workspace: true, bootloaderOnly: true });
+    await app.waitFor("id:fw-select-all-RX1");
+    expect(app.shows("id:fw-target-boot-only")).toBe(false);
+    await app.host.send("initial", "boot-only");
+    await app.waitFor("id:fw-target-boot-only");
+    expect(app.shows("id:fw-select-all-RX1")).toBe(false);
+    expect(app.accessibility("id:fw-target-boot-only")?.checked).toBe("true");
+    expect(sent(app, "consumed").length).toBe(1);
+    await app.press("id:fw-refresh");
+    expect(sent(app, "consumed").length).toBe(1);
+  });
+
+  test("stale offline or ineligible Wi-Fi candidates do not consume initial focus until online and eligible", async () => {
+    const app = await launch({
+      wifi: true,
+      workspace: true,
+      wifiOffline: true,
+      keepStaleWifiCandidate: true,
+      initialTarget: "udp:ESP1:0",
+    });
+    await app.waitFor("id:fw-target-ESP1");
+    expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("false");
+    expect(sent(app, "consumed")).toEqual([]);
+
+    // Online but blocked by policy (e.g. battery < 20% / ineligible) still must not consume focus.
+    await app.host.send("wifi", { host: "192.0.2.1", batteryPct: 80, online: true, otaBlocked: true });
+    expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("false");
+    expect(sent(app, "consumed")).toEqual([]);
+
+    // Once online and espArduinoOta === "available", Wi-Fi target is selected and consumed once.
+    await app.host.send("wifi", { host: "192.0.2.1", batteryPct: 80, online: true, otaBlocked: false });
+    expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("true");
+    expect(sent(app, "consumed").length).toBe(1);
+  });
+
+  test("opening FirmwareTab with a wiredOnly OpenDFU receiver serial reveals WiredFlashPanel and consumes focus even when Manager is disabled", async () => {
+    const app = await launch({
+      noSlimeNrf: true,
+      wifi: true,
+      jobs: true,
+      workspace: true,
+      wiredOnlyReceiver: true,
+      height: 360,
+    });
+    await app.waitFor("id:fw-wired");
+    const beforeWired = app.layout("id:fw-wired")!;
+    expect(beforeWired.y + beforeWired.height).toBeGreaterThan(360);
+    expect(sent(app, "consumed")).toEqual([]);
+
+    await app.host.send("initial", "RX-OPEN-DFU");
+    expect(sent(app, "consumed").length).toBe(1);
+    const afterWired = app.layout("id:fw-wired")!;
+    expect(afterWired.y).toBeLessThan(beforeWired.y);
+    expect(afterWired.y).toBeGreaterThanOrEqual(0);
+    expect(afterWired.y).toBeLessThan(360);
+
+    // Also verify passing initialTargetId="RX-OPEN-DFU" immediately on initial mount.
+    const initialApp = await launch({
+      noSlimeNrf: true,
+      wifi: true,
+      jobs: true,
+      workspace: true,
+      wiredOnlyReceiver: true,
+      initialTarget: "RX-OPEN-DFU",
+      height: 360,
+    });
+    await initialApp.waitFor("id:fw-wired");
+    expect(sent(initialApp, "consumed").length).toBe(1);
+    const mountedWired = initialApp.layout("id:fw-wired")!;
+    expect(mountedWired.y).toBeGreaterThanOrEqual(0);
+    expect(mountedWired.y).toBeLessThan(360);
+  });
+
+  test("throwing third-party plugin and same-ID SlimeNRF hot-reload during continuous UF2 keep WiredFlashPanel and JobRow state stable across queue transitions", async () => {
+    const app = await launch({
+      throwingThirdPartyPlugin: true,
+      jobs: true,
+      failCancelOnce: true,
+      wide: true,
+    });
+    await app.waitFor("id:fw-plugin-error-com.example.broken.ota");
+    await app.waitFor("id:fw-batch-pick-USB1");
+    await app.waitFor("id:fw-cancel-5");
+
+    // Start continuous UF2 batch and create row-local JobRow error state on job 5 while queue is at top.
+    await app.press("id:fw-batch-pick-USB1");
+    await app.press("id:fw-review-confirm");
+    await app.waitFor("id:fw-batch-stop");
+    await app.press("id:fw-cancel-5");
+    expect(app.texts("id:fw-job-5")[0]).toContain("devices-fw-direct");
+    expect(sent(app, "stop")).toEqual([]);
+
+    // Hot-replace SlimeNRF Manager with the same ID: continuous UF2 and JobRow error state must survive untouched.
+    await app.host.send("hotReloadSlimeNrf");
+    await app.waitFor("id:fw-target-left");
+    expect(app.count("id:fw-wireless")).toBe(1);
+    expect(app.count("id:fw-wired")).toBe(1);
+    expect(app.count("id:fw-queue")).toBe(1);
+    expect(app.shows("id:fw-plugin-error-com.example.broken.ota")).toBe(true);
+    expect(app.shows("id:fw-batch-stop")).toBe(true);
+    expect(sent(app, "stop")).toEqual([]);
+    expect(app.texts("id:fw-job-5")[0]).toContain("devices-fw-direct");
+
+    // Transition queue from active (top) to finished (bottom beside WiredFlashPanel):
+    // single stable fw-queue mount must preserve JobRow 5's row-local error state and keep UF2 running.
+    await app.host.send("finishJobs");
+    await app.waitFor("id:fw-show-queue");
+    expect(app.count("id:fw-queue")).toBe(1);
+    expect(app.texts("id:fw-queue")[0]).toContain("firmware-update-queue_title");
+    expect(app.texts("id:fw-job-5")[0]).toContain("devices-fw-direct");
+    const wired = app.layout("id:fw-wired")!;
+    const queue = app.layout("id:fw-queue")!;
+    expect(wired.x + wired.width).toBeLessThanOrEqual(queue.x);
+    expect(app.shows("id:fw-batch-stop")).toBe(true);
+    expect(sent(app, "stop")).toEqual([]);
+  });
+
+  test("focusing ESB and Wi-Fi targets below the fold selects and reveals each target into view", async () => {
+    const app = await launch({ wifi: true, workspace: true });
+    await app.setViewport(860, 320);
+    await app.waitFor("id:fw-target-ESP1");
+    const beforeWifi = app.layout("id:fw-target-ESP1")!;
+    expect(beforeWifi.y + beforeWifi.height).toBeGreaterThan(320);
+    await app.host.send("initial", "ESP1");
+    expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("true");
+    expect(sent(app, "consumed").length).toBe(1);
+    const afterWifi = app.layout("id:fw-target-ESP1")!;
+    expect(afterWifi.clipped).toBe(false);
+    expect(afterWifi.y).toBeGreaterThanOrEqual(0);
+    expect(afterWifi.y + afterWifi.height).toBeLessThanOrEqual(320);
+
+    const beforeEsb = app.layout("id:fw-target-left")!;
+    expect(beforeEsb.y < 0 || beforeEsb.y + beforeEsb.height > 320).toBe(true);
+    expect(beforeEsb.clipped).toBe(true);
+    await app.host.send("initial", "left");
+    expect(app.accessibility("id:fw-target-left")?.checked).toBe("true");
+    expect(sent(app, "consumed").length).toBe(2);
+    const afterEsb = app.layout("id:fw-target-left")!;
+    expect(afterEsb.clipped).toBe(false);
+    expect(afterEsb.y).toBeGreaterThanOrEqual(0);
+    expect(afterEsb.y + afterEsb.height).toBeLessThanOrEqual(320);
+  });
+
+  test("live context updates for metadata, topology, and refreshing flow to mounted plugin panels without remounting", async () => {
+    const app = await launch({ thirdPartyPlugin: true, sleeping: true, force: true, holdProbe: true });
+    await app.waitFor("id:fw-third-party");
+    await app.waitFor("id:fw-target-left");
+    expect(sent(app, "thirdPartyRender").length).toBe(1);
+    expect(app.texts("id:fw-third-party-meta")[0]).toBe("unnamed");
+    expect(app.texts("id:fw-third-party-refreshing")[0]).toBe("refreshing:false");
+
+    await app.host.send("metadata", {
+      trackers: {
+        [paired.persistentId]: { customName: "Right knee" },
+        left: { customName: "Renamed Left", firmwareDate: "2026-12-20", buildTime: "09:10", bootloaderVersion: "0.10.0", firmwareSize: 410 * 1024 },
+        right: { firmwareVersion: "1.1", firmwareDate: "2025-01-01", firmwareSize: 100 * 1024 },
+      },
+      dongles: {
+        RX1: { customName: "Lab Receiver", firmwareVersion: "1.5" },
+      },
+    });
+    expect(app.texts("id:fw-third-party-meta")[0]).toBe("Lab Receiver");
+    expect(app.texts("id:fw-group-RX1")[0]).toContain("Lab Receiver");
+    expect(app.texts("id:fw-target-left")[0]).toContain("Renamed Left");
+
+    const beforeTopology = app.texts("id:fw-third-party-topology")[0];
+    await app.host.send("awake", true);
+    expect(app.texts("id:fw-third-party-topology")[0]).not.toBe(beforeTopology);
+    expect(app.texts("id:fw-group-RX1")[0]).toContain("devices-fw-unavailable (1)");
+
+    await app.press("id:fw-refresh-RX1");
+    expect(app.texts("id:fw-third-party-refreshing")[0]).toBe("refreshing:true");
+    await app.host.send("probeReady");
+    expect(app.texts("id:fw-third-party-refreshing")[0]).toBe("refreshing:false");
+    expect(sent(app, "thirdPartyRender").length).toBe(1);
+  });
+
+  test("full slimenrf-manager index.tsx activation and disposal lifecycle enforces Tier A calls and clean teardown", async () => {
+    expect(SLIMENRF_MANIFEST_PLUGIN_ID).toBe("dev.dangovr.dangofbt.slimenrf");
+    const app = await launch({ fullExtension: true, uniqueRefs: true, wide: true });
+    await app.waitFor("id:fw-target-left");
+
+    const activeState = contributions(app);
+    expect(activeState.tier).toBe("official");
+    expect(activeState.scopePresent).toBe(true);
+    expect(activeState.hasMetadata).toBe(true);
+    expect(activeState.i18nCatalogCount).toBe(1);
+    expect(activeState.firmwarePanels).toBe(1);
+    expect(activeState.devicesTabs).toBe(1);
+    expect(activeState.donglePanels).toBeGreaterThanOrEqual(2);
+    expect(activeState.trackerPanels).toBeGreaterThanOrEqual(1);
+    expect(activeState.receiverMenuActions).toBeGreaterThanOrEqual(4);
+    expect(activeState.receiverQuickActions).toBeGreaterThanOrEqual(2);
+    expect(activeState.trackerMenuActions).toBeGreaterThanOrEqual(6);
+
+    await app.press("id:fw-target-left");
+    await app.press("id:fw-local-single");
+    await app.press("id:fw-wireless-review");
+    await app.waitFor("id:fw-review-confirm");
+    await app.press("id:fw-review-confirm");
+    await app.waitFor("id:fw-job-10");
+    expect(app.dialogs()).toEqual([]);
+    expect(sent(app, "enqueue")).toEqual([[{ candidate: tracker, imageRef: "ref:1" }]]);
+
+    await app.press("id:fw-target-left");
+    await app.press("id:fw-target-right");
+    await app.press("id:fw-local-single");
+    await app.host.send("slimeNrf", false);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(app.shows("id:fw-wired")).toBe(true);
+    expect(app.shows("id:fw-queue")).toBe(true);
+    expect(app.dialogs()).toEqual([]);
+    expect(sent(app, "discard")).toEqual(["ref:2"]);
+
+    const disposedState = contributions(app);
+    expect(disposedState.tier).toBe("community");
+    expect(disposedState.scopePresent).toBe(false);
+    expect(disposedState.hasMetadata).toBe(false);
+    expect(disposedState.i18nCatalogCount).toBe(0);
+    expect(disposedState.firmwarePanels).toBe(0);
+    expect(disposedState.devicesTabs).toBe(0);
+    expect(disposedState.donglePanels).toBe(0);
+    expect(disposedState.trackerPanels).toBe(0);
+    expect(disposedState.receiverMenuActions).toBe(0);
+    expect(disposedState.receiverQuickActions).toBe(0);
+    expect(disposedState.trackerMenuActions).toBe(0);
+    expect(disposedState.quickCommands).toBe(0);
+
+    await app.host.send("slimeNrf", true);
+    await app.waitFor("id:fw-target-left");
+    const restoredState = contributions(app);
+    expect(restoredState.tier).toBe("official");
+    expect(restoredState.hasMetadata).toBe(true);
+    expect(restoredState.i18nCatalogCount).toBe(1);
+    expect(restoredState.firmwarePanels).toBe(1);
+    expect(restoredState.devicesTabs).toBe(1);
+    expect(app.accessibility("id:fw-target-right")?.checked).toBe("false");
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 0");
   });
 }

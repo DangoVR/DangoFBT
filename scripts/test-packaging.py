@@ -654,7 +654,7 @@ esac
         assets = self.tmp / "assets"
         stale_dir = assets / "bundled-extensions"
         stale_dir.mkdir(parents=True)
-        (stale_dir / "dev.dangovr.stale.nshpkg").write_bytes(b"NSHPstale")
+        (stale_dir / "dev.dangovr.dangofbt.stale.nshpkg").write_bytes(b"NSHPstale")
 
         # Empty source clears stale bundled-extensions directory.
         res_empty = run_package_sh_fn(f'stage_bundled_extensions "{assets}" ""')
@@ -664,8 +664,8 @@ esac
         # Valid official extension packages are copied with 0644 permissions.
         valid_dir = self.tmp / "valid-exts"
         valid_dir.mkdir()
-        pkg_a = valid_dir / "dev.dangovr.slimenrf.nshpkg"
-        pkg_b = valid_dir / "dev.dangovr.slimenrf.devtools.nshpkg"
+        pkg_a = valid_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg"
+        pkg_b = valid_dir / "dev.dangovr.dangofbt.slimenrf.devtools.nshpkg"
         pkg_a.write_bytes(b"NSHP\x00\x01manager")
         pkg_b.write_bytes(b"NSHP\x00\x01devtools")
         res_ok = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{valid_dir}"')
@@ -684,7 +684,7 @@ esac
         # Reject symlinked .nshpkg file inside directory.
         sym_file_dir = self.tmp / "sym-file-exts"
         sym_file_dir.mkdir()
-        os.symlink(pkg_a, sym_file_dir / "dev.dangovr.slimenrf.nshpkg")
+        os.symlink(pkg_a, sym_file_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg")
         res_sym_file = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{sym_file_dir}"')
         self.assertNotEqual(res_sym_file.returncode, 0)
         self.assertIn("symlink", res_sym_file.stderr.lower())
@@ -699,17 +699,21 @@ esac
         # Reject subdirectories.
         sub_dir = self.tmp / "subdir-exts"
         (sub_dir / "nested").mkdir(parents=True)
-        (sub_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(b"NSHPpayload")
+        (sub_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg").write_bytes(b"NSHPpayload")
         res_subdir = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{sub_dir}"')
         self.assertNotEqual(res_subdir.returncode, 0)
 
-        # Reject non-dev.dangovr.* filenames, '..' segments, trailing '.', and non-.nshpkg files.
+        # Reject non-dev.dangovr.dangofbt.* filenames (including legacy dev.dangovr.*),
+        # '..' segments, trailing '.', and non-.nshpkg files.
         for bad_name in (
             "com.example.other.nshpkg",
-            "dev.dangovr..bad.nshpkg",
-            "dev.dangovr.bad..nshpkg",
-            "dev.dangovr.bad!.nshpkg",
-            "dev.dangovr.slimenrf.txt",
+            "dev.dangovr.slimenrf.nshpkg",
+            "dev.dangovr.slimenrf.devtools.nshpkg",
+            "dev.dangovr.dangofbt.nshpkg",
+            "dev.dangovr.dangofbt..bad.nshpkg",
+            "dev.dangovr.dangofbt.bad..nshpkg",
+            "dev.dangovr.dangofbt.bad!.nshpkg",
+            "dev.dangovr.dangofbt.slimenrf.txt",
         ):
             with self.subTest(bad_name=bad_name):
                 bad_dir = self.tmp / f"bad-name-{abs(hash(bad_name))}"
@@ -728,7 +732,7 @@ esac
             with self.subTest(bad_magic=label):
                 bad_dir = self.tmp / f"bad-magic-{label}"
                 bad_dir.mkdir()
-                (bad_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(payload)
+                (bad_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg").write_bytes(payload)
                 res_bad = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{bad_dir}"')
                 self.assertNotEqual(res_bad.returncode, 0)
 
@@ -738,8 +742,8 @@ esac
         ext_dir.mkdir()
         mgr_bytes = b"NSHP\x00\x01slimenrf-manager-pkg"
         dev_bytes = b"NSHP\x00\x01slimenrf-devtools-pkg"
-        (ext_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(mgr_bytes)
-        (ext_dir / "dev.dangovr.slimenrf.devtools.nshpkg").write_bytes(dev_bytes)
+        (ext_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg").write_bytes(mgr_bytes)
+        (ext_dir / "dev.dangovr.dangofbt.slimenrf.devtools.nshpkg").write_bytes(dev_bytes)
 
         out_tar = self.tmp / "out-tar-exts"
         env = clean_updater_env(
@@ -771,20 +775,20 @@ esac
         with tarfile.open(out_tar / "DangoFBT.tar.gz", "r:gz") as tf:
             file_members = [m for m in tf.getmembers() if m.isfile()]
             rel_files = sorted(m.name[len("DangoFBT/") :] for m in file_members)
-            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg", rel_files)
-            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg", rel_files)
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.nshpkg", rel_files)
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.devtools.nshpkg", rel_files)
             self.assertEqual(
-                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg").read(),
+                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.nshpkg").read(),
                 mgr_bytes,
             )
             self.assertEqual(
-                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg").read(),
+                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.devtools.nshpkg").read(),
                 dev_bytes,
             )
             inv = json.loads(tf.extractfile("DangoFBT/nsh/assets/standalone-inventory.json").read().decode("utf-8"))
             self.assertEqual(inv["files"], rel_files)
-            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg", inv["files"])
-            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg", inv["files"])
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.nshpkg", inv["files"])
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.dangofbt.slimenrf.devtools.nshpkg", inv["files"])
 
         # Flatpak must include bundled extensions and still omit standalone-inventory.json.
         if record_file.exists():
@@ -811,13 +815,13 @@ esac
         self.assertEqual(res_fp.returncode, 0, res_fp.stderr + res_fp.stdout)
         records = record_file.read_text(encoding="utf-8")
         self.assertIn("flatpak-inventory:absent", records)
-        self.assertIn("flatpak-bundled-ext:dev.dangovr.slimenrf.nshpkg", records)
-        self.assertIn("flatpak-bundled-ext:dev.dangovr.slimenrf.devtools.nshpkg", records)
+        self.assertIn("flatpak-bundled-ext:dev.dangovr.dangofbt.slimenrf.nshpkg", records)
+        self.assertIn("flatpak-bundled-ext:dev.dangovr.dangofbt.slimenrf.devtools.nshpkg", records)
 
         # Invalid --bundled-extensions-dir fails fast before compiling.
         bad_dir = self.tmp / "bad-cli-exts"
         bad_dir.mkdir()
-        (bad_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(b"NOPEbadmagic")
+        (bad_dir / "dev.dangovr.dangofbt.slimenrf.nshpkg").write_bytes(b"NOPEbadmagic")
         res_bad = subprocess.run(
             [
                 "bash",
@@ -838,6 +842,31 @@ esac
         )
         self.assertNotEqual(res_bad.returncode, 0)
         self.assertIn("magic", res_bad.stderr.lower())
+
+        # Legacy dev.dangovr.slimenrf.nshpkg (without .dangofbt.) is rejected by --bundled-extensions-dir.
+        legacy_dir = self.tmp / "legacy-cli-exts"
+        legacy_dir.mkdir()
+        (legacy_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(mgr_bytes)
+        res_legacy = subprocess.run(
+            [
+                "bash",
+                str(PACKAGE_SH),
+                "--target",
+                "linux",
+                "--format",
+                "tar",
+                "--bundled-extensions-dir",
+                str(legacy_dir),
+                "--out",
+                str(self.tmp / "out-legacy"),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(res_legacy.returncode, 0)
+        self.assertIn("dev\\.dangovr\\.dangofbt\\.", res_legacy.stderr)
 
     def test_plugin_sdk_declaration_matches_template_copy(self) -> None:
         sdk = (REPO_ROOT / "sdk" / "dango-plugin-api.d.ts").read_bytes()
@@ -874,7 +903,7 @@ esac
                 "--key",
                 str(keys_dir / "release.pub"),
                 "--apps",
-                "dev.dangovr.*",
+                "dev.dangovr.dangofbt.*",
                 "-o",
                 str(keys_dir / "release.cert"),
             ],
@@ -900,7 +929,7 @@ esac
         )
         self.assertEqual(build_res.returncode, 0, build_res.stderr + build_res.stdout)
 
-        for ext_id in ("dev.dangovr.slimenrf", "dev.dangovr.slimenrf.devtools"):
+        for ext_id in ("dev.dangovr.dangofbt.slimenrf", "dev.dangovr.dangofbt.slimenrf.devtools"):
             pkg = out_dir / f"{ext_id}.nshpkg"
             self.assertTrue(pkg.is_file(), f"missing built package {pkg}")
             self.assertGreater(pkg.stat().st_size, 0)
@@ -1126,7 +1155,7 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             "[switch]$SkipHelperBuild",
             "Stage-BundledExtensions",
             "bundled-extensions",
-            "^dev\\.dangovr\\.[A-Za-z0-9._-]+$",
+            "^dev\\.dangovr\\.dangofbt\\.[A-Za-z0-9._-]+$",
             "ReparsePoint",
             "0x4E",
             "0x53",
@@ -1326,7 +1355,7 @@ exit 0
 
             mirror = tmp / "mirror"
             staged_ext = mirror / ".nsh" / "bundled-extensions"
-            pkg_path = staged_ext / "dev.dangovr.slimenrf.nshpkg"
+            pkg_path = staged_ext / "dev.dangovr.dangofbt.slimenrf.nshpkg"
             pkg_bytes = b"NSHP\x00\x01same-dir-pkg"
 
             base_env = clean_updater_env(
@@ -1381,7 +1410,7 @@ exit 0
             self.assertNotIn("-BundledExtensionsDir", ps_calls)
 
             # Invalid package in same-path dir fails in-place validation without wiping the directory.
-            bad_pkg = staged_ext / "dev.dangovr.bad.nshpkg"
+            bad_pkg = staged_ext / "dev.dangovr.dangofbt.bad.nshpkg"
             bad_pkg.write_bytes(b"NOPE")
             res_bad = subprocess.run(
                 ["bash", str(script_copy)],

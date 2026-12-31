@@ -1,9 +1,16 @@
 import { RemoteHidLink } from "../../components/RemoteHidLink";
 import { remoteReceiver } from "../../store/hidForward";
-import { cleanup, computed, effect, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
-import { dongleRoute, persistentTrackerId, trackerRoute, type AppRouter, type Bone, type DeviceActionResult, type EngineStore, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
+import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
+import { dongleRoute, persistentTrackerId, trackerRoute, type AppRouter, type Bone, type DeviceActionResult, type EngineStore, type ReceiverManagementSnapshot, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
-import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
+import { Button, Dialog, Icon, IconButton, isIconName, Tooltip, type IconName, type IconTone } from "../../ui";
+import {
+  receiverQuickPluginActions,
+  summarizeReceiverCapabilities,
+  type PluginDongleContext,
+  type PluginReceiverCapabilitiesSummary,
+  type PluginReceiverQuickAction,
+} from "../../lib/plugins";
 import { trackerGlowMotion } from "../../ui/styles";
 import {
   collectReceiverWirelessTargets,
@@ -917,9 +924,43 @@ function samePersistentSummaryEntry(a: PersistentTrackerEntry, b: PersistentTrac
     && sameHardwareId(left.identity, right.identity);
 }
 
+function isSlimeNrfFamily(family: ReceiverManagementSnapshot["capabilities"]["family"]): boolean {
+  return family === "slimeNrfCustom"
+    || family === "slimeNrfV3"
+    || family === "slimeNrfLegacy"
+    || family === "slimeNrfUsbDirect";
+}
+
+function sameReceiverCaps(
+  a: PluginReceiverCapabilitiesSummary | undefined,
+  b: PluginReceiverCapabilitiesSummary | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.family === b.family
+    && a.remoteForwarded === b.remoteForwarded
+    && a.pairing === b.pairing
+    && a.channelControl === b.channelControl
+    && a.rssiScan === b.rssiScan
+    && a.firmwareUpdate === b.firmwareUpdate;
+}
+
+function sameDonglePluginContext(a: PluginDongleContext | null, b: PluginDongleContext | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id
+    && a.connected === b.connected
+    && a.manufacturer === b.manufacturer
+    && a.model === b.model
+    && a.board === b.board
+    && sameReceiverCaps(a.capabilities, b.capabilities);
+}
+
 function hasCapablePowerReceiver(store: EngineStore): boolean {
   return Boolean(store.deviceMgmt?.snapshot()?.receivers.some((rx) =>
-    rx.online && (rx.capabilities.remoteTrackerCommands.womSleep || rx.capabilities.remoteTrackerCommands.shutdown),
+    rx.online
+    && !isSlimeNrfFamily(rx.capabilities.family)
+    && (rx.capabilities.remoteTrackerCommands.womSleep || rx.capabilities.remoteTrackerCommands.shutdown),
   ));
 }
 
@@ -1000,9 +1041,11 @@ function summarizeBatchPowerResult(
 function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
   const chartOpen = signal(false);
   const pendingAction = signal<ReceiverPowerAction | null>(null);
+  const pendingPluginAction = signal<string | null>(null);
   const feedback = signal<PowerFeedback | null>(null);
   let mounted = true;
   let confirming = false;
+  let pluginActionRunning = false;
   cleanup(() => { mounted = false; });
 
   effect(() => {
@@ -1021,9 +1064,34 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
     if (!dongleId) return undefined;
     return findManagedReceiver(props.store.deviceMgmt?.snapshot(), dongleId);
   });
-  const canSleep = () => Boolean(rx()?.online && rx()?.capabilities.remoteTrackerCommands.womSleep);
-  const canShutdown = () => Boolean(rx()?.online && rx()?.capabilities.remoteTrackerCommands.shutdown);
+  const isSlimeNrf = () => Boolean(rx() && isSlimeNrfFamily(rx()!.capabilities.family));
+  const canSleep = () => Boolean(rx()?.online && !isSlimeNrf() && rx()!.capabilities.remoteTrackerCommands.womSleep);
+  const canShutdown = () => Boolean(rx()?.online && !isSlimeNrf() && rx()!.capabilities.remoteTrackerCommands.shutdown);
   const hasPowerControls = () => canSleep() || canShutdown();
+  const pluginContext = computed<PluginDongleContext | null>(() => {
+    const dongleId = props.group.dongleId;
+    if (!dongleId) return null;
+    const currentRx = rx();
+    const connected = currentRx ? currentRx.online : props.group.connected !== false;
+    const capabilities = currentRx ? summarizeReceiverCapabilities(currentRx.capabilities) : undefined;
+    return {
+      id: dongleId,
+      connected,
+      ...(capabilities ? { capabilities } : {}),
+    };
+  }, { equals: sameDonglePluginContext });
+  const matchedQuickActions = computed(() => {
+    const ctx = pluginContext();
+    if (!ctx) return [];
+    return receiverQuickPluginActions().filter((action) => {
+      if (!action.matches) return true;
+      try {
+        return action.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
+  });
   const fallbackSummaries = props.persistentSummaries
     ? undefined
     : createStablePersistentSummaries(props.store, () => hasPowerControls() && (!props.active || props.active()));
@@ -1044,9 +1112,44 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
 
   const sleepTargets = computed(() => (canSleep() ? collectTargets("enterWomSleep") : EMPTY_WIRELESS_TARGETS));
   const shutdownTargets = computed(() => (canShutdown() ? collectTargets("shutdown") : EMPTY_WIRELESS_TARGETS));
-  const busy = () => pendingAction() !== null;
+  const busy = () => pendingAction() !== null || pendingPluginAction() !== null;
   const sleepTooltip = () => props.store.t("home-receiver-sleep-all-tooltip", { count: sleepTargets().length });
   const shutdownTooltip = () => props.store.t("home-receiver-shutdown-all-tooltip", { count: shutdownTargets().length });
+
+  async function triggerPluginQuickAction(entry: PluginReceiverQuickAction) {
+    if (confirming || pluginActionRunning || pendingAction() !== null) return;
+    const ctx = pluginContext();
+    if (!ctx) return;
+    pluginActionRunning = true;
+    const usesOwnBusy = typeof entry.busy === "function";
+    if (!usesOwnBusy) pendingPluginAction.set(entry.id);
+    feedback.set(null);
+    try {
+      const outcome: unknown = await entry.onRun(ctx, { isActive: () => mounted });
+      if (!mounted) return;
+      if (typeof outcome === "string" && outcome.trim()) {
+        feedback.set({ kind: "ok", text: outcome });
+      } else if (
+        outcome !== null
+        && typeof outcome === "object"
+        && "kind" in outcome
+        && "text" in outcome
+        && ((outcome as { kind: unknown }).kind === "ok" || (outcome as { kind: unknown }).kind === "error")
+        && typeof (outcome as { text: unknown }).text === "string"
+        && (outcome as { text: string }).text.trim()
+      ) {
+        feedback.set({
+          kind: (outcome as { kind: "ok" | "error" }).kind,
+          text: (outcome as { text: string }).text,
+        });
+      }
+    } catch (cause) {
+      if (mounted) feedback.set({ kind: "error", text: formatDeviceActionError(cause, props.store.t) });
+    } finally {
+      pluginActionRunning = false;
+      if (mounted && !usesOwnBusy) pendingPluginAction.set(null);
+    }
+  }
 
   async function triggerPower(action: ReceiverPowerAction) {
     if (confirming || pendingAction() !== null) return;
@@ -1129,7 +1232,7 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
         <If when={!props.compact}>
           <View class="min-w-3 flex-1 border-t border-dashed border-border" />
         </If>
-        <If when={hasPowerControls()}>
+        <If when={hasPowerControls() || matchedQuickActions().length > 0}>
           <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
             <If when={canSleep()}>
               <IconButton
@@ -1159,6 +1262,46 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
                 onPress={() => { void triggerPower("shutdown"); }}
               />
             </If>
+            <Each of={matchedQuickActions()} key={(item) => item.id}>
+              {(item) => (
+                <ErrorBoundary fallback={() => null}>
+                  {() => {
+                    try {
+                      const entry = item();
+                      const ctx = pluginContext();
+                      if (!ctx) return null;
+                      const tooltip = typeof entry.tooltip === "function" ? entry.tooltip(ctx) : entry.tooltip;
+                      const testID = typeof entry.testID === "function"
+                        ? entry.testID(ctx)
+                        : (entry.testID ?? `home-receiver-plugin-${entry.id}-${receiverId()}`);
+                      const icon = isIconName(entry.icon) ? entry.icon : "zap";
+                      const isBusy = typeof entry.busy === "function"
+                        ? Boolean(entry.busy(ctx))
+                        : pendingPluginAction() === entry.id;
+                      const isDisabled = pendingAction() !== null
+                        || (typeof entry.busy !== "function" && pendingPluginAction() !== null)
+                        || Boolean(entry.disabled?.(ctx));
+                      return (
+                        <IconButton
+                          size="sm"
+                          class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
+                          icon={icon}
+                          iconTone={entry.iconTone ?? "foreground"}
+                          testID={testID}
+                          busy={isBusy}
+                          disabled={isDisabled}
+                          accessibilityLabel={tooltip}
+                          tooltip={<Tooltip label={tooltip} />}
+                          onPress={() => { void triggerPluginQuickAction(entry); }}
+                        />
+                      );
+                    } catch {
+                      return null;
+                    }
+                  }}
+                </ErrorBoundary>
+              )}
+            </Each>
           </View>
         </If>
         <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">

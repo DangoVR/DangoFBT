@@ -5,7 +5,9 @@ import {
   donglePluginPanels,
   executePluginMenuAction,
   findVisibleDevicesWorkspaceTab,
+  hasFirmwarePluginForMethod,
   receiverMenuPluginActions,
+  SLIMENRF_EXTENSION_ID,
   summarizeReceiverCapabilities,
   summarizeTrackerCapabilities,
   trackerMenuPluginActions,
@@ -32,8 +34,14 @@ import {
   receiverMatchesDongleId, supportsWirelessCommand, trackerDisplayName, wirelessCommandTarget,
 } from "./deviceHelpers";
 import { PairingDialog } from "./PairingDialog";
-import { ReceiverBatchCommandsDialog } from "./ReceiverBatchCommandsDialog";
 import { sameTarget } from "./calibrationHelpers";
+
+function isSlimeNrfFamily(family: ReceiverManagementSnapshot["capabilities"]["family"]): boolean {
+  return family === "slimeNrfCustom"
+    || family === "slimeNrfV3"
+    || family === "slimeNrfLegacy"
+    || family === "slimeNrfUsbDirect";
+}
 
 export interface DevicesOverviewTabProps {
   controller: DeviceManagementController;
@@ -222,7 +230,8 @@ function WiredRow(props: WiredRowProps) {
   const canUpdate = () => {
     const update = direct()?.capabilities.firmwareUpdate;
     return (platform.wiredUf2AndOpenDfu && (!update || update.uf2 === "available"))
-      || (platform.desktopSerialAndFlash && update?.espSerial === "available");
+      || (platform.desktopSerialAndFlash && update?.espSerial === "available")
+      || (Boolean(update?.esbApp || update?.esbBootloader) && hasFirmwarePluginForMethod("esbOta"));
   };
   const canCalibrate = () => {
     const tracker = direct();
@@ -639,24 +648,28 @@ function ReceiverCard(props: ReceiverCardProps) {
   const rx = () => props.receiver;
   const serial = () => rx().serial;
   const caps = () => rx().capabilities;
+  const isSlimeNrf = () => isSlimeNrfFamily(caps().family);
   const name = () => receiverDisplayName(rx(), props.overview.metadata);
   const t: Translate = (key, args) => props.overview.t(key, args);
   const pairing = signal(false);
-  const batchOpen = signal(false);
   const more = signal(false);
   const pending = signal<string | null>(null);
   const feedback = signal<{ kind: "error" | "ok"; text: string } | null>(null);
-  const supported = computed(() => maintenance.filter(({ action }) => caps().actions[action === "relayDiagnostics" ? "relayDiag" : action]));
+  const supported = computed(() =>
+    isSlimeNrf()
+      ? []
+      : maintenance.filter(({ action }) => caps().actions[action === "relayDiagnostics" ? "relayDiag" : action]),
+  );
   const receiverPluginContext = computed<PluginDongleContext>(() => {
     const current = rx();
-    const info = props.overview.metadata?.dongles[current.dongleId ?? current.serial]
-      ?? props.overview.metadata?.dongles[current.serial];
+    const byDongleId = current.dongleId ? props.overview.metadata?.dongles[current.dongleId] : undefined;
+    const bySerial = props.overview.metadata?.dongles[current.serial];
     return {
       id: current.dongleId ?? current.serial,
       connected: current.online,
-      manufacturer: info?.manufacturer ?? undefined,
-      model: info?.model?.trim() || undefined,
-      board: info?.board?.trim() || undefined,
+      manufacturer: byDongleId?.manufacturer ?? bySerial?.manufacturer ?? undefined,
+      model: byDongleId?.model?.trim() || bySerial?.model?.trim() || undefined,
+      board: byDongleId?.board?.trim() || bySerial?.board?.trim() || undefined,
       capabilities: summarizeReceiverCapabilities(current.capabilities),
     };
   }, { equals: sameDonglePluginContext });
@@ -713,8 +726,13 @@ function ReceiverCard(props: ReceiverCardProps) {
       }
     });
   });
-  const hasBatchCommands = () => Object.values(caps().remoteTrackerCommands).some(Boolean);
-  const canUpdate = () => props.overview.onOpenFirmwareFor && caps().firmwareUpdate !== "none";
+  const canUpdate = () => {
+    if (!props.overview.onOpenFirmwareFor) return false;
+    const fw = caps().firmwareUpdate;
+    if (fw === "none") return false;
+    if (!isSlimeNrf()) return true;
+    return typeof fw === "object" && "wiredOnly" in fw && getPlatformCapabilities().wiredUf2AndOpenDfu;
+  };
 
   effect(() => {
     if (feedback()?.kind !== "ok") return;
@@ -849,23 +867,35 @@ function ReceiverCard(props: ReceiverCardProps) {
     more.set(false);
     const ctx = receiverPluginContext();
     void run(`plugin:${action.id}`, async () => {
-      await executePluginMenuAction(action, ctx, t("settings-profiles-cancel"));
+      const { executed } = await executePluginMenuAction(action, ctx, t("settings-profiles-cancel"));
+      if (
+        mounted
+        && executed
+        && receiverMenuPluginActions().includes(action)
+      ) {
+        const label = typeof action.label === "function" ? action.label() : action.label;
+        feedback.set({ kind: "ok", text: t("devices-command-sent", { action: label }) });
+      }
     });
   }
 
   function PairedActions(row: { tracker: TrackerManagementSnapshot; name: string }) {
     const open = signal(false);
     const id = () => row.tracker.persistentId;
+    const isSlimeNrfRow = () => isSlimeNrf() || isSlimeNrfFamily(row.tracker.capabilities.family);
     const menuLabel = computed(() => t("devices-row-more", { name: row.name }));
-    const calibrate = computed(() => !!props.overview.onStartCalibrationFor
+    const calibrate = computed(() => !isSlimeNrfRow()
+      && !!props.overview.onStartCalibrationFor
       && findVisibleDevicesWorkspaceTab("calibration") !== undefined
       && Object.values(row.tracker.capabilities.calibrations).includes("available"));
     const update = computed(() => {
+      if (isSlimeNrfRow() || !props.overview.onOpenFirmwareFor) return false;
       const fw = row.tracker.capabilities.firmwareUpdate;
-      return !!props.overview.onOpenFirmwareFor && (fw.esbApp || fw.esbBootloader || fw.espArduinoOta === "available");
+      return ((fw.esbApp || fw.esbBootloader) && hasFirmwarePluginForMethod("esbOta"))
+        || fw.espArduinoOta === "available";
     });
-    const sleep = () => supports(row.tracker, "enterWomSleep");
-    const canShutdown = () => supports(row.tracker, "shutdown");
+    const sleep = () => !isSlimeNrfRow() && supports(row.tracker, "enterWomSleep");
+    const canShutdown = () => !isSlimeNrfRow() && supports(row.tracker, "shutdown");
     const toolsDisabled = () => !!pending() || !rx().online || !row.tracker.online;
     const trackerPluginContext = computed<PluginTrackerContext | null>(() =>
       buildTrackerPluginContext(
@@ -913,7 +943,7 @@ function ReceiverCard(props: ReceiverCardProps) {
 
     return (
       <>
-        <If when={supports(row.tracker, "identify")}>{command("identify")}</If>
+        <If when={!isSlimeNrfRow() && supports(row.tracker, "identify")}>{command("identify")}</If>
         <If when={hasBuiltInMore() || matchedPluginTrackerActions().length > 0}>
           <Popover open={open()} align="end" onOpenChange={(event) => open.set(event.open)} popupClass="w-60 gap-0 p-1"
             trigger={<IconButton class={touchIcon} testID={`devices-paired-more-${id()}`} icon="more" hasPopup expanded={open()}
@@ -1069,12 +1099,12 @@ function ReceiverCard(props: ReceiverCardProps) {
           <Badge label={t(protocolFamilyLabelKey(caps().family))} />
           <If when={rx().firmwareVersion}><CardDescription>{rx().firmwareVersion}</CardDescription></If>
           <CardDescription>{t("devices-online-count", { count: props.paired.filter(awake).length })}</CardDescription>
-          <If when={!isOverviewPanelOpen("dev.dangovr.slimenrf.channel") && rx().channel.currentChannel != null}>
+          <If when={!isOverviewPanelOpen(`${SLIMENRF_EXTENSION_ID}.channel`) && rx().channel.currentChannel != null}>
             <Badge testID={`devices-channel-badge-${serial()}`} label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
           </If>
         </View>
       </CardHeader>
-      <If when={(rx().online && (canStartPairing(caps()) || hasBatchCommands())) || canUpdate() || overviewTogglePanels().length > 0}>
+      <If when={(rx().online && canStartPairing(caps())) || canUpdate() || overviewTogglePanels().length > 0}>
         <View class={actions}>
           <If when={rx().online && canStartPairing(caps())}>
             <Button class={touch} variant="primary" icon="plus" testID={`devices-pair-${serial()}`} label={t("devices-pair")} onPress={() => pairing.set(true)} />
@@ -1109,9 +1139,6 @@ function ReceiverCard(props: ReceiverCardProps) {
               </ErrorBoundary>
             )}
           </Each>
-          <If when={rx().online && hasBatchCommands()}>
-            <Button class={touch} icon="terminal" testID={`devices-batch-commands-${serial()}`} label={t("devices-batch-commands")} onPress={() => batchOpen.set(true)} />
-          </If>
           <If when={canUpdate()}>
             <Button class={touch} icon="download" testID={`devices-firmware-${serial()}`} label={t("firmware-update-title")}
               onPress={() => props.overview.onOpenFirmwareFor?.(serial())} />
@@ -1180,32 +1207,21 @@ function ReceiverCard(props: ReceiverCardProps) {
           canOpenTracker={(id) => !!summary(id)} onOpenTracker={props.overview.onOpenTracker}
           onClose={() => pairing.set(false)} />
       </If>
-      <ReceiverBatchCommandsDialog
-        open={batchOpen()}
-        onClose={() => batchOpen.set(false)}
-        receiver={rx()}
-        receiverName={name()}
-        trackers={props.paired}
-        overviewTrackers={props.overview.trackers}
-        metadata={props.overview.metadata}
-        controller={props.overview.controller}
-        t={t}
-      />
       <If when={props.paired.length > 0}>
         <View class="gap-2 border-t border-border pt-3">
           <View class="flex-wrap gap-2 sm:flex-row sm:items-center">
             <Text class="font-medium sm:min-w-32 sm:flex-1">{t("dongle-settings-paired_trackers")}</Text>
-            <If when={props.paired.some((tracker) => supports(tracker, "identify"))}>
+            <If when={!isSlimeNrf() && props.paired.some((tracker) => supports(tracker, "identify"))}>
               <Button class={touch} size="sm" variant="secondary" testID={`devices-identify-all-${serial()}`} icon="zap"
                 label={t("devices-identify-all", { count: identify().length })}
                 busy={pending() === "identify"} disabled={!!pending() || !identify().length} onPress={() => batch("identify")} />
             </If>
-            <If when={props.paired.some((tracker) => supports(tracker, "enterWomSleep"))}>
+            <If when={!isSlimeNrf() && props.paired.some((tracker) => supports(tracker, "enterWomSleep"))}>
               <Button class={touch} size="sm" variant="warning" testID={`devices-sleep-all-${serial()}`} icon="moon"
                 label={t("devices-sleep-all", { count: sleep().length })}
                 busy={pending() === "enterWomSleep"} disabled={!!pending() || !sleep().length} onPress={() => batch("enterWomSleep")} />
             </If>
-            <If when={caps().remoteTrackerCommands.shutdown && props.paired.some((tracker) => supports(tracker, "shutdown"))}>
+            <If when={!isSlimeNrf() && caps().remoteTrackerCommands.shutdown && props.paired.some((tracker) => supports(tracker, "shutdown"))}>
               <Button class={touch} size="sm" variant="destructive" testID={`devices-shutdown-all-${serial()}`} icon="power"
                 label={t("devices-shutdown-all", { count: shutdown().length })}
                 busy={pending() === "shutdown"} disabled={!!pending() || !shutdown().length} onPress={() => batch("shutdown")} />

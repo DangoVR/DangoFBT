@@ -32,7 +32,7 @@ export const warningSmStyle = (): TextStyle => ({
 });
 
 export const SLIMENRF_NAMESPACE = "slimenrf";
-export const DEFAULT_SLIMENRF_PLUGIN_ID = "dev.dangovr.slimenrf";
+export const DEFAULT_SLIMENRF_PLUGIN_ID = "dev.dangovr.dangofbt.slimenrf";
 
 export type PluginTranslate = (key: string, args?: PluginFluentArgs) => string;
 

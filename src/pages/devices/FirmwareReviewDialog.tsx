@@ -1,4 +1,4 @@
-import { computed, context, Scroll, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 import { formatCalendarDate } from "../../lib/dateFormat";
 import type {
   DeviceManagementController, FirmwareCandidateSnapshot, FirmwareMethod, FirmwareSelection, Uf2BatchState,
@@ -7,9 +7,6 @@ import type { DeviceMetadata, Translate } from "../../store/types";
 import { Badge, Button, CardDescription, Dialog, Icon } from "../../ui";
 import { formatActionError } from "./deviceHelpers";
 import { sameTarget } from "./calibrationHelpers";
-import type { FirmwareWorkspaceState } from "./workspaceState";
-
-export const FirmwareEnqueueBatches = context<FirmwareWorkspaceState["enqueueBatches"] | null>(null);
 
 export interface FirmwareReviewItem extends FirmwareSelection {
   imageName: string;
@@ -141,13 +138,10 @@ export function firmwareFailureMessage(reason: string, t: Translate): string {
 }
 
 export function FirmwareReviewDialog(props: FirmwareReviewDialogProps) {
-  const enqueueBatches = FirmwareEnqueueBatches();
   const busy = signal(false);
   const failure = signal("");
   const bootloader = computed(() => props.items.some(item => item.candidate.kind === "bootloader"));
   const batch = computed(() => props.items.some(item => item.candidate.method === "uf2Batch"));
-  const mixed = computed(() => props.items.some(item => "tracker" in item.candidate.target)
-    && props.items.some(item => "receiver" in item.candidate.target));
   const esp = computed(() => props.items.some(item => item.candidate.method === "espArduinoOta" || item.candidate.method === "espSerial"));
   const warning = computed(() => bootloader() ? props.t("devices-fw-boot-warning")
     : batch() ? props.t("devices-fw-batch-warning") : esp() ? props.t("devices-fw-esp-warning") : "");
@@ -166,10 +160,7 @@ export function FirmwareReviewDialog(props: FirmwareReviewDialogProps) {
         const status = await props.controller.startUf2Batch(selections[0]);
         started?.(status);
       } else {
-        const ids = await props.controller.enqueueFirmware(selections);
-        if (ids.length > 1 && selections.some(item => item.candidate.method === "esbOta")) {
-          enqueueBatches?.update(batches => [...batches, ids]);
-        }
+        await props.controller.enqueueFirmware(selections);
       }
     } catch (cause) {
       failure.set(firmwareFailureMessage(cause instanceof Error ? cause.message : String(cause), props.t));
@@ -192,7 +183,6 @@ export function FirmwareReviewDialog(props: FirmwareReviewDialogProps) {
             <Text testID="fw-review-warning" role="alert" class="min-w-0 flex-1 font-medium text-warning-text">{warning()}</Text>
           </View>
         </If>
-        <If when={mixed()}><Text class="text-foreground">{props.t("devices-fw-order")}</Text></If>
         <Each of={props.items} key={item => firmwareTargetKey(item.candidate)}>
           {(item) => (
             <View class="min-w-0 gap-1.5 rounded-md border border-border bg-background/60 p-3">

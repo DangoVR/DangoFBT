@@ -2131,7 +2131,7 @@ test("liveSettingsBackend surfaces official uninstall-state storage failures via
     },
   };
 
-  let loaded = [{ id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" as const }];
+  let loaded = [{ id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" as const }];
   const backend = createNativeSettingsBackend({
     ...baseAdapter(store),
     extensionStorage: corruptStorage,
@@ -2140,34 +2140,34 @@ test("liveSettingsBackend surfaces official uninstall-state storage failures via
     backupExtensionForDisable: () => {},
     readDisabledExtensionBytes: () => new Uint8Array([1, 2, 3]),
     removeDisabledExtension: () => {},
-    installHostExtension: async () => ({ id: "dev.dangovr.slimenrf", ok: true }),
+    installHostExtension: async () => ({ id: "dev.dangovr.dangofbt.slimenrf", ok: true }),
     uninstallHostExtension: async () => { loaded = []; },
   });
 
   // Uninstalling official extension against corrupt storage reports warning and refuses to overwrite.
-  await backend.uninstallExtension!("dev.dangovr.slimenrf");
+  await backend.uninstallExtension!("dev.dangovr.dangofbt.slimenrf");
   expect(setCalls).toBe(0);
   expect(data.get(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY)).toBe("{corrupt-json");
-  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.slimenrf");
+  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.dangofbt.slimenrf");
 
   // Re-enabling against corrupt storage also surfaces the warning instead of clearing it.
-  await backend.setExtensionDisabled!("dev.dangovr.slimenrf", false);
+  await backend.setExtensionDisabled!("dev.dangovr.dangofbt.slimenrf", false);
   expect(setCalls).toBe(0);
-  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.slimenrf");
+  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.dangofbt.slimenrf");
 
   // Manual install against write-failing storage reports the write error.
   let failWrite = true;
   const writeFailBackend = createNativeSettingsBackend({
     ...baseAdapter(store),
     extensionStorage: {
-      getItem: async () => JSON.stringify(["dev.dangovr.slimenrf"]),
+      getItem: async () => JSON.stringify(["dev.dangovr.dangofbt.slimenrf"]),
       setItem: async () => {
         if (failWrite) throw new Error("storage disk full");
       },
     },
     listDisabledExtensions: () => [],
     removeDisabledExtension: () => {},
-    installHostExtension: async () => ({ id: "dev.dangovr.slimenrf", ok: true }),
+    installHostExtension: async () => ({ id: "dev.dangovr.dangofbt.slimenrf", ok: true }),
   });
   await writeFailBackend.installExtensionBytes!(new Uint8Array([9, 9]));
   expect(writeFailBackend.disabledExtensionsError!()).toContain("storage disk full");
@@ -2181,7 +2181,7 @@ test("liveSettingsBackend surfaces official uninstall-state storage failures via
 
 test("liveSettingsBackend awaits waitForExtensionDownload before backup/uninstall on disable and before uninstall on removal", async () => {
   const store = mockStore();
-  const id = "dev.dangovr.slimenrf";
+  const id = "dev.dangovr.dangofbt.slimenrf";
   const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
     [id, { id, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
   ]);

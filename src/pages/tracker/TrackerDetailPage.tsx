@@ -10,11 +10,14 @@ import type { DateFormatPreference } from "../../lib/dateFormat";
 import {
   executePluginMenuAction,
   findVisibleDevicesWorkspaceTab,
+  hasFirmwarePluginForMethod,
+  SLIMENRF_EXTENSION_ID,
   summarizeTrackerCapabilities,
   trackerMenuPluginActions,
   trackerPluginPanels,
   type PluginTrackerCapabilitiesSummary,
   type PluginTrackerContext,
+  type PluginTrackerMagnetometerState,
   type PluginTrackerMenuAction,
 } from "../../lib/plugins";
 import { persistentTrackerId, trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
@@ -30,6 +33,13 @@ import {
   warmupBadgeInfo,
 } from "../../lib/trackerDisplay";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlotProps } from "./detailState";
+
+function isSlimeNrfFamily(family: TrackerCapabilities["family"]): boolean {
+  return family === "slimeNrfCustom"
+    || family === "slimeNrfV3"
+    || family === "slimeNrfLegacy"
+    || family === "slimeNrfUsbDirect";
+}
 
 export interface TrackerOffset {
   readonly x: number;
@@ -51,6 +61,17 @@ function sameTrackerCaps(
     && a.firmwareUpdate === b.firmwareUpdate;
 }
 
+function sameTrackerMagnetometer(
+  a: PluginTrackerMagnetometerState | undefined,
+  b: PluginTrackerMagnetometerState | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.control === b.control
+    && a.enabled === b.enabled
+    && a.supported === b.supported;
+}
+
 function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrackerContext | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -61,7 +82,8 @@ function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrack
     && a.connected === b.connected
     && a.manufacturer === b.manufacturer
     && a.model === b.model
-    && sameTrackerCaps(a.capabilities, b.capabilities);
+    && sameTrackerCaps(a.capabilities, b.capabilities)
+    && sameTrackerMagnetometer(a.magnetometer, b.magnetometer);
 }
 
 function formatDriftRate(
@@ -396,6 +418,19 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       if (isMounted() && present()) await props.store.assignTracker(key, bone, epoch);
     });
   };
+  const isSlimeNrfTracker = computed(() => {
+    const device = managedTracker();
+    if (device) return isSlimeNrfFamily(device.capabilities.family);
+    const id = tracker()?.identity;
+    return id?.kind === "Persistent"
+      && (id.hardwareId.kind === "HidRadio" || id.hardwareId.kind === "HidRadioV3");
+  });
+  const hostMagnetometer = computed(() => {
+    const mag = details.value()?.magnetometer;
+    if (!mag) return undefined;
+    if (mag.control === "firmware" && isSlimeNrfTracker()) return undefined;
+    return mag;
+  });
   const magnetometerStatus = () => {
     const mag = details.value()?.magnetometer;
     if (!mag) return undefined;
@@ -410,7 +445,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const mag = details.value()?.magnetometer;
     if (!mag || mag.supported === false) return;
     if (mag.control === "allowed" && props.source?.setMagnetometer) return "allowed";
-    if (mag.control === "firmware" && canSend("magToggle") && !props.deviceMgmt?.busy()
+    if (mag.control === "firmware" && !isSlimeNrfTracker() && canSend("magToggle") && !props.deviceMgmt?.busy()
       && managedTracker()?.capabilities.calibrations.magToggle === "available") return "firmware";
   });
   const setMagnetometer = (enabled: boolean) => {
@@ -481,6 +516,14 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const capabilities: PluginTrackerCapabilitiesSummary | undefined = rawManaged
       ? summarizeTrackerCapabilities(rawManaged.capabilities)
       : undefined;
+    const rawMag = info?.magnetometer;
+    const magnetometer: PluginTrackerMagnetometerState | undefined = rawMag
+      ? {
+          control: rawMag.control,
+          enabled: rawMag.enabled,
+          ...(rawMag.supported !== undefined ? { supported: rawMag.supported } : {}),
+        }
+      : undefined;
     return {
       key: entry.key,
       persistentId: pid,
@@ -488,6 +531,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       manufacturer: info?.manufacturer,
       model: info?.model,
       capabilities,
+      ...(magnetometer ? { magnetometer } : {}),
     };
   }, { equals: sameTrackerPluginContext });
   const matchedPluginPanels = computed(() => {
@@ -513,6 +557,16 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
         return false;
       }
     });
+  });
+  const hasSlimeNrfControlsPanel = computed(() =>
+    matchedPluginPanels().some((panel) => panel.id === `${SLIMENRF_EXTENSION_ID}.tracker-controls`),
+  );
+  const hostPluginTrackerActions = computed(() => {
+    const device = managedTracker();
+    const actions = matchedPluginTrackerActions();
+    return device && isSlimeNrfFamily(device.capabilities.family)
+      ? actions.filter((item) => item.pluginId !== SLIMENRF_EXTENSION_ID)
+      : actions;
   });
   const standalonePluginActionBusy = signal(false);
   const standalonePluginActionError = signal<string | null>(null);
@@ -607,11 +661,75 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         onOpenCalibration={props.onOpenCalibration} onOpenFirmware={props.onOpenFirmware}
                         forgetWarning={forgetWarning} onForgotten={back}
                         pluginContext={pluginContext()}
-                        pluginActions={matchedPluginTrackerActions()}
+                        pluginActions={hostPluginTrackerActions()}
+                        hasSlimeNrfPanel={hasSlimeNrfControlsPanel()}
                       />
                     )}
                   </Each>
                 )}
+              </If>
+              <If when={matchedPluginPanels().length > 0 && pluginContext() !== null}>
+                <View class="gap-3" testID="tracker-plugin-panels">
+                  <Each of={matchedPluginPanels()}>
+                    {(panel) => (
+                      <If
+                        when={panel().selfTitled === true}
+                        else={(
+                          <Card class="gap-2">
+                            <CardTitle>
+                              {(() => {
+                                const item = panel();
+                                if (typeof item.title !== "function") return item.title;
+                                try {
+                                  return item.title();
+                                } catch {
+                                  return item.id;
+                                }
+                              })()}
+                            </CardTitle>
+                            <ErrorBoundary
+                              fallback={(error, reset) => (
+                                <View class="gap-2">
+                                  <Text class="text-(length:--type-xs) text-destructive">
+                                    {t("settings-plugins-panel_error", { error: String(error) })}
+                                  </Text>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    class="self-start"
+                                    label={t("settings-plugins-panel_retry")}
+                                    onPress={reset}
+                                  />
+                                </View>
+                              )}
+                            >
+                              {() => panel().render(pluginContext()!)}
+                            </ErrorBoundary>
+                          </Card>
+                        )}
+                      >
+                        <ErrorBoundary
+                          fallback={(error, reset) => (
+                            <Card class="gap-2">
+                              <Text class="text-(length:--type-xs) text-destructive">
+                                {t("settings-plugins-panel_error", { error: String(error) })}
+                              </Text>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                class="self-start"
+                                label={t("settings-plugins-panel_retry")}
+                                onPress={reset}
+                              />
+                            </Card>
+                          )}
+                        >
+                          {() => panel().render(pluginContext()!)}
+                        </ErrorBoundary>
+                      </If>
+                    )}
+                  </Each>
+                </View>
               </If>
               <View class="flex-col gap-4 lg:flex-row lg:items-start">
                 <View class="w-full shrink-0 gap-3 lg:w-80">
@@ -877,7 +995,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         </View>
                       </View>
                     </If>
-                    <If when={details.value()?.magnetometer}>
+                    <If when={hostMagnetometer()}>
                       {(mag) => (
                         <View class="flex-row items-center justify-between gap-3 border-t border-border pt-3">
                           <View class="min-w-0 flex-1 gap-0.5">
@@ -949,35 +1067,6 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       {(message) => <Text class="text-destructive">{message()}</Text>}
                     </If>
                   </Card>
-                  <If when={matchedPluginPanels().length > 0 && pluginContext() !== null}>
-                    <View class="gap-3" testID="tracker-plugin-panels">
-                      <Each of={matchedPluginPanels()}>
-                        {(panel) => (
-                          <Card class="gap-2">
-                            <CardTitle>{panel().title}</CardTitle>
-                            <ErrorBoundary
-                              fallback={(error, reset) => (
-                                <View class="gap-2">
-                                  <Text class="text-(length:--type-xs) text-destructive">
-                                    {t("settings-plugins-panel_error", { error: String(error) })}
-                                  </Text>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    class="self-start"
-                                    label={t("settings-plugins-panel_retry")}
-                                    onPress={reset}
-                                  />
-                                </View>
-                              )}
-                            >
-                              {() => panel().render(pluginContext()!)}
-                            </ErrorBoundary>
-                          </Card>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
                   <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
                   <Scopes
                     frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
@@ -1026,32 +1115,43 @@ interface TrackerControlsProps {
   onForgotten: () => void;
   pluginContext?: PluginTrackerContext | null;
   pluginActions?: readonly PluginTrackerMenuAction[];
+  hasSlimeNrfPanel?: boolean;
 }
 
 function TrackerControls(props: TrackerControlsProps) {
   const t = props.t;
   const platform = getPlatformCapabilities();
   const caps = () => props.capabilities;
+  const isSlimeNrf = () => isSlimeNrfFamily(caps().family);
   const cal = () => caps().calibrations;
   const canCalibrate = computed(() =>
-    !!props.onOpenCalibration
+    !isSlimeNrf()
+    && !!props.onOpenCalibration
     && findVisibleDevicesWorkspaceTab("calibration") !== undefined
     && Object.values(cal()).includes("available"),
   );
   const canUpdate = computed(() => {
     const fw = caps().firmwareUpdate;
-    return !!props.onOpenFirmware && (fw.esbApp || fw.esbBootloader || fw.espArduinoOta === "available"
+    if (!props.onOpenFirmware) return false;
+    if (isSlimeNrf()) {
+      if (props.hasSlimeNrfPanel) return false;
+      return fw.espArduinoOta === "available"
+        || (platform.desktopSerialAndFlash && fw.espSerial === "available")
+        || (platform.wiredUf2AndOpenDfu && fw.uf2 === "available");
+    }
+    return ((fw.esbApp || fw.esbBootloader) && hasFirmwarePluginForMethod("esbOta"))
+      || fw.espArduinoOta === "available"
       || (platform.desktopSerialAndFlash && fw.espSerial === "available")
-      || (platform.wiredUf2AndOpenDfu && fw.uf2 === "available"));
+      || (platform.wiredUf2AndOpenDfu && fw.uf2 === "available");
   });
-  const canIdentify = () => caps().identify && props.canSend("identify");
-  const canSleep = () => caps().power.womSleep && props.canSend("womSleep");
-  const canShutdown = () => caps().power.shutdown && props.canSend("shutdown");
+  const canIdentify = () => !isSlimeNrf() && caps().identify && props.canSend("identify");
+  const canSleep = () => !isSlimeNrf() && caps().power.womSleep && props.canSend("womSleep");
+  const canShutdown = () => !isSlimeNrf() && caps().power.shutdown && props.canSend("shutdown");
   const quick = computed(() => canCalibrate() || canUpdate() || canIdentify() || canSleep() || canShutdown());
-  const magAuto = () => cal().magOnline === "available" && props.canSend("magAuto");
-  const tcalSettings = () => cal().tcalSettings === "available" && props.canSend("tcalSettings");
-  const canTestMode = () => caps().debug.testMode && props.canSend("testMode");
-  const canTdma = () => caps().debug.tdma && props.canSend("tdma");
+  const magAuto = () => !isSlimeNrf() && cal().magOnline === "available" && props.canSend("magAuto");
+  const tcalSettings = () => !isSlimeNrf() && cal().tcalSettings === "available" && props.canSend("tcalSettings");
+  const canTestMode = () => !isSlimeNrf() && caps().debug.testMode && props.canSend("testMode");
+  const canTdma = () => !isSlimeNrf() && caps().debug.tdma && props.canSend("tdma");
   const hasWriteOnly = computed(() => magAuto() || tcalSettings());
   const hasSettings = computed(() => hasWriteOnly() || canTestMode() || canTdma());
   const trackerId = computed(() => props.persistentId);
@@ -1073,11 +1173,11 @@ function TrackerControls(props: TrackerControlsProps) {
     trackerId();
     return null;
   });
-  const hasTimeout = computed(() => caps().power.womTimeout && props.canSend("womTimeout"));
+  const hasTimeout = computed(() => !isSlimeNrf() && caps().power.womTimeout && props.canSend("womTimeout"));
   const more = signal(false);
   const choosingScopes = signal(false);
   const selected = signal<readonly CalibrationResetScope[]>([]);
-  const scopes = computed(() => props.canSend("resetScopes") ? resetScopes.filter((scope) => caps().resets[scope]) : []);
+  const scopes = computed(() => !isSlimeNrf() && props.canSend("resetScopes") ? resetScopes.filter((scope) => caps().resets[scope]) : []);
   const minutes = signal<number | null>(null);
   const validMinutes = () => {
     const value = minutes();
@@ -1140,17 +1240,17 @@ function TrackerControls(props: TrackerControlsProps) {
   }
 
   const maintenance = [
-    { id: "reboot", icon: "rotate-ccw", tone: "warning-text", label: "devices-reboot", warning: "devices-tracker-reboot-warning", available: () => caps().power.reboot && props.canSend("reboot") },
-    { id: "scanImu", icon: "search", tone: "foreground", label: "devices-scan-imu", available: () => caps().scanImu && props.canSend("scanImu") },
-    { id: "meow", icon: "bell", tone: "foreground", label: "devices-meow", available: () => caps().debug.meow && props.canSend("meow") },
-    { id: "fusionReset", icon: "crosshair", tone: "warning-text", label: "devices-fusion-reset", warning: "devices-fusion-reset-warning", available: () => caps().resets.fusion && props.canSend("fusionReset") },
-    { id: "dfu-uf2", icon: "usb", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.uf2 && props.canSend("enterDfuUf2") },
-    { id: "dfu-ble", icon: "radio", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => caps().enterDfu.ble && props.canSend("enterDfuBle") },
-    { id: "clearMagnetometerCalibration", icon: "rotate-ccw", tone: "destructive", label: "devices-cal-mag-clear", warning: "devices-cal-clear-warning", available: () => cal().magCal === "available" && props.canSend("magCal") },
-    { id: "resetCalibration", icon: "reset", tone: "destructive", label: "devices-cal-reset", available: () => scopes().length > 0 },
-    { id: "unpair", icon: "wifi-off", tone: "destructive", label: "devices-unpair", warning: "devices-unpair-warning", available: () => caps().unpair && props.canSend("unpair") },
+    { id: "reboot", icon: "rotate-ccw", tone: "warning-text", label: "devices-reboot", warning: "devices-tracker-reboot-warning", available: () => !isSlimeNrf() && caps().power.reboot && props.canSend("reboot") },
+    { id: "scanImu", icon: "search", tone: "foreground", label: "devices-scan-imu", available: () => !isSlimeNrf() && caps().scanImu && props.canSend("scanImu") },
+    { id: "meow", icon: "bell", tone: "foreground", label: "devices-meow", available: () => !isSlimeNrf() && caps().debug.meow && props.canSend("meow") },
+    { id: "fusionReset", icon: "crosshair", tone: "warning-text", label: "devices-fusion-reset", warning: "devices-fusion-reset-warning", available: () => !isSlimeNrf() && caps().resets.fusion && props.canSend("fusionReset") },
+    { id: "dfu-uf2", icon: "usb", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => !isSlimeNrf() && caps().enterDfu.uf2 && props.canSend("enterDfuUf2") },
+    { id: "dfu-ble", icon: "radio", tone: "warning-text", label: "settings-serial-dfu", warning: "devices-tracker-dfu-warning", available: () => !isSlimeNrf() && caps().enterDfu.ble && props.canSend("enterDfuBle") },
+    { id: "clearMagnetometerCalibration", icon: "rotate-ccw", tone: "destructive", label: "devices-cal-mag-clear", warning: "devices-cal-clear-warning", available: () => !isSlimeNrf() && cal().magCal === "available" && props.canSend("magCal") },
+    { id: "resetCalibration", icon: "reset", tone: "destructive", label: "devices-cal-reset", available: () => !isSlimeNrf() && scopes().length > 0 },
+    { id: "unpair", icon: "wifi-off", tone: "destructive", label: "devices-unpair", warning: "devices-unpair-warning", available: () => !isSlimeNrf() && caps().unpair && props.canSend("unpair") },
     { id: "forget", icon: "trash", tone: "destructive", label: "tracker-settings-forget-modal-confirm", available: () => caps().forget && props.canSend() },
-    { id: "factoryReset", icon: "alert-triangle", tone: "destructive", label: "settings-serial-factory_reset", warning: "devices-tracker-factory-warning", available: () => caps().resets.factoryReset && props.canSend() },
+    { id: "factoryReset", icon: "alert-triangle", tone: "destructive", label: "settings-serial-factory_reset", warning: "devices-tracker-factory-warning", available: () => !isSlimeNrf() && caps().resets.factoryReset && props.canSend() },
   ] as const;
   type Item = typeof maintenance[number];
   const supported = computed(() => props.target ? maintenance.filter((item) => item.available()) : []);
@@ -1232,15 +1332,22 @@ function TrackerControls(props: TrackerControlsProps) {
     );
   }
 
+  const hasHostItems = () => quick() || supported().length > 0 || hasSettings() || hasTimeout();
+  const inlinePluginOnly = () => Boolean(props.hasSlimeNrfPanel && !hasHostItems() && pluginActions().length > 0);
+  const cardTitle = () =>
+    !props.hasSlimeNrfPanel
+      ? t("devices-tracker-controls")
+      : t(hasHostItems() ? "navbar-more" : "settings-sidebar-plugins");
+
   return (
-    <If when={quick() || supported().length > 0 || hasSettings() || hasTimeout() || pluginActions().length > 0}>
-      <Card testID="tracker-device-controls" class="gap-3">
+    <If when={hasHostItems() || pluginActions().length > 0}>
+      <Card testID={props.hasSlimeNrfPanel ? "tracker-host-controls" : "tracker-device-controls"} class="gap-3">
         <View class={controlRow}>
-          <CardTitle class="min-w-32 flex-1">{t("devices-tracker-controls")}</CardTitle>
+          <CardTitle class="min-w-32 flex-1">{cardTitle()}</CardTitle>
           <If when={disabled()}><Badge class="self-center" label={t("tracker-status-busy")} /></If>
-          <If when={supported().length > 0 || pluginActions().length > 0}>
+          <If when={!inlinePluginOnly() && (supported().length > 0 || pluginActions().length > 0)}>
             <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-64 p-1"
-              trigger={<IconButton testID="tracker-maintenance-menu" icon="more" accessibilityLabel={t("navbar-more")}
+              trigger={<IconButton testID={props.hasSlimeNrfPanel ? "tracker-host-maintenance-menu" : "tracker-maintenance-menu"} icon="more" accessibilityLabel={t("navbar-more")}
                 tooltip={<Tooltip label={t("navbar-more")} />}
                 hasPopup expanded={more()} disabled={disabled()} class="self-center pointer-coarse:min-h-12 pointer-coarse:min-w-12" />}>
               <Scroll class="max-h-80">
@@ -1306,6 +1413,52 @@ function TrackerControls(props: TrackerControlsProps) {
             </Popover>
           </If>
         </View>
+        <If when={inlinePluginOnly() && props.pluginContext}>
+          <View class={controlRow}>
+            <Each of={pluginActions()} key={(item) => item.id}>
+              {(item) => (
+                <View>
+                  <ErrorBoundary
+                    fallback={(err) => (
+                      <Text class="text-(length:--type-xs) text-destructive">
+                        {t("settings-plugins-panel_error", { error: String(err) })}
+                      </Text>
+                    )}
+                  >
+                    {() => {
+                      try {
+                        const entry = item();
+                        const ctx = props.pluginContext!;
+                        const text = typeof entry.label === "function" ? entry.label() : entry.label;
+                        const isDisabled = disabled() || Boolean(entry.disabled?.(ctx));
+                        const icon = entry.icon && isIconName(entry.icon) ? entry.icon : undefined;
+                        const destructive = entry.tone === "destructive" || entry.destructive === true;
+                        return (
+                          <Button
+                            class={touch}
+                            size="sm"
+                            variant={destructive ? "destructive" : "secondary"}
+                            testID={entry.testID ?? `tracker-plugin-action-${entry.id}`}
+                            label={text}
+                            disabled={isDisabled}
+                            icon={icon}
+                            onPress={() => { void runPluginTrackerAction(entry); }}
+                          />
+                        );
+                      } catch (err) {
+                        return (
+                          <Text class="text-(length:--type-xs) text-destructive">
+                            {t("settings-plugins-panel_error", { error: String(err) })}
+                          </Text>
+                        );
+                      }
+                    }}
+                  </ErrorBoundary>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
         <If when={quick()}>
           <View class={controlRow}>
             <If when={canIdentify()}>

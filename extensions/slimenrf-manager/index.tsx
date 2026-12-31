@@ -50,6 +50,30 @@ import {
   type SlimeNrfTrackerCustomCommand,
 } from "./commands/batchActions";
 import {
+  ReceiverBatchCommandsDialog,
+  type ReceiverBatchCommandsDialogProps,
+} from "./commands/ReceiverBatchCommandsDialog";
+import { registerSlimeNrfRemoteControlPanels } from "./commands/registerRemoteControls";
+import {
+  SlimeNrfReceiverControls,
+  type SlimeNrfReceiverControlsProps,
+} from "./commands/SlimeNrfReceiverControls";
+import {
+  SlimeNrfTrackerControls,
+  type SlimeNrfTrackerControlsProps,
+} from "./commands/SlimeNrfTrackerControls";
+import {
+  FirmwareReviewDialog,
+  type FirmwareReviewDialogProps,
+} from "./firmware/FirmwareReviewDialog";
+import { registerSlimeNrfWirelessFirmwarePanel } from "./firmware/registerFirmware";
+import {
+  createSlimeNrfFirmwareWorkspaceState,
+  SlimeNrfWirelessOtaPanel,
+  type SlimeNrfFirmwareWorkspaceState,
+  type SlimeNrfWirelessOtaPanelProps,
+} from "./firmware/SlimeNrfWirelessOtaPanel";
+import {
   calibrationStageActive,
   calibrationStageStatus,
   capabilityAvailabilityReasonKey,
@@ -66,27 +90,17 @@ import {
   type CalibrationFeedback,
   type PluginTranslate,
 } from "./helpers";
-import type { DangoFbtPluginApi, PluginDongleContext, PluginI18nCatalog } from "./host";
+import type { DangoFbtPluginApi, PluginDongleContext } from "./host";
+import {
+  SLIMENRF_I18N_CATALOG,
+  SLIMENRF_META_DESCRIPTION,
+  SLIMENRF_META_NAME,
+} from "./i18n";
 import manifest from "./nsh.json";
 import { ChannelPanel, type ChannelPanelProps } from "./rf/ChannelPanel";
 import { RssiScanChart, type RssiScanChartProps } from "./rf/RssiScanChart";
 
 export const PLUGIN_ID = manifest.id;
-
-const I18N_CATALOG: PluginI18nCatalog = {
-  en: {
-    "slimenrf.capabilities.action": "Inspect SlimeNRF capabilities",
-    "slimenrf.capabilities.title": "SlimeNRF capabilities · { $target }",
-    "slimenrf.capabilities.empty": "No SlimeNRF extension capabilities reported.",
-    "slimenrf.capabilities.close": "Close",
-  },
-  "zh-Hans": {
-    "slimenrf.capabilities.action": "查看 SlimeNRF 能力",
-    "slimenrf.capabilities.title": "SlimeNRF 能力 · { $target }",
-    "slimenrf.capabilities.empty": "未报告 SlimeNRF 扩展能力。",
-    "slimenrf.capabilities.close": "关闭",
-  },
-};
 
 function isSupportedApi(version: string): boolean {
   const [major = 0, minor = 0] = version.split(".").map((part) => Number.parseInt(part, 10));
@@ -121,8 +135,15 @@ export default function activate(host: DangoFbtPluginApi): () => void {
 
   const calibrationState = createCalibrationWorkspaceState();
 
-  const disposers: (() => void)[] = [
-    host.i18n.registerCatalog(PLUGIN_ID, I18N_CATALOG),
+  const disposers: (() => void)[] = [];
+  const disposeMetadata = host.registerPluginMetadata?.({
+    pluginId: PLUGIN_ID,
+    name: SLIMENRF_META_NAME,
+    description: SLIMENRF_META_DESCRIPTION,
+  });
+  if (disposeMetadata) disposers.push(disposeMetadata);
+  disposers.push(
+    host.i18n.registerCatalog(PLUGIN_ID, SLIMENRF_I18N_CATALOG),
     host.registerDonglePanel({
       id: `${PLUGIN_ID}.channel`,
       pluginId: PLUGIN_ID,
@@ -168,8 +189,10 @@ export default function activate(host: DangoFbtPluginApi): () => void {
         />
       ),
     }),
+    registerSlimeNrfRemoteControlPanels(host, PLUGIN_ID),
+    registerSlimeNrfWirelessFirmwarePanel(host, PLUGIN_ID),
     registerSlimeNrfCommands(host, PLUGIN_ID),
-  ];
+  );
 
   return () => {
     for (const dispose of disposers) {
@@ -188,7 +211,9 @@ export {
   ChannelPanel,
   completedPoses,
   createCalibrationWorkspaceState,
+  createSlimeNrfFirmwareWorkspaceState,
   exportThermalDumpSvg,
+  FirmwareReviewDialog,
   formatActionError,
   formatAxisBounds,
   invokeSlimeNrfAllTestMode,
@@ -202,7 +227,10 @@ export {
   parseThermalDumpText,
   querySlimeNrfReceiverCapabilities,
   querySlimeNrfTrackerCapabilities,
+  ReceiverBatchCommandsDialog,
   registerSlimeNrfCommands,
+  registerSlimeNrfRemoteControlPanels,
+  registerSlimeNrfWirelessFirmwarePanel,
   rememberCalibrationPoses,
   renderThermalAxisPreviewSvg,
   renderThermalDumpSvg,
@@ -210,8 +238,14 @@ export {
   runningStep,
   sameTarget,
   SensorCalibrationGuides,
+  SLIMENRF_I18N_CATALOG,
+  SLIMENRF_META_DESCRIPTION,
+  SLIMENRF_META_NAME,
   SLIMENRF_NAMESPACE,
   SlimeNrfCalibrationTab,
+  SlimeNrfReceiverControls,
+  SlimeNrfTrackerControls,
+  SlimeNrfWirelessOtaPanel,
   supportsSlimeNrfReceiverCommand,
   supportsSlimeNrfTrackerCommand,
   ThermalCurveChart,
@@ -224,12 +258,18 @@ export {
   type CalibrationGuideSection,
   type CalibrationWorkspaceState,
   type ChannelPanelProps,
+  type FirmwareReviewDialogProps,
   type PluginTranslate,
+  type ReceiverBatchCommandsDialogProps,
   type RssiScanChartProps,
   type SensorCalibrationGuidesProps,
   type SlimeNrfCalibrationTabProps,
+  type SlimeNrfFirmwareWorkspaceState,
+  type SlimeNrfReceiverControlsProps,
   type SlimeNrfReceiverCustomCommand,
+  type SlimeNrfTrackerControlsProps,
   type SlimeNrfTrackerCustomCommand,
+  type SlimeNrfWirelessOtaPanelProps,
   type ThermalAxisSnapshot,
   type ThermalAxisStatistics,
   type ThermalCurveChartProps,

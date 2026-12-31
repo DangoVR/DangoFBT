@@ -210,7 +210,7 @@ if [ "$run_package" = 1 ]; then
 import os, re, shutil, stat, sys
 from pathlib import Path
 
-STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+STEM_RE = re.compile(r"^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$")
 src_dir = Path(sys.argv[1])
 dest_dir = Path(sys.argv[2])
 same_dir = sys.argv[3] == "1"
@@ -261,7 +261,7 @@ else:
 PY
       use_bundled_ext=1
     else
-      ext_key="${HOME}/.dangofbt-keys/extensions/issued/dev.dangovr.slimenrf.secret"
+      ext_key="${HOME}/.dangofbt-keys/extensions/issued/dev.dangovr.dangofbt.official.secret"
       ext_cert_dir="${HOME}/.dangofbt-keys/extensions/issued"
       ext_root="${HOME}/.dangofbt-keys/extensions/root.pub"
       ext_cert=""
@@ -271,7 +271,7 @@ import datetime, re, sys
 from pathlib import Path
 
 cert_dir = Path(sys.argv[1])
-name_re = re.compile(r"^dev\.dangovr\.slimenrf-([0-9]{4})([0-9]{2})([0-9]{2})\.cert$")
+name_re = re.compile(r"^dev\.dangovr\.dangofbt\.official-([0-9]{4})([0-9]{2})([0-9]{2})\.cert$")
 candidates = []
 for p in cert_dir.iterdir():
     if p.is_symlink() or not p.is_file() or p.stat().st_size == 0:

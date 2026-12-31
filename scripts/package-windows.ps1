@@ -623,8 +623,8 @@ function Stage-BundledExtensions {
             throw "Unexpected file in bundled extensions directory (expected *.nshpkg): $($entry.Name)"
         }
         $stem = $entry.Name.Substring(0, $entry.Name.Length - 7)
-        if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
-            throw "Invalid bundled extension filename '$($entry.Name)': stem must match ^dev\.dangovr\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
+        if ($stem -cnotmatch '^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+            throw "Invalid bundled extension filename '$($entry.Name)': stem must match ^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
         }
         if ($entry.Length -lt 4) {
             throw "Bundled extension package is empty or truncated: $($entry.Name)"

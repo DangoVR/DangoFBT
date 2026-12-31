@@ -1,4 +1,4 @@
-import { cleanup, host, mount, nativeModule, signal, Storage, Text } from "nsh";
+import { cleanup, effect, host, mount, nativeModule, signal, Storage, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
 import activateSlimeNrfDevTools from "../../../extensions/slimenrf-devtools/index";
@@ -13,13 +13,17 @@ import {
   PLUGIN_HOST_API_VERSION,
   registerDevicesWorkspaceTab,
   registerDonglePanel,
+  registerFirmwarePanel,
   registerNavPage,
   registerOfficialPluginId,
   registerQuickCommand,
   registerReceiverMenuAction,
+  registerReceiverQuickAction,
   registerSettingsPanel,
   registerTrackerMenuAction,
   registerTrackerPanel,
+  SLIMENRF_DEVTOOLS_EXTENSION_ID,
+  SLIMENRF_EXTENSION_ID,
   unregisterPluginByOwner,
   unregisterPluginPanel,
   type DangoFbtPluginApi,
@@ -264,11 +268,25 @@ function Fixture() {
   const devToolsController = createDevToolsController(devToolsBridge);
   const testStore = createTestStore();
   cleanup(() => testStore.store.dispose());
+  effect(() => {
+    testStore.pushOverview({
+      initial: true,
+      profileEpoch: 1,
+      updatedTrackers: trackers(),
+      removedTrackers: [],
+      dongles: dongles(),
+    });
+  });
   const engineStore: EngineStore = {
     ...testStore.store,
     t,
     deviceMgmt: controller,
     devTools: devToolsController,
+  };
+  const slimeNrfEnabled = signal(!host.params.disableSlimeNrf);
+  const metadata = {
+    dongles: { RX42: { customName: "Desk receiver" } },
+    trackers: { [paired.persistentId]: { customName: "Left ankle" } },
   };
   const platformCaps = getPlatformCapabilities();
   const pluginHost: DangoFbtPluginApi = {
@@ -278,7 +296,11 @@ function Fixture() {
     ui: createPluginUiHost(),
     i18n: createPluginHostI18n(engineStore),
     devices: createPluginHostDevices(engineStore, {
+      openCalibrationFor: (id) => void record({ calibration: id }),
+      openFirmwareFor: (id) => void record({ firmware: id }),
       trackerDisplayName: (id) => (id === paired.persistentId ? "Left ankle" : id),
+      receiverDisplayName: (serial) => (serial === receiver.serial ? "Desk receiver" : serial),
+      deviceMetadata: () => metadata,
       trackerKey: (id) => {
         const match = trackers().find((row) => persistentTrackerId(row) === id);
         return match ? trackerKeyId(match.key) : null;
@@ -288,27 +310,43 @@ function Fixture() {
     ...(platformCaps.developerRawTools
       ? { devtools: createPluginHostDevTools(devToolsController, () => developer()) }
       : {}),
+    isExtensionActive: (id) => (id === SLIMENRF_EXTENSION_ID ? slimeNrfEnabled() : true),
     registerDonglePanel,
     registerTrackerPanel,
     registerSettingsPanel,
     registerNavPage,
     registerDevicesWorkspaceTab,
+    registerFirmwarePanel,
     registerReceiverMenuAction,
+    registerReceiverQuickAction,
     registerTrackerMenuAction,
     registerQuickCommand,
     unregister: unregisterPluginPanel,
   };
-  const disposeSlimeNrfOfficial = registerOfficialPluginId("dev.dangovr.slimenrf");
-  const disposeDevToolsOfficial = registerOfficialPluginId("dev.dangovr.slimenrf.devtools");
-  let disposeSlimeNrf: (() => void) | null = activateSlimeNrfManager(pluginHost);
+  const activateSlimeNrf = () => activateSlimeNrfManager(pluginHost);
+  const disposeSlimeNrfOfficial = registerOfficialPluginId(SLIMENRF_EXTENSION_ID);
+  const disposeDevToolsOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_EXTENSION_ID);
+  let disposeSlimeNrf: (() => void) | null = slimeNrfEnabled() ? activateSlimeNrf() : null;
   const disposeDevTools = activateSlimeNrfDevTools(pluginHost);
   cleanup(host.on<boolean>("slimeNrfEnabled", (enabled) => {
+    slimeNrfEnabled.set(enabled);
     if (!enabled && disposeSlimeNrf) {
       disposeSlimeNrf();
       disposeSlimeNrf = null;
     } else if (enabled && !disposeSlimeNrf) {
-      disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+      disposeSlimeNrf = activateSlimeNrf();
     }
+  }));
+  function performHotReload() {
+    const previous = disposeSlimeNrf;
+    slimeNrfEnabled.set(true);
+    disposeSlimeNrf = activateSlimeNrf();
+    previous?.();
+    void Storage.setItem("hotReloaded", "true");
+  }
+  cleanup(host.on("hotReloadSlimeNrf", performHotReload));
+  cleanup(host.on("nextHotReloadSlimeNrf", () => {
+    setTimeout(performHotReload, 1000);
   }));
   cleanup(() => {
     disposeDevTools();
@@ -321,7 +359,7 @@ function Fixture() {
       <DevicesWorkspacePage
         controller={controller} t={t} trackers={trackers()} dongles={dongles()} developerMode={developer()}
         velocityFor={(id) => velocities()[id] ?? 0}
-        metadata={{ dongles: { RX42: { customName: "Desk receiver" } }, trackers: { [paired.persistentId]: { customName: "Left ankle" } } }}
+        metadata={metadata}
         activeTab={tab()} onTabChange={(value) => tab.set(value)}
         onOpenDongle={(id) => void record({ dongle: id })} onOpenTracker={(id) => void record({ tracker: id })}
         onOpenConsole={() => void record("console")} onOpenWifiConnect={() => void record("wifi")}
@@ -344,6 +382,10 @@ if (host.params.devicesFixture) {
   });
   const commands = (app: Testing.App) => JSON.parse(app.storage().actions ?? "[]");
   const update = (app: Testing.App, rx: ReceiverManagementSnapshot) => app.host.send("snapshot", { ...inventory, receivers: [rx] });
+  const pairedPluginAction = (name: string, id: string) =>
+    `id:devices-plugin-tracker-${SLIMENRF_EXTENSION_ID}.tracker-${name}-${id}`;
+  const rxMaintAction = (action: string, serial = receiver.serial) =>
+    `id:devices-plugin-rx-${SLIMENRF_EXTENSION_ID}.rx-${action}-${serial}`;
 
   test("Custom SlimeNRF exposes only live command targets and confirms clearing pairings", async () => {
     const app = await workspace();
@@ -364,17 +406,18 @@ if (host.params.devicesFixture) {
       { dongle: "RX42" }, { tracker: paired.persistentId },
       { targets: [tracker.target], action: "identify" }, { targets: [tracker.target], action: "enterWomSleep" },
     ]);
+    expect(app.shows("id:slimenrf-rx-more-RX42")).toBe(false);
     await app.press("id:devices-more-RX42");
     for (const action of ["reboot", "enterDfu", "relayDiagnostics", "clearAllPairings"]) {
-      expect(app.shows(`id:devices-${action}-RX42`)).toBe(true);
+      expect(app.shows(rxMaintAction(action))).toBe(true);
     }
     app.onDialog(() => "settings-profiles-cancel");
-    await app.press("id:devices-clearAllPairings-RX42");
+    await app.press(rxMaintAction("clearAllPairings"));
     expect(app.dialogs().at(-1)?.message).toContain("RX42");
     expect(commands(app)).toHaveLength(4);
     app.onDialog(() => "devices-clear-all");
     await app.press("id:devices-more-RX42");
-    await app.press("id:devices-clearAllPairings-RX42");
+    await app.press(rxMaintAction("clearAllPairings"));
     expect(commands(app)[4]).toEqual({ receiver: { receiverSerial: "RX42", action: "clearAllPairings" } });
     await app.press("id:devices-channel-RX42");
     expect(app.shows("id:devices-scan-start")).toBe(true);
@@ -388,9 +431,9 @@ if (host.params.devicesFixture) {
     expect(app.shows("devices-identify-all 1")).toBe(true);
     expect(app.shows("devices-sleep-all 1")).toBe(true);
     for (const [row, awake] of [[paired, true], [other, false]] as const) {
-      expect(app.enabled(`id:devices-paired-identify-${row.persistentId}`)).toBe(awake);
       await app.press(`id:devices-paired-more-${row.persistentId}`);
-      expect(app.enabled(`id:devices-paired-sleep-${row.persistentId}`)).toBe(awake);
+      expect(app.enabled(pairedPluginAction("identify", row.persistentId))).toBe(awake);
+      expect(app.enabled(pairedPluginAction("sleep", row.persistentId))).toBe(awake);
       await app.keyboard.press("escape");
     }
     await app.press("id:devices-identify-all-RX42");
@@ -435,17 +478,20 @@ if (host.params.devicesFixture) {
   test("Details follows engine keys while wireless commands also require a matching radio target", async () => {
     const app = await workspace();
     const details = `id:devices-tracker-details-${paired.persistentId}`;
-    const identify = `id:devices-paired-identify-${paired.persistentId}`;
+    const menu = `id:devices-paired-more-${paired.persistentId}`;
+    const identify = pairedPluginAction("identify", paired.persistentId);
     for (const rows of [[], [{ ...live, dongleId: "RX99" }]]) {
       await app.host.send("trackers", rows);
       expect(app.shows(details)).toBe(false);
-      expect(app.enabled(identify)).toBe(false);
+      expect(app.enabled("id:devices-identify-all-RX42")).toBe(false);
     }
     await app.host.send("trackers", [live]);
     await app.host.send("snapshot", { ...inventory, trackers: [{
       ...tracker, target: { wireless: { ...paired, receiverSerial: receiver.serial, slot: paired.slot + 1 } },
     }] });
+    await app.press(menu);
     expect(app.enabled(identify)).toBe(false);
+    await app.keyboard.press("escape");
     expect(app.enabled("id:devices-sleep-all-RX42")).toBe(false);
     await app.press(details);
     expect(commands(app)).toEqual([{ tracker: paired.persistentId }]);
@@ -469,7 +515,8 @@ if (host.params.devicesFixture) {
     expect(app.shows("devices-online-count 1")).toBe(true);
     await app.press("id:devices-details-RX42");
     await app.press(`id:devices-tracker-details-${persistentId}`);
-    await app.press(`id:devices-paired-identify-${persistentId}`);
+    await app.press(`id:devices-paired-more-${persistentId}`);
+    await app.press(pairedPluginAction("identify", persistentId));
     await app.press("id:devices-identify-all-RX42");
     expect(commands(app)).toEqual([
       { dongle: dongleId }, { tracker: persistentId }, { tracker: { target, action: "identify" } }, { targets: [target], action: "identify" },
@@ -486,7 +533,7 @@ if (host.params.devicesFixture) {
     const menu = `id:devices-paired-more-${paired.persistentId}`;
     expect(app.accessibility(menu)?.label).toBe("devices-row-more Left ankle");
     for (const action of ["calibrate", "firmware"]) {
-      const item = `id:devices-${action}-${paired.persistentId}`;
+      const item = pairedPluginAction(action, paired.persistentId);
       expect(app.shows(item)).toBe(false);
       await app.press(menu);
       await app.press(item);
@@ -506,7 +553,8 @@ if (host.params.devicesFixture) {
     expect(app.shows(feedback)).toBe(true);
     await app.clock!.runFor(1);
     expect(app.shows(feedback)).toBe(false);
-    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+    await app.press(pairedPluginAction("identify", paired.persistentId));
     expect(app.accessibility(feedback)?.role).toBe("alert");
     await app.clock!.runFor(5_000);
     expect(app.texts(feedback)).toEqual(["devices-error-timeout"]);
@@ -515,20 +563,21 @@ if (host.params.devicesFixture) {
     expect(app.shows(feedback)).toBe(false);
   });
 
-  test("Paired rows identify directly, hide single-tracker unpair, and confirm sleep or shutdown by name", async () => {
+  test("Paired rows expose identify in menu, hide single-tracker unpair, and confirm sleep or shutdown by name", async () => {
     const app = await workspace();
-    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
-    expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }]);
     const menu = `id:devices-paired-more-${paired.persistentId}`;
+    await app.press(menu);
+    await app.press(pairedPluginAction("identify", paired.persistentId));
+    expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }]);
     await app.press(menu);
     expect(app.shows(`id:devices-paired-unpair-${paired.persistentId}`)).toBe(false);
     await app.keyboard.press("escape");
-    await app.waitUntil(() => !app.shows(`id:devices-paired-sleep-${paired.persistentId}`));
+    await app.waitUntil(() => !app.shows(pairedPluginAction("sleep", paired.persistentId)));
     for (const [action, warning, cmd] of [
       ["sleep", "devices-sleep-warning Left ankle", "enterWomSleep"],
       ["shutdown", "devices-shutdown-tracker-warning Left ankle", "shutdown"],
     ] as const) {
-      const button = `id:devices-paired-${action}-${paired.persistentId}`;
+      const button = pairedPluginAction(action, paired.persistentId);
       app.onDialog(() => "settings-profiles-cancel");
       const count = commands(app).length;
       expect(app.shows(button)).toBe(false);
@@ -706,10 +755,10 @@ if (host.params.devicesFixture) {
     for (const action of ["pair", "channel", "identify-all", "sleep-all", "shutdown-all"]) {
       expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
     }
+    expect(app.shows("id:slimenrf-rx-more-RX42")).toBe(false);
     await app.press("id:devices-more-RX42");
-    for (const action of ["reboot", "enterDfu", "relayDiagnostics", "clearAllPairings"]) {
-      expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
-    }
+    expect(app.shows(rxMaintAction("clearAllPairings"))).toBe(false);
+    expect(app.shows(rxMaintAction("reboot"))).toBe(false);
     await app.keyboard.press("escape");
     await update(app, { ...legacy, capabilities: {
       ...legacy.capabilities, family: "slimeNrfV3", pairing: "clearOnlyV3",
@@ -720,8 +769,8 @@ if (host.params.devicesFixture) {
     expect(app.shows("devices-remote-forwarded")).toBe(true);
     expect(app.shows("id:devices-pair-RX42")).toBe(false);
     await app.press("id:devices-more-RX42");
-    expect(app.shows("id:devices-clearAllPairings-RX42")).toBe(true);
-    expect(app.shows("id:devices-reboot-RX42")).toBe(false);
+    expect(app.shows(rxMaintAction("clearAllPairings"))).toBe(true);
+    expect(app.shows(rxMaintAction("reboot"))).toBe(false);
   });
 
   test("External trackers are read-only even when the source reports tracker controls", async () => {
@@ -895,15 +944,15 @@ if (host.params.devicesFixture) {
       expect(menu.x).toBeGreaterThan(details.x);
       expect(menu.y + menu.height / 2).toBe(details.y + details.height / 2);
       const card = app.layout("id:devices-receiver-RX42")!;
-      for (const id of ["paired-identify", "tracker-details", "paired-more"]) {
+      for (const id of ["tracker-details", "paired-more"]) {
         const button = app.layout(`id:devices-${id}-${paired.persistentId}`)!;
         expect(button.x).toBeGreaterThanOrEqual(card.x);
         expect(button.x + button.width).toBeLessThan(card.x + card.width);
         expect(button.height).toBeGreaterThanOrEqual(48);
       }
       await app.press(`id:devices-paired-more-${paired.persistentId}`);
-      for (const id of ["sleep", "shutdown"]) {
-        const button = app.layout(`id:devices-paired-${id}-${paired.persistentId}`)!;
+      for (const id of ["identify", "sleep", "shutdown"]) {
+        const button = app.layout(pairedPluginAction(id, paired.persistentId))!;
         expect(button.clipped).toBe(false);
         expect(button.height).toBeGreaterThanOrEqual(48);
       }
@@ -1557,13 +1606,14 @@ if (host.params.devicesFixture) {
 
     // Neither management-only paired tracker nor standalone Wi-Fi tracker may synthesize a key or show plugin actions.
     expect(app.shows(`id:devices-tracker-more-${wifiId}`)).toBe(false);
-    await app.press(`id:devices-paired-more-${paired.persistentId}`);
-    expect(app.shows("id:plugin-trk-any")).toBe(false);
+    expect(app.shows(`id:devices-paired-more-${paired.persistentId}`)).toBe(false);
     const seenBefore = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
     expect(seenBefore).toEqual([]);
 
     // Once a real engine TrackerSummary arrives, tracker plugin actions receive its exact key.
     await app.host.send("trackers", [live]);
+    await app.waitFor(`id:devices-paired-more-${paired.persistentId}`);
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
     await app.waitFor("id:plugin-trk-any");
     const seenAfter = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
     expect(seenAfter.length).toBeGreaterThan(0);
@@ -1596,8 +1646,8 @@ if (host.params.devicesFixture) {
     expect(seen.every((ctx) => ctx.key === null && ctx.persistentId === usbId && ctx.connected === true && ctx.capabilities?.link === "directUsb")).toBe(true);
 
     await app.press(`id:devices-tracker-more-${usbId}`);
-    await app.waitFor(`id:devices-plugin-tracker-dev.dangovr.slimenrf.meow-${usbId}`);
-    await app.press(`id:devices-plugin-tracker-dev.dangovr.slimenrf.meow-${usbId}`);
+    await app.waitFor(`id:devices-plugin-tracker-${SLIMENRF_EXTENSION_ID}.meow-${usbId}`);
+    await app.press(`id:devices-plugin-tracker-${SLIMENRF_EXTENSION_ID}.meow-${usbId}`);
     await app.waitUntil(() => commands(app).length === 1);
     expect(commands(app)[0]).toEqual({
       tracker: {
@@ -1728,14 +1778,185 @@ if (host.params.devicesFixture) {
     // Disable SlimeNRF extension: calibration tab disappears along with wired & paired calibrate actions.
     await app.host.send("slimeNrfEnabled", false);
     await app.waitUntil(() => !app.shows("id:devices-calibrate-USB-CAL"));
-    await app.press(`id:devices-paired-more-${paired.persistentId}`);
-    expect(app.shows(`id:devices-calibrate-${paired.persistentId}`)).toBe(false);
-    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+    expect(app.shows(`id:devices-paired-more-${paired.persistentId}`)).toBe(false);
 
     // Re-enable SlimeNRF extension: calibration actions reappear reactively.
     await app.host.send("slimeNrfEnabled", true);
     await app.waitFor("id:devices-calibrate-USB-CAL");
     await app.press(`id:devices-paired-more-${paired.persistentId}`);
-    await app.waitFor(`id:devices-calibrate-${paired.persistentId}`);
+    await app.waitFor(pairedPluginAction("calibrate", paired.persistentId));
+  });
+
+  test("DevicesOverviewTab hides all SlimeNRF remote controls when dev.dangovr.dangofbt.slimenrf is inactive", async () => {
+    const app = await workspace({ disableSlimeNrf: true });
+    await app.waitFor("Desk receiver");
+    expect(app.shows("id:devices-receiver-RX42")).toBe(true);
+    expect(app.shows("id:devices-pair-RX42")).toBe(true);
+    expect(app.shows(`id:devices-tracker-${paired.persistentId}`)).toBe(true);
+    expect(app.shows(`id:devices-tracker-details-${paired.persistentId}`)).toBe(true);
+    for (const selector of [
+      "id:slimenrf-rx-controls-RX42",
+      "id:devices-batch-commands-RX42",
+      "id:devices-identify-all-RX42",
+      "id:devices-sleep-all-RX42",
+      "id:devices-shutdown-all-RX42",
+      "id:devices-firmware-RX42",
+      "id:devices-more-RX42",
+      "id:slimenrf-rx-more-RX42",
+      "id:devices-channel-RX42",
+      `id:devices-paired-identify-${paired.persistentId}`,
+      `id:devices-paired-more-${paired.persistentId}`,
+      "id:devices-tab-calibration",
+    ]) {
+      expect(app.shows(selector)).toBe(false);
+    }
+    expect(app.shows("devices-batch-commands")).toBe(false);
+  });
+
+  test("ReceiverBatchCommandsDialog stays open and preserves selections across same-serial snapshot refreshes, closing on receiver removal or replacement", async () => {
+    const app = await workspace();
+    await app.host.send("trackers", [live, otherLive]);
+    await app.host.send("snapshot", { receivers: [receiver], trackers: [tracker, second], untrackedDevices: [] });
+    await app.waitFor("id:devices-batch-commands-RX42");
+
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+    await app.press(`id:batch-target-${other.persistentId}`);
+    await app.press("id:batch-test-mode-tps-50");
+    expect(app.accessibility(`id:batch-target-${other.persistentId}`)?.checked).toBe("false");
+    expect(app.accessibility("id:batch-test-mode-tps-50")?.selected).toBe(true);
+
+    // Same-serial snapshot refresh (channel + pairedSlotCount updated) must NOT close the dialog or lose drafts.
+    await app.host.send("snapshot", {
+      receivers: [{
+        ...receiver,
+        pairedSlotCount: 2,
+        channel: { ...receiver.channel, currentChannel: 44 },
+      }],
+      trackers: [tracker, second],
+      untrackedDevices: [],
+    });
+    await app.waitFor("id:devices-channel-badge-RX42");
+    expect(app.shows("id:receiver-batch-dialog")).toBe(true);
+    expect(app.accessibility(`id:batch-target-${other.persistentId}`)?.checked).toBe("false");
+    expect(app.accessibility("id:batch-test-mode-tps-50")?.selected).toBe(true);
+
+    // Removing or replacing the receiver closes the batch dialog cleanly.
+    await app.host.send("snapshot", {
+      receivers: [{ ...receiver, serial: "RX99" }],
+      trackers: [],
+      untrackedDevices: [],
+    });
+    await app.waitUntil(() => !app.shows("id:receiver-batch-dialog"));
+  });
+
+  test("wiredOnly SlimeNRF receiver preserves OpenDFU firmware navigation when dev.dangovr.dangofbt.slimenrf is disabled and avoids duplicate buttons when enabled", async () => {
+    const app = await workspace({ disableSlimeNrf: true });
+    const wiredOnlyRx: ReceiverManagementSnapshot = {
+      ...receiver,
+      capabilities: {
+        ...receiver.capabilities,
+        firmwareUpdate: { wiredOnly: { kind: "openDfu", reason: null } },
+      },
+    };
+    await update(app, wiredOnlyRx);
+    await app.waitFor("id:devices-firmware-RX42");
+    expect(app.shows("id:slimenrf-rx-controls-RX42")).toBe(false);
+    await app.press("id:devices-firmware-RX42");
+    expect(commands(app)).toEqual([{ firmware: "RX42" }]);
+
+    // Enabling Manager must NOT render a duplicate firmware button alongside host's wiredOnly button.
+    await app.host.send("slimeNrfEnabled", true);
+    await app.waitFor("id:slimenrf-rx-controls-RX42");
+    expect(app.texts().filter((text) => text === "firmware-update-title")).toEqual(["firmware-update-title"]);
+    await app.press("id:devices-firmware-RX42");
+    expect(commands(app)).toEqual([{ firmware: "RX42" }, { firmware: "RX42" }]);
+  });
+
+  test("hot-reloading dev.dangovr.dangofbt.slimenrf during an open batch dialog disposes the old dialog and keeps a single replacement panel", async () => {
+    const app = await workspace();
+    await app.waitFor("id:devices-batch-commands-RX42");
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+
+    await app.host.send("hotReloadSlimeNrf", true);
+    await app.waitUntil(() => !app.shows("id:receiver-batch-dialog"));
+    expect(app.shows("id:slimenrf-rx-controls-RX42")).toBe(true);
+    expect(app.texts().filter((text) => text === "devices-batch-commands")).toEqual(["devices-batch-commands"]);
+
+    // Replacement panel remains fully usable after hot-reload.
+    await app.press("id:devices-batch-commands-RX42");
+    await app.waitFor("id:receiver-batch-dialog");
+  });
+
+  test("hot-reloading dev.dangovr.dangofbt.slimenrf during receiver maintenance confirmation dispatches nothing and shows no false success feedback", async () => {
+    const app = await workspace({}, false, { clock: {} });
+    await app.waitFor("id:devices-more-RX42");
+
+    await app.press("id:devices-more-RX42");
+    await app.waitFor(rxMaintAction("clearAllPairings"));
+    app.onDialog(async () => {
+      await app.waitUntil(() => app.storage().hotReloaded === "true");
+      return "devices-clear-all";
+    });
+    await app.host.send("nextHotReloadSlimeNrf");
+    await app.press(rxMaintAction("clearAllPairings"));
+
+    expect(commands(app)).toEqual([]);
+    expect(app.shows("id:devices-feedback-RX42")).toBe(false);
+
+    // The newly registered replacement action still dispatches and reports success normally.
+    app.onDialog(() => "devices-clear-all");
+    await app.press("id:devices-more-RX42");
+    await app.press(rxMaintAction("clearAllPairings"));
+    expect(commands(app)).toEqual([{ receiver: { receiverSerial: "RX42", action: "clearAllPairings" } }]);
+    expect(app.texts("id:devices-feedback-RX42")).toEqual(["devices-command-sent devices-clear-all"]);
+  });
+
+  test("paired-row SlimeNRF Meow validates live wireless target and disables when tracker is sleeping or link-mismatched", async () => {
+    const app = await workspace();
+    const menu = `id:devices-paired-more-${paired.persistentId}`;
+    const meowBtn = `id:devices-plugin-tracker-${SLIMENRF_EXTENSION_ID}.meow-${paired.persistentId}`;
+    await app.waitFor(menu);
+
+    // Awake, matched wireless tracker enables Meow and dispatches verified target.
+    await app.press(menu);
+    await app.waitFor(meowBtn);
+    expect(app.enabled(meowBtn)).toBe(true);
+    await app.press(meowBtn);
+    await app.waitUntil(() => commands(app).length === 1);
+    expect(commands(app)[0]).toEqual({
+      tracker: {
+        target: tracker.target,
+        action: { custom: { namespace: "slimenrf", command: "meow", lease: "exclusiveControl" } },
+      },
+    });
+
+    // Sleeping wireless tracker disables Meow even though management snapshot still says online.
+    await app.host.send("trackers", [{ ...live, status: { kind: "Active", status: "Sleeping" } }]);
+    await app.press(menu);
+    await app.waitFor(meowBtn);
+    expect(app.enabled(meowBtn)).toBe(false);
+    await app.keyboard.press("escape");
+
+    // Link-mismatched wireless tracker (different RF address in management target vs live summary) also disables Meow.
+    await app.host.send("trackers", [live]);
+    await app.host.send("snapshot", {
+      receivers: [receiver],
+      trackers: [{
+        ...tracker,
+        target: {
+          wireless: {
+            ...paired,
+            receiverSerial: receiver.serial,
+            rfAddr: [0, 1, 2, 3, 171, 255],
+          },
+        },
+      }],
+      untrackedDevices: [],
+    });
+    await app.press(menu);
+    await app.waitFor(meowBtn);
+    expect(app.enabled(meowBtn)).toBe(false);
   });
 }

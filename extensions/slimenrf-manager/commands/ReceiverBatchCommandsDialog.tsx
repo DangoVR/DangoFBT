@@ -1,42 +1,167 @@
-import { cleanup, computed, effect, ErrorBoundary, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import {
-  executePluginMenuAction,
-  receiverMenuPluginActions,
-  summarizeReceiverCapabilities,
-  type PluginDongleContext,
-  type PluginReceiverMenuAction,
-} from "../../lib/plugins";
-import {
-  confirmReceiverPowerAction,
-  receiverMatchesDongleId,
-  resolveWirelessCommandTarget,
-  sameWirelessTarget,
-  supportsWirelessTrackerCommand,
-  type WirelessTarget,
-  type WirelessTrackerCommand,
-} from "../../lib/receiverCommands";
+  DEFAULT_SLIMENRF_PLUGIN_ID,
+  formatActionError,
+  typeSmStyle,
+  typeXsStyle,
+  type PluginTranslate,
+} from "../helpers";
 import type {
   CalibrationResetScope,
-  DeviceManagementController,
+  DangoFbtPluginApi,
+  DangoFbtPluginUi,
+  FrozenTrackerTarget,
   ReceiverManagementSnapshot,
+  RemoteTrackerCommands,
   TcalSetting,
   TrackerAction,
   TrackerManagementSnapshot,
-} from "../../store/deviceManagement";
-import { persistentTrackerId, type DeviceMetadata, type TrackerSummary, type Translate } from "../../store/types";
-import { AlertDialog, Badge, Button, CardDescription, Checkbox, Dialog, Icon, IconButton, isIconName, NumberInput, Tooltip } from "../../ui";
-import { formatActionError, trackerDisplayName } from "./deviceHelpers";
+} from "../host";
+
+export type WirelessTarget = Extract<FrozenTrackerTarget, { readonly wireless: unknown }>;
+export type WirelessTrackerCommand = keyof RemoteTrackerCommands | "enterWomSleep";
+export type ReceiverPowerAction = "enterWomSleep" | "shutdown";
+
+export interface ConfirmReceiverPowerActionOptions {
+  readonly ui: Pick<DangoFbtPluginUi, "AlertDialog">;
+  readonly t: PluginTranslate;
+  readonly action: ReceiverPowerAction;
+  readonly count: number;
+  readonly singleName?: string;
+  readonly receiverName?: string;
+}
+
+export function sameWirelessTarget(a: FrozenTrackerTarget, b: FrozenTrackerTarget): boolean {
+  if (!("wireless" in a) || !("wireless" in b)) return false;
+  const left = a.wireless;
+  const right = b.wireless;
+  return left.receiverSerial === right.receiverSerial
+    && left.slot === right.slot
+    && left.persistentId === right.persistentId
+    && left.rfAddr.length === right.rfAddr.length
+    && left.rfAddr.every((byte, i) => byte === right.rfAddr[i]);
+}
+
+export function supportsWirelessTrackerCommand(
+  rx: ReceiverManagementSnapshot,
+  tracker: TrackerManagementSnapshot,
+  command: WirelessTrackerCommand,
+): boolean {
+  const remote = rx.capabilities.remoteTrackerCommands;
+  const caps = tracker.capabilities;
+  switch (command) {
+    case "enterWomSleep":
+    case "womSleep":
+      return remote.womSleep && caps.power.womSleep;
+    case "womTimeout":
+      return remote.womTimeout && caps.power.womTimeout;
+    case "shutdown":
+      return remote.shutdown && caps.power.shutdown;
+    case "reboot":
+      return remote.reboot && caps.power.reboot;
+    case "identify":
+      return remote.identify && caps.identify;
+    case "unpair":
+      return remote.unpair && caps.unpair;
+    case "scanImu":
+      return remote.scanImu && caps.scanImu;
+    case "fusionReset":
+      return remote.fusionReset && caps.resets.fusion;
+    case "calZro":
+      return remote.calZro && caps.calibrations.zro === "available";
+    case "calAccel":
+      return remote.calAccel && caps.calibrations.accel18pose === "available";
+    case "calGyroSens":
+      return remote.calGyroSens
+        && (caps.calibrations.gyroSensAuto === "available" || caps.calibrations.gyroSensManual === "available");
+    case "magToggle":
+      return remote.magToggle && caps.calibrations.magToggle === "available";
+    case "magCal":
+      return remote.magCal && caps.calibrations.magCal === "available";
+    case "magAuto":
+      return remote.magAuto && caps.calibrations.magOnline === "available";
+    case "tcalSettings":
+      return remote.tcalSettings && caps.calibrations.tcalSettings === "available";
+    case "tcalHeat":
+      return remote.tcalHeat && caps.calibrations.tcalHeat === "available";
+    case "resetScopes":
+      return remote.resetScopes
+        && (caps.resets.zro || caps.resets.acc || caps.resets.bat || caps.resets.mag || caps.resets.tcal);
+    case "enterDfuUf2":
+      return remote.enterDfuUf2 && caps.enterDfu.uf2;
+    case "enterDfuBle":
+      return remote.enterDfuBle && caps.enterDfu.ble;
+    case "testMode":
+      return remote.testMode && caps.debug.testMode;
+    case "tdma":
+      return remote.tdma && caps.debug.tdma;
+    case "meow":
+      return remote.meow && caps.debug.meow;
+  }
+}
+
+export function resolveLiveWirelessTarget(
+  host: DangoFbtPluginApi,
+  rx: ReceiverManagementSnapshot | undefined,
+  tracker: TrackerManagementSnapshot | undefined,
+  command?: WirelessTrackerCommand,
+): WirelessTarget | undefined {
+  if (!rx?.online || !tracker?.online) return undefined;
+  if (command && !supportsWirelessTrackerCommand(rx, tracker, command)) return undefined;
+  const resolved = host.devices.resolveWirelessTrackerTarget?.(rx.serial, tracker.persistentId);
+  return resolved && "wireless" in resolved ? resolved : undefined;
+}
+
+function powerWarningText(options: ConfirmReceiverPowerActionOptions): string {
+  const { t, action, count, singleName, receiverName } = options;
+  if (action === "enterWomSleep") {
+    if (receiverName) {
+      return count === 1 && singleName
+        ? t("devices-receiver-sleep-one-warning", { receiver: receiverName, name: singleName })
+        : t("devices-receiver-sleep-all-warning", { receiver: receiverName, count });
+    }
+    return count === 1 && singleName
+      ? t("devices-sleep-warning", { name: singleName })
+      : t("devices-sleep-all-warning", { count });
+  }
+  if (receiverName) {
+    return count === 1 && singleName
+      ? t("devices-receiver-shutdown-one-warning", { receiver: receiverName, name: singleName })
+      : t("devices-receiver-shutdown-all-warning", { receiver: receiverName, count });
+  }
+  if (count === 1) {
+    return singleName
+      ? t("devices-shutdown-tracker-warning", { name: singleName })
+      : t("devices-shutdown-warning");
+  }
+  return t("devices-shutdown-all-warning", { count });
+}
+
+export async function confirmReceiverPowerAction(
+  options: ConfirmReceiverPowerActionOptions,
+): Promise<boolean> {
+  const { ui, t, action } = options;
+  const label = t(action === "shutdown" ? "devices-shutdown" : "devices-sleep");
+  const choice = await ui.AlertDialog.show({
+    title: label,
+    description: powerWarningText(options),
+    actions: [
+      { id: "cancel", label: t("settings-profiles-cancel"), role: "cancel" },
+      { id: action, label, role: action === "shutdown" ? "destructive" : "default" },
+    ],
+    closeOnEscape: true,
+  });
+  return choice.action === action;
+}
 
 export interface ReceiverBatchCommandsDialogProps {
   open: boolean;
   onClose: () => void;
   receiver: ReceiverManagementSnapshot | undefined;
   receiverName: string;
-  trackers: readonly TrackerManagementSnapshot[];
-  overviewTrackers?: readonly TrackerSummary[];
-  metadata?: DeviceMetadata;
-  controller: DeviceManagementController;
-  t: Translate;
+  host: DangoFbtPluginApi;
+  pluginId?: string;
+  isExtensionDisposed?: () => boolean;
 }
 
 interface BatchTrackerEntry {
@@ -75,11 +200,9 @@ export function ReceiverBatchCommandsDialog(props: ReceiverBatchCommandsDialogPr
         <ReceiverBatchCommandsBody
           receiver={rx()}
           receiverName={props.receiverName}
-          trackers={props.trackers}
-          overviewTrackers={props.overviewTrackers}
-          metadata={props.metadata}
-          controller={props.controller}
-          t={props.t}
+          host={props.host}
+          pluginId={props.pluginId ?? DEFAULT_SLIMENRF_PLUGIN_ID}
+          isExtensionDisposed={props.isExtensionDisposed}
           onClose={props.onClose}
         />
       )}
@@ -90,18 +213,29 @@ export function ReceiverBatchCommandsDialog(props: ReceiverBatchCommandsDialogPr
 interface ReceiverBatchCommandsBodyProps {
   receiver: ReceiverManagementSnapshot;
   receiverName: string;
-  trackers: readonly TrackerManagementSnapshot[];
-  overviewTrackers?: readonly TrackerSummary[];
-  metadata?: DeviceMetadata;
-  controller: DeviceManagementController;
-  t: Translate;
+  host: DangoFbtPluginApi;
+  pluginId: string;
+  isExtensionDisposed?: () => boolean;
   onClose: () => void;
 }
 
 function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
+  const {
+    AlertDialog,
+    Badge,
+    Button,
+    CardDescription,
+    Checkbox,
+    Dialog,
+    Icon,
+    IconButton,
+    NumberInput,
+    Tooltip,
+  } = props.host.ui;
+
   const rx = () => props.receiver;
   const remote = () => rx().capabilities.remoteTrackerCommands;
-  const t: Translate = (key, args) => props.t(key, args);
+  const t: PluginTranslate = (key, args) => props.host.i18n.t(key, args);
 
   const allSelected = signal(true);
   const customSelectedIds = signal<readonly string[]>([]);
@@ -114,33 +248,26 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   let mounted = true;
   cleanup(() => { mounted = false; });
 
-  const busy = () => pending() !== null || props.controller.busy();
-
-  const summaries = computed(() => {
-    const map = new Map<string, TrackerSummary>();
-    const currentRx = rx();
-    for (const row of props.overviewTrackers ?? []) {
-      if (row.dongleId != null && !receiverMatchesDongleId(currentRx, row.dongleId)) continue;
-      const id = persistentTrackerId(row);
-      if (id) map.set(id, row);
-    }
-    return map;
-  });
+  const busy = () => pending() !== null || props.host.devices.busy();
 
   const pairedEntries = computed<readonly BatchTrackerEntry[]>(() => {
     const currentRx = rx();
+    const trackers = props.host.devices.snapshot()?.trackers ?? [];
     const list: BatchTrackerEntry[] = [];
-    for (const tracker of props.trackers) {
+    for (const tracker of trackers) {
       const link = tracker.capabilities.link;
-      if (link === "external" || !("wirelessViaReceiver" in link) || link.wirelessViaReceiver.receiverSerial !== currentRx.serial) {
+      if (
+        link === "external"
+        || !("wirelessViaReceiver" in link)
+        || link.wirelessViaReceiver.receiverSerial !== currentRx.serial
+      ) {
         continue;
       }
-      const summary = summaries().get(tracker.persistentId);
-      const target = resolveWirelessCommandTarget(currentRx, tracker, summary);
+      const target = resolveLiveWirelessTarget(props.host, currentRx, tracker);
       list.push({
         tracker,
         persistentId: tracker.persistentId,
-        name: trackerDisplayName(tracker, summary ? [summary] : undefined, props.metadata),
+        name: props.host.devices.trackerDisplayName(tracker.persistentId),
         slot: link.wirelessViaReceiver.slot,
         target,
       });
@@ -152,7 +279,9 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   const onlineEntries = computed<readonly ReadyBatchEntry[]>(() =>
     pairedEntries().filter((entry): entry is ReadyBatchEntry => entry.target !== undefined),
   );
-  const offlineEntries = computed(() => pairedEntries().filter((entry) => entry.target === undefined));
+  const offlineEntries = computed(() =>
+    pairedEntries().filter((entry) => entry.target === undefined),
+  );
 
   effect(() => {
     const onlineIds = new Set(onlineEntries().map((entry) => entry.persistentId));
@@ -206,22 +335,27 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   ): readonly ReadyBatchEntry[] {
     const currentRx = rx();
     if (!currentRx.online) return [];
-    const entries = selectedEntries().filter((entry) => supportsWirelessTrackerCommand(currentRx, entry.tracker, command));
+    const entries = selectedEntries().filter((entry) =>
+      supportsWirelessTrackerCommand(currentRx, entry.tracker, command),
+    );
     return filter ? entries.filter(filter) : entries;
   }
 
   function verifyLiveTargets(
-    controller: DeviceManagementController,
     frozen: readonly WirelessTarget[],
     command: WirelessTrackerCommand,
     filter?: (entry: ReadyBatchEntry) => boolean,
   ): boolean {
-    if (controller !== props.controller || !rx().online) return false;
+    if (!rx().online) return false;
     const live = eligibleEntries(command, filter).map((entry) => entry.target);
     return frozen.every((target) => live.some((candidate) => sameWirelessTarget(target, candidate)));
   }
 
-  async function confirmDialog(title: string, description: string, destructive: boolean): Promise<boolean> {
+  async function confirmDialog(
+    title: string,
+    description: string,
+    destructive: boolean,
+  ): Promise<boolean> {
     const choice = await AlertDialog.show({
       title,
       description,
@@ -246,18 +380,30 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
     const entries = eligibleEntries(options.command, options.filter);
     if (!entries.length) return;
     const frozen = entries.map((entry) => entry.target);
-    const controller = props.controller;
+    const devices = props.host.devices;
+    const receiverSerial = rx().serial;
     pending.set(options.id);
     feedback.set(null);
     try {
       if (options.confirm) {
         const confirmed = await options.confirm(entries);
-        if (!confirmed || !mounted) return;
-        if (!verifyLiveTargets(controller, frozen, options.command, options.filter)) {
+        if (!confirmed || !mounted || props.isExtensionDisposed?.() || props.host.isExtensionActive?.(props.pluginId) === false) {
+          return;
+        }
+        if (
+          devices !== props.host.devices
+          || receiverSerial !== rx().serial
+          || !verifyLiveTargets(frozen, options.command, options.filter)
+        ) {
           throw new Error("targetChanged");
         }
       }
-      const results = await controller.executeBatchActions(frozen, options.action);
+      if (props.isExtensionDisposed?.() || props.host.isExtensionActive?.(props.pluginId) === false) {
+        return;
+      }
+      const results = await devices.executeBatchTrackerActions(frozen, options.action, {
+        pluginId: props.pluginId,
+      });
       if (!mounted) return;
       let okCount = 0;
       const errors: string[] = [];
@@ -266,7 +412,9 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
           okCount += 1;
         } else {
           const entry = entries[index];
-          errors.push(`${entry ? entry.name : frozen[index]?.wireless.persistentId}: ${formatActionError(result.Err, t)}`);
+          errors.push(
+            `${entry ? entry.name : frozen[index]?.wireless.persistentId}: ${formatActionError(result.Err, t)}`,
+          );
         }
       });
       if (errors.length === 0) {
@@ -306,15 +454,18 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
     const actionLabel = t(enabled ? "devices-test-mode-enable" : "devices-test-mode-disable");
     const id = enabled ? "testMode-on" : "testMode-off";
     if (allSelected()) {
-      const controller = props.controller;
+      if (props.isExtensionDisposed?.() || props.host.isExtensionActive?.(props.pluginId) === false) return;
+      const devices = props.host.devices;
       const receiverSerial = rx().serial;
       pending.set(id);
       feedback.set(null);
       try {
         if (!rx().online || !remote().testMode) throw new Error("targetChanged");
-        await controller.executeAction({
-          receiver: { receiverSerial, action: { setAllTestMode: { enabled, tps } } },
-        });
+        await devices.executeReceiverAction(
+          receiverSerial,
+          { setAllTestMode: { enabled, tps } },
+          { pluginId: props.pluginId },
+        );
         if (mounted) {
           feedback.set({ kind: "ok", text: t("devices-batch-test-all-sent", { action: actionLabel }) });
         }
@@ -333,57 +484,25 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
     });
   }
 
-  const hasPowerSection = () => remote().womSleep || remote().shutdown || remote().reboot || remote().womTimeout;
+  const hasPowerSection = () =>
+    remote().womSleep || remote().shutdown || remote().reboot || remote().womTimeout;
   const hasDebugSection = () =>
     remote().testMode || remote().identify || remote().meow || remote().scanImu || remote().fusionReset || remote().tdma;
-  const hasQuickActions = () => remote().identify || remote().meow || remote().scanImu || remote().fusionReset;
-  const hasSettingsSection = () => remote().magToggle || remote().magAuto || remote().tcalSettings;
-  const hasMaintenanceSection = () => remote().resetScopes || remote().enterDfuUf2 || remote().enterDfuBle;
-
-  const receiverPluginContext = computed<PluginDongleContext>(() => {
-    const current = rx();
-    const info = props.metadata?.dongles[current.dongleId ?? current.serial]
-      ?? props.metadata?.dongles[current.serial];
-    return {
-      id: current.dongleId ?? current.serial,
-      connected: current.online,
-      manufacturer: info?.manufacturer ?? undefined,
-      model: info?.model?.trim() || undefined,
-      board: info?.board?.trim() || undefined,
-      capabilities: summarizeReceiverCapabilities(current.capabilities),
-    };
-  });
-  const matchedPluginReceiverActions = computed(() => {
-    const ctx = receiverPluginContext();
-    return receiverMenuPluginActions().filter((action) => {
-      if (!action.matches) return true;
-      try {
-        return action.matches(ctx);
-      } catch {
-        return false;
-      }
-    });
-  });
-
-  async function runPluginReceiverAction(action: PluginReceiverMenuAction) {
-    if (busy()) return;
-    pending.set(`plugin:${action.id}`);
-    feedback.set(null);
-    try {
-      await executePluginMenuAction(action, receiverPluginContext(), t("settings-profiles-cancel"));
-    } catch (cause) {
-      if (mounted) feedback.set({ kind: "error", text: formatActionError(cause, t) });
-    } finally {
-      if (mounted) pending.set(null);
-    }
-  }
+  const hasQuickActions = () =>
+    remote().identify || remote().meow || remote().scanImu || remote().fusionReset;
+  const hasSettingsSection = () =>
+    remote().magToggle || remote().magAuto || remote().tcalSettings;
+  const hasMaintenanceSection = () =>
+    remote().resetScopes || remote().enterDfuUf2 || remote().enterDfuBle;
 
   const magToggleEligible = computed(() => eligibleEntries("magToggle"));
   const magAutoEligible = computed(() => eligibleEntries("magAuto"));
   const resetEligibleEntries = computed<readonly ReadyBatchEntry[]>(() => {
     const scopes = selectedScopes();
     if (!scopes.length) return [];
-    return eligibleEntries("resetScopes", (entry) => scopes.every((scope) => entry.tracker.capabilities.resets[scope]));
+    return eligibleEntries("resetScopes", (entry) =>
+      scopes.every((scope) => entry.tracker.capabilities.resets[scope]),
+    );
   });
   const testModeCanEnable = () =>
     !busy() && rx().online && validTestTps() && (allSelected() || eligibleEntries("testMode").length > 0);
@@ -402,7 +521,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
     >
       <View class="gap-1">
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">
+          <Text role="header" class="text-lg font-semibold text-foreground">
             {t("devices-batch-commands")}
           </Text>
           <Badge
@@ -410,7 +529,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
             label={t(rx().online ? "dongle-status-connected" : "dongle-status-disconnected")}
           />
         </View>
-        <Text class="text-(length:--type-sm) text-muted-foreground">{props.receiverName}</Text>
+        <Text class="text-muted-foreground" style={typeSmStyle()}>{props.receiverName}</Text>
       </View>
 
       <Scroll class="min-h-0 shrink">
@@ -512,6 +631,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                         action: "enterWomSleep",
                         actionLabel: t("devices-sleep"),
                         confirm: (entries) => confirmReceiverPowerAction({
+                          ui: props.host.ui,
                           t,
                           action: "enterWomSleep",
                           count: entries.length,
@@ -537,6 +657,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                         action: "shutdown",
                         actionLabel: t("devices-shutdown"),
                         confirm: (entries) => confirmReceiverPowerAction({
+                          ui: props.host.ui,
                           t,
                           action: "shutdown",
                           count: entries.length,
@@ -574,7 +695,9 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
               </If>
               <If when={remote().womTimeout}>
                 <View class="gap-2 border-t border-border pt-2">
-                  <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-wom-minutes")}</Text>
+                  <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                    {t("devices-wom-minutes")}
+                  </Text>
                   <View class={rowWrap}>
                     <NumberInput
                       testID="batch-wom-minutes"
@@ -636,11 +759,15 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
               <If when={remote().testMode}>
                 <View class="gap-2">
                   <View class="gap-0.5">
-                    <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-test-mode")}</Text>
+                    <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                      {t("devices-test-mode")}
+                    </Text>
                     <CardDescription>{t("devices-test-mode-hint")}</CardDescription>
                   </View>
                   <View class="gap-1.5">
-                    <Text class="text-(length:--type-xs) text-muted-foreground">{t("devices-test-mode-tps")}</Text>
+                    <Text class="text-muted-foreground" style={typeXsStyle()}>
+                      {t("devices-test-mode-tps")}
+                    </Text>
                     <View class={rowWrap}>
                       <NumberInput
                         testID="batch-test-mode-tps"
@@ -783,7 +910,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
 
               <If when={remote().tdma}>
                 <View class={`${rowWrap}${remote().testMode || hasQuickActions() ? " border-t border-border pt-2" : ""}`}>
-                  <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">
+                  <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
                     {t("devices-tdma")}
                   </Text>
                   <View class="flex-row gap-1">
@@ -834,7 +961,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
               <If when={remote().magToggle}>
                 <View class="gap-1">
                   <View class={rowWrap}>
-                    <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">
+                    <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
                       {t("devices-cal-mag-toggle")}
                     </Text>
                     <View class="flex-row gap-1">
@@ -881,7 +1008,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
               <If when={remote().magAuto}>
                 <View class="gap-1">
                   <View class={rowWrap}>
-                    <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">
+                    <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
                       {t("devices-cal-mag-auto")}
                     </Text>
                     <View class="flex-row gap-1">
@@ -929,7 +1056,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                 <Each of={TCAL_SETTINGS} key={(item) => item.setting}>
                   {(item) => (
                     <View class={rowWrap}>
-                      <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">
+                      <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
                         {t(item().labelKey)}
                       </Text>
                       <View class="flex-row gap-1">
@@ -977,7 +1104,9 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
 
               <If when={remote().resetScopes}>
                 <View class="gap-2">
-                  <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-cal-reset")}</Text>
+                  <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                    {t("devices-cal-reset")}
+                  </Text>
                   <View class={rowWrap}>
                     <Each of={RESET_SCOPES}>
                       {(scope) => (
@@ -996,7 +1125,13 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                       )}
                     </Each>
                   </View>
-                  <If when={selectedScopes().includes("mag") && selectedEntries().length > 0 && resetEligibleEntries().length < selectedEntries().length}>
+                  <If
+                    when={
+                      selectedScopes().includes("mag")
+                      && selectedEntries().length > 0
+                      && resetEligibleEntries().length < selectedEntries().length
+                    }
+                  >
                     <CardDescription testID="batch-reset-mag-eligible">
                       {t("devices-batch-mag-eligible", { count: resetEligibleEntries().length })}
                     </CardDescription>
@@ -1088,56 +1223,6 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
               </If>
             </View>
           </If>
-
-          <If when={matchedPluginReceiverActions().length > 0}>
-            <View class={sectionClass} testID="batch-plugin-actions">
-              <View class={rowWrap}>
-                <Each of={matchedPluginReceiverActions()} key={(action) => action.id}>
-                  {(action) => (
-                    <View>
-                      <ErrorBoundary
-                        fallback={(error) => (
-                          <Text class="text-(length:--type-xs) text-destructive">
-                            {t("settings-plugins-panel_error", { error: String(error) })}
-                          </Text>
-                        )}
-                      >
-                        {() => {
-                          try {
-                            const item = action();
-                            const ctx = receiverPluginContext();
-                            const label = typeof item.label === "function" ? item.label() : item.label;
-                            const isDisabled = busy() || Boolean(item.disabled?.(ctx));
-                            const icon = item.icon && isIconName(item.icon) ? item.icon : undefined;
-                            const destructive = item.tone === "destructive" || item.destructive === true;
-                            return (
-                              <Button
-                                class={touch}
-                                size="sm"
-                                variant={destructive ? "destructive" : "secondary"}
-                                icon={icon}
-                                testID={item.testID ?? `batch-plugin-rx-${item.id}`}
-                                label={label}
-                                busy={pending() === `plugin:${item.id}`}
-                                disabled={isDisabled}
-                                onPress={() => { void runPluginReceiverAction(item); }}
-                              />
-                            );
-                          } catch (error) {
-                            return (
-                              <Text class="text-(length:--type-xs) text-destructive">
-                                {t("settings-plugins-panel_error", { error: String(error) })}
-                              </Text>
-                            );
-                          }
-                        }}
-                      </ErrorBoundary>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </If>
         </View>
       </Scroll>
 
@@ -1151,7 +1236,8 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
             <Text
               testID="batch-feedback"
               role={notice().kind === "error" ? "alert" : undefined}
-              class={`min-w-0 flex-1 text-(length:--type-sm) ${notice().kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+              class={`min-w-0 flex-1 ${notice().kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+              style={typeSmStyle()}
             >
               {notice().text}
             </Text>

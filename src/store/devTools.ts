@@ -204,6 +204,8 @@ export interface DevToolsBridge {
 
 export interface DevToolsController extends DevToolsBridge {
   hidLog(): HidLogSnapshot | null;
+  hidRecordingPending?(): boolean;
+  hidRecordingActive?(): boolean;
   rawCaptureSources(): readonly RawCaptureSource[];
   rawCapture(): RawCapturePreview | null;
   capturePending(): boolean;
@@ -222,10 +224,13 @@ export interface DevToolsController extends DevToolsBridge {
   drift(): VqfDrift | null;
   busy(): boolean;
   error(): string | null;
+  stopActiveCaptures?(): Promise<void>;
 }
 
 export function createDevToolsController(bridge: DevToolsBridge): DevToolsController {
   const hidLog = signal<HidLogSnapshot | null>(null);
+  const hidRecordingActive = signal(false);
+  const hidRecordingPending = signal(false);
   const sources = signal<readonly RawCaptureSource[]>([]);
   const capture = signal<RawCapturePreview | null>(null);
   const captureStartedAtMs = signal<number | null>(null);
@@ -244,13 +249,18 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
   const error = signal<string | null>(null);
   let pending = 0;
   let vqfDraftRevision = 0;
+  let pendingHidStart: Promise<void> | null = null;
+  let pendingHidStop: Promise<HidLogStats> | null = null;
+  let pendingRawStart: Promise<RawCapturePreview> | null = null;
+  let pendingRawStop: Promise<RawCaptureSummary> | null = null;
+  let activeShutdownPromise: Promise<void> | null = null;
   let pendingVqfLoad: {
     readonly draftRevisionAtStart: number;
     readonly draftAtStart: VqfSettings | null;
     readonly emptyParamAtStart: keyof VqfParams | null;
     active: boolean;
   } | null = null;
-  const latest = { log: 0, sources: 0, capture: 0, replay: 0, chart: 0, drift: 0, file: 0 };
+  const latest = { log: 0, hidRecord: 0, sources: 0, capture: 0, replay: 0, chart: 0, drift: 0, file: 0 };
 
   async function request<T>(key: keyof typeof latest, run: () => Promise<T>, apply?: (value: T) => void,
     failed?: () => void): Promise<T> {
@@ -287,6 +297,124 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
   function recording(active: boolean) {
     const log = hidLog();
     if (log) hidLog.set({ ...log, recording: active });
+  }
+
+  function isRawCaptureActive(): boolean {
+    return capture() !== null
+      || (captureStartedAtMs() !== null && captureEndedAtMs() === null);
+  }
+
+  function stopHidLogRecordingImpl(): Promise<HidLogStats> {
+    if (pendingHidStop) return pendingHidStop;
+    const run = (async () => {
+      try {
+        return await request("hidRecord", () => bridge.stopHidLogRecording());
+      } finally {
+        latest.log++;
+        hidRecordingActive.set(false);
+        recording(false);
+      }
+    })();
+    const tracked = run.finally(() => {
+      if (pendingHidStop === tracked) pendingHidStop = null;
+    });
+    pendingHidStop = tracked;
+    return tracked;
+  }
+
+  function stopRawCaptureImpl(): Promise<RawCaptureSummary> {
+    if (capturePending()) return Promise.reject(new Error("Raw capture command in progress"));
+    const run = captureCommand(async () => {
+      try {
+        return await bridge.stopRawCapture();
+      } finally {
+        capture.set(null);
+        captureStartedAtMs.set(null);
+        captureEndedAtMs.set(null);
+      }
+    }, value => summary.set(value));
+    const tracked = run.finally(() => {
+      if (pendingRawStop === tracked) pendingRawStop = null;
+    });
+    pendingRawStop = tracked;
+    return tracked;
+  }
+
+  function stopActiveCaptures(): Promise<void> {
+    if (activeShutdownPromise) return activeShutdownPromise;
+    const run = (async () => {
+      const failures: string[] = [];
+      let hidStopAttempted = false;
+      let rawStopAttempted = false;
+      for (let pass = 0; pass < 4; pass++) {
+        const hidStartToAwait = pendingHidStart;
+        const rawStartToAwait = pendingRawStart;
+        const needHid = !hidStopAttempted
+          && (hidStartToAwait !== null || pendingHidStop !== null || hidRecordingActive() || hidLog()?.recording === true);
+        const needRaw = !rawStopAttempted
+          && (rawStartToAwait !== null || pendingRawStop !== null || isRawCaptureActive());
+        if (!needHid && !needRaw) break;
+
+        const tasks: Promise<void>[] = [];
+        if (needHid) {
+          tasks.push((async () => {
+            if (hidStartToAwait) {
+              try {
+                await hidStartToAwait;
+              } catch {
+                // Failed start leaves no active HID recording to stop.
+              }
+            }
+            if (pendingHidStop) {
+              hidStopAttempted = true;
+              await pendingHidStop;
+              return;
+            }
+            if (hidRecordingActive() || hidLog()?.recording === true) {
+              hidStopAttempted = true;
+              await stopHidLogRecordingImpl();
+            }
+          })());
+        }
+        if (needRaw) {
+          tasks.push((async () => {
+            if (rawStartToAwait) {
+              try {
+                await rawStartToAwait;
+              } catch {
+                // Failed start leaves no active raw capture to stop.
+              }
+            }
+            if (pendingRawStop) {
+              rawStopAttempted = true;
+              await pendingRawStop;
+              return;
+            }
+            if (isRawCaptureActive()) {
+              rawStopAttempted = true;
+              await stopRawCaptureImpl();
+            }
+          })());
+        }
+
+        const results = await Promise.allSettled(tasks);
+        for (const res of results) {
+          if (res.status === "rejected") {
+            failures.push(res.reason instanceof Error ? res.reason.message : String(res.reason));
+          }
+        }
+      }
+      if (failures.length > 0) {
+        const combined = failures.join("; ");
+        error.set(combined);
+        throw new Error(combined);
+      }
+    })();
+    const tracked = run.finally(() => {
+      if (activeShutdownPromise === tracked) activeShutdownPromise = null;
+    });
+    activeShutdownPromise = tracked;
+    return tracked;
   }
 
   function updateReplay(
@@ -344,6 +472,8 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
 
   return {
     hidLog: () => hidLog(),
+    hidRecordingPending: () => hidRecordingPending(),
+    hidRecordingActive: () => hidRecordingActive(),
     rawCaptureSources: () => sources(),
     rawCapture: () => capture(),
     capturePending: () => capturePending(),
@@ -365,25 +495,44 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
     drift: () => drift(),
     busy: () => busy(),
     error: () => error(),
-    queryHidLog: filter => request("log", () => bridge.queryHidLog(filter), value => hidLog.set(value)),
+    stopActiveCaptures,
+    queryHidLog: filter => request("log", () => bridge.queryHidLog(filter), value => {
+      hidLog.set(value);
+      hidRecordingActive.set(value.recording);
+    }),
     exportHidLogRecent: path => request("file", () => bridge.exportHidLogRecent(path)),
-    startHidLogRecording: path => request("log", () => bridge.startHidLogRecording(path), () => recording(true)),
-    stopHidLogRecording: async () => {
-      try {
-        return await request("log", () => bridge.stopHidLogRecording());
-      } finally {
-        latest.log++;
-        recording(false);
-      }
+    startHidLogRecording: path => {
+      hidRecordingPending.set(true);
+      const run = request("hidRecord", () => bridge.startHidLogRecording(path), () => {
+        hidRecordingActive.set(true);
+        recording(true);
+      });
+      const tracked = run.finally(() => {
+        if (pendingHidStart === tracked) {
+          pendingHidStart = null;
+          hidRecordingPending.set(false);
+        }
+      });
+      pendingHidStart = tracked;
+      return tracked;
     },
+    stopHidLogRecording: stopHidLogRecordingImpl,
     listRawCaptureSources: () => request("sources", () => bridge.listRawCaptureSources(),
       value => sources.set(value), () => sources.set([])),
-    startRawCapture: (source, target, path) => captureCommand(() => bridge.startRawCapture(source, target, path), value => {
-      summary.set(null);
-      capture.set(value);
-      captureStartedAtMs.set(value.error ? null : Date.now());
-      captureEndedAtMs.set(null);
-    }),
+    startRawCapture: (source, target, path) => {
+      if (capturePending()) return Promise.reject(new Error("Raw capture command in progress"));
+      const run = captureCommand(() => bridge.startRawCapture(source, target, path), value => {
+        summary.set(null);
+        capture.set(value);
+        captureStartedAtMs.set(value.error ? null : Date.now());
+        captureEndedAtMs.set(null);
+      });
+      const tracked = run.finally(() => {
+        if (pendingRawStart === tracked) pendingRawStart = null;
+      });
+      pendingRawStart = tracked;
+      return tracked;
+    },
     pollRawCapture: () => capturePending()
       ? Promise.reject(new Error("Raw capture command in progress"))
       : request("capture", () => bridge.pollRawCapture(), value => {
@@ -397,15 +546,7 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
             captureEndedAtMs.set(null);
           }
         }),
-    stopRawCapture: () => captureCommand(async () => {
-      try {
-        return await bridge.stopRawCapture();
-      } finally {
-        capture.set(null);
-        captureStartedAtMs.set(null);
-        captureEndedAtMs.set(null);
-      }
-    }, value => summary.set(value)),
+    stopRawCapture: stopRawCaptureImpl,
     loadVqfRecording: path => {
       const loadTxn = {
         draftRevisionAtStart: vqfDraftRevision,

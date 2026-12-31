@@ -1316,8 +1316,7 @@ jobs:
           nsh certify \
             --root "$eph_dir/ext-root.secret" \
             --key "$eph_dir/ext-rel.pub" \
-            --apps dev.dangovr.slimenrf \
-            --apps 'dev.dangovr.slimenrf.*' \
+            --apps 'dev.dangovr.dangofbt.*' \
             -o "$eph_dir/ext-rel.cert"
 
           scripts/build-extensions.sh \
@@ -1508,7 +1507,7 @@ jobs:
                 throw "Unexpected entry in dist-extensions-unsigned: $($entry.Name)"
               }
               $stem = $entry.Name.Substring(0, $entry.Name.Length - 7)
-              if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+              if ($stem -cnotmatch '^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
                 throw "Invalid extension package filename: $($entry.Name)"
               }
               $extOut = Join-Path $signedDir $entry.Name
@@ -1658,7 +1657,7 @@ jobs:
                 throw "Unexpected file in signed extensions directory: $($extFile.Name)"
               }
               $stem = $extFile.Name.Substring(0, $extFile.Name.Length - 7)
-              if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+              if ($stem -cnotmatch '^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
                 throw "Invalid signed extension filename: $($extFile.Name)"
               }
               $magic = New-Object byte[] 4
@@ -2046,7 +2045,7 @@ jobs:
           import re, sys
           name = sys.argv[1]
           stem = name[:-7] if name.endswith(".nshpkg") else ""
-          if not re.fullmatch(r"dev\.dangovr\.[A-Za-z0-9._-]+", stem) or ".." in stem or stem.endswith("."):
+          if not re.fullmatch(r"dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+", stem) or ".." in stem or stem.endswith("."):
               raise SystemExit(f"invalid extension filename: {name}")
           PY
             ext_out="${ext_out_dir}/${ext_name}"
@@ -2673,7 +2672,7 @@ jobs:
           import copy, gzip, io, json, os, re, stat, sys, tarfile, tempfile
           from pathlib import Path
 
-          STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+          STEM_RE = re.compile(r"^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$")
           tar_path = Path(sys.argv[1])
           ext_dir = Path(sys.argv[2])
           if not ext_dir.is_dir() or ext_dir.is_symlink():
@@ -2801,7 +2800,7 @@ jobs:
           import os, re, shutil, stat, sys
           from pathlib import Path
 
-          STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+          STEM_RE = re.compile(r"^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$")
           src_dir = Path(sys.argv[1])
           dest_dir = Path(sys.argv[2])
           if not src_dir.is_dir() or src_dir.is_symlink():

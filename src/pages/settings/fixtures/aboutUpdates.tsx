@@ -194,7 +194,7 @@ function AboutUpdatesFixture() {
         packageRestartCount.set(packageRestartCount() + 1);
       },
       installedExtensions: () => [
-        { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+        { id: "dev.dangovr.dangofbt.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
       ],
       checkForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: "Extension fix", size: 48_000 }),
       downloadExtension: async () => {},

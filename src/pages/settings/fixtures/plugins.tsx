@@ -2,24 +2,128 @@ import { cleanup, host, mount, Scroll, signal, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type { ExtensionInfo } from "nsh/extensions";
 import { NativeI18n } from "dangofbt-native";
-import { createEngineStore } from "../../../store";
+import { createDevToolsController, createEngineStore, type UiState } from "../../../store";
 import {
+  SLIMENRF_DEVTOOLS_EXTENSION_ID,
+  cachedPluginMetadataMap,
+  clearDevToolsCaptureShutdownError,
+  createPluginHostDevTools,
+  isExtensionActive,
   refreshLoadedNshExtensions,
+  registerOfficialPluginId,
+  registerPluginMetadata,
   setExtensionsRuntimeForTest,
+  setPluginMetadataStorageForTest,
+  setRevokedInstalledExtensionIds,
   uninstallHostExtension,
+  unregisterPluginByOwner,
+  type PluginLocalizedText,
+  type StorageLike,
 } from "../../../lib/plugins";
 import { PluginsSettings } from "../PluginsSettings";
 import type { DisabledExtensionEntry, ExtensionPackageInfo, SettingsBackend, SettingValues } from "../settingsBackend";
 
 mount(() => {
+  let emitUiState: ((state: UiState) => void) | null = null;
+  const initialLocale = typeof host.params.locale === "string" ? host.params.locale : "en";
   const store = createEngineStore({
     onOverview: () => () => {},
-    onUiState: () => () => {},
+    onUiState: (listener) => {
+      emitUiState = listener;
+      listener({
+        bvhRecording: false,
+        themeId: "dango-dark",
+        locale: initialLocale,
+        fastMode: true,
+      });
+      return () => {
+        emitUiState = null;
+      };
+    },
     dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
-    format: (_, key, args) => NativeI18n.format("en", key, args),
-    formatRich: (_, key, args) => [{ kind: "Text", text: NativeI18n.format("en", key, args) }],
+    format: (locale, key, args) => NativeI18n.format(locale, key, args),
+    formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
   });
   cleanup(() => store.dispose());
+
+  const memoryBacking = new Map<string, string>();
+  const memoryStorage: StorageLike = {
+    getItem: (key) => memoryBacking.get(key) ?? null,
+    setItem: (key, value) => {
+      memoryBacking.set(key, value);
+    },
+    removeItem: (key) => {
+      memoryBacking.delete(key);
+    },
+  };
+  setPluginMetadataStorageForTest(memoryStorage);
+
+  type FixtureMetadataEntry = {
+    readonly pluginId: string;
+    readonly name?: PluginLocalizedText;
+    readonly description?: PluginLocalizedText;
+    readonly throwDescription?: boolean;
+    readonly throwName?: boolean;
+  };
+  const registeredMetadataIds = new Set<string>();
+  const initialMetadataById = new Map<string, FixtureMetadataEntry>();
+  const applyMetadataList = (
+    entries: readonly FixtureMetadataEntry[],
+    remember = false,
+  ) => {
+    for (const entry of entries) {
+      if (remember) initialMetadataById.set(entry.pluginId, entry);
+      registeredMetadataIds.add(entry.pluginId);
+      registerPluginMetadata({
+        pluginId: entry.pluginId,
+        ...(entry.throwName
+          ? {
+              name: () => {
+                throw new Error("broken name getter");
+              },
+            }
+          : entry.name !== undefined
+            ? { name: entry.name }
+            : {}),
+        ...(entry.throwDescription
+          ? {
+              description: () => {
+                throw new Error("broken description getter");
+              },
+            }
+          : entry.description !== undefined
+            ? { description: entry.description }
+            : {}),
+      });
+    }
+  };
+  if (Array.isArray(host.params.metadata)) {
+    applyMetadataList(host.params.metadata as unknown as readonly FixtureMetadataEntry[], true);
+  }
+  host.on("setLocale", (locale) => {
+    emitUiState?.({
+      bvhRecording: false,
+      themeId: "dango-dark",
+      locale: String(locale),
+      fastMode: true,
+    });
+  });
+  host.on("registerMetadata", (payload) => {
+    applyMetadataList([payload as FixtureMetadataEntry], true);
+  });
+  host.on("unregisterMetadata", (pluginId) => {
+    const id = String(pluginId);
+    unregisterPluginByOwner(id);
+    registeredMetadataIds.delete(id);
+  });
+  cleanup(() => {
+    for (const id of registeredMetadataIds) {
+      unregisterPluginByOwner(id);
+    }
+    registeredMetadataIds.clear();
+    initialMetadataById.clear();
+    setPluginMetadataStorageForTest(null);
+  });
 
   const initialLoaded: readonly ExtensionInfo[] = Array.isArray(host.params.loaded)
     ? (host.params.loaded as unknown as readonly ExtensionInfo[])
@@ -58,10 +162,69 @@ mount(() => {
     });
     await uninstallHostExtension(targetId).catch(() => {});
   });
-  cleanup(() => setExtensionsRuntimeForTest(null));
+  host.on("setRevoked", (ids) => {
+    setRevokedInstalledExtensionIds(Array.isArray(ids) ? ids.map(String) : []);
+  });
+  host.on("simulateCaptureShutdownFailure", async (rawMessage) => {
+    const errorMessage = String(rawMessage || "Capture write failed");
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_EXTENSION_ID);
+    try {
+      const devTools = createDevToolsController({
+        queryHidLog: async () => ({ entries: [], total: 0, dropped: 0, recording: true }),
+        exportHidLogRecent: async () => ({ records: 0, reports: 0, bytes: 0, dropped: 0, sources: 0 }),
+        startHidLogRecording: async () => {},
+        stopHidLogRecording: async () => {
+          throw new Error(errorMessage);
+        },
+        listRawCaptureSources: async () => [],
+        startRawCapture: async () => ({ sampleCount: 0, tracks: [], warnings: [], error: null }),
+        pollRawCapture: async () => ({ sampleCount: 0, tracks: [], warnings: [], error: null }),
+        stopRawCapture: async () => ({ path: "", sampleCount: 0, trackCount: 0, warnings: [] }),
+        loadVqfRecording: async () => { throw new Error("unused"); },
+        pollVqfReplay: async () => { throw new Error("unused"); },
+        selectVqfTrack: async () => { throw new Error("unused"); },
+        updateVqfSettings: async () => { throw new Error("unused"); },
+        vqfChartPoints: async () => [],
+        vqfDrift: async () => ({
+          a: 0, b: 0, durationS: 0, continuous: true,
+          drift6Deg: null, drift9Deg: null, rate6DegMin: null, rate9DegMin: null,
+        }),
+        importVqfPreset: async () => { throw new Error("unused"); },
+        exportVqfPreset: async () => {},
+        exportVqfZip: async () => {},
+      });
+      await devTools.startHidLogRecording("/logs/shutdown.hidlog");
+      const wrapped = createPluginHostDevTools(devTools, () => true).acquire(SLIMENRF_DEVTOOLS_EXTENSION_ID);
+      await wrapped.stopActiveCaptures?.().catch(() => {});
+    } finally {
+      disposeOfficial();
+    }
+  });
+  host.on("simulateListError", (rawMessage) => {
+    const message = String(rawMessage || "Extensions runtime list failed");
+    setExtensionsRuntimeForTest({
+      list: () => {
+        throw new Error(message);
+      },
+      activate: async () => [],
+      install: async () => ({ id: "dev.example.none", ok: false }),
+      uninstall: async () => {},
+    });
+    refreshLoadedNshExtensions();
+  });
+  cleanup(() => {
+    clearDevToolsCaptureShutdownError();
+    setRevokedInstalledExtensionIds([]);
+    setExtensionsRuntimeForTest(null);
+  });
 
   const record = (call: string) => calls.set([calls(), call].filter(Boolean).join(" | "));
-  const values = signal<Partial<SettingValues>>({});
+  const values = signal<Partial<SettingValues>>(
+    host.params.developerMode === true ? { developerMode: true } : {},
+  );
+  host.on("setDeveloperMode", (enabled) => {
+    values.set({ ...values(), developerMode: enabled === true });
+  });
   const verified: ExtensionPackageInfo = {
     id: "dev.example.new",
     name: "New Tools",
@@ -91,6 +254,8 @@ mount(() => {
             }
             if (disable) {
               const current = loaded().find((ext) => ext.id === id);
+              unregisterPluginByOwner(id);
+              registeredMetadataIds.delete(id);
               loaded.set(loaded().filter((ext) => ext.id !== id));
               disabledList.set([
                 ...disabledList().filter((entry) => entry.id !== id),
@@ -116,10 +281,14 @@ mount(() => {
                   state: "trial",
                 },
               ]);
+              const savedMeta = initialMetadataById.get(id);
+              if (savedMeta) applyMetadataList([savedMeta]);
             }
           },
           uninstallExtension: async (id) => {
             record(`uninstallExtension:${id}`);
+            unregisterPluginByOwner(id);
+            registeredMetadataIds.delete(id);
             loaded.set(loaded().filter((ext) => ext.id !== id));
             disabledList.set(disabledList().filter((entry) => entry.id !== id));
           },
@@ -165,6 +334,8 @@ mount(() => {
         <PluginsSettings store={store} settings={settings} />
       </Scroll>
       <Text testID="extension-calls">{calls() || "none"}</Text>
+      <Text testID="slimenrf-active-state">{`slimenrfActive:${String(isExtensionActive("dev.dangovr.dangofbt.slimenrf"))}`}</Text>
+      <Text testID="cached-metadata-ids">{`cachedMetadata:${Array.from(cachedPluginMetadataMap().keys()).sort().join(",")}`}</Text>
     </Window>
   );
 });

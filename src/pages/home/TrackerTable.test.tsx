@@ -1,6 +1,31 @@
 import { cleanup, computed, host, mount, nativeModule, signal, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
+import activateSlimeNrfManager, { registerSlimeNrfRemoteControlPanels } from "../../../extensions/slimenrf-manager/index";
+import {
+  createPluginHostDevices,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  PLUGIN_HOST_API_VERSION,
+  receiverQuickPluginActions,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerFirmwarePanel,
+  registerNavPage,
+  registerOfficialPluginId,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerReceiverQuickAction,
+  registerSettingsPanel,
+  registerTrackerMenuAction,
+  registerTrackerPanel,
+  SLIMENRF_EXTENSION_ID,
+  summarizeReceiverCapabilities,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
+} from "../../lib/plugins";
+import { createPluginUiHost } from "../../lib/pluginUi";
 import {
   createEngineStore,
   createRouter,
@@ -40,10 +65,17 @@ const RX_CAPABLE_LABEL = "Desk Receiver #RX42";
 const RX_SLEEP_ONLY_ID = "RX_SLEEP";
 const RX_OFFLINE_ID = "RX_OFF";
 const RX_LEGACY_ID = "RX_LEG";
+const RX_NON_SLIMENRF_ID = "RX_EXT";
+const RX_NON_SLIMENRF_LABEL = "External Receiver #RX_EXT";
 
 function makeReceiver(
   serial: string,
-  options: { online: boolean; womSleep: boolean; shutdown: boolean },
+  options: {
+    online: boolean;
+    womSleep: boolean;
+    shutdown: boolean;
+    family?: ReceiverManagementSnapshot["capabilities"]["family"];
+  },
 ): ReceiverManagementSnapshot {
   return {
     serial,
@@ -53,7 +85,7 @@ function makeReceiver(
     rssiScan: "idle",
     channel: { currentChannel: 12, autoChannel: false, onlineTrackers: 2 },
     capabilities: {
-      family: "slimeNrfCustom",
+      family: options.family ?? "slimeNrfCustom",
       pairing: { fullBinary: { maxSlots: 20 } },
       channel: { coordinatedAll: { min: 2, max: 80 } },
       rssiScan: "available",
@@ -105,6 +137,7 @@ function makeManagedTracker(
   receiverSerial: string,
   paired: PairedTrackerNotice,
   online = true,
+  family: TrackerManagementSnapshot["capabilities"]["family"] = "slimeNrfCustom",
 ): TrackerManagementSnapshot {
   return {
     persistentId: paired.persistentId,
@@ -114,7 +147,7 @@ function makeManagedTracker(
     rssiDbm: -45,
     target: { wireless: { ...paired, receiverSerial } },
     capabilities: {
-      family: "slimeNrfCustom",
+      family,
       link: { wirelessViaReceiver: { receiverSerial, slot: paired.slot } },
       identify: true,
       forget: true,
@@ -183,6 +216,22 @@ const POWER_INITIAL_SNAPSHOT: DeviceManagementSnapshot = {
   untrackedDevices: [],
 };
 
+const EXT_PAIRED: PairedTrackerNotice = {
+  persistentId: "hid:00010203ABD1",
+  rfAddr: [0, 1, 2, 3, 0xab, 0xd1],
+  slot: 1,
+};
+const EXT_SUMMARY: TrackerSummary = {
+  key: { slot: 2, generation: 1 },
+  rowRevision: 1,
+  dongleId: RX_NON_SLIMENRF_ID,
+  identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: EXT_PAIRED.rfAddr } },
+  status: { kind: "Active", status: "Ok" },
+  assignedBone: "RightFoot",
+  batteryPct: 0.9,
+  tps: 100,
+};
+
 function HomePowerFixture() {
   applyDangoFbtTheme("dango-dark");
   const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
@@ -190,12 +239,32 @@ function HomePowerFixture() {
   let batchMode: "ok" | "partial" | "fail" | "throw" = "ok";
   const dispatched: unknown[] = [];
   const mode = signal<"table" | "receivers">("table");
+  const visible = signal(true);
+  const withNonSlimeNrf = Boolean(host.params.withNonSlimeNrf);
+  const initialSnapshot: DeviceManagementSnapshot = withNonSlimeNrf
+    ? {
+        receivers: [
+          ...POWER_INITIAL_SNAPSHOT.receivers,
+          makeReceiver(RX_NON_SLIMENRF_ID, {
+            online: true,
+            womSleep: true,
+            shutdown: true,
+            family: { external: "custom-rf" },
+          }),
+        ],
+        trackers: [
+          ...POWER_INITIAL_SNAPSHOT.trackers,
+          makeManagedTracker(RX_NON_SLIMENRF_ID, EXT_PAIRED, true, { external: "custom-rf" }),
+        ],
+        untrackedDevices: [],
+      }
+    : POWER_INITIAL_SNAPSHOT;
 
   const deviceMgmtBridge: Partial<DeviceManagementBridge> = {
-    async inspect() { return POWER_INITIAL_SNAPSHOT; },
+    async inspect() { return initialSnapshot; },
     onSnapshot(listener) {
       snapshotRef.current = listener;
-      listener(POWER_INITIAL_SNAPSHOT);
+      listener(initialSnapshot);
       return () => { snapshotRef.current = null; };
     },
     async executeBatchActions(targets, action) {
@@ -237,16 +306,67 @@ function HomePowerFixture() {
   cleanup(() => store.dispose());
   const router = createRouter("/");
 
+  const slimeNrfEnabled = signal(!host.params.disableSlimeNrf);
+  const pluginHost: DangoFbtPluginApi = {
+    apiVersion: PLUGIN_HOST_API_VERSION,
+    platform: createPluginHostPlatform(),
+    store: createPluginHostStore(store),
+    ui: createPluginUiHost(),
+    i18n: createPluginHostI18n(store),
+    devices: createPluginHostDevices(store, {
+      receiverDisplayName: (serial) => (serial === RX_CAPABLE_ID ? RX_CAPABLE_LABEL : serial),
+      trackerDisplayName: (id) => (id === POWER_PAIRED_1.persistentId ? "Left ankle" : id),
+    }),
+    isExtensionActive: (id) => (id === SLIMENRF_EXTENSION_ID ? slimeNrfEnabled() : true),
+    registerDonglePanel,
+    registerTrackerPanel,
+    registerSettingsPanel,
+    registerNavPage,
+    registerDevicesWorkspaceTab,
+    registerFirmwarePanel,
+    registerReceiverMenuAction,
+    registerReceiverQuickAction,
+    registerTrackerMenuAction,
+    registerQuickCommand,
+    unregister: unregisterPluginPanel,
+  };
+  const disposeOfficial = registerOfficialPluginId(SLIMENRF_EXTENSION_ID);
+  let disposeSlimeNrf: (() => void) | null = slimeNrfEnabled() ? activateSlimeNrfManager(pluginHost) : null;
+  function setSlimeNrfEnabled(enabled: boolean) {
+    slimeNrfEnabled.set(enabled);
+    if (!enabled && disposeSlimeNrf) {
+      disposeSlimeNrf();
+      disposeSlimeNrf = null;
+    } else if (enabled && !disposeSlimeNrf) {
+      disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+    }
+  }
+  cleanup(host.on<boolean>("slimeNrfEnabled", setSlimeNrfEnabled));
+  cleanup(host.on<boolean>("nextSlimeNrfEnabled", (enabled) => {
+    setTimeout(() => setSlimeNrfEnabled(enabled), 1000);
+  }));
+  cleanup(host.on<boolean>("visible", (next) => visible.set(next)));
+  cleanup(host.on<boolean>("nextVisible", (next) => {
+    setTimeout(() => visible.set(next), 1000);
+  }));
+  cleanup(() => {
+    disposeSlimeNrf?.();
+    disposeOfficial();
+  });
+
   overviewRef.current?.({
     initial: true,
     profileEpoch: 1,
-    updatedTrackers: [POWER_SUMMARY_1, POWER_SUMMARY_2],
+    updatedTrackers: withNonSlimeNrf
+      ? [POWER_SUMMARY_1, POWER_SUMMARY_2, EXT_SUMMARY]
+      : [POWER_SUMMARY_1, POWER_SUMMARY_2],
     removedTrackers: [],
     dongles: [
       { id: RX_CAPABLE_ID, connected: true, pairedCount: 2 },
       { id: RX_SLEEP_ONLY_ID, connected: true, pairedCount: 0 },
       { id: RX_OFFLINE_ID, connected: false, pairedCount: 0 },
       { id: RX_LEGACY_ID, connected: true, pairedCount: 0 },
+      ...(withNonSlimeNrf ? [{ id: RX_NON_SLIMENRF_ID, connected: true, pairedCount: 1 }] : []),
     ],
   });
 
@@ -278,26 +398,31 @@ function HomePowerFixture() {
     { id: `dongle:${RX_SLEEP_ONLY_ID}`, dongleId: RX_SLEEP_ONLY_ID, label: "Sleep Only #RX_SLEEP", icon: "usb", connected: true, trackerKeys: [] },
     { id: `dongle:${RX_OFFLINE_ID}`, dongleId: RX_OFFLINE_ID, label: "Offline Receiver #RX_OFF", icon: "usb", connected: false, trackerKeys: [] },
     { id: `dongle:${RX_LEGACY_ID}`, dongleId: RX_LEGACY_ID, label: "Legacy Receiver #RX_LEG", icon: "usb", connected: true, trackerKeys: [] },
+    ...(withNonSlimeNrf
+      ? [{ id: `dongle:${RX_NON_SLIMENRF_ID}`, dongleId: RX_NON_SLIMENRF_ID, label: RX_NON_SLIMENRF_LABEL, icon: "usb" as const, connected: true, trackerKeys: ["2:1" as const] }]
+      : []),
     { id: "transport:wifi", label: "Wi-Fi", icon: "wifi", trackerKeys: [] },
   ];
 
   return (
     <View class="flex-1 bg-background p-4">
-      <If when={mode() === "table"} else={(
-        <ReceiverSummarySection
-          store={store}
-          router={router}
-          receivers={groups.filter((g) => Boolean(g.dongleId))}
-          trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
-        />
-      )}>
-        <TrackerTable
-          store={store}
-          router={router}
-          groups={groups}
-          layout="table"
-          trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
-        />
+      <If when={visible()}>
+        <If when={mode() === "table"} else={(
+          <ReceiverSummarySection
+            store={store}
+            router={router}
+            receivers={groups.filter((g) => Boolean(g.dongleId))}
+            trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
+          />
+        )}>
+          <TrackerTable
+            store={store}
+            router={router}
+            groups={groups}
+            layout="table"
+            trackerDetails={(key) => (key === "0:1" ? { name: "Left ankle" } : undefined)}
+          />
+        </If>
       </If>
     </View>
   );
@@ -684,12 +809,15 @@ test("Home shows readable receiver model with ID and keeps Receivers section vis
   expect(app.shows(`text:${dongleLabel}`)).toBe(true);
 });
 
-const openHomePower = (options: Testing.OpenOptions = {}) => open("./TrackerTable.test.tsx", {
+const openHomePower = (
+  options: Testing.OpenOptions = {},
+  params: Record<string, unknown> = {},
+) => open("./TrackerTable.test.tsx", {
   platform: "linux",
   width: 1280,
   height: 800,
   ...options,
-  host: { params: { homePowerFixture: true } },
+  host: { params: { homePowerFixture: true, ...params } },
 });
 const powerDispatched = (app: Testing.App) => JSON.parse(app.storage().powerDispatched ?? "[]");
 
@@ -731,7 +859,7 @@ test("Home receiver quick power buttons render only for online capable receivers
   expect(app.accessibility(sleepBtn)?.label).toBe("home-receiver-sleep-all-tooltip count=0");
   expect(app.accessibility(shutdownBtn)?.label).toBe("home-receiver-shutdown-all-tooltip count=0");
 
-  // Also renders consistently in bodyPart Receivers summary section.
+  // Also renders consistently in bodyPart Receivers summary section and stays reactive after remount.
   await app.host.send("overview", [POWER_SUMMARY_1, POWER_SUMMARY_2]);
   await app.host.send("mode", "receivers");
   await app.waitFor("id:home-body-part-receivers");
@@ -740,6 +868,8 @@ test("Home receiver quick power buttons render only for online capable receivers
   expect(app.layout(sleepBtn)!.x).toBeLessThan(
     app.layout(`id:home-receiver-row-${RX_CAPABLE_ID} >> label:tracker-connection-metrics`)!.x,
   );
+  await app.host.send("overview", [POWER_SUMMARY_1]);
+  await app.waitUntil(() => app.accessibility(sleepBtn)?.label === "home-receiver-sleep-all-tooltip count=1");
 });
 
 test("Home quick WoM sleep confirms receiver & count/name, ignores cancel, and dispatches enterWomSleep on confirm", async () => {
@@ -937,5 +1067,222 @@ test("Home quick power buttons meet the 48dp touch target minimum on coarse poin
   expect(sleepLayout.height).toBeGreaterThanOrEqual(48);
   expect(shutdownLayout.width).toBeGreaterThanOrEqual(48);
   expect(shutdownLayout.height).toBeGreaterThanOrEqual(48);
+});
+
+test("Home hides SlimeNRF sleep/shutdown quick buttons when dev.dangovr.dangofbt.slimenrf is disabled while keeping navigation, metrics, and non-SlimeNRF receivers intact", async () => {
+  const app = await openHomePower({}, { disableSlimeNrf: true, withNonSlimeNrf: true });
+  await app.waitFor(`text:${RX_CAPABLE_LABEL}`);
+
+  // SlimeNRF quick power buttons are hidden when the extension is inactive.
+  expect(app.shows(`id:home-receiver-sleep-${RX_CAPABLE_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-shutdown-${RX_CAPABLE_ID}`)).toBe(false);
+  expect(app.shows(`id:home-receiver-sleep-${RX_SLEEP_ONLY_ID}`)).toBe(false);
+
+  // Receiver navigation, grouping, metrics, and dongle settings controls remain intact.
+  expect(app.shows(`text:${RX_CAPABLE_LABEL}`)).toBe(true);
+  expect(app.shows("text:Left ankle")).toBe(true);
+  expect(app.shows("label:tracker-connection-metrics")).toBe(true);
+  expect(app.shows("label:tracker-connection-dongle_settings")).toBe(true);
+
+  // Non-SlimeNRF receivers retain host sleep/shutdown quick buttons.
+  const extSleepBtn = `id:home-receiver-sleep-${RX_NON_SLIMENRF_ID}`;
+  const extShutdownBtn = `id:home-receiver-shutdown-${RX_NON_SLIMENRF_ID}`;
+  expect(app.shows(extSleepBtn)).toBe(true);
+  expect(app.shows(extShutdownBtn)).toBe(true);
+  expect(app.enabled(extSleepBtn)).toBe(true);
+  app.onDialog(() => "devices-sleep");
+  await app.press(extSleepBtn);
+  await app.waitFor(`id:home-receiver-feedback-${RX_NON_SLIMENRF_ID}`);
+  expect(powerDispatched(app)).toEqual([
+    {
+      targets: [{ wireless: { ...EXT_PAIRED, receiverSerial: RX_NON_SLIMENRF_ID } }],
+      action: "enterWomSleep",
+    },
+  ]);
+
+  // Enabling SlimeNRF Manager restores SlimeNRF Home quick buttons reactively, and disabling hides them again.
+  await app.host.send("slimeNrfEnabled", true);
+  await app.waitFor(`id:home-receiver-sleep-${RX_CAPABLE_ID}`);
+  expect(app.shows(`id:home-receiver-shutdown-${RX_CAPABLE_ID}`)).toBe(true);
+  expect(app.enabled(`id:home-receiver-sleep-${RX_CAPABLE_ID}`)).toBe(true);
+
+  await app.host.send("slimeNrfEnabled", false);
+  await app.waitUntil(() => !app.shows(`id:home-receiver-sleep-${RX_CAPABLE_ID}`));
+  expect(app.shows(`id:home-receiver-shutdown-${RX_CAPABLE_ID}`)).toBe(false);
+  expect(app.shows(extSleepBtn)).toBe(true);
+});
+
+test("Home quick shutdown dispatches nothing if Home unmounts or SlimeNRF Manager disposes during confirmation, and surfaces full-failure and thrown errors", async () => {
+  const sleepBtn = `id:home-receiver-sleep-${RX_CAPABLE_ID}`;
+  const shutdownBtn = `id:home-receiver-shutdown-${RX_CAPABLE_ID}`;
+  const feedbackId = `id:home-receiver-feedback-${RX_CAPABLE_ID}`;
+  const dismissId = `id:home-receiver-feedback-dismiss-${RX_CAPABLE_ID}`;
+
+  // 1. Unmounting Home while the shutdown confirmation dialog is open must dispatch ZERO batch commands.
+  const unmountApp = await openHomePower({ clock: {} });
+  await unmountApp.waitFor(shutdownBtn);
+  unmountApp.onDialog(async () => {
+    await unmountApp.waitUntil(() => !unmountApp.shows(shutdownBtn));
+    return "devices-shutdown";
+  });
+  await unmountApp.host.send("nextVisible", false);
+  await unmountApp.press(shutdownBtn);
+  expect(unmountApp.dialogs()).toHaveLength(1);
+  expect(powerDispatched(unmountApp)).toEqual([]);
+
+  // 2. Disposing SlimeNRF Manager while Home confirmation is open must also dispatch ZERO batch commands.
+  const disposeApp = await openHomePower({ clock: {} });
+  await disposeApp.waitFor(shutdownBtn);
+  disposeApp.onDialog(async () => {
+    await disposeApp.waitUntil(() => !disposeApp.shows(shutdownBtn));
+    return "devices-shutdown";
+  });
+  await disposeApp.host.send("nextSlimeNrfEnabled", false);
+  await disposeApp.press(shutdownBtn);
+  expect(disposeApp.dialogs()).toHaveLength(1);
+  expect(powerDispatched(disposeApp)).toEqual([]);
+
+  // 3. Full batch failure and thrown errors surface dismissible alert feedback.
+  const errorApp = await openHomePower();
+  await errorApp.waitFor(shutdownBtn);
+  errorApp.onDialog(() => "devices-shutdown");
+  await errorApp.host.send("batchMode", "fail");
+  await errorApp.press(shutdownBtn);
+  await errorApp.waitFor(dismissId);
+  expect(errorApp.shows("text:devices-error-rejected")).toBe(true);
+  expect(errorApp.accessibility(`${feedbackId} >> role:alert`)?.name).toContain("devices-error-rejected");
+  await errorApp.press(dismissId);
+  await errorApp.waitUntil(() => !errorApp.shows(feedbackId));
+
+  errorApp.onDialog(() => "devices-sleep");
+  await errorApp.host.send("batchMode", "throw");
+  await errorApp.press(sleepBtn);
+  await errorApp.waitFor(dismissId);
+  expect(errorApp.shows("text:devices-error-timeout")).toBe(true);
+  expect(errorApp.accessibility(`${feedbackId} >> role:alert`)?.name).toContain("devices-error-timeout");
+  await errorApp.press(dismissId);
+  await errorApp.waitUntil(() => !errorApp.shows(feedbackId));
+});
+
+test("Home quick actions deduplicate target lookups across tooltip/disabled and skip downstream recomputation on pose-only churn", () => {
+  const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
+  const deviceMgmtBridge: Partial<DeviceManagementBridge> = {
+    async inspect() { return POWER_INITIAL_SNAPSHOT; },
+    onSnapshot(listener) {
+      listener(POWER_INITIAL_SNAPSHOT);
+      return () => {};
+    },
+  };
+  const bridge: DangoFbtNativeBridge = {
+    onOverview(listener) {
+      overviewRef.current = listener;
+      return () => { overviewRef.current = null; };
+    },
+    onUiState(listener) {
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+      return () => {};
+    },
+    async dispatchCommand() {
+      return { kind: "Applied", acceptedRev: 1 };
+    },
+    format: (_locale, key, args) => {
+      if (!args || Object.keys(args).length === 0) return key;
+      return `${key} ${Object.entries(args).map(([k, v]) => `${k}=${String(v)}`).join(" ")}`;
+    },
+    formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+    deviceMgmt: deviceMgmtBridge as DeviceManagementBridge,
+  };
+  const store = createEngineStore(bridge);
+  overviewRef.current?.({
+    initial: true,
+    profileEpoch: 1,
+    updatedTrackers: [POWER_SUMMARY_1, POWER_SUMMARY_2],
+    removedTrackers: [],
+    dongles: [{ id: RX_CAPABLE_ID, connected: true, pairedCount: 2 }],
+  });
+
+  const baseDevices = createPluginHostDevices(store);
+  let resolveTargetCalls = 0;
+  const spiedDevices = {
+    ...baseDevices,
+    resolveWirelessTrackerTarget: (receiverSerial: string, persistentId: string) => {
+      resolveTargetCalls += 1;
+      return baseDevices.resolveWirelessTrackerTarget!(receiverSerial, persistentId);
+    },
+  };
+  const pluginHost: DangoFbtPluginApi = {
+    apiVersion: PLUGIN_HOST_API_VERSION,
+    platform: createPluginHostPlatform(),
+    store: createPluginHostStore(store),
+    ui: createPluginUiHost(),
+    i18n: createPluginHostI18n(store),
+    devices: spiedDevices,
+    registerDonglePanel,
+    registerTrackerPanel,
+    registerSettingsPanel,
+    registerNavPage,
+    registerDevicesWorkspaceTab,
+    registerFirmwarePanel,
+    registerReceiverMenuAction,
+    registerReceiverQuickAction,
+    registerTrackerMenuAction,
+    registerQuickCommand,
+    unregister: unregisterPluginPanel,
+  };
+
+  const disposeOfficial = registerOfficialPluginId(SLIMENRF_EXTENSION_ID);
+  const dispose = registerSlimeNrfRemoteControlPanels(pluginHost, SLIMENRF_EXTENSION_ID);
+  try {
+    const sleepAction = receiverQuickPluginActions().find((a) => a.id === `${SLIMENRF_EXTENSION_ID}.home-sleep-all`)!;
+    expect(sleepAction).toBeDefined();
+    const dongle = {
+      id: RX_CAPABLE_ID,
+      connected: true,
+      capabilities: summarizeReceiverCapabilities(POWER_INITIAL_SNAPSHOT.receivers[0]!.capabilities),
+    };
+
+    let downstreamRuns = 0;
+    const summaryView = computed(() => {
+      downstreamRuns += 1;
+      const tip = typeof sleepAction.tooltip === "function" ? sleepAction.tooltip(dongle) : sleepAction.tooltip;
+      const disabled = Boolean(sleepAction.disabled?.(dongle));
+      return `${tip}|${disabled}`;
+    });
+
+    // Both tooltip() and disabled() share ONE computation (2 paired trackers -> 2 target resolutions, NOT 4).
+    expect(summaryView()).toBe("home-receiver-sleep-all-tooltip count=2|false");
+    expect(resolveTargetCalls).toBe(2);
+    const runsAfterInit = downstreamRuns;
+
+    // Pose-only updates with unchanged online/slot/RF target must not trigger downstream recomputation.
+    for (let rev = 2; rev <= 10; rev++) {
+      overviewRef.current?.({
+        initial: false,
+        updatedTrackers: [{
+          ...POWER_SUMMARY_1,
+          rowRevision: rev,
+          rotationDeg: [rev, rev * 2, rev * 3],
+          tps: 90 + (rev % 5),
+          batteryPct: 0.85 - rev * 0.001,
+        }],
+        removedTrackers: [],
+      });
+    }
+    expect(summaryView()).toBe("home-receiver-sleep-all-tooltip count=2|false");
+    expect(downstreamRuns).toBe(runsAfterInit);
+
+    // Structural change (tracker goes to sleep) invalidates downstream once.
+    overviewRef.current?.({
+      initial: false,
+      updatedTrackers: [{ ...POWER_SUMMARY_1, rowRevision: 11, status: { kind: "Active", status: "Sleeping" } }],
+      removedTrackers: [],
+    });
+    expect(summaryView()).toBe("home-receiver-sleep-all-tooltip count=1|false");
+    expect(downstreamRuns).toBe(runsAfterInit + 1);
+  } finally {
+    dispose();
+    disposeOfficial();
+    store.dispose();
+  }
 });
 }

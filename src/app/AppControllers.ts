@@ -43,6 +43,7 @@ import {
   readUninstalledOfficialExtensionsResult,
   refreshLoadedNshExtensions,
   releaseHostExtensionsForStore,
+  setRevokedInstalledExtensionIds,
   type BundledExtensionEntry,
   type PluginNavPage,
 } from "../lib/plugins";
@@ -450,6 +451,14 @@ export function createAppRuntime(props: AppProps) {
         enabled: true,
       })
     : undefined;
+  if (extensionRevocations) {
+    effect(() => {
+      setRevokedInstalledExtensionIds(extensionRevocations.revokedInstalledIds());
+    });
+    cleanup(() => {
+      setRevokedInstalledExtensionIds([]);
+    });
+  }
   let updatesRef: AppUpdateController | undefined;
   let announcementsRef: AnnouncementsController | undefined;
   const pendingDisableOrUninstallIds = new Map<string, number>();
@@ -1014,6 +1023,37 @@ export function createAppRuntime(props: AppProps) {
     );
     return summary ? trackerKeyId(summary.key) : null;
   };
+  const resolveHostReceiverDisplayName = (serial: string): string => {
+    const rx = store.deviceMgmt?.snapshot()?.receivers.find(
+      (entry) => entry.serial === serial || (Boolean(entry.dongleId) && entry.dongleId === serial),
+    );
+    const meta = cachedDeviceMeta();
+    const info = (rx?.dongleId ? meta?.dongles[rx.dongleId] : undefined)
+      ?? meta?.dongles[rx?.serial ?? serial]
+      ?? meta?.dongles[serial];
+    return info?.customName?.trim()
+      || info?.model?.trim()
+      || info?.board?.trim()
+      || rx?.serial
+      || serial;
+  };
+  const openTrackerByPersistentId = (persistentId: string) => {
+    const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
+    if (match) router.navigate(trackerRoute(match.key));
+  };
+  const openCalibrationFor = (persistentId: string) => {
+    if (!findVisibleDevicesWorkspaceTab("calibration")) {
+      pendingCalibrationTarget.set(null);
+      router.navigate("/devices");
+      return;
+    }
+    pendingCalibrationTarget.set(persistentId);
+    router.navigate("/devices/calibration");
+  };
+  const openFirmwareFor = (targetId?: string) => {
+    pendingFirmwareTarget.set(targetId ?? null);
+    router.navigate("/devices/firmware");
+  };
   let hostDisposed = false;
   const hostActivation = activateHostExtensions(store, {
     renderCalibrationPreview3D: (previewProps) =>
@@ -1025,7 +1065,11 @@ export function createAppRuntime(props: AppProps) {
     developerMode: () => settings?.values?.()?.developerMode === true,
     pendingCalibrationTarget: () => pendingCalibrationTarget(),
     consumePendingCalibrationTarget: () => pendingCalibrationTarget.set(null),
+    openCalibrationFor,
+    openFirmwareFor,
     trackerDisplayName: resolveHostTrackerDisplayName,
+    receiverDisplayName: resolveHostReceiverDisplayName,
+    deviceMetadata: () => cachedDeviceMeta() ?? undefined,
     trackerKey: resolveHostTrackerKey,
     trackerVelocity: devicesVelocityFor,
     skipExternal: Boolean(props.bridge),
@@ -1082,23 +1126,6 @@ export function createAppRuntime(props: AppProps) {
     hostDisposed = true;
     releaseHostExtensionsForStore(store);
   });
-  const openTrackerByPersistentId = (persistentId: string) => {
-    const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
-    if (match) router.navigate(trackerRoute(match.key));
-  };
-  const openCalibrationFor = (persistentId: string) => {
-    if (!findVisibleDevicesWorkspaceTab("calibration")) {
-      pendingCalibrationTarget.set(null);
-      router.navigate("/devices");
-      return;
-    }
-    pendingCalibrationTarget.set(persistentId);
-    router.navigate("/devices/calibration");
-  };
-  const openFirmwareFor = (targetId?: string) => {
-    pendingFirmwareTarget.set(targetId ?? null);
-    router.navigate("/devices/firmware");
-  };
   const showDevToolsTab = () =>
     settings?.values?.()?.developerMode === true && capabilities.developerRawTools;
   effect(() => {

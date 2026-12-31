@@ -1,7 +1,7 @@
 {
-  "id": "dev.dangovr.slimenrf.devtools",
+  "id": "dev.dangovr.dangofbt.slimenrf.devtools",
   "name": "SlimeNRF DevTools",
   "version": "26.12.0-beta.9",
-  "build": 20,
+  "build": 21,
   "entry": "index.tsx"
 }

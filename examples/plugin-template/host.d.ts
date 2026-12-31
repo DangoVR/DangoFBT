@@ -142,6 +142,13 @@ export interface PluginDongleContext {
   readonly capabilities?: PluginReceiverCapabilitiesSummary;
 }
 
+/** Read-only magnetometer control and status summary for a tracker. */
+export interface PluginTrackerMagnetometerState {
+  readonly control: "allowed" | "blocked" | "firmware";
+  readonly enabled: boolean;
+  readonly supported?: boolean | null;
+}
+
 /** Context passed to panels and actions rendered for a tracker. */
 export interface PluginTrackerContext {
   /**
@@ -157,6 +164,8 @@ export interface PluginTrackerContext {
   readonly model?: string;
   /** Read-only device-management capability summary (API 1.2). */
   readonly capabilities?: PluginTrackerCapabilitiesSummary;
+  /** Read-only magnetometer control and status summary when known. */
+  readonly magnetometer?: PluginTrackerMagnetometerState;
 }
 
 /** Placement target for a receiver panel (`"detail"` by default). */
@@ -199,7 +208,13 @@ export interface PluginTrackerPanel {
   readonly id: string;
   /** Owning extension id from `nsh.json`. */
   readonly pluginId: string;
-  readonly title: string;
+  /** Card title (static string or reactive getter). */
+  readonly title: string | (() => string);
+  /**
+   * When `true`, the panel renders its own heading inside `render()` and the
+   * host skips rendering an outer card title on tracker detail pages.
+   */
+  readonly selfTitled?: boolean;
   /** Ascending sort order (default `100`); ties break by `id`. */
   readonly order?: number;
   /** Return `false` to hide the panel for a given tracker. */
@@ -241,12 +256,20 @@ export interface PluginHostI18n {
   /** Reactive active UI locale tag (e.g. `"en"`, `"zh-Hans"`). */
   locale(): string;
   /**
-   * Resolves a localized message: registered plugin catalogs for the active locale
-   * -> language prefix tags (e.g. `"zh-Hans"` -> `"zh"`) -> fallback `"en"` ->
-   * host `store.t(key, args)`. Supports Fluent-style `{ $var }` placeholder
-   * interpolation for plugin catalogs.
+   * Resolves a localized message: registered plugin catalogs (exact normalized
+   * locale -> regional/script aliases -> BCP-47 parent prefixes -> same
+   * primary-language sibling -> English -> first available non-empty locale) ->
+   * host `store.t(key, args)` when no registered catalog owns `key`. Supports
+   * Fluent-style `{ $var }` placeholder interpolation for plugin catalogs.
    */
   t(key: string, args?: PluginFluentArgs): string;
+  /**
+   * Picks the best localized string from an inline `localeTag -> template` map
+   * for the active UI locale using the same fallback chain as `t()`,
+   * interpolating `{ $var }` placeholders. Returns `""` when no non-empty
+   * entries exist.
+   */
+  pick(localized: Readonly<Record<string, string>>, args?: PluginFluentArgs): string;
   /**
    * Registers per-locale message catalogs owned by `pluginId`.
    * Automatically disposed when the plugin unloads or hot-upgrades.
@@ -657,6 +680,206 @@ export interface PluginCustomCommandRequest {
   readonly payload?: unknown;
 }
 
+export interface PluginDeviceFirmwareInfo {
+  readonly firmwareVersion?: string | null;
+  readonly firmwareDate?: string | null;
+  readonly buildTime?: string | null;
+  readonly boardTarget?: string | null;
+  readonly bootloaderType?: string | null;
+  readonly bootloaderVersion?: string | null;
+  readonly firmwareSize?: number | null;
+  readonly otaProtocolVersion?: number | null;
+  readonly flashBase?: string | null;
+  readonly firmwareQueryState?: "idle" | "pending" | "success" | "failed" | null;
+  readonly protocolVersion?: number | null;
+}
+
+export interface PluginDeviceInfo extends PluginDeviceFirmwareInfo {
+  readonly customName?: string | null;
+  readonly board?: string | null;
+  readonly manufacturer?: string | null;
+  readonly model?: string | null;
+}
+
+export interface PluginTrackerMetaEntry extends PluginDeviceInfo {
+  readonly allowMag?: boolean | null;
+  readonly hasMag?: boolean | null;
+  readonly magEnabled?: boolean | null;
+  readonly customBoard?: string | null;
+  readonly mountingOrientation?: readonly [number, number, number, number] | null;
+  readonly boneOffsets?: Readonly<
+    Record<string, { readonly x: number; readonly y: number; readonly z: number }>
+  >;
+  readonly imu?: string | null;
+  readonly mcu?: string | null;
+  readonly pairingId?: number | null;
+  readonly ipAddress?: string | null;
+  readonly macAddress?: string | null;
+}
+
+export interface PluginDongleMetaEntry extends PluginDeviceInfo {
+  readonly hardwareRevision?: string | null;
+}
+
+/** Read-only snapshot of persisted and live device metadata keyed by hardware id. */
+export interface PluginDeviceMetadata {
+  readonly trackers: Readonly<Record<string, PluginTrackerMetaEntry>>;
+  readonly dongles: Readonly<Record<string, PluginDongleMetaEntry>>;
+}
+
+/** Read-only overview summary of a persistent tracker for command targeting and status display. */
+export interface PluginTrackerOverviewSummary {
+  readonly persistentId: string;
+  readonly key: PluginTrackerKey;
+  readonly dongleId?: string | null;
+  readonly status: PluginTrackerSummary["status"];
+  readonly batteryPct?: number | null;
+  readonly rssiDbm?: number | null;
+  readonly wirelessAddr?: RadioAddress | null;
+}
+
+export interface FirmwareReceiverId {
+  readonly family: ProtocolFamily;
+  readonly serial: string;
+}
+
+export interface FirmwareVolumeId {
+  readonly kind: BootloaderDeviceKind;
+  readonly volumeIdentity: string;
+}
+
+export type FirmwareUpdateKind = "application" | "bootloader";
+
+export type FirmwareMethod =
+  | "esbOta"
+  | "espArduinoOta"
+  | "uf2Single"
+  | "uf2Batch"
+  | "openDfu"
+  | "espSerial";
+
+export type FirmwareTarget =
+  | { readonly tracker: FrozenTrackerTarget }
+  | { readonly receiver: FirmwareReceiverId }
+  | { readonly bootloaderVolume: FirmwareVolumeId };
+
+export interface FirmwareCandidateSnapshot {
+  readonly target: FirmwareTarget;
+  readonly method: FirmwareMethod;
+  readonly kind: FirmwareUpdateKind;
+  readonly boardId: string | null;
+  readonly currentVersion: string | null;
+  readonly firmwareDate?: string | null;
+  readonly buildTime?: string | null;
+  readonly bootloaderType?: string | null;
+  readonly bootloaderVersion?: string | null;
+  readonly firmwareSize?: number | null;
+}
+
+export type FirmwareJobState =
+  | "preparing"
+  | {
+      readonly transferring: {
+        readonly percent: number | null;
+        readonly bytesWritten: number;
+        readonly totalBytes: number | null;
+      };
+    }
+  | "activating"
+  | "activationUnconfirmed"
+  | "uf2CopyUnconfirmed"
+  | "complete"
+  | { readonly failed: { readonly reason: string } }
+  | "cancelled";
+
+export interface UnifiedFirmwareJob {
+  readonly id: number;
+  readonly candidate: FirmwareCandidateSnapshot;
+  readonly state: FirmwareJobState;
+}
+
+export type RemoteFirmwareChannel =
+  | "release"
+  | "trackerCi"
+  | "receiverCi"
+  | "bootloaderRelease"
+  | "bootloaderCi";
+
+export interface RemoteFirmwareVersion {
+  readonly channel: RemoteFirmwareChannel;
+  readonly id: number;
+  readonly name: string;
+  readonly publishedAt: string;
+  readonly commit: string | null;
+  readonly url: string;
+}
+
+export interface RemoteFirmwareArtifact {
+  readonly version: RemoteFirmwareVersion;
+  readonly kind: FirmwareUpdateKind;
+  readonly name: string;
+  readonly size: number;
+  readonly url: string;
+  readonly sha256: string | null;
+  readonly matchedBoardTargets?: readonly string[];
+}
+
+export interface DownloadedFirmwareFile {
+  readonly name: string;
+  readonly path: string;
+  readonly sha256: string;
+  readonly provenance: string;
+}
+
+export interface LocalMatchResult {
+  readonly path: string;
+  readonly boardId: string | null;
+  readonly boardTarget: string;
+  readonly esbOtaKind: "tracker" | "receiver" | null;
+}
+
+export interface FirmwareSelection {
+  readonly candidate: FirmwareCandidateSnapshot;
+  readonly imageRef: string;
+}
+
+export interface Uf2BatchState {
+  readonly active: boolean;
+  readonly state: FirmwareJobState;
+}
+
+/** Firmware discovery, staging, and queue facade exposed on `host.devices.firmware` (API 2.0). */
+export interface PluginHostFirmware {
+  candidates(): readonly FirmwareCandidateSnapshot[];
+  jobs(): readonly UnifiedFirmwareJob[];
+  jobsStale(): boolean;
+  hasActiveJobs(): boolean;
+  discover(): Promise<readonly FirmwareCandidateSnapshot[]>;
+  refresh(receiverSerial?: string | null): Promise<readonly FirmwareCandidateSnapshot[]>;
+  listRemoteVersions(channel: RemoteFirmwareChannel): Promise<readonly RemoteFirmwareVersion[]>;
+  listRemoteArtifacts(version: RemoteFirmwareVersion): Promise<readonly RemoteFirmwareArtifact[]>;
+  downloadRemote(artifact: RemoteFirmwareArtifact): Promise<readonly DownloadedFirmwareFile[]>;
+  stageLocal(candidate: FirmwareCandidateSnapshot, path: string): Promise<string>;
+  discardImage(imageRef: string, options?: PluginDeviceCallOptions): Promise<boolean>;
+  matchLocalBatch(
+    paths: readonly string[],
+    kind: FirmwareUpdateKind,
+  ): Promise<readonly LocalMatchResult[]>;
+  enqueue(
+    selections: readonly FirmwareSelection[],
+    options?: PluginDeviceCallOptions,
+  ): Promise<readonly number[]>;
+  cancelJob(jobId: number, options?: PluginDeviceCallOptions): Promise<void>;
+  reconcileActivation(jobId: number): Promise<FirmwareJobState>;
+  refreshJobs(): Promise<readonly UnifiedFirmwareJob[]>;
+  startUf2Batch?(
+    selection: FirmwareSelection,
+    options?: PluginDeviceCallOptions,
+  ): Promise<Uf2BatchState>;
+  stopUf2Batch?(options?: PluginDeviceCallOptions): Promise<void>;
+  uf2BatchStatus?(): Promise<Uf2BatchState | null>;
+}
+
 export interface PluginHostCalibration {
   readonly active: () => CalibrationSessionSnapshot | null;
   start(target: FrozenTrackerTarget, kind: SensorCalibrationKind): Promise<CalibrationSessionSnapshot>;
@@ -691,12 +914,34 @@ export interface PluginHostDevices {
     opts?: PluginDeviceCallOptions,
   ): Promise<DeviceActionOutcome>;
   readonly calibration: PluginHostCalibration;
+  /** Firmware discovery, staging, and update queue facade when device management is available. */
+  readonly firmware?: PluginHostFirmware;
   /** Reactive persistent ID of a tracker targeted via a host "Calibrate" shortcut, or `null`. */
   pendingCalibrationTarget(): string | null;
   /** Clears the pending calibration target after the calibration UI selects it. */
   consumePendingCalibrationTarget(): void;
+  /** Navigates to the calibration workspace targeting `persistentId` when available. */
+  openCalibrationFor?(persistentId: string): void;
+  /** Navigates to the firmware workspace optionally pre-selecting `targetId`. */
+  openFirmwareFor?(targetId?: string): void;
   /** Resolves a tracker's display name from host metadata and live summaries. */
   trackerDisplayName(persistentId: string): string;
+  /** Resolves a receiver's display name from host metadata, falling back to `serial`. */
+  receiverDisplayName?(serial: string): string;
+  /** Read-only snapshot of live and persisted device metadata. */
+  deviceMetadata?(): PluginDeviceMetadata | undefined;
+  /** Read-only overview summary for a persistent tracker, or `undefined` when unknown. */
+  trackerSummary?(persistentId: string): PluginTrackerOverviewSummary | undefined;
+  /**
+   * Resolves a verified, awake wireless command target bound to `receiverSerial` and
+   * `persistentId` (matching online status, slot, receiver id, and radio address).
+   */
+  resolveWirelessTrackerTarget?(
+    receiverSerial: string,
+    persistentId: string,
+  ): FrozenTrackerTarget | null;
+  /** Reactive predicate returning whether `persistentId` is awake and reachable for device commands. */
+  trackerOnlineForCommands?(persistentId: string): boolean;
   /** Resolves the live engine tracker key (`"<slot>:<generation>"`) for `persistentId`, or `null` when offline/unmapped. */
   trackerKey(persistentId: string): PluginTrackerKeyId | null;
   /** Reactive movement velocity in `[0, 1]` for shake-to-identify highlight glow. */
@@ -916,6 +1161,10 @@ export interface VqfDrift {
 /** Read/control facade over the host `DevToolsController` for Tier A extensions. */
 export interface PluginDevToolsController {
   hidLog(): HidLogSnapshot | null;
+  /** Whether a `startHidLogRecording` command is currently in flight. */
+  hidRecordingPending?(): boolean;
+  /** Whether HID packet log recording is currently active. */
+  hidRecordingActive?(): boolean;
   rawCaptureSources(): readonly RawCaptureSource[];
   rawCapture(): RawCapturePreview | null;
   capturePending(): boolean;
@@ -956,6 +1205,11 @@ export interface PluginDevToolsController {
   importVqfPreset(path: string): Promise<VqfReplaySnapshot>;
   exportVqfPreset(path: string): Promise<void>;
   exportVqfZip(path: string): Promise<void>;
+  /**
+   * Awaits any in-flight HID recording or raw capture start promises and stops
+   * all active captures once (deduplicated across concurrent callers).
+   */
+  stopActiveCaptures?(): Promise<void>;
 }
 
 /** Desktop-only developer diagnostics gateway exposed on `host.devtools` (API 2.0). */
@@ -964,7 +1218,7 @@ export interface PluginHostDevTools {
   developerMode(): boolean;
   /**
    * Acquires the DevTools read/control facade for an authorized Tier A official
-   * extension (`dev.dangovr.*`). Throws if `pluginId` is not authorized.
+   * extension (`dev.dangovr.dangofbt.*`). Throws if `pluginId` is not authorized.
    */
   acquire(pluginId: string): PluginDevToolsController;
 }
@@ -1024,6 +1278,30 @@ export interface PluginReceiverMenuAction {
   readonly onRun: (dongle: PluginDongleContext) => void | Promise<void>;
 }
 
+/** Runtime context passed to a quick action's `onRun` callback (API 2.0). */
+export interface PluginQuickActionRunContext {
+  /** Returns `false` once the originating host view has unmounted. */
+  readonly isActive: () => boolean;
+}
+
+/** Compact icon button contributed to a receiver header on Home (API 2.0). */
+export interface PluginReceiverQuickAction {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly icon: PluginUiIconName | string;
+  readonly iconTone?: "foreground" | "warning-text" | "destructive" | "primary";
+  readonly tooltip: string | ((dongle: PluginDongleContext) => string);
+  readonly order?: number;
+  readonly testID?: string | ((dongle: PluginDongleContext) => string);
+  readonly matches?: (dongle: PluginDongleContext) => boolean;
+  readonly disabled?: (dongle: PluginDongleContext) => boolean;
+  readonly busy?: (dongle: PluginDongleContext) => boolean;
+  readonly onRun: (
+    dongle: PluginDongleContext,
+    context?: PluginQuickActionRunContext,
+  ) => void | Promise<void>;
+}
+
 /** Action entry added to tracker action menus (API 2.0). */
 export interface PluginTrackerMenuAction {
   readonly id: string;
@@ -1063,6 +1341,52 @@ export interface PluginQuickCommand {
   readonly onSelect: () => void | Promise<void>;
 }
 
+/** Context passed to firmware update panels registered via `host.registerFirmwarePanel()`. */
+export interface PluginFirmwarePanelContext {
+  readonly wirelessTrackers: ReadonlyMap<
+    string,
+    { readonly serial: string | null; readonly slot: number; readonly online: boolean }
+  >;
+  readonly refreshing: boolean;
+  onRefreshReceiver(serial: string): void;
+  onShowOpenDfu?: () => void;
+  pickFirmwareFiles?: (multi: boolean) => Promise<readonly string[]>;
+  readonly initialTargetId?: string | null;
+  onInitialTargetConsumed?: () => void;
+  labelFor(candidate: FirmwareCandidateSnapshot): string;
+  labelForTracker(id: string): string;
+  readonly metadata?: PluginDeviceMetadata;
+  velocityFor?(persistentId: string): number;
+  recordEnqueueBatch(jobIds: readonly number[]): void;
+  readonly queueAtTop?: boolean;
+}
+
+/** Firmware update section contributed to Devices -> Firmware by a plugin. */
+export interface PluginFirmwarePanel {
+  readonly id: string;
+  readonly pluginId: string;
+  /** Firmware methods handled by this panel (e.g. `["esbOta"]`). */
+  readonly protocols?: readonly string[];
+  /** Ascending sort order (default `100`); ties break by `id`. */
+  readonly order?: number;
+  readonly render: (ctx: PluginFirmwarePanelContext) => JSX.Element;
+}
+
+/** Static string, reactive getter, or inline `localeTag -> text` map for plugin display text. */
+export type PluginLocalizedText =
+  | string
+  | (() => string)
+  | Readonly<Record<string, string>>;
+
+/** Optional display metadata shown for an extension in Settings -> Plugins. */
+export interface PluginMetadata {
+  readonly pluginId: string;
+  /** Optional human-readable display name (static string, reactive getter, or locale map). */
+  readonly name?: PluginLocalizedText;
+  /** Optional short description shown under the extension row (static string, reactive getter, or locale map). */
+  readonly description?: PluginLocalizedText;
+}
+
 /** Host API handed to an extension's default export `activate(host)`. */
 export interface DangoFbtPluginApi {
   readonly apiVersion: string;
@@ -1077,6 +1401,12 @@ export interface DangoFbtPluginApi {
   readonly devices: PluginHostDevices;
   /** Desktop-only developer diagnostics gateway (API 2.0; undefined on mobile). */
   readonly devtools?: PluginHostDevTools;
+  /**
+   * Reactive check returning `true` only while extension `id` is listed as
+   * `"running"` or `"trial"`, has no failed runtime activation/uninstall state
+   * (`ok: false`), and is not in the host's revoked installed extensions list.
+   */
+  isExtensionActive?(id: string): boolean;
   registerDonglePanel(panel: PluginDonglePanel): () => void;
   registerTrackerPanel(panel: PluginTrackerPanel): () => void;
   registerSettingsPanel(panel: PluginSettingsPanel): () => void;
@@ -1085,12 +1415,18 @@ export interface DangoFbtPluginApi {
   /** Added in host API `2.0`. */
   registerDevicesWorkspaceTab(tab: PluginDevicesWorkspaceTab): () => void;
   /** Added in host API `2.0`. */
+  registerFirmwarePanel?(panel: PluginFirmwarePanel): () => void;
+  /** Added in host API `2.0`. */
   registerReceiverMenuAction(action: PluginReceiverMenuAction): () => void;
+  /** Added in host API `2.0`. */
+  registerReceiverQuickAction?(action: PluginReceiverQuickAction): () => void;
   /** Added in host API `2.0`. */
   registerTrackerMenuAction(action: PluginTrackerMenuAction): () => void;
   /** Added in host API `2.0`. */
   registerQuickCommand(command: PluginQuickCommand): () => void;
-  /** Removes any panel, page, tab, action, or quick command registered under `id`. */
+  /** Added in host API `2.0`. */
+  registerPluginMetadata?(meta: PluginMetadata): () => void;
+  /** Removes any panel, page, tab, action, quick action, or quick command registered under `id`. */
   unregister(id: string): void;
 }
 

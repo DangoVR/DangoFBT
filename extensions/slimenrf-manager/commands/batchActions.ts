@@ -6,6 +6,7 @@ import {
   isSlimeNrfFamily,
   readSlimeNrfReceiverExtension,
   readSlimeNrfTrackerExtension,
+  sameTarget,
   SLIMENRF_NAMESPACE,
 } from "../helpers";
 import type {
@@ -237,6 +238,34 @@ function resolveTrackerForContext(
   return findManagedTracker(snapshot, tracker.persistentId);
 }
 
+function resolveLiveMeowTarget(
+  host: DangoFbtPluginApi,
+  snapshot: DeviceManagementSnapshot | undefined,
+  managed: TrackerManagementSnapshot | undefined,
+): FrozenTrackerTarget | null {
+  if (
+    !managed?.online
+    || !managed.target
+    || !supportsSlimeNrfTrackerCommand(managed, snapshot, "meow", host.platform.desktopSerialAndFlash)
+  ) {
+    return null;
+  }
+  const link = managed.capabilities.link;
+  const isWireless =
+    "wireless" in managed.target
+    || (link !== "external" && "wirelessViaReceiver" in link);
+  if (isWireless) {
+    const receiverSerial =
+      link !== "external" && "wirelessViaReceiver" in link
+        ? link.wirelessViaReceiver.receiverSerial
+        : ("wireless" in managed.target ? managed.target.wireless.receiverSerial : null);
+    if (!receiverSerial) return null;
+    const resolved = host.devices.resolveWirelessTrackerTarget?.(receiverSerial, managed.persistentId);
+    return resolved && "wireless" in resolved && sameTarget(resolved, managed.target) ? resolved : null;
+  }
+  return "directSerial" in managed.target ? managed.target : null;
+}
+
 /**
  * Registers SlimeNRF-specific tracker and receiver menu actions backed by
  * `host.devices.invokeCustom` under the `"slimenrf"` namespace.
@@ -265,18 +294,20 @@ export function registerSlimeNrfCommands(
         host.platform.desktopSerialAndFlash,
       );
     },
-    onRun: async (tracker: PluginTrackerContext) => {
-      if (disposed) return;
+    disabled: (tracker: PluginTrackerContext) => {
       const snapshot = host.devices.snapshot();
       const managed = resolveTrackerForContext(snapshot, tracker);
-      if (
-        !managed?.online
-        || !managed.target
-        || !supportsSlimeNrfTrackerCommand(managed, snapshot, "meow", host.platform.desktopSerialAndFlash)
-      ) {
+      return host.devices.busy() || !resolveLiveMeowTarget(host, snapshot, managed);
+    },
+    onRun: async (tracker: PluginTrackerContext) => {
+      if (disposed || host.isExtensionActive?.(pluginId) === false) return;
+      const snapshot = host.devices.snapshot();
+      const managed = resolveTrackerForContext(snapshot, tracker);
+      const target = resolveLiveMeowTarget(host, snapshot, managed);
+      if (!target) {
         throw new Error("notConnected");
       }
-      await invokeSlimeNrfMeow(host.devices, managed.target, pluginId);
+      await invokeSlimeNrfMeow(host.devices, target, pluginId);
     },
   });
 
@@ -293,13 +324,13 @@ export function registerSlimeNrfCommands(
       return supportsSlimeNrfReceiverCommand(rx, "capabilities");
     },
     onRun: async (dongle: PluginDongleContext) => {
-      if (disposed) return;
+      if (disposed || host.isExtensionActive?.(pluginId) === false) return;
       const rx = findManagedReceiver(host.devices.snapshot(), dongle.id);
       if (!rx?.online) {
         throw new Error("notConnected");
       }
       const outcome = await querySlimeNrfReceiverCapabilities(host.devices, rx.serial, pluginId);
-      if (disposed) return;
+      if (disposed || host.isExtensionActive?.(pluginId) === false) return;
       const description = formatCapabilitiesPayload(
         outcome,
         host.i18n.t("slimenrf.capabilities.empty"),

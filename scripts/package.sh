@@ -12,7 +12,7 @@
 #
 # Optional environment:
 #   DANGOFBT_OPENVR_LIB=/path/to/libopenvr_api.so   stage OpenVR runtime alongside DangoFBT
-#   DANGOFBT_BUNDLED_EXTENSIONS_DIR=/path/to/dir    stage signed dev.dangovr.*.nshpkg extensions
+#   DANGOFBT_BUNDLED_EXTENSIONS_DIR=/path/to/dir    stage signed dev.dangovr.dangofbt.*.nshpkg extensions
 #   DANGOFBT_UPDATER_PUBLIC_KEY=<32B base64>        override nsh.json updater.publicKey
 #   DANGOFBT_UPDATER_URL=<https-url>                override stable updater feed URL
 #   DANGOFBT_UPDATER_BETA_URL=<https-url>           override beta updater feed URL
@@ -316,7 +316,7 @@ import stat
 import sys
 from pathlib import Path
 
-STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+STEM_RE = re.compile(r"^dev\.dangovr\.dangofbt\.[A-Za-z0-9._-]+$")
 
 
 def fail(msg: str) -> None:
@@ -362,7 +362,7 @@ for name in entries:
     if not STEM_RE.fullmatch(stem) or ".." in stem or stem.endswith("."):
         fail(
             f"invalid bundled extension filename {name!r}: "
-            "stem must match ^dev\\.dangovr\\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
+            "stem must match ^dev\\.dangovr\\.dangofbt\\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
         )
     if st.st_size < 4:
         fail(f"bundled extension package is empty or truncated: {name}")

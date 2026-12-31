@@ -7675,15 +7675,12 @@ fn build_and_verify_extension_manifest_round_trip_and_security_guards() {
     let ext_cert = nsh_package::certify(
         &ext_root_sk,
         &ext_rel_sk.public(),
-        &[
-            "dev.dangovr.slimenrf".into(),
-            "dev.dangovr.slimenrf.*".into(),
-        ],
+        &["dev.dangovr.dangofbt.*".into()],
         0,
         u64::MAX,
     );
 
-    let ext_id = "dev.dangovr.slimenrf";
+    let ext_id = "dev.dangovr.dangofbt.slimenrf";
     let ext_ver = "26.12.0-beta.10";
     let host_id = "dev.dangovr.dangofbt";
     let ext_app = nsh_package::App {
@@ -8415,15 +8412,12 @@ fn extension_manifest_optional_notes_and_immutable_version_files() {
     let ext_cert = nsh_package::certify(
         &ext_root_sk,
         &ext_rel_sk.public(),
-        &[
-            "dev.dangovr.slimenrf".into(),
-            "dev.dangovr.slimenrf.*".into(),
-        ],
+        &["dev.dangovr.dangofbt.*".into()],
         0,
         u64::MAX,
     );
 
-    let ext_id = "dev.dangovr.slimenrf";
+    let ext_id = "dev.dangovr.dangofbt.slimenrf";
     let ext_ver = "26.12.0-beta.11";
     let host_id = "dev.dangovr.dangofbt";
     let make_ext_pkg = |js_body: &str, build: u64| {
