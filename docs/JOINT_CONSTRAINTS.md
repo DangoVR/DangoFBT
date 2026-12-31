@@ -53,7 +53,7 @@ With a tracked upper arm and no forearm tracker, the solver uses the hand rotati
 With joint limits enabled, both modes constrain the measured foot rotation relative to the shin before leg IK. Skating correction or floor contact can then change the shin angle.
 
 - **Classic** keeps the foot rotation from the input pass, even if IK moves the shin.
-- **Anatomical** checks the original measurement against the updated shin after leg IK and again if floor clipping requires a second solve. This limits ankle twist when sitting cross-legged.
+- **Anatomical** checks the original measurement against the updated shin after leg IK and again if floor clipping requires a second solve. This limits ankle twist when sitting cross-legged. When the foot and shin orientations differ by 120° to 145°, the solver gradually reduces the foot tracker's influence. Beyond 145° the foot follows the shin. This prevents a jump between opposite flexion limits at −155°. If a foot stops following its tracker after assignment, check the mounting direction and do a full reset.
 
 With joint limits disabled, neither mode clamps the measured foot rotation. The leg IK solver still uses its Classic limits. Foot planting and toe snapping apply only to feet without active rotation tracking.
 
@@ -82,6 +82,18 @@ As you sit back, the solver allows about 2 cm of compression before supporting y
 When seated, look straight ahead and extend your legs in front of you. With a tracked upright torso and a positional headset, yaw reset aligns the long axes of the thighs and shins. Twisting a shin no longer changes the direction used to align it. The ankle still follows the configured foot shift.
 
 When seated this way or lying on your back, yaw reset also treats a slight outward foot turn as toes pointing up. You can still turn your feet after the reset. Standing up clears this temporary reference without changing the saved mounting.
+
+### Conflicting head and leg measurements
+
+If both ankles would fall more than 25 cm below the floor, lifting them straight up can bring them through the hips and flip the knees. When a head position is available and neither leg has a measured position, the solver allows the feet to move forward along the floor and guides the knees upward. It keeps the measured head position. If the head and chest point nearly opposite ways, the solver reduces the influence of the head on the tracked chest and inferred neck to avoid a sudden turn at 180°.
+
+### Sitting up with both legs extended
+
+With anatomical joint limits on, the solver uses the tracked upper chest and hips to estimate the curve between them as you sit up. It needs a positional headset and rotations from the upper chest, hips, thighs and shins. Tracking an intermediate spine segment takes priority over this estimate.
+
+When both legs point forward and rise together, the solver lowers their shared angle by up to 4°. Each thigh and shin turn together, so this adjustment preserves knee flexion. The solver also eases sideways knee bends beyond 6°. These corrections fade as you lift or bend a leg. A tracked hip, knee or ankle position takes priority. Motion capture mode bypasses both corrections.
+
+When you pull a leg back, the correction fades gradually so the other ankle does not snap up. This smoothing applies to the correction, not the measured motion. The shared angle changes by at most 18° per second. Small, simultaneous leg lifts can look like tracker tilt. The solver does not assume a bed height or lock the feet in place.
 
 ### Lying down
 
