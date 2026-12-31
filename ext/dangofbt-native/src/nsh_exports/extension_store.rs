@@ -4,7 +4,8 @@
 //! NSH owns runtime verification, extraction, trials, hot-upgrade rollback, and
 //! uninstallation under `updates/extensions/`. This module provides only the
 //! operations NSH does not expose to JS: pre-confirmation package inspection,
-//! dropped `.nshpkg` file reading, disabled `.nshpkg` backup management under
+//! dropped `.nshpkg` file reading, bundled official `.nshpkg` discovery under
+//! `<app_assets>/bundled-extensions/`, disabled `.nshpkg` backup management under
 //! `updates/extensions-disabled/<id>.nshpkg`, and signed revocation sync.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -12,6 +13,7 @@ mod revocations;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::io::{ErrorKind, Read, Write};
     use std::path::{Path, PathBuf};
@@ -39,6 +41,12 @@ mod desktop {
     /// disabled extensions so NSH does not load them on launch.
     const DISABLED: &str = "extensions-disabled";
 
+    /// Asset subdirectory holding signed official `.nshpkg` files shipped with the app.
+    const BUNDLED: &str = "bundled-extensions";
+
+    /// Required extension id prefix for official bundled extensions.
+    const OFFICIAL_EXTENSION_PREFIX: &str = "dev.dangovr.";
+
     /// Upper bound on an extension `.nshpkg` read into memory or verified.
     pub(super) const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -58,6 +66,50 @@ mod desktop {
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    }
+
+    fn is_official_bundled_id(id: &str) -> bool {
+        is_safe_plugin_id(id) && id.starts_with(OFFICIAL_EXTENSION_PREFIX)
+    }
+
+    fn bundled_extensions_dir_for(exe_dir: &Path, is_macos: bool) -> PathBuf {
+        if is_macos && let Some(parent) = exe_dir.parent() {
+            let resources = parent.join("Resources");
+            for bundle_dir in [
+                resources.join("nsh").join("assets").join(BUNDLED),
+                resources.join("assets").join(BUNDLED),
+            ] {
+                if !matches!(
+                    fs::symlink_metadata(&bundle_dir),
+                    Err(ref err) if err.kind() == ErrorKind::NotFound
+                ) {
+                    return bundle_dir;
+                }
+            }
+        }
+        exe_dir.join("nsh").join("assets").join(BUNDLED)
+    }
+
+    fn current_exe_dir() -> Result<PathBuf, String> {
+        let exe = std::env::current_exe()
+            .map_err(|err| format!("failed to locate current executable: {err}"))?;
+        let text = exe.to_string_lossy();
+        let cleaned = match text.strip_suffix(" (deleted)") {
+            Some(path) => PathBuf::from(path),
+            None => exe,
+        };
+        cleaned
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "current executable has no parent directory".to_owned())
+    }
+
+    fn bundled_extensions_dir() -> Result<PathBuf, String> {
+        let exe_dir = current_exe_dir()?;
+        Ok(bundled_extensions_dir_for(
+            &exe_dir,
+            cfg!(target_os = "macos"),
+        ))
     }
 
     fn has_nshpkg_extension(path: &Path) -> bool {
@@ -127,6 +179,18 @@ mod desktop {
     /// Metadata for one disabled extension backup under `updates/extensions-disabled/<id>.nshpkg`.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(super) struct DisabledExtension {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        pub build: u64,
+        pub api: Option<String>,
+        pub signer: String,
+    }
+
+    /// Metadata for one verified official bundled extension under
+    /// `<app_assets>/bundled-extensions/<id>.nshpkg`.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct BundledExtension {
         pub id: String,
         pub name: String,
         pub version: String,
@@ -740,8 +804,24 @@ mod desktop {
         }
     }
 
+    fn corrupt_disabled_placeholder(id: &str) -> DisabledExtension {
+        DisabledExtension {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            version: String::new(),
+            build: 0,
+            api: None,
+            signer: String::new(),
+        }
+    }
+
     /// Lists disabled `.nshpkg` backups stored under `updates/extensions-disabled/`,
     /// migrating any legacy `<id>/` subdirectories to flat `<id>.nshpkg` files first.
+    ///
+    /// Corrupt, unreadable, mismatched, oversized, or symlinked backups with a valid
+    /// safe extension id are preserved as fail-closed placeholder entries (`build: 0`,
+    /// `version: ""`) rather than silently dropped, so neither bundled preinstall nor
+    /// Tier 1 OTA auto-reinstalls an extension the user disabled.
     pub(super) fn list_disabled(updates: &Path) -> Result<Vec<DisabledExtension>, String> {
         let dir = updates.join(DISABLED);
         reject_symlink(&dir)?;
@@ -762,6 +842,7 @@ mod desktop {
             }
             if let Ok(name) = entry.file_name().into_string()
                 && !name.starts_with('.')
+                && !name.ends_with(".nshpkg")
                 && is_safe_plugin_id(&name)
             {
                 legacy_ids.push(name);
@@ -779,67 +860,120 @@ mod desktop {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(format!("failed to read {}: {err}", dir.display())),
         };
-        let mut disabled = Vec::new();
+        let mut disabled = BTreeMap::<String, DisabledExtension>::new();
         for entry in entries {
             let entry = entry.map_err(|err| format!("failed to read {}: {err}", dir.display()))?;
             let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
             let Ok(file_name) = entry.file_name().into_string() else {
                 continue;
             };
             if file_name.starts_with('.') {
                 continue;
             }
-            let Some(file_id) = file_name.strip_suffix(".nshpkg") else {
-                continue;
-            };
-            if !is_safe_plugin_id(file_id) {
-                continue;
-            }
-            let bytes = match read_package_file(&path) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    eprintln!(
-                        "warning: skipping disabled extension backup {}: {err}",
-                        path.display()
-                    );
+            if let Some(file_id) = file_name.strip_suffix(".nshpkg") {
+                if !is_safe_plugin_id(file_id) {
                     continue;
                 }
-            };
-            let info = match describe(&bytes) {
-                Ok(info) => info,
-                Err(err) => {
+                let meta = match fs::symlink_metadata(&path) {
+                    Ok(meta) => meta,
+                    Err(err) => {
+                        eprintln!(
+                            "warning: disabled extension backup {} is unreadable ({err}); preserving disabled state",
+                            path.display()
+                        );
+                        disabled
+                            .entry(file_id.to_owned())
+                            .or_insert_with(|| corrupt_disabled_placeholder(file_id));
+                        continue;
+                    }
+                };
+                if meta.file_type().is_symlink() || !meta.is_file() {
                     eprintln!(
-                        "warning: skipping disabled extension backup {}: {err}",
+                        "warning: disabled extension backup {} is not a regular file; preserving disabled state",
                         path.display()
                     );
+                    disabled
+                        .entry(file_id.to_owned())
+                        .or_insert_with(|| corrupt_disabled_placeholder(file_id));
                     continue;
                 }
-            };
-            if info.id != file_id {
-                eprintln!(
-                    "warning: skipping disabled extension backup {}: header id '{}' does not match filename '{file_id}'",
-                    path.display(),
-                    info.id
+                let bytes = match read_package_file(&path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        eprintln!(
+                            "warning: disabled extension backup {} could not be read ({err}); preserving disabled state",
+                            path.display()
+                        );
+                        disabled
+                            .entry(file_id.to_owned())
+                            .or_insert_with(|| corrupt_disabled_placeholder(file_id));
+                        continue;
+                    }
+                };
+                let info = match describe(&bytes) {
+                    Ok(info) => info,
+                    Err(err) => {
+                        eprintln!(
+                            "warning: disabled extension backup {} is corrupt ({err}); preserving disabled state",
+                            path.display()
+                        );
+                        disabled
+                            .entry(file_id.to_owned())
+                            .or_insert_with(|| corrupt_disabled_placeholder(file_id));
+                        continue;
+                    }
+                };
+                if info.id != file_id {
+                    eprintln!(
+                        "warning: disabled extension backup {} header id '{}' does not match filename '{file_id}'; preserving disabled state",
+                        path.display(),
+                        info.id
+                    );
+                    disabled
+                        .entry(file_id.to_owned())
+                        .or_insert_with(|| corrupt_disabled_placeholder(file_id));
+                    continue;
+                }
+                disabled.insert(
+                    info.id.clone(),
+                    DisabledExtension {
+                        id: info.id,
+                        name: info.name,
+                        version: info.version,
+                        build: info.build,
+                        api: info.host.map(|(_, api)| api),
+                        signer: info.signer,
+                    },
                 );
                 continue;
             }
-            disabled.push(DisabledExtension {
-                id: info.id,
-                name: info.name,
-                version: info.version,
-                build: info.build,
-                api: info.host.map(|(_, api)| api),
-                signer: info.signer,
-            });
+
+            if !is_safe_plugin_id(&file_name) {
+                continue;
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() => {
+                    eprintln!(
+                        "warning: unmigrated disabled extension backup {}; preserving disabled state",
+                        path.display()
+                    );
+                    disabled
+                        .entry(file_name.clone())
+                        .or_insert_with(|| corrupt_disabled_placeholder(&file_name));
+                }
+                Err(err) => {
+                    eprintln!(
+                        "warning: disabled extension entry {} is unreadable ({err}); preserving disabled state",
+                        path.display()
+                    );
+                    disabled
+                        .entry(file_name.clone())
+                        .or_insert_with(|| corrupt_disabled_placeholder(&file_name));
+                }
+                Ok(_) => {}
+            }
         }
-        disabled.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(disabled)
+        Ok(disabled.into_values().collect())
     }
 
     /// Reads the backed-up `.nshpkg` bytes for a disabled extension so TS can
@@ -901,6 +1035,169 @@ mod desktop {
         Ok(())
     }
 
+    /// Lists verified official bundled `.nshpkg` files under `bundled_dir`,
+    /// sorted ascending by extension id.
+    ///
+    /// Returns an empty list when `bundled_dir` does not exist. Individual
+    /// non-official, symlinked, non-regular, corrupt, mismatched, or unverified
+    /// entries are skipped with a warning rather than aborting the listing.
+    pub(super) fn list_bundled_extensions_in<V>(
+        bundled_dir: &Path,
+        verify: V,
+    ) -> Result<Vec<BundledExtension>, String>
+    where
+        V: Fn(&Path, &str, u64) -> Result<PackageVersion, String>,
+    {
+        reject_symlink(bundled_dir)?;
+        let entries = match fs::read_dir(bundled_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => {
+                return Err(format!("failed to read {}: {err}", bundled_dir.display()));
+            }
+        };
+
+        let mut bundled = Vec::new();
+        for entry in entries {
+            let entry =
+                entry.map_err(|err| format!("failed to read {}: {err}", bundled_dir.display()))?;
+            let path = entry.path();
+            let Ok(file_name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Some(stem) = file_name.strip_suffix(".nshpkg") else {
+                continue;
+            };
+            if !is_official_bundled_id(stem) {
+                eprintln!(
+                    "warning: skipping non-official bundled extension {}",
+                    path.display()
+                );
+                continue;
+            }
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping bundled extension {}: failed to inspect: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                eprintln!(
+                    "warning: skipping bundled extension {}: not a regular file",
+                    path.display()
+                );
+                continue;
+            }
+            let bytes = match read_bounded_file(&path, MAX_PACKAGE_BYTES) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping bundled extension {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            let info = match describe(&bytes) {
+                Ok(info) => info,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping bundled extension {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if info.id != stem {
+                eprintln!(
+                    "warning: skipping bundled extension {}: header id '{}' does not match filename '{stem}'",
+                    path.display(),
+                    info.id
+                );
+                continue;
+            }
+            if !info.host.as_ref().is_some_and(|(host, _)| host == APP_ID) {
+                eprintln!(
+                    "warning: skipping bundled extension {}: host app id does not match '{APP_ID}'",
+                    path.display()
+                );
+                continue;
+            }
+            let scratch = match TempPackageFile::create(&bytes) {
+                Ok(scratch) => scratch,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping bundled extension {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if let Err(err) = verify(scratch.path(), &info.id, 0) {
+                eprintln!(
+                    "warning: skipping unverified bundled extension {}: {err}",
+                    path.display()
+                );
+                continue;
+            }
+            bundled.push(BundledExtension {
+                id: info.id,
+                name: info.name,
+                version: info.version,
+                build: info.build,
+                api: info.host.map(|(_, api)| api),
+                signer: info.signer,
+            });
+        }
+        bundled.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(bundled)
+    }
+
+    /// Reads the raw `.nshpkg` bytes of an official bundled extension from
+    /// `bundled_dir/<id>.nshpkg` after validating the id, file metadata, package
+    /// size, header id, and target host app id.
+    pub(super) fn read_bundled_extension_bytes_in(
+        bundled_dir: &Path,
+        id: &str,
+    ) -> Result<Vec<u8>, String> {
+        if !is_official_bundled_id(id) {
+            return Err(format!("invalid bundled extension id: {id}"));
+        }
+        reject_symlink(bundled_dir)?;
+        let path = bundled_dir.join(format!("{id}.nshpkg"));
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                return Err(format!("bundled extension is not present: {id}"));
+            }
+            Err(err) => return Err(format!("failed to inspect {}: {err}", path.display())),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(format!("refusing to access symlink {}", path.display()));
+        }
+        if !meta.is_file() {
+            return Err(format!("{} is not a regular package file", path.display()));
+        }
+        let bytes = read_bounded_file(&path, MAX_PACKAGE_BYTES)?;
+        let info = describe(&bytes)?;
+        if info.id != id {
+            return Err(format!(
+                "bundled extension '{id}' contains package '{}'",
+                info.id
+            ));
+        }
+        if !info.host.as_ref().is_some_and(|(host, _)| host == APP_ID) {
+            return Err(format!(
+                "bundled extension '{id}' targets a different host app"
+            ));
+        }
+        Ok(bytes)
+    }
+
     fn info_json(info: &PackageInfo) -> JsonValue {
         json!({
             "id": info.id,
@@ -916,6 +1213,24 @@ mod desktop {
     }
 
     fn disabled_list_json(entries: &[DisabledExtension]) -> JsonValue {
+        JsonValue::Array(
+            entries
+                .iter()
+                .map(|entry| {
+                    json!({
+                        "id": entry.id,
+                        "name": entry.name,
+                        "version": entry.version,
+                        "build": entry.build,
+                        "api": entry.api,
+                        "signer": entry.signer,
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn bundled_list_json(entries: &[BundledExtension]) -> JsonValue {
         JsonValue::Array(
             entries
                 .iter()
@@ -1023,6 +1338,54 @@ mod desktop {
                 .map_err(|err| err.to_string())?
         }
 
+        pub(in crate::nsh_exports) async fn list_bundled_extensions_impl(
+            sys: System,
+        ) -> Result<JsonValue, String> {
+            let updater = sys.updater.clone();
+            blocking(move || {
+                let _guard = lock_store();
+                let bundled_dir = bundled_extensions_dir()?;
+                match fs::symlink_metadata(&bundled_dir) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(format!(
+                            "refusing to access symlink {}",
+                            bundled_dir.display()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {
+                        return Ok(JsonValue::Array(Vec::new()));
+                    }
+                    Err(err) => {
+                        return Err(format!(
+                            "failed to inspect {}: {err}",
+                            bundled_dir.display()
+                        ));
+                    }
+                }
+                let updates = updates_dir()?;
+                let verify = build_verifier(updater, updates)?;
+                Ok(bundled_list_json(&list_bundled_extensions_in(
+                    &bundled_dir,
+                    verify,
+                )?))
+            })
+            .await
+            .map_err(|err| err.to_string())?
+        }
+
+        pub(in crate::nsh_exports) async fn read_bundled_extension_bytes_impl(
+            id: String,
+        ) -> Result<Vec<u8>, String> {
+            blocking(move || {
+                let _guard = lock_store();
+                let bundled_dir = bundled_extensions_dir()?;
+                read_bundled_extension_bytes_in(&bundled_dir, &id)
+            })
+            .await
+            .map_err(|err| err.to_string())?
+        }
+
         pub(in crate::nsh_exports) async fn inspect_extension_bytes_impl(
             bytes: Vec<u8>,
             sys: System,
@@ -1069,10 +1432,12 @@ mod desktop {
         use serde_json::json;
 
         use super::{
-            CURRENT, DISABLED, EXTENSIONS, MAX_PACKAGE_BYTES, NEXT, TRYING, backup_for_disable,
-            build_verifier, check_package_size, disabled_list_json, disabled_package_path,
+            BUNDLED, BundledExtension, CURRENT, DISABLED, EXTENSIONS, MAX_PACKAGE_BYTES, NEXT,
+            TRYING, backup_for_disable, build_verifier, bundled_extensions_dir_for,
+            bundled_list_json, check_package_size, disabled_list_json, disabled_package_path,
             disabled_prev_backup_path, finish_disable_backup, info_json, inspect_package,
-            list_disabled, migrate_legacy_disabled_dir, read_disabled_bytes, read_package_file,
+            list_bundled_extensions_in, list_disabled, migrate_legacy_disabled_dir,
+            read_bundled_extension_bytes_in, read_disabled_bytes, read_package_file,
             read_package_file_with_limit, remove_disabled, support_dir, support_dir_in,
             updates_dir_for,
         };
@@ -1112,18 +1477,16 @@ mod desktop {
 
         impl App {
             fn new(label: &str) -> Self {
+                Self::with_scopes(label, &[format!("{}.*", crate::APP_ID)])
+            }
+
+            fn with_scopes(label: &str, scopes: &[String]) -> Self {
                 let (root, release, own) = (
                     SecretKey::generate().unwrap(),
                     SecretKey::generate().unwrap(),
                     SecretKey::generate().unwrap(),
                 );
-                let certificate = certify(
-                    &root,
-                    &release.public(),
-                    &[format!("{}.*", crate::APP_ID)],
-                    0,
-                    u64::MAX,
-                );
+                let certificate = certify(&root, &release.public(), scopes, 0, u64::MAX);
                 let dir = TempDir::new(label);
                 let resources = dir.0.join("nsh");
                 let data = dir.0.join("data");
@@ -1485,12 +1848,24 @@ mod desktop {
             assert!(backup_for_disable(&updates, &id).is_err());
             assert!(read_disabled_bytes(&updates, &id).is_err());
 
-            // A backup file whose signed header id does not match its filename is rejected and skipped.
+            // A backup file whose signed header id does not match its filename is rejected by
+            // `read_disabled_bytes`, while `list_disabled` preserves its id as a fail-closed
+            // placeholder so auto-install never revives the disabled extension.
             let other_id = format!("{}.other", crate::APP_ID);
             let other_pkg = app.package(&other_id, crate::APP_ID, (2, 0), 1);
             fs::create_dir_all(updates.join(DISABLED)).unwrap();
             fs::write(disabled_package_path(&updates, &id), &other_pkg).unwrap();
-            assert_eq!(list_disabled(&updates).unwrap(), Vec::new());
+            assert_eq!(
+                list_disabled(&updates).unwrap(),
+                vec![super::DisabledExtension {
+                    id: id.clone(),
+                    name: id.clone(),
+                    version: String::new(),
+                    build: 0,
+                    api: None,
+                    signer: String::new(),
+                }]
+            );
             let err = read_disabled_bytes(&updates, &id).unwrap_err();
             assert!(err.contains(&other_id), "{err}");
         }
@@ -1746,7 +2121,7 @@ mod desktop {
 
             // 5. On Unix, also include a symlink-only legacy directory and a symlink inside `mixed`.
             #[cfg(unix)]
-            let symlink_dir = {
+            let (symlink_id, symlink_dir) = {
                 let symlink_id = format!("{}.bad-symlink", crate::APP_ID);
                 let dir = disabled_dir.join(&symlink_id);
                 fs::create_dir_all(&dir).unwrap();
@@ -1760,20 +2135,25 @@ mod desktop {
                     mixed_dir.join(NEXT),
                 )
                 .unwrap();
-                dir
+                (symlink_id, dir)
             };
 
             let listed = list_disabled(&updates).unwrap();
+            let mut expected = vec![
+                (corrupt_id.as_str(), 0),
+                (oversized_id.as_str(), 0),
+                (good_flat_id.as_str(), 3),
+                (good_legacy_id.as_str(), 4),
+                (mixed_id.as_str(), 2),
+            ];
+            #[cfg(unix)]
+            expected.insert(2, (symlink_id.as_str(), 0));
             assert_eq!(
                 listed
                     .iter()
                     .map(|entry| (entry.id.as_str(), entry.build))
                     .collect::<Vec<_>>(),
-                vec![
-                    (good_flat_id.as_str(), 3),
-                    (good_legacy_id.as_str(), 4),
-                    (mixed_id.as_str(), 2),
-                ]
+                expected
             );
             // Problematic legacy directories are preserved rather than deleted or aborting the listing.
             assert!(oversized_dir.is_dir());
@@ -1784,6 +2164,496 @@ mod desktop {
             assert!(!mixed_dir.exists());
             assert!(!good_legacy_dir.exists());
             assert_eq!(read_disabled_bytes(&updates, &mixed_id).unwrap(), mixed_pkg);
+        }
+
+        #[test]
+        fn list_disabled_preserves_fail_closed_placeholders_for_corrupt_oversized_mismatched_and_symlink_backups()
+         {
+            let app = App::new("list-disabled-fail-closed");
+            let updates = app.updates();
+            let disabled_dir = updates.join(DISABLED);
+            fs::create_dir_all(&disabled_dir).unwrap();
+
+            // Valid disabled backup continues to return full metadata.
+            let valid_id = format!("{}.valid", crate::APP_ID);
+            let valid_pkg = app.package(&valid_id, crate::APP_ID, (2, 0), 5);
+            fs::write(disabled_package_path(&updates, &valid_id), &valid_pkg).unwrap();
+
+            // Corrupt flat `.nshpkg`.
+            let corrupt_flat_id = format!("{}.corrupt-flat", crate::APP_ID);
+            fs::write(
+                disabled_package_path(&updates, &corrupt_flat_id),
+                b"truncated-or-corrupt",
+            )
+            .unwrap();
+
+            // Oversized flat `.nshpkg`.
+            let oversized_flat_id = format!("{}.oversized-flat", crate::APP_ID);
+            fs::File::create(disabled_package_path(&updates, &oversized_flat_id))
+                .unwrap()
+                .set_len(MAX_PACKAGE_BYTES + 1)
+                .unwrap();
+
+            // Non-regular directory named `<id>.nshpkg`.
+            let dir_pkg_id = format!("{}.dir-pkg", crate::APP_ID);
+            fs::create_dir_all(disabled_package_path(&updates, &dir_pkg_id)).unwrap();
+
+            // Mismatched header id inside `<id>.nshpkg`.
+            let mismatched_id = format!("{}.mismatched", crate::APP_ID);
+            fs::write(disabled_package_path(&updates, &mismatched_id), &valid_pkg).unwrap();
+
+            // Unrelated regular file and hidden staging snapshot are still ignored.
+            fs::write(disabled_dir.join("README.txt"), b"ignore").unwrap();
+            fs::write(disabled_prev_backup_path(&updates, &valid_id), &valid_pkg).unwrap();
+
+            #[cfg(unix)]
+            let (symlink_flat_id, symlink_legacy_id) = {
+                let sym_flat = format!("{}.symlink-flat", crate::APP_ID);
+                std::os::unix::fs::symlink(
+                    disabled_package_path(&updates, &valid_id),
+                    disabled_package_path(&updates, &sym_flat),
+                )
+                .unwrap();
+
+                let sym_legacy = format!("{}.symlink-legacy", crate::APP_ID);
+                let external_dir = app.dir.0.join("external-legacy");
+                fs::create_dir_all(&external_dir).unwrap();
+                std::os::unix::fs::symlink(&external_dir, disabled_dir.join(&sym_legacy)).unwrap();
+
+                (sym_flat, sym_legacy)
+            };
+
+            let listed = list_disabled(&updates).unwrap();
+            let by_id: std::collections::BTreeMap<&str, &super::DisabledExtension> = listed
+                .iter()
+                .map(|entry| (entry.id.as_str(), entry))
+                .collect();
+
+            let expected_placeholder = |id: &str| super::DisabledExtension {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                version: String::new(),
+                build: 0,
+                api: None,
+                signer: String::new(),
+            };
+
+            assert_eq!(
+                by_id.get(valid_id.as_str()).copied(),
+                Some(&super::DisabledExtension {
+                    id: valid_id.clone(),
+                    name: "Tools".into(),
+                    version: "0.1.5".into(),
+                    build: 5,
+                    api: Some("2.0".into()),
+                    signer: app.root.public().id(),
+                })
+            );
+            for bad_id in [
+                corrupt_flat_id.as_str(),
+                oversized_flat_id.as_str(),
+                dir_pkg_id.as_str(),
+                mismatched_id.as_str(),
+            ] {
+                assert_eq!(
+                    by_id.get(bad_id).copied(),
+                    Some(&expected_placeholder(bad_id)),
+                    "missing fail-closed placeholder for {bad_id}"
+                );
+                assert!(read_disabled_bytes(&updates, bad_id).is_err());
+            }
+
+            #[cfg(unix)]
+            for bad_id in [symlink_flat_id.as_str(), symlink_legacy_id.as_str()] {
+                assert_eq!(
+                    by_id.get(bad_id).copied(),
+                    Some(&expected_placeholder(bad_id)),
+                    "missing fail-closed placeholder for {bad_id}"
+                );
+                assert!(read_disabled_bytes(&updates, bad_id).is_err());
+            }
+
+            assert!(!by_id.contains_key("README.txt"));
+            let expected_count = if cfg!(unix) { 7 } else { 5 };
+            assert_eq!(listed.len(), expected_count);
+            assert_eq!(
+                disabled_list_json(&[expected_placeholder(&corrupt_flat_id)]),
+                json!([{
+                    "id": corrupt_flat_id,
+                    "name": corrupt_flat_id,
+                    "version": "",
+                    "build": 0,
+                    "api": null,
+                    "signer": "",
+                }])
+            );
+        }
+
+        #[test]
+        fn bundled_extensions_dir_for_resolves_desktop_and_macos_bundle_paths() {
+            let root = TempDir::new("bundled-dir-resolve");
+            let exe_dir = root.0.join("DangoFBT.app/Contents/MacOS");
+            fs::create_dir_all(&exe_dir).unwrap();
+
+            // Non-macOS always resolves `<exe_dir>/nsh/assets/bundled-extensions`.
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, false),
+                exe_dir.join("nsh/assets").join(BUNDLED)
+            );
+
+            // macOS falls back to `<exe_dir>/nsh/assets/bundled-extensions` when Resources path is absent.
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, true),
+                exe_dir.join("nsh/assets").join(BUNDLED)
+            );
+
+            // macOS prefers `<exe_dir>/../Resources/nsh/assets/bundled-extensions` once present.
+            let resources_bundled = root
+                .0
+                .join("DangoFBT.app/Contents/Resources/nsh/assets")
+                .join(BUNDLED);
+            fs::create_dir_all(&resources_bundled).unwrap();
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, true),
+                resources_bundled
+            );
+        }
+
+        #[test]
+        fn bundled_extensions_dir_for_discovers_macos_resources_assets_fallback() {
+            let root = TempDir::new("bundled-dir-macos-fallback");
+            let exe_dir = root.0.join("DangoFBT.app/Contents/MacOS");
+            let resources_assets_bundled = root
+                .0
+                .join("DangoFBT.app/Contents/Resources/assets")
+                .join(BUNDLED);
+            fs::create_dir_all(&exe_dir).unwrap();
+            fs::create_dir_all(&resources_assets_bundled).unwrap();
+
+            // macOS discovers `Contents/Resources/assets/bundled-extensions` when
+            // `Contents/Resources/nsh/assets/bundled-extensions` is absent.
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, true),
+                resources_assets_bundled
+            );
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, false),
+                exe_dir.join("nsh/assets").join(BUNDLED)
+            );
+
+            // Preferred `Contents/Resources/nsh/assets/bundled-extensions` wins once present
+            // (including as a symlink so downstream symlink rejection still triggers).
+            let resources_nsh_bundled = root
+                .0
+                .join("DangoFBT.app/Contents/Resources/nsh/assets")
+                .join(BUNDLED);
+            #[cfg(unix)]
+            {
+                fs::create_dir_all(resources_nsh_bundled.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(root.0.join("missing-target"), &resources_nsh_bundled)
+                    .unwrap();
+                assert_eq!(
+                    bundled_extensions_dir_for(&exe_dir, true),
+                    resources_nsh_bundled
+                );
+                fs::remove_file(&resources_nsh_bundled).unwrap();
+            }
+
+            fs::create_dir_all(&resources_nsh_bundled).unwrap();
+            assert_eq!(
+                bundled_extensions_dir_for(&exe_dir, true),
+                resources_nsh_bundled
+            );
+        }
+
+        #[test]
+        fn list_bundled_extensions_returns_empty_when_dir_is_missing() {
+            let app = App::with_scopes(
+                "bundled-missing",
+                &["dev.dangovr.*".into(), "dev.dangovr.*.*".into()],
+            );
+            let missing = app.dir.0.join("no-such-bundled-dir");
+            assert_eq!(
+                list_bundled_extensions_in(&missing, verifier_of(&app)).unwrap(),
+                Vec::new()
+            );
+        }
+
+        #[test]
+        fn list_bundled_extensions_returns_verified_official_packages_sorted_even_when_installed() {
+            let app = App::with_scopes(
+                "bundled-sorted",
+                &[
+                    "dev.dangovr.slimenrf".into(),
+                    "dev.dangovr.slimenrf.devtools".into(),
+                ],
+            );
+            let bundled_dir = app.resources.join("assets").join(BUNDLED);
+            fs::create_dir_all(&bundled_dir).unwrap();
+
+            let devtools_id = "dev.dangovr.slimenrf.devtools";
+            let manager_id = "dev.dangovr.slimenrf";
+            let devtools_pkg = app.package(devtools_id, crate::APP_ID, (2, 0), 20);
+            let manager_pkg = app.package(manager_id, crate::APP_ID, (2, 0), 20);
+
+            // Write in reverse lexical order and pre-install an equal/newer build to confirm
+            // `list_bundled_extensions_in` passes `installed_build = 0` and sorts ascending.
+            fs::write(
+                bundled_dir.join(format!("{devtools_id}.nshpkg")),
+                &devtools_pkg,
+            )
+            .unwrap();
+            fs::write(
+                bundled_dir.join(format!("{manager_id}.nshpkg")),
+                &manager_pkg,
+            )
+            .unwrap();
+            app.write_active(manager_id, CURRENT, &manager_pkg);
+
+            let listed = list_bundled_extensions_in(&bundled_dir, verifier_of(&app)).unwrap();
+            assert_eq!(
+                listed,
+                vec![
+                    BundledExtension {
+                        id: manager_id.into(),
+                        name: "Tools".into(),
+                        version: "0.1.20".into(),
+                        build: 20,
+                        api: Some("2.0".into()),
+                        signer: app.root.public().id(),
+                    },
+                    BundledExtension {
+                        id: devtools_id.into(),
+                        name: "Tools".into(),
+                        version: "0.1.20".into(),
+                        build: 20,
+                        api: Some("2.0".into()),
+                        signer: app.root.public().id(),
+                    },
+                ]
+            );
+            assert_eq!(
+                bundled_list_json(&listed),
+                json!([
+                    {
+                        "id": manager_id,
+                        "name": "Tools",
+                        "version": "0.1.20",
+                        "build": 20,
+                        "api": "2.0",
+                        "signer": app.root.public().id(),
+                    },
+                    {
+                        "id": devtools_id,
+                        "name": "Tools",
+                        "version": "0.1.20",
+                        "build": 20,
+                        "api": "2.0",
+                        "signer": app.root.public().id(),
+                    },
+                ])
+            );
+        }
+
+        #[test]
+        fn list_bundled_extensions_skips_invalid_entries_without_failing_valid_ones() {
+            let app = App::with_scopes(
+                "bundled-filtering",
+                &[
+                    "dev.dangovr.slimenrf".into(),
+                    "dev.dangovr.slimenrf.devtools".into(),
+                    "dev.dangovr.wronghost".into(),
+                    "dev.dangovr.other".into(),
+                    "dev.dangovr.symlinked".into(),
+                    "com.example.thirdparty".into(),
+                ],
+            );
+            let untrusted_app =
+                App::with_scopes("bundled-untrusted", &["dev.dangovr.untrusted".into()]);
+            let bundled_dir = app.resources.join("assets").join(BUNDLED);
+            fs::create_dir_all(&bundled_dir).unwrap();
+
+            // Valid official package that must still be returned.
+            let valid_id = "dev.dangovr.slimenrf";
+            let valid_pkg = app.package(valid_id, crate::APP_ID, (2, 0), 5);
+            fs::write(bundled_dir.join(format!("{valid_id}.nshpkg")), &valid_pkg).unwrap();
+
+            // Non-.nshpkg file.
+            fs::write(bundled_dir.join("README.txt"), b"ignore me").unwrap();
+
+            // Non-`dev.dangovr.*` package (even if signed by the app's trusted root).
+            let third_party = app.package("com.example.thirdparty", crate::APP_ID, (2, 0), 1);
+            fs::write(
+                bundled_dir.join("com.example.thirdparty.nshpkg"),
+                &third_party,
+            )
+            .unwrap();
+
+            // Mismatched stem vs signed header id.
+            let other_pkg = app.package("dev.dangovr.other", crate::APP_ID, (2, 0), 1);
+            fs::write(
+                bundled_dir.join("dev.dangovr.mismatched.nshpkg"),
+                &other_pkg,
+            )
+            .unwrap();
+
+            // Non-matching host app id.
+            let foreign_host = app.package("dev.dangovr.wronghost", "com.example.other", (2, 0), 1);
+            fs::write(
+                bundled_dir.join("dev.dangovr.wronghost.nshpkg"),
+                &foreign_host,
+            )
+            .unwrap();
+
+            // Signed by an untrusted root (fails verifier).
+            let untrusted_pkg =
+                untrusted_app.package("dev.dangovr.untrusted", crate::APP_ID, (2, 0), 1);
+            fs::write(
+                bundled_dir.join("dev.dangovr.untrusted.nshpkg"),
+                &untrusted_pkg,
+            )
+            .unwrap();
+
+            // Corrupt bytes and non-regular directory with `.nshpkg` suffix.
+            fs::write(
+                bundled_dir.join("dev.dangovr.corrupt.nshpkg"),
+                b"not-a-package",
+            )
+            .unwrap();
+            fs::create_dir_all(bundled_dir.join("dev.dangovr.folder.nshpkg")).unwrap();
+
+            // Symlinked package file on Unix: valid, trusted package outside `bundled_dir`
+            // with matching stem == header id so symlink rejection alone excludes it.
+            #[cfg(unix)]
+            {
+                let symlinked_id = "dev.dangovr.symlinked";
+                let symlinked_pkg = app.package(symlinked_id, crate::APP_ID, (2, 0), 3);
+                let external_pkg_path = app.dir.0.join(format!("{symlinked_id}.nshpkg"));
+                fs::write(&external_pkg_path, &symlinked_pkg).unwrap();
+                assert!(verifier_of(&app)(&external_pkg_path, symlinked_id, 0).is_ok());
+                std::os::unix::fs::symlink(
+                    &external_pkg_path,
+                    bundled_dir.join(format!("{symlinked_id}.nshpkg")),
+                )
+                .unwrap();
+            }
+
+            let listed = list_bundled_extensions_in(&bundled_dir, verifier_of(&app)).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, valid_id);
+            assert_eq!(listed[0].build, 5);
+
+            // When the verifier closure rejects everything, all entries are skipped cleanly.
+            let rejected =
+                list_bundled_extensions_in(&bundled_dir, |_, _, _| Err("untrusted".into()))
+                    .unwrap();
+            assert!(rejected.is_empty());
+
+            // A symlinked bundled-extensions directory itself is rejected with an error.
+            #[cfg(unix)]
+            {
+                let linked_dir = app.dir.0.join("linked-bundled-extensions");
+                std::os::unix::fs::symlink(&bundled_dir, &linked_dir).unwrap();
+                let err = list_bundled_extensions_in(&linked_dir, verifier_of(&app)).unwrap_err();
+                assert!(err.contains("symlink"), "{err}");
+            }
+        }
+
+        #[test]
+        fn read_bundled_extension_bytes_validates_id_symlinks_host_and_header() {
+            let app = App::with_scopes(
+                "bundled-read",
+                &[
+                    "dev.dangovr.slimenrf".into(),
+                    "dev.dangovr.other".into(),
+                    "dev.dangovr.wronghost".into(),
+                ],
+            );
+            let bundled_dir = app.resources.join("assets").join(BUNDLED);
+            fs::create_dir_all(&bundled_dir).unwrap();
+
+            let id = "dev.dangovr.slimenrf";
+            let bytes = app.package(id, crate::APP_ID, (2, 0), 7);
+            fs::write(bundled_dir.join(format!("{id}.nshpkg")), &bytes).unwrap();
+
+            // Happy path returns exact raw bytes.
+            assert_eq!(
+                read_bundled_extension_bytes_in(&bundled_dir, id).unwrap(),
+                bytes
+            );
+
+            // Rejects path traversal, invalid ids, and non-`dev.dangovr.*` ids.
+            for bad in [
+                "",
+                ".",
+                "..",
+                "../dev.dangovr.slimenrf",
+                "dev.dangovr.slimenrf/../other",
+                "dev.dangovr.sub/dir",
+                "dev.dangovr.sub\\dir",
+                "dev.dangovr.",
+                "dev.dangovr..slimenrf",
+                "com.example.tools",
+            ] {
+                let err = read_bundled_extension_bytes_in(&bundled_dir, bad).unwrap_err();
+                assert!(
+                    err.starts_with("invalid bundled extension id:"),
+                    "{bad:?}: {err}"
+                );
+            }
+
+            // Missing official package fails cleanly.
+            let missing_err =
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.missing").unwrap_err();
+            assert!(
+                missing_err.starts_with("bundled extension is not present:"),
+                "{missing_err}"
+            );
+
+            // Stem/header id mismatch fails.
+            let other_pkg = app.package("dev.dangovr.other", crate::APP_ID, (2, 0), 1);
+            fs::write(
+                bundled_dir.join("dev.dangovr.mismatched.nshpkg"),
+                &other_pkg,
+            )
+            .unwrap();
+            let mismatch_err =
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.mismatched")
+                    .unwrap_err();
+            assert!(mismatch_err.contains("dev.dangovr.other"), "{mismatch_err}");
+
+            // Wrong host app id fails.
+            let foreign_pkg = app.package("dev.dangovr.wronghost", "com.example.other", (2, 0), 1);
+            fs::write(
+                bundled_dir.join("dev.dangovr.wronghost.nshpkg"),
+                &foreign_pkg,
+            )
+            .unwrap();
+            let host_err =
+                read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.wronghost").unwrap_err();
+            assert!(host_err.contains("different host app"), "{host_err}");
+
+            // Non-regular directory named `<id>.nshpkg` fails.
+            fs::create_dir_all(bundled_dir.join("dev.dangovr.folder.nshpkg")).unwrap();
+            assert!(read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.folder").is_err());
+
+            // Symlinked file and symlinked bundled directory both fail on Unix.
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(
+                    bundled_dir.join(format!("{id}.nshpkg")),
+                    bundled_dir.join("dev.dangovr.symlink.nshpkg"),
+                )
+                .unwrap();
+                let file_err = read_bundled_extension_bytes_in(&bundled_dir, "dev.dangovr.symlink")
+                    .unwrap_err();
+                assert!(file_err.contains("symlink"), "{file_err}");
+
+                let linked_dir = app.dir.0.join("linked-read-dir");
+                std::os::unix::fs::symlink(&bundled_dir, &linked_dir).unwrap();
+                let dir_err = read_bundled_extension_bytes_in(&linked_dir, id).unwrap_err();
+                assert!(dir_err.contains("symlink"), "{dir_err}");
+            }
         }
     }
 }
@@ -1832,6 +2702,18 @@ mod mobile {
             _path: String,
         ) -> Result<Vec<u8>, String> {
             Err(UNSUPPORTED.to_owned())
+        }
+
+        pub(in crate::nsh_exports) async fn list_bundled_extensions_impl(
+            _sys: System,
+        ) -> Result<JsonValue, String> {
+            Ok(JsonValue::Array(Vec::new()))
+        }
+
+        pub(in crate::nsh_exports) async fn read_bundled_extension_bytes_impl(
+            _id: String,
+        ) -> Result<Vec<u8>, String> {
+            Err("bundled extensions are unavailable on this platform".to_owned())
         }
 
         pub(in crate::nsh_exports) async fn inspect_extension_bytes_impl(

@@ -22,6 +22,7 @@ param(
     [string]$SignTimestampUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL,
     [string]$VerifyPublisher = $env:DANGOFBT_WIN_SIGN_PUBLISHER,
     [string]$PreviousSignedDriverDir = $env:DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR,
+    [string]$BundledExtensionsDir = $env:DANGOFBT_BUNDLED_EXTENSIONS_DIR,
     [switch]$SkipHelperBuild
 )
 
@@ -575,6 +576,83 @@ function Get-PeAuthenticodePayloadHash {
     }
 }
 
+function Stage-BundledExtensions {
+    param(
+        [Parameter(Mandatory = $true)][string]$AssetsDir,
+        [string]$SourceDir
+    )
+    $destDir = Join-Path $AssetsDir "bundled-extensions"
+    $existingDest = Get-Item -LiteralPath $destDir -Force -ErrorAction SilentlyContinue
+    if ($null -ne $existingDest) {
+        if (-not $existingDest.PSIsContainer) {
+            Remove-Item -LiteralPath $destDir -Force
+        } elseif ($existingDest.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            [IO.Directory]::Delete($destDir)
+        } else {
+            Remove-Item -LiteralPath $destDir -Recurse -Force
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+        return
+    }
+    $cleanSource = $SourceDir.Trim()
+    if ($cleanSource.Length -gt 3 -or ($cleanSource.Length -gt 1 -and -not ($cleanSource.Length -eq 3 -and $cleanSource[1] -eq ':'))) {
+        $cleanSource = $cleanSource.TrimEnd('\', '/')
+    }
+    if (-not (Test-Path -LiteralPath $cleanSource)) {
+        throw "Bundled extensions directory not found: $SourceDir"
+    }
+    $srcItem = Get-Item -LiteralPath $cleanSource -Force
+    if ($srcItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Bundled extensions directory must not be a symlink or reparse point: $SourceDir"
+    }
+    if (-not $srcItem.PSIsContainer) {
+        throw "Bundled extensions path is not a directory: $SourceDir"
+    }
+
+    $entries = @(Get-ChildItem -LiteralPath $srcItem.FullName -Force | Sort-Object Name)
+    $pkgs = [System.Collections.Generic.List[IO.FileInfo]]::new()
+    foreach ($entry in $entries) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Bundled extensions directory must not contain symlink or reparse point: $($entry.Name)"
+        }
+        if ($entry.PSIsContainer) {
+            throw "Bundled extensions directory must not contain subdirectories: $($entry.Name)"
+        }
+        if (-not $entry.Name.EndsWith(".nshpkg", [StringComparison]::Ordinal)) {
+            throw "Unexpected file in bundled extensions directory (expected *.nshpkg): $($entry.Name)"
+        }
+        $stem = $entry.Name.Substring(0, $entry.Name.Length - 7)
+        if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+            throw "Invalid bundled extension filename '$($entry.Name)': stem must match ^dev\.dangovr\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
+        }
+        if ($entry.Length -lt 4) {
+            throw "Bundled extension package is empty or truncated: $($entry.Name)"
+        }
+        $magic = New-Object byte[] 4
+        $fs = [IO.File]::OpenRead($entry.FullName)
+        try {
+            $read = $fs.Read($magic, 0, 4)
+        } finally {
+            $fs.Dispose()
+        }
+        if ($read -ne 4 -or $magic[0] -ne 0x4E -or $magic[1] -ne 0x53 -or $magic[2] -ne 0x48 -or $magic[3] -ne 0x50) {
+            throw "Invalid bundled extension package magic in '$($entry.Name)' (expected ASCII 'NSHP')"
+        }
+        $pkgs.Add($entry)
+    }
+    if ($pkgs.Count -eq 0) {
+        throw "Bundled extensions directory contains no *.nshpkg files: $SourceDir"
+    }
+
+    New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+    foreach ($pkg in $pkgs) {
+        $destFile = Join-Path $destDir $pkg.Name
+        Copy-Item -LiteralPath $pkg.FullName -Destination $destFile -Force
+        Write-Host "staged bundled extension: $destFile"
+    }
+}
+
 $buildTimeUtc = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
     $env:DANGOFBT_BUILD_TIME_UTC.Trim()
 } elseif (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
@@ -896,6 +974,9 @@ if ($signingEnabled) {
 # Compute driver build hash after signing/reusing driver_dangofbt.dll so unchanged signed drivers reuse their directory.
 $driverBuild = & "$PSScriptRoot\windows-driver-build.ps1" -DriverDir $driverStage
 Write-Host "SteamVR driver: $driverBuild"
+
+# Stage optional signed official extension packages before generating standalone-inventory.json.
+Stage-BundledExtensions -AssetsDir $assets -SourceDir $BundledExtensionsDir
 
 # Write standalone-inventory.json right before creating the portable ZIP (excluded from Inno Setup).
 $inventoryRelPath = "nsh/assets/standalone-inventory.json"

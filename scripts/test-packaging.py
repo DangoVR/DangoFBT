@@ -24,7 +24,10 @@ PACKAGE_ANDROID_PS1 = REPO_ROOT / "scripts" / "package-android.ps1"
 PACKAGE_IPADOS_SH = REPO_ROOT / "scripts" / "package-ipados.sh"
 PACKAGE_SERVER_SH = REPO_ROOT / "scripts" / "package-server.sh"
 STEAMVR_DRIVER_SH = REPO_ROOT / "scripts" / "steamvr-driver.sh"
+DEV_SH = REPO_ROOT / "scripts" / "dev.sh"
+SYNC_AND_VERIFY_WIN_SH = REPO_ROOT / "scripts" / "sync-and-verify-win.sh"
 INSTALLER_ISS = REPO_ROOT / "packaging" / "windows" / "installer.iss"
+RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
 TEST_KEY_A = base64.b64encode(bytes(range(32))).decode("ascii")
 TEST_KEY_B = base64.b64encode(bytes(range(32, 64))).decode("ascii")
@@ -38,7 +41,12 @@ def clean_updater_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         if not k.startswith("DANGOFBT_UPDATER_")
         and not k.startswith("DANGOFBT_MACOS_")
         and not k.startswith("DANGOFBT_FLATPAK_")
-        and k not in {"APPLE_ID", "APPLE_TEAM_ID", "APPLE_APP_SPECIFIC_PASSWORD"}
+        and k not in {
+            "DANGOFBT_BUNDLED_EXTENSIONS_DIR",
+            "APPLE_ID",
+            "APPLE_TEAM_ID",
+            "APPLE_APP_SPECIFIC_PASSWORD",
+        }
     }
     if extra:
         env.update(extra)
@@ -511,6 +519,12 @@ case "${{1:-}}" in
     if [ -n "$build_dir" ] && [ -f "$build_dir/files/bin/nsh/app.json" ]; then
       printf 'flatpak-app-json:%s\\n' "$(cat "$build_dir/files/bin/nsh/app.json")" >> "{record_file}"
     fi
+    if [ -n "$build_dir" ] && [ -d "$build_dir/files/bin/nsh/assets/bundled-extensions" ]; then
+      for ext_f in "$build_dir/files/bin/nsh/assets/bundled-extensions"/*; do
+        [ -e "$ext_f" ] || continue
+        printf 'flatpak-bundled-ext:%s\\n' "$(basename "$ext_f")" >> "{record_file}"
+      done
+    fi
     ;;
   build-bundle)
     shift
@@ -635,6 +649,195 @@ esac
                 self.assertEqual(modes[exe] & 0o755, 0o755, f"{exe} mode={oct(modes[exe])}")
 
         self.assertIn("post-tar-inventory:present:tar", record_file.read_text(encoding="utf-8"))
+
+    def test_stage_bundled_extensions_validation_and_stale_cleanup(self) -> None:
+        assets = self.tmp / "assets"
+        stale_dir = assets / "bundled-extensions"
+        stale_dir.mkdir(parents=True)
+        (stale_dir / "dev.dangovr.stale.nshpkg").write_bytes(b"NSHPstale")
+
+        # Empty source clears stale bundled-extensions directory.
+        res_empty = run_package_sh_fn(f'stage_bundled_extensions "{assets}" ""')
+        self.assertEqual(res_empty.returncode, 0, res_empty.stderr)
+        self.assertFalse(stale_dir.exists())
+
+        # Valid official extension packages are copied with 0644 permissions.
+        valid_dir = self.tmp / "valid-exts"
+        valid_dir.mkdir()
+        pkg_a = valid_dir / "dev.dangovr.slimenrf.nshpkg"
+        pkg_b = valid_dir / "dev.dangovr.slimenrf.devtools.nshpkg"
+        pkg_a.write_bytes(b"NSHP\x00\x01manager")
+        pkg_b.write_bytes(b"NSHP\x00\x01devtools")
+        res_ok = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{valid_dir}"')
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        self.assertEqual((stale_dir / pkg_a.name).read_bytes(), b"NSHP\x00\x01manager")
+        self.assertEqual((stale_dir / pkg_b.name).read_bytes(), b"NSHP\x00\x01devtools")
+        self.assertEqual(stat.S_IMODE((stale_dir / pkg_a.name).stat().st_mode), 0o644)
+
+        # Reject symlinked source directory.
+        sym_dir = self.tmp / "sym-exts"
+        os.symlink(valid_dir, sym_dir)
+        res_sym_dir = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{sym_dir}"')
+        self.assertNotEqual(res_sym_dir.returncode, 0)
+        self.assertIn("symlink", res_sym_dir.stderr.lower())
+
+        # Reject symlinked .nshpkg file inside directory.
+        sym_file_dir = self.tmp / "sym-file-exts"
+        sym_file_dir.mkdir()
+        os.symlink(pkg_a, sym_file_dir / "dev.dangovr.slimenrf.nshpkg")
+        res_sym_file = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{sym_file_dir}"')
+        self.assertNotEqual(res_sym_file.returncode, 0)
+        self.assertIn("symlink", res_sym_file.stderr.lower())
+
+        # Reject empty directory.
+        empty_dir = self.tmp / "empty-exts"
+        empty_dir.mkdir()
+        res_no_pkg = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{empty_dir}"')
+        self.assertNotEqual(res_no_pkg.returncode, 0)
+        self.assertIn("no *.nshpkg", res_no_pkg.stderr.lower())
+
+        # Reject subdirectories.
+        sub_dir = self.tmp / "subdir-exts"
+        (sub_dir / "nested").mkdir(parents=True)
+        (sub_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(b"NSHPpayload")
+        res_subdir = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{sub_dir}"')
+        self.assertNotEqual(res_subdir.returncode, 0)
+
+        # Reject non-dev.dangovr.* filenames, '..' segments, trailing '.', and non-.nshpkg files.
+        for bad_name in (
+            "com.example.other.nshpkg",
+            "dev.dangovr..bad.nshpkg",
+            "dev.dangovr.bad..nshpkg",
+            "dev.dangovr.bad!.nshpkg",
+            "dev.dangovr.slimenrf.txt",
+        ):
+            with self.subTest(bad_name=bad_name):
+                bad_dir = self.tmp / f"bad-name-{abs(hash(bad_name))}"
+                bad_dir.mkdir()
+                (bad_dir / bad_name).write_bytes(b"NSHPpayload")
+                res_bad = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{bad_dir}"')
+                self.assertNotEqual(res_bad.returncode, 0)
+
+        # Reject empty/truncated files and invalid magic bytes.
+        for label, payload in (
+            ("empty", b""),
+            ("short", b"NSH"),
+            ("zip-magic", b"PK\x03\x04payload"),
+            ("wrong-magic", b"NOPEpayload"),
+        ):
+            with self.subTest(bad_magic=label):
+                bad_dir = self.tmp / f"bad-magic-{label}"
+                bad_dir.mkdir()
+                (bad_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(payload)
+                res_bad = run_package_sh_fn(f'stage_bundled_extensions "{assets}" "{bad_dir}"')
+                self.assertNotEqual(res_bad.returncode, 0)
+
+    def test_package_sh_bundled_extensions_staged_in_tar_inventory_and_flatpak(self) -> None:
+        bin_dir, _, record_file = self._create_stub_toolchain()
+        ext_dir = self.tmp / "bundled-exts"
+        ext_dir.mkdir()
+        mgr_bytes = b"NSHP\x00\x01slimenrf-manager-pkg"
+        dev_bytes = b"NSHP\x00\x01slimenrf-devtools-pkg"
+        (ext_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(mgr_bytes)
+        (ext_dir / "dev.dangovr.slimenrf.devtools.nshpkg").write_bytes(dev_bytes)
+
+        out_tar = self.tmp / "out-tar-exts"
+        env = clean_updater_env(
+            {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "DANGOFBT_UPDATER_PUBLIC_KEY": TEST_KEY_A,
+            }
+        )
+        res_tar = subprocess.run(
+            [
+                "bash",
+                str(PACKAGE_SH),
+                "--target",
+                "linux",
+                "--format",
+                "tar",
+                "--require-updater",
+                "--bundled-extensions-dir",
+                str(ext_dir),
+                "--out",
+                str(out_tar),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(res_tar.returncode, 0, res_tar.stderr + res_tar.stdout)
+        with tarfile.open(out_tar / "DangoFBT.tar.gz", "r:gz") as tf:
+            file_members = [m for m in tf.getmembers() if m.isfile()]
+            rel_files = sorted(m.name[len("DangoFBT/") :] for m in file_members)
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg", rel_files)
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg", rel_files)
+            self.assertEqual(
+                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg").read(),
+                mgr_bytes,
+            )
+            self.assertEqual(
+                tf.extractfile("DangoFBT/nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg").read(),
+                dev_bytes,
+            )
+            inv = json.loads(tf.extractfile("DangoFBT/nsh/assets/standalone-inventory.json").read().decode("utf-8"))
+            self.assertEqual(inv["files"], rel_files)
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.nshpkg", inv["files"])
+            self.assertIn("nsh/assets/bundled-extensions/dev.dangovr.slimenrf.devtools.nshpkg", inv["files"])
+
+        # Flatpak must include bundled extensions and still omit standalone-inventory.json.
+        if record_file.exists():
+            record_file.unlink()
+        out_fp = self.tmp / "out-fp-exts"
+        res_fp = subprocess.run(
+            [
+                "bash",
+                str(PACKAGE_SH),
+                "--target",
+                "linux",
+                "--format",
+                "flatpak",
+                "--bundled-extensions-dir",
+                str(ext_dir),
+                "--out",
+                str(out_fp),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(res_fp.returncode, 0, res_fp.stderr + res_fp.stdout)
+        records = record_file.read_text(encoding="utf-8")
+        self.assertIn("flatpak-inventory:absent", records)
+        self.assertIn("flatpak-bundled-ext:dev.dangovr.slimenrf.nshpkg", records)
+        self.assertIn("flatpak-bundled-ext:dev.dangovr.slimenrf.devtools.nshpkg", records)
+
+        # Invalid --bundled-extensions-dir fails fast before compiling.
+        bad_dir = self.tmp / "bad-cli-exts"
+        bad_dir.mkdir()
+        (bad_dir / "dev.dangovr.slimenrf.nshpkg").write_bytes(b"NOPEbadmagic")
+        res_bad = subprocess.run(
+            [
+                "bash",
+                str(PACKAGE_SH),
+                "--target",
+                "linux",
+                "--format",
+                "tar",
+                "--bundled-extensions-dir",
+                str(bad_dir),
+                "--out",
+                str(self.tmp / "out-bad"),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(res_bad.returncode, 0)
+        self.assertIn("magic", res_bad.stderr.lower())
 
     def test_plugin_sdk_declaration_matches_template_copy(self) -> None:
         sdk = (REPO_ROOT / "sdk" / "dango-plugin-api.d.ts").read_bytes()
@@ -853,6 +1056,20 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             'Type: files; Name: "{app}\\nsh\\assets\\standalone-inventory.json"',
             text,
         )
+        install_delete_section = text[text.index("[InstallDelete]") : text.index("[Files]")]
+        self.assertIn(
+            'Type: files; Name: "{app}\\nsh\\assets\\bundled-extensions\\*.nshpkg"',
+            install_delete_section,
+        )
+        uninstall_delete_section = text[text.index("[UninstallDelete]") : text.index("[Code]")]
+        self.assertIn(
+            'Type: dirifempty; Name: "{app}\\nsh\\assets\\bundled-extensions"',
+            uninstall_delete_section,
+        )
+        self.assertLess(
+            uninstall_delete_section.index('Type: dirifempty; Name: "{app}\\nsh\\assets\\bundled-extensions"'),
+            uninstall_delete_section.index('Type: dirifempty; Name: "{app}"'),
+        )
         self.assertIn("ShowLanguageDialog=auto", text)
         self.assertIn("UsePreviousLanguage=yes", text)
         self.assertIn(
@@ -905,7 +1122,16 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             "$SignTimestampUrl",
             "$VerifyPublisher",
             "$PreviousSignedDriverDir",
+            "$BundledExtensionsDir = $env:DANGOFBT_BUNDLED_EXTENSIONS_DIR",
             "[switch]$SkipHelperBuild",
+            "Stage-BundledExtensions",
+            "bundled-extensions",
+            "^dev\\.dangovr\\.[A-Za-z0-9._-]+$",
+            "ReparsePoint",
+            "0x4E",
+            "0x53",
+            "0x48",
+            "0x50",
             "Assert-ValidBuildNumber",
             "Resolve-SignToolSpec",
             "Test-PublisherMatchesLeafCertificate",
@@ -924,6 +1150,250 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
         self.assertNotIn(".unsigned.sha256", text)
         # Publisher check must inspect leaf SignerCertificate, never chain-wide "Issued to:" text.
         self.assertNotIn("Issued to:", text)
+        # Bundled extensions must be staged before generating standalone-inventory.json.
+        self.assertLess(
+            text.index("Stage-BundledExtensions -AssetsDir $assets -SourceDir $BundledExtensionsDir"),
+            text.index('$inventoryRelPath = "nsh/assets/standalone-inventory.json"'),
+        )
+
+    def test_release_workflow_bundled_extensions_contract(self) -> None:
+        text = RELEASE_YML.read_text(encoding="utf-8")
+        sign_win_start = text.index("\n  sign-windows:\n")
+        sign_mac_start = text.index("\n  sign-macos:\n")
+        stage_rel_start = text.index("\n  stage-release:\n")
+        promote_start = text.index("\n  promote-channel:\n")
+
+        sign_win = text[sign_win_start:sign_mac_start]
+        sign_mac = text[sign_mac_start:stage_rel_start]
+        stage_rel = text[stage_rel_start:promote_start]
+
+        # sign-windows runs for Win signing OR official extension bundling, with always() guard for optional build-package.
+        for token in (
+            "needs: [validate, build-windows, build-package]",
+            "always() &&",
+            "!cancelled() &&",
+            "vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' ||",
+            "(vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')",
+            "name: dist-extensions-unsigned",
+            "name: release-inputs",
+            "nsh-windows-x86_64.zip",
+            "NSH_WINDOWS_X64_SHA256",
+            "DANGOFBT_EXT_SIGN_KEY",
+            "DANGOFBT_EXT_SIGN_CERT",
+            "bundled-extensions",
+            "standalone-inventory.json",
+            "$trustedRoots -ccontains $extRootVal",
+            "$winSignEnabled",
+            "/Sdangofbt=$signTemplate",
+        ):
+            self.assertIn(token, sign_win)
+        self.assertNotIn("$trustedRoots -contains $extRootVal", sign_win)
+
+        # sign-macos runs for Developer ID signing OR official extension bundling, with always() guard.
+        for token in (
+            "needs: [validate, build-macos, build-package]",
+            "always() &&",
+            "!cancelled() &&",
+            "vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' ||",
+            "(vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')",
+            "name: dist-extensions-unsigned",
+            "nsh-macos-x86_64.tar.gz",
+            "NSH_MACOS_X64_SHA256",
+            "DANGOFBT_EXT_SIGN_KEY",
+            "DANGOFBT_EXT_SIGN_CERT",
+            "if: vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true'",
+            "Contents/Resources/nsh/assets/bundled-extensions",
+            'codesign --force --deep --sign - "$app"',
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            "inspect-archive",
+        ):
+            self.assertIn(token, sign_mac)
+        self.assertLess(
+            sign_mac.index("Contents/Resources/nsh/assets/bundled-extensions"),
+            sign_mac.index("codesign --force --deep --options runtime --timestamp"),
+        )
+        self.assertLess(
+            sign_mac.index("Contents/Resources/nsh/assets/bundled-extensions"),
+            sign_mac.index('codesign --force --deep --sign - "$app"'),
+        )
+        self.assertLess(
+            sign_mac.index('codesign --force --deep --sign - "$app"'),
+            sign_mac.index('ditto -c -k --norsrc --keepParent "$app" "$zip_dest"'),
+        )
+
+        # stage-release accepts sign-windows and sign-macos success for extension bundling,
+        # never mutates macOS ZIPs on Linux, injects into Linux tar.gz with reproducible gzip,
+        # and injects signed extensions into Flatpak without standalone-inventory.json.
+        for token in (
+            "(vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' || (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')) &&",
+            "(vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' || (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')) &&",
+            "DangoFBT/nsh/assets/bundled-extensions",
+            "DangoFBT/nsh/assets/standalone-inventory.json",
+            'gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0)',
+            'tarfile.open(fileobj=gz, mode="w")',
+            "flatpak build-import-bundle",
+            "files/bin/nsh/assets/bundled-extensions",
+            "files/bin/nsh/assets/standalone-inventory.json",
+            "flatpak build-export",
+            "flatpak build-bundle",
+        ):
+            self.assertIn(token, stage_rel)
+        # Rebuilt Flatpak must be re-imported, checked out, and verified BEFORE mv -f replaces the staged bundle.
+        fp_bundle_idx = stage_rel.index("flatpak build-bundle")
+        fp_mv_idx = stage_rel.index('mv -f -- "${fp_work}/rebuilt.flatpak" "staging/bundle/${linux_flatpak}"')
+        self.assertLess(fp_bundle_idx, fp_mv_idx)
+        fp_verify = stage_rel[fp_bundle_idx:fp_mv_idx]
+        for token in (
+            'flatpak build-import-bundle "${fp_work}/verify-repo" "${fp_work}/rebuilt.flatpak"',
+            'ostree --repo="${fp_work}/verify-repo" checkout --user-mode "$verify_ref" "${fp_work}/verify"',
+            'cmp -s -- "${fp_work}/build/metadata" "${fp_work}/verify/metadata"',
+            'cmp -s -- "$src_ext" "$dest_ext"',
+            '"0644"',
+            '${fp_work}/verify/files/bin/nsh/assets/standalone-inventory.json',
+            'test -x "${fp_work}/verify/files/bin/DangoFBT.bin"',
+            '"$release_bin" inspect-archive',
+            '--path "${fp_work}/verify/files/bin"',
+            "--require-updater",
+            "--managed",
+        ):
+            self.assertIn(token, fp_verify)
+        self.assertNotIn("DangoFBT.app/Contents/Resources/nsh/assets/bundled-extensions", stage_rel)
+        self.assertNotIn(".macos-ext-", stage_rel)
+
+    def test_secret_exclusions_and_sync_win_ext_root_guard(self) -> None:
+        gitignore_lines = [
+            line.strip()
+            for line in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("*.secret", gitignore_lines)
+
+        sync_text = SYNC_AND_VERIFY_WIN_SH.read_text(encoding="utf-8")
+        self.assertIn(".endswith(b\".secret\")", sync_text)
+        self.assertIn("--exclude='*.secret'", sync_text)
+        self.assertIn('staged_ext_dir="$win_mirror/.nsh/bundled-extensions"', sync_text)
+        self.assertIn('realpath -m -- "$staged_ext_dir"', sync_text)
+        self.assertIn('realpath -m -- "$DANGOFBT_BUNDLED_EXTENSIONS_DIR"', sync_text)
+        self.assertLess(
+            sync_text.index('realpath -m -- "$DANGOFBT_BUNDLED_EXTENSIONS_DIR"'),
+            sync_text.index('rm -rf -- "$staged_ext_dir"'),
+        )
+        self.assertIn('if [ "$same_ext_dir" = 0 ]; then', sync_text)
+        self.assertIn('"$repo_root/nsh.json" "$ext_root"', sync_text)
+        self.assertIn('nsh_json.get("extensions")', sync_text)
+        self.assertLess(
+            sync_text.index('"$repo_root/nsh.json" "$ext_root"'),
+            sync_text.index('"$repo_root/scripts/build-extensions.sh"'),
+        )
+
+    @unittest.skipUnless(shutil.which("rsync") and shutil.which("git"), "requires rsync and git")
+    def test_sync_and_verify_win_preserves_same_bundled_extensions_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            fake_repo = tmp / "repo"
+            (fake_repo / "scripts").mkdir(parents=True)
+            script_copy = fake_repo / "scripts" / "sync-and-verify-win.sh"
+            shutil.copy2(SYNC_AND_VERIFY_WIN_SH, script_copy)
+            (fake_repo / "nsh.json").write_text(
+                json.dumps({"name": "DangoFBT", "id": "dev.dangovr.dangofbt", "version": "26.12.0", "build": 1}),
+                encoding="utf-8",
+            )
+            git_env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "add", "nsh.json", "scripts/sync-and-verify-win.sh"],
+                ["git", "commit", "-q", "-m", "init"],
+            ):
+                res = subprocess.run(cmd, cwd=fake_repo, env=git_env, text=True, capture_output=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            ps_log = tmp / "powershell.log"
+            write_stub_executable(
+                bin_dir / "powershell.exe",
+                f"""#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "{ps_log}"
+exit 0
+""",
+            )
+
+            mirror = tmp / "mirror"
+            staged_ext = mirror / ".nsh" / "bundled-extensions"
+            pkg_path = staged_ext / "dev.dangovr.slimenrf.nshpkg"
+            pkg_bytes = b"NSHP\x00\x01same-dir-pkg"
+
+            base_env = clean_updater_env(
+                {
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "DANGOFBT_WIN_MIRROR": str(mirror),
+                    "DANGOFBT_WIN_MIRROR_PS": r"C:\mirror",
+                }
+            )
+            init_res = subprocess.run(
+                ["bash", str(script_copy), "--sync-only"],
+                cwd=fake_repo,
+                env=base_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(init_res.returncode, 0, init_res.stderr + init_res.stdout)
+
+            # bundle_extensions=1 with DANGOFBT_BUNDLED_EXTENSIONS_DIR == $mirror/.nsh/bundled-extensions:
+            # validate in place without deleting/copying and pass -BundledExtensionsDir.
+            staged_ext.mkdir(parents=True, exist_ok=True)
+            pkg_path.write_bytes(pkg_bytes)
+            orig_inode = pkg_path.stat().st_ino
+            same_env = {**base_env, "DANGOFBT_BUNDLED_EXTENSIONS_DIR": str(staged_ext) + "/"}
+            res_same = subprocess.run(
+                ["bash", str(script_copy)],
+                cwd=fake_repo,
+                env=same_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res_same.returncode, 0, res_same.stderr + res_same.stdout)
+            self.assertEqual(pkg_path.read_bytes(), pkg_bytes)
+            self.assertEqual(pkg_path.stat().st_ino, orig_inode)
+            self.assertIn("-BundledExtensionsDir '.nsh\\bundled-extensions'", ps_log.read_text(encoding="utf-8"))
+
+            # --no-bundled-extensions with DANGOFBT_BUNDLED_EXTENSIONS_DIR == $mirror/.nsh/bundled-extensions:
+            # preserve existing files and omit -BundledExtensionsDir.
+            ps_log.unlink()
+            res_no_bundle = subprocess.run(
+                ["bash", str(script_copy), "--no-bundled-extensions"],
+                cwd=fake_repo,
+                env=same_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res_no_bundle.returncode, 0, res_no_bundle.stderr + res_no_bundle.stdout)
+            self.assertEqual(pkg_path.read_bytes(), pkg_bytes)
+            self.assertEqual(pkg_path.stat().st_ino, orig_inode)
+            ps_calls = ps_log.read_text(encoding="utf-8")
+            self.assertIn("package-windows.ps1", ps_calls)
+            self.assertNotIn("-BundledExtensionsDir", ps_calls)
+
+            # Invalid package in same-path dir fails in-place validation without wiping the directory.
+            bad_pkg = staged_ext / "dev.dangovr.bad.nshpkg"
+            bad_pkg.write_bytes(b"NOPE")
+            res_bad = subprocess.run(
+                ["bash", str(script_copy)],
+                cwd=fake_repo,
+                env=same_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("magic", res_bad.stderr.lower())
+            self.assertTrue(pkg_path.is_file())
+            self.assertTrue(bad_pkg.is_file())
 
     def test_package_android_ps1_contract(self) -> None:
         text = PACKAGE_ANDROID_PS1.read_text(encoding="utf-8")
@@ -1130,7 +1600,9 @@ class TestMobileBuilds(unittest.TestCase):
 
 class TestIpadosAndServerAndSyntax(unittest.TestCase):
     def test_bash_syntax(self) -> None:
-        for script in (PACKAGE_SH, PACKAGE_IPADOS_SH, PACKAGE_SERVER_SH, STEAMVR_DRIVER_SH):
+        self.assertTrue(DEV_SH.is_file())
+        self.assertTrue(os.access(DEV_SH, os.X_OK), "scripts/dev.sh must be executable (0755)")
+        for script in (DEV_SH, PACKAGE_SH, PACKAGE_IPADOS_SH, PACKAGE_SERVER_SH, STEAMVR_DRIVER_SH, SYNC_AND_VERIFY_WIN_SH):
             with self.subTest(script=script.name):
                 res = subprocess.run(["bash", "-n", str(script)], text=True, capture_output=True)
                 self.assertEqual(res.returncode, 0, res.stderr)

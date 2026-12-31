@@ -3,7 +3,6 @@ import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/pla
 import {
   devicesWorkspacePluginTabs,
   hostExtensionsReady,
-  isBuiltinFallbackRegistration,
   isPluginTabVisible,
   type PluginDevicesWorkspaceTab,
 } from "../../lib/plugins";
@@ -81,8 +80,7 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
   const pluginTabByValue = computed(() => {
     const map = new Map<string, PluginDevicesWorkspaceTab>();
     for (const tab of visiblePluginTabs()) {
-      const existing = map.get(tab.value);
-      if (!existing || (isBuiltinFallbackRegistration(existing) && !isBuiltinFallbackRegistration(tab))) {
+      if (!map.has(tab.value)) {
         map.set(tab.value, tab);
       }
     }

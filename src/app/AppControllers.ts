@@ -29,15 +29,21 @@ import {
   type AndroidNotificationPermission,
 } from "../lib/androidNotifications";
 import { dispatchGamepadAction, isGamepadAction } from "../lib/gamepadNav";
-import { registerBuiltinOfficialExtensions } from "../lib/builtinExtensions";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../lib/platformCapabilities";
 import {
+  OFFICIAL_EXTENSION_IDS,
   activateHostExtensions,
+  beginUserExtensionLifecycleMutation,
+  createExtensionUpdateEligibilityCheck,
   findVisibleDevicesWorkspaceTab,
   hostExtensionsReady,
   isConnectedTrackerStatus,
   navPluginPages,
+  preinstallBundledExtensions,
+  readUninstalledOfficialExtensionsResult,
+  refreshLoadedNshExtensions,
   releaseHostExtensionsForStore,
+  type BundledExtensionEntry,
   type PluginNavPage,
 } from "../lib/plugins";
 import { FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "../lib/resetCountdown";
@@ -63,6 +69,7 @@ import {
   type WifiDeviceDecision,
 } from "../pages/home";
 import type { OnboardingOutcome } from "../pages/onboarding";
+import type { SettingsBackend } from "../pages/settings";
 import { createMotionSession, RECORDING_EXTENSION } from "../pages/shell/MotionSession";
 import { forwardedCount } from "../store/hidForward";
 import {
@@ -118,6 +125,51 @@ function parsePendingWifi(raw: unknown): readonly PendingWifiDevice[] {
     });
   }
   return list;
+}
+
+interface BundledExtensionsSession {
+  listBundledExtensions?: () => Promise<unknown>;
+  readBundledExtensionBytes?: (id: string) => Promise<Uint8Array | ArrayLike<number>>;
+}
+
+function parseBundledExtensions(raw: unknown): readonly BundledExtensionEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: BundledExtensionEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row.id !== "string"
+      || !row.id
+      || typeof row.build !== "number"
+      || !Number.isInteger(row.build)
+      || row.build < 1
+    ) {
+      continue;
+    }
+    parsed.push({
+      id: row.id,
+      name: typeof row.name === "string" && row.name ? row.name : row.id,
+      version: typeof row.version === "string" ? row.version : "",
+      build: row.build,
+      api: typeof row.api === "string" ? row.api : null,
+      signer: typeof row.signer === "string" ? row.signer : "",
+    });
+  }
+  return parsed;
+}
+
+function parseDisabledExtensionIds(raw: unknown): readonly { readonly id: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: { readonly id: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const id = (item as Record<string, unknown>).id;
+    if (typeof id === "string" && id.length > 0) {
+      parsed.push({ id });
+    }
+  }
+  return parsed;
 }
 
 function samePendingWifi(a: readonly PendingWifiDevice[], b: readonly PendingWifiDevice[]): boolean {
@@ -400,8 +452,20 @@ export function createAppRuntime(props: AppProps) {
     : undefined;
   let updatesRef: AppUpdateController | undefined;
   let announcementsRef: AnnouncementsController | undefined;
+  const pendingDisableOrUninstallIds = new Map<string, number>();
+  const enterPendingExtensionRemoval = (id: string): (() => void) => {
+    pendingDisableOrUninstallIds.set(id, (pendingDisableOrUninstallIds.get(id) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (pendingDisableOrUninstallIds.get(id) ?? 1) - 1;
+      if (next <= 0) pendingDisableOrUninstallIds.delete(id);
+      else pendingDisableOrUninstallIds.set(id, next);
+    };
+  };
 
-  const settings = nativeHandle
+  const baseSettings = nativeHandle
     ? createAppSettingsBackend({
         store,
         session: nativeHandle.session,
@@ -421,6 +485,41 @@ export function createAppRuntime(props: AppProps) {
         },
         extensionRevocations,
       })
+    : undefined;
+  const settings: SettingsBackend | undefined = baseSettings
+    ? {
+        ...baseSettings,
+        setExtensionDisabled: baseSettings.setExtensionDisabled
+          ? async (id, disabled) => {
+              if (!disabled) {
+                await baseSettings.setExtensionDisabled!(id, false);
+                return;
+              }
+              const endUserMutation = beginUserExtensionLifecycleMutation();
+              const leavePendingRemoval = enterPendingExtensionRemoval(id);
+              try {
+                await updatesRef?.waitForExtensionDownload(id);
+                await baseSettings.setExtensionDisabled!(id, true);
+              } finally {
+                leavePendingRemoval();
+                endUserMutation();
+              }
+            }
+          : undefined,
+        uninstallExtension: baseSettings.uninstallExtension
+          ? async (id) => {
+              const endUserMutation = beginUserExtensionLifecycleMutation();
+              const leavePendingRemoval = enterPendingExtensionRemoval(id);
+              try {
+                await updatesRef?.waitForExtensionDownload(id);
+                await baseSettings.uninstallExtension!(id);
+              } finally {
+                leavePendingRemoval();
+                endUserMutation();
+              }
+            }
+          : undefined,
+      }
     : undefined;
 
   const ownedAudio = !props.audio;
@@ -536,6 +635,40 @@ export function createAppRuntime(props: AppProps) {
     && ((rawBuildInfo as Record<string, unknown>).appId as string).trim().length > 0
     ? ((rawBuildInfo as Record<string, unknown>).appId as string).trim()
     : (appInfo().id ?? "dev.dangovr.dangofbt");
+  const seenInstalledExtensionIds = new Set<string>();
+  let hostActivationPromise: Promise<unknown> | null = null;
+  const readLiveDisabledExtensionIds = async (): Promise<ReadonlySet<string> | null> => {
+    const disabled = new Set(
+      (settings?.disabledExtensions?.() ?? []).map((entry) => entry.id),
+    );
+    if (canManageExtensionStore && nativeHandle) {
+      try {
+        for (const entry of parseDisabledExtensionIds(
+          await nativeHandle.session.listDisabledExtensions(),
+        )) {
+          disabled.add(entry.id);
+        }
+      } catch {
+        return null;
+      }
+    }
+    return disabled;
+  };
+  const readLiveInstalledExtensions = () => {
+    const liveInstalled = refreshLoadedNshExtensions();
+    for (const ext of liveInstalled) {
+      seenInstalledExtensionIds.add(ext.id);
+    }
+    return liveInstalled;
+  };
+  const isExtensionUpdateEligible = createExtensionUpdateEligibilityCheck({
+    waitForHostActivation: () => hostActivationPromise ?? undefined,
+    isPendingRemoval: (id) => pendingDisableOrUninstallIds.has(id),
+    readDisabledExtensionIds: readLiveDisabledExtensionIds,
+    readLiveInstalledExtensions,
+    seenInstalledExtensionIds,
+  });
+
   const updates = nativeHandle && capabilities.appUpdateCheck
     ? createAppUpdateController({
         session: nativeHandle.session,
@@ -557,6 +690,25 @@ export function createAppRuntime(props: AppProps) {
         setLastUpdateCheckAt: async (timestampMs) => {
           await settings?.set?.("lastUpdateCheckAt", timestampMs, null);
         },
+        candidateOfficialExtensionIds: async () => {
+          if (hostActivationPromise) {
+            await hostActivationPromise.catch(() => {});
+          }
+          const disabled = await readLiveDisabledExtensionIds();
+          if (!disabled) return [];
+          const uninstalled = await readUninstalledOfficialExtensionsResult();
+          if (!uninstalled.ok) return [];
+          const uninstalledSet = new Set(uninstalled.value);
+          const liveIds = new Set(readLiveInstalledExtensions().map((ext) => ext.id));
+          return OFFICIAL_EXTENSION_IDS.filter(
+            (id) =>
+              !pendingDisableOrUninstallIds.has(id)
+              && !disabled.has(id)
+              && !uninstalledSet.has(id)
+              && (liveIds.has(id) || !seenInstalledExtensionIds.has(id)),
+          );
+        },
+        isExtensionUpdateEligible,
         restartForCommittedUpdate: () => Application.restart(),
         quitForCommittedUpdate: async () => {
           if (desktop) {
@@ -862,8 +1014,8 @@ export function createAppRuntime(props: AppProps) {
     );
     return summary ? trackerKeyId(summary.key) : null;
   };
-  registerBuiltinOfficialExtensions();
-  void activateHostExtensions(store, {
+  let hostDisposed = false;
+  const hostActivation = activateHostExtensions(store, {
     renderCalibrationPreview3D: (previewProps) =>
       renderCalibrationPreview3D(previewProps, {
         t: store.t,
@@ -877,13 +1029,69 @@ export function createAppRuntime(props: AppProps) {
     trackerKey: resolveHostTrackerKey,
     trackerVelocity: devicesVelocityFor,
     skipExternal: Boolean(props.bridge),
+  }).then((results) => {
+    if (!hostDisposed) {
+      readLiveInstalledExtensions();
+    }
+    return results;
   });
-  cleanup(() => releaseHostExtensionsForStore(store));
+  hostActivationPromise = hostActivation;
+  if (nativeHandle && capabilities.desktopLifecycle && !props.bridge) {
+    const bundledSession = nativeHandle.session as unknown as BundledExtensionsSession;
+    if (
+      typeof bundledSession.listBundledExtensions === "function"
+      && typeof bundledSession.readBundledExtensionBytes === "function"
+    ) {
+      void (async () => {
+        try {
+          await hostActivation;
+          if (hostDisposed) return;
+          const revocationSync = extensionRevocations
+            ? await extensionRevocations.waitForSettledSync().catch(() => null)
+            : null;
+          if (hostDisposed) return;
+          if (revocationSync?.status === "deferred_trial") {
+            console.warn(
+              "Bundled extension startup preinstall deferred: extension revocation sync remained in deferred_trial.",
+            );
+            return;
+          }
+          const result = await preinstallBundledExtensions(store, {
+            listBundledExtensions: async () =>
+              parseBundledExtensions(await bundledSession.listBundledExtensions!()),
+            readBundledExtensionBytes: async (id) => {
+              const raw = await bundledSession.readBundledExtensionBytes!(id);
+              return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+            },
+            listDisabledExtensions: async () =>
+              parseDisabledExtensionIds(await nativeHandle.session.listDisabledExtensions()),
+          });
+          if (!hostDisposed && result.installedIds.length > 0) {
+            for (const id of result.installedIds) {
+              seenInstalledExtensionIds.add(id);
+            }
+            await settings?.refreshExtensions?.().catch(() => {});
+          }
+        } catch (error) {
+          console.warn("Bundled extension startup preinstall failed:", error);
+        }
+      })();
+    }
+  }
+  cleanup(() => {
+    hostDisposed = true;
+    releaseHostExtensionsForStore(store);
+  });
   const openTrackerByPersistentId = (persistentId: string) => {
     const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
     if (match) router.navigate(trackerRoute(match.key));
   };
   const openCalibrationFor = (persistentId: string) => {
+    if (!findVisibleDevicesWorkspaceTab("calibration")) {
+      pendingCalibrationTarget.set(null);
+      router.navigate("/devices");
+      return;
+    }
     pendingCalibrationTarget.set(persistentId);
     router.navigate("/devices/calibration");
   };

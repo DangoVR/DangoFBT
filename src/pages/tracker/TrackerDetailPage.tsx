@@ -9,6 +9,7 @@ import { matchingMountingDirection, MountingEditor, type ManualMountingPageProps
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import {
   executePluginMenuAction,
+  findVisibleDevicesWorkspaceTab,
   summarizeTrackerCapabilities,
   trackerMenuPluginActions,
   trackerPluginPanels,
@@ -1032,7 +1033,11 @@ function TrackerControls(props: TrackerControlsProps) {
   const platform = getPlatformCapabilities();
   const caps = () => props.capabilities;
   const cal = () => caps().calibrations;
-  const canCalibrate = computed(() => !!props.onOpenCalibration && Object.values(cal()).includes("available"));
+  const canCalibrate = computed(() =>
+    !!props.onOpenCalibration
+    && findVisibleDevicesWorkspaceTab("calibration") !== undefined
+    && Object.values(cal()).includes("available"),
+  );
   const canUpdate = computed(() => {
     const fw = caps().firmwareUpdate;
     return !!props.onOpenFirmware && (fw.esbApp || fw.esbBootloader || fw.espArduinoOta === "available"

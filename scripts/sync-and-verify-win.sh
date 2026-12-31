@@ -4,10 +4,11 @@
 # DANGOFBT_WIN_MIRROR_PS overrides the Windows path reported by wslpath -w.
 # DANGOFBT_WIN_RUSTUP_TOOLCHAIN overrides the Windows Rust toolchain.
 #
-#   scripts/sync-and-verify-win.sh                sync + verify + package
-#   scripts/sync-and-verify-win.sh --sync-only    sync + stamp SHA only (doc-only updates)
-#   scripts/sync-and-verify-win.sh --clear-ffi    also clear target/*/nsh-app-* before building
-#   scripts/sync-and-verify-win.sh --no-package   sync + verify without package-windows.ps1
+#   scripts/sync-and-verify-win.sh                         sync + verify + package
+#   scripts/sync-and-verify-win.sh --sync-only             sync + stamp SHA only (doc-only updates)
+#   scripts/sync-and-verify-win.sh --clear-ffi             also clear target/*/nsh-app-* before building
+#   scripts/sync-and-verify-win.sh --no-package            sync + verify without package-windows.ps1
+#   scripts/sync-and-verify-win.sh --no-bundled-extensions skip bundling official .nshpkg extensions
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -18,13 +19,15 @@ rustup_toolchain="${DANGOFBT_WIN_RUSTUP_TOOLCHAIN:-${SLIMEVR_WIN_RUSTUP_TOOLCHAI
 sync_only=0
 clear_ffi=0
 run_package=1
+bundle_extensions=1
 
 for arg in "$@"; do
   case "$arg" in
     --sync-only) sync_only=1 ;;
     --clear-ffi) clear_ffi=1 ;;
     --no-package) run_package=0 ;;
-    -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+    --no-bundled-extensions) bundle_extensions=0 ;;
+    -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "unknown flag: $arg" >&2; exit 2 ;;
   esac
 done
@@ -64,7 +67,9 @@ sha="$(git -C "$repo_root" rev-parse HEAD)"
 manifest="$win_mirror/.dangofbt-mirror-files"
 files="$(mktemp)"
 trap 'rm -f "$files"' EXIT
-git -C "$repo_root" ls-files -z --cached --others --exclude-standard | LC_ALL=C sort -zu > "$files"
+git -C "$repo_root" ls-files -z --cached --others --exclude-standard \
+  | python3 -c 'import sys; sys.stdout.buffer.write(b"".join(p + b"\0" for p in sys.stdin.buffer.read().split(b"\0") if p and not p.lower().endswith(b".secret")))' \
+  | LC_ALL=C sort -zu > "$files"
 if [[ -f "$manifest" ]]; then
   # A retired source may still exist locally as an ignored file.
   LC_ALL=C comm -z -23 "$manifest" "$files" | while IFS= read -r -d '' path; do
@@ -77,7 +82,7 @@ if [[ -f "$manifest" ]]; then
 fi
 rsync -a --from0 --files-from="$files" --delete-missing-args \
   --exclude=.git --exclude=.codegraph --exclude=.dangofbt-mirror-files \
-  --exclude=target --exclude=.nsh --exclude=node_modules \
+  --exclude=target --exclude=.nsh --exclude=node_modules --exclude='*.secret' \
   "$repo_root/" "$win_mirror/"
 rm -rf -- "$win_mirror/target/nsh-gpu"
 rm -f -- "$win_mirror/target/nsh-gpu.toml"
@@ -180,8 +185,157 @@ run_ps 600 "
 "
 
 if [ "$run_package" = 1 ]; then
+  staged_ext_dir="$win_mirror/.nsh/bundled-extensions"
+  use_bundled_ext=0
+  same_ext_dir=0
+  if [ -n "${DANGOFBT_BUNDLED_EXTENSIONS_DIR:-}" ]; then
+    staged_ext_real="$(realpath -m -- "$staged_ext_dir")"
+    src_ext_real="$(realpath -m -- "$DANGOFBT_BUNDLED_EXTENSIONS_DIR")"
+    if [ "$src_ext_real" = "$staged_ext_real" ]; then
+      same_ext_dir=1
+    fi
+  fi
+  if [ "$same_ext_dir" = 0 ]; then
+    rm -rf -- "$staged_ext_dir"
+  fi
+
+  if [ "$bundle_extensions" = 1 ]; then
+    if [ -n "${DANGOFBT_BUNDLED_EXTENSIONS_DIR:-}" ]; then
+      if [ "$same_ext_dir" = 1 ]; then
+        step "validate pre-built bundled extensions in place -> $staged_ext_dir"
+      else
+        step "stage pre-built bundled extensions -> $staged_ext_dir"
+      fi
+      python3 - "$DANGOFBT_BUNDLED_EXTENSIONS_DIR" "$staged_ext_dir" "$same_ext_dir" <<'PY'
+import os, re, shutil, stat, sys
+from pathlib import Path
+
+STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+src_dir = Path(sys.argv[1])
+dest_dir = Path(sys.argv[2])
+same_dir = sys.argv[3] == "1"
+try:
+    src_st = os.lstat(src_dir)
+except FileNotFoundError:
+    sys.exit(f"error: DANGOFBT_BUNDLED_EXTENSIONS_DIR not found: {src_dir}")
+if stat.S_ISLNK(src_st.st_mode) or not stat.S_ISDIR(src_st.st_mode):
+    sys.exit(f"error: DANGOFBT_BUNDLED_EXTENSIONS_DIR must be a non-symlink directory: {src_dir}")
+if same_dir:
+    try:
+        dest_st = os.lstat(dest_dir)
+    except FileNotFoundError:
+        sys.exit(f"error: staged bundled extensions directory not found: {dest_dir}")
+    if stat.S_ISLNK(dest_st.st_mode) or not stat.S_ISDIR(dest_st.st_mode):
+        sys.exit(f"error: staged bundled extensions directory must be a non-symlink directory: {dest_dir}")
+
+pkgs = []
+for name in sorted(os.listdir(src_dir)):
+    entry = src_dir / name
+    st = os.lstat(entry)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        sys.exit(f"error: bundled extensions directory must contain only regular non-symlink .nshpkg files: {name}")
+    if not name.endswith(".nshpkg"):
+        sys.exit(f"error: unexpected file in DANGOFBT_BUNDLED_EXTENSIONS_DIR: {name}")
+    stem = name[:-7]
+    if not STEM_RE.fullmatch(stem) or ".." in stem or stem.endswith("."):
+        sys.exit(f"error: invalid bundled extension filename: {name}")
+    if st.st_size < 4:
+        sys.exit(f"error: bundled extension package is empty or truncated: {name}")
+    with open(entry, "rb") as fh:
+        if fh.read(4) != b"NSHP":
+            sys.exit(f"error: invalid bundled extension package magic in {name}")
+    pkgs.append(entry)
+
+if not pkgs:
+    sys.exit(f"error: DANGOFBT_BUNDLED_EXTENSIONS_DIR contains no *.nshpkg files: {src_dir}")
+
+if same_dir:
+    for pkg in pkgs:
+        print(f"validated bundled extension in place: {pkg}")
+else:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for pkg in pkgs:
+        shutil.copyfile(pkg, dest_dir / pkg.name)
+        os.chmod(dest_dir / pkg.name, 0o644)
+        print(f"staged bundled extension: {dest_dir / pkg.name}")
+PY
+      use_bundled_ext=1
+    else
+      ext_key="${HOME}/.dangofbt-keys/extensions/issued/dev.dangovr.slimenrf.secret"
+      ext_cert_dir="${HOME}/.dangofbt-keys/extensions/issued"
+      ext_root="${HOME}/.dangofbt-keys/extensions/root.pub"
+      ext_cert=""
+      if [ -d "$ext_cert_dir" ]; then
+        ext_cert="$(python3 - "$ext_cert_dir" <<'PY'
+import datetime, re, sys
+from pathlib import Path
+
+cert_dir = Path(sys.argv[1])
+name_re = re.compile(r"^dev\.dangovr\.slimenrf-([0-9]{4})([0-9]{2})([0-9]{2})\.cert$")
+candidates = []
+for p in cert_dir.iterdir():
+    if p.is_symlink() or not p.is_file() or p.stat().st_size == 0:
+        continue
+    m = name_re.fullmatch(p.name)
+    if not m:
+        continue
+    try:
+        issued = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        continue
+    candidates.append((issued, p))
+if candidates:
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    print(candidates[0][1])
+PY
+        )"
+      fi
+
+      if [ ! -L "$ext_key" ] && [ -f "$ext_key" ] && [ -r "$ext_key" ] && [ -s "$ext_key" ] && \
+         [ -n "$ext_cert" ] && [ ! -L "$ext_cert" ] && [ -f "$ext_cert" ] && [ -r "$ext_cert" ] && [ -s "$ext_cert" ] && \
+         [ ! -L "$ext_root" ] && [ -f "$ext_root" ] && [ -r "$ext_root" ] && [ -s "$ext_root" ]; then
+        if python3 - "$repo_root/nsh.json" "$ext_root" <<'PY'
+import json, sys
+from pathlib import Path
+
+nsh_json = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+roots = [
+    r.strip()
+    for r in (nsh_json.get("extensions") or {}).get("roots") or []
+    if isinstance(r, str) and r.strip()
+]
+root_pub = Path(sys.argv[2]).read_text(encoding="utf-8").strip()
+sys.exit(0 if root_pub and root_pub in roots else 1)
+PY
+        then
+          step "build signed official extensions -> $staged_ext_dir"
+          ext_path="$PATH"
+          if ! command -v nsh >/dev/null 2>&1 && [ -x "${HOME}/.local/bin/nsh" ]; then
+            ext_path="${HOME}/.local/bin:${ext_path}"
+          fi
+          PATH="$ext_path" "$repo_root/scripts/build-extensions.sh" \
+            --key "$ext_key" \
+            --cert "$ext_cert" \
+            --root "$ext_root" \
+            --out "$staged_ext_dir"
+          use_bundled_ext=1
+        else
+          echo "warning: local extension root public key (${ext_root}) is not trusted by ${repo_root}/nsh.json extensions.roots; skipping automatic bundled extensions" >&2
+          rm -rf -- "$staged_ext_dir"
+        fi
+      else
+        echo "note: offline extension signing keys/cert not found under ~/.dangofbt-keys/extensions; packaging Windows without bundled extensions"
+        rm -rf -- "$staged_ext_dir"
+      fi
+    fi
+  fi
+
   step "Windows package (scripts/package-windows.ps1)"
-  run_ps 600 ".\\scripts\\package-windows.ps1"
+  if [ "$use_bundled_ext" = 1 ]; then
+    run_ps 600 "\$env:DANGOFBT_BUNDLED_EXTENSIONS_DIR = ''; .\\scripts\\package-windows.ps1 -BundledExtensionsDir '.nsh\\bundled-extensions'"
+  else
+    run_ps 600 "\$env:DANGOFBT_BUNDLED_EXTENSIONS_DIR = ''; .\\scripts\\package-windows.ps1"
+  fi
 fi
 
 step "Windows mirror verification complete"

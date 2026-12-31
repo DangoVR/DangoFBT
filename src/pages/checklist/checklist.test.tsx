@@ -1,6 +1,7 @@
-import { signal } from "nsh";
+import { signal, View } from "nsh";
 import { expect, test } from "nsh/test";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { registerDevicesWorkspaceTab, unregisterPluginByOwner } from "../../lib/plugins";
 import { CHECKLIST_STEPS, createRouter, type ChecklistDetails, type ChecklistStepId } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
 import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist";
@@ -269,4 +270,54 @@ test("readChecklist omits CONTINUOUS_CALIBRATION_CONFIGURED even if bit 1 << 9 i
   }
 
   store.dispose();
+});
+
+test("TRACKERS_REST_CALIBRATION gates its /devices/calibration fix route on visible calibration tab availability", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+  pushOverview({
+    initial: true,
+    revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: 1 << 3,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+
+  const owner = "test.checklist.cal";
+  const tabVisible = signal(true);
+  try {
+    // Without a registered calibration workspace tab, the dead /devices/calibration fix is omitted.
+    const withoutTab = readChecklist({ store, router }).active.find(
+      (r) => r.step.id === CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION,
+    );
+    expect(withoutTab?.step.fix).toBeUndefined();
+
+    // Registering a visible calibration tab exposes the /devices/calibration route fix reactively.
+    registerDevicesWorkspaceTab({
+      id: `${owner}.calibration`,
+      pluginId: owner,
+      value: "calibration",
+      label: "Calibration",
+      visible: () => tabVisible(),
+      render: () => <View />,
+    });
+    const withTab = readChecklist({ store, router }).active.find(
+      (r) => r.step.id === CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION,
+    );
+    expect(withTab?.step.fix).toEqual({
+      kind: "route",
+      label: "devices-tab-calibration",
+      route: "/devices/calibration",
+    });
+
+    // Hiding the calibration tab removes the fix again.
+    tabVisible.set(false);
+    const hiddenTab = readChecklist({ store, router }).active.find(
+      (r) => r.step.id === CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION,
+    );
+    expect(hiddenTab?.step.fix).toBeUndefined();
+  } finally {
+    unregisterPluginByOwner(owner);
+    store.dispose();
+  }
 });

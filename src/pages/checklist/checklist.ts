@@ -2,6 +2,7 @@ import { computed, effect, linkedSignal, signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
+import { findVisibleDevicesWorkspaceTab } from "../../lib/plugins";
 import {
   CHECKLIST_STEPS,
   trackerKeyId,
@@ -272,6 +273,7 @@ export function readChecklist(props: ChecklistProps) {
   let remaining = 0;
 
   const capabilities = props.capabilities ?? getPlatformCapabilities();
+  const hasCalibrationTab = findVisibleDevicesWorkspaceTab("calibration") !== undefined;
 
   function addSessionWarning(step: ChecklistStepDefinition) {
     const mute = (session & step.bit) !== 0 ? "session" : null;
@@ -328,7 +330,10 @@ export function readChecklist(props: ChecklistProps) {
 
     if (!enabled && !mute) continue;
 
-    const step = resolveStepWithDetails(baseStep, pending, details);
+    let step = resolveStepWithDetails(baseStep, pending, details);
+    if (step.id === CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION && !hasCalibrationTab) {
+      step = { ...step, fix: undefined };
+    }
     const status = checking ? "checking" : !pending ? "clear" : step.optional ? "warning" : required ? "blocked" : "required";
     const row: ChecklistStepView = { step, status, mute };
     if (mute) {

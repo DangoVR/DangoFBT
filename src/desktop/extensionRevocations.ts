@@ -33,6 +33,7 @@ export interface ExtensionRevocationsController {
   readonly revokedInstalledIds: () => readonly string[];
   maybeStartBackgroundSync(): void;
   syncNow(): Promise<ExtensionRevocationsSyncResult | null>;
+  waitForSettledSync(): Promise<ExtensionRevocationsSyncResult | null>;
   ensureFreshForInstall(): Promise<void>;
   dispose(): void;
 }
@@ -76,19 +77,41 @@ export function createExtensionRevocationsController(
   let trialRetries = 0;
   let lastFreshAtMs = 0;
   let activeSync: Promise<ExtensionRevocationsSyncResult | null> | null = null;
+  let retryOnActiveDefer = false;
   let cancelTimer: (() => void) | null = null;
+  let timerKind: "startup" | "trial_retry" | null = null;
+  const settledWaiters: Array<(result: ExtensionRevocationsSyncResult | null) => void> = [];
 
   function clearTimer(): void {
     cancelTimer?.();
     cancelTimer = null;
+    timerKind = null;
   }
 
-  function runSync(): Promise<ExtensionRevocationsSyncResult | null> {
+  function isTrialRetryScheduled(): boolean {
+    return timerKind === "trial_retry";
+  }
+
+  function resolveSettledWaiters(result: ExtensionRevocationsSyncResult | null): void {
+    if (settledWaiters.length === 0) return;
+    const waiters = settledWaiters.splice(0, settledWaiters.length);
+    for (const resolve of waiters) {
+      resolve(result);
+    }
+  }
+
+  function runSync(
+    runOptions?: { readonly scheduleRetryOnDefer?: boolean },
+  ): Promise<ExtensionRevocationsSyncResult | null> {
     if (disposed || !options.enabled) return Promise.resolve(null);
+    if (runOptions?.scheduleRetryOnDefer) {
+      retryOnActiveDefer = true;
+    }
     if (activeSync) return activeSync;
 
     let promise: Promise<ExtensionRevocationsSyncResult | null> | null = null;
     promise = (async (): Promise<ExtensionRevocationsSyncResult | null> => {
+      let result: ExtensionRevocationsSyncResult | null = null;
       try {
         const raw = await options.session.syncExtensionRevocations();
         if (disposed) return null;
@@ -96,15 +119,35 @@ export function createExtensionRevocationsController(
         if (parsed.status === "updated" || parsed.status === "up_to_date") {
           revokedInstalledIds.set(parsed.revokedInstalledIds);
         }
-        if (parsed.status !== "deferred_trial") {
-          lastFreshAtMs = now();
-          trialRetries = 0;
-        }
+        result = parsed;
         return parsed;
       } catch {
         return null;
       } finally {
-        if (activeSync === promise) activeSync = null;
+        const shouldRetryOnDefer = retryOnActiveDefer || settledWaiters.length > 0;
+        if (activeSync === promise) {
+          activeSync = null;
+          retryOnActiveDefer = false;
+        }
+        if (!disposed) {
+          if (result === null) {
+            if (!isTrialRetryScheduled()) {
+              resolveSettledWaiters(null);
+            }
+          } else if (result.status !== "deferred_trial") {
+            lastFreshAtMs = now();
+            trialRetries = 0;
+            clearTimer();
+            resolveSettledWaiters(result);
+          } else if (shouldRetryOnDefer && !isTrialRetryScheduled()) {
+            if (trialRetries < MAX_TRIAL_RETRIES) {
+              trialRetries += 1;
+              scheduleBackgroundAttempt(EXTENSION_REVOCATIONS_TRIAL_RETRY_MS, "trial_retry");
+            } else {
+              resolveSettledWaiters(result);
+            }
+          }
+        }
       }
     })();
 
@@ -112,18 +155,14 @@ export function createExtensionRevocationsController(
     return promise;
   }
 
-  function scheduleBackgroundAttempt(delayMs: number): void {
+  function scheduleBackgroundAttempt(delayMs: number, kind: "startup" | "trial_retry"): void {
     if (disposed || !options.enabled) return;
     clearTimer();
+    timerKind = kind;
     cancelTimer = scheduleDelayed(() => {
       cancelTimer = null;
-      void runSync().then((result) => {
-        if (disposed) return;
-        if (result?.status === "deferred_trial" && trialRetries < MAX_TRIAL_RETRIES) {
-          trialRetries += 1;
-          scheduleBackgroundAttempt(EXTENSION_REVOCATIONS_TRIAL_RETRY_MS);
-        }
-      });
+      timerKind = null;
+      void runSync({ scheduleRetryOnDefer: true });
     }, delayMs);
   }
 
@@ -132,10 +171,20 @@ export function createExtensionRevocationsController(
     maybeStartBackgroundSync() {
       if (disposed || !options.enabled || startupStarted) return;
       startupStarted = true;
-      scheduleBackgroundAttempt(EXTENSION_REVOCATIONS_STARTUP_DELAY_MS);
+      scheduleBackgroundAttempt(EXTENSION_REVOCATIONS_STARTUP_DELAY_MS, "startup");
     },
     syncNow() {
       return runSync();
+    },
+    waitForSettledSync() {
+      if (disposed || !options.enabled) return Promise.resolve(null);
+      const promise = new Promise<ExtensionRevocationsSyncResult | null>((resolve) => {
+        settledWaiters.push(resolve);
+      });
+      if (!isTrialRetryScheduled()) {
+        void runSync({ scheduleRetryOnDefer: true });
+      }
+      return promise;
     },
     async ensureFreshForInstall() {
       if (disposed || !options.enabled) return;
@@ -145,6 +194,7 @@ export function createExtensionRevocationsController(
     dispose() {
       disposed = true;
       clearTimer();
+      resolveSettledWaiters(null);
     },
   };
 }

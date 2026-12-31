@@ -15,10 +15,20 @@ NSH extensions under `extensions/`:
 - [`extensions/slimenrf-devtools/`](../extensions/slimenrf-devtools/) (`dev.dangovr.slimenrf.devtools`):
   desktop HID packet log, raw sensor capture, and offline VQF replay.
 
-Both are registered in-tree as built-in Tier A fallbacks and yield automatically if a signed
-external `.nshpkg` with the same extension id is hot-installed. Use
-[`scripts/build-extensions.sh`](../scripts/build-extensions.sh) to type-check (`--check`) or
-build, sign, and verify standalone `.nshpkg` packages (`--key <secret> --cert <cert> [--root <pub>] [--out <dir>]`).
+Packaged desktop builds bundle signed `.nshpkg` artifacts for both official extensions and
+preinstall or upgrade them into NSH's extension store on launch after syncing the certificate
+revocation list. Users can disable or explicitly uninstall either official extension from
+**Settings → Plugins**; explicit uninstalls are persisted so subsequent launches and Tier 1
+Extension OTA do not reinstall them unless the user manually installs a package again. When an
+official extension is not yet installed (and neither disabled nor explicitly uninstalled), Tier 1
+Extension OTA also discovers and stages signed updates from
+`<update-origin>/extensions/<id>/latest.json`.
+
+For local development, run [`scripts/dev.sh`](../scripts/dev.sh) to launch `nsh run .` with both
+official extensions hot-loaded from source (`--extension extensions/slimenrf-manager --extension
+extensions/slimenrf-devtools`). Use [`scripts/build-extensions.sh`](../scripts/build-extensions.sh)
+to type-check (`--check`) or build, sign, and verify standalone `.nshpkg` packages
+(`--key <secret> --cert <cert> [--root <pub>] [--out <dir>]`).
 
 ## Choose the right integration model
 
@@ -137,7 +147,7 @@ Every registration returns a dispose function tied to that specific registration
 | `registerSettingsPanel(panel)` | **Settings → Plugins** | Best for plugin configuration and diagnostics. |
 | `registerDonglePanel(panel)` | Receiver detail page | Receives `PluginDongleContext` (including optional read-only `capabilities` summary); filter with `matches(dongle)`. |
 | `registerTrackerPanel(panel)` | Tracker detail page | Receives `PluginTrackerContext` (including canonical `persistentId` and optional read-only `capabilities` summary); filter with `matches(tracker)`. |
-| `registerDevicesWorkspaceTab(tab)` | Devices workspace tab bar | Added in API `2.0`. `"overview"` and `"firmware"` are reserved by the host (throws if registered); cross-owner `value` conflicts throw; registering `"calibration"` or `"dev-tools"` replaces the built-in fallback while visible and restores it when hidden or unregistered; hiding or uninstalling an active custom tab returns the workspace to `"overview"`. |
+| `registerDevicesWorkspaceTab(tab)` | Devices workspace tab bar | Added in API `2.0`. `"overview"` and `"firmware"` are reserved by the host (throws if registered); cross-owner `value` conflicts throw; `"calibration"` and `"dev-tools"` are extension-provided tabs whose tabs and navigation entry points stay hidden when unavailable; hiding or uninstalling any active extension tab returns the workspace to `"overview"`. |
 | `registerReceiverMenuAction(action)` | Receiver action menus (`DevicesOverviewTab`, `DongleDetailPage`) and `ReceiverBatchCommandsDialog` | Added in API `2.0`. `destructive` styles the item; `confirmMessage` adds a menu-level prompt (omit `confirmMessage` when delegating to a host-confirmed `host.devices` command to avoid double prompts). |
 | `registerTrackerMenuAction(action)` | Tracker action menus (`DevicesOverviewTab` paired, standalone, and direct-USB rows with a live engine tracker; `TrackerDetailPage`) | Added in API `2.0`. Same `destructive` and `confirmMessage` semantics as receiver menu actions. |
 | `registerQuickCommand(command)` | Quick Search (`Mod+K`) | Added in API `2.0`. Supports reactive `title`, `description`, `keywords`, and `visible`. |

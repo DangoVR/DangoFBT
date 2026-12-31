@@ -9,10 +9,15 @@ import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import { defaultHomeLayout } from "../../lib/platformCapabilities";
 import {
+  beginUserExtensionLifecycleMutation,
+  clearOfficialExtensionUninstalled,
   installHostExtension,
+  markOfficialExtensionUninstalled,
   refreshLoadedNshExtensions,
   uninstallHostExtension,
+  type ExtensionStorageWriteResult,
   type NshExtensionActivation,
+  type StorageLike,
 } from "../../lib/plugins";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
 import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
@@ -188,10 +193,12 @@ export interface NativeSettingsAdapter {
   inspectExtensionBytes?(bytes: Uint8Array): unknown;
   installHostExtension?(bytes: Uint8Array): Promise<NshExtensionActivation>;
   uninstallHostExtension?(id: string): Promise<void>;
+  waitForExtensionDownload?(id: string): Promise<void>;
   listLoadedExtensions?(): readonly ExtensionInfo[];
   syncExtensionRevocations?(): Promise<void>;
   ensureExtensionRevocationsFresh?(): Promise<void>;
   revokedExtensions?: () => readonly string[];
+  extensionStorage?: StorageLike;
   pickExtensionFiles?: typeof Picker.pickFiles;
 }
 
@@ -879,7 +886,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const runHostInstall = async (bytes: Uint8Array): Promise<NshExtensionActivation> => {
     const result = adapter.installHostExtension
       ? await adapter.installHostExtension(bytes)
-      : await installHostExtension(bytes, adapter.store);
+      : await installHostExtension(bytes, adapter.store, {
+          source: "manual",
+          storage: adapter.extensionStorage,
+        });
     if (!result.ok) {
       throw new Error(result.error || `Extension "${result.id}" failed to activate.`);
     }
@@ -1731,95 +1741,140 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     setExtensionDisabled: canManageDisabledLifecycle
       ? async (id, disabled) => {
-          if (disabled) {
-            const hadDisabledBackup = disabledExtensions().some((entry) => entry.id === id);
-            let backedUp = false;
-            let uninstalled = false;
-            try {
-              await adapter.backupExtensionForDisable!(id);
-              backedUp = true;
-              await runHostUninstall(id);
-              uninstalled = true;
-              if (adapter.finishDisableBackup) {
-                try {
-                  await adapter.finishDisableBackup(id, true);
-                  clearExtensionCleanupWarning(id);
-                } catch (err) {
-                  console.warn(`Disabled extension "${id}", but failed to clean up staged backup snapshot:`, err);
-                  setExtensionCleanupWarning(
-                    id,
-                    `Disabled ${id}, but failed to clean up its staged backup snapshot: ${formatErrorDetail(err)}`,
-                  );
-                }
-              } else {
-                clearExtensionCleanupWarning(id);
+          const endUserMutation = beginUserExtensionLifecycleMutation();
+          try {
+            if (disabled) {
+              if (adapter.waitForExtensionDownload) {
+                await Promise.resolve(adapter.waitForExtensionDownload(id)).catch(() => {});
               }
-            } catch (error) {
-              if (backedUp && !uninstalled) {
+              const hadDisabledBackup = disabledExtensions().some((entry) => entry.id === id);
+              let backedUp = false;
+              let uninstalled = false;
+              try {
+                await adapter.backupExtensionForDisable!(id);
+                backedUp = true;
+                await runHostUninstall(id);
+                uninstalled = true;
                 if (adapter.finishDisableBackup) {
                   try {
-                    await adapter.finishDisableBackup(id, false);
-                  } catch (rollbackErr) {
-                    console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
+                    await adapter.finishDisableBackup(id, true);
+                    clearExtensionCleanupWarning(id);
+                  } catch (err) {
+                    console.warn(`Disabled extension "${id}", but failed to clean up staged backup snapshot:`, err);
                     setExtensionCleanupWarning(
                       id,
-                      `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
+                      `Disabled ${id}, but failed to clean up its staged backup snapshot: ${formatErrorDetail(err)}`,
                     );
                   }
-                } else if (!hadDisabledBackup) {
-                  try {
-                    await adapter.removeDisabledExtension!(id);
-                  } catch (rollbackErr) {
-                    console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
-                    setExtensionCleanupWarning(
-                      id,
-                      `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
-                    );
+                } else {
+                  clearExtensionCleanupWarning(id);
+                }
+              } catch (error) {
+                if (backedUp && !uninstalled) {
+                  if (adapter.finishDisableBackup) {
+                    try {
+                      await adapter.finishDisableBackup(id, false);
+                    } catch (rollbackErr) {
+                      console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
+                      setExtensionCleanupWarning(
+                        id,
+                        `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
+                      );
+                    }
+                  } else if (!hadDisabledBackup) {
+                    try {
+                      await adapter.removeDisabledExtension!(id);
+                    } catch (rollbackErr) {
+                      console.warn(`Failed to roll back disabled backup for "${id}":`, rollbackErr);
+                      setExtensionCleanupWarning(
+                        id,
+                        `Failed to roll back disabled backup for ${id}: ${formatErrorDetail(rollbackErr)}`,
+                      );
+                    }
                   }
                 }
+                throw error;
+              } finally {
+                await refreshDisabledList().catch(() => {});
               }
-              throw error;
+              return;
+            }
+
+            try {
+              const rawBytes = await adapter.readDisabledExtensionBytes!(id);
+              const bytes = rawBytes instanceof Uint8Array
+                ? rawBytes
+                : new Uint8Array(rawBytes as ArrayLike<number>);
+              await adapter.ensureExtensionRevocationsFresh?.().catch(() => {});
+              await runHostInstall(bytes);
+              const clearRes = await clearOfficialExtensionUninstalled(id, adapter.extensionStorage);
+              if (!clearRes.ok) {
+                console.warn(`Enabled extension "${id}", but failed to clear official uninstall state:`, clearRes.error);
+              }
+              try {
+                await adapter.removeDisabledExtension!(id);
+                if (clearRes.ok) {
+                  clearExtensionCleanupWarning(id);
+                } else {
+                  setExtensionCleanupWarning(
+                    id,
+                    `Enabled ${id}, but failed to update official extension state: ${clearRes.error}`,
+                  );
+                }
+              } catch (error) {
+                console.warn(`Enabled extension "${id}", but failed to remove disabled backup:`, error);
+                const message = clearRes.ok
+                  ? `Enabled ${id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`
+                  : `Enabled ${id}, but failed to update official extension state (${clearRes.error}) and failed to remove its disabled backup: ${formatErrorDetail(error)}`;
+                setExtensionCleanupWarning(id, message);
+              }
             } finally {
               await refreshDisabledList().catch(() => {});
             }
-            return;
-          }
-
-          try {
-            const rawBytes = await adapter.readDisabledExtensionBytes!(id);
-            const bytes = rawBytes instanceof Uint8Array
-              ? rawBytes
-              : new Uint8Array(rawBytes as ArrayLike<number>);
-            await adapter.ensureExtensionRevocationsFresh?.().catch(() => {});
-            await runHostInstall(bytes);
-            try {
-              await adapter.removeDisabledExtension!(id);
-              clearExtensionCleanupWarning(id);
-            } catch (error) {
-              console.warn(`Enabled extension "${id}", but failed to remove disabled backup:`, error);
-              setExtensionCleanupWarning(
-                id,
-                `Enabled ${id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`,
-              );
-            }
           } finally {
-            await refreshDisabledList().catch(() => {});
+            endUserMutation();
           }
         }
       : undefined,
     uninstallExtension: canUninstallExtensions
       ? async (id) => {
+          const endUserMutation = beginUserExtensionLifecycleMutation();
           try {
+            if (adapter.waitForExtensionDownload) {
+              await Promise.resolve(adapter.waitForExtensionDownload(id)).catch(() => {});
+            }
+            let markRes: ExtensionStorageWriteResult = { ok: true };
             const isLoaded = currentLoadedExtensions().some((ext) => ext.id === id);
             if (isLoaded) {
               await runHostUninstall(id);
+              markRes = await markOfficialExtensionUninstalled(id, adapter.extensionStorage);
+              if (!markRes.ok) {
+                console.warn(`Uninstalled extension "${id}", but failed to persist official uninstall state:`, markRes.error);
+                setExtensionCleanupWarning(
+                  id,
+                  `Uninstalled ${id}, but failed to persist official uninstall state: ${markRes.error}`,
+                );
+              }
             }
             if (adapter.removeDisabledExtension) {
               await adapter.removeDisabledExtension(id);
+              if (!isLoaded) {
+                markRes = await markOfficialExtensionUninstalled(id, adapter.extensionStorage);
+                if (!markRes.ok) {
+                  console.warn(`Uninstalled extension "${id}", but failed to persist official uninstall state:`, markRes.error);
+                  setExtensionCleanupWarning(
+                    id,
+                    `Uninstalled ${id}, but failed to persist official uninstall state: ${markRes.error}`,
+                  );
+                }
+              }
             }
-            clearExtensionCleanupWarning(id);
+            if (markRes.ok) {
+              clearExtensionCleanupWarning(id);
+            }
           } finally {
             await refreshDisabledList().catch(() => {});
+            endUserMutation();
           }
         }
       : undefined,
@@ -1848,25 +1903,53 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     installExtensionBytes: canInstallExtensions
       ? async (bytes) => {
+          const endUserMutation = beginUserExtensionLifecycleMutation();
           try {
             const activation = await runHostInstall(bytes);
+            let clearRes: ExtensionStorageWriteResult = { ok: true };
+            if (activation.id) {
+              clearRes = await clearOfficialExtensionUninstalled(activation.id, adapter.extensionStorage);
+              if (!clearRes.ok) {
+                console.warn(
+                  `Installed extension "${activation.id}", but failed to clear official uninstall state:`,
+                  clearRes.error,
+                );
+              }
+            }
             if (adapter.removeDisabledExtension && activation.id) {
               try {
                 await adapter.removeDisabledExtension(activation.id);
-                clearExtensionCleanupWarning(activation.id);
+                if (clearRes.ok) {
+                  clearExtensionCleanupWarning(activation.id);
+                } else {
+                  setExtensionCleanupWarning(
+                    activation.id,
+                    `Installed ${activation.id}, but failed to update official extension state: ${clearRes.error}`,
+                  );
+                }
               } catch (error) {
                 console.warn(
                   `Installed extension "${activation.id}", but failed to remove disabled backup:`,
                   error,
                 );
+                const message = clearRes.ok
+                  ? `Installed ${activation.id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`
+                  : `Installed ${activation.id}, but failed to update official extension state (${clearRes.error}) and failed to remove its disabled backup: ${formatErrorDetail(error)}`;
+                setExtensionCleanupWarning(activation.id, message);
+              }
+            } else if (activation.id) {
+              if (clearRes.ok) {
+                clearExtensionCleanupWarning(activation.id);
+              } else {
                 setExtensionCleanupWarning(
                   activation.id,
-                  `Installed ${activation.id}, but failed to remove its disabled backup: ${formatErrorDetail(error)}`,
+                  `Installed ${activation.id}, but failed to update official extension state: ${clearRes.error}`,
                 );
               }
             }
           } finally {
             await refreshDisabledList().catch(() => {});
+            endUserMutation();
           }
         }
       : undefined,

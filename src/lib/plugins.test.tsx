@@ -7,10 +7,14 @@ import activateSlimeNrfManager, {
   PLUGIN_ID as SLIMENRF_MANAGER_PLUGIN_ID,
 } from "../../extensions/slimenrf-manager/index";
 import {
+  OFFICIAL_EXTENSION_IDS,
   PLUGIN_HOST_API_VERSION,
+  PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY,
+  UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY,
   activateHostExtensions,
+  beginUserExtensionLifecycleMutation,
   classifyPluginTier,
-  clearBuiltinOfficialExtensionsForTest,
+  clearOfficialExtensionUninstalled,
   createPluginHostDevices,
   createPluginHostDevTools,
   createPluginHostI18n,
@@ -21,16 +25,19 @@ import {
   executePluginMenuAction,
   findVisibleDevicesWorkspaceTab,
   getPluginActivationScope,
+  getUninstalledOfficialExtensions,
   hostExtensionsReady,
   installHostExtension,
   installedExtensions,
-  isBuiltinFallbackRegistration,
   isPluginTabVisible,
+  markOfficialExtensionUninstalled,
   navPluginPages,
   nshExtensionActivations,
+  preinstallBundledExtensions,
   quickCommandPluginEntries,
+  readPreinstalledExtensionBuildsResult,
+  readUninstalledOfficialExtensionsResult,
   receiverMenuPluginActions,
-  registerBuiltinOfficialExtension,
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
@@ -51,9 +58,11 @@ import {
   uninstallHostExtension,
   unregisterPluginByOwner,
   unregisterPluginPanel,
+  type BundledExtensionEntry,
   type DangoFbtPluginApi,
   type HostExtensionsRuntime,
   type PluginDeviceConfirmRequest,
+  type StorageLike,
 } from "./plugins";
 import { QuickSearchDialog } from "../components/QuickSearchDialog";
 import { createAppRuntime } from "../app/AppControllers";
@@ -1015,7 +1024,7 @@ function Round2RegressionFixture() {
     );
   }
 
-  if (mode === "builtin-cal-override") {
+  if (mode === "external-cal-replace") {
     const { bridge } = createStubDeviceBridge();
     const controller = createDeviceManagementController(bridge);
     const store = createEngineStore({
@@ -1041,58 +1050,66 @@ function Round2RegressionFixture() {
     const activeTab = signal<DevicesWorkspaceTab>("calibration");
     const externalVisible = signal(true);
     const extId = "com.thirdparty.cal-ui";
-    const builtinId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.slimenrf";
+    let hostApi: DangoFbtPluginApi | null = null;
+    let officialDispose: (() => void) | null = null;
     let extDispose: (() => void) | null = null;
     const installed = new Map<string, ExtensionInfo>([
-      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      [officialId, { id: officialId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
     ]);
-
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: builtinId,
-      activate: (api) => {
-        const dTab = api.registerDevicesWorkspaceTab({
-          id: `${builtinId}.calibration`,
-          pluginId: builtinId,
-          value: "calibration",
-          label: "Built-in Cal",
-          order: 10,
-          testID: "r2-builtin-cal-tab",
-          render: () => <Text testID="r2-builtin-cal-body">Built-in Cal Body</Text>,
-        });
-        const dPanel = api.registerDonglePanel({
-          id: `${builtinId}.channel`,
-          pluginId: builtinId,
-          title: "Built-in RF",
-          order: 10,
-          placement: "overview",
-          render: (dongle) => <Text testID="r2-builtin-rf-body">{`RF:${dongle.id}`}</Text>,
-        });
-        return () => {
-          dTab();
-          dPanel();
-        };
-      },
-    });
 
     setExtensionsRuntimeForTest({
       list: () => Array.from(installed.values()),
       activate: async (api) => {
-        const hostApi = api as DangoFbtPluginApi;
-        extDispose = hostApi.registerDevicesWorkspaceTab({
-          id: `${extId}.cal`,
-          pluginId: extId,
+        hostApi = api as DangoFbtPluginApi;
+        const dTab = hostApi.registerDevicesWorkspaceTab({
+          id: `${officialId}.calibration`,
+          pluginId: officialId,
           value: "calibration",
-          label: "Third-Party Cal",
-          order: 100,
-          testID: "r2-ext-cal-tab",
-          visible: () => externalVisible(),
-          render: () => <Text testID="r2-ext-cal-body">Third-Party Cal Body</Text>,
+          label: "Official Cal",
+          order: 10,
+          testID: "r2-official-cal-tab",
+          render: () => <Text testID="r2-official-cal-body">Official Cal Body</Text>,
         });
-        return [{ id: extId, ok: true }];
+        const dPanel = hostApi.registerDonglePanel({
+          id: `${officialId}.channel`,
+          pluginId: officialId,
+          title: "Official RF",
+          order: 10,
+          placement: "overview",
+          render: (dongle) => <Text testID="r2-official-rf-body">{`RF:${dongle.id}`}</Text>,
+        });
+        officialDispose = () => {
+          dTab();
+          dPanel();
+        };
+        return [{ id: officialId, ok: true }];
       },
-      install: async () => ({ id: "unused", ok: false }),
+      install: async (source) => {
+        const code = source instanceof Uint8Array ? source[0] : -1;
+        if (!hostApi) return { id: "unused", ok: false, error: new Error("not activated") };
+        if (code === 1) {
+          installed.set(extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+          extDispose = hostApi.registerDevicesWorkspaceTab({
+            id: `${extId}.cal`,
+            pluginId: extId,
+            value: "calibration",
+            label: "Third-Party Cal",
+            order: 100,
+            testID: "r2-ext-cal-tab",
+            visible: () => externalVisible(),
+            render: () => <Text testID="r2-ext-cal-body">Third-Party Cal Body</Text>,
+          });
+          return { id: extId, ok: true };
+        }
+        return { id: "unused", ok: false };
+      },
       uninstall: async (id) => {
-        if (id === extId) {
+        if (id === officialId) {
+          officialDispose?.();
+          officialDispose = null;
+          installed.delete(id);
+        } else if (id === extId) {
           extDispose?.();
           extDispose = null;
           installed.delete(id);
@@ -1102,13 +1119,15 @@ function Round2RegressionFixture() {
     void activateHostExtensions(store);
 
     cleanup(host.on<boolean>("setExternalVisible", (next) => externalVisible.set(Boolean(next))));
+    cleanup(host.on("uninstallOfficial", () => { void uninstallHostExtension(officialId); }));
+    cleanup(host.on("installThirdParty", () => { void installHostExtension(new Uint8Array([1])); }));
     cleanup(host.on("uninstallExternal", () => { void uninstallHostExtension(extId); }));
     cleanup(host.on<DevicesWorkspaceTab>("setActiveTab", (next) => activeTab.set(next)));
     cleanup(() => {
       extDispose?.();
-      unregisterBuiltin();
+      officialDispose?.();
       unregisterPluginByOwner(extId);
-      unregisterPluginByOwner(builtinId);
+      unregisterPluginByOwner(officialId);
       releaseHostExtensionsForStore(store);
       setExtensionsRuntimeForTest(null);
       controller.dispose();
@@ -1162,34 +1181,31 @@ function Round2RegressionFixture() {
     const initialTab = String(host.params.initialTab ?? "calibration") as DevicesWorkspaceTab;
     const activeTab = signal<DevicesWorkspaceTab>(initialTab);
     const pendingTarget = signal<string | null>(samplePaired.persistentId);
-    const builtinId = "dev.dangovr.slimenrf";
+    const extId = "dev.dangovr.slimenrf";
     let releaseActivation: (() => void) | null = null;
+    let disposeExtTab: (() => void) | null = null;
+    const installed: ExtensionInfo[] = [];
 
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: builtinId,
-      activate: (api) => {
-        const dTab = api.registerDevicesWorkspaceTab({
-          id: `${builtinId}.calibration`,
-          pluginId: builtinId,
+    setExtensionsRuntimeForTest({
+      list: () => installed,
+      activate: async (api) => {
+        await new Promise<void>((resolve) => {
+          releaseActivation = resolve;
+        });
+        const hostApi = api as DangoFbtPluginApi;
+        installed.push({ id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+        disposeExtTab = hostApi.registerDevicesWorkspaceTab({
+          id: `${extId}.calibration`,
+          pluginId: extId,
           value: "calibration",
           label: "Cal",
           render: () => (
             <Text testID="r2-cal-received-target">
-              {`target:${api.devices.pendingCalibrationTarget() ?? "none"}`}
+              {`target:${hostApi.devices.pendingCalibrationTarget() ?? "none"}`}
             </Text>
           ),
         });
-        return () => dTab();
-      },
-    });
-
-    setExtensionsRuntimeForTest({
-      list: () => [],
-      activate: async () => {
-        await new Promise<void>((resolve) => {
-          releaseActivation = resolve;
-        });
-        return [];
+        return [{ id: extId, ok: true }];
       },
       install: async () => ({ id: "unused", ok: false }),
       uninstall: async () => {},
@@ -1206,8 +1222,8 @@ function Round2RegressionFixture() {
     cleanup(() => {
       releaseActivation?.();
       releaseActivation = null;
-      unregisterBuiltin();
-      unregisterPluginByOwner(builtinId);
+      disposeExtTab?.();
+      unregisterPluginByOwner(extId);
       releaseHostExtensionsForStore(store);
       setExtensionsRuntimeForTest(null);
       controller.dispose();
@@ -1257,18 +1273,22 @@ function Round2RegressionFixture() {
     ];
     const resolved = signal("pending");
     const probeId = "dev.dangovr.probe.tracker-key";
-    const unregisterProbe = registerBuiltinOfficialExtension({
-      id: probeId,
-      activate: (api) => {
+    setExtensionsRuntimeForTest({
+      list: () => [{ id: probeId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      activate: async (api) => {
+        const hostApi = api as DangoFbtPluginApi;
         resolved.set(JSON.stringify([
-          api.devices.trackerKey("hid:001122334411"),
-          api.devices.trackerKey("hid:001122334412"),
-          api.devices.trackerKey("hid:001122334413"),
-          api.devices.trackerKey("hid:001122334414"),
-          api.devices.trackerKey("hid:001122334415"),
-          api.devices.trackerKey("hid:001122334416"),
+          hostApi.devices.trackerKey("hid:001122334411"),
+          hostApi.devices.trackerKey("hid:001122334412"),
+          hostApi.devices.trackerKey("hid:001122334413"),
+          hostApi.devices.trackerKey("hid:001122334414"),
+          hostApi.devices.trackerKey("hid:001122334415"),
+          hostApi.devices.trackerKey("hid:001122334416"),
         ]));
+        return [{ id: probeId, ok: true }];
       },
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
     });
     const { bridge: deviceBridge } = createStubDeviceBridge();
     createAppRuntime({
@@ -1289,8 +1309,8 @@ function Round2RegressionFixture() {
       },
     });
     cleanup(() => {
-      unregisterProbe();
       unregisterPluginByOwner(probeId);
+      setExtensionsRuntimeForTest(null);
     });
     return (
       <View class="flex-1 bg-background p-2">
@@ -1447,10 +1467,7 @@ function Round2RegressionFixture() {
     });
     const router = createRouter(`/dongle/${sampleReceiver.dongleId}`);
     const titledOwner = "test.r2.reactive-title";
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: SLIMENRF_MANAGER_PLUGIN_ID,
-      activate: activateSlimeNrfManager,
-    });
+    let disposeSlimeNrf: (() => void) | null = null;
     const disposeReactivePanel = registerDonglePanel({
       id: `${titledOwner}.panel`,
       pluginId: titledOwner,
@@ -1460,8 +1477,13 @@ function Round2RegressionFixture() {
       render: () => <Text testID="r2-reactive-panel-body">Reactive Body</Text>,
     });
     setExtensionsRuntimeForTest({
-      list: () => [],
-      activate: async () => [],
+      list: () => [
+        { id: SLIMENRF_MANAGER_PLUGIN_ID, version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      ],
+      activate: async (api) => {
+        disposeSlimeNrf = activateSlimeNrfManager(api as DangoFbtPluginApi);
+        return [{ id: SLIMENRF_MANAGER_PLUGIN_ID, ok: true }];
+      },
       install: async () => ({ id: "unused", ok: false }),
       uninstall: async () => {},
     });
@@ -1471,7 +1493,7 @@ function Round2RegressionFixture() {
     }));
     cleanup(() => {
       disposeReactivePanel();
-      unregisterBuiltin();
+      disposeSlimeNrf?.();
       unregisterPluginByOwner(titledOwner);
       unregisterPluginByOwner(SLIMENRF_MANAGER_PLUGIN_ID);
       releaseHostExtensionsForStore(store);
@@ -1872,8 +1894,9 @@ if (host.params.pluginSlotsFixture) {
     const disposeCustomOfficial = registerOfficialPluginId("dev.dangovr.custom-builtin");
 
     try {
-      // Tier classification checks.
-      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("official");
+      // Tier classification checks: known official IDs stay "community" until active in Extensions.list().
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      expect(classifyPluginTier("dev.dangovr.slimenrf.devtools")).toBe("community");
       expect(classifyPluginTier("dev.dangovr.active-official")).toBe("official");
       expect(classifyPluginTier("dev.dangovr.custom-builtin")).toBe("official");
       expect(classifyPluginTier("dev.dangovr.spoofed-inactive")).toBe("community");
@@ -2001,10 +2024,17 @@ if (host.params.pluginSlotsFixture) {
       ).rejects.toThrow("Device action cancelled by user");
       expect(prompts.length).toBe(promptsBeforeVendor + 2);
 
-      // Tier A official bypasses confirmation completely.
-      const promptsBeforeOfficial = prompts.length;
+      // Inactive known official ID must NOT bypass confirmation when absent from Extensions.list().
+      const promptsBeforeInactiveOfficial = prompts.length;
       await expect(
         devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.slimenrf" }),
+      ).rejects.toThrow("Device action cancelled by user");
+      expect(prompts.length).toBe(promptsBeforeInactiveOfficial + 1);
+
+      // Active Tier A official (and explicitly registered official ID) bypasses confirmation completely.
+      const promptsBeforeOfficial = prompts.length;
+      await expect(
+        devices.executeReceiverAction("RX-TEST-1", "reboot", { pluginId: "dev.dangovr.custom-builtin" }),
       ).resolves.toBe("accepted");
       await expect(
         devices.invokeCustom(
@@ -2059,6 +2089,7 @@ if (host.params.pluginSlotsFixture) {
 
       expect(() => devtools.acquire("com.community.curious")).toThrow(/DevTools access denied/);
       expect(() => devtools.acquire("dev.dangovr.fake-unregistered")).toThrow(/DevTools access denied/);
+      expect(() => devtools.acquire("dev.dangovr.slimenrf")).toThrow(/DevTools access denied/);
 
       const handle = devtools.acquire("dev.dangovr.slimenrf.devtools");
       expect(Object.isFrozen(handle)).toBe(true);
@@ -3991,7 +4022,7 @@ if (host.params.pluginSlotsFixture) {
     expect(app.shows("id:devices-channel-RX-TEST-1")).toBe(false);
   });
 
-  test("built-in official extensions activate as Tier A fallback, yield seamlessly on hot-install, and restore on uninstall or failed install", async () => {
+  test("external official extensions activate as Tier A, hot-upgrade cleanly, roll back on failed upgrade, and tear down on uninstall", async () => {
     const { bridge: deviceBridge } = createStubDeviceBridge();
     const { bridge: devToolsBridge } = createStubDevToolsBridge();
     const store = createEngineStore({
@@ -4007,19 +4038,57 @@ if (host.params.pluginSlotsFixture) {
       devTools: devToolsBridge,
     });
     const render = (tag: string) => () => <Text>{tag}</Text>;
-    const builtinId = "dev.dangovr.slimenrf.builtin-test";
+    const officialId = "dev.dangovr.slimenrf.external-lifecycle";
     const events: string[] = [];
     const installed = new Map<string, ExtensionInfo>();
     let hostApi: DangoFbtPluginApi | null = null;
-    let extDispose: (() => void) | null = null;
-    let externalActivateShouldThrow = false;
+    let activeDispose: (() => void) | null = null;
+
+    const activateV1 = (api: DangoFbtPluginApi, tag: string) => {
+      events.push(`ext-activate-${tag}`);
+      expect(classifyPluginTier(officialId)).toBe("official");
+      expect(api.devtools?.acquire(officialId)).toBeDefined();
+      const dTab = api.registerDevicesWorkspaceTab({
+        id: `${officialId}.calibration`,
+        pluginId: officialId,
+        value: "calibration",
+        label: `Official Cal ${tag}`,
+        render: render(`official-cal-${tag}`),
+      });
+      const dPanel = api.registerDonglePanel({
+        id: `${officialId}.channel`,
+        pluginId: officialId,
+        title: `Official Channel ${tag}`,
+        placement: "both",
+        render: () => <Text>{`official-channel-${tag}`}</Text>,
+      });
+      api.registerDonglePanel({
+        id: `${officialId}.v1-only`,
+        pluginId: officialId,
+        title: "V1 Only Panel",
+        render: () => <Text>v1-only</Text>,
+      });
+      const dI18n = api.i18n.registerCatalog(officialId, {
+        en: { "official.msg": `from-${tag}` },
+      });
+      const dSnap = api.devices.onSnapshot(officialId, () => {});
+      registerPluginCleanup(officialId, () => events.push(`ext-cleanup-${tag}`));
+      activeDispose = () => {
+        events.push(`ext-dispose-${tag}`);
+        dTab();
+        dPanel();
+        dI18n();
+        dSnap();
+      };
+    };
 
     const runtime: HostExtensionsRuntime = {
       list: () => Array.from(installed.values()),
       activate: async (api) => {
         hostApi = api as DangoFbtPluginApi;
-        if (externalActivateShouldThrow) {
-          throw new Error("external runtime unavailable");
+        if (installed.has(officialId)) {
+          activateV1(hostApi, "v1");
+          return [{ id: officialId, ok: true }];
         }
         return [];
       },
@@ -4027,63 +4096,63 @@ if (host.params.pluginSlotsFixture) {
         const code = source instanceof Uint8Array ? source[0] : -1;
         if (!hostApi) throw new Error("not activated");
         if (code === 1) {
-          // Signed external `.nshpkg` overrides same `pluginId` (replacing calibration tab & channel panel).
-          events.push("ext-activate-v1");
+          // Hot-upgrade v1 -> v2 (v1 disposes cleanly; v2 omits v1-only panel).
+          activeDispose?.();
+          activeDispose = null;
+          installed.set(officialId, { id: officialId, version: "2.0.0", build: 2, api: "2.0", state: "running" });
+          events.push("ext-activate-v2");
           const dTab = hostApi.registerDevicesWorkspaceTab({
-            id: `${builtinId}.calibration`,
-            pluginId: builtinId,
+            id: `${officialId}.calibration`,
+            pluginId: officialId,
             value: "calibration",
-            label: "External Cal",
-            render: render("ext-cal"),
+            label: "Official Cal v2",
+            render: render("official-cal-v2"),
           });
           const dPanel = hostApi.registerDonglePanel({
-            id: `${builtinId}.channel`,
-            pluginId: builtinId,
-            title: "External Channel",
+            id: `${officialId}.channel`,
+            pluginId: officialId,
+            title: "Official Channel v2",
             placement: "both",
-            render: () => <Text>ext-channel</Text>,
+            render: () => <Text>official-channel-v2</Text>,
           });
-          const dI18n = hostApi.i18n.registerCatalog(builtinId, {
-            en: { "builtin.msg": "from-external" },
+          const dI18n = hostApi.i18n.registerCatalog(officialId, {
+            en: { "official.msg": "from-v2" },
           });
-          const dSnap = hostApi.devices.onSnapshot(builtinId, () => {});
-          registerPluginCleanup(builtinId, () => events.push("ext-cleanup"));
-          extDispose = () => {
-            events.push("ext-dispose");
+          const dSnap = hostApi.devices.onSnapshot(officialId, () => {});
+          registerPluginCleanup(officialId, () => events.push("ext-cleanup-v2"));
+          activeDispose = () => {
+            events.push("ext-dispose-v2");
             dTab();
             dPanel();
             dI18n();
             dSnap();
           };
-          installed.set(builtinId, { id: builtinId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
-          return { id: builtinId, ok: true };
+          return { id: officialId, ok: true };
         }
         if (code === 2) {
-          // Broken external install registers partial slot and fails; external is NOT active afterward.
+          // Failed upgrade v2 -> broken v3: NSH disposes v2, runs broken v3, flips state to "failed",
+          // restores v2, then flips state back to "running".
+          activeDispose?.();
+          activeDispose = null;
           events.push("ext-activate-broken");
-          hostApi.registerDevicesWorkspaceTab({
-            id: `${builtinId}.calibration`,
-            pluginId: builtinId,
-            value: "calibration",
-            label: "Broken Cal",
-            render: render("broken-cal"),
-          });
           hostApi.registerNavPage({
-            id: `${builtinId}.broken-nav`,
-            pluginId: builtinId,
+            id: `${officialId}.broken-nav`,
+            pluginId: officialId,
             title: "Broken Nav",
             render: render("broken-nav"),
           });
-          registerPluginCleanup(builtinId, () => events.push("broken-ext-cleanup"));
-          installed.delete(builtinId);
-          return { id: builtinId, ok: false, error: new Error("broken external init") };
+          registerPluginCleanup(officialId, () => events.push("broken-ext-cleanup"));
+          installed.set(officialId, { id: officialId, version: "2.0.0", build: 2, api: "2.0", state: "failed" });
+          activateV1(hostApi, "restored");
+          installed.set(officialId, { id: officialId, version: "2.0.0", build: 2, api: "2.0", state: "running" });
+          return { id: officialId, ok: false, error: new Error("broken external init") };
         }
         throw new Error(`unexpected code ${code}`);
       },
       uninstall: async (id) => {
-        if (id === builtinId) {
-          const fn = extDispose;
-          extDispose = null;
+        if (id === officialId) {
+          const fn = activeDispose;
+          activeDispose = null;
           fn?.();
           installed.delete(id);
         }
@@ -4091,136 +4160,106 @@ if (host.params.pluginSlotsFixture) {
     };
 
     try {
-      // Non-dev.dangovr.* IDs are rejected.
-      expect(() =>
-        registerBuiltinOfficialExtension({ id: "com.thirdparty.foo", activate: () => {} }),
-      ).toThrow(/dev\.dangovr\./);
-
-      let builtinActivations = 0;
-      const unregisterBuiltin = registerBuiltinOfficialExtension({
-        id: builtinId,
-        activate: async (api) => {
-          builtinActivations += 1;
-          const gen = builtinActivations;
-          events.push(`builtin-activate-${gen}`);
-          // Tier A check: built-in official extension can acquire devtools without external Extensions.list() entry.
-          expect(classifyPluginTier(builtinId)).toBe("official");
-          expect(api.devtools?.acquire(builtinId)).toBeDefined();
-
-          await Promise.resolve();
-          const dTab = api.registerDevicesWorkspaceTab({
-            id: `${builtinId}.calibration`,
-            pluginId: builtinId,
-            value: "calibration",
-            label: `Built-in Cal #${gen}`,
-            render: render(`builtin-cal-${gen}`),
-          });
-          api.registerDonglePanel({
-            id: `${builtinId}.channel`,
-            pluginId: builtinId,
-            title: `Built-in Channel #${gen}`,
-            placement: "both",
-            render: () => <Text>{`builtin-channel-${gen}`}</Text>,
-          });
-          api.registerDonglePanel({
-            id: `${builtinId}.builtin-only`,
-            pluginId: builtinId,
-            title: "Built-in Only Panel",
-            render: () => <Text>builtin-only</Text>,
-          });
-          api.i18n.registerCatalog(builtinId, {
-            en: { "builtin.msg": `from-builtin-${gen}` },
-          });
-          const unsubSnap = api.devices.onSnapshot(builtinId, () => {});
-          registerPluginCleanup(builtinId, () => events.push(`builtin-scope-cleanup-${gen}`));
-          return () => {
-            events.push(`builtin-dispose-${gen}`);
-            dTab();
-            // Even if a built-in disposer calls host.unregister() by id, yielding must NOT
-            // delete the newly installed external package's panel with the same id!
-            api.unregister(`${builtinId}.channel`);
-            unsubSnap();
-          };
-        },
-      });
-
+      // Inactive dev.dangovr.* IDs (including known OFFICIAL_EXTENSION_IDS) are NOT Tier A until active in Extensions.list().
       setExtensionsRuntimeForTest(runtime);
-      // Even when external runtime throws, built-in official extension still activates cleanly.
-      externalActivateShouldThrow = true;
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      expect(classifyPluginTier(officialId)).toBe("community");
+
+      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "failed" });
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "incompatible" });
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+      installed.set("dev.dangovr.slimenrf", { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" });
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("official");
+      installed.delete("dev.dangovr.slimenrf");
+      expect(classifyPluginTier("dev.dangovr.slimenrf")).toBe("community");
+
+      installed.set(officialId, { id: officialId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
       await activateHostExtensions(store);
-      externalActivateShouldThrow = false;
 
-      expect(builtinActivations).toBe(1);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #1");
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.builtin-only`)).toBe(true);
-      expect(getPluginActivationScope(builtinId)?.devicesWorkspaceTabIds.has(`${builtinId}.calibration`)).toBe(true);
-      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-1");
+      expect(classifyPluginTier(officialId)).toBe("official");
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${officialId}.calibration`)?.label).toBe("Official Cal v1");
+      expect(donglePluginPanels().some((p) => p.id === `${officialId}.channel`)).toBe(true);
+      expect(donglePluginPanels().some((p) => p.id === `${officialId}.v1-only`)).toBe(true);
+      expect(getPluginActivationScope(officialId)?.devicesWorkspaceTabIds.has(`${officialId}.calibration`)).toBe(true);
+      expect(hostApi!.i18n.t("official.msg")).toBe("from-v1");
 
-      // 1. Hot-install signed external `.nshpkg` with same id -> built-in yields seamlessly.
+      // 1. Hot-upgrade v1 -> v2 prunes stale v1-only panel and updates slots/catalog cleanly.
       const res = await installHostExtension(new Uint8Array([1]));
-      expect(res).toEqual({ id: builtinId, ok: true });
-      expect(events).toContain("builtin-dispose-1");
-      expect(events).toContain("builtin-scope-cleanup-1");
-      expect(events).not.toContain("ext-cleanup");
-      // External slots survive (including `.channel` even though built-in disposer called host.unregister!).
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("External Cal");
-      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("External Channel");
-      // Leftover built-in-only panel was pruned.
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.builtin-only`)).toBe(false);
-      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-external");
+      expect(res).toEqual({ id: officialId, ok: true });
+      expect(events).toContain("ext-dispose-v1");
+      expect(events).toContain("ext-cleanup-v1");
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${officialId}.calibration`)?.label).toBe("Official Cal v2");
+      expect(donglePluginPanels().find((p) => p.id === `${officialId}.channel`)?.title).toBe("Official Channel v2");
+      expect(donglePluginPanels().some((p) => p.id === `${officialId}.v1-only`)).toBe(false);
+      expect(hostApi!.i18n.t("official.msg")).toBe("from-v2");
 
-      // 2. Uninstall external `.nshpkg` -> built-in fallback restores automatically!
-      await uninstallHostExtension(builtinId);
-      expect(events).toContain("ext-dispose");
-      expect(events).toContain("ext-cleanup");
-      expect(builtinActivations).toBe(2);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #2");
-      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("Built-in Channel #2");
-      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-2");
-
-      // 3. Failed external hot-install while built-in is active -> cleans broken external & restores built-in fallback!
+      // 2. Failed hot-upgrade cleans up broken candidate and preserves restored generation.
       await expect(installHostExtension(new Uint8Array([2]))).rejects.toThrow("broken external init");
       expect(events).toContain("broken-ext-cleanup");
-      expect(events).toContain("builtin-dispose-2");
-      expect(navPluginPages().some((p) => p.id === `${builtinId}.broken-nav`)).toBe(false);
-      expect(builtinActivations).toBe(3);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #3");
-      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-3");
+      expect(navPluginPages().some((p) => p.id === `${officialId}.broken-nav`)).toBe(false);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${officialId}.calibration`)?.label).toBe("Official Cal restored");
+      expect(hostApi!.i18n.t("official.msg")).toBe("from-restored");
 
-      // 4. Startup with external ALREADY running skips built-in activation entirely.
-      setExtensionsRuntimeForTest(runtime);
-      installed.set(builtinId, { id: builtinId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
-      await activateHostExtensions(store);
-      expect(builtinActivations).toBe(3);
-
-      unregisterBuiltin();
-      expect(classifyPluginTier(builtinId)).toBe("official"); // still running in installed list
-      installed.delete(builtinId);
-      expect(classifyPluginTier(builtinId)).toBe("community");
+      // 3. Uninstall tears down every slot, i18n catalog, cleanup, and drops custom official id back to community.
+      await uninstallHostExtension(officialId);
+      expect(events).toContain("ext-dispose-restored");
+      expect(events).toContain("ext-cleanup-restored");
+      expect(devicesWorkspacePluginTabs().some((t) => t.pluginId === officialId)).toBe(false);
+      expect(donglePluginPanels().some((p) => p.pluginId === officialId)).toBe(false);
+      expect(getPluginActivationScope(officialId)).toBeNull();
+      expect(classifyPluginTier(officialId)).toBe("community");
     } finally {
-      clearBuiltinOfficialExtensionsForTest();
-      unregisterPluginByOwner(builtinId);
+      unregisterPluginByOwner(officialId);
       setExtensionsRuntimeForTest(null);
       store.dispose();
     }
   });
 
-  test("third-party calibration override coexists with built-in SlimeNRF manager before startup and after hot-install without losing RF panel or commands", async () => {
+  test("external calibration tab rejects cross-owner conflicts while preserving existing panels and allows replacement after uninstall", async () => {
     const store = mockStore();
     const render = (tag: string) => () => <Text>{tag}</Text>;
-    const builtinId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.slimenrf";
     const extId = "com.thirdparty.cal-override";
-    const conflictExtId = "com.thirdparty.cal-conflict";
     const extVisible = signal(true);
     const installed = new Map<string, ExtensionInfo>([
-      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      [officialId, { id: officialId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
     ]);
     let hostApi: DangoFbtPluginApi | null = null;
+    let officialDispose: (() => void) | null = null;
     let extDispose: (() => void) | null = null;
 
+    const registerOfficial = (api: DangoFbtPluginApi) => {
+      const dTab = api.registerDevicesWorkspaceTab({
+        id: `${officialId}.calibration`,
+        pluginId: officialId,
+        value: "calibration",
+        label: "Official Cal",
+        order: 10,
+        render: render("official-cal"),
+      });
+      const dPanel = api.registerDonglePanel({
+        id: `${officialId}.channel`,
+        pluginId: officialId,
+        title: "RF Channel",
+        placement: "both",
+        render: () => <Text>rf</Text>,
+      });
+      const dCmd = api.registerQuickCommand({
+        id: `${officialId}.open-cal`,
+        pluginId: officialId,
+        title: "Open Calibration",
+        onSelect: () => {},
+      });
+      officialDispose = () => {
+        dTab();
+        dPanel();
+        dCmd();
+      };
+    };
+
     const registerThirdPartyCal = (api: DangoFbtPluginApi) => {
-      const dispose = api.registerDevicesWorkspaceTab({
+      extDispose = api.registerDevicesWorkspaceTab({
         id: `${extId}.calibration`,
         pluginId: extId,
         value: "calibration",
@@ -4229,16 +4268,15 @@ if (host.params.pluginSlotsFixture) {
         visible: () => extVisible(),
         render: render("thirdparty-cal"),
       });
-      extDispose = dispose;
     };
 
     const runtime: HostExtensionsRuntime = {
       list: () => Array.from(installed.values()),
       activate: async (api) => {
         hostApi = api as DangoFbtPluginApi;
-        if (installed.has(extId)) {
-          registerThirdPartyCal(hostApi);
-          return [{ id: extId, ok: true }];
+        if (installed.has(officialId)) {
+          registerOfficial(hostApi);
+          return [{ id: officialId, ok: true }];
         }
         return [];
       },
@@ -4246,28 +4284,22 @@ if (host.params.pluginSlotsFixture) {
         const code = source instanceof Uint8Array ? source[0] : -1;
         if (!hostApi) throw new Error("not activated");
         if (code === 1) {
-          registerThirdPartyCal(hostApi);
-          installed.set(extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
-          return { id: extId, ok: true };
-        }
-        if (code === 2) {
           try {
-            hostApi.registerDevicesWorkspaceTab({
-              id: `${conflictExtId}.calibration`,
-              pluginId: conflictExtId,
-              value: "calibration",
-              label: "Conflict Cal",
-              render: render("conflict-cal"),
-            });
-            return { id: conflictExtId, ok: true };
+            registerThirdPartyCal(hostApi);
+            installed.set(extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+            return { id: extId, ok: true };
           } catch (error) {
-            return { id: conflictExtId, ok: false, error };
+            return { id: extId, ok: false, error };
           }
         }
         throw new Error(`unexpected code ${code}`);
       },
       uninstall: async (id) => {
-        if (id === extId) {
+        if (id === officialId) {
+          officialDispose?.();
+          officialDispose = null;
+          installed.delete(id);
+        } else if (id === extId) {
           extDispose?.();
           extDispose = null;
           installed.delete(id);
@@ -4275,166 +4307,103 @@ if (host.params.pluginSlotsFixture) {
       },
     };
 
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: builtinId,
-      activate: (api) => {
-        const dTab = api.registerDevicesWorkspaceTab({
-          id: `${builtinId}.calibration`,
-          pluginId: builtinId,
-          value: "calibration",
-          label: "Built-in Cal",
-          order: 10,
-          render: render("builtin-cal"),
-        });
-        const dPanel = api.registerDonglePanel({
-          id: `${builtinId}.channel`,
-          pluginId: builtinId,
-          title: "RF Channel",
-          placement: "both",
-          render: () => <Text>rf</Text>,
-        });
-        const dCmd = api.registerQuickCommand({
-          id: `${builtinId}.open-cal`,
-          pluginId: builtinId,
-          title: "Open Calibration",
-          onSelect: () => {},
-        });
-        return () => {
-          dTab();
-          dPanel();
-          dCmd();
-        };
-      },
-    });
-
     try {
-      // Scenario A: External third-party calibration override activates BEFORE built-in dev.dangovr.slimenrf.
       setExtensionsRuntimeForTest(runtime);
       await activateHostExtensions(store);
 
-      const calTabs = devicesWorkspacePluginTabs().filter((t) => t.value === "calibration");
-      expect(calTabs.map((t) => t.pluginId).sort()).toEqual([extId, builtinId]);
-      expect(isBuiltinFallbackRegistration(calTabs.find((t) => t.pluginId === builtinId)!)).toBe(true);
-      expect(isBuiltinFallbackRegistration(calTabs.find((t) => t.pluginId === extId)!)).toBe(false);
-      // External override wins despite higher `order`, while built-in RF panel & quick command remain intact.
+      const officialTab = findVisibleDevicesWorkspaceTab("calibration");
+      expect(officialTab?.pluginId).toBe(officialId);
+      expect(donglePluginPanels().some((p) => p.id === `${officialId}.channel`)).toBe(true);
+      expect(quickCommandPluginEntries().some((c) => c.id === `${officialId}.open-cal`)).toBe(true);
+
+      // Cross-owner conflict throws without disturbing the active official extension.
+      await expect(installHostExtension(new Uint8Array([1]))).rejects.toThrow(/already owned/);
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(officialId);
+      expect(donglePluginPanels().some((p) => p.id === `${officialId}.channel`)).toBe(true);
+
+      // After uninstalling official, third-party can claim "calibration" cleanly.
+      await uninstallHostExtension(officialId);
+      expect(findVisibleDevicesWorkspaceTab("calibration")).toBeUndefined();
+      const res = await installHostExtension(new Uint8Array([1]));
+      expect(res).toEqual({ id: extId, ok: true });
       expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
-      expect(quickCommandPluginEntries().some((c) => c.id === `${builtinId}.open-cal`)).toBe(true);
 
-      // Two non-builtin external plugins still throw on cross-owner `value` conflict.
-      await expect(installHostExtension(new Uint8Array([2]))).rejects.toThrow(/already owned/);
-
-      // Hiding or uninstalling the external override restores the built-in calibration tab automatically.
       extVisible.set(false);
-      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
+      expect(findVisibleDevicesWorkspaceTab("calibration")).toBeUndefined();
       extVisible.set(true);
       expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
 
       await uninstallHostExtension(extId);
-      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
-
-      // Scenario B: Hot-install external calibration override AFTER built-in dev.dangovr.slimenrf is active.
-      const res = await installHostExtension(new Uint8Array([1]));
-      expect(res).toEqual({ id: extId, ok: true });
-      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
-      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
-      expect(quickCommandPluginEntries().some((c) => c.id === `${builtinId}.open-cal`)).toBe(true);
-
-      await uninstallHostExtension(extId);
-      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
+      expect(findVisibleDevicesWorkspaceTab("calibration")).toBeUndefined();
     } finally {
-      unregisterBuiltin();
-      clearBuiltinOfficialExtensionsForTest();
       unregisterPluginByOwner(extId);
-      unregisterPluginByOwner(conflictExtId);
-      unregisterPluginByOwner(builtinId);
+      unregisterPluginByOwner(officialId);
       setExtensionsRuntimeForTest(null);
       store.dispose();
     }
   });
 
-  test("DevicesWorkspacePage prefers external calibration tab over built-in fallback, keeps built-in RF panel, and restores built-in tab when external hides or uninstalls", async () => {
+  test("DevicesWorkspacePage renders external calibration replacement cleanly and falls back to overview when hidden or uninstalled", async () => {
     const app = await open("./plugins.test.tsx", {
       width: 1120,
       height: 900,
       platform: "linux",
-      host: { params: { round2Fixture: true, round2Mode: "builtin-cal-override" } },
+      host: { params: { round2Fixture: true, round2Mode: "external-cal-replace" } },
     });
 
-    await app.waitFor("id:r2-ext-cal-body");
-    expect(app.shows("id:r2-ext-cal-tab")).toBe(true);
-    expect(app.shows("id:r2-builtin-cal-tab")).toBe(false);
-    expect(app.shows("id:r2-builtin-cal-body")).toBe(false);
+    await app.waitFor("id:r2-official-cal-body");
+    expect(app.shows("id:r2-official-cal-tab")).toBe(true);
 
-    // Built-in RF overview panel stayed intact alongside the external calibration override.
+    // Official RF overview panel renders cleanly.
     await app.host.send("setActiveTab", "overview");
-    await app.waitFor("id:r2-builtin-rf-body");
+    await app.waitFor("id:r2-official-rf-body");
+    await app.host.send("setActiveTab", "calibration");
+    await app.waitFor("id:r2-official-cal-body");
+
+    // Uninstalling official removes its calibration tab & RF panel and falls back to overview;
+    // installing third-party makes its calibration tab selectable.
+    await app.host.send("uninstallOfficial");
+    await app.waitUntil(() => app.texts("id:r2-active-tab")[0] === "overview");
+    expect(app.shows("id:r2-official-rf-body")).toBe(false);
+
+    await app.host.send("installThirdParty");
+    await app.waitFor("id:r2-ext-cal-tab");
     await app.host.send("setActiveTab", "calibration");
     await app.waitFor("id:r2-ext-cal-body");
 
-    // Hiding the external override seamlessly resumes the built-in fallback calibration tab.
+    // Hiding or uninstalling the replacement tab reconciles back to overview cleanly.
     await app.host.send("setExternalVisible", false);
-    await app.waitFor("id:r2-builtin-cal-body");
-    expect(app.shows("id:r2-builtin-cal-tab")).toBe(true);
-    expect(app.shows("id:r2-ext-cal-tab")).toBe(false);
-
-    // Re-showing restores external; uninstalling permanently resumes built-in.
+    await app.waitUntil(() => app.texts("id:r2-active-tab")[0] === "overview");
     await app.host.send("setExternalVisible", true);
+    await app.host.send("setActiveTab", "calibration");
     await app.waitFor("id:r2-ext-cal-body");
     await app.host.send("uninstallExternal");
-    await app.waitFor("id:r2-builtin-cal-body");
-    expect(app.shows("id:r2-builtin-cal-tab")).toBe(true);
+    await app.waitUntil(() => app.texts("id:r2-active-tab")[0] === "overview");
+    expect(app.shows("id:r2-ext-cal-tab")).toBe(false);
   });
 
-  test("failed uninstall leaving external dev.dangovr.slimenrf in state:failed restores built-in Calibration and RF fallback while recording failed status", async () => {
+  test("failed uninstall leaving external dev.dangovr.slimenrf in state:failed clears orphaned slots and records failed status", async () => {
     const store = mockStore();
-    const builtinId = "dev.dangovr.slimenrf";
+    const officialId = "dev.dangovr.slimenrf";
     const installed = new Map<string, ExtensionInfo>([
-      [builtinId, { id: builtinId, version: "2.0.0", build: 2, api: "2.0", state: "running" }],
+      [officialId, { id: officialId, version: "2.0.0", build: 2, api: "2.0", state: "running" }],
     ]);
     let extDispose: (() => void) | null = null;
-    let builtinActivations = 0;
-
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: builtinId,
-      activate: (api) => {
-        builtinActivations += 1;
-        const dTab = api.registerDevicesWorkspaceTab({
-          id: `${builtinId}.calibration`,
-          pluginId: builtinId,
-          value: "calibration",
-          label: "Fallback Cal",
-          render: () => <Text>fallback-cal</Text>,
-        });
-        const dPanel = api.registerDonglePanel({
-          id: `${builtinId}.channel`,
-          pluginId: builtinId,
-          title: "Fallback RF",
-          placement: "both",
-          render: () => <Text>fallback-rf</Text>,
-        });
-        return () => {
-          dTab();
-          dPanel();
-        };
-      },
-    });
 
     const runtime: HostExtensionsRuntime = {
       list: () => Array.from(installed.values()),
       activate: async (api) => {
         const hostApi = api as DangoFbtPluginApi;
         const dTab = hostApi.registerDevicesWorkspaceTab({
-          id: `${builtinId}.calibration`,
-          pluginId: builtinId,
+          id: `${officialId}.calibration`,
+          pluginId: officialId,
           value: "calibration",
           label: "External Cal",
           render: () => <Text>ext-cal</Text>,
         });
         const dPanel = hostApi.registerDonglePanel({
-          id: `${builtinId}.channel`,
-          pluginId: builtinId,
+          id: `${officialId}.channel`,
+          pluginId: officialId,
           title: "External RF",
           placement: "both",
           render: () => <Text>ext-rf</Text>,
@@ -4443,11 +4412,11 @@ if (host.params.pluginSlotsFixture) {
           dTab();
           dPanel();
         };
-        return [{ id: builtinId, ok: true }];
+        return [{ id: officialId, ok: true }];
       },
       install: async () => ({ id: "unused", ok: false }),
       uninstall: async (id) => {
-        if (id === builtinId) {
+        if (id === officialId) {
           extDispose?.();
           extDispose = null;
           installed.set(id, { id, version: "2.0.0", build: 2, api: "2.0", state: "failed" });
@@ -4459,31 +4428,27 @@ if (host.params.pluginSlotsFixture) {
     try {
       setExtensionsRuntimeForTest(runtime);
       await activateHostExtensions(store);
-      expect(builtinActivations).toBe(0);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("External Cal");
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${officialId}.calibration`)?.label).toBe("External Cal");
 
-      await expect(uninstallHostExtension(builtinId)).rejects.toThrow("EBUSY: directory locked");
+      await expect(uninstallHostExtension(officialId)).rejects.toThrow("EBUSY: directory locked");
 
-      // Failed uninstall status stays visible AND built-in fallback restored Calibration & RF cleanly.
-      expect(nshExtensionActivations().find((entry) => entry.id === builtinId)).toEqual({
-        id: builtinId,
+      // Failed uninstall status stays visible AND zero orphaned slots remain.
+      expect(nshExtensionActivations().find((entry) => entry.id === officialId)).toEqual({
+        id: officialId,
         ok: false,
         error: "EBUSY: directory locked",
       });
-      expect(builtinActivations).toBe(1);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Fallback Cal");
-      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("Fallback RF");
+      expect(devicesWorkspacePluginTabs().some((t) => t.pluginId === officialId)).toBe(false);
+      expect(donglePluginPanels().some((p) => p.pluginId === officialId)).toBe(false);
     } finally {
-      unregisterBuiltin();
-      clearBuiltinOfficialExtensionsForTest();
-      unregisterPluginByOwner(builtinId);
+      unregisterPluginByOwner(officialId);
       setExtensionsRuntimeForTest(null);
       store.dispose();
     }
   });
 
-  test("stale async built-in activation resolving or rejecting after store swap never erases the next store's registrations", async () => {
-    const builtinId = "dev.dangovr.slimenrf.async-epoch";
+  test("stale async external activation resolving or rejecting after store swap never erases the next store's registrations", async () => {
+    const extId = "dev.dangovr.slimenrf.async-epoch";
     for (const outcome of ["resolve", "reject"] as const) {
       const { bridge: bridgeA } = createStubDeviceBridge();
       const { bridge: bridgeB } = createStubDeviceBridge();
@@ -4509,63 +4474,45 @@ if (host.params.pluginSlotsFixture) {
       let storeBApi: SdkPluginApi | null = null;
       const storeBEvents: string[] = [];
 
-      const unregisterBuiltin = registerBuiltinOfficialExtension({
-        id: builtinId,
-        activate: async (api) => {
-          runCount += 1;
-          const run = runCount;
-          if (run === 1) {
-            // Store A registers an early slot, then suspends.
-            const dEarly = api.registerDonglePanel({
-              id: `${builtinId}.panel`,
-              pluginId: builtinId,
-              title: "Store A Panel",
-              render: () => <Text>A</Text>,
-            });
-            await new Promise<void>((resolve, reject) => {
-              settleStoreA = (mode) => (mode === "resolve" ? resolve() : reject(new Error("store-a-failed")));
-            });
-            // Even if stale Store A tries to register/unregister after Store B took over, it must be a no-op.
-            api.registerDonglePanel({
-              id: `${builtinId}.panel`,
-              pluginId: builtinId,
-              title: "Stale Store A Late Panel",
-              render: () => <Text>stale-A</Text>,
-            });
-            api.unregister(`${builtinId}.panel`);
-            return () => dEarly();
-          }
-          // Store B activates cleanly with tab, panel, i18n catalog, and snapshot subscription.
-          storeBApi = api;
-          const dTab = api.registerDevicesWorkspaceTab({
-            id: `${builtinId}.tab`,
-            pluginId: builtinId,
-            value: "calibration",
-            label: "Store B Cal",
-            render: () => <Text>B</Text>,
-          });
-          const dPanel = api.registerDonglePanel({
-            id: `${builtinId}.panel`,
-            pluginId: builtinId,
-            title: "Store B Panel",
-            render: () => <Text>B</Text>,
-          });
-          const dI18n = api.i18n.registerCatalog(builtinId, { en: { "epoch.msg": "store-b-ok" } });
-          const dSnap = api.devices.onSnapshot(builtinId, () => {});
-          registerPluginCleanup(builtinId, () => storeBEvents.push("store-b-cleanup"));
-          return () => {
-            dTab();
-            dPanel();
-            dI18n();
-            dSnap();
-          };
-        },
-      });
-
       try {
         setExtensionsRuntimeForTest({
-          list: () => [],
-          activate: async () => [],
+          list: () => [{ id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+          activate: async (rawApi) => {
+            const api = rawApi as DangoFbtPluginApi;
+            runCount += 1;
+            if (runCount === 1) {
+              await new Promise<void>((resolve, reject) => {
+                settleStoreA = (mode) => (mode === "resolve" ? resolve() : reject(new Error("store-a-failed")));
+              });
+              // Stale Store A late registration/unregistration must be ignored after Store B took over!
+              api.registerDonglePanel({
+                id: `${extId}.stale-panel`,
+                pluginId: extId,
+                title: "Stale Store A Late Panel",
+                render: () => <Text>stale-A</Text>,
+              });
+              api.unregister(`${extId}.panel`);
+              return [{ id: extId, ok: true }];
+            }
+            storeBApi = api;
+            api.registerDevicesWorkspaceTab({
+              id: `${extId}.tab`,
+              pluginId: extId,
+              value: "calibration",
+              label: "Store B Cal",
+              render: () => <Text>B</Text>,
+            });
+            api.registerDonglePanel({
+              id: `${extId}.panel`,
+              pluginId: extId,
+              title: "Store B Panel",
+              render: () => <Text>B</Text>,
+            });
+            api.i18n.registerCatalog(extId, { en: { "epoch.msg": "store-b-ok" } });
+            api.devices.onSnapshot(extId, () => {});
+            registerPluginCleanup(extId, () => storeBEvents.push("store-b-cleanup"));
+            return [{ id: extId, ok: true }];
+          },
           install: async () => ({ id: "unused", ok: false }),
           uninstall: async () => {},
         });
@@ -4576,14 +4523,11 @@ if (host.params.pluginSlotsFixture) {
         expect(settleStoreA).not.toBeNull();
 
         releaseHostExtensionsForStore(storeA);
-        // Store A's early partial panel was already purged on release.
-        expect(donglePluginPanels().some((p) => p.pluginId === builtinId)).toBe(false);
-
         await activateHostExtensions(storeB);
-        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
-        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.panel`)?.title).toBe("Store B Panel");
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${extId}.tab`)?.label).toBe("Store B Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${extId}.panel`)?.title).toBe("Store B Panel");
         expect(storeBApi!.i18n.t("epoch.msg")).toBe("store-b-ok");
-        expect(getPluginActivationScope(builtinId)?.cleanupCount).toBeGreaterThanOrEqual(2);
+        expect(getPluginActivationScope(extId)?.cleanupCount).toBeGreaterThanOrEqual(2);
 
         // Now settle Store A's stale async activation.
         settleStoreA!(outcome);
@@ -4591,15 +4535,14 @@ if (host.params.pluginSlotsFixture) {
         await Promise.resolve();
 
         // Store B's slots, i18n catalog, and cleanups must remain 100% intact.
-        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
-        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.panel`)?.title).toBe("Store B Panel");
+        expect(donglePluginPanels().some((p) => p.id === `${extId}.stale-panel`)).toBe(false);
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${extId}.tab`)?.label).toBe("Store B Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${extId}.panel`)?.title).toBe("Store B Panel");
         expect(storeBApi!.i18n.t("epoch.msg")).toBe("store-b-ok");
         expect(storeBEvents).toEqual([]);
-        expect(getPluginActivationScope(builtinId)?.cleanupCount).toBeGreaterThanOrEqual(2);
+        expect(getPluginActivationScope(extId)?.cleanupCount).toBeGreaterThanOrEqual(2);
       } finally {
-        unregisterBuiltin();
-        clearBuiltinOfficialExtensionsForTest();
-        unregisterPluginByOwner(builtinId);
+        unregisterPluginByOwner(extId);
         releaseHostExtensionsForStore(storeB);
         setExtensionsRuntimeForTest(null);
         storeA.dispose();
@@ -4608,60 +4551,48 @@ if (host.params.pluginSlotsFixture) {
     }
   });
 
-  test("activating a second store replaces the first cleanly and releasing the old store does not tear down the active store", async () => {
-    const builtinId = "dev.dangovr.slimenrf.store-switch";
+  test("activating a second store replaces host context cleanly and releasing the old store does not tear down the active store", async () => {
+    const extId = "dev.dangovr.slimenrf.store-switch";
     const storeA = mockStore();
     const storeB = { ...mockStore(), locale: () => "ja" };
-    const events: string[] = [];
-
-    const unregisterBuiltin = registerBuiltinOfficialExtension({
-      id: builtinId,
-      activate: (api) => {
-        const tag = api.store.locale() === "ja" ? "B" : "A";
-        events.push(`activate-${tag}`);
-        const dTab = api.registerDevicesWorkspaceTab({
-          id: `${builtinId}.tab`,
-          pluginId: builtinId,
-          value: "calibration",
-          label: `Store ${tag} Cal`,
-          render: () => <Text>{tag}</Text>,
-        });
-        return () => {
-          events.push(`dispose-${tag}`);
-          dTab();
-        };
-      },
-    });
+    let capturedApi: DangoFbtPluginApi | null = null;
 
     try {
       setExtensionsRuntimeForTest({
-        list: () => [],
-        activate: async () => [],
+        list: () => [{ id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+        activate: async (rawApi) => {
+          if (!capturedApi) {
+            capturedApi = rawApi as DangoFbtPluginApi;
+            capturedApi.registerDevicesWorkspaceTab({
+              id: `${extId}.tab`,
+              pluginId: extId,
+              value: "calibration",
+              label: () => `Store ${capturedApi!.store.locale()} Cal`,
+              render: () => <Text>{capturedApi!.store.locale()}</Text>,
+            });
+          }
+          return [{ id: extId, ok: true }];
+        },
         install: async () => ({ id: "unused", ok: false }),
         uninstall: async () => {},
       });
 
       await activateHostExtensions(storeA);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store A Cal");
+      expect(capturedApi!.store.locale()).toBe("en");
 
-      // Activating Store B cleanly releases Store A first and binds Store B.
+      // Activating Store B cleanly switches the live host context to Store B.
       await activateHostExtensions(storeB);
-      expect(events).toEqual(["activate-A", "dispose-A", "activate-B"]);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+      expect(capturedApi!.store.locale()).toBe("ja");
 
       // Releasing Store A afterwards must NOT tear down Store B.
       releaseHostExtensionsForStore(storeA);
-      expect(events).toEqual(["activate-A", "dispose-A", "activate-B"]);
-      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+      expect(capturedApi!.store.locale()).toBe("ja");
 
-      // Releasing Store B cleans up Store B cleanly.
+      // Releasing Store B clears the active host context cleanly.
       releaseHostExtensionsForStore(storeB);
-      expect(events).toEqual(["activate-A", "dispose-A", "activate-B", "dispose-B"]);
-      expect(devicesWorkspacePluginTabs().some((t) => t.pluginId === builtinId)).toBe(false);
+      expect(capturedApi!.store.locale()).toBe("");
     } finally {
-      unregisterBuiltin();
-      clearBuiltinOfficialExtensionsForTest();
-      unregisterPluginByOwner(builtinId);
+      unregisterPluginByOwner(extId);
       setExtensionsRuntimeForTest(null);
       storeA.dispose();
       storeB.dispose();
@@ -5013,48 +4944,43 @@ if (host.params.pluginSlotsFixture) {
   });
 
   test("pending uninstallHostExtension and installHostExtension from Store A reject as stale after store switch without touching Store B's registry", async () => {
-    const builtinId = "dev.dangovr.slimenrf.lifecycle-epoch";
+    const extId = "dev.dangovr.slimenrf.lifecycle-epoch";
 
     for (const op of ["uninstall-resolve", "uninstall-reject", "install-resolve", "install-reject"] as const) {
       const storeA = mockStore();
       const storeB = { ...mockStore(), locale: () => "ja" };
-      const installed = new Map<string, ExtensionInfo>();
+      const installed = new Map<string, ExtensionInfo>([
+        [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+      ]);
       let settlePendingOp: ((mode: "resolve" | "reject") => void) | null = null;
-      let builtinDisposes = 0;
+      let activateCount = 0;
 
-      const unregisterBuiltin = registerBuiltinOfficialExtension({
-        id: builtinId,
-        activate: (api) => {
-          const tag = api.store.locale() === "ja" ? "StoreB" : "StoreA";
-          const dTab = api.registerDevicesWorkspaceTab({
-            id: `${builtinId}.calibration`,
-            pluginId: builtinId,
+      const runtime: HostExtensionsRuntime = {
+        list: () => Array.from(installed.values()),
+        activate: async (rawApi) => {
+          const api = rawApi as DangoFbtPluginApi;
+          activateCount += 1;
+          const tag = activateCount === 1 ? "StoreA" : "StoreB";
+          api.registerDevicesWorkspaceTab({
+            id: `${extId}.calibration`,
+            pluginId: extId,
             value: "calibration",
             label: `${tag} Cal`,
             render: () => <Text>{tag}</Text>,
           });
-          const dPanel = api.registerDonglePanel({
-            id: `${builtinId}.channel`,
-            pluginId: builtinId,
+          api.registerDonglePanel({
+            id: `${extId}.channel`,
+            pluginId: extId,
             title: `${tag} RF`,
             render: () => <Text>{tag}</Text>,
           });
-          return () => {
-            if (tag === "StoreB") builtinDisposes += 1;
-            dTab();
-            dPanel();
-          };
+          return [{ id: extId, ok: true }];
         },
-      });
-
-      const runtime: HostExtensionsRuntime = {
-        list: () => Array.from(installed.values()),
-        activate: async () => [],
         install: async () => {
           await new Promise<void>((resolve, reject) => {
             settlePendingOp = (mode) => (mode === "resolve" ? resolve() : reject(new Error("install-io-fail")));
           });
-          return { id: builtinId, ok: true };
+          return { id: extId, ok: true };
         },
         uninstall: async () => {
           await new Promise<void>((resolve, reject) => {
@@ -5066,10 +4992,10 @@ if (host.params.pluginSlotsFixture) {
       try {
         setExtensionsRuntimeForTest(runtime);
         await activateHostExtensions(storeA);
-        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreA Cal");
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${extId}.calibration`)?.label).toBe("StoreA Cal");
 
         const pendingPromise = op.startsWith("uninstall")
-          ? uninstallHostExtension(builtinId)
+          ? uninstallHostExtension(extId)
           : installHostExtension(new Uint8Array([1]));
         // Allow queued lifecycle task to enter runtime.install / runtime.uninstall.
         await Promise.resolve();
@@ -5081,22 +5007,19 @@ if (host.params.pluginSlotsFixture) {
         // Switch from Store A to Store B while Store A's lifecycle op is still pending.
         await activateHostExtensions(storeB);
         expect(hostExtensionsReady()).toBe(true);
-        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreB Cal");
-        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("StoreB RF");
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${extId}.calibration`)?.label).toBe("StoreB Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${extId}.channel`)?.title).toBe("StoreB RF");
 
         // Now settle Store A's pending NSH promise.
         settlePendingOp!(op.endsWith("reject") ? "reject" : "resolve");
         await expect(pendingPromise).rejects.toThrow("Host extension runtime was replaced during lifecycle operation.");
 
-        // Store B's built-ins, slots, and readiness must remain 100% intact.
-        expect(builtinDisposes).toBe(0);
+        // Store B's slots and readiness must remain 100% intact.
         expect(hostExtensionsReady()).toBe(true);
-        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreB Cal");
-        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("StoreB RF");
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${extId}.calibration`)?.label).toBe("StoreB Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${extId}.channel`)?.title).toBe("StoreB RF");
       } finally {
-        unregisterBuiltin();
-        clearBuiltinOfficialExtensionsForTest();
-        unregisterPluginByOwner(builtinId);
+        unregisterPluginByOwner(extId);
         releaseHostExtensionsForStore(storeB);
         setExtensionsRuntimeForTest(null);
         storeA.dispose();
@@ -5165,5 +5088,468 @@ if (host.params.pluginSlotsFixture) {
     expect(app.texts().filter((text) => text === enHeading)).toHaveLength(0);
     expect(app.texts()).toContain("动态面板标题");
     expect(app.texts()).not.toContain("Dynamic Panel Title");
+  });
+
+  test("OFFICIAL_EXTENSION_IDS and explicit-uninstall storage helpers persist, ignore non-official IDs, clear on install, and fail closed on corrupt/unreadable storage", async () => {
+    expect(OFFICIAL_EXTENSION_IDS).toEqual([
+      "dev.dangovr.slimenrf",
+      "dev.dangovr.slimenrf.devtools",
+    ]);
+
+    const backing = new Map<string, string>();
+    let setCalls = 0;
+    const storage: StorageLike = {
+      getItem: async (key) => backing.get(key) ?? null,
+      setItem: async (key, value) => {
+        setCalls += 1;
+        backing.set(key, value);
+      },
+      removeItem: async (key) => { backing.delete(key); },
+    };
+
+    expect(await readUninstalledOfficialExtensionsResult(storage)).toEqual({ ok: true, value: [] });
+    expect(await readPreinstalledExtensionBuildsResult(storage)).toEqual({ ok: true, value: {} });
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual([]);
+
+    // Non-official IDs are ignored.
+    expect(await markOfficialExtensionUninstalled("com.thirdparty.foo", storage)).toEqual({ ok: true });
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual([]);
+
+    // Official IDs are recorded once and sorted cleanly.
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf.devtools", storage)).toEqual({ ok: true });
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
+    expect(await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual([
+      "dev.dangovr.slimenrf",
+      "dev.dangovr.slimenrf.devtools",
+    ]);
+
+    // Clearing removes only the requested ID.
+    expect(await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage)).toEqual({ ok: true });
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual([
+      "dev.dangovr.slimenrf.devtools",
+    ]);
+
+    // Corrupt JSON fails closed and refuses to overwrite corrupt storage on mark/clear.
+    backing.set(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, "{not-valid-json");
+    const corruptRead = await readUninstalledOfficialExtensionsResult(storage);
+    expect(corruptRead.ok).toBe(false);
+    expect(await getUninstalledOfficialExtensions(storage)).toBeNull();
+    const setsBeforeCorruptWrite = setCalls;
+    const corruptMark = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage);
+    expect(corruptMark.ok).toBe(false);
+    const corruptClear = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", storage);
+    expect(corruptClear.ok).toBe(false);
+    expect(setCalls).toBe(setsBeforeCorruptWrite);
+    expect(backing.get(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY)).toBe("{not-valid-json");
+
+    // Non-array JSON also fails closed.
+    backing.set(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, JSON.stringify({ wrong: true }));
+    expect((await readUninstalledOfficialExtensionsResult(storage)).ok).toBe(false);
+    expect(await getUninstalledOfficialExtensions(storage)).toBeNull();
+
+    // Corrupt preinstalled builds JSON fails closed too.
+    backing.set(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY, "{not-valid-json");
+    expect((await readPreinstalledExtensionBuildsResult(storage)).ok).toBe(false);
+    backing.set(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY, JSON.stringify([]));
+    expect((await readPreinstalledExtensionBuildsResult(storage)).ok).toBe(false);
+
+    // Valid JSON array filters out unexpected entries while preserving official IDs.
+    backing.set(
+      UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY,
+      JSON.stringify(["com.bad.id", 42, "dev.dangovr.slimenrf", "dev.dangovr.slimenrf"]),
+    );
+    expect(await getUninstalledOfficialExtensions(storage)).toEqual(["dev.dangovr.slimenrf"]);
+
+    // Throwing storage reports errors instead of silently succeeding.
+    const brokenReadStorage: StorageLike = {
+      getItem: async () => { throw new Error("disk error"); },
+      setItem: async () => { throw new Error("quota exceeded"); },
+    };
+    const brokenRead = await readUninstalledOfficialExtensionsResult(brokenReadStorage);
+    expect(brokenRead.ok).toBe(false);
+    expect(await getUninstalledOfficialExtensions(brokenReadStorage)).toBeNull();
+    const brokenMark = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", brokenReadStorage);
+    expect(brokenMark.ok).toBe(false);
+    const brokenClear = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf", brokenReadStorage);
+    expect(brokenClear.ok).toBe(false);
+
+    // Readable storage with failing setItem reports write failures clearly.
+    const writeFailStorage: StorageLike = {
+      getItem: async () => JSON.stringify(["dev.dangovr.slimenrf.devtools"]),
+      setItem: async () => { throw new Error("quota exceeded"); },
+    };
+    const markWriteFail = await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", writeFailStorage);
+    expect(markWriteFail).toEqual({ ok: false, error: "quota exceeded" });
+    const clearWriteFail = await clearOfficialExtensionUninstalled("dev.dangovr.slimenrf.devtools", writeFailStorage);
+    expect(clearWriteFail).toEqual({ ok: false, error: "quota exceeded" });
+  });
+
+  test("preinstallBundledExtensions covers fresh install, disabled skip/abort, build upgrades, uninstall respect, loop guard, failure isolation, and manual reinstall recovery", async () => {
+    const createMemoryStorage = (): StorageLike & { data: Map<string, string> } => {
+      const data = new Map<string, string>();
+      return {
+        data,
+        getItem: async (key) => data.get(key) ?? null,
+        setItem: async (key, value) => { data.set(key, value); },
+        removeItem: async (key) => { data.delete(key); },
+      };
+    };
+
+    const makeEntry = (id: string, build: number): BundledExtensionEntry => ({
+      id,
+      name: id,
+      version: `1.0.${build}`,
+      build,
+      api: "2.0",
+      signer: "official-root",
+    });
+
+    const store = mockStore();
+    const installed = new Map<string, ExtensionInfo>();
+    const installedBytesLog: string[] = [];
+    let failInstallForId: string | null = null;
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async () => [],
+      install: async (source) => {
+        const text = new TextDecoder().decode(source as Uint8Array);
+        const [id, buildStr] = text.split("@");
+        const build = Number(buildStr);
+        installedBytesLog.push(text);
+        if (id === failInstallForId) {
+          return { id, ok: false, error: new Error(`install boom for ${id}`) };
+        }
+        installed.set(id!, {
+          id: id!,
+          version: `1.0.${build}`,
+          build,
+          api: "2.0",
+          state: "running",
+        });
+        return { id: id!, ok: true };
+      },
+      uninstall: async (id) => {
+        installed.delete(id);
+      },
+    };
+
+    const encodePkg = (id: string, build: number) => new TextEncoder().encode(`${id}@${build}`);
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+
+      // 1. Fresh install of both official bundled extensions; ignores non-official and invalid builds.
+      const storage = createMemoryStorage();
+      const fresh = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [
+          makeEntry("dev.dangovr.slimenrf", 2),
+          makeEntry("dev.dangovr.slimenrf.devtools", 1),
+          makeEntry("com.thirdparty.untrusted", 5),
+          { ...makeEntry("dev.dangovr.badbuild", 0), build: 0 },
+        ],
+        readBundledExtensionBytes: async (id) => encodePkg(id, id.endsWith("devtools") ? 1 : 2),
+        listDisabledExtensions: async () => [],
+        storage,
+      });
+      expect(fresh).toEqual({
+        installedIds: ["dev.dangovr.slimenrf", "dev.dangovr.slimenrf.devtools"],
+        skippedIds: ["com.thirdparty.untrusted", "dev.dangovr.badbuild"],
+        failed: [],
+      });
+      expect(JSON.parse(storage.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
+        "dev.dangovr.slimenrf": 2,
+        "dev.dangovr.slimenrf.devtools": 1,
+      });
+
+      // 2. Skip when installed build >= bundled build (and record observed build in storage).
+      const storageExisting = createMemoryStorage();
+      installed.set("dev.dangovr.slimenrf", {
+        id: "dev.dangovr.slimenrf",
+        version: "1.0.5",
+        build: 5,
+        api: "2.0",
+        state: "running",
+      });
+      const skipExisting = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 3)],
+        readBundledExtensionBytes: async () => { throw new Error("should not read"); },
+        listDisabledExtensions: async () => [],
+        storage: storageExisting,
+      });
+      expect(skipExisting).toEqual({
+        installedIds: [],
+        skippedIds: ["dev.dangovr.slimenrf"],
+        failed: [],
+      });
+      expect(JSON.parse(storageExisting.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
+        "dev.dangovr.slimenrf": 3,
+      });
+
+      // 3. Upgrade when bundled build > installed build.
+      const upgrade = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 6)],
+        readBundledExtensionBytes: async (id) => encodePkg(id, 6),
+        listDisabledExtensions: async () => [],
+        storage: storageExisting,
+      });
+      expect(upgrade).toEqual({
+        installedIds: ["dev.dangovr.slimenrf"],
+        skippedIds: [],
+        failed: [],
+      });
+      expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(6);
+      expect(JSON.parse(storageExisting.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
+        "dev.dangovr.slimenrf": 6,
+      });
+
+      // 4. Skip disabled extensions (even when bundled build is newer).
+      installed.delete("dev.dangovr.slimenrf");
+      const skipDisabled = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 10)],
+        readBundledExtensionBytes: async () => { throw new Error("should not read disabled"); },
+        listDisabledExtensions: async () => [{ id: "dev.dangovr.slimenrf" }],
+        storage: createMemoryStorage(),
+      });
+      expect(skipDisabled).toEqual({
+        installedIds: [],
+        skippedIds: ["dev.dangovr.slimenrf"],
+        failed: [],
+      });
+      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+
+      // 5. Abort completely if listDisabledExtensions throws (never re-enable a disabled extension!).
+      let readAttempted = false;
+      const aborted = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 10)],
+        readBundledExtensionBytes: async () => {
+          readAttempted = true;
+          return encodePkg("dev.dangovr.slimenrf", 10);
+        },
+        listDisabledExtensions: async () => {
+          throw new Error("permission denied reading disabled dir");
+        },
+        storage: createMemoryStorage(),
+      });
+      expect(aborted).toEqual({ installedIds: [], skippedIds: [], failed: [] });
+      expect(readAttempted).toBe(false);
+      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+
+      // 6. Skip after explicit user uninstall EVEN on a higher bundled build;
+      // manual reinstall via installHostExtension clears the uninstalled mark cleanly!
+      const uninstallStorage = createMemoryStorage();
+      await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", uninstallStorage);
+      const afterUninstall = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 99)],
+        readBundledExtensionBytes: async () => { throw new Error("should not reinstall after user uninstall"); },
+        listDisabledExtensions: async () => [],
+        storage: uninstallStorage,
+      });
+      expect(afterUninstall).toEqual({
+        installedIds: [],
+        skippedIds: ["dev.dangovr.slimenrf"],
+        failed: [],
+      });
+
+      // Manual reinstall clears the explicit-uninstall mark automatically!
+      await installHostExtension(encodePkg("dev.dangovr.slimenrf", 7), store, { storage: uninstallStorage });
+      expect(await getUninstalledOfficialExtensions(uninstallStorage)).toEqual([]);
+      const upgradeAfterManual = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 8)],
+        readBundledExtensionBytes: async (id) => encodePkg(id, 8),
+        listDisabledExtensions: async () => [],
+        storage: uninstallStorage,
+      });
+      expect(upgradeAfterManual.installedIds).toEqual(["dev.dangovr.slimenrf"]);
+      expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(8);
+
+      // 7. Skip same build already preinstalled when not currently installed (no reinstall loop!).
+      installed.delete("dev.dangovr.slimenrf");
+      const noLoop = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 8)],
+        readBundledExtensionBytes: async () => { throw new Error("must not loop-reinstall build 8"); },
+        listDisabledExtensions: async () => [],
+        storage: uninstallStorage,
+      });
+      expect(noLoop).toEqual({
+        installedIds: [],
+        skippedIds: ["dev.dangovr.slimenrf"],
+        failed: [],
+      });
+      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+
+      // 8. Continue to next bundled extension when one package fails to read or install (never throws).
+      installed.clear();
+      failInstallForId = "dev.dangovr.slimenrf";
+      const partialStorage = createMemoryStorage();
+      const partial = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [
+          makeEntry("dev.dangovr.slimenrf", 2),
+          makeEntry("dev.dangovr.slimenrf.devtools", 2),
+        ],
+        readBundledExtensionBytes: async (id) => encodePkg(id, 2),
+        listDisabledExtensions: async () => [],
+        storage: partialStorage,
+      });
+      failInstallForId = null;
+      expect(partial.installedIds).toEqual(["dev.dangovr.slimenrf.devtools"]);
+      expect(partial.skippedIds).toEqual([]);
+      expect(partial.failed).toEqual([
+        { id: "dev.dangovr.slimenrf", error: "install boom for dev.dangovr.slimenrf" },
+      ]);
+      expect(installed.has("dev.dangovr.slimenrf.devtools")).toBe(true);
+      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+
+      // 9. Bundled source install NEVER clears explicit-uninstall markers; corrupt/unreadable storage fails closed.
+      const bundledMarkerStorage = createMemoryStorage();
+      await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", bundledMarkerStorage);
+      await installHostExtension(encodePkg("dev.dangovr.slimenrf", 2), store, {
+        source: "bundled",
+        storage: bundledMarkerStorage,
+      });
+      expect(await getUninstalledOfficialExtensions(bundledMarkerStorage)).toEqual([
+        "dev.dangovr.slimenrf",
+      ]);
+
+      installed.clear();
+      const corruptUninstallStorage = createMemoryStorage();
+      corruptUninstallStorage.data.set(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, "{corrupt");
+      let corruptReadBytes = false;
+      const corruptResult = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+        readBundledExtensionBytes: async () => {
+          corruptReadBytes = true;
+          return encodePkg("dev.dangovr.slimenrf", 2);
+        },
+        listDisabledExtensions: async () => [],
+        storage: corruptUninstallStorage,
+      });
+      expect(corruptResult).toEqual({ installedIds: [], skippedIds: [], failed: [] });
+      expect(corruptReadBytes).toBe(false);
+      expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+
+      const unreadableStorage: StorageLike = {
+        getItem: async () => { throw new Error("storage offline"); },
+        setItem: async () => {},
+      };
+      const unreadableResult = await preinstallBundledExtensions(store, {
+        listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+        readBundledExtensionBytes: async () => {
+          corruptReadBytes = true;
+          return encodePkg("dev.dangovr.slimenrf", 2);
+        },
+        listDisabledExtensions: async () => [],
+        storage: unreadableStorage,
+      });
+      expect(unreadableResult).toEqual({ installedIds: [], skippedIds: [], failed: [] });
+      expect(corruptReadBytes).toBe(false);
+
+      // 10. Non-running installed states ("trial", "failed", "incompatible") do NOT advance
+      // preinstalledExtensionBuilds, so rolling back a trial to empty still allows bundled preinstall.
+      for (const state of ["trial", "failed", "incompatible"] as const) {
+        const trialStorage = createMemoryStorage();
+        installed.clear();
+        installed.set("dev.dangovr.slimenrf", {
+          id: "dev.dangovr.slimenrf",
+          version: "1.0.4",
+          build: 4,
+          api: "2.0",
+          state,
+        });
+        const observed = await preinstallBundledExtensions(store, {
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 4)],
+          readBundledExtensionBytes: async () => { throw new Error("should not read while build>=4 present"); },
+          listDisabledExtensions: async () => [],
+          storage: trialStorage,
+        });
+        expect(observed).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
+        expect(trialStorage.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)).toBeUndefined();
+
+        // Next launch after trial rollback to empty: bundled build 4 can still install!
+        installed.delete("dev.dangovr.slimenrf");
+        const afterRollback = await preinstallBundledExtensions(store, {
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 4)],
+          readBundledExtensionBytes: async (id) => encodePkg(id, 4),
+          listDisabledExtensions: async () => [],
+          storage: trialStorage,
+        });
+        expect(afterRollback).toEqual({ installedIds: ["dev.dangovr.slimenrf"], skippedIds: [], failed: [] });
+        expect(installed.get("dev.dangovr.slimenrf")?.build).toBe(4);
+      }
+
+      // 11. Concurrency regression: user uninstall or disable occurring while readBundledExtensionBytes
+      // is pending must NOT be undone by startup preinstall.
+      {
+        const raceStorage = createMemoryStorage();
+        installed.clear();
+        installed.set("dev.dangovr.slimenrf", {
+          id: "dev.dangovr.slimenrf",
+          version: "1.0.1",
+          build: 1,
+          api: "2.0",
+          state: "running",
+        });
+
+        let resolveRead!: (bytes: Uint8Array) => void;
+        let readStarted!: () => void;
+        const readStartedPromise = new Promise<void>((r) => { readStarted = r; });
+
+        const preinstallPromise = preinstallBundledExtensions(store, {
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+          readBundledExtensionBytes: async () => {
+            readStarted();
+            return await new Promise<Uint8Array>((resolve) => { resolveRead = resolve; });
+          },
+          listDisabledExtensions: async () => [],
+          storage: raceStorage,
+        });
+
+        await readStartedPromise;
+        // User uninstalls while bundled bytes are still being read from disk.
+        await uninstallHostExtension("dev.dangovr.slimenrf");
+        await markOfficialExtensionUninstalled("dev.dangovr.slimenrf", raceStorage);
+
+        // Bundled bytes finish reading: serialized preinstall must skip and preserve uninstall!
+        resolveRead(encodePkg("dev.dangovr.slimenrf", 2));
+        const raceResult = await preinstallPromise;
+        expect(raceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
+        expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+        expect(await getUninstalledOfficialExtensions(raceStorage)).toEqual(["dev.dangovr.slimenrf"]);
+      }
+
+      {
+        // Also verify an in-progress disable (before disabled backup even finishes) blocks preinstall.
+        const disableRaceStorage = createMemoryStorage();
+        installed.clear();
+        let resolveRead!: (bytes: Uint8Array) => void;
+        let readStarted!: () => void;
+        const readStartedPromise = new Promise<void>((r) => { readStarted = r; });
+
+        const preinstallPromise = preinstallBundledExtensions(store, {
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.slimenrf", 2)],
+          readBundledExtensionBytes: async () => {
+            readStarted();
+            return await new Promise<Uint8Array>((resolve) => { resolveRead = resolve; });
+          },
+          listDisabledExtensions: async () => [],
+          storage: disableRaceStorage,
+        });
+
+        await readStartedPromise;
+        const endUserDisable = beginUserExtensionLifecycleMutation();
+        resolveRead(encodePkg("dev.dangovr.slimenrf", 2));
+        const disableRaceResult = await preinstallPromise;
+        endUserDisable();
+        expect(disableRaceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.slimenrf"], failed: [] });
+        expect(installed.has("dev.dangovr.slimenrf")).toBe(false);
+      }
+    } finally {
+      unregisterPluginByOwner("dev.dangovr.slimenrf");
+      unregisterPluginByOwner("dev.dangovr.slimenrf.devtools");
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
   });
 }

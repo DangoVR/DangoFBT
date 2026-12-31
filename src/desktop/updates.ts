@@ -196,6 +196,10 @@ export interface AppUpdateControllerOptions {
   setChannel: (channel: UpdateChannel) => Promise<void> | void;
   setAutoCheckUpdates: (enabled: boolean) => Promise<void> | void;
   setLastUpdateCheckAt: (timestampMs: number) => Promise<void> | void;
+  /** Additional official extension IDs eligible for Tier 1 OTA discovery even before install. */
+  candidateOfficialExtensionIds?: () => readonly string[] | Promise<readonly string[]>;
+  /** Authoritative eligibility predicate applied to merged extension candidates before checking and again before staging. */
+  isExtensionUpdateEligible?: (id: string) => boolean | Promise<boolean>;
   /** Runs single server shutdown and guarantees `Application.quit()` after a committed Windows Setup handoff. */
   quitForCommittedUpdate: () => Promise<void>;
   restartForCommittedUpdate: () => void;
@@ -249,6 +253,7 @@ export interface AppUpdateController {
   setAutoCheckUpdates(enabled: boolean): Promise<void>;
   dismissFailureLog(): void;
   maybeStartBackgroundCheck(): boolean;
+  waitForExtensionDownload(id: string): Promise<void>;
   dispose(): void;
 }
 
@@ -845,7 +850,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   let extensionOpQueue: Promise<void> = Promise.resolve();
   let latestExtGeneration = 0;
   const stagedExtensionBuilds = new Map<string, number>();
-  const inFlightExtensionIds = new Set<string>();
+  const inFlightExtensionPromises = new Map<string, Promise<void>>();
 
   const availableChannels = (): readonly UpdateChannel[] => {
     const channels = env().availableChannels;
@@ -1342,7 +1347,6 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     const origin = currentEnv.extensionsOrigin;
     if (
       !origin
-      || typeof updater.installedExtensions !== "function"
       || typeof updater.checkForExtension !== "function"
     ) {
       return;
@@ -1351,26 +1355,65 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     void enqueueExtensionOp(async () => {
       if (isExtensionRunStale(extGeneration, expectedChannel)) return;
 
-      let installed: readonly InstalledExtension[];
-      try {
-        installed = updater.installedExtensions!();
-      } catch {
-        return;
+      let installed: readonly InstalledExtension[] = [];
+      if (typeof updater.installedExtensions === "function") {
+        try {
+          const rawInstalled = updater.installedExtensions();
+          if (Array.isArray(rawInstalled)) {
+            installed = rawInstalled;
+          }
+        } catch {
+          return;
+        }
       }
-      if (!Array.isArray(installed) || installed.length === 0) {
+
+      const checkExtensionEligible = async (id: string): Promise<boolean> => {
+        if (typeof options.isExtensionUpdateEligible !== "function") return true;
+        try {
+          return Boolean(await options.isExtensionUpdateEligible(id));
+        } catch {
+          return false;
+        }
+      };
+
+      const rawCandidateIds: string[] = [];
+      const seenIds = new Set<string>();
+      const pushCandidate = (id: unknown) => {
+        if (!isSafeExtensionId(id) || seenIds.has(id)) return;
+        seenIds.add(id);
+        rawCandidateIds.push(id);
+      };
+      for (const ext of installed) {
+        pushCandidate(ext?.id);
+      }
+      if (typeof options.candidateOfficialExtensionIds === "function") {
+        try {
+          const extra = await options.candidateOfficialExtensionIds();
+          if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+          if (Array.isArray(extra)) {
+            for (const id of extra) {
+              pushCandidate(id);
+            }
+          }
+        } catch {
+          if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+        }
+      }
+
+      if (rawCandidateIds.length === 0) {
         if (!isExtensionRunStale(extGeneration, expectedChannel)) {
           extensionUpdates.set([]);
         }
         return;
       }
 
-      const seenIds = new Set<string>();
       const found: ExtensionUpdate[] = [];
-      for (const ext of installed) {
+      for (const id of rawCandidateIds) {
         if (isExtensionRunStale(extGeneration, expectedChannel)) return;
-        const id = ext?.id;
-        if (!isSafeExtensionId(id) || seenIds.has(id)) continue;
-        seenIds.add(id);
+        const eligible = await checkExtensionEligible(id);
+        if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+        if (!eligible) continue;
+
         const url = `${origin}/${encodeURIComponent(id)}/latest.json`;
         try {
           const available = await updater.checkForExtension!(id, { url, locale: targetLocale });
@@ -1409,7 +1452,16 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         if (extUpdate.build <= prevStagedBuild) {
           continue;
         }
-        if (inFlightExtensionIds.has(extUpdate.id)) {
+        if (inFlightExtensionPromises.has(extUpdate.id)) {
+          continue;
+        }
+
+        const stillEligible = await checkExtensionEligible(extUpdate.id);
+        if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+        if (!stillEligible) {
+          extensionUpdates.update((prev) => prev.filter((item) => item.id !== extUpdate.id));
+          stagedExtensionBuilds.delete(extUpdate.id);
+          stagedExtensionIds.update((prev) => prev.filter((item) => item !== extUpdate.id));
           continue;
         }
 
@@ -1424,25 +1476,43 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           break;
         }
 
-        inFlightExtensionIds.add(extUpdate.id);
-        let downloaded = false;
+        let settleInFlight!: () => void;
+        const inFlight = new Promise<void>((resolve) => {
+          settleInFlight = resolve;
+        });
+        inFlightExtensionPromises.set(extUpdate.id, inFlight);
         try {
-          await updater.downloadExtension(extUpdate);
-          downloaded = true;
-        } catch {
-          // Best-effort extension staging never fails app update checks.
-        } finally {
-          inFlightExtensionIds.delete(extUpdate.id);
-        }
-
-        if (downloaded && !disposed) {
-          const recorded = stagedExtensionBuilds.get(extUpdate.id) ?? 0;
-          if (extUpdate.build > recorded) {
-            stagedExtensionBuilds.set(extUpdate.id, extUpdate.build);
-            stagedExtensionIds.update((prev) => (
-              prev.includes(extUpdate.id) ? prev : [...prev, extUpdate.id]
-            ));
+          let downloaded = false;
+          try {
+            await updater.downloadExtension(extUpdate);
+            downloaded = true;
+          } catch {
+            // Best-effort extension staging never fails app update checks.
           }
+
+          if (downloaded && !disposed) {
+            const stillEligibleAfter = await checkExtensionEligible(extUpdate.id);
+            if (!disposed) {
+              if (!stillEligibleAfter) {
+                extensionUpdates.update((prev) => prev.filter((item) => item.id !== extUpdate.id));
+                stagedExtensionBuilds.delete(extUpdate.id);
+                stagedExtensionIds.update((prev) => prev.filter((item) => item !== extUpdate.id));
+              } else {
+                const recorded = stagedExtensionBuilds.get(extUpdate.id) ?? 0;
+                if (extUpdate.build > recorded) {
+                  stagedExtensionBuilds.set(extUpdate.id, extUpdate.build);
+                  stagedExtensionIds.update((prev) => (
+                    prev.includes(extUpdate.id) ? prev : [...prev, extUpdate.id]
+                  ));
+                }
+              }
+            }
+          }
+        } finally {
+          if (inFlightExtensionPromises.get(extUpdate.id) === inFlight) {
+            inFlightExtensionPromises.delete(extUpdate.id);
+          }
+          settleInFlight();
         }
 
         if (isExtensionRunStale(extGeneration, expectedChannel)) return;
@@ -2227,6 +2297,14 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     return true;
   }
 
+  async function waitForExtensionDownload(id: string): Promise<void> {
+    while (true) {
+      const pending = inFlightExtensionPromises.get(id);
+      if (!pending) return;
+      await pending;
+    }
+  }
+
   function dispose(): void {
     disposed = true;
     latestExtGeneration++;
@@ -2288,6 +2366,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     setAutoCheckUpdates,
     dismissFailureLog,
     maybeStartBackgroundCheck,
+    waitForExtensionDownload,
     dispose,
   };
 }

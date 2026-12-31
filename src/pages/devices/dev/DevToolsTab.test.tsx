@@ -1,4 +1,4 @@
-import { host, mount, signal, Storage, View } from "nsh";
+import { cleanup, host, mount, signal, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
 import activateSlimeNrfDevTools, {
@@ -19,6 +19,7 @@ import {
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
+  registerOfficialPluginId,
   registerQuickCommand,
   registerReceiverMenuAction,
   registerSettingsPanel,
@@ -281,6 +282,7 @@ function fixtureBridge(): DevToolsBridge {
 }
 
 function Fixture() {
+  cleanup(registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID));
   const controller = createDevToolsController(fixtureBridge());
   const generation = signal(0);
   const workspace = signal(createDevToolsWorkspaceState());
@@ -1046,6 +1048,7 @@ if (host.params.devToolsFixture) {
       };
     };
 
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_DEVTOOLS_PLUGIN_ID);
     try {
       const disposeMobile = activateSlimeNrfDevTools(buildHost("android"));
       expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
@@ -1062,6 +1065,7 @@ if (host.params.devToolsFixture) {
       disposeDesktop();
       expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
     } finally {
+      disposeOfficial();
       unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
       testStore.store.dispose();
     }

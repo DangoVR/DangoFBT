@@ -6,11 +6,13 @@
 #   scripts/package.sh [--target linux|macos] [--format tar|deb|rpm|appimage|flatpak]
 #                      [--arch arm64|x86_64|universal]
 #                      [--out <dir>] [--require-updater]
+#                      [--bundled-extensions-dir <dir>]
 #                      [--sign <identity>] [--notarize] [--dmg] [--zip]
 #                      [--gpg-sign <key-id>]
 #
 # Optional environment:
 #   DANGOFBT_OPENVR_LIB=/path/to/libopenvr_api.so   stage OpenVR runtime alongside DangoFBT
+#   DANGOFBT_BUNDLED_EXTENSIONS_DIR=/path/to/dir    stage signed dev.dangovr.*.nshpkg extensions
 #   DANGOFBT_UPDATER_PUBLIC_KEY=<32B base64>        override nsh.json updater.publicKey
 #   DANGOFBT_UPDATER_URL=<https-url>                override stable updater feed URL
 #   DANGOFBT_UPDATER_BETA_URL=<https-url>           override beta updater feed URL
@@ -303,6 +305,86 @@ if out_path is not None:
 PY
 }
 
+stage_bundled_extensions() {
+  local assets_dir="$1"
+  local src_dir="${2:-}"
+  python3 - "$assets_dir" "$src_dir" <<'PY'
+import os
+import re
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+
+
+def fail(msg: str) -> None:
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+assets_arg = sys.argv[1]
+src_raw = sys.argv[2].strip()
+dest_dir = None if assets_arg == "-" else Path(assets_arg) / "bundled-extensions"
+
+if dest_dir is not None:
+    if dest_dir.is_symlink() or dest_dir.is_file():
+        dest_dir.unlink()
+    elif dest_dir.exists():
+        shutil.rmtree(dest_dir)
+
+if not src_raw:
+    sys.exit(0)
+
+src_dir = Path(src_raw)
+try:
+    src_st = os.lstat(src_dir)
+except FileNotFoundError:
+    fail(f"bundled extensions directory not found: {src_dir}")
+if stat.S_ISLNK(src_st.st_mode):
+    fail(f"bundled extensions directory must not be a symlink: {src_dir}")
+if not stat.S_ISDIR(src_st.st_mode):
+    fail(f"bundled extensions path is not a directory: {src_dir}")
+
+entries = sorted(os.listdir(src_dir))
+pkgs: list[Path] = []
+for name in entries:
+    entry = src_dir / name
+    st = os.lstat(entry)
+    if stat.S_ISLNK(st.st_mode):
+        fail(f"bundled extensions directory must not contain symlink: {name}")
+    if not stat.S_ISREG(st.st_mode):
+        fail(f"bundled extensions directory must contain only regular .nshpkg files: {name}")
+    if not name.endswith(".nshpkg"):
+        fail(f"unexpected file in bundled extensions directory (expected *.nshpkg): {name}")
+    stem = name[: -len(".nshpkg")]
+    if not STEM_RE.fullmatch(stem) or ".." in stem or stem.endswith("."):
+        fail(
+            f"invalid bundled extension filename {name!r}: "
+            "stem must match ^dev\\.dangovr\\.[A-Za-z0-9._-]+$ without '..' or trailing '.'"
+        )
+    if st.st_size < 4:
+        fail(f"bundled extension package is empty or truncated: {name}")
+    with open(entry, "rb") as fh:
+        magic = fh.read(4)
+    if magic != b"NSHP":
+        fail(f"invalid bundled extension package magic in {name!r} (expected ASCII 'NSHP')")
+    pkgs.append(entry)
+
+if not pkgs:
+    fail(f"bundled extensions directory contains no *.nshpkg files: {src_dir}")
+
+if dest_dir is not None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for pkg in pkgs:
+        dest = dest_dir / pkg.name
+        shutil.copyfile(pkg, dest)
+        os.chmod(dest, 0o644)
+        print(f"staged bundled extension: {dest}")
+PY
+}
+
 write_standalone_inventory() {
   local app_dir="$1"
   local nsh_json="$2"
@@ -439,6 +521,7 @@ main() {
   local macos_arch=""
   local out_dir=".nsh/out"
   local require_updater=0
+  local bundled_extensions_dir="${DANGOFBT_BUNDLED_EXTENSIONS_DIR:-}"
   local sign_identity=""
   local sign_explicit=0
   local notarize=0
@@ -473,6 +556,11 @@ main() {
         require_updater=1
         shift
         ;;
+      --bundled-extensions-dir)
+        [ "$#" -ge 2 ] || { echo "--bundled-extensions-dir requires a value" >&2; exit 2; }
+        bundled_extensions_dir="$2"
+        shift 2
+        ;;
       --sign)
         [ "$#" -ge 2 ] || { echo "--sign requires a value" >&2; exit 2; }
         sign_identity="$2"
@@ -498,7 +586,7 @@ main() {
         shift 2
         ;;
       -h | --help)
-        sed -n '2,22p' "${BASH_SOURCE[0]}"
+        sed -n '2,24p' "${BASH_SOURCE[0]}"
         exit 0
         ;;
       *)
@@ -564,8 +652,13 @@ main() {
     gpg_sign="${DANGOFBT_FLATPAK_GPG_SIGN:-}"
   fi
 
-  # Validate updater configuration and nsh.json build number early before compiling.
+  if [ -n "$bundled_extensions_dir" ]; then
+    bundled_extensions_dir="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$bundled_extensions_dir")"
+  fi
+
+  # Validate updater configuration, nsh.json build number, and optional bundled extensions early before compiling.
   write_updater_config "$repo_root/nsh.json" "-" "$require_updater"
+  stage_bundled_extensions "-" "$bundled_extensions_dir"
 
   local macos_sign=""
   local notary_args=()
@@ -668,20 +761,26 @@ main() {
       resign_needed=1
     fi
 
+    if [ -d "$app_bundle/Contents/Resources/nsh/assets" ] || [ -d "$app_bundle/Contents/Resources/nsh" ]; then
+      target_assets="$app_bundle/Contents/Resources/nsh/assets"
+    else
+      target_assets="$app_bundle/Contents/Resources/assets"
+    fi
+
     updater_tmp="$work/nsh-updater.json"
     write_updater_config "$repo_root/nsh.json" "$updater_tmp" "$require_updater"
     if [ -f "$updater_tmp" ]; then
-      if [ -d "$app_bundle/Contents/Resources/nsh/assets" ]; then
-        target_assets="$app_bundle/Contents/Resources/nsh/assets"
-      else
-        target_assets="$app_bundle/Contents/Resources/assets"
-      fi
       updater_dest="$target_assets/nsh-updater.json"
       if [ ! -f "$updater_dest" ] || ! cmp -s "$updater_tmp" "$updater_dest"; then
         mkdir -p "$target_assets"
         install -m 644 "$updater_tmp" "$updater_dest"
         resign_needed=1
       fi
+    fi
+
+    if [ -e "$target_assets/bundled-extensions" ] || [ -L "$target_assets/bundled-extensions" ] || [ -n "$bundled_extensions_dir" ]; then
+      stage_bundled_extensions "$target_assets" "$bundled_extensions_dir"
+      resign_needed=1
     fi
 
     if [ "$resign_needed" -eq 1 ]; then
@@ -826,6 +925,7 @@ if [[ $# == 5 && $1 == -czf && $3 == -C && $4 -ef $DANGOFBT_OUT &&
   patch_app_json "$stage_dir/nsh/app.json" "$DANGOFBT_REPO_ROOT/nsh.json"
   write_updater_config "$DANGOFBT_REPO_ROOT/nsh.json" \
     "$stage_dir/nsh/assets/nsh-updater.json" "${DANGOFBT_REQUIRE_UPDATER:-0}"
+  stage_bundled_extensions "$stage_dir/nsh/assets" "${DANGOFBT_BUNDLED_EXTENSIONS_DIR:-}"
   verify_linux_stage "$stage_dir" "$DANGOFBT_REPO_ROOT/nsh.json"
   write_standalone_inventory "$stage_dir" "$DANGOFBT_REPO_ROOT/nsh.json" "$DANGOFBT_PLATFORM"
   printf '%s\n' "$5" >"$work/staged"
@@ -852,6 +952,7 @@ EOF
   DANGOFBT_REPO_ROOT="$repo_root" \
   DANGOFBT_PACKAGE_SH="$repo_root/scripts/package.sh" \
   DANGOFBT_REQUIRE_UPDATER="$require_updater" \
+  DANGOFBT_BUNDLED_EXTENSIONS_DIR="$bundled_extensions_dir" \
   DANGOFBT_FORMAT="$format" \
   DANGOFBT_PLATFORM="$platform_key" \
     PATH="$work:$PATH" nsh package "${pkg_args[@]}"
@@ -865,6 +966,7 @@ EOF
   if [ "$format" = flatpak ]; then
     step "bundle the complete Linux app for GNOME 51"
     rm -f "$app_dir/nsh/assets/standalone-inventory.json"
+    stage_bundled_extensions "$app_dir/nsh/assets" "$bundled_extensions_dir"
     local build="$work/build"
     flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
     local files="$build/files"

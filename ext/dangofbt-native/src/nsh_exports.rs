@@ -1102,6 +1102,35 @@ impl DangoFbtEngineSession {
         Self::read_extension_file_impl(path).await
     }
 
+    /// Lists verified official bundled `.nshpkg` files shipped under
+    /// `<app_assets>/bundled-extensions/`: `{ id, name, version, build, api, signer }`
+    /// for each valid package, or `[]` when no bundled directory exists or on mobile.
+    ///
+    /// # Errors
+    /// Throws if the bundled extensions directory is a symlink, cannot be read,
+    /// or trust-root verification cannot be initialized.
+    pub async fn list_bundled_extensions(
+        this: Instance<Self>,
+        sys: System,
+    ) -> Result<JsonValue, String> {
+        let _ = this;
+        Self::list_bundled_extensions_impl(sys).await
+    }
+
+    /// Reads the raw `.nshpkg` bytes of an official bundled extension under
+    /// `<app_assets>/bundled-extensions/<id>.nshpkg` for `Extensions.install(bytes)`.
+    ///
+    /// # Errors
+    /// Throws for an invalid or non-official id, when the bundled package is missing,
+    /// symlinked, oversized, or fails header validation, or on unsupported platforms.
+    pub async fn read_bundled_extension_bytes(
+        this: Instance<Self>,
+        id: String,
+    ) -> Result<Vec<u8>, String> {
+        let _ = this;
+        Self::read_bundled_extension_bytes_impl(id).await
+    }
+
     /// Verifies the bytes of an extension package without installing it so the UI can
     /// show signed metadata before confirmation. Answers with `id`, `name`, `version`,
     /// `build`, `installedBuild`, `host`, `api`, `capabilities` and `signer`.

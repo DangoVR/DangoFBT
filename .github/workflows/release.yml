@@ -1348,8 +1348,23 @@ jobs:
   # ============================================================================
   sign-windows:
     name: Sign and inspect Windows artifacts
-    needs: [validate, build-windows]
-    if: (github.event_name == 'push' || inputs.promote_run_id == '') && needs.validate.outputs.fast_ota != 'true' && vars.DANGOFBT_WIN_SIGN_ENABLED == 'true'
+    needs: [validate, build-windows, build-package]
+    if: >-
+      always() &&
+      !cancelled() &&
+      (github.event_name == 'push' || inputs.promote_run_id == '') &&
+      needs.validate.result == 'success' &&
+      needs.validate.outputs.version != '' &&
+      needs.validate.outputs.fast_ota != 'true' &&
+      needs.build-windows.result == 'success' &&
+      (
+        (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && needs.build-package.result == 'success') ||
+        (vars.DANGOFBT_PKG_SIGN_ENABLED != 'true' && needs.build-package.result == 'skipped')
+      ) &&
+      (
+        vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' ||
+        (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')
+      )
     runs-on: windows-latest
     environment: ${{ needs.validate.outputs.sign_environment }}
     permissions:
@@ -1390,9 +1405,136 @@ jobs:
           name: dist-windows-unsigned
           path: staging/win
 
+      - name: Download unsigned official extensions artifact (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-extensions-unsigned
+          path: staging/extensions-unsigned
+
+      - name: Download validated release inputs (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: staging/release-inputs
+
+      - name: Install pinned NSH CLI for official extension re-signing (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $toolsDir = Join-Path $env:RUNNER_TEMP "release-tools\nsh"
+          New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
+
+          $baseUrl = "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)"
+          $assetName = "nsh-windows-x86_64.zip"
+          $tmpZip = Join-Path $env:RUNNER_TEMP $assetName
+          $tmpSha = Join-Path $env:RUNNER_TEMP "$assetName.sha256"
+          Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpZip
+          Invoke-WebRequest -Uri "$baseUrl/$assetName.sha256" -OutFile $tmpSha
+          $remoteSha = ((Get-Content -LiteralPath $tmpSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $remoteSha -or $actualSha -ne $env:NSH_WINDOWS_X64_SHA256.ToLowerInvariant()) {
+            throw "NSH archive SHA-256 mismatch: actual=$actualSha remote=$remoteSha pinned=$($env:NSH_WINDOWS_X64_SHA256)"
+          }
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $toolsDir -Force
+
+          $nshExe = Get-ChildItem -LiteralPath $toolsDir -Filter "nsh.exe" -Recurse | Select-Object -First 1
+          if (-not $nshExe) { throw "nsh.exe not found in extracted NSH archive" }
+          $nshExe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          $verOut = (& $nshExe.FullName --version)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $verOut
+          if ($verOut -notlike "nsh $($env:NSH_VERSION)*") {
+            throw "ERROR: unexpected NSH version: $verOut"
+          }
+
+      - name: Re-sign and verify official extensions for Windows bundling (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        shell: pwsh
+        env:
+          DANGOFBT_EXT_SIGN_KEY: ${{ secrets.DANGOFBT_EXT_SIGN_KEY }}
+          DANGOFBT_EXT_SIGN_CERT: ${{ secrets.DANGOFBT_EXT_SIGN_CERT }}
+          DANGOFBT_EXT_ROOT_PUBLIC_KEY: ${{ vars.DANGOFBT_EXT_ROOT_PUBLIC_KEY || '' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_EXT_SIGN_KEY)) {
+            throw "DANGOFBT_EXT_SIGN_ENABLED is 'true' but DANGOFBT_EXT_SIGN_KEY is missing from the signing environment."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_EXT_SIGN_CERT)) {
+            throw "DANGOFBT_EXT_SIGN_ENABLED is 'true' but DANGOFBT_EXT_SIGN_CERT is missing from the signing environment."
+          }
+
+          $utf8NoBom = [Text.UTF8Encoding]::new($false)
+          $hostNsh = Get-Content -LiteralPath "staging\release-inputs\nsh.json" -Raw | ConvertFrom-Json
+          $trustedRoots = @($hostNsh.extensions.roots | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+          if ($trustedRoots.Count -eq 0) {
+            throw "Validated host nsh.json is missing extensions.roots"
+          }
+          $extRootVal = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_EXT_ROOT_PUBLIC_KEY)) {
+            $env:DANGOFBT_EXT_ROOT_PUBLIC_KEY.Trim()
+          } else {
+            $trustedRoots[0]
+          }
+          if (-not ($trustedRoots -ccontains $extRootVal)) {
+            throw "Extension root public key '$extRootVal' is not trusted by validated host extensions.roots"
+          }
+
+          $keyDir = Join-Path $env:RUNNER_TEMP "ext-sign-win"
+          $workDir = Join-Path $keyDir "work"
+          $signedDir = Join-Path (Get-Location).Path "staging\extensions-signed"
+          if (Test-Path -LiteralPath $keyDir) { Remove-Item -LiteralPath $keyDir -Recurse -Force }
+          if (Test-Path -LiteralPath $signedDir) { Remove-Item -LiteralPath $signedDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $workDir, $signedDir -Force | Out-Null
+
+          try {
+            $extKey = Join-Path $keyDir "ext-release.secret"
+            $extCert = Join-Path $keyDir "ext-release.cert"
+            $extRoot = Join-Path $keyDir "ext-root.pub"
+            [IO.File]::WriteAllText($extKey, ($env:DANGOFBT_EXT_SIGN_KEY.Trim() + "`n"), $utf8NoBom)
+            [IO.File]::WriteAllText($extCert, ($env:DANGOFBT_EXT_SIGN_CERT.Trim() + "`n"), $utf8NoBom)
+            [IO.File]::WriteAllText($extRoot, ($extRootVal + "`n"), $utf8NoBom)
+
+            $unsignedDir = (Resolve-Path -LiteralPath "staging\extensions-unsigned").Path
+            $entries = @(Get-ChildItem -LiteralPath $unsignedDir -Force | Sort-Object Name)
+            $count = 0
+            foreach ($entry in $entries) {
+              if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Unsigned extensions directory must not contain reparse point: $($entry.Name)"
+              }
+              if ($entry.PSIsContainer -or -not $entry.Name.EndsWith(".nshpkg", [StringComparison]::Ordinal)) {
+                throw "Unexpected entry in dist-extensions-unsigned: $($entry.Name)"
+              }
+              $stem = $entry.Name.Substring(0, $entry.Name.Length - 7)
+              if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+                throw "Invalid extension package filename: $($entry.Name)"
+              }
+              $extOut = Join-Path $signedDir $entry.Name
+              Push-Location $workDir
+              try {
+                & nsh.exe publish --key $extKey --cert $extCert -o $extOut $entry.FullName
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              } finally {
+                Pop-Location
+              }
+              & nsh.exe verify $extOut --root $extRoot
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $count++
+            }
+            if ($count -eq 0) {
+              throw "DANGOFBT_EXT_SIGN_ENABLED is 'true' but no unsigned extension .nshpkg files were produced."
+            }
+          } finally {
+            if (Test-Path -LiteralPath $keyDir) { Remove-Item -LiteralPath $keyDir -Recurse -Force }
+          }
+
       - name: Sign Windows binaries and Inno Setup and inspect
         shell: pwsh
         env:
+          DANGOFBT_WIN_SIGN_ENABLED: ${{ vars.DANGOFBT_WIN_SIGN_ENABLED || '' }}
+          DANGOFBT_EXT_BUNDLE_ENABLED: ${{ vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success' }}
           DANGOFBT_WIN_SIGN_TOOL: ${{ secrets.DANGOFBT_WIN_SIGN_TOOL }}
           DANGOFBT_WIN_SIGN_TIMESTAMP_URL: ${{ vars.DANGOFBT_WIN_SIGN_TIMESTAMP_URL }}
           DANGOFBT_WIN_SIGN_PUBLISHER: ${{ vars.DANGOFBT_WIN_SIGN_PUBLISHER }}
@@ -1403,7 +1545,11 @@ jobs:
           ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
         run: |
           $ErrorActionPreference = "Stop"
-          if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
+          $winSignEnabled = ($env:DANGOFBT_WIN_SIGN_ENABLED -eq "true")
+          $extBundleEnabled = ($env:DANGOFBT_EXT_BUNDLE_ENABLED -eq "true")
+          $utf8NoBom = [Text.UTF8Encoding]::new($false)
+
+          if ($winSignEnabled -and [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TOOL)) {
             throw "DANGOFBT_WIN_SIGN_ENABLED is 'true' but DANGOFBT_WIN_SIGN_TOOL is missing from the signing environment."
           }
 
@@ -1432,15 +1578,31 @@ jobs:
           }
           $innoRoot = Split-Path -Parent $iscc
 
-          $signToolExe = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
-          if (-not $signToolExe) {
-            $signToolExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          }
-          if (-not $signToolExe) { throw "signtool.exe not found on PATH or in Windows Kits" }
-          $signToolDir = Split-Path -Parent $signToolExe
-          if (-not (($env:PATH -split ';') -contains $signToolDir)) {
-            $env:PATH = "$signToolDir;$env:PATH"
+          $signToolExe = $null
+          $signTemplate = $null
+          if ($winSignEnabled) {
+            $signToolExe = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+            if (-not $signToolExe) {
+              $signToolExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            }
+            if (-not $signToolExe) { throw "signtool.exe not found on PATH or in Windows Kits" }
+            $signToolDir = Split-Path -Parent $signToolExe
+            if (-not (($env:PATH -split ';') -contains $signToolDir)) {
+              $env:PATH = "$signToolDir;$env:PATH"
+            }
+
+            $signTemplate = $env:DANGOFBT_WIN_SIGN_TOOL.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL) -and $signTemplate -notmatch '(?i)(^|\s)/(tr|t)\s') {
+              $tsUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL.Trim()
+              if ($signTemplate -match '(?<!\S)\$f(?!\S)') {
+                $signTemplate = $signTemplate -replace '(?<!\S)\$f(?!\S)', "/tr `"$tsUrl`" /td sha256 `$f"
+              } else {
+                $signTemplate = "$signTemplate /tr `"$tsUrl`" /td sha256 `$f"
+              }
+            } elseif ($signTemplate -notmatch '(?<!\S)\$f(?!\S)') {
+              $signTemplate = "$signTemplate `$f"
+            }
           }
 
           function Verify-AuthenticodeFile([string]$FilePath) {
@@ -1459,18 +1621,6 @@ jobs:
             }
           }
 
-          $signTemplate = $env:DANGOFBT_WIN_SIGN_TOOL.Trim()
-          if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL) -and $signTemplate -notmatch '(?i)(^|\s)/(tr|t)\s') {
-            $tsUrl = $env:DANGOFBT_WIN_SIGN_TIMESTAMP_URL.Trim()
-            if ($signTemplate -match '(?<!\S)\$f(?!\S)') {
-              $signTemplate = $signTemplate -replace '(?<!\S)\$f(?!\S)', "/tr `"$tsUrl`" /td sha256 `$f"
-            } else {
-              $signTemplate = "$signTemplate /tr `"$tsUrl`" /td sha256 `$f"
-            }
-          } elseif ($signTemplate -notmatch '(?<!\S)\$f(?!\S)') {
-            $signTemplate = "$signTemplate `$f"
-          }
-
           function Invoke-SignFile([string]$FilePath) {
             $cmdLine = $signTemplate.Replace('$q', '"').Replace('$f', "`"$FilePath`"")
             & cmd.exe /c $cmdLine
@@ -1478,7 +1628,7 @@ jobs:
             Verify-AuthenticodeFile $FilePath
           }
 
-          # Inspect untrusted staging layout BEFORE signing any binary.
+          # Inspect untrusted staging layout BEFORE modifying or signing any binary.
           .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
             --path $appDir `
             --platform windows-x86_64 `
@@ -1489,16 +1639,82 @@ jobs:
             --require-updater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          foreach ($rel in @("DangoFBT.exe", "dangofbt_native.dll", "drivers\dangofbt\bin\win64\driver_dangofbt.dll")) {
-            Invoke-SignFile (Join-Path $appDir $rel)
+          if ($extBundleEnabled) {
+            $assetsDir = Join-Path $appDir "nsh\assets"
+            $bundledDest = Join-Path $assetsDir "bundled-extensions"
+            if (Test-Path -LiteralPath $bundledDest) { Remove-Item -LiteralPath $bundledDest -Recurse -Force }
+            New-Item -ItemType Directory -Path $bundledDest -Force | Out-Null
+
+            $signedExtDir = (Resolve-Path -LiteralPath "staging\extensions-signed").Path
+            $signedExtFiles = @(Get-ChildItem -LiteralPath $signedExtDir -Force | Sort-Object Name)
+            if ($signedExtFiles.Count -eq 0) {
+              throw "Expected signed extension packages under $signedExtDir"
+            }
+            foreach ($extFile in $signedExtFiles) {
+              if ($extFile.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Signed extension must not be a reparse point: $($extFile.Name)"
+              }
+              if ($extFile.PSIsContainer -or -not $extFile.Name.EndsWith(".nshpkg", [StringComparison]::Ordinal)) {
+                throw "Unexpected file in signed extensions directory: $($extFile.Name)"
+              }
+              $stem = $extFile.Name.Substring(0, $extFile.Name.Length - 7)
+              if ($stem -cnotmatch '^dev\.dangovr\.[A-Za-z0-9._-]+$' -or $stem.Contains("..") -or $stem.EndsWith(".")) {
+                throw "Invalid signed extension filename: $($extFile.Name)"
+              }
+              $magic = New-Object byte[] 4
+              $fs = [IO.File]::OpenRead($extFile.FullName)
+              try { $nread = $fs.Read($magic, 0, 4) } finally { $fs.Dispose() }
+              if ($nread -ne 4 -or $magic[0] -ne 0x4E -or $magic[1] -ne 0x53 -or $magic[2] -ne 0x48 -or $magic[3] -ne 0x50) {
+                throw "Invalid NSHP magic in signed extension: $($extFile.Name)"
+              }
+              Copy-Item -LiteralPath $extFile.FullName -Destination (Join-Path $bundledDest $extFile.Name) -Force
+            }
+
+            # Refresh standalone-inventory.json with sorted entries after staging bundled extensions.
+            $inventoryRelPath = "nsh/assets/standalone-inventory.json"
+            $inventoryPath = Join-Path $assetsDir "standalone-inventory.json"
+            if (Test-Path -LiteralPath $inventoryPath) { Remove-Item -LiteralPath $inventoryPath -Force }
+            $fileList = [System.Collections.Generic.List[string]]::new()
+            $resolvedAppDir = (Resolve-Path -LiteralPath $appDir).ProviderPath
+            $appDirPrefix = $resolvedAppDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            foreach ($item in (Get-ChildItem -LiteralPath $resolvedAppDir -Recurse -Force)) {
+              if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                $relBad = $item.FullName.Substring($appDirPrefix.Length).Replace('\', '/')
+                throw "Standalone archive must not contain symlink or reparse point: $relBad"
+              }
+              if (-not $item.PSIsContainer) {
+                $fileList.Add($item.FullName.Substring($appDirPrefix.Length).Replace('\', '/'))
+              }
+            }
+            if (-not $fileList.Contains($inventoryRelPath)) {
+              $fileList.Add($inventoryRelPath)
+            }
+            $sortedFiles = [string[]]$fileList.ToArray()
+            [Array]::Sort($sortedFiles, [StringComparer]::Ordinal)
+            $inventoryObj = [ordered]@{
+              schemaVersion = 1
+              distribution  = "standalone"
+              platform      = "windows-x86_64"
+              appId         = [string]$env:APP_ID
+              version       = [string]$env:VERSION
+              build         = [int]$env:BUILD_NUM
+              files         = $sortedFiles
+            }
+            [IO.File]::WriteAllText($inventoryPath, ($inventoryObj | ConvertTo-Json -Compress -Depth 5), $utf8NoBom)
           }
-          Invoke-SignFile (Join-Path $stage "dangofbt-updater-helper.exe")
+
+          if ($winSignEnabled) {
+            foreach ($rel in @("DangoFBT.exe", "dangofbt_native.dll", "drivers\dangofbt\bin\win64\driver_dangofbt.dll")) {
+              Invoke-SignFile (Join-Path $appDir $rel)
+            }
+            Invoke-SignFile (Join-Path $stage "dangofbt-updater-helper.exe")
+          }
 
           $newDriverBuild = (& .\scripts\windows-driver-build.ps1 -DriverDir (Join-Path $appDir "drivers\dangofbt")).Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [IO.File]::WriteAllText((Join-Path $stage "current.txt"), $newDriverBuild, [Text.Encoding]::ASCII)
 
-          # Rebuild portable ZIP from the signed staged directory.
+          # Rebuild portable ZIP from the staged directory.
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           if (Test-Path -LiteralPath $zipDest) { Remove-Item -LiteralPath $zipDest -Force }
           [System.IO.Compression.ZipFile]::CreateFromDirectory(
@@ -1632,14 +1848,25 @@ jobs:
           $issText = $issText.Replace("@ConfigDirName@", "dangofbt")
           $issText = $issText.Replace("@Languages@", ($langLines -join "`r`n"))
           $issText = $issText.Replace("@CustomMessages@", ($cmLines -join "`r`n"))
-          $issText = $issText.Replace("@SignDirectives@", "SignTool=dangofbt`r`nSignedUninstaller=yes")
+          $signDirectives = if ($winSignEnabled) { "SignTool=dangofbt`r`nSignedUninstaller=yes" } else { "" }
+          $issText = $issText.Replace("@SignDirectives@`r`n", $(if ($signDirectives) { "$signDirectives`r`n" } else { "" }))
+          $issText = $issText.Replace("@SignDirectives@`n", $(if ($signDirectives) { "$signDirectives`n" } else { "" }))
+          $issText = $issText.Replace("@SignDirectives@", $signDirectives)
           $issText = $issText.Replace("@UpdaterHelperFile@", 'Source: "dangofbt-updater-helper.exe"; DestDir: "{app}"; Flags: ignoreversion')
           [IO.File]::WriteAllText($issPath, $issText, [Text.UTF8Encoding]::new($true))
 
-          & $iscc "/O$stage" "/Sdangofbt=$signTemplate" $issPath
+          $isccArgs = [System.Collections.Generic.List[string]]::new()
+          $isccArgs.Add("/O$stage")
+          if ($winSignEnabled) {
+            $isccArgs.Add("/Sdangofbt=$signTemplate")
+          }
+          $isccArgs.Add($issPath)
+          & $iscc @isccArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $builtSetup = Join-Path $stage "DangoFBT-setup.exe"
-          Verify-AuthenticodeFile $builtSetup
+          if ($winSignEnabled) {
+            Verify-AuthenticodeFile $builtSetup
+          }
           Copy-Item -LiteralPath $builtSetup -Destination $exeDest -Force
 
           .\tools\dangofbt-release\target\release\dangofbt-release.exe inspect-archive `
@@ -1662,8 +1889,23 @@ jobs:
 
   sign-macos:
     name: Sign, notarize, and inspect macOS arm64
-    needs: [validate, build-macos]
-    if: (github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)) && needs.validate.outputs.fast_ota != 'true' && vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true'
+    needs: [validate, build-macos, build-package]
+    if: >-
+      always() &&
+      !cancelled() &&
+      (github.event_name == 'push' || (inputs.promote_run_id == '' && inputs.build_macos)) &&
+      needs.validate.result == 'success' &&
+      needs.validate.outputs.version != '' &&
+      needs.validate.outputs.fast_ota != 'true' &&
+      needs.build-macos.result == 'success' &&
+      (
+        (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && needs.build-package.result == 'success') ||
+        (vars.DANGOFBT_PKG_SIGN_ENABLED != 'true' && needs.build-package.result == 'skipped')
+      ) &&
+      (
+        vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' ||
+        (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')
+      )
     runs-on: macos-15-intel
     environment: ${{ needs.validate.outputs.sign_environment }}
     permissions:
@@ -1702,7 +1944,118 @@ jobs:
           name: dist-macos-unsigned
           path: staging/macos
 
+      - name: Download unsigned official extensions artifact (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-extensions-unsigned
+          path: staging/extensions-unsigned
+
+      - name: Download validated release inputs (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: staging/release-inputs
+
+      - name: Install pinned NSH CLI for official extension re-signing (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        run: |
+          set -euo pipefail
+          tools_dir="$RUNNER_TEMP/release-tools/nsh"
+          mkdir -p "$tools_dir"
+          base_url="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}"
+          asset="nsh-macos-x86_64.tar.gz"
+          tmp_tar="$RUNNER_TEMP/$asset"
+          tmp_sha="$RUNNER_TEMP/$asset.sha256"
+          curl -fsSL "$base_url/$asset" -o "$tmp_tar"
+          curl -fsSL "$base_url/$asset.sha256" -o "$tmp_sha"
+          remote_sha="$(awk '{print tolower($1)}' "$tmp_sha")"
+          actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print tolower($1)}')"
+          test "$actual_sha" = "$remote_sha"
+          test "$actual_sha" = "$(printf '%s' "$NSH_MACOS_X64_SHA256" | tr '[:upper:]' '[:lower:]')"
+          tar -xzf "$tmp_tar" -C "$tools_dir"
+          nsh_bin="$(find "$tools_dir" -type f -name nsh -perm -111 | head -n 1)"
+          test -n "$nsh_bin"
+          dirname "$nsh_bin" >> "$GITHUB_PATH"
+          ver_out="$("$nsh_bin" --version)"
+          echo "$ver_out"
+          case "$ver_out" in
+            "nsh ${NSH_VERSION}"*) ;;
+            *)
+              echo "ERROR: unexpected NSH version: $ver_out" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Re-sign and verify official extensions for macOS bundling (optional)
+        if: vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success'
+        env:
+          DANGOFBT_EXT_SIGN_KEY: ${{ secrets.DANGOFBT_EXT_SIGN_KEY }}
+          DANGOFBT_EXT_SIGN_CERT: ${{ secrets.DANGOFBT_EXT_SIGN_CERT }}
+          DANGOFBT_EXT_ROOT_PUBLIC_KEY: ${{ vars.DANGOFBT_EXT_ROOT_PUBLIC_KEY || '' }}
+        run: |
+          set -euo pipefail
+          test -n "${DANGOFBT_EXT_SIGN_KEY:-}" || { echo "DANGOFBT_EXT_SIGN_ENABLED is 'true' but DANGOFBT_EXT_SIGN_KEY is missing from the signing environment." >&2; exit 1; }
+          test -n "${DANGOFBT_EXT_SIGN_CERT:-}" || { echo "DANGOFBT_EXT_SIGN_ENABLED is 'true' but DANGOFBT_EXT_SIGN_CERT is missing from the signing environment." >&2; exit 1; }
+
+          host_nsh_json="staging/release-inputs/nsh.json"
+          ext_root_val="$(python3 - "$host_nsh_json" "${DANGOFBT_EXT_ROOT_PUBLIC_KEY:-}" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          roots = [r.strip() for r in (data.get("extensions") or {}).get("roots") or [] if isinstance(r, str) and r.strip()]
+          if not roots:
+              raise SystemExit("validated host nsh.json is missing extensions.roots")
+          override = sys.argv[2].strip()
+          chosen = override or roots[0]
+          if chosen not in roots:
+              raise SystemExit(f"extension root public key {chosen!r} is not trusted by validated host extensions.roots")
+          print(chosen)
+          PY
+          )"
+
+          key_dir="$RUNNER_TEMP/ext-sign-macos"
+          rm -rf "$key_dir" staging/extensions-signed
+          mkdir -p "$key_dir/work" staging/extensions-signed
+          chmod 700 "$key_dir"
+          trap 'rm -rf "$key_dir"' EXIT
+
+          ext_key="$key_dir/ext-release.secret"
+          ext_cert="$key_dir/ext-release.cert"
+          ext_root="$key_dir/ext-root.pub"
+          printf '%s\n' "$DANGOFBT_EXT_SIGN_KEY" > "$ext_key"
+          printf '%s\n' "$DANGOFBT_EXT_SIGN_CERT" > "$ext_cert"
+          printf '%s\n' "$ext_root_val" > "$ext_root"
+          chmod 600 "$ext_key" "$ext_cert"
+
+          ext_out_dir="$(cd staging/extensions-signed && pwd -P)"
+          shopt -s nullglob
+          ext_pkgs=(staging/extensions-unsigned/*.nshpkg)
+          if [ "${#ext_pkgs[@]}" -eq 0 ]; then
+            echo "DANGOFBT_EXT_SIGN_ENABLED is 'true' but no unsigned extension .nshpkg files were produced." >&2
+            exit 1
+          fi
+          for ext_pkg in "${ext_pkgs[@]}"; do
+            if [ -L "$ext_pkg" ] || [ ! -f "$ext_pkg" ]; then
+              echo "Unsigned extension entry must be a regular non-symlink file: $ext_pkg" >&2
+              exit 1
+            fi
+            ext_in="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$ext_pkg")"
+            ext_name="$(basename "$ext_pkg")"
+            python3 - "$ext_name" <<'PY'
+          import re, sys
+          name = sys.argv[1]
+          stem = name[:-7] if name.endswith(".nshpkg") else ""
+          if not re.fullmatch(r"dev\.dangovr\.[A-Za-z0-9._-]+", stem) or ".." in stem or stem.endswith("."):
+              raise SystemExit(f"invalid extension filename: {name}")
+          PY
+            ext_out="${ext_out_dir}/${ext_name}"
+            (cd "$key_dir/work" && nsh publish --key "$ext_key" --cert "$ext_cert" -o "$ext_out" "$ext_in")
+            nsh verify "$ext_out" --root "$ext_root"
+          done
+
       - name: Provision ephemeral signing keychain
+        if: vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -1725,6 +2078,8 @@ jobs:
 
       - name: Sign, notarize, zip, and inspect macOS app
         env:
+          DANGOFBT_MACOS_SIGN_ENABLED: ${{ vars.DANGOFBT_MACOS_SIGN_ENABLED || '' }}
+          DANGOFBT_EXT_BUNDLE_ENABLED: ${{ vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' && needs.build-package.result == 'success' }}
           DANGOFBT_MACOS_SIGN_IDENTITY: ${{ secrets.DANGOFBT_MACOS_SIGN_IDENTITY }}
           DANGOFBT_MACOS_APPLE_ID: ${{ secrets.DANGOFBT_APPLE_ID }}
           DANGOFBT_MACOS_TEAM_ID: ${{ secrets.DANGOFBT_APPLE_TEAM_ID }}
@@ -1738,31 +2093,52 @@ jobs:
           ARCHIVE_PUBLIC_KEY: ${{ needs.validate.outputs.archive_public_key }}
         run: |
           set -euo pipefail
-          test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
-          test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
+          if [ "$DANGOFBT_MACOS_SIGN_ENABLED" = "true" ]; then
+            test -n "${DANGOFBT_MACOS_SIGN_IDENTITY:-}" || { echo "DANGOFBT_MACOS_SIGN_IDENTITY secret is required" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_APPLE_ID:-}" || { echo "DANGOFBT_APPLE_ID secret is required for notarization" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_TEAM_ID:-}" || { echo "DANGOFBT_APPLE_TEAM_ID secret is required for notarization" >&2; exit 1; }
+            test -n "${DANGOFBT_MACOS_APP_PASSWORD:-}" || { echo "DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD secret is required for notarization" >&2; exit 1; }
+          fi
 
           mkdir -p staging/macos-app dist/macos
           ditto -x -k "staging/macos/DangoFBT-${VERSION}-macos-aarch64.zip" staging/macos-app
           app="staging/macos-app/DangoFBT.app"
 
-          codesign --force --deep --options runtime --timestamp \
-            --keychain "$MACOS_SIGN_KEYCHAIN" \
-            --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "$DANGOFBT_EXT_BUNDLE_ENABLED" = "true" ]; then
+            rm -rf "$app/Contents/Resources/nsh/assets/bundled-extensions"
+            mkdir -p "$app/Contents/Resources/nsh/assets/bundled-extensions"
+            shopt -s nullglob
+            signed_exts=(staging/extensions-signed/*.nshpkg)
+            if [ "${#signed_exts[@]}" -eq 0 ]; then
+              echo "DANGOFBT_EXT_BUNDLE_ENABLED is 'true' but staging/extensions-signed has no *.nshpkg files." >&2
+              exit 1
+            fi
+            for ext_pkg in "${signed_exts[@]}"; do
+              install -m 644 "$ext_pkg" "$app/Contents/Resources/nsh/assets/bundled-extensions/$(basename "$ext_pkg")"
+            done
+          fi
 
-          submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
-          ditto -c -k --norsrc --keepParent "$app" "$submit_zip"
-          xcrun notarytool submit "$submit_zip" \
-            --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
-            --team-id "$DANGOFBT_MACOS_TEAM_ID" \
-            --password "$DANGOFBT_MACOS_APP_PASSWORD" \
-            --wait
-          rm -f "$submit_zip"
+          if [ "$DANGOFBT_MACOS_SIGN_ENABLED" = "true" ]; then
+            codesign --force --deep --options runtime --timestamp \
+              --keychain "$MACOS_SIGN_KEYCHAIN" \
+              --sign "$DANGOFBT_MACOS_SIGN_IDENTITY" "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
 
-          xcrun stapler staple "$app"
-          spctl --assess --type exec -vv "$app"
+            submit_zip="$RUNNER_TEMP/DangoFBT-notarize.zip"
+            ditto -c -k --norsrc --keepParent "$app" "$submit_zip"
+            xcrun notarytool submit "$submit_zip" \
+              --apple-id "$DANGOFBT_MACOS_APPLE_ID" \
+              --team-id "$DANGOFBT_MACOS_TEAM_ID" \
+              --password "$DANGOFBT_MACOS_APP_PASSWORD" \
+              --wait
+            rm -f "$submit_zip"
+
+            xcrun stapler staple "$app"
+            spctl --assess --type exec -vv "$app"
+          else
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+          fi
 
           zip_dest="dist/macos/DangoFBT-${VERSION}-macos-aarch64.zip"
           ditto -c -k --norsrc --keepParent "$app" "$zip_dest"
@@ -1829,8 +2205,15 @@ jobs:
           needs.validate.outputs.fast_ota != 'true' &&
           needs.build-windows.result == 'success' &&
           (
-            (vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' && needs.sign-windows.result == 'success') ||
-            (vars.DANGOFBT_WIN_SIGN_ENABLED != 'true' && needs.sign-windows.result == 'skipped')
+            (
+              (vars.DANGOFBT_WIN_SIGN_ENABLED == 'true' || (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')) &&
+              needs.sign-windows.result == 'success'
+            ) ||
+            (
+              vars.DANGOFBT_WIN_SIGN_ENABLED != 'true' &&
+              !(vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true') &&
+              needs.sign-windows.result == 'skipped'
+            )
           ) &&
           needs.build-linux.result == 'success' &&
           (
@@ -1838,8 +2221,15 @@ jobs:
             (
               needs.build-macos.result == 'success' &&
               (
-                (vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' && needs.sign-macos.result == 'success') ||
-                (vars.DANGOFBT_MACOS_SIGN_ENABLED != 'true' && needs.sign-macos.result == 'skipped')
+                (
+                  (vars.DANGOFBT_MACOS_SIGN_ENABLED == 'true' || (vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true')) &&
+                  needs.sign-macos.result == 'success'
+                ) ||
+                (
+                  vars.DANGOFBT_MACOS_SIGN_ENABLED != 'true' &&
+                  !(vars.DANGOFBT_PKG_SIGN_ENABLED == 'true' && vars.DANGOFBT_EXT_SIGN_ENABLED == 'true') &&
+                  needs.sign-macos.result == 'skipped'
+                )
               )
             )
           ) &&
@@ -2190,11 +2580,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Install flatpak and ostree for Flatpak bundled extension injection (optional)
+        if: >-
+          needs.validate.outputs.fast_ota != 'true' &&
+          needs.build-package.result == 'success' &&
+          vars.DANGOFBT_EXT_SIGN_ENABLED == 'true' &&
+          (github.event_name == 'push' || inputs.build_flatpak)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree
+
       - name: Assemble allowlisted bundle, sign manifest, and record checksums
         env:
           DANGOFBT_UPDATER_SECRET_KEY: ${{ secrets.DANGOFBT_UPDATER_SECRET_KEY }}
           DANGOFBT_UPDATER_PUBLIC_KEY: ${{ vars.DANGOFBT_UPDATER_PUBLIC_KEY }}
           DANGOFBT_PKG_ROOT_PUBLIC_KEY: ${{ vars.DANGOFBT_PKG_ROOT_PUBLIC_KEY || '' }}
+          DANGOFBT_EXT_SIGN_ENABLED: ${{ vars.DANGOFBT_EXT_SIGN_ENABLED || '' }}
           EMBEDDED_PUBLIC_KEY: ${{ inputs.embedded_public_key || '' }}
           UPDATES_ORIGIN: ${{ vars.DANGOFBT_UPDATES_ORIGIN || 'https://updates.dangovr.dev/dangofbt' }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
@@ -2266,10 +2668,239 @@ jobs:
               --require-updater
 
             cp -- "artifacts/linux/${linux_tar}" "staging/bundle/${linux_tar}"
+            if [ "$BUILD_PACKAGE_USED" = "true" ] && [ "$DANGOFBT_EXT_SIGN_ENABLED" = "true" ]; then
+              python3 - "staging/bundle/${linux_tar}" "dist-extensions" <<'PY'
+          import copy, gzip, io, json, os, re, stat, sys, tarfile, tempfile
+          from pathlib import Path
+
+          STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+          tar_path = Path(sys.argv[1])
+          ext_dir = Path(sys.argv[2])
+          if not ext_dir.is_dir() or ext_dir.is_symlink():
+              raise SystemExit(f"missing signed extensions dir: {ext_dir}")
+
+          ext_files = []
+          for name in sorted(os.listdir(ext_dir)):
+              p = ext_dir / name
+              st = os.lstat(p)
+              if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or not name.endswith(".nshpkg"):
+                  raise SystemExit(f"invalid signed extension entry: {name}")
+              stem = name[:-7]
+              if not STEM_RE.fullmatch(stem) or ".." in stem or stem.endswith("."):
+                  raise SystemExit(f"invalid signed extension filename: {name}")
+              data = p.read_bytes()
+              if len(data) < 4 or data[:4] != b"NSHP":
+                  raise SystemExit(f"invalid signed extension magic: {name}")
+              ext_files.append((name, data))
+          if not ext_files:
+              raise SystemExit(f"no signed extension packages found in {ext_dir}")
+
+          inv_member_name = "DangoFBT/nsh/assets/standalone-inventory.json"
+          bundled_prefix = "DangoFBT/nsh/assets/bundled-extensions"
+          kept = []
+          inv_doc = None
+          inv_info = None
+          with tarfile.open(tar_path, "r:gz") as src_tf:
+              for member in src_tf.getmembers():
+                  norm = member.name.lstrip("./")
+                  if norm == bundled_prefix or norm.startswith(bundled_prefix + "/"):
+                      continue
+                  payload = None
+                  if member.isfile():
+                      fh = src_tf.extractfile(member)
+                      payload = fh.read() if fh is not None else b""
+                  if norm == inv_member_name:
+                      inv_doc = json.loads(payload.decode("utf-8"))
+                      inv_info = copy.copy(member)
+                      continue
+                  kept.append((copy.copy(member), payload))
+
+          if inv_doc is None or inv_info is None:
+              raise SystemExit(f"missing {inv_member_name} in {tar_path}")
+
+          rel_files = set()
+          for member, _ in kept:
+              norm = member.name.lstrip("./")
+              if member.isfile():
+                  if not norm.startswith("DangoFBT/"):
+                      raise SystemExit(f"unexpected archive entry outside DangoFBT/: {norm}")
+                  rel_files.add(norm[len("DangoFBT/"):])
+          for name, _ in ext_files:
+              rel_files.add(f"nsh/assets/bundled-extensions/{name}")
+          rel_files.add("nsh/assets/standalone-inventory.json")
+          inv_doc["files"] = sorted(rel_files)
+          inv_bytes = json.dumps(inv_doc, separators=(",", ":")).encode("utf-8")
+
+          fd, tmp_name = tempfile.mkstemp(prefix=".linux-ext-", suffix=".tar.gz", dir=str(tar_path.parent))
+          os.close(fd)
+          tmp_path = Path(tmp_name)
+          try:
+              with open(tmp_path, "wb") as raw_out:
+                  with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz:
+                      with tarfile.open(fileobj=gz, mode="w") as dst_tf:
+                          for member, payload in kept:
+                              if member.isfile():
+                                  dst_tf.addfile(member, io.BytesIO(payload))
+                              else:
+                                  dst_tf.addfile(member)
+                          dir_info = tarfile.TarInfo(name=bundled_prefix)
+                          dir_info.type = tarfile.DIRTYPE
+                          dir_info.mode = 0o755
+                          dir_info.mtime = inv_info.mtime
+                          dst_tf.addfile(dir_info)
+                          for name, data in ext_files:
+                              ext_info = tarfile.TarInfo(name=f"{bundled_prefix}/{name}")
+                              ext_info.size = len(data)
+                              ext_info.mode = 0o644
+                              ext_info.mtime = inv_info.mtime
+                              dst_tf.addfile(ext_info, io.BytesIO(data))
+                          new_inv_info = tarfile.TarInfo(name=inv_member_name)
+                          new_inv_info.size = len(inv_bytes)
+                          new_inv_info.mode = 0o644
+                          new_inv_info.mtime = inv_info.mtime
+                          dst_tf.addfile(new_inv_info, io.BytesIO(inv_bytes))
+              os.replace(tmp_path, tar_path)
+          except Exception:
+              tmp_path.unlink(missing_ok=True)
+              raise
+          PY
+            fi
+            "$release_bin" inspect-archive \
+              --path "staging/bundle/${linux_tar}" \
+              --platform linux-x86_64 \
+              --expected-id "$APP_ID" \
+              --expected-version "$VERSION" \
+              --expected-build "$BUILD_NUM" \
+              --expected-public-key "$archive_pk" \
+              --require-updater
             desktop_platforms+=(windows-x86_64 linux-x86_64)
 
             if [ -f "artifacts/linux/${linux_flatpak}" ]; then
               cp -- "artifacts/linux/${linux_flatpak}" "staging/bundle/${linux_flatpak}"
+              if [ "$BUILD_PACKAGE_USED" = "true" ] && [ "$DANGOFBT_EXT_SIGN_ENABLED" = "true" ]; then
+                (
+                  set -euo pipefail
+                  fp_work="$(mktemp -d "${RUNNER_TEMP}/flatpak-ext.XXXXXX")"
+                  trap 'rm -rf -- "$fp_work"' EXIT
+                  ostree --repo="${fp_work}/import-repo" init --mode=bare-user-only
+                  flatpak build-import-bundle "${fp_work}/import-repo" "staging/bundle/${linux_flatpak}"
+                  fp_ref="$(ostree --repo="${fp_work}/import-repo" refs)"
+                  if [ "$fp_ref" != "app/dev.dangovr.DangoFBT/x86_64/stable" ]; then
+                    echo "Unexpected Flatpak ref in ${linux_flatpak}: ${fp_ref}" >&2
+                    exit 1
+                  fi
+                  ostree --repo="${fp_work}/import-repo" checkout --user-mode "$fp_ref" "${fp_work}/build"
+                  if [ -e "${fp_work}/build/files/bin/nsh/assets/standalone-inventory.json" ] || [ -L "${fp_work}/build/files/bin/nsh/assets/standalone-inventory.json" ]; then
+                    echo "Flatpak bundle must not contain nsh/assets/standalone-inventory.json" >&2
+                    exit 1
+                  fi
+                  fp_ext_dest="${fp_work}/build/files/bin/nsh/assets/bundled-extensions"
+                  rm -rf -- "$fp_ext_dest"
+                  mkdir -p -- "$fp_ext_dest"
+                  python3 - "dist-extensions" "$fp_ext_dest" <<'PY'
+          import os, re, shutil, stat, sys
+          from pathlib import Path
+
+          STEM_RE = re.compile(r"^dev\.dangovr\.[A-Za-z0-9._-]+$")
+          src_dir = Path(sys.argv[1])
+          dest_dir = Path(sys.argv[2])
+          if not src_dir.is_dir() or src_dir.is_symlink():
+              raise SystemExit(f"missing signed extensions dir: {src_dir}")
+          count = 0
+          for name in sorted(os.listdir(src_dir)):
+              p = src_dir / name
+              st = os.lstat(p)
+              if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or not name.endswith(".nshpkg"):
+                  raise SystemExit(f"invalid signed extension entry: {name}")
+              stem = name[:-7]
+              if not STEM_RE.fullmatch(stem) or ".." in stem or stem.endswith("."):
+                  raise SystemExit(f"invalid signed extension filename: {name}")
+              data = p.read_bytes()
+              if len(data) < 4 or data[:4] != b"NSHP":
+                  raise SystemExit(f"invalid signed extension magic: {name}")
+              out_path = dest_dir / name
+              shutil.copyfile(p, out_path)
+              os.chmod(out_path, 0o644)
+              count += 1
+          if count == 0:
+              raise SystemExit(f"no signed extension packages found in {src_dir}")
+          PY
+                  if [ -e "${fp_work}/build/files/bin/nsh/assets/standalone-inventory.json" ] || [ -L "${fp_work}/build/files/bin/nsh/assets/standalone-inventory.json" ]; then
+                    echo "Flatpak bundle must not contain nsh/assets/standalone-inventory.json" >&2
+                    exit 1
+                  fi
+                  flatpak build-export "${fp_work}/export-repo" "${fp_work}/build" stable
+                  flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+                    "${fp_work}/export-repo" "${fp_work}/rebuilt.flatpak" dev.dangovr.DangoFBT stable
+                  ostree --repo="${fp_work}/verify-repo" init --mode=bare-user-only
+                  flatpak build-import-bundle "${fp_work}/verify-repo" "${fp_work}/rebuilt.flatpak"
+                  verify_ref="$(ostree --repo="${fp_work}/verify-repo" refs)"
+                  if [ "$verify_ref" != "app/dev.dangovr.DangoFBT/x86_64/stable" ]; then
+                    echo "Unexpected Flatpak ref in rebuilt ${linux_flatpak}: ${verify_ref}" >&2
+                    exit 1
+                  fi
+                  ostree --repo="${fp_work}/verify-repo" checkout --user-mode "$verify_ref" "${fp_work}/verify"
+                  if [ ! -f "${fp_work}/verify/metadata" ] || ! cmp -s -- "${fp_work}/build/metadata" "${fp_work}/verify/metadata"; then
+                    echo "Rebuilt Flatpak metadata differs from original ${linux_flatpak}" >&2
+                    exit 1
+                  fi
+                  verify_ext_dir="${fp_work}/verify/files/bin/nsh/assets/bundled-extensions"
+                  if [ -L "$verify_ext_dir" ] || [ ! -d "$verify_ext_dir" ]; then
+                    echo "Rebuilt Flatpak missing bundled-extensions directory" >&2
+                    exit 1
+                  fi
+                  expected_ext_count=0
+                  for src_ext in dist-extensions/*.nshpkg; do
+                    [ -e "$src_ext" ] || continue
+                    ext_name="$(basename -- "$src_ext")"
+                    dest_ext="${verify_ext_dir}/${ext_name}"
+                    if [ -L "$dest_ext" ] || [ ! -f "$dest_ext" ]; then
+                      echo "Rebuilt Flatpak missing bundled extension ${ext_name}" >&2
+                      exit 1
+                    fi
+                    if ! cmp -s -- "$src_ext" "$dest_ext"; then
+                      echo "Rebuilt Flatpak bundled extension byte mismatch: ${ext_name}" >&2
+                      exit 1
+                    fi
+                    ext_mode="$(stat -c '%04a' -- "$dest_ext")"
+                    if [ "$ext_mode" != "0644" ]; then
+                      echo "Rebuilt Flatpak bundled extension ${ext_name} has mode ${ext_mode}, expected 0644" >&2
+                      exit 1
+                    fi
+                    expected_ext_count=$((expected_ext_count + 1))
+                  done
+                  if [ "$expected_ext_count" -eq 0 ]; then
+                    echo "No signed extension packages found in dist-extensions for Flatpak verification" >&2
+                    exit 1
+                  fi
+                  actual_ext_count=0
+                  while IFS= read -r -d '' _; do
+                    actual_ext_count=$((actual_ext_count + 1))
+                  done < <(find "$verify_ext_dir" -mindepth 1 -maxdepth 1 -print0)
+                  if [ "$actual_ext_count" -ne "$expected_ext_count" ]; then
+                    echo "Rebuilt Flatpak bundled-extensions entry count mismatch: got ${actual_ext_count}, expected ${expected_ext_count}" >&2
+                    exit 1
+                  fi
+                  if [ -e "${fp_work}/verify/files/bin/nsh/assets/standalone-inventory.json" ] || [ -L "${fp_work}/verify/files/bin/nsh/assets/standalone-inventory.json" ]; then
+                    echo "Rebuilt Flatpak bundle must not contain nsh/assets/standalone-inventory.json" >&2
+                    exit 1
+                  fi
+                  if [ -L "${fp_work}/verify/files/bin/DangoFBT.bin" ] || [ ! -f "${fp_work}/verify/files/bin/DangoFBT.bin" ] || ! test -x "${fp_work}/verify/files/bin/DangoFBT.bin"; then
+                    echo "Rebuilt Flatpak missing executable files/bin/DangoFBT.bin" >&2
+                    exit 1
+                  fi
+                  "$release_bin" inspect-archive \
+                    --path "${fp_work}/verify/files/bin" \
+                    --platform linux-x86_64 \
+                    --expected-id "$APP_ID" \
+                    --expected-version "$VERSION" \
+                    --expected-build "$BUILD_NUM" \
+                    --expected-public-key "$archive_pk" \
+                    --require-updater \
+                    --managed
+                  mv -f -- "${fp_work}/rebuilt.flatpak" "staging/bundle/${linux_flatpak}"
+                )
+              fi
             fi
             if [ "$SIGN_MACOS_USED" = "true" ]; then
               cp -- "artifacts/macos-signed/${macos_zip}" "staging/bundle/${macos_zip}"

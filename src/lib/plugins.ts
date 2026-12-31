@@ -1,4 +1,4 @@
-import { signal, type JSX } from "nsh";
+import { signal, Storage, type JSX } from "nsh";
 import { Extensions, type ExtensionActivation, type ExtensionInfo } from "nsh/extensions";
 import type {
   DangoFbtPluginActivate,
@@ -131,11 +131,6 @@ export interface ActivateHostExtensionsOptions extends PluginHostDevicesOptions 
   readonly skipExternal?: boolean;
 }
 
-export interface BuiltinOfficialExtensionEntry {
-  readonly id: string;
-  readonly activate: DangoFbtPluginActivate;
-}
-
 export interface DangoFbtPluginApi extends SdkPluginApi {
   readonly apiVersion: PluginHostApiVersion;
 }
@@ -174,9 +169,7 @@ export interface PluginActivationScope {
 interface RegistrationMeta {
   readonly seq: number;
   readonly restoredPhase: boolean;
-  readonly builtinFallback: boolean;
   readonly externalHosted: boolean;
-  readonly activationEpoch: number;
   readonly runtimeEpoch: number;
 }
 
@@ -201,10 +194,56 @@ interface MutablePluginScope {
   readonly cleanups: Map<() => void, RegistrationMeta>;
 }
 
-const DEFAULT_OFFICIAL_PLUGIN_IDS: readonly string[] = [
+export const OFFICIAL_EXTENSION_IDS: readonly string[] = [
   "dev.dangovr.slimenrf",
   "dev.dangovr.slimenrf.devtools",
 ];
+
+export const PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY = "dangofbt.preinstalledExtensionBuilds";
+export const UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY = "dangofbt.uninstalledOfficialExtensions";
+
+export interface StorageLike {
+  getItem(key: string): string | null | Promise<string | null>;
+  setItem(key: string, value: string): void | Promise<void>;
+  removeItem?(key: string): void | Promise<void>;
+}
+
+export type ExtensionStorageReadResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: string };
+
+export type ExtensionStorageWriteResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
+export type InstallHostExtensionSource = "manual" | "bundled";
+
+export interface InstallHostExtensionOptions {
+  readonly source?: InstallHostExtensionSource;
+  readonly storage?: StorageLike;
+}
+
+export interface BundledExtensionEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly build: number;
+  readonly api?: string | null;
+  readonly signer: string;
+}
+
+export interface PreinstallBundledExtensionsDeps {
+  readonly listBundledExtensions: () => Promise<readonly BundledExtensionEntry[]>;
+  readonly readBundledExtensionBytes: (id: string) => Promise<Uint8Array>;
+  readonly listDisabledExtensions?: () => Promise<readonly { readonly id: string }[]>;
+  readonly storage?: StorageLike;
+}
+
+export interface PreinstallBundledExtensionsResult {
+  readonly installedIds: string[];
+  readonly skippedIds: string[];
+  readonly failed: Array<{ id: string; error: string }>;
+}
 
 const donglePanelsSignal = signal<readonly PluginDonglePanel[]>([]);
 const trackerPanelsSignal = signal<readonly PluginTrackerPanel[]>([]);
@@ -221,21 +260,9 @@ const inFlightLifecycleCountSignal = signal(0);
 
 const pluginScopes = new Map<string, MutablePluginScope>();
 const registrationMeta = new WeakMap<object, RegistrationMeta>();
-const officialPluginIds = new Set<string>(DEFAULT_OFFICIAL_PLUGIN_IDS);
+const officialPluginIds = new Set<string>();
 const vendorPluginNamespaces = new Map<string, Set<string>>();
 const i18nOwnerOrder = new Map<string, number>();
-
-interface ActiveBuiltinExtension {
-  readonly entry: BuiltinOfficialExtensionEntry;
-  readonly activationEpoch: number;
-  dispose: (() => void) | null;
-}
-
-interface InFlightBuiltinActivation {
-  readonly pluginId: string;
-  readonly activationEpoch: number;
-  readonly runtimeEpoch: number;
-}
 
 interface ActiveHostContext {
   readonly store: EngineStore;
@@ -256,9 +283,6 @@ interface LiveSnapshotSubscription {
   currentUnsubscribe: (() => void) | null;
 }
 
-const builtinOfficialExtensions = new Map<string, BuiltinOfficialExtensionEntry>();
-const activeBuiltins = new Map<string, ActiveBuiltinExtension>();
-const inFlightBuiltins = new Set<InFlightBuiltinActivation>();
 const liveSnapshotSubscriptions = new Set<LiveSnapshotSubscription>();
 
 const RESERVED_DEVICES_WORKSPACE_TABS = new Set<string>(["overview", "firmware"]);
@@ -271,22 +295,35 @@ let activatedStore: EngineStore | null = null;
 let activeHostContext: ActiveHostContext | null = null;
 const activeHostContextSignal = signal<ActiveHostContext | null>(null);
 let runtimeEpoch = 0;
-let activationEpochSeq = 0;
-let currentActivationEpoch = 0;
 let syncStampContext: {
-  readonly builtinFallback: boolean;
   readonly externalHosted: boolean;
-  readonly activationEpoch: number;
   readonly runtimeEpoch: number;
 } | null = null;
 let lifecycleQueue: Promise<void> = Promise.resolve();
+let userLifecycleMutationSeq = 0;
+let activeUserLifecycleMutations = 0;
 let registrationSeq = 0;
 let i18nOwnerSeq = 0;
 let activeInstallPreSeq: number | null = null;
+
+/**
+ * Records the start of a user-initiated extension lifecycle mutation (install, uninstall,
+ * disable, enable) and returns a disposer invoked when the operation finishes.
+ * Prevents concurrent startup bundled preinstalls from racing user actions.
+ */
+export function beginUserExtensionLifecycleMutation(): () => void {
+  userLifecycleMutationSeq += 1;
+  activeUserLifecycleMutations += 1;
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    activeUserLifecycleMutations = Math.max(0, activeUserLifecycleMutations - 1);
+  };
+}
 let activeInstallPreActiveIds: ReadonlySet<string> | null = null;
 let activeInstallRestoredIds: Set<string> | null = null;
 let activeInstallRuntimeEpoch: number | null = null;
-let yieldingBuiltinScope: { readonly pluginId: string; readonly maxSeq: number } | null = null;
 
 interface CloneState {
   cacheable: boolean;
@@ -419,17 +456,13 @@ function isRestoredInstallPhase(pluginId: string): boolean {
 }
 
 function withStampContext<T>(
-  builtinFallback: boolean,
   externalHosted: boolean,
-  activationEpoch: number,
   stampRuntimeEpoch: number,
   run: () => T,
 ): T {
   const prev = syncStampContext;
   syncStampContext = {
-    builtinFallback,
     externalHosted,
-    activationEpoch,
     runtimeEpoch: stampRuntimeEpoch,
   };
   try {
@@ -443,9 +476,7 @@ function nextRegistrationMeta(pluginId: string): RegistrationMeta {
   return {
     seq: ++registrationSeq,
     restoredPhase: isRestoredInstallPhase(pluginId),
-    builtinFallback: syncStampContext?.builtinFallback ?? false,
     externalHosted: syncStampContext?.externalHosted ?? false,
-    activationEpoch: syncStampContext?.activationEpoch ?? currentActivationEpoch,
     runtimeEpoch: syncStampContext?.runtimeEpoch ?? runtimeEpoch,
   };
 }
@@ -600,7 +631,249 @@ function safeListExtensions(): readonly ExtensionInfo[] {
   }
 }
 
-/** Registers an official built-in `dev.dangovr.*` extension id for Tier A authorization. */
+function resolveExtensionStorage(storage?: StorageLike): StorageLike | null {
+  if (storage) return storage;
+  try {
+    if (
+      typeof Storage === "object"
+      && Storage !== null
+      && typeof Storage.getItem === "function"
+      && typeof Storage.setItem === "function"
+    ) {
+      return Storage;
+    }
+  } catch {
+    // Ignore unavailable Storage in isolated environments.
+  }
+  return null;
+}
+
+export async function readPreinstalledExtensionBuildsResult(
+  storage?: StorageLike,
+): Promise<ExtensionStorageReadResult<Record<string, number>>> {
+  const backend = resolveExtensionStorage(storage);
+  if (!backend) {
+    return { ok: false, error: "Extension storage is unavailable." };
+  }
+  try {
+    const raw = await backend.getItem(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY);
+    if (raw === null || raw === undefined) {
+      return { ok: true, value: {} };
+    }
+    if (typeof raw !== "string") {
+      return { ok: false, error: "Preinstalled extension builds state has an invalid type." };
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "Preinstalled extension builds state must be a JSON object." };
+    }
+    const builds: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        id.startsWith("dev.dangovr.")
+        && typeof value === "number"
+        && Number.isInteger(value)
+        && value >= 1
+      ) {
+        builds[id] = value;
+      }
+    }
+    return { ok: true, value: builds };
+  } catch (error) {
+    return {
+      ok: false,
+      error: formatActivationError(error) || "Failed to read preinstalled extension builds state.",
+    };
+  }
+}
+
+async function writePreinstalledExtensionBuilds(
+  builds: Readonly<Record<string, number>>,
+  storage?: StorageLike,
+): Promise<ExtensionStorageWriteResult> {
+  const backend = resolveExtensionStorage(storage);
+  if (!backend) {
+    return { ok: false, error: "Extension storage is unavailable." };
+  }
+  try {
+    await backend.setItem(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY, JSON.stringify(builds));
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: formatActivationError(error) || "Failed to persist preinstalled extension builds state.",
+    };
+  }
+}
+
+/**
+ * Reads persisted explicit-uninstall markers for official `dev.dangovr.*` extensions,
+ * distinguishing an absent key (`{ ok: true, value: [] }`) from unreadable or corrupt storage.
+ */
+export async function readUninstalledOfficialExtensionsResult(
+  storage?: StorageLike,
+): Promise<ExtensionStorageReadResult<readonly string[]>> {
+  const backend = resolveExtensionStorage(storage);
+  if (!backend) {
+    return { ok: false, error: "Extension storage is unavailable." };
+  }
+  try {
+    const raw = await backend.getItem(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY);
+    if (raw === null || raw === undefined) {
+      return { ok: true, value: [] };
+    }
+    if (typeof raw !== "string") {
+      return { ok: false, error: "Uninstalled official extensions state has an invalid type." };
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return { ok: false, error: "Uninstalled official extensions state must be a JSON array." };
+    }
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && item.startsWith("dev.dangovr.") && !seen.has(item)) {
+        seen.add(item);
+        ids.push(item);
+      }
+    }
+    return { ok: true, value: ids };
+  } catch (error) {
+    return {
+      ok: false,
+      error: formatActivationError(error) || "Failed to read uninstalled official extensions state.",
+    };
+  }
+}
+
+/**
+ * Returns official `dev.dangovr.*` extension IDs that the user explicitly uninstalled,
+ * or `null` when storage is unreadable or corrupt (callers must fail closed).
+ */
+export async function getUninstalledOfficialExtensions(
+  storage?: StorageLike,
+): Promise<readonly string[] | null> {
+  const result = await readUninstalledOfficialExtensionsResult(storage);
+  return result.ok ? result.value : null;
+}
+
+/** Records an official `dev.dangovr.*` extension as explicitly uninstalled by the user. */
+export async function markOfficialExtensionUninstalled(
+  id: string,
+  storage?: StorageLike,
+): Promise<ExtensionStorageWriteResult> {
+  if (!id.startsWith("dev.dangovr.")) return { ok: true };
+  const backend = resolveExtensionStorage(storage);
+  if (!backend) {
+    return { ok: false, error: "Extension storage is unavailable." };
+  }
+  const current = await readUninstalledOfficialExtensionsResult(backend);
+  if (!current.ok) {
+    return { ok: false, error: current.error };
+  }
+  if (current.value.includes(id)) return { ok: true };
+  try {
+    const next = [...current.value, id].sort();
+    await backend.setItem(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, JSON.stringify(next));
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: formatActivationError(error) || "Failed to persist uninstalled official extension state.",
+    };
+  }
+}
+
+/** Clears the explicit-uninstall marker for an official `dev.dangovr.*` extension (e.g. on manual install). */
+export async function clearOfficialExtensionUninstalled(
+  id: string,
+  storage?: StorageLike,
+): Promise<ExtensionStorageWriteResult> {
+  if (!id.startsWith("dev.dangovr.")) return { ok: true };
+  const backend = resolveExtensionStorage(storage);
+  if (!backend) {
+    return { ok: false, error: "Extension storage is unavailable." };
+  }
+  const current = await readUninstalledOfficialExtensionsResult(backend);
+  if (!current.ok) {
+    return { ok: false, error: current.error };
+  }
+  if (!current.value.includes(id)) return { ok: true };
+  try {
+    const next = current.value.filter((entry) => entry !== id);
+    await backend.setItem(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, JSON.stringify(next));
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: formatActivationError(error) || "Failed to clear uninstalled official extension state.",
+    };
+  }
+}
+
+export interface ExtensionUpdateEligibilityDeps {
+  readonly waitForHostActivation?: () => Promise<unknown> | void;
+  readonly isPendingRemoval?: (id: string) => boolean;
+  readonly readDisabledExtensionIds: () => Promise<ReadonlySet<string> | null>;
+  readonly readLiveInstalledExtensions: () => readonly { readonly id: string }[];
+  readonly seenInstalledExtensionIds?: ReadonlySet<string>;
+  readonly officialExtensionIds?: readonly string[];
+  readonly storage?: StorageLike;
+}
+
+/**
+ * Creates the authoritative fail-closed OTA eligibility predicate for extensions.
+ * Validates disabled backups and persistent uninstall storage before branching on
+ * official (`dev.dangovr.*`) vs. third-party IDs so unreadable or corrupt storage
+ * fails closed for every extension.
+ */
+export function createExtensionUpdateEligibilityCheck(
+  deps: ExtensionUpdateEligibilityDeps,
+): (id: string) => Promise<boolean> {
+  const officialIds = deps.officialExtensionIds ?? OFFICIAL_EXTENSION_IDS;
+  return async (id: string): Promise<boolean> => {
+    if (deps.waitForHostActivation) {
+      try {
+        await deps.waitForHostActivation();
+      } catch {
+        // Host activation failure still leaves live runtime inspection authoritative below.
+      }
+    }
+    if (deps.isPendingRemoval?.(id)) return false;
+
+    let disabled: ReadonlySet<string> | null;
+    try {
+      disabled = await deps.readDisabledExtensionIds();
+    } catch {
+      return false;
+    }
+    if (!disabled || disabled.has(id)) return false;
+
+    const uninstalled = await readUninstalledOfficialExtensionsResult(deps.storage);
+    if (!uninstalled.ok) return false;
+
+    if (deps.isPendingRemoval?.(id)) return false;
+
+    let liveInstalled: readonly { readonly id: string }[];
+    try {
+      liveInstalled = deps.readLiveInstalledExtensions();
+    } catch {
+      return false;
+    }
+    const isLiveInstalled = liveInstalled.some((ext) => ext.id === id);
+
+    if (id.startsWith("dev.dangovr.")) {
+      if (uninstalled.value.includes(id)) return false;
+      if (isLiveInstalled) return true;
+      if (deps.seenInstalledExtensionIds?.has(id)) return false;
+      return officialIds.includes(id);
+    }
+
+    return isLiveInstalled;
+  };
+}
+
+/** Registers an official `dev.dangovr.*` extension id for Tier A authorization. */
 export function registerOfficialPluginId(pluginId: string): () => void {
   if (!pluginId.startsWith("dev.dangovr.")) {
     throw new Error(`Official plugin id must use the "dev.dangovr." prefix (got "${pluginId}").`);
@@ -609,76 +882,6 @@ export function registerOfficialPluginId(pluginId: string): () => void {
   return () => {
     officialPluginIds.delete(pluginId);
   };
-}
-
-function removeOwnerEntriesByActivationEpoch(pluginId: string, targetEpoch: number): void {
-  filterOwnerSlotsByMeta(pluginId, (meta) => meta?.activationEpoch !== targetEpoch);
-  pruneOwnerCleanupsByMeta(pluginId, (meta) => meta.activationEpoch !== targetEpoch);
-  syncScopeSlots(pluginId);
-}
-
-function disposeActiveBuiltin(id: string): ActiveBuiltinExtension | undefined {
-  const active = activeBuiltins.get(id);
-  if (!active) return undefined;
-  activeBuiltins.delete(id);
-  if (active.dispose) {
-    runCallbacksSafely([active.dispose]);
-  }
-  return active;
-}
-
-function disposeAllActiveBuiltins(): void {
-  for (const id of Array.from(activeBuiltins.keys())) {
-    const active = disposeActiveBuiltin(id);
-    if (active) {
-      removeOwnerEntriesByActivationEpoch(id, active.activationEpoch);
-    }
-  }
-}
-
-/**
- * Registers an in-tree official `dev.dangovr.*` extension activated when no
- * external `.nshpkg` with the same id is currently running, and automatically
- * yielded when a signed external package with the same id is hot-installed.
- */
-export function registerBuiltinOfficialExtension(
-  entry: BuiltinOfficialExtensionEntry,
-): () => void {
-  if (!entry.id.startsWith("dev.dangovr.")) {
-    throw new Error(
-      `Built-in official extension id must use the "dev.dangovr." prefix (got "${entry.id}").`,
-    );
-  }
-  const existing = builtinOfficialExtensions.get(entry.id);
-  if (existing && existing.activate === entry.activate) {
-    return () => {
-      if (builtinOfficialExtensions.get(entry.id) !== existing) return;
-      builtinOfficialExtensions.delete(entry.id);
-      if (activeBuiltins.get(entry.id)?.entry === existing) {
-        const active = disposeActiveBuiltin(entry.id);
-        if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
-      }
-    };
-  }
-  if (activeBuiltins.has(entry.id)) {
-    const active = disposeActiveBuiltin(entry.id);
-    if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
-  }
-  builtinOfficialExtensions.set(entry.id, entry);
-  return () => {
-    if (builtinOfficialExtensions.get(entry.id) !== entry) return;
-    builtinOfficialExtensions.delete(entry.id);
-    if (activeBuiltins.get(entry.id)?.entry === entry) {
-      const active = disposeActiveBuiltin(entry.id);
-      if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
-    }
-  };
-}
-
-/** Clears all registered built-in official extensions and disposes any active fallback instances (unit tests only). */
-export function clearBuiltinOfficialExtensionsForTest(): void {
-  disposeAllActiveBuiltins();
-  builtinOfficialExtensions.clear();
 }
 
 /** Declares a vendor protocol namespace owned by a Tier B extension. */
@@ -699,7 +902,7 @@ export function registerVendorPluginNamespace(pluginId: string, namespace: strin
 
 /**
  * Classifies a plugin's capability tier:
- * - `"official"` (Tier A): `dev.dangovr.*` verified active in `Extensions.list()` or built-in official id.
+ * - `"official"` (Tier A): `dev.dangovr.*` verified active in `Extensions.list()` or registered official id.
  * - `"vendor"` (Tier B): non-official plugin with at least one host-declared vendor namespace.
  * - `"community"` (Tier C): all other / unscoped extensions.
  */
@@ -708,7 +911,7 @@ export function classifyPluginTier(pluginId?: string): PluginCapabilityTier {
   if (
     pluginId.startsWith("dev.dangovr.")
     && (officialPluginIds.has(pluginId)
-      || builtinOfficialExtensions.has(pluginId)
+      || isRestoredInstallPhase(pluginId)
       || safeListExtensions().some(
         (ext) => ext.id === pluginId && (ext.state === "running" || ext.state === "trial"),
       ))
@@ -1468,24 +1671,14 @@ export function hostExtensionsReady(): boolean {
   return inFlightLifecycleCountSignal() === 0;
 }
 
-/** Returns whether a plugin registration was created by an active built-in official fallback. */
-export function isBuiltinFallbackRegistration(entry: object): boolean {
-  return registrationMeta.get(entry)?.builtinFallback === true;
-}
-
-/** Resolves the winning visible Devices workspace tab for `value`, preferring external overrides over built-in fallbacks. */
+/** Resolves the first visible Devices workspace tab for `value`. */
 export function findVisibleDevicesWorkspaceTab(
   value: string,
   opts?: { readonly showDevTools?: boolean },
 ): PluginDevicesWorkspaceTab | undefined {
-  let fallback: PluginDevicesWorkspaceTab | undefined;
-  for (const tab of devicesWorkspaceTabsSignal()) {
-    if (tab.value !== value) continue;
-    if (!isPluginTabVisible(tab, opts)) continue;
-    if (!isBuiltinFallbackRegistration(tab)) return tab;
-    if (!fallback) fallback = tab;
-  }
-  return fallback;
+  return devicesWorkspaceTabsSignal().find(
+    (tab) => tab.value === value && isPluginTabVisible(tab, opts),
+  );
 }
 
 /** Returns the active slot/cleanup scope for `pluginId`, or `null` if none is tracked. */
@@ -1603,25 +1796,19 @@ export function registerDevicesWorkspaceTab(tab: PluginDevicesWorkspaceTab): () 
     );
   }
   const nextRestoredPhase = isRestoredInstallPhase(stored.pluginId);
-  const nextBuiltinFallback = syncStampContext?.builtinFallback === true;
   for (const existing of devicesWorkspaceTabsSignal()) {
     if (existing.value !== stored.value) continue;
     const existingMeta = registrationMeta.get(existing);
-    const existingBuiltinFallback = existingMeta?.builtinFallback === true;
     if (existing.pluginId !== stored.pluginId) {
-      if (existingBuiltinFallback !== nextBuiltinFallback) {
-        continue;
-      }
       throw new Error(
         `Devices workspace tab value "${stored.value}" is already owned by "${existing.pluginId}" (cannot register from "${stored.pluginId}").`,
       );
     }
     if (existing.id === stored.id) continue;
-    const sameActiveGeneration = existingBuiltinFallback === nextBuiltinFallback
-      && (activeInstallPreSeq === null
-        || (existingMeta !== undefined
-          && existingMeta.seq > activeInstallPreSeq
-          && existingMeta.restoredPhase === nextRestoredPhase));
+    const sameActiveGeneration = activeInstallPreSeq === null
+      || (existingMeta !== undefined
+        && existingMeta.seq > activeInstallPreSeq
+        && existingMeta.restoredPhase === nextRestoredPhase);
     if (sameActiveGeneration) {
       throw new Error(
         `Devices workspace tab value "${stored.value}" is already registered by "${stored.pluginId}" under id "${existing.id}" (cannot register duplicate id "${stored.id}").`,
@@ -1632,9 +1819,7 @@ export function registerDevicesWorkspaceTab(tab: PluginDevicesWorkspaceTab): () 
   registrationMeta.set(stored, {
     seq: ++registrationSeq,
     restoredPhase: nextRestoredPhase,
-    builtinFallback: nextBuiltinFallback,
     externalHosted: syncStampContext?.externalHosted === true,
-    activationEpoch: syncStampContext?.activationEpoch ?? currentActivationEpoch,
     runtimeEpoch: syncStampContext?.runtimeEpoch ?? runtimeEpoch,
   });
   devicesWorkspaceTabsSignal.update((list) => upsertById(list, stored));
@@ -1680,17 +1865,8 @@ export function registerQuickCommand(command: PluginQuickCommand): () => void {
 
 export function unregisterPluginPanel(id: string): void {
   recordFailedPreActiveOwners();
-  const shouldKeep = <T extends { readonly id: string; readonly pluginId: string }>(entry: T) => {
-    if (entry.id !== id) return true;
-    if (
-      yieldingBuiltinScope !== null
-      && entry.pluginId === yieldingBuiltinScope.pluginId
-      && (registrationMeta.get(entry)?.seq ?? 0) > yieldingBuiltinScope.maxSeq
-    ) {
-      return true;
-    }
-    return false;
-  };
+  const shouldKeep = <T extends { readonly id: string; readonly pluginId: string }>(entry: T) =>
+    entry.id !== id;
   const touchedOwners = new Set<string>();
   for (const list of allSlotLists()) {
     for (const entry of list) {
@@ -2006,7 +2182,7 @@ function createExternalHostApi(
     registerCatalog: (pluginId: string, bundles: PluginI18nCatalog) => {
       recordFailedPreActiveOwners();
       if (!isExternalRegistrationAllowed(expectedEpoch)) return () => {};
-      return withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () =>
+      return withStampContext(true, runtimeEpoch, () =>
         registerPluginI18nCatalog(pluginId, bundles),
       );
     },
@@ -2141,7 +2317,7 @@ function createExternalHostApi(
         unregisterCleanup?.();
         unregisterCleanup = null;
       };
-      unregisterCleanup = withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () =>
+      unregisterCleanup = withStampContext(true, runtimeEpoch, () =>
         registerPluginCleanup(pluginId, teardown),
       );
       attachLiveSnapshotSubscription(sub, activeHostContext?.store ?? null);
@@ -2208,7 +2384,7 @@ function createExternalHostApi(
   const wrapExternalRegister = <T>(register: (item: T) => () => void) => (item: T): (() => void) => {
     recordFailedPreActiveOwners();
     if (!isExternalRegistrationAllowed(expectedEpoch)) return () => {};
-    return withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () => register(item));
+    return withStampContext(true, runtimeEpoch, () => register(item));
   };
 
   return {
@@ -2256,121 +2432,6 @@ function createExternalHostApi(
   };
 }
 
-function createBuiltinScopedApi(
-  ctx: ActiveHostContext,
-  entry: BuiltinOfficialExtensionEntry,
-  expectedRuntimeEpoch: number,
-  builtinEpoch: number,
-): DangoFbtPluginApi {
-  const isStale = () =>
-    expectedRuntimeEpoch !== runtimeEpoch
-    || builtinOfficialExtensions.get(entry.id) !== entry;
-  const wrapRegister = <T>(register: (item: T) => () => void) => (item: T): (() => void) => {
-    if (isStale()) return () => {};
-    return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () => register(item));
-  };
-  const scopedI18n: PluginHostI18n = Object.freeze({
-    locale: () => ctx.hostI18n.locale(),
-    t: (key: string, args?: PluginFluentArgs) => ctx.hostI18n.t(key, args),
-    registerCatalog: (pluginId: string, bundles: PluginI18nCatalog) => {
-      if (isStale()) return () => {};
-      return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () =>
-        ctx.hostI18n.registerCatalog(pluginId, bundles),
-      );
-    },
-  });
-  const scopedDevices: PluginHostDevices = Object.freeze({
-    ...ctx.hostDevices,
-    onSnapshot: (
-      pluginId: string,
-      listener: (snapshot: DeviceManagementSnapshot | undefined) => void,
-    ) => {
-      if (isStale()) return () => {};
-      return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () =>
-        ctx.hostDevices.onSnapshot(pluginId, listener),
-      );
-    },
-  });
-  return {
-    get apiVersion() {
-      return PLUGIN_HOST_API_VERSION;
-    },
-    get platform() {
-      return ctx.hostPlatform;
-    },
-    get store() {
-      return ctx.hostStore;
-    },
-    get ui() {
-      return ctx.hostUi;
-    },
-    get i18n() {
-      return scopedI18n;
-    },
-    get devices() {
-      return scopedDevices;
-    },
-    ...(ctx.hostDevTools
-      ? {
-          get devtools() {
-            return ctx.hostDevTools;
-          },
-        }
-      : {}),
-    registerDonglePanel: wrapRegister(registerDonglePanel),
-    registerTrackerPanel: wrapRegister(registerTrackerPanel),
-    registerSettingsPanel: wrapRegister(registerSettingsPanel),
-    registerNavPage: wrapRegister(registerNavPage),
-    registerDevicesWorkspaceTab: wrapRegister(registerDevicesWorkspaceTab),
-    registerReceiverMenuAction: wrapRegister(registerReceiverMenuAction),
-    registerTrackerMenuAction: wrapRegister(registerTrackerMenuAction),
-    registerQuickCommand: wrapRegister(registerQuickCommand),
-    unregister: (id: string) => {
-      if (isStale()) return;
-      unregisterPluginPanel(id);
-    },
-  };
-}
-
-async function activateBuiltinOfficialExtension(
-  entry: BuiltinOfficialExtensionEntry,
-  ctx: ActiveHostContext,
-  expectedEpoch: number,
-): Promise<boolean> {
-  if (activeBuiltins.has(entry.id)) {
-    return true;
-  }
-  const builtinEpoch = ++activationEpochSeq;
-  if (expectedEpoch === runtimeEpoch) {
-    currentActivationEpoch = builtinEpoch;
-  }
-  const inFlight: InFlightBuiltinActivation = {
-    pluginId: entry.id,
-    activationEpoch: builtinEpoch,
-    runtimeEpoch: expectedEpoch,
-  };
-  inFlightBuiltins.add(inFlight);
-  const scopedApi = createBuiltinScopedApi(ctx, entry, expectedEpoch, builtinEpoch);
-  try {
-    const maybeDisposer = await withStampContext(true, false, builtinEpoch, expectedEpoch, () =>
-      entry.activate(scopedApi),
-    );
-    const dispose = typeof maybeDisposer === "function" ? maybeDisposer : null;
-    if (expectedEpoch !== runtimeEpoch || builtinOfficialExtensions.get(entry.id) !== entry) {
-      if (dispose) runCallbacksSafely([dispose]);
-      removeOwnerEntriesByActivationEpoch(entry.id, builtinEpoch);
-      return false;
-    }
-    activeBuiltins.set(entry.id, { entry, activationEpoch: builtinEpoch, dispose });
-    return true;
-  } catch {
-    removeOwnerEntriesByActivationEpoch(entry.id, builtinEpoch);
-    return false;
-  } finally {
-    inFlightBuiltins.delete(inFlight);
-  }
-}
-
 function disposeAllExternalHostedRegistrations(): void {
   const touchedOwners = new Set<string>();
   const isNotExternal = (entry: object): boolean => registrationMeta.get(entry)?.externalHosted !== true;
@@ -2410,15 +2471,7 @@ function disposeAllExternalHostedRegistrations(): void {
 }
 
 function releaseHostExtensionsInternal(): void {
-  const releasedRuntimeEpoch = runtimeEpoch;
   runtimeEpoch += 1;
-  currentActivationEpoch = ++activationEpochSeq;
-  disposeAllActiveBuiltins();
-  for (const pending of Array.from(inFlightBuiltins)) {
-    if (pending.runtimeEpoch === releasedRuntimeEpoch) {
-      removeOwnerEntriesByActivationEpoch(pending.pluginId, pending.activationEpoch);
-    }
-  }
   setActiveHostContext(null);
   activationPromise = null;
   activatedStore = null;
@@ -2426,23 +2479,22 @@ function releaseHostExtensionsInternal(): void {
   activeInstallPreActiveIds = null;
   activeInstallRestoredIds = null;
   activeInstallRuntimeEpoch = null;
-  yieldingBuiltinScope = null;
   lifecycleQueue = Promise.resolve();
   inFlightLifecycleCountSignal.set(0);
 }
 
 /**
  * Activates any NSH extension packages loaded into the runtime and hands them
- * the DangoFBT host API (`2.0`), then activates registered built-in official
- * extensions that are not already active externally. Safe to call repeatedly;
- * shares one activation promise per active `store` instance.
+ * the DangoFBT host API (`2.0`). Safe to call repeatedly; shares one activation
+ * promise per active `store` instance.
  */
 export function activateHostExtensions(
   store: EngineStore,
   options?: ActivateHostExtensionsOptions,
 ): Promise<readonly NshExtensionActivation[]> {
+  const skipExternal = options?.skipExternal === true && activeExtensionsRuntime === Extensions;
   if (activationPromise && activatedStore === store) {
-    if (!options?.skipExternal) {
+    if (!skipExternal) {
       refreshLoadedNshExtensions();
     }
     return activationPromise;
@@ -2451,11 +2503,10 @@ export function activateHostExtensions(
     releaseHostExtensionsInternal();
   }
   activatedStore = store;
-  if (!options?.skipExternal) {
+  if (!skipExternal) {
     refreshLoadedNshExtensions();
   }
   runtimeEpoch += 1;
-  currentActivationEpoch = ++activationEpochSeq;
   const myEpoch = runtimeEpoch;
   const endLifecycle = beginLifecycleTransition(myEpoch);
   const capabilities = getPlatformCapabilities();
@@ -2489,7 +2540,7 @@ export function activateHostExtensions(
   activationPromise = (async () => {
     try {
       let externalResults: NshExtensionActivation[] = [];
-      if (!options?.skipExternal) {
+      if (!skipExternal) {
         try {
           const raw = await activeExtensionsRuntime.activate(externalApi);
           if (myEpoch !== runtimeEpoch) return [];
@@ -2512,19 +2563,9 @@ export function activateHostExtensions(
       }
 
       if (myEpoch !== runtimeEpoch) return [];
-      const installed = options?.skipExternal ? [] : refreshLoadedNshExtensions();
-      const activeExternalIds = new Set(
-        installed
-          .filter((ext) => ext.state === "running" || ext.state === "trial")
-          .map((ext) => ext.id),
-      );
-
-      for (const entry of Array.from(builtinOfficialExtensions.values())) {
-        if (myEpoch !== runtimeEpoch) return [];
-        if (activeExternalIds.has(entry.id)) continue;
-        await activateBuiltinOfficialExtension(entry, ctx, myEpoch);
+      if (!skipExternal) {
+        refreshLoadedNshExtensions();
       }
-
       return externalResults;
     } finally {
       endLifecycle();
@@ -2542,155 +2583,141 @@ export function releaseHostExtensionsForStore(store: EngineStore): void {
   releaseHostExtensionsInternal();
 }
 
+async function installHostExtensionLocked(
+  bytes: Uint8Array,
+  opEpoch: number,
+  options: { readonly source: InstallHostExtensionSource; readonly storage?: StorageLike },
+): Promise<NshExtensionActivation> {
+  assertLifecycleEpoch(opEpoch);
+  const preInstallSeq = registrationSeq;
+  const preRefs = captureOwnerRefsSnapshot();
+  const preActiveIds = new Set(
+    safeListExtensions()
+      .filter((ext) => ext.state === "running" || ext.state === "trial")
+      .map((ext) => ext.id),
+  );
+  const restoredIds = new Set<string>();
+  activeInstallPreSeq = preInstallSeq;
+  activeInstallPreActiveIds = preActiveIds;
+  activeInstallRestoredIds = restoredIds;
+  activeInstallRuntimeEpoch = opEpoch;
+  let raw: ExtensionActivation;
+  try {
+    raw = await activeExtensionsRuntime.install(bytes);
+  } catch (error) {
+    assertLifecycleEpoch(opEpoch);
+    refreshLoadedNshExtensions();
+    throw error;
+  } finally {
+    if (activeInstallRuntimeEpoch === opEpoch) {
+      activeInstallPreSeq = null;
+      activeInstallPreActiveIds = null;
+      activeInstallRestoredIds = null;
+      activeInstallRuntimeEpoch = null;
+    }
+  }
+  assertLifecycleEpoch(opEpoch);
+
+  if (raw.ok) {
+    // Retain only registrations from the newly activated generation (seq > preInstallSeq),
+    // pruning any stale pre-upgrade slots/cleanups if the previous version omitted a disposer.
+    filterOwnerSlotsByMeta(raw.id, (meta) => (meta?.seq ?? 0) > preInstallSeq);
+    pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq);
+    syncScopeSlots(raw.id);
+    const activation: NshExtensionActivation = { id: raw.id, ok: true };
+    upsertActivationResult(activation);
+    refreshLoadedNshExtensions();
+    if (options.source === "manual" && raw.id.startsWith("dev.dangovr.")) {
+      await clearOfficialExtensionUninstalled(raw.id, options.storage);
+    }
+    return activation;
+  }
+
+  const afterList = refreshLoadedNshExtensions();
+  const stillActive = afterList.some(
+    (ext) => ext.id === raw.id && (ext.state === "running" || ext.state === "trial"),
+  );
+  const sawRestoredInvocation = restoredIds.has(raw.id);
+
+  if (!stillActive) {
+    unregisterPluginByOwner(raw.id);
+    upsertActivationResult({
+      id: raw.id,
+      ok: false,
+      error: formatActivationError(raw.error),
+    });
+  } else if (sawRestoredInvocation || ownerHasActivitySince(raw.id, preInstallSeq, preRefs)) {
+    // Failed upgrade where NSH disposed the prior generation, ran the failing candidate,
+    // and then re-activated the previous generation (`restoredPhase === true`).
+    // Retain ONLY the live restored generation — never resurrect disposed pre-install
+    // closures, never let a failing candidate's slots survive, and prune obsolete
+    // pre-upgrade slots even when the restored run registered zero panels.
+    filterOwnerSlotsByMeta(
+      raw.id,
+      (meta) => meta !== undefined && meta.seq > preInstallSeq && meta.restoredPhase,
+    );
+    pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq && meta.restoredPhase);
+    syncScopeSlots(raw.id);
+    // The previous generation is confirmed restored and active again; clear any
+    // earlier failed activation status (e.g. from a prior failed uninstall).
+    upsertActivationResult({ id: raw.id, ok: true });
+  }
+  // Otherwise NSH rejected the replacement before disposing or running anything (e.g.
+  // module import/export validation failed with `kept_previous = true`): leave the
+  // untouched working generation intact.
+
+  throw toActivationError(raw.error, raw.id);
+}
+
 /**
  * Hot-installs or hot-upgrades a signed `.nshpkg` extension package via NSH `0.11.1`
  * without restarting the app. Ensures `activateHostExtensions()` has run first,
- * yields any built-in official fallback for `raw.id`, prunes stale pre-upgrade slots
- * if an old version omitted cleanup, and rolls back / restores built-in fallbacks
- * when activation fails.
+ * prunes stale pre-upgrade slots if an old version omitted cleanup, clears any
+ * explicit-uninstall marker for `dev.dangovr.*` extensions on manual install success,
+ * and cleans up or preserves restored generations when activation fails.
  */
 export async function installHostExtension(
   bytes: Uint8Array,
   store?: EngineStore,
+  options?: InstallHostExtensionOptions,
 ): Promise<NshExtensionActivation> {
-  let opEpoch: number;
-  let initPromise: Promise<readonly NshExtensionActivation[]>;
-  if (!activationPromise) {
-    const resolvedStore = store ?? activatedStore;
-    if (!resolvedStore) {
-      throw new Error("Host extensions must be activated before installing an extension.");
-    }
-    initPromise = activateHostExtensions(resolvedStore);
-    opEpoch = runtimeEpoch;
-  } else {
-    opEpoch = runtimeEpoch;
-    initPromise = activationPromise;
-  }
-
-  const endLifecycle = beginLifecycleTransition(opEpoch);
+  const source: InstallHostExtensionSource = options?.source ?? "manual";
+  const endUserMutation = source !== "bundled" ? beginUserExtensionLifecycleMutation() : null;
   try {
-    await initPromise;
-    assertLifecycleEpoch(opEpoch);
-
-    return await enqueueLifecycle(async () => {
-      assertLifecycleEpoch(opEpoch);
-      const preInstallSeq = registrationSeq;
-      const preRefs = captureOwnerRefsSnapshot();
-      const preActiveIds = new Set(
-        safeListExtensions()
-          .filter((ext) => ext.state === "running" || ext.state === "trial")
-          .map((ext) => ext.id),
-      );
-      const restoredIds = new Set<string>();
-      activeInstallPreSeq = preInstallSeq;
-      activeInstallPreActiveIds = preActiveIds;
-      activeInstallRestoredIds = restoredIds;
-      activeInstallRuntimeEpoch = opEpoch;
-      let raw: ExtensionActivation;
-      try {
-        raw = await activeExtensionsRuntime.install(bytes);
-      } catch (error) {
-        assertLifecycleEpoch(opEpoch);
-        refreshLoadedNshExtensions();
-        throw error;
-      } finally {
-        if (activeInstallRuntimeEpoch === opEpoch) {
-          activeInstallPreSeq = null;
-          activeInstallPreActiveIds = null;
-          activeInstallRestoredIds = null;
-          activeInstallRuntimeEpoch = null;
-        }
+    let opEpoch: number;
+    let initPromise: Promise<readonly NshExtensionActivation[]>;
+    if (!activationPromise) {
+      const resolvedStore = store ?? activatedStore;
+      if (!resolvedStore) {
+        throw new Error("Host extensions must be activated before installing an extension.");
       }
+      initPromise = activateHostExtensions(resolvedStore);
+      opEpoch = runtimeEpoch;
+    } else {
+      opEpoch = runtimeEpoch;
+      initPromise = activationPromise;
+    }
+
+    const endLifecycle = beginLifecycleTransition(opEpoch);
+    try {
+      await initPromise;
       assertLifecycleEpoch(opEpoch);
 
-      if (raw.ok) {
-        const yieldedBuiltin = activeBuiltins.get(raw.id);
-        if (yieldedBuiltin) {
-          activeBuiltins.delete(raw.id);
-          if (yieldedBuiltin.dispose) {
-            yieldingBuiltinScope = { pluginId: raw.id, maxSeq: preInstallSeq };
-            try {
-              runCallbacksSafely([yieldedBuiltin.dispose]);
-            } finally {
-              yieldingBuiltinScope = null;
-            }
-          }
-        }
-        // Retain only registrations from the newly activated generation (seq > preInstallSeq),
-        // pruning any stale pre-upgrade slots/cleanups if the previous version omitted a disposer.
-        filterOwnerSlotsByMeta(raw.id, (meta) => (meta?.seq ?? 0) > preInstallSeq);
-        pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq);
-        syncScopeSlots(raw.id);
-        const activation: NshExtensionActivation = { id: raw.id, ok: true };
-        upsertActivationResult(activation);
-        refreshLoadedNshExtensions();
-        return activation;
-      }
-
-      const afterList = refreshLoadedNshExtensions();
-      const stillActive = afterList.some(
-        (ext) => ext.id === raw.id && (ext.state === "running" || ext.state === "trial"),
+      return await enqueueLifecycle(() =>
+        installHostExtensionLocked(bytes, opEpoch, { source, storage: options?.storage }),
       );
-      const sawRestoredInvocation = restoredIds.has(raw.id);
-
-      if (!stillActive) {
-        disposeActiveBuiltin(raw.id);
-        unregisterPluginByOwner(raw.id);
-        upsertActivationResult({
-          id: raw.id,
-          ok: false,
-          error: formatActivationError(raw.error),
-        });
-        const builtinEntry = builtinOfficialExtensions.get(raw.id);
-        if (builtinEntry && activeHostContext) {
-          await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
-          assertLifecycleEpoch(opEpoch);
-        }
-      } else if (sawRestoredInvocation || ownerHasActivitySince(raw.id, preInstallSeq, preRefs)) {
-        const yieldedBuiltin = activeBuiltins.get(raw.id);
-        if (yieldedBuiltin) {
-          activeBuiltins.delete(raw.id);
-          if (yieldedBuiltin.dispose) {
-            yieldingBuiltinScope = { pluginId: raw.id, maxSeq: preInstallSeq };
-            try {
-              runCallbacksSafely([yieldedBuiltin.dispose]);
-            } finally {
-              yieldingBuiltinScope = null;
-            }
-          }
-        }
-        // Failed upgrade where NSH disposed the prior generation, ran the failing candidate,
-        // and then re-activated the previous generation (`restoredPhase === true`).
-        // Retain ONLY the live restored generation — never resurrect disposed pre-install
-        // closures, never let a failing candidate's slots survive, and prune obsolete
-        // pre-upgrade slots even when the restored run registered zero panels.
-        filterOwnerSlotsByMeta(
-          raw.id,
-          (meta) => meta !== undefined && meta.seq > preInstallSeq && meta.restoredPhase,
-        );
-        pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq && meta.restoredPhase);
-        syncScopeSlots(raw.id);
-        // The previous generation is confirmed restored and active again; clear any
-        // earlier failed activation status (e.g. from a prior failed uninstall).
-        upsertActivationResult({ id: raw.id, ok: true });
-      }
-      // Otherwise NSH rejected the replacement before disposing or running anything (e.g.
-      // module import/export validation failed with `kept_previous = true`): leave the
-      // untouched working generation intact.
-
-      throw toActivationError(raw.error, raw.id);
-    });
+    } finally {
+      endLifecycle();
+    }
   } finally {
-    endLifecycle();
+    endUserMutation?.();
   }
 }
 
 /**
  * Hot-uninstalls an extension via NSH `0.11.1` without restarting the app.
  * Always runs `unregisterPluginByOwner(id)` afterward so even extensions that
- * omit a cleanup disposer leave zero orphan nav pages, panels, or callbacks,
- * and restores any registered built-in official fallback once `id` is removed
- * from `Extensions.list()`.
+ * omit a cleanup disposer leave zero orphan nav pages, panels, or callbacks.
  *
  * NSH `0.11.1` runs the plugin's disposer before attempting filesystem removal
  * and does not reactivate the plugin if filesystem removal fails; when `id`
@@ -2699,58 +2726,324 @@ export async function installHostExtension(
  * marks the extension as Failed rather than Running with missing UI.
  */
 export async function uninstallHostExtension(id: string): Promise<void> {
-  const opEpoch = runtimeEpoch;
-  const pendingActivation = activationPromise;
-  const endLifecycle = beginLifecycleTransition(opEpoch);
+  const endUserMutation = beginUserExtensionLifecycleMutation();
   try {
-    if (pendingActivation) {
-      await pendingActivation;
-      assertLifecycleEpoch(opEpoch);
+    const opEpoch = runtimeEpoch;
+    const pendingActivation = activationPromise;
+    const endLifecycle = beginLifecycleTransition(opEpoch);
+    try {
+      if (pendingActivation) {
+        await pendingActivation;
+        assertLifecycleEpoch(opEpoch);
+      }
+
+      await enqueueLifecycle(async () => {
+        assertLifecycleEpoch(opEpoch);
+        try {
+          await activeExtensionsRuntime.uninstall(id);
+        } catch (error) {
+          assertLifecycleEpoch(opEpoch);
+          const after = refreshLoadedNshExtensions();
+          unregisterPluginByOwner(id);
+          if (after.some((ext) => ext.id === id)) {
+            upsertActivationResult({
+              id,
+              ok: false,
+              error: formatActivationError(error) || `Failed to uninstall extension "${id}".`,
+            });
+          } else {
+            removeActivationResult(id);
+          }
+          throw error;
+        }
+
+        assertLifecycleEpoch(opEpoch);
+        unregisterPluginByOwner(id);
+        removeActivationResult(id);
+        refreshLoadedNshExtensions();
+      });
+    } finally {
+      endLifecycle();
+    }
+  } finally {
+    endUserMutation();
+  }
+}
+
+async function readDisabledIdSet(
+  listDisabledExtensions?: () => Promise<readonly { readonly id: string }[]>,
+): Promise<ReadonlySet<string> | null> {
+  const disabledIds = new Set<string>();
+  if (!listDisabledExtensions) return disabledIds;
+  try {
+    const disabled = await listDisabledExtensions();
+    if (Array.isArray(disabled)) {
+      for (const entry of disabled) {
+        if (entry && typeof entry.id === "string" && entry.id.length > 0) {
+          disabledIds.add(entry.id);
+        }
+      }
+    }
+    return disabledIds;
+  } catch (error) {
+    console.warn(
+      "Bundled extension preinstall aborted: failed to list disabled extensions:",
+      error,
+    );
+    return null;
+  }
+}
+
+/**
+ * Preinstalls or upgrades official `dev.dangovr.*` bundled `.nshpkg` packages on launch
+ * while honoring disabled extensions, explicit user uninstalls, previously preinstalled
+ * builds, and concurrent user lifecycle mutations.
+ */
+export async function preinstallBundledExtensions(
+  store: EngineStore,
+  deps: PreinstallBundledExtensionsDeps,
+): Promise<PreinstallBundledExtensionsResult> {
+  const installedIds: string[] = [];
+  const skippedIds: string[] = [];
+  const failed: Array<{ id: string; error: string }> = [];
+
+  let opEpoch: number;
+  try {
+    if (!activationPromise || activatedStore !== store) {
+      const init = activateHostExtensions(store);
+      opEpoch = runtimeEpoch;
+      await init;
+    } else {
+      opEpoch = runtimeEpoch;
+      await activationPromise;
+    }
+  } catch (error) {
+    console.warn("Bundled extension preinstall skipped: host activation failed:", error);
+    return { installedIds, skippedIds, failed };
+  }
+  if (opEpoch !== runtimeEpoch) {
+    return { installedIds, skippedIds, failed };
+  }
+
+  let bundled: readonly BundledExtensionEntry[];
+  try {
+    bundled = await deps.listBundledExtensions();
+  } catch (error) {
+    console.warn("Bundled extension preinstall aborted: failed to list bundled extensions:", error);
+    return { installedIds, skippedIds, failed };
+  }
+  if (opEpoch !== runtimeEpoch) {
+    return { installedIds, skippedIds, failed };
+  }
+
+  const disabledIds = await readDisabledIdSet(deps.listDisabledExtensions);
+  if (!disabledIds || opEpoch !== runtimeEpoch) {
+    return { installedIds, skippedIds, failed };
+  }
+
+  refreshLoadedNshExtensions();
+  const preinstalledBuildsRes = await readPreinstalledExtensionBuildsResult(deps.storage);
+  if (!preinstalledBuildsRes.ok) {
+    console.warn(
+      "Bundled extension preinstall aborted: failed to read preinstalled extension builds:",
+      preinstalledBuildsRes.error,
+    );
+    return { installedIds, skippedIds, failed };
+  }
+  const uninstalledOfficialRes = await readUninstalledOfficialExtensionsResult(deps.storage);
+  if (!uninstalledOfficialRes.ok) {
+    console.warn(
+      "Bundled extension preinstall aborted: failed to read uninstalled official extensions:",
+      uninstalledOfficialRes.error,
+    );
+    return { installedIds, skippedIds, failed };
+  }
+  if (opEpoch !== runtimeEpoch) {
+    return { installedIds, skippedIds, failed };
+  }
+
+  const preinstalledBuilds = { ...preinstalledBuildsRes.value };
+  const uninstalledOfficial = new Set(uninstalledOfficialRes.value);
+
+  if (!Array.isArray(bundled) || bundled.length === 0) {
+    return { installedIds, skippedIds, failed };
+  }
+
+  for (const entry of bundled) {
+    if (opEpoch !== runtimeEpoch) break;
+    if (
+      !entry
+      || typeof entry.id !== "string"
+      || !entry.id.startsWith("dev.dangovr.")
+      || typeof entry.build !== "number"
+      || !Number.isInteger(entry.build)
+      || entry.build < 1
+    ) {
+      if (entry && typeof entry.id === "string" && entry.id.length > 0) {
+        skippedIds.push(entry.id);
+      }
+      continue;
     }
 
-    await enqueueLifecycle(async () => {
-      assertLifecycleEpoch(opEpoch);
-      try {
-        await activeExtensionsRuntime.uninstall(id);
-      } catch (error) {
-        assertLifecycleEpoch(opEpoch);
-        const after = refreshLoadedNshExtensions();
-        disposeActiveBuiltin(id);
-        unregisterPluginByOwner(id);
-        if (after.some((ext) => ext.id === id)) {
-          upsertActivationResult({
-            id,
-            ok: false,
-            error: formatActivationError(error) || `Failed to uninstall extension "${id}".`,
-          });
-        } else {
-          removeActivationResult(id);
-        }
-        const builtinEntry = builtinOfficialExtensions.get(id);
-        if (builtinEntry && activeHostContext) {
-          await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
-          assertLifecycleEpoch(opEpoch);
-        }
-        throw error;
-      }
+    if (disabledIds.has(entry.id)) {
+      skippedIds.push(entry.id);
+      continue;
+    }
 
-      assertLifecycleEpoch(opEpoch);
-      disposeActiveBuiltin(id);
-      unregisterPluginByOwner(id);
-      removeActivationResult(id);
-      const after = refreshLoadedNshExtensions();
-      const hasFunctioningExternal = after.some(
-        (ext) => ext.id === id && (ext.state === "running" || ext.state === "trial"),
-      );
-      const builtinEntry = builtinOfficialExtensions.get(id);
-      if (builtinEntry && activeHostContext && !hasFunctioningExternal) {
-        await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
-        assertLifecycleEpoch(opEpoch);
+    const installed = installedExtensions().find((ext) => ext.id === entry.id);
+    const prevPreinstalledBuild = preinstalledBuilds[entry.id] ?? 0;
+
+    if (installed && installed.build >= entry.build) {
+      if (installed.state === "running") {
+        const nextBuild = Math.max(prevPreinstalledBuild, entry.build);
+        if (nextBuild !== prevPreinstalledBuild) {
+          preinstalledBuilds[entry.id] = nextBuild;
+          const writeRes = await writePreinstalledExtensionBuilds(preinstalledBuilds, deps.storage);
+          if (!writeRes.ok) {
+            console.warn(
+              `Failed to persist preinstalled build for "${entry.id}":`,
+              writeRes.error,
+            );
+          }
+        }
       }
-    });
-  } finally {
-    endLifecycle();
+      skippedIds.push(entry.id);
+      continue;
+    }
+
+    if (!installed && (uninstalledOfficial.has(entry.id) || prevPreinstalledBuild >= entry.build)) {
+      skippedIds.push(entry.id);
+      continue;
+    }
+
+    if (activeUserLifecycleMutations > 0) {
+      skippedIds.push(entry.id);
+      continue;
+    }
+    const preReadMutationSeq = userLifecycleMutationSeq;
+
+    let bytes: Uint8Array;
+    try {
+      bytes = await deps.readBundledExtensionBytes(entry.id);
+    } catch (error) {
+      if (opEpoch !== runtimeEpoch) break;
+      const message = formatActivationError(error);
+      console.warn(`Failed to preinstall bundled extension "${entry.id}":`, error);
+      failed.push({ id: entry.id, error: message });
+      continue;
+    }
+    if (opEpoch !== runtimeEpoch) break;
+
+    const endLifecycle = beginLifecycleTransition(opEpoch);
+    let outcome: "installed" | "skipped" | "aborted" | "failed" = "skipped";
+    try {
+      outcome = await enqueueLifecycle(async (): Promise<"installed" | "skipped" | "aborted" | "failed"> => {
+        if (opEpoch !== runtimeEpoch) return "aborted";
+        if (userLifecycleMutationSeq !== preReadMutationSeq || activeUserLifecycleMutations > 0) {
+          return "skipped";
+        }
+
+        const liveDisabledIds = await readDisabledIdSet(deps.listDisabledExtensions);
+        if (!liveDisabledIds || opEpoch !== runtimeEpoch) return "aborted";
+        if (userLifecycleMutationSeq !== preReadMutationSeq || activeUserLifecycleMutations > 0) {
+          return "skipped";
+        }
+        if (liveDisabledIds.has(entry.id)) {
+          return "skipped";
+        }
+
+        const liveBuildsRes = await readPreinstalledExtensionBuildsResult(deps.storage);
+        if (!liveBuildsRes.ok) {
+          console.warn(
+            "Bundled extension preinstall aborted before install: failed to read preinstalled extension builds:",
+            liveBuildsRes.error,
+          );
+          return "aborted";
+        }
+        const liveUninstalledRes = await readUninstalledOfficialExtensionsResult(deps.storage);
+        if (!liveUninstalledRes.ok) {
+          console.warn(
+            "Bundled extension preinstall aborted before install: failed to read uninstalled official extensions:",
+            liveUninstalledRes.error,
+          );
+          return "aborted";
+        }
+        if (opEpoch !== runtimeEpoch) return "aborted";
+        if (userLifecycleMutationSeq !== preReadMutationSeq || activeUserLifecycleMutations > 0) {
+          return "skipped";
+        }
+
+        const liveInstalled = refreshLoadedNshExtensions().find((ext) => ext.id === entry.id);
+        const liveBuilds = { ...liveBuildsRes.value };
+        const livePrevBuild = liveBuilds[entry.id] ?? 0;
+        if (liveInstalled && liveInstalled.build >= entry.build) {
+          if (liveInstalled.state === "running") {
+            const nextBuild = Math.max(livePrevBuild, entry.build);
+            if (nextBuild !== livePrevBuild) {
+              liveBuilds[entry.id] = nextBuild;
+              preinstalledBuilds[entry.id] = nextBuild;
+              const writeRes = await writePreinstalledExtensionBuilds(liveBuilds, deps.storage);
+              if (!writeRes.ok) {
+                console.warn(
+                  `Failed to persist preinstalled build for "${entry.id}":`,
+                  writeRes.error,
+                );
+              }
+            }
+          }
+          return "skipped";
+        }
+        if (
+          !liveInstalled
+          && (liveUninstalledRes.value.includes(entry.id) || livePrevBuild >= entry.build)
+        ) {
+          return "skipped";
+        }
+
+        try {
+          const res = await installHostExtensionLocked(bytes, opEpoch, {
+            source: "bundled",
+            storage: deps.storage,
+          });
+          if (opEpoch !== runtimeEpoch) return "aborted";
+          if (!res.ok) {
+            const message = res.error || `Extension "${entry.id}" failed to activate.`;
+            console.warn(`Failed to preinstall bundled extension "${entry.id}": ${message}`);
+            failed.push({ id: entry.id, error: message });
+            return "failed";
+          }
+          const nextBuild = Math.max(livePrevBuild, entry.build);
+          liveBuilds[entry.id] = nextBuild;
+          preinstalledBuilds[entry.id] = nextBuild;
+          const writeRes = await writePreinstalledExtensionBuilds(liveBuilds, deps.storage);
+          if (!writeRes.ok) {
+            console.warn(
+              `Failed to persist preinstalled build for "${entry.id}":`,
+              writeRes.error,
+            );
+          }
+          return "installed";
+        } catch (error) {
+          if (opEpoch !== runtimeEpoch) return "aborted";
+          const message = formatActivationError(error);
+          console.warn(`Failed to preinstall bundled extension "${entry.id}":`, error);
+          failed.push({ id: entry.id, error: message });
+          return "failed";
+        }
+      });
+    } finally {
+      endLifecycle();
+    }
+
+    if (outcome === "aborted") break;
+    if (outcome === "installed") {
+      installedIds.push(entry.id);
+    } else if (outcome === "skipped") {
+      skippedIds.push(entry.id);
+    }
   }
+
+  return { installedIds, skippedIds, failed };
 }
 
 /** Injects a custom confirmation handler for Tier B/C destructive device actions (unit tests only). */
@@ -2765,11 +3058,12 @@ export function setExtensionsRuntimeForTest(runtime: HostExtensionsRuntime | nul
   activeExtensionsRuntime = runtime ?? Extensions;
   deviceActionConfirmHandler = null;
   lifecycleQueue = Promise.resolve();
+  userLifecycleMutationSeq = 0;
+  activeUserLifecycleMutations = 0;
   registrationSeq = 0;
   i18nOwnerSeq = 0;
   i18nOwnerOrder.clear();
   officialPluginIds.clear();
-  for (const id of DEFAULT_OFFICIAL_PLUGIN_IDS) officialPluginIds.add(id);
   vendorPluginNamespaces.clear();
   installedExtensionsSignal.set([]);
   activationResultsSignal.set([]);

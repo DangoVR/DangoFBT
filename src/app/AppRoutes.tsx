@@ -2,6 +2,7 @@ import { ErrorBoundary, Scroll, Text, View, type JSX } from "nsh";
 import type { StartupFailure } from "../bridge/createNativeBridge";
 import { Viewport3D } from "../components/Viewport3D";
 import { defaultHomeLayout } from "../lib/platformCapabilities";
+import { findVisibleDevicesWorkspaceTab } from "../lib/plugins";
 import type { CalibrationPreview3DProps } from "../lib/pluginUi";
 import type { EngineStore } from "../store";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "../pages/charts";
@@ -315,7 +316,7 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         onOpenWifiConnect={() => router.navigate("/onboarding/connect-trackers", { alonePage: true })}
         onOpenRemoteReceivers={() => router.navigate("/settings/remote-receivers")}
         onOpenConsole={capabilities.desktopSerialAndFlash ? () => router.navigate("/settings/serial") : undefined}
-        onStartCalibrationFor={openCalibrationFor}
+        onStartCalibrationFor={findVisibleDevicesWorkspaceTab("calibration") ? openCalibrationFor : undefined}
         onOpenFirmwareFor={openFirmwareFor}
         renderFirmware={() => (
           <FirmwareTab
@@ -373,7 +374,7 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         router={router}
         source={trackerDetailSource}
         deviceMgmt={store.deviceMgmt}
-        onOpenCalibration={store.deviceMgmt ? openCalibrationFor : undefined}
+        onOpenCalibration={store.deviceMgmt && findVisibleDevicesWorkspaceTab("calibration") ? openCalibrationFor : undefined}
         onOpenFirmware={store.deviceMgmt ? openFirmwareFor : undefined}
         charts={TrackerDiagnosticScopes}
         dateFormat={() => settings?.values?.()?.dateFormat}

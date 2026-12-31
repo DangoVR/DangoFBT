@@ -1,7 +1,8 @@
 import { cleanup, host, mount, nativeModule, signal, Storage, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
-import { activateSlimeNrfDevTools, activateSlimeNrfManager } from "../../lib/builtinExtensions";
+import activateSlimeNrfDevTools from "../../../extensions/slimenrf-devtools/index";
+import activateSlimeNrfManager from "../../../extensions/slimenrf-manager/index";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import {
   createPluginHostDevices,
@@ -13,6 +14,7 @@ import {
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
+  registerOfficialPluginId,
   registerQuickCommand,
   registerReceiverMenuAction,
   registerSettingsPanel,
@@ -296,11 +298,23 @@ function Fixture() {
     registerQuickCommand,
     unregister: unregisterPluginPanel,
   };
-  const disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+  const disposeSlimeNrfOfficial = registerOfficialPluginId("dev.dangovr.slimenrf");
+  const disposeDevToolsOfficial = registerOfficialPluginId("dev.dangovr.slimenrf.devtools");
+  let disposeSlimeNrf: (() => void) | null = activateSlimeNrfManager(pluginHost);
   const disposeDevTools = activateSlimeNrfDevTools(pluginHost);
+  cleanup(host.on<boolean>("slimeNrfEnabled", (enabled) => {
+    if (!enabled && disposeSlimeNrf) {
+      disposeSlimeNrf();
+      disposeSlimeNrf = null;
+    } else if (enabled && !disposeSlimeNrf) {
+      disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+    }
+  }));
   cleanup(() => {
     disposeDevTools();
-    disposeSlimeNrf();
+    disposeSlimeNrf?.();
+    disposeDevToolsOfficial();
+    disposeSlimeNrfOfficial();
   });
   return (
     <If when={visible()}>
@@ -1687,5 +1701,41 @@ if (host.params.devicesFixture) {
     await app.waitFor("id:devices-channel-RX42");
     expect(app.shows("id:devices-channel-panel")).toBe(false);
     expect(app.shows("id:devices-channel-badge-RX42")).toBe(true);
+  });
+
+  test("Overview gates wired and paired calibration buttons reactively on calibration extension tab availability", async () => {
+    const app = await workspace();
+    const withWired: DeviceManagementSnapshot = {
+      ...inventory,
+      untrackedDevices: [
+        {
+          wiredUsbTracker: {
+            identity: "USB-CAL",
+            portId: "usb",
+            portGen: 1,
+            capabilities: {
+              ...tracker.capabilities,
+              family: "slimeNrfUsbDirect",
+              link: { directUsb: { portId: "usb" } },
+            },
+          },
+        },
+      ],
+    };
+    await app.host.send("snapshot", withWired);
+    await app.waitFor("id:devices-calibrate-USB-CAL");
+
+    // Disable SlimeNRF extension: calibration tab disappears along with wired & paired calibrate actions.
+    await app.host.send("slimeNrfEnabled", false);
+    await app.waitUntil(() => !app.shows("id:devices-calibrate-USB-CAL"));
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+    expect(app.shows(`id:devices-calibrate-${paired.persistentId}`)).toBe(false);
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+
+    // Re-enable SlimeNRF extension: calibration actions reappear reactively.
+    await app.host.send("slimeNrfEnabled", true);
+    await app.waitFor("id:devices-calibrate-USB-CAL");
+    await app.press(`id:devices-paired-more-${paired.persistentId}`);
+    await app.waitFor(`id:devices-calibrate-${paired.persistentId}`);
   });
 }

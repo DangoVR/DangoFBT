@@ -1,7 +1,13 @@
+import { signal, View } from "nsh";
 import { NativeI18n } from "dangofbt-native";
 import { expect, test } from "nsh/test";
 import { getPlatformCapabilities } from "../lib/platformCapabilities";
-import { quickCommandPluginEntries, registerQuickCommand, unregisterPluginByOwner } from "../lib/plugins";
+import {
+  quickCommandPluginEntries,
+  registerDevicesWorkspaceTab,
+  registerQuickCommand,
+  unregisterPluginByOwner,
+} from "../lib/plugins";
 import {
   buildPluginQuickCommandIndex,
   buildSearchDestinationsIndex,
@@ -69,27 +75,50 @@ test("QuickSearch opens mocap controls before pages that only mention VMC", () =
 });
 
 test("QuickSearch matches device aliases independently of the display language", () => {
-  const destinations = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
-  const cases = [
-    ["/devices", "pairing", "receiver", "channel", "RSSI scan"],
-    ["/devices/calibration", "ZRO", "accel", "gyro sensitivity", "magnetometer", "T-Cal"],
-    ["/devices/firmware", "ESB OTA", "UF2", "OpenDFU", "bootloader"],
-    ["/devices/dev-tools", ".hidlog", ".slimecap", "VQF replay"],
-  ] as const;
+  const owner = "test.qs.aliases";
+  registerDevicesWorkspaceTab({
+    id: `${owner}.calibration`,
+    pluginId: owner,
+    value: "calibration",
+    label: "Calibration",
+    render: () => <View />,
+  });
+  registerDevicesWorkspaceTab({
+    id: `${owner}.dev-tools`,
+    pluginId: owner,
+    value: "dev-tools",
+    label: "Dev Tools",
+    render: () => <View />,
+  });
+  try {
+    const destinations = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
+    const cases = [
+      ["/devices", "pairing", "receiver", "channel", "RSSI scan"],
+      ["/devices/calibration", "ZRO", "accel", "gyro sensitivity", "magnetometer", "T-Cal"],
+      ["/devices/firmware", "ESB OTA", "UF2", "OpenDFU", "bootloader"],
+      ["/devices/dev-tools", ".hidlog", ".slimecap", "VQF replay"],
+    ] as const;
 
-  for (const locale of ["en", "zh-Hans"]) {
-    const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format(locale, key));
-    for (const [route, ...queries] of cases) {
-      for (const query of queries) {
-        expect(filterIndexedDestinations(indexed, query).some((hit) => hit.route === route)).toBe(true);
+    for (const locale of ["en", "zh-Hans"]) {
+      const indexed = buildSearchDestinationsIndex(destinations, (key) => NativeI18n.format(locale, key));
+      for (const [route, ...queries] of cases) {
+        for (const query of queries) {
+          expect(filterIndexedDestinations(indexed, query).some((hit) => hit.route === route)).toBe(true);
+        }
       }
     }
+  } finally {
+    unregisterPluginByOwner(owner);
   }
 });
 
-test("QuickSearch gates device tools by mode and platform even for custom destinations", () => {
-  const overrides = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
+test("QuickSearch gates device tools by extension tab availability, mode, and platform even for custom destinations", () => {
+  const owner = "test.qs.gating";
+  const calVisible = signal(true);
+  const devVisible = signal(true);
   expect(SETTINGS_SEARCH_DESTINATIONS.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+  expect(SETTINGS_SEARCH_DESTINATIONS.some((entry) => entry.route === "/devices/calibration")).toBe(false);
+
   const platforms = [
     getPlatformCapabilities("windows", "desktop"),
     getPlatformCapabilities("linux", "desktop"),
@@ -97,20 +126,58 @@ test("QuickSearch gates device tools by mode and platform even for custom destin
     getPlatformCapabilities("android", "phone"),
     getPlatformCapabilities("ios", "pad"),
   ];
+
+  // Without extension-provided tabs, neither /devices/calibration nor /devices/dev-tools is advertised.
   for (const caps of platforms) {
-    const desktop = !caps.isMobile;
-    const defaults = getSettingsSearchDestinations(caps);
-    for (const route of ["/devices", "/devices/calibration", "/devices/firmware", "/firmware-update"]) {
-      expect(defaults.filter((entry) => entry.route === route).length).toBe(1);
+    const withoutTabs = getSettingsSearchDestinations(caps, true);
+    expect(withoutTabs.some((entry) => entry.route === "/devices/calibration")).toBe(false);
+    expect(withoutTabs.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+  }
+
+  registerDevicesWorkspaceTab({
+    id: `${owner}.calibration`,
+    pluginId: owner,
+    value: "calibration",
+    label: "Calibration",
+    visible: () => calVisible(),
+    render: () => <View />,
+  });
+  registerDevicesWorkspaceTab({
+    id: `${owner}.dev-tools`,
+    pluginId: owner,
+    value: "dev-tools",
+    label: "Dev Tools",
+    visible: () => devVisible(),
+    render: () => <View />,
+  });
+
+  try {
+    const overrides = getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true);
+    for (const caps of platforms) {
+      const desktop = !caps.isMobile;
+      const defaults = getSettingsSearchDestinations(caps);
+      for (const route of ["/devices", "/devices/calibration", "/devices/firmware", "/firmware-update"]) {
+        expect(defaults.filter((entry) => entry.route === route).length).toBe(1);
+      }
+      expect(defaults.filter((entry) => entry.route === "/settings/firmware-tool").length).toBe(desktop ? 1 : 0);
+      for (const source of [undefined, overrides]) {
+        const disabled = getSettingsSearchDestinations(caps, undefined, source);
+        const enabled = getSettingsSearchDestinations(caps, true, source);
+        expect(disabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+        expect(enabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(desktop);
+        expect(enabled.some((entry) => entry.route === "/settings/firmware-tool")).toBe(desktop || source !== undefined);
+      }
     }
-    expect(defaults.filter((entry) => entry.route === "/settings/firmware-tool").length).toBe(desktop ? 1 : 0);
-    for (const source of [undefined, overrides]) {
-      const disabled = getSettingsSearchDestinations(caps, undefined, source);
-      const enabled = getSettingsSearchDestinations(caps, true, source);
-      expect(disabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
-      expect(enabled.some((entry) => entry.route === "/devices/dev-tools")).toBe(desktop);
-      expect(enabled.some((entry) => entry.route === "/settings/firmware-tool")).toBe(desktop || source !== undefined);
-    }
+
+    // Hiding either tab dynamically removes its destination from QuickSearch.
+    const desktopCaps = getPlatformCapabilities("windows", "desktop");
+    calVisible.set(false);
+    expect(getSettingsSearchDestinations(desktopCaps, true).some((entry) => entry.route === "/devices/calibration")).toBe(false);
+    expect(getSettingsSearchDestinations(desktopCaps, true).some((entry) => entry.route === "/devices/dev-tools")).toBe(true);
+    devVisible.set(false);
+    expect(getSettingsSearchDestinations(desktopCaps, true).some((entry) => entry.route === "/devices/dev-tools")).toBe(false);
+  } finally {
+    unregisterPluginByOwner(owner);
   }
 });
 
@@ -163,33 +230,52 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
 });
 
 test("every FTL key referenced by QuickSearch destinations resolves cleanly in en catalog", () => {
-  const allDestinations = [
-    ...SETTINGS_SEARCH_DESTINATIONS,
-    ...getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true),
-    ...getSettingsSearchDestinations(getPlatformCapabilities("android", "phone")),
-    ...getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad")),
-  ];
-  const keys = new Set<string>();
-  for (const destination of allDestinations) {
-    keys.add(destination.titleKey);
-    keys.add(destination.descriptionKey);
-    if (destination.highlightKey) keys.add(destination.highlightKey);
-    for (const kw of destination.keywordKeys ?? []) keys.add(kw);
-  }
-
-  const missing: string[] = [];
-  const unresolvedVars: string[] = [];
-  for (const key of keys) {
-    const formatted = NativeI18n.format("en", key);
-    if (formatted === key || formatted.trim().length === 0) {
-      missing.push(key);
-    } else if (/\{\s*\$/.test(formatted)) {
-      unresolvedVars.push(`${key} => ${formatted}`);
+  const owner = "test.qs.ftl";
+  registerDevicesWorkspaceTab({
+    id: `${owner}.calibration`,
+    pluginId: owner,
+    value: "calibration",
+    label: "Calibration",
+    render: () => <View />,
+  });
+  registerDevicesWorkspaceTab({
+    id: `${owner}.dev-tools`,
+    pluginId: owner,
+    value: "dev-tools",
+    label: "Dev Tools",
+    render: () => <View />,
+  });
+  try {
+    const allDestinations = [
+      ...SETTINGS_SEARCH_DESTINATIONS,
+      ...getSettingsSearchDestinations(getPlatformCapabilities("windows", "desktop"), true),
+      ...getSettingsSearchDestinations(getPlatformCapabilities("android", "phone")),
+      ...getSettingsSearchDestinations(getPlatformCapabilities("ios", "pad")),
+    ];
+    const keys = new Set<string>();
+    for (const destination of allDestinations) {
+      keys.add(destination.titleKey);
+      keys.add(destination.descriptionKey);
+      if (destination.highlightKey) keys.add(destination.highlightKey);
+      for (const kw of destination.keywordKeys ?? []) keys.add(kw);
     }
-  }
 
-  expect(unresolvedVars).toEqual([]);
-  expect(missing).toEqual([]);
+    const missing: string[] = [];
+    const unresolvedVars: string[] = [];
+    for (const key of keys) {
+      const formatted = NativeI18n.format("en", key);
+      if (formatted === key || formatted.trim().length === 0) {
+        missing.push(key);
+      } else if (/\{\s*\$/.test(formatted)) {
+        unresolvedVars.push(`${key} => ${formatted}`);
+      }
+    }
+
+    expect(unresolvedVars).toEqual([]);
+    expect(missing).toEqual([]);
+  } finally {
+    unregisterPluginByOwner(owner);
+  }
 });
 
 test("QuickSearch indexes visible plugin quick commands, filters hidden/throwing ones, and matches keywords", () => {

@@ -4,6 +4,7 @@ import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/pla
 import {
   donglePluginPanels,
   executePluginMenuAction,
+  findVisibleDevicesWorkspaceTab,
   receiverMenuPluginActions,
   summarizeReceiverCapabilities,
   summarizeTrackerCapabilities,
@@ -225,7 +226,10 @@ function WiredRow(props: WiredRowProps) {
   };
   const canCalibrate = () => {
     const tracker = direct();
-    return platform.desktopSerialAndFlash && tracker && Object.values(tracker.capabilities.calibrations).includes("available");
+    return platform.desktopSerialAndFlash
+      && tracker
+      && Object.values(tracker.capabilities.calibrations).includes("available")
+      && findVisibleDevicesWorkspaceTab("calibration") !== undefined;
   };
   const pluginOpen = signal(false);
   const pluginBusy = signal(false);
@@ -854,6 +858,7 @@ function ReceiverCard(props: ReceiverCardProps) {
     const id = () => row.tracker.persistentId;
     const menuLabel = computed(() => t("devices-row-more", { name: row.name }));
     const calibrate = computed(() => !!props.overview.onStartCalibrationFor
+      && findVisibleDevicesWorkspaceTab("calibration") !== undefined
       && Object.values(row.tracker.capabilities.calibrations).includes("available"));
     const update = computed(() => {
       const fw = row.tracker.capabilities.firmwareUpdate;

@@ -6,7 +6,11 @@ import {
   supportsSteamVrOutputs,
   type PlatformCapabilities,
 } from "../lib/platformCapabilities";
-import { quickCommandPluginEntries, type PluginQuickCommand } from "../lib/plugins";
+import {
+  findVisibleDevicesWorkspaceTab,
+  quickCommandPluginEntries,
+  type PluginQuickCommand,
+} from "../lib/plugins";
 import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
@@ -574,7 +578,9 @@ function buildAllDestinations(caps: PlatformCapabilities): readonly SettingsSear
 
 export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = buildAllDestinations(
   getPlatformCapabilities(),
-).filter((destination) => destination.route !== "/devices/dev-tools");
+).filter((destination) =>
+  destination.route !== "/devices/dev-tools" && destination.route !== "/devices/calibration",
+);
 
 /** Returns the quick-search destinations supported on the given platform. */
 export function getSettingsSearchDestinations(
@@ -582,8 +588,15 @@ export function getSettingsSearchDestinations(
   developerMode = false,
   destinations?: readonly SettingsSearchDestination[],
 ): readonly SettingsSearchDestination[] {
+  const hasCalibrationTab = findVisibleDevicesWorkspaceTab("calibration") !== undefined;
+  const showDevTools = developerMode && caps.developerRawTools;
+  const hasDevToolsTab = showDevTools
+    && findVisibleDevicesWorkspaceTab("dev-tools", { showDevTools }) !== undefined;
   return (destinations ?? buildAllDestinations(caps)).filter((destination) => {
-    if (destination.route === "/devices/dev-tools") return developerMode && caps.developerRawTools;
+    if (destination.route === "/devices/calibration") {
+      return hasCalibrationTab && (destinations !== undefined || isDestinationRouteSupported(destination.route, caps));
+    }
+    if (destination.route === "/devices/dev-tools") return hasDevToolsTab;
     return destinations !== undefined || isDestinationRouteSupported(destination.route, caps);
   });
 }

@@ -27,6 +27,7 @@ import {
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
+  registerOfficialPluginId,
   registerQuickCommand,
   registerReceiverMenuAction,
   registerSettingsPanel,
@@ -334,6 +335,7 @@ function Fixture() {
     void controller.readDirectTcalDump(usb);
   }));
   cleanup(controller.dispose);
+  cleanup(registerOfficialPluginId(SLIMENRF_PLUGIN_ID));
   if (typeof host.params.chartDump === "string") {
     const analysis = analyzeThermalDump(host.params.chartDump);
     return (
@@ -1510,6 +1512,7 @@ if (host.params.fixture) {
       unregister: unregisterPluginPanel,
     };
 
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_PLUGIN_ID);
     try {
       const dispose = activateSlimeNrfManager(pluginHost);
       expect(devicesWorkspacePluginTabs().some((tab) => tab.id === `${SLIMENRF_PLUGIN_ID}.calibration` && tab.value === "calibration")).toBe(true);
@@ -1525,6 +1528,7 @@ if (host.params.fixture) {
       expect(receiverMenuPluginActions().some((action) => action.pluginId === SLIMENRF_PLUGIN_ID)).toBe(false);
       expect(pluginHost.i18n.t("slimenrf.capabilities.action")).toBe("slimenrf.capabilities.action");
     } finally {
+      disposeOfficial();
       unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
       controller.dispose();
       testStore.store.dispose();
@@ -1648,6 +1652,7 @@ if (host.params.fixture) {
       unregister: unregisterPluginPanel,
     };
 
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_PLUGIN_ID);
     try {
       const dispose = activateSlimeNrfManager(pluginHost);
       const meowAction = trackerMenuPluginActions().find((action) => action.id === `${SLIMENRF_PLUGIN_ID}.meow`);
@@ -1683,6 +1688,7 @@ if (host.params.fixture) {
       ]);
       dispose();
     } finally {
+      disposeOfficial();
       unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
       controller.dispose();
       testStore.store.dispose();
@@ -1764,6 +1770,7 @@ if (host.params.fixture) {
       unregister: unregisterPluginPanel,
     };
 
+    const disposeOfficial = registerOfficialPluginId(SLIMENRF_PLUGIN_ID);
     try {
       const dispose = activateSlimeNrfManager(pluginHost);
       const capAction = receiverMenuPluginActions().find(
@@ -1779,6 +1786,7 @@ if (host.params.fixture) {
       await pendingRun;
       expect(alertShowCalls).toBe(0);
     } finally {
+      disposeOfficial();
       unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
       controller.dispose();
       testStore.store.dispose();

@@ -8,6 +8,7 @@ import {
   type AnnouncementsStorageAdapter,
 } from "../../desktop/announcementsFeed";
 import { createTestStore, mockStore } from "../../test/fixtures/engineStore";
+import { UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, type StorageLike } from "../../lib/plugins";
 import {
   collectNshStorageSnapshot,
   createNativeSettingsBackend,
@@ -2114,4 +2115,156 @@ test("liveSettingsBackend preserves empty announcement read history across expor
 
   dstAnnouncements.dispose();
   dstStore.dispose();
+});
+
+test("liveSettingsBackend surfaces official uninstall-state storage failures via disabledExtensionsError without clobbering corrupt storage", async () => {
+  const store = mockStore();
+  const data = new Map<string, string>([
+    [UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY, "{corrupt-json"],
+  ]);
+  let setCalls = 0;
+  const corruptStorage: StorageLike = {
+    getItem: async (key) => data.get(key) ?? null,
+    setItem: async (key, value) => {
+      setCalls += 1;
+      data.set(key, value);
+    },
+  };
+
+  let loaded = [{ id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" as const }];
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    extensionStorage: corruptStorage,
+    listDisabledExtensions: () => [],
+    listLoadedExtensions: () => loaded,
+    backupExtensionForDisable: () => {},
+    readDisabledExtensionBytes: () => new Uint8Array([1, 2, 3]),
+    removeDisabledExtension: () => {},
+    installHostExtension: async () => ({ id: "dev.dangovr.slimenrf", ok: true }),
+    uninstallHostExtension: async () => { loaded = []; },
+  });
+
+  // Uninstalling official extension against corrupt storage reports warning and refuses to overwrite.
+  await backend.uninstallExtension!("dev.dangovr.slimenrf");
+  expect(setCalls).toBe(0);
+  expect(data.get(UNINSTALLED_OFFICIAL_EXTENSIONS_STORAGE_KEY)).toBe("{corrupt-json");
+  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.slimenrf");
+
+  // Re-enabling against corrupt storage also surfaces the warning instead of clearing it.
+  await backend.setExtensionDisabled!("dev.dangovr.slimenrf", false);
+  expect(setCalls).toBe(0);
+  expect(backend.disabledExtensionsError!()).toContain("dev.dangovr.slimenrf");
+
+  // Manual install against write-failing storage reports the write error.
+  let failWrite = true;
+  const writeFailBackend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    extensionStorage: {
+      getItem: async () => JSON.stringify(["dev.dangovr.slimenrf"]),
+      setItem: async () => {
+        if (failWrite) throw new Error("storage disk full");
+      },
+    },
+    listDisabledExtensions: () => [],
+    removeDisabledExtension: () => {},
+    installHostExtension: async () => ({ id: "dev.dangovr.slimenrf", ok: true }),
+  });
+  await writeFailBackend.installExtensionBytes!(new Uint8Array([9, 9]));
+  expect(writeFailBackend.disabledExtensionsError!()).toContain("storage disk full");
+
+  // Once storage recovers, warning clears cleanly.
+  failWrite = false;
+  await writeFailBackend.installExtensionBytes!(new Uint8Array([9, 9]));
+  expect(writeFailBackend.disabledExtensionsError!()).toBeNull();
+  store.dispose();
+});
+
+test("liveSettingsBackend awaits waitForExtensionDownload before backup/uninstall on disable and before uninstall on removal", async () => {
+  const store = mockStore();
+  const id = "dev.dangovr.slimenrf";
+  const loaded = new Map<string, import("nsh/extensions").ExtensionInfo>([
+    [id, { id, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+  ]);
+  const backups = new Map<string, { meta: Record<string, unknown>; bytes: Uint8Array }>();
+  const events: string[] = [];
+
+  let resolveWait: (() => void) | null = null;
+  let waitGate: Promise<void> | null = null;
+
+  const backend = createNativeSettingsBackend({
+    ...baseAdapter(store),
+    listDisabledExtensions: () => Array.from(backups.values()).map((entry) => entry.meta),
+    listLoadedExtensions: () => Array.from(loaded.values()),
+    waitForExtensionDownload: async (targetId) => {
+      events.push(`wait-start:${targetId}`);
+      if (waitGate) {
+        await waitGate;
+      }
+      events.push(`wait-done:${targetId}`);
+    },
+    backupExtensionForDisable: (targetId) => {
+      events.push(`backup:${targetId}`);
+      backups.set(targetId, {
+        meta: { id: targetId, name: targetId, version: "1.0.0", build: 1, api: "2.0", signer: "root" },
+        bytes: new Uint8Array([1, 2, 3]),
+      });
+    },
+    readDisabledExtensionBytes: (targetId) => backups.get(targetId)!.bytes,
+    removeDisabledExtension: (targetId) => {
+      events.push(`remove-disabled:${targetId}`);
+      backups.delete(targetId);
+    },
+    installHostExtension: async () => {
+      events.push(`host-install:${id}`);
+      loaded.set(id, { id, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+      return { id, ok: true };
+    },
+    uninstallHostExtension: async (targetId) => {
+      events.push(`host-uninstall:${targetId}`);
+      loaded.delete(targetId);
+    },
+  });
+
+  // 1. Disabling waits for waitForExtensionDownload(id) BEFORE backupExtensionForDisable and uninstallHostExtension.
+  waitGate = new Promise<void>((resolve) => { resolveWait = resolve; });
+  const disablePromise = backend.setExtensionDisabled!(id, true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events).toEqual([`wait-start:${id}`]);
+  expect(backups.has(id)).toBe(false);
+  expect(loaded.has(id)).toBe(true);
+
+  resolveWait!();
+  await disablePromise;
+  expect(events).toEqual([
+    `wait-start:${id}`,
+    `wait-done:${id}`,
+    `backup:${id}`,
+    `host-uninstall:${id}`,
+  ]);
+
+  // 2. Re-enabling does NOT call waitForExtensionDownload.
+  events.length = 0;
+  waitGate = null;
+  await backend.setExtensionDisabled!(id, false);
+  expect(events).toEqual([`host-install:${id}`, `remove-disabled:${id}`]);
+
+  // 3. Uninstalling waits for waitForExtensionDownload(id) BEFORE uninstallHostExtension and removeDisabledExtension.
+  events.length = 0;
+  waitGate = new Promise<void>((resolve) => { resolveWait = resolve; });
+  const uninstallPromise = backend.uninstallExtension!(id);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events).toEqual([`wait-start:${id}`]);
+  expect(loaded.has(id)).toBe(true);
+
+  resolveWait!();
+  await uninstallPromise;
+  expect(events).toEqual([
+    `wait-start:${id}`,
+    `wait-done:${id}`,
+    `host-uninstall:${id}`,
+    `remove-disabled:${id}`,
+  ]);
+  store.dispose();
 });

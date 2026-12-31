@@ -61,6 +61,7 @@ Type: files; Name: "{app}\slimevr-bindings-provider.exe"
 Type: files; Name: "{app}\nsh\assets\assets\icon.png"
 Type: files; Name: "{app}\nsh\assets\assets\fonts\NotoSansSC-UI[wght].woff2"
 Type: files; Name: "{app}\nsh\assets\standalone-inventory.json"
+Type: files; Name: "{app}\nsh\assets\bundled-extensions\*.nshpkg"
 
 [Files]
 Source: "@AppName@\*"; Excludes: "\drivers\@DriverId@,\nsh\assets\standalone-inventory.json"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -84,6 +85,7 @@ Filename: "{app}\@AppName@.exe"; Check: ShouldLaunchApp; Flags: nowait runasorig
 Filename: "{cmd}"; Parameters: "/c exit 0"; RunOnceId: "UnregisterDangoFbtDriver"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
+Type: dirifempty; Name: "{app}\nsh\assets\bundled-extensions"
 Type: dirifempty; Name: "{app}\drivers"
 Type: dirifempty; Name: "{app}"
 

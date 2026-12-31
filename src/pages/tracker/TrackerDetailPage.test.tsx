@@ -1,7 +1,7 @@
 import { cleanup, host, mount, nativeModule, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
-import { activateSlimeNrfManager } from "../../lib/builtinExtensions";
+import activateSlimeNrfManager from "../../../extensions/slimenrf-manager/index";
 import {
   createPluginHostDevices,
   createPluginHostI18n,
@@ -11,6 +11,7 @@ import {
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
+  registerOfficialPluginId,
   registerQuickCommand,
   registerReceiverMenuAction,
   registerSettingsPanel,
@@ -199,8 +200,12 @@ function DetailFixture(props: { router: AppRouter }) {
       registerQuickCommand,
       unregister: unregisterPluginPanel,
     };
+    const disposeOfficial = registerOfficialPluginId("dev.dangovr.slimenrf");
     const disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
-    cleanup(disposeSlimeNrf);
+    cleanup(() => {
+      disposeSlimeNrf();
+      disposeOfficial();
+    });
     return (
       <DongleDetailPage id={host.params.bySerial ? rx.serial : engineId} store={store} router={router} charts={() => <View />}
         deviceMgmt={deviceMgmt} onOpenFirmware={onOpenFirmware}
@@ -212,6 +217,16 @@ function DetailFixture(props: { router: AppRouter }) {
   }
   const trackerKey = signal(row.key);
   cleanup(host.on<TrackerSummary["key"]>("selectTracker", (key) => trackerKey.set(key)));
+  const calibrationTabVisible = signal(!host.params.noCalibrationTab);
+  cleanup(host.on<boolean>("calibrationTabVisible", (visible) => calibrationTabVisible.set(visible)));
+  cleanup(registerDevicesWorkspaceTab({
+    id: "test.tracker-detail.calibration",
+    pluginId: "test.tracker-detail",
+    value: "calibration",
+    label: "Calibration",
+    visible: () => calibrationTabVisible(),
+    render: () => <View />,
+  }));
   return (
     <TrackerDetailPage trackerKey={trackerKey()} store={store} router={router} charts={() => <View />}
       source={{
@@ -1037,5 +1052,17 @@ if (host.params.detailFixture) {
     await app.waitFor("0.00 / 90.00 / 0.00");
     expect(reading("Raw rotation (°)")).toBe("—");
     expect(reading("Position X/Y/Z (m)")).toBe("—");
+  });
+
+  test("TrackerDetailPage reactively hides Calibrate when no calibration extension tab is available", async () => {
+    const app = await launch({ noCalibrationTab: true });
+    await app.waitFor("id:tracker-device-controls");
+    expect(app.shows("id:tracker-calibrate")).toBe(false);
+
+    await app.host.send("calibrationTabVisible", true);
+    await app.waitFor("id:tracker-calibrate");
+
+    await app.host.send("calibrationTabVisible", false);
+    await app.waitUntil(() => !app.shows("id:tracker-calibrate"));
   });
 }
