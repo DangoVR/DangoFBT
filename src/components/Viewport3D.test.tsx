@@ -22,11 +22,14 @@ test("a headless preview keeps its size when the software renderer takes over", 
 test("a touch at the center of the front preview selects the hip in the software view", async () => {
   const app = await open("../pages/settings/fixtures/gameOffsets.tsx", { width: 960, height: 920, platform: "linux" });
   const target = "id:game-offsets-preview";
-  await app.press("id:game-offsets-knee");
+  await app.press("id:game-offsets-view-front");
   await app.waitFor(`${target}-software`);
-  expect(app.accessibility("id:game-offsets-knee")!.selected).toBe(true);
+  expect(app.accessibility("id:game-offsets-tab-proportions")!.selected).toBe(true);
+  expect(app.shows("id:game-offsets-hip")).toBe(false);
   await app.touch([{ id: 1, actions: [{ type: "down", target }, { type: "up" }] }]);
   await app.waitUntil(() => app.accessibility("id:game-offsets-hip")?.selected === true);
+  expect(app.accessibility("id:game-offsets-tab-points")!.selected).toBe(true);
+  expect(app.shows("id:game-offsets-leg")).toBe(false);
   expect(app.shows("id:game-offsets-side-1")).toBe(false);
 });
 

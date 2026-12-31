@@ -847,6 +847,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
         json!([])
     );
     session.set_checklist_muted(15, true).unwrap();
+    session.set_checklist_muted(16, true).unwrap();
     assert!(session.set_checklist_muted(0, true).is_err());
     session.allow_wifi_discovery(None, 5).unwrap();
     assert!(
@@ -990,7 +991,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     assert!(restored.allow_wifi_discovery(None, 5).is_err());
     assert_eq!(
         restored.get_engine_settings()["mutedChecklist"],
-        json!([15])
+        json!([15, 16])
     );
     assert_eq!(
         restored.get_engine_settings()["values"]["smoothingStrength"],

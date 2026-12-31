@@ -242,7 +242,7 @@ export function createRouter(initialRoute: RouteId = "/", initialWidth?: number)
           }
         });
       };
-      if (next === prev) {
+      if (next === prev && nextAlone === alonePage()) {
         commit();
         return;
       }

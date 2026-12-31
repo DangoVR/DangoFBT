@@ -285,6 +285,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
   const running = () => attempt().pending !== null || isRunning(props.stepMounting?.status);
   const status = () => current()?.status;
   const successful = () => isTerminal(status()) && current()?.swap !== "Swapped" && appliedCount(current()) > 0;
+  props.bindNextEnabled?.(() => successful() && !action.busy());
   const counting = () => fullResetCountdown.counting() !== null;
   const preparing = () => counting() || availability() !== "Available";
 
@@ -378,8 +379,8 @@ export function StepMountingPage(props: StepMountingPageProps) {
               onPress={() => { void start(); }}
             />
           </If>
-          <If when={successful()}>
-            <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "step_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
+          <If when={successful() && !props.bindNextEnabled}>
+            <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "step_mounting-next")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
           </If>
         </View>
       </Card>

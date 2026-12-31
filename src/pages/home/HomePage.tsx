@@ -174,6 +174,20 @@ function PendingWifiRow(props: Pick<HomePageProps, "store" | "onWifiDeviceDecisi
   );
 }
 
+export function PendingWifiCard(props: Pick<HomePageProps, "store" | "onWifiDeviceDecision"> & { devices: readonly PendingWifiDevice[] }) {
+  return (
+    <Card testID="pending-wifi" class="gap-2">
+      <View class="flex-row items-center gap-2">
+        <Icon name="wifi" tone="warning-text" />
+        <CardTitle class="min-w-0 flex-1">{props.store.t("home-new_trackers-count", { count: props.devices.length })}</CardTitle>
+      </View>
+      <Each of={props.devices} key={(device) => device.id}>
+        {(device) => <PendingWifiRow store={props.store} device={device()} onWifiDeviceDecision={props.onWifiDeviceDecision} />}
+      </Each>
+    </Card>
+  );
+}
+
 const resetActions = [
   { id: "full", kind: "Full", label: "reset-full", icon: "reset" },
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
@@ -810,16 +824,8 @@ export function HomePage(props: HomePageProps) {
             active={props.motionActive}
           />
         </If>
-        <If when={(readProp(props.pendingWifiDevices)?.length ?? 0) > 0}>
-          <Card testID="pending-wifi" class="gap-2">
-            <View class="flex-row items-center gap-2">
-              <Icon name="wifi" tone="warning-text" />
-              <CardTitle class="min-w-0 flex-1">{props.store.t("home-new_trackers-count", { count: readProp(props.pendingWifiDevices)?.length ?? 0 })}</CardTitle>
-            </View>
-            <Each of={readProp(props.pendingWifiDevices) ?? []} key={(device) => device.id}>
-              {(device) => <PendingWifiRow store={props.store} device={device()} onWifiDeviceDecision={props.onWifiDeviceDecision} />}
-            </Each>
-          </Card>
+        <If when={readProp(props.pendingWifiDevices)?.length}>
+          <PendingWifiCard store={props.store} devices={readProp(props.pendingWifiDevices)!} onWifiDeviceDecision={props.onWifiDeviceDecision} />
         </If>
         <If when={groups().length === 0 && bodyPartReceivers().length === 0 && !readProp(props.pendingWifiDevices)?.length}>
           <View class="items-center gap-3 px-4 py-8">

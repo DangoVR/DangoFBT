@@ -137,6 +137,8 @@ export function AccordionItem(props: AccordionItemProps) {
 }
 
 export type CollapsibleProps = {
+  testID?: string;
+  summary?: JSX.Element;
   open: boolean;
   onOpenChange: (event: { open: boolean }) => void;
   label: string;
@@ -165,6 +167,7 @@ export function Collapsible(props: CollapsibleProps) {
     >
       <View
         ref={(node) => { triggerRef = node; }}
+        testID={props.testID}
         role="button"
         accessibilityLabel={props.label}
         accessibilityState={{ expanded: props.open }}
@@ -175,7 +178,8 @@ export function Collapsible(props: CollapsibleProps) {
         onPress={() => props.onOpenChange({ open: !props.open })}
         class={disclosureTrigger}
       >
-        <Text class="flex-1">{props.label}</Text>
+        <Text class="min-w-0 flex-1">{props.label}</Text>
+        {props.summary}
         <Icon name="chevron-down" tone="muted-foreground" class={`${controlMotion} ${props.open ? "rotate-180" : ""}`} />
       </View>
     </BaseCollapsible>

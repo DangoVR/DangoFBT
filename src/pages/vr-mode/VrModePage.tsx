@@ -2,12 +2,11 @@ import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createBvhRecording, GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
 import { hasMountingGroup } from "../../lib/trackerDisplay";
 import { createResetCountdown, formatResetError, FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
-import type { AppRouter, EngineStore, ResetKind } from "../../store";
+import type { ResetKind } from "../../store";
+import { readChecklist, type ChecklistProps } from "../checklist";
 import { Badge, Button } from "../../ui";
 
-export interface VrModePageProps {
-  store: EngineStore;
-  router: AppRouter;
+export interface VrModePageProps extends ChecklistProps {
   /** Built by the caller with the VR Mode camera preset. */
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   /** Supply a native save picker when available; null cancels recording. */
@@ -23,20 +22,10 @@ export interface VrModePageProps {
 
 type Action = ResetKind["kind"] | "pause" | "bvh" | "recenter";
 
-function countBits(mask: number): number {
-  let value = mask >>> 0;
-  let count = 0;
-  while (value !== 0) {
-    value &= value - 1;
-    count++;
-  }
-  return count;
-}
-
 export function VrModePage(props: VrModePageProps) {
   const activeAction = signal<Action | null>(null);
   const error = signal<string | null>(null);
-  const pendingChecklistCount = computed(() => countBits(props.store.checklistBits()));
+  const pendingChecklistCount = computed(() => readChecklist(props).remaining);
   const trackerStatus = computed(() => {
     const counts = { online: 0, sleeping: 0, unavailable: 0 };
     for (const key of props.store.trackerKeys()) {

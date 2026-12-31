@@ -250,6 +250,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
     active.epoch === props.store.profileEpoch() && !!props.store.tracker(active.tracker)?.assignedBone);
   const t = (key: string) => props.store.t(key);
   const keys = computed(() => props.store.trackerKeys().filter((key) => props.store.tracker(key)?.assignedBone != null));
+  props.bindNextEnabled?.(() => !target());
 
   function trackerLabel(key: TrackerKey | TrackerKeyId) {
     const tracker = props.store.tracker(key);
@@ -314,7 +315,9 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
           <Button variant="ghost" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
         </If>
         <Button label={t("navbar-trackers_assign")} onPress={() => props.router.navigate("/onboarding/trackers-assign")} />
-        <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-manual_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
+        <If when={!props.bindNextEnabled}>
+          <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-manual_mounting-next")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
+        </If>
       </View>
       <Each of={target() ? [target()!] : []} key={(active) => trackerKeyId(active.tracker)}>
         {(active) => (

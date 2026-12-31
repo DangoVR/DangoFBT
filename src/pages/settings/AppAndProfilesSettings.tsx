@@ -4,7 +4,8 @@ import type { AndroidNotificationPermission } from "../../lib/androidNotificatio
 import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
 import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
-import { CHECKLIST_STEPS } from "../../store";
+import { CHECKLIST_STEPS, type AppRouter } from "../../store";
+import { ProportionChecklistWarnings } from "../checklist";
 import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
 import { applyDangoFbtTheme, DEFAULT_THEME_ID, DANGOFBT_THEMES, THEME_SWATCH_GRADIENTS, type DangoFbtThemeId } from "../../themes/presets";
 import { Button, Collapsible, Dialog, Icon, IconButton, Input, RichLocalizedText, Select, Switch, Tooltip } from "../../ui";
@@ -1239,7 +1240,7 @@ const checklistItems = Object.entries(CHECKLIST_STEPS).filter(
   ([, id]) => id !== CHECKLIST_STEPS.UNKNOWN && id !== CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED,
 );
 
-export function ChecklistSettings(props: SettingsFormProps) {
+export function ChecklistSettings(props: SettingsFormProps & { router: AppRouter }) {
   const action = createAction();
   const t = props.store.t;
   const caps = getPlatformCapabilities();
@@ -1255,6 +1256,7 @@ export function ChecklistSettings(props: SettingsFormProps) {
   const muted = computed(() => new Set(props.settings?.mutedChecklist?.()));
   return (
     <View class="gap-5 pb-6">
+      <ProportionChecklistWarnings store={props.store} router={props.router} settings={props.settings} persistentMutedSteps={muted} />
       <SettingsGroup
         title={t("settings-tracking_checklist-active_steps")}
         description={t("settings-tracking_checklist-active_steps-desc")}

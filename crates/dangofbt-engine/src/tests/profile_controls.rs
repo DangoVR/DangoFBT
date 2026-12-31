@@ -1099,6 +1099,44 @@ fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
 }
 
 #[test]
+fn checklist_clears_the_default_estimate_after_saving_standing_height() {
+    let mut rig = Rig::new();
+    let hid = channel(1, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [1; 6],
+    };
+    rig.advance(
+        0,
+        [
+            open(hid, TransportOrigin::HidV3),
+            registered(hid, id, None),
+            sample(hid, 0, 0.3),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let epoch = overview.profile_epoch;
+    let bit = dangofbt_state::ChecklistStep::BodyProportionsUnconfigured.bit();
+    assert_eq!(overview.checklist_bits & bit, 0);
+    rig.edit(
+        1,
+        Command::AssignTracker {
+            tracker: overview.trackers[0].key,
+            epoch,
+            bone: Some(Bone::Hip),
+        },
+    );
+    assert_ne!(rig.core.project_overview().checklist_bits & bit, 0);
+    rig.edit(
+        2,
+        Command::SetStandingHeight {
+            metres: Some(1.65),
+            epoch,
+        },
+    );
+    assert_eq!(rig.core.project_overview().checklist_bits & bit, 0);
+}
+
+#[test]
 fn saving_measurements_and_rescaling_bones_preserve_custom_ratios() {
     use dangofbt_domain::EyeHeightSource;
     let epoch = ProfileEpoch(0);

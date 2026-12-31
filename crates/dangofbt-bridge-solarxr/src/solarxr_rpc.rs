@@ -2196,6 +2196,18 @@ const fn domain_to_wire_availability(value: FallbackHandAvailability) -> Fallbac
     }
 }
 
+fn wire_checklist_steps(enabled: u32, pending: u32) -> Vec<(u8, bool)> {
+    let mut steps = Vec::new();
+    // Native-only checks start at bit 15.
+    for bit in 0u8..15 {
+        let mask = 1u32 << bit;
+        if enabled & mask != 0 {
+            steps.push((bit + 1, pending & mask == 0));
+        }
+    }
+    steps
+}
+
 fn execute_reset_command(
     engine: &CoreHandle,
     version: WireVersion,
@@ -2282,14 +2294,7 @@ impl Session {
             .any(|request| matches!(request.message, Request::TrackingChecklist))
             .then(|| {
                 let snap = engine.checklist_snapshot();
-                let mut steps = Vec::new();
-                for bit in 0u8..16 {
-                    let mask = 1u32 << bit;
-                    if snap.enabled_bits & mask != 0 {
-                        let valid = snap.pending_bits & mask == 0;
-                        steps.push((bit + 1, valid));
-                    }
-                }
+                let steps = wire_checklist_steps(snap.enabled_bits, snap.pending_bits);
                 let ignored: Vec<u8> = Vec::new();
                 (steps, ignored)
             });
@@ -2878,6 +2883,16 @@ pub fn encode_feed_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_proportion_warning_does_not_add_a_solarxr_step() {
+        let enabled = (1 << 4) | (1 << 14);
+        let body = dangofbt_state::ChecklistStep::BodyProportionsUnconfigured.bit();
+        assert_eq!(
+            wire_checklist_steps(enabled | body, (1 << 4) | body),
+            [(5, false), (15, true)]
+        );
+    }
 
     #[test]
     fn driver_hand_rotation_rejects_invalid_or_misassigned_frames() {

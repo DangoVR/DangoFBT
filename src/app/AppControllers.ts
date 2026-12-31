@@ -29,6 +29,7 @@ import {
   type AndroidNotificationPermission,
 } from "../lib/androidNotifications";
 import { dispatchGamepadAction, isGamepadAction } from "../lib/gamepadNav";
+import { clearGameRecalibration } from "../lib/gameOutputs";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../lib/platformCapabilities";
 import {
   OFFICIAL_EXTENSION_IDS,
@@ -189,7 +190,10 @@ export function createAppRuntime(props: AppProps) {
   let audioRef: DangoFbtAudioController | null = null;
   let proportionsRef: LiveProportionsHandle | undefined;
   const observeResetFeedback = createResetFeedbackObserver({
-    playResetEnd: (kind) => audioRef?.playResetEnd(kind),
+    playResetEnd: (kind) => {
+      if (kind === "full") clearGameRecalibration(store);
+      audioRef?.playResetEnd(kind);
+    },
   });
 
   const nativeHandle = props.bridge
@@ -783,7 +787,8 @@ export function createAppRuntime(props: AppProps) {
   if (nativeHandle) {
     const updatePendingWifi = () => pendingWifi.set(parsePendingWifi(nativeHandle.session.getPendingWifiDevices()));
     effect(() => {
-      if (!windowVisible() || currentRoute() !== "/") return;
+      const route = currentRoute();
+      if (!windowVisible() || (route !== "/" && route !== "/onboarding/quiz/slime-set" && route !== "/onboarding/connect-trackers")) return;
       untracked(updatePendingWifi);
       const timer = setInterval(updatePendingWifi, 1000);
       return () => clearInterval(timer);
@@ -887,6 +892,7 @@ export function createAppRuntime(props: AppProps) {
   const liveChecklistReport = computed(() => readChecklist({
     store,
     router,
+    settings,
     persistentMutedSteps: persistentMutedChecklist,
     details: checklistDetails,
     androidNotificationPermission: androidNotificationsEnabled ? androidNotificationPermission : undefined,
@@ -1230,8 +1236,10 @@ export function createAppRuntime(props: AppProps) {
   };
 
   const handleOnboardingComplete = async (outcome: OnboardingOutcome) => {
-    markOnboardingHandled();
-    if (outcome.kind !== "completed" || !settings?.set) return;
+    if (outcome.kind !== "completed" || !settings?.set) {
+      markOnboardingHandled();
+      return;
+    }
     const epoch = store.profileEpoch();
     if (outcome.usage === "mocap") {
       await settings.set("mocapMode", true, epoch);
@@ -1253,6 +1261,7 @@ export function createAppRuntime(props: AppProps) {
         await settings.set("driverEnabled", true, epoch);
       }
     }
+    markOnboardingHandled();
   };
 
   const changeLocale = (locale: string) =>
@@ -1323,6 +1332,7 @@ export function createAppRuntime(props: AppProps) {
       ? handleOpenAndroidNotificationSettings
       : undefined,
     retryStartup,
+    setupWizardHandled,
     markOnboardingHandled,
     changeLocale,
     resetDelaysMs,

@@ -79,7 +79,10 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await configured.waitFor("id:home-page");
   expect(configured.shows("id:onboarding-stepper")).toBe(false);
   await configured.press("id:nav-/settings");
-  await configured.press("id:settings-nav--onboarding-home");
+  await configured.waitFor("id:settings-nav--settings-advanced");
+  expect(configured.shows(message("navbar-onboarding"))).toBe(false);
+  await configured.press("id:settings-nav--settings-advanced");
+  await configured.press("id:settings-advanced-open-wizard");
   await configured.waitFor("id:onboarding-start");
   await configured.press("id:topbar-home");
   await configured.waitFor("id:home-page");
@@ -96,8 +99,10 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await configured.press("id:nav-/settings");
   await configured.press("id:settings-section-select");
   await configured.scroll(message("settings-sidebar-resets"), 600);
-  await configured.waitFor(message("navbar-onboarding"));
-  await configured.press(message("navbar-onboarding"));
+  await configured.waitFor(message("settings-utils-advanced"));
+  expect(configured.shows(message("navbar-onboarding"))).toBe(false);
+  await configured.press(message("settings-utils-advanced"));
+  await configured.press("id:settings-advanced-open-wizard");
   await configured.waitFor("id:onboarding-start");
   await configured.quitRequest();
   await DangoFbtEngineSession.shutdownServer();
@@ -121,7 +126,7 @@ test("the wide title-bar logo bypasses setup without confirmation and the next l
   await relaunched.waitFor("id:home-page");
 });
 
-test("the final VR runtime choice completes setup and the next launch opens Home", async () => {
+test("VR setup offers avatar fitting after physical proportions and reopens Home", async () => {
   const preferences = new DangoFbtEngineSession();
   const { locale } = preferences.getPreferences() as { locale: string };
   preferences.setPreference("setupWizardHandled", false);
@@ -132,14 +137,14 @@ test("the final VR runtime choice completes setup and the next launch opens Home
 
   try {
     const app = await launch();
-    const next = () => app.press(`id:onboarding-stepper >> ${text("onboarding-continue")}`);
+    const next = () => app.press("id:onboarding-next");
 
     await app.waitFor("id:onboarding-start");
     await app.press("id:onboarding-start");
     await app.press(text("onboarding-quiz-slimeset-answer-dongle"));
-    app.onDialog((dialog) => dialog.buttons[1] ?? null); // All trackers are connected
     await app.press(text("onboarding-dongle-skip"));
     await app.waitFor("id:body-figure-stage");
+    expect(app.dialogs()).toHaveLength(0);
     await next();
     await app.waitFor("id:mounting-choose-manual");
     expect(app.shows("id:step-headset-requirement")).toBe(true);
@@ -160,17 +165,38 @@ test("the final VR runtime choice completes setup and the next launch opens Home
     expect(app.shows("id:onboarding-skip")).toBe(true);
     app.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
     await app.keyboard.press("escape");
-    expect(app.dialogs()).toHaveLength(2);
+    expect(app.dialogs()).toHaveLength(1);
     await app.press("id:mounting-choose-manual");
-    await app.press(text("onboarding-manual_mounting-next"));
-    await app.press(`id:body-proportions-scaled >> ${text("onboarding-continue")}`);
+    await next();
     await app.press(text("onboarding-quiz-usage-answer-VRC"));
     await app.press(text("onboarding-quiz-runtime-answer-standalone"));
+    await app.waitFor("id:body-proportions-scaled");
+    await next();
+    await app.waitFor("id:onboarding-bridge");
+    expect(app.shows("id:onboarding-game-fit")).toBe(true);
+    await next();
     await app.waitFor("id:home-page");
     await app.quitRequest();
     await DangoFbtEngineSession.shutdownServer();
 
     const relaunched = await launch();
+    await relaunched.waitFor("id:home-page");
+    await relaunched.press("id:nav-/settings");
+    await relaunched.press("id:settings-nav--settings-advanced");
+    await relaunched.press("id:settings-advanced-open-wizard");
+    await relaunched.press("id:onboarding-jump-proportions");
+    await relaunched.waitFor("id:body-proportions-scaled");
+    await relaunched.press("id:onboarding-next");
+    await relaunched.press("id:onboarding-game-fit");
+    await relaunched.waitFor("id:game-leg-more");
+    await relaunched.press("id:game-leg-more");
+    relaunched.onDialog((dialog) => dialog.buttons[0] ?? null);
+    await relaunched.press("id:topbar-home");
+    expect(relaunched.dialogs()).toHaveLength(1);
+    expect(relaunched.shows("id:body-proportions-game-offsets")).toBe(true);
+    expect(relaunched.enabled("id:game-offsets-apply")).toBe(true);
+    relaunched.onDialog((dialog) => dialog.buttons[1] ?? null);
+    await relaunched.press("id:onboarding-next");
     await relaunched.waitFor("id:home-page");
   } finally {
     // Wait for any in-flight quitRequest shutdown, then restore default engine settings

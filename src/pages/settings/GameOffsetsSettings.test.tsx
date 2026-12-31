@@ -15,6 +15,8 @@ const apply = "id:game-offsets-apply";
 const reset = "id:game-offsets-reset";
 const proportions = "id:game-offsets-proportions-enabled";
 const points = "id:game-offsets-points-enabled";
+const pointTab = "id:game-offsets-tab-points";
+const proportionTab = "id:game-offsets-tab-proportions";
 const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
   ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
@@ -24,6 +26,7 @@ const initial = {
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
   const app = await open(fixture, options);
+  await app.press(pointTab);
   await app.press("id:game-offsets-knee");
   expect(app.shows(message("reset"))).toBe(true);
   await app.press("id:game-offsets-link");
@@ -65,6 +68,7 @@ test("relinking asymmetric knees copies only the next edited axis and bypass use
 test("dragging a linked foot slider previews both feet without changing the saved geometry", async () => {
   const app = await open(fixture, { ...options, width: 410, height: 1120 });
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.press("id:game-offsets-foot");
   await app.drag(messageLabel("up"), { x: app.layout("id:game-offsets-up-slider")!.width, y: 0 });
   expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 15, forward: 0 }, { up: 15, forward: 0 }]);
@@ -86,6 +90,7 @@ test("dragging a linked foot slider previews both feet without changing the save
 test("leaving the editor restores saved output even if the old view stays mounted", async () => {
   const app = await open(fixture, options);
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(forward);
   await app.type(forward, "-2,75");
   expect(preview(app.texts()).points[0].forward).toBe(-2.75);
@@ -123,6 +128,7 @@ test("preview failure removes the previous draft and leaves the new edit availab
 test("point limits can be saved and cancelling out-of-range edits restores them", async () => {
   const app = await open(fixture, options);
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "15");
   await app.clear(forward);
@@ -147,16 +153,19 @@ test("point limits can be saved and cancelling out-of-range edits restores them"
 
 test("rejection preserves edits but switching profiles discards them", async () => {
   const app = await open(fixture, options);
+  await app.press(pointTab);
   await app.clear(forward);
   await app.type(forward, "-2,75");
   await app.host.send("reject", true);
   await app.press(apply);
   expect(app.shows(message("failed"))).toBe(true);
   expect(app.value(forward)).toBe("-2,75");
+  expect(app.texts()).toContain("recalibration:false");
   expect(app.enabled(apply)).toBe(true);
   await app.host.send("profile");
   expect(app.enabled(apply)).toBe(false);
   expect(app.shows(message("failed"))).toBe(false);
+  await app.press(pointTab);
   expect(app.value(up)).toBe("4");
   expect(app.value(forward)).toBe("0");
   await app.host.send("reject", false);
@@ -168,9 +177,11 @@ test("rejection preserves edits but switching profiles discards them", async () 
 
 test("arm reach and elbow offsets share a draft that reaches the game only when enabled", async () => {
   const app = await open(fixture, options);
+  await app.press(pointTab);
   await app.press("id:game-offsets-elbow");
   await app.clear(up);
   await app.type(up, "2");
+  await app.press(proportionTab);
   await app.press("id:game-offsets-arm");
   expect(app.accessibility("id:game-offsets-view-bend")!.selected).toBe(true);
   await app.press("id:game-arm-more");
@@ -204,8 +215,10 @@ test("layer switches preview independently and cancel restores saved proportions
   await app.press(proportions);
   expect(preview(app.texts())).toBeNull();
   expect(app.enabled(apply)).toBe(false);
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "1.5");
+  await app.press(proportionTab);
   await app.press("id:game-offsets-arm");
   await app.press("id:game-arm-less");
   await app.press("id:game-elbow-shift-more");
@@ -216,8 +229,11 @@ test("layer switches preview independently and cancel restores saved proportions
   expect(app.texts()).toContain("-0.1 cm");
   const geometry = { armPercent: 99, elbowShiftCm: 0.1, kneeShiftCm: -0.1 };
   expect(preview(app.texts())).toMatchObject({ ...geometry, proportionsEnabled: true, pointsEnabled: true });
+  await app.press(pointTab);
   await app.press(points);
+  await app.press(proportionTab);
   await app.press(proportions);
+  expect(app.shows(message("status-layers-off"))).toBe(true);
   expect(preview(app.texts())).toMatchObject({ ...geometry, proportionsEnabled: false, pointsEnabled: false });
   expect(preview(app.texts()).points[0].up).toBe(1.5);
   await app.press(proportions);
@@ -236,6 +252,7 @@ test("layer switches preview independently and cancel restores saved proportions
   expect(preview(app.texts())).toBeNull();
   expect(app.texts()).toContain("99%");
   expect(app.texts()).toContain("+0.1 cm");
+  await app.press(pointTab);
   await app.press(points);
   expect(preview(app.texts())).toMatchObject({ ...geometry, proportionsEnabled: true, pointsEnabled: true });
   await app.press("id:game-offsets-hip");
@@ -252,12 +269,14 @@ test("layer switches preview independently and cancel restores saved proportions
 test("saving a muted layer keeps its values without requesting recalibration until enabled", async () => {
   const app = await open(fixture, options);
   await app.press("id:game-offsets-enabled");
+  await app.host.send("dismissRecalibration");
   await app.press(proportions);
   await app.press("id:game-offsets-leg");
   await app.press("id:game-knee-shift-more");
   await app.press(apply);
   expect(writes(app.texts())[1]).toMatchObject({ proportionsEnabled: false, kneeShiftCm: 0.1 });
   expect(app.shows(message("recalibrate"))).toBe(false);
+  expect(app.texts()).toContain("recalibration:false");
   await app.press(proportions);
   expect(preview(app.texts())).toMatchObject({ proportionsEnabled: true, kneeShiftCm: 0.1 });
   await app.press(apply);
@@ -292,8 +311,10 @@ test("hip and ankle choices preview, reset by section and stay with their avatar
   };
   await app.host.send("avatar", "avtr_modes");
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.press(points);
   await app.press(apply);
+  await app.press(proportionTab);
   await app.press("id:game-offsets-torso");
   await choose("hip-anchor", "pelvis");
   expect(preview(app.texts())).toMatchObject({ hipAnchor: "pelvis", ankleMode: "skeleton", pointsEnabled: false });
@@ -364,6 +385,7 @@ test("hip position follows presets and chest rotation stays adjustable after sel
 test("saving muted hip and ankle choices only prompts for calibration when proportions resume", async () => {
   const app = await open(fixture, { ...options, height: 1600 });
   await app.press("id:game-offsets-enabled");
+  await app.host.send("dismissRecalibration");
   await app.press(proportions);
   await app.press("id:game-offsets-torso");
   await app.press("id:game-offsets-hip-anchor");
@@ -374,6 +396,7 @@ test("saving muted hip and ankle choices only prompts for calibration when propo
   await app.press(apply);
   expect(writes(app.texts())[1]).toMatchObject({ proportionsEnabled: false, hipAnchor: "pelvis", ankleMode: "tracker" });
   expect(app.shows(message("recalibrate"))).toBe(false);
+  expect(app.texts()).toContain("recalibration:false");
   await app.press(proportions);
   await app.press(apply);
   expect(app.shows(message("recalibrate"))).toBe(true);
@@ -411,14 +434,16 @@ test("status strip reflects enabled state, scope, muted layer, routing, and VRCh
   expect(app.shows(message("status-disabled-hint"))).toBe(true);
   expect(app.shows(message("scope-general"))).toBe(true);
 
-  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-fix");
   expect(app.shows(message("status-active"))).toBe(true);
+  expect(app.shows("id:game-offsets-status-banner")).toBe(false);
   expect(app.texts().some((line) => line.includes("Sending to"))).toBe(true);
 
-  // Proportions view shows VRChat calibration-order workflow hint and warns when layer is off.
-  await app.press("id:game-offsets-leg");
-  expect(app.shows("id:game-offsets-vrc-workflow")).toBe(true);
-  expect(app.shows(message("vrc-workflow-hint"))).toBe(true);
+  expect(app.shows(message("vrc-workflow-hint"))).toBe(false);
+  await app.press("id:game-offsets-vrc-workflow");
+  await app.waitFor(message("vrc-workflow-hint"));
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(message("vrc-workflow-hint")));
   await app.drag(messageLabel("leg-length"), { x: -app.layout("id:game-leg-slider")!.width, y: 0 });
   expect(preview(app.texts()).legPercent).toBe(75);
   expect(app.enabled("id:game-leg-less")).toBe(false);
@@ -427,14 +452,16 @@ test("status strip reflects enabled state, scope, muted layer, routing, and VRCh
   await app.press(proportions);
   expect(app.shows(message("status-layer-muted"))).toBe(true);
   expect(app.shows(message("status-layer-muted-hint"))).toBe(true);
-  await app.press(proportions);
+  await app.press("id:game-offsets-fix");
   expect(app.shows(message("status-active"))).toBe(true);
 
-  // Removing all SteamVR/VRChat routes surfaces the no-game-output warning.
   await app.host.send("routing", { Hip: { vmc: "on" } });
-  expect(app.shows(message("status-no-route"))).toBe(true);
-  expect(app.shows(message("status-no-route-hint"))).toBe(true);
+  expect(app.shows("id:game-offsets-status-banner")).toBe(false);
+  expect(app.shows("id:game-offsets-status-badge")).toBe(false);
+  expect(app.shows(message("status-no-route-hint"))).toBe(false);
+  expect(app.shows("id:game-offsets-routing")).toBe(true);
   await app.host.send("routing", { Hip: { driver: "on" } });
+  expect(app.shows("id:game-offsets-routing")).toBe(false);
   expect(app.shows(message("status-active"))).toBe(true);
 
   // Avatar scope reflects general vs avatar override vs editing general with override kept (masked ID by default).
@@ -448,35 +475,114 @@ test("status strip reflects enabled state, scope, muted layer, routing, and VRCh
   expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-overridden", { id: "avtr_an****me" }));
 });
 
+test("Mod+K selects the target layer and opens saved profiles and VRChat settings without losing the draft", async () => {
+  const app = await open(fixture, { ...options, width: 1280, height: 720 });
+  await app.host.send("embedded", true);
+  const search = async (id: string) => {
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:quick-search-input");
+    await app.type("id:quick-search-input", NativeI18n.format("en", `game-offsets-${id}`));
+    await app.submit("id:quick-search-input");
+    await app.waitUntil(() => !app.shows("id:quick-search-input"));
+    await app.waitFor("id:game-offsets-highlight");
+  };
+  await app.press("id:game-leg-more");
+  await search("elbow");
+  expect(app.accessibility(pointTab)?.selected).toBe(true);
+  expect(app.accessibility("id:game-offsets-elbow")?.selected).toBe(true);
+  await search("hip-position");
+  expect(app.accessibility(proportionTab)?.selected).toBe(true);
+  expect(app.accessibility("id:game-offsets-torso")?.selected).toBe(true);
+  await app.waitUntil(() => app.layout("id:game-hip-position-slider")?.clipped === false);
+  await search("points-enabled");
+  expect(app.shows(points)).toBe(true);
+  await search("avatar-points");
+  expect(app.shows(message("no-avatar"))).toBe(true);
+  await search("profiles");
+  await app.waitFor(message("empty-profiles"));
+  await search("modes");
+  await app.waitFor("id:game-offsets-reread");
+  await search("leg-length");
+  expect(app.texts()).toContain("101%");
+  expect(app.enabled(apply)).toBe(true);
+});
+
+test("unrouted offsets suggest adjustments only for the untouched draft in the selected scope", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  const hint = message("status-no-route-hint");
+  await app.host.send("zeroPoints");
+  await app.host.send("routing", {});
+  expect(app.shows(hint)).toBe(false);
+  await app.press("id:game-offsets-enabled");
+  expect(app.shows(hint)).toBe(true);
+  expect(app.shows("id:game-offsets-status-banner")).toBe(false);
+  expect(app.shows("id:game-offsets-status-badge")).toBe(false);
+
+  await app.host.send("avatar", "avtr_adjusted");
+  await app.press("id:game-leg-more");
+  expect(app.shows(hint)).toBe(false);
+  await app.press("id:game-offsets-avatar-save");
+  expect(app.shows(hint)).toBe(false);
+  await app.press("id:game-offsets-edit-general");
+  expect(app.shows(hint)).toBe(true);
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${NativeI18n.format("en", "game-offsets-foot-anchor-instep")}]`);
+  expect(app.shows(hint)).toBe(false);
+  expect(app.shows("id:game-offsets-routing")).toBe(true);
+});
+
+test("a dirty wizard branch guards the routing link and switching the same editor to standalone", async () => {
+  const answers = ["cancel", "save", "discard"];
+  const app = await open(fixture, {
+    ...options,
+    modules: { "nsh/base": { "AlertDialog.show": async () => ({ action: answers.shift(), value: null }) } },
+  });
+  await app.host.send("wizard");
+  await app.waitFor("text:wizard");
+  await app.host.send("routing", {});
+  await app.press("id:game-offsets-fix");
+  await app.press("id:game-leg-more");
+  await app.host.send("returnToGameOffsets");
+  expect(app.shows("text:wizard")).toBe(true);
+  expect(app.texts()).toContain("101%");
+  await app.host.send("reject", true);
+  await app.press("id:game-offsets-routing");
+  await app.waitFor(message("failed"));
+  expect(app.shows("text:wizard")).toBe(true);
+  expect(app.texts()).toContain("101%");
+  await app.host.send("reject", false);
+  await app.press("id:game-offsets-routing");
+  await app.waitFor("text:route:/settings/routing");
+  expect(writes(app.texts())).toHaveLength(1);
+  expect(preview(app.texts())).toBeNull();
+});
+
 test("avatar IDs mask middle digits by default, toggle full reveal, and allow adding/editing/clearing custom remarks", async () => {
   const app = await open(fixture, { ...options, height: 1400 });
   const fullId = "avtr_12345678-90ab-cdef-1234-567890abcdef";
   const maskedId = "avtr_1234****cdef";
   await app.host.send("avatar", fullId);
 
-  // Masked by default in both status banner and avatar card.
-  await app.waitFor(`text:${maskedId}`);
-  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(maskedId);
+  const scope = (id: string) => NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id });
+  await app.waitFor(`text:${scope(maskedId)}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(scope(maskedId));
   expect(app.texts().some((line) => line.includes(fullId))).toBe(false);
 
   // Eye toggle reveals the full ID and masks it back.
   await app.press("id:game-offsets-toggle-avatar-mask");
-  await app.waitFor(`text:${fullId}`);
-  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(fullId);
+  await app.waitFor(`text:${scope(fullId)}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(scope(fullId));
   await app.press("id:game-offsets-toggle-avatar-mask");
-  await app.waitFor(`text:${maskedId}`);
-  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(maskedId);
+  await app.waitFor(`text:${scope(maskedId)}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(scope(maskedId));
 
   // Add a custom remark for the active avatar even before saving per-avatar offsets.
   await app.press("id:game-offsets-edit-avatar-name");
   await app.waitFor("id:game-offsets-avatar-name-input");
   await app.type("id:game-offsets-avatar-name-input", "Main Cat");
   await app.press("id:game-offsets-avatar-name-save");
-  await app.waitFor(`text:Main Cat (${maskedId})`);
-  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(`Main Cat (${maskedId})`);
-  expect(app.texts()).toContain(
-    NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: `Main Cat (${maskedId})` }),
-  );
+  await app.waitFor(`text:${scope(`Main Cat (${maskedId})`)}`);
+  expect(app.accessibility("id:game-offsets-current-avatar-id")?.name).toBe(scope(`Main Cat (${maskedId})`));
 
   // Save per-avatar proportions, switch away, and rename the saved avatar in the Saved avatars list.
   await app.press("id:game-offsets-enabled");
@@ -513,10 +619,12 @@ test("avatar proportions survive switching while points and switches stay shared
   await app.press("id:game-offsets-avatar-save");
   expect(writes(app.texts())[2]).toMatchObject({ avatarId: "avtr_a", legPercent: 98 });
   expect(app.shows(message("avatar"))).toBe(true);
+  await app.press(pointTab);
   await app.press("id:game-offsets-hip");
   await app.clear(up);
   await app.type(up, "2");
   await app.press(points);
+  await app.press(proportionTab);
   await app.press("id:game-offsets-torso");
   await app.press("id:game-hip-width-more");
   expect(preview(app.texts())).toMatchObject({
@@ -534,6 +642,7 @@ test("avatar proportions survive switching while points and switches stay shared
   expect(preview(app.texts())).toBeNull();
   expect(app.shows(message("discarded"))).toBe(true);
   expect(app.enabled(apply)).toBe(false);
+  await app.press(pointTab);
   expect(app.value(up)).toBe("2");
   await app.press(points);
   expect(preview(app.texts())).toMatchObject({ currentAvatarId: "avtr_b", legPercent: 99, hipPercent: 100, pointsEnabled: true });
@@ -552,17 +661,19 @@ test("avatar proportions survive switching while points and switches stay shared
     currentAvatarId: "avtr_a", avatarId: "avtr_a", removeAvatar: true, legPercent: 99, hipPercent: 100, pointsEnabled: false,
   });
   expect(app.texts()).toContain("99%");
-  expect(app.shows(message("general"))).toBe(true);
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: "avtr_a" }));
 });
 
 test("avatar-only save leaves shared edits pending and general editing keeps the override", async () => {
   const app = await open(fixture, { ...options, height: 1400 });
   await app.host.send("avatar", "avtr_a");
-  expect(app.texts()).toContain("avtr_a");
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-general-for-avatar", { id: "avtr_a" }));
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "3");
   await app.press(points);
+  await app.press(proportionTab);
   await app.press("id:game-offsets-arm");
   await app.press("id:game-arm-more");
   await app.press("id:game-offsets-avatar-save");
@@ -582,8 +693,9 @@ test("avatar-only save leaves shared edits pending and general editing keeps the
   expect(writes(app.texts())[2].armPercent).toBe(99);
   await app.press("id:game-offsets-edit-general");
   expect(app.texts()).toContain("101%");
+  await app.press("id:game-offsets-profiles");
   await app.press("id:game-offsets-clear-avatar");
-  expect(app.shows(message("no-avatar"))).toBe(true);
+  expect(app.shows(message("scope-general"))).toBe(true);
   await app.press("id:game-offsets-arm");
   expect(app.texts()).toContain("99%");
   await app.host.send("avatar", "avtr_a");
@@ -598,6 +710,7 @@ test("avatar points isolate the first save, shared switches, general edits and r
   expect(app.shows(local)).toBe(false);
   await app.press("id:game-offsets-enabled");
   await app.host.send("avatar", "avtr_a");
+  await app.press(pointTab);
   await app.press(local);
   await app.clear(up);
   await app.type(up, "5");
@@ -627,17 +740,21 @@ test("avatar points isolate the first save, shared switches, general edits and r
   await app.press("id:game-offsets-cancel");
   expect(app.value(up)).toBe("5");
   await app.host.send("avatar", "avtr_b");
+  await app.press(pointTab);
   expect(app.value(up)).toBe("2");
   expect(app.shows(message("foot-anchor-classic"))).toBe(true);
   await app.host.send("avatar", "avtr_a");
+  await app.press(pointTab);
   expect(app.value(up)).toBe("5");
   await app.press(local);
   await app.press(apply);
   await app.host.send("avatar", "avtr_b");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "4");
   await app.press(apply);
   await app.host.send("avatar", "avtr_a");
+  await app.press(pointTab);
   expect(app.value(up)).toBe("4");
 });
 
@@ -645,9 +762,11 @@ test("applying independent points directly targets the avatar and copying propor
   const app = await open(fixture, { ...options, height: 1700 });
   await app.host.send("avatar", "avtr_a");
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.press("id:game-offsets-avatar-points");
   await app.clear(up);
   await app.type(up, "7");
+  await app.press(proportionTab);
   await app.press("id:game-offsets-torso");
   await app.press("id:game-hip-position-more");
   await app.press(apply);
@@ -659,6 +778,7 @@ test("applying independent points directly targets the avatar and copying propor
   expect(preview(app.texts()).points[0].up).toBe(0);
   await app.press(apply);
   await app.host.send("avatar", "avtr_a");
+  await app.press(pointTab);
   expect(app.value(up)).toBe("7");
   await app.press("id:game-offsets-avatar-points");
   await app.clear(up);
@@ -689,15 +809,20 @@ test("copying from an inactive avatar changes the draft only and deleting it req
   expect(writes(app.texts())[2]).toMatchObject({ avatarId: "avtr_a", currentAvatarId: "avtr_b", removeAvatar: true });
   expect(app.shows("id:game-offsets-copy-avtr_a")).toBe(false);
   expect(app.texts()).toContain("101%");
-  expect(app.shows(message("avatar"))).toBe(true);
+  expect(app.texts()).toContain(NativeI18n.format("en", "game-offsets-scope-avatar", { id: "avtr_b" }));
 });
 
 test("reading VRChat modes shows saved values instead of recommendations and does not write offsets", async () => {
   const app = await open(fixture, { ...options, height: 1400 });
+  expect(app.shows("id:game-offsets-reread")).toBe(false);
+  await app.press("id:game-offsets-modes");
   expect(app.texts()).toContain("Avatar Measurement: Unknown");
   await app.press("id:game-offsets-reread");
   expect(app.texts()).toContain("Avatar Measurement: Arm Span");
   expect(app.texts()).toContain("FBT Spine Mode: Lock Both");
+  await app.press("id:game-offsets-modes");
+  await app.waitUntil(() => !app.shows("id:game-offsets-reread"));
+  expect(app.shows(message("modes-conflict"))).toBe(true);
   expect(writes(app.texts())).toEqual([]);
 });
 
@@ -705,6 +830,7 @@ test("preview distinguishes examples from live tracking and only names the selec
   const app = await open(fixture, options);
   expect(app.shows(message("example"))).toBe(true);
   expect(app.enabled("id:game-offsets-view-live")).toBe(false);
+  await app.press(pointTab);
   const driver = NativeI18n.format("en", "settings-routing-output-driver");
   const connected = NativeI18n.format("en", "settings-driver-status-badge-connected");
   expect(app.texts().some((line) => line.includes(driver) && line.includes(connected))).toBe(true);
@@ -729,6 +855,7 @@ test("quick reset and mounting calibration run in place without discarding unsav
 
   // Create an unsaved live draft, then trigger Full Reset and Step Mounting in place.
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "2.5");
   expect(preview(app.texts()).points[0].up).toBe(2.5);
@@ -751,6 +878,7 @@ test("quick calibration mounting button shows localized label and picker resolve
   // Unknown method opens the shared mounting picker with translated titles & descriptions.
   await app.host.send("mountingMethod", "unknown");
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "1.5");
   await app.press("id:quick-cal-mounting");
@@ -801,6 +929,7 @@ test("router leave guard protects all exits and survives avatar remounts", async
 
   // Dirty state + navbar navigation to "/" + Cancel stays on page and keeps the draft.
   await app.press("id:game-offsets-enabled");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "3");
   await app.host.send("navigate", "/");
@@ -813,10 +942,12 @@ test("router leave guard protects all exits and survives avatar remounts", async
   await app.waitFor("text:route:/onboarding/body-proportions/manual");
   expect(promptCount).toBe(2);
   expect(writes(app.texts())[1].points[0].up).toBe(3);
+  expect(app.texts()).toContain("recalibration:true");
 
   // Return, edit again, trigger router.goBack(), Discard reverts and navigates back.
   await app.host.send("returnToGameOffsets");
   await app.waitFor("text:route:/onboarding/body-proportions/game-offsets");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "6");
   expect(app.value(up)).toBe("6");
@@ -829,6 +960,7 @@ test("router leave guard protects all exits and survives avatar remounts", async
   await app.host.send("returnToGameOffsets");
   await app.waitFor("text:route:/onboarding/body-proportions/game-offsets");
   await app.host.send("avatar", "avtr_guard_test");
+  await app.press(pointTab);
   await app.clear(up);
   await app.type(up, "4");
   await app.host.send("navigate", "/settings/tracking");
@@ -842,10 +974,21 @@ test("unified layout places grouped controls left of preview in Settings and pin
   const settingsControls = settingsApp.layout("id:game-offsets-controls-pane")!;
   const settingsPreview = settingsApp.layout("id:game-offsets-preview-pane")!;
   expect(settingsApp.shows("id:game-offsets-proportions-group")).toBe(true);
+  expect(settingsApp.shows("id:game-offsets-points-group")).toBe(false);
+  expect(settingsApp.accessibility("id:game-offsets-leg")?.selected).toBe(true);
+  await settingsApp.press("id:game-leg-more");
+  await settingsApp.press(pointTab);
+  expect(settingsApp.accessibility(proportionTab)?.label).toBe(`${NativeI18n.format("en", "game-offsets-tab-proportions")} (1)`);
   expect(settingsApp.shows("id:game-offsets-points-group")).toBe(true);
+  expect(settingsApp.shows("id:game-offsets-proportions-group")).toBe(false);
+  await settingsApp.press("id:game-offsets-foot");
+  await settingsApp.press(proportionTab);
+  expect(settingsApp.texts()).toContain("101%");
+  await settingsApp.press(pointTab);
+  expect(settingsApp.accessibility("id:game-offsets-foot")?.selected).toBe(true);
   expect(settingsControls.x + settingsControls.width).toBeLessThanOrEqual(settingsPreview.x + 1);
 
-  const wsApp = await open(fixture, { ...options, width: 1280, height: 860 });
+  const wsApp = await open(fixture, { ...options, width: 1280, height: 720 });
   await wsApp.host.send("embedded", true);
   await wsApp.waitFor("id:game-offsets-workspace-split");
   const wsControls = wsApp.layout("id:game-offsets-controls-pane")!;
@@ -856,7 +999,12 @@ test("unified layout places grouped controls left of preview in Settings and pin
   expect(wsControls.x + wsControls.width).toBeLessThanOrEqual(wsPreviewPane.x + 1);
   expect(wsPreviewPane.width).toBeGreaterThanOrEqual(380);
   expect(wsViewport.height).toBeGreaterThanOrEqual(360);
-  expect(wsActionBar.y + wsActionBar.height).toBeLessThanOrEqual(861);
+  expect(wsActionBar.y + wsActionBar.height).toBeLessThanOrEqual(721);
+  for (const slider of ["id:game-leg-slider", "id:game-knee-shift-slider"]) {
+    const bounds = wsApp.layout(slider)!;
+    expect(bounds.clipped).toBe(false);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(wsActionBar.y);
+  }
   // Quick calibration lives at the top of the right preview pane in workspace mode.
   expect(wsQuickCal.x).toBeGreaterThanOrEqual(wsPreviewPane.x - 1);
   expect(wsQuickCal.y + wsQuickCal.height).toBeLessThanOrEqual(wsViewport.y + 2);
@@ -865,6 +1013,7 @@ test("unified layout places grouped controls left of preview in Settings and pin
   const compactWs = await open(fixture, { ...options, width: 760, height: 820 });
   await compactWs.host.send("embedded", true);
   await compactWs.waitFor("id:game-offsets-toggle-preview-pane");
+  expect(compactWs.layout("id:game-offsets-toggle-preview-pane")!.height).toBeGreaterThanOrEqual(48);
   expect(compactWs.shows("id:game-offsets-preview")).toBe(true);
   await compactWs.press("id:game-offsets-toggle-preview-pane");
   expect(compactWs.shows("id:game-offsets-preview")).toBe(false);
@@ -882,6 +1031,13 @@ test("foot output position selector saves immediately even when game offsets are
   expect(app.layout("id:game-offsets-foot-anchor")!.clipped).toBe(false);
   expect(app.texts()).toContain(ankleLabel);
 
+  await app.host.send("reject", true);
+  await app.press("id:game-offsets-foot-anchor");
+  await app.press(`role:option[${instepLabel}]`);
+  expect(app.shows(message("failed"))).toBe(true);
+  expect(app.texts()).toContain("recalibration:false");
+  await app.host.send("reject", false);
+
   // Switch to instep while Game Offsets is OFF.
   await app.press("id:game-offsets-foot-anchor");
   await app.press(`role:option[${instepLabel}]`);
@@ -889,6 +1045,7 @@ test("foot output position selector saves immediately even when game offsets are
   expect(writes(app.texts())[0]).toMatchObject({ epoch: 7, enabled: false, footAnchor: "instep" });
   expect(app.texts()).toContain(instepLabel);
   expect(app.shows(message("recalibrate"))).toBe(true);
+  expect(app.texts()).toContain("recalibration:true");
 
   // Switch to classic while still OFF and verify persistence.
   await app.press("id:game-offsets-foot-anchor");

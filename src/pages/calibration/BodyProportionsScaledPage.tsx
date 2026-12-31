@@ -1,4 +1,4 @@
-import { computed, Image, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
+import { cleanup, computed, effect, Image, LayoutAnimation, reduceMotion, Scroll, setAccessibilityFocus, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
@@ -26,6 +26,7 @@ import type { ProportionsUpdate } from "./BodyProportionsManualPage";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
+import { ProportionsSymptoms, type PhysicalTarget, type SymptomTarget } from "./ProportionsGuideSheetOrDialog";
 import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 
 export interface HeightCalibrationState {
@@ -62,6 +63,8 @@ export interface SetMacroProportionsEvent {
 export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   /** Standalone route mode (outside the onboarding wizard). */
   alonePage?: boolean;
+  showGameOffsets?: boolean;
+  gameOffsetsActive?: boolean;
   heightMetres?: number | null;
   hasStandingHeight?: boolean;
   eyeHeightMetres?: number | null;
@@ -234,6 +237,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const busy = () => !!phase() || action.busy() || fullResetPending();
   const parentLocked = () => busy() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
   const locked = () => parentLocked() || quickMeasureBusy();
+  props.bindNextEnabled?.(() => !locked());
   const devicesReady = () => props.heightCalibrationAvailable ?? props.armFromControllersAvailable ?? false;
   const quickMeasureReady = () => props.quickMeasureAvailable ?? false;
   const isStandalone = () => props.alonePage ?? !props.onNext;
@@ -401,6 +405,39 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const bigUnit = () => (unit() === "metric" ? "cm" : "ft");
   const smallUnit = () => (unit() === "metric" ? "cm" : "in");
   const compact = () => props.router.breakpoints().compactShell;
+  const showGameOffsets = () => props.showGameOffsets ?? isStandalone();
+  const controls: Partial<Record<PhysicalTarget, { node: ViewRef; focus(): void }>> = {};
+  const highlighted = signal<PhysicalTarget | null>(null);
+  let clearFeedback: number | undefined;
+  cleanup(() => clearTimeout(clearFeedback));
+
+  function diagnose(target: SymptomTarget) {
+    if (target === "game-offsets") {
+      props.router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: isStandalone() });
+      return;
+    }
+    const control = controls[target];
+    if (!control) return;
+    highlighted.set(target);
+    control.node.reveal({ vertical: "center", animated: !reduceMotion() });
+    control.focus();
+    setAccessibilityFocus(control.node);
+    clearTimeout(clearFeedback);
+    clearFeedback = setTimeout(() => highlighted.set(null), 3000);
+  }
+
+  effect(() => {
+    const highlight = props.router.highlightedSetting?.();
+    if (highlight?.route !== "/onboarding/body-proportions/scaled" || phase()) return;
+    const target = highlight.label;
+    if (target !== "height" && target !== "hip" && target !== "knee") return;
+    if (target !== "height" && !props.macroProportions) return;
+    const frame = requestAnimationFrame(() => {
+      diagnose(target);
+      props.router.clearHighlight?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
 
   const adjustStanding = (direction: "minus" | "plus", size: "big" | "small") => {
     const minus = direction === "minus";
@@ -458,9 +495,14 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
   const renderManual = () => (
     <View class="min-h-0 flex-1 flex-col bg-background">
-      <If when={isStandalone()}>
+      <If when={isStandalone() || props.bindNextEnabled}>
         <ProportionsWorkspaceBar
           active="scaled"
+          wizard={!isStandalone()}
+          includeGameOffsets={showGameOffsets()}
+          gameOffsetsActive={props.gameOffsetsActive}
+          hasSliders={!!props.macroProportions}
+          onSymptom={diagnose}
           router={props.router}
           t={t}
           disabled={locked()}
@@ -491,20 +533,16 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           )}
         </If>
 
-        <Scroll class="min-h-0 flex-1" contentClass="gap-3 p-3 sm:p-4">
-          <View class="mx-auto w-full max-w-2xl gap-3">
-            {/* Concise inline guidance strip (no longer floats over the 3D preview) */}
-            <View class="flex-row items-center gap-2 rounded-lg border border-primary/35 bg-accent/60 px-3 py-2">
-              <Icon name="info" size={16} tone="ring" />
-              <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-tip")}</Text>
-            </View>
-
-            {/* Standing Height */}
-            <View class="gap-2 rounded-xl border border-border bg-card p-3 sm:p-4">
+        <Scroll class="min-h-0 flex-1" contentClass="px-3 py-3 sm:px-4">
+          <View class="mx-auto w-full max-w-2xl gap-2">
+            <View class="gap-2 rounded-xl border border-border bg-card p-3">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-height-standing")}</Text>
                 <Text testID="height-source" class="text-(length:--type-xs) text-muted-foreground">{t(standingSourceKey())}</Text>
               </View>
+              <If when={!props.hasStandingHeight && !props.customProportions && eyeSource() !== "measured" && eyeSource() !== "manual"}>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-tip")}</Text>
+              </If>
               <View class="flex-row items-stretch gap-2">
                 <If when={!compact()}>{adjustStanding("minus", "big")}{adjustStanding("minus", "small")}</If>
                 <View class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-lg bg-secondary/70 px-3 py-2">
@@ -548,8 +586,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
             <View class="flex-row flex-wrap items-center gap-2">
               <Button
                 testID="start-height-calibration"
+                ref={(node) => { controls.height = { node, focus: () => node.focus() }; }}
                 variant="primary"
-                class="min-w-44 flex-1 rounded-lg"
+                class={`min-w-44 flex-1 rounded-lg ${highlighted() === "height" ? "ring-1 ring-primary" : ""}`}
                 label={t("calibration-height-measure_vr")}
                 disabled={!devicesReady() || locked()}
                 busy={action.busy()}
@@ -630,6 +669,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                 {t("calibration-quick_measure-applied")}
               </Text>
             </If>
+            <If when={highlighted() === "height" && devicesReady()}>
+              <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-height")}</Text>
+            </If>
             <If when={!devicesReady()}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-devices_required")}</Text>
             </If>
@@ -681,8 +723,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               {(macro) => (
                 <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
                   {() => (
-                    <View testID="macro-proportions-section" class="gap-3 rounded-xl border border-border bg-card p-3 sm:p-4">
-                      <View class="gap-1">
+                    <View testID="macro-proportions-section" class="gap-2 rounded-xl border border-border bg-card p-3">
+                      <View class={`gap-1 rounded-md ${highlighted() === "hip" ? "ring-1 ring-primary" : ""}`}>
                         <View class="flex-row items-baseline justify-between gap-2">
                           <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_hip")}</Text>
                           <Text testID="macro-hip-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
@@ -691,6 +733,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         </View>
                         <Slider
                           testID="macro-hip-slider"
+                          ref={(slider) => { controls.hip = slider; }}
+                          tooltip={<Tooltip label={t("calibration-height-macro_hip_hint")} />}
                           accessibilityLabel={t("calibration-height-macro_hip")}
                           min={macro().hipMinMetres}
                           max={macro().hipMaxMetres}
@@ -711,10 +755,12 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                             commitMacro({ hipHeightMetres: metres }, startEpoch);
                           }}
                         />
-                        <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-macro_hip_hint")}</Text>
+                        <If when={highlighted() === "hip"}>
+                          <Text testID="scaled-hip-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-hip_fix")}</Text>
+                        </If>
                       </View>
 
-                      <View class="gap-1">
+                      <View class={`gap-1 rounded-md ${highlighted() === "knee" ? "ring-1 ring-primary" : ""}`}>
                         <View class="flex-row items-baseline justify-between gap-2">
                           <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_knee")}</Text>
                           <Text testID="macro-knee-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
@@ -723,6 +769,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         </View>
                         <Slider
                           testID="macro-knee-slider"
+                          ref={(slider) => { controls.knee = slider; }}
+                          tooltip={<Tooltip label={t("calibration-height-macro_knee_hint")} />}
                           accessibilityLabel={t("calibration-height-macro_knee")}
                           min={macro().kneeMinMetres}
                           max={macro().kneeMaxMetres}
@@ -743,7 +791,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                             commitMacro({ kneeHeightMetres: metres }, startEpoch);
                           }}
                         />
-                        <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-macro_knee_hint")}</Text>
+                        <If when={highlighted() === "knee"}>
+                          <Text testID="scaled-knee-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-knee_fix")}</Text>
+                        </If>
                       </View>
                     </View>
                   )}
@@ -797,36 +847,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </View>
             </Collapsible>
 
-            {/* Collapsible 4-Step Ordered Symptom Guide */}
             <Collapsible
               open={symptomsOpen()}
               onOpenChange={({ open }) => symptomsOpen.set(open)}
               label={t("calibration-height-symptoms_title")}
             >
-              <View testID="proportions-symptoms-list" class="gap-2">
-                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_1")}</Text>
-                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_2")}</Text>
-                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_3")}</Text>
-                <Text class="text-(length:--type-xs) leading-relaxed text-foreground">{t("calibration-height-symptom_4")}</Text>
-              </View>
+              <ProportionsSymptoms
+                t={t}
+                showGameOffsets={showGameOffsets()}
+                hasSliders={!!props.macroProportions}
+                disabled={locked()}
+                onSelect={diagnose}
+              />
             </Collapsible>
-
-            {/* Physical Body vs. Game/Avatar Offsets Guidance */}
-            <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
-              <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">
-                {t("calibration-height-physical_vs_avatar")}
-              </Text>
-              <If when={isStandalone()}>
-                <Button
-                  testID="scaled-game-offsets-link"
-                  size="sm"
-                  variant="ghost"
-                  label={t("calibration-height-open_game_offsets")}
-                  disabled={locked()}
-                  onPress={() => props.router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true })}
-                />
-              </If>
-            </View>
 
             <If when={!props.onSaveHeight}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
@@ -836,13 +869,13 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
         </Scroll>
 
         {/* Pinned Footer for Wizard Navigation or Standalone Fallback Full Reset */}
-        <If when={!isStandalone() || !props.skeletonSlot}>
+        <If when={(!isStandalone() && !props.bindNextEnabled) || !props.skeletonSlot}>
           <View class="shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-t border-border bg-background px-3 py-2.5 sm:px-4">
             <View class="min-w-0 flex-row flex-wrap items-center gap-2">
-              <If when={props.onBack}>
+              <If when={props.onBack && !props.bindNextEnabled}>
                 <Button size="sm" variant="ghost" icon="arrow-left" disabled={locked()} label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
               </If>
-              <If when={!isStandalone()}>
+              <If when={!isStandalone() && !props.bindNextEnabled}>
                 <Button testID="scaled-manual-proportions" size="sm" variant="secondary" disabled={locked()} label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
                 <Button testID="scaled-autobone" size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
               </If>
@@ -851,7 +884,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               <If when={!props.skeletonSlot}>
                 {renderFullResetButton(false)}
               </If>
-              <If when={props.onNext}>
+              <If when={props.onNext && !props.bindNextEnabled}>
                 <Button size="sm" variant="primary" disabled={locked()} label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
               </If>
             </View>

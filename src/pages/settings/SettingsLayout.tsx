@@ -1,5 +1,5 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
-import { QuickSearchDialog, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
+import { QuickSearchDialog } from "../../components/QuickSearchDialog";
 import {
   getPlatformCapabilities,
   hasDesktopMaintenanceFeatures,
@@ -149,18 +149,14 @@ export function SettingsLayout(props: SettingsLayoutProps) {
         .map((item) => resolveNavItem(item, capabilities)),
     }))
     .filter((group) => group.items.length > 0);
-  const sectionItems = computed(() => [
-    ...visibleGroups.flatMap((group) => group.items.map((item) => ({
-      value: item.route as SettingsDestinationRoute,
-      title: props.t(item.titleKey),
-    }))),
-    { value: "/onboarding/home" as SettingsDestinationRoute, title: props.t("navbar-onboarding") },
-    { value: aboutItem.route as SettingsDestinationRoute, title: props.t(aboutItem.titleKey) },
-  ]);
+  const orderedSections = getOrderedSettingsSections(capabilities);
+  const sectionItems = computed(() => orderedSections.map((item) => ({
+    value: item.route,
+    title: props.t(item.titleKey),
+  })));
   const currentMeta = computed(() =>
     props.route === aboutItem.route ? aboutItem : ROUTE_META.get(props.route),
   );
-  const orderedSections = getOrderedSettingsSections(capabilities);
   const currentIndex = computed(() => orderedSections.findIndex((item) => item.route === props.route));
   const prevSection = computed(() => {
     const idx = currentIndex();
@@ -170,8 +166,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
     const idx = currentIndex();
     return idx >= 0 && idx + 1 < orderedSections.length ? orderedSections[idx + 1] : null;
   });
-  const navigate = (route: SettingsDestinationRoute, options?: { highlight?: string }) =>
-    props.router.navigate(route, options);
+  const navigate = props.router.navigate;
   let sidebarOnRight = false;
   const sidebarPane = createResizablePaneWidth({
     controlledWidth: () => props.sidebarWidth,
@@ -278,13 +273,6 @@ export function SettingsLayout(props: SettingsLayoutProps) {
                       />
                     )}
                   </Each>
-                  <If when={group().id === "utils"}>
-                    <SidebarLink
-                      testID="settings-nav--onboarding-home"
-                      label={props.t("navbar-onboarding")}
-                      onPress={() => props.router.navigate("/onboarding/home", { alonePage: false })}
-                    />
-                  </If>
                 </View>
               )}
             </Each>

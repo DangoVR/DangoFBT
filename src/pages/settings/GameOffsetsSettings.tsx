@@ -1,7 +1,9 @@
-import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { QuickCalibrationBar, type QuickMountingMethod, type QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
 import { formatAvatarDisplay, MAX_GAME_AVATAR_NAME_CHARS } from "../../lib/avatarDisplay";
+import { activeGameOutputs, gameOutputBones as bones, markGameOutputChanged } from "../../lib/gameOutputs";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { ResetCountdownAudio, ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, Bone } from "../../store";
@@ -11,10 +13,12 @@ import {
   Badge,
   Button,
   Card,
+  Collapsible,
   createResizablePaneWidth,
   IconButton,
   Input,
   PaneResizeHandle,
+  Popover,
   PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
   PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
   PROPORTIONS_PREVIEW_MAX_WIDTH,
@@ -22,9 +26,10 @@ import {
   Select,
   Slider,
   Switch,
+  Tabs,
   Tooltip,
 } from "../../ui";
-import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
+import { createAction, SettingsError, type SettingsFormProps } from "./SettingsControls";
 import type { FootOutputAnchor, GameAvatar, GameOffsetEdit, GameOffsets, GameProportions, RoutingCell } from "./settingsBackend";
 
 export interface GameOffsetsSettingsProps extends SettingsFormProps {
@@ -46,15 +51,14 @@ export interface GameOffsetsSettingsProps extends SettingsFormProps {
   renderAsideOverride?: () => JSX.Element;
 }
 
-const bones = ["Hip", "LeftFoot", "RightFoot", "LeftUpperLeg", "RightUpperLeg", "UpperChest", "LeftUpperArm", "RightUpperArm"] as const satisfies readonly Bone[];
 const groups = [
-  { id: "chest", first: 5, paired: false, hint: "torso" },
   { id: "hip", first: 0, paired: false, hint: "torso" },
+  { id: "chest", first: 5, paired: false, hint: "torso" },
   { id: "knee", first: 3, paired: true, hint: "knee" },
   { id: "foot", first: 1, paired: true, hint: "foot" },
   { id: "elbow", first: 6, paired: true, hint: "elbow" },
 ] as const;
-const sections = ["arm", "leg", "torso"] as const;
+const sections = ["leg", "torso", "arm"] as const;
 type Section = typeof sections[number];
 const neutral: GameProportions = {
   armPercent: 100, elbowShiftCm: 0,
@@ -105,21 +109,34 @@ function destination(props: SettingsFormProps, bone: Bone) {
   return labels.join(" · ") || t("game-offsets-unrouted");
 }
 
-function activeGameOutputs(props: SettingsFormProps): { checked: boolean; targets: string[] } {
-  const { settings, store: { t } } = props;
-  const matrix = settings?.routing?.();
-  if (!matrix) return { checked: false, targets: [] };
-  const values = settings?.values?.();
-  const hasDriver = supportsSteamVrOutputs()
-    && values?.driverEnabled !== false
-    && values?.driverTrackerOutput !== false
-    && bones.some((bone) => routed(matrix[bone]?.driver));
-  const hasVrc = values?.vrcEnabled !== false
-    && bones.some((bone) => routed(matrix[bone]?.vrchat));
-  const targets: string[] = [];
-  if (hasDriver) targets.push(t("settings-routing-output-driver"));
-  if (hasVrc) targets.push(t("settings-routing-output-vrc_osc"));
-  return { checked: true, targets };
+function SearchTarget(props: { label: string; children: JSX.Element; class?: string }) {
+  const ref = signal<ViewRef | null>(null);
+  const highlighted = () => {
+    const target = activeSettingHighlight();
+    return target?.route === "/onboarding/body-proportions/game-offsets" && target.label === props.label;
+  };
+  effect(() => {
+    if (highlighted()) ref()?.reveal({ vertical: "center", animated: !reduceMotion() });
+  });
+  return (
+    <View ref={(node) => ref.set(node ?? null)}
+      testID={highlighted() ? "game-offsets-highlight" : undefined}
+      class={`min-w-0 ${props.class ?? ""} ${highlighted() ? "rounded-lg bg-primary/15 ring-1 ring-inset ring-primary" : ""}`}>
+      {props.children}
+    </View>
+  );
+}
+
+function Info(props: { label: string; text: string; testID?: string }) {
+  const open = signal(false);
+  return (
+    <Popover open={open()} onOpenChange={({ open: next }) => open.set(next)} popupClass="w-72"
+      trigger={<IconButton testID={props.testID} size="sm" variant="ghost" icon="info" hasPopup expanded={open()}
+        class="pointer-coarse:min-h-12 pointer-coarse:min-w-12" accessibilityLabel={props.label}
+        tooltip={<Tooltip label={props.text} />} />}>
+      <Text class="text-(length:--type-sm) text-popover-foreground">{props.text}</Text>
+    </Popover>
+  );
 }
 
 export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
@@ -245,10 +262,16 @@ function Editor(props: GameOffsetsSettingsProps & {
   };
   const action = createAction();
   const notice = signal<"saved" | "recalibrate" | null>(null);
-  const selection = signal<typeof groups[number] | Section>(groups[1]);
+  let lastSection: Section = "leg";
+  let lastPoint: typeof groups[number] = groups[0];
+  const selection = signal<typeof groups[number] | Section>(lastSection);
+  const modesOpen = signal(false);
+  const workflowOpen = signal(false);
+  const narrowControls = signal(false);
+  let modeBar: ViewRef | undefined;
   const group = () => {
     const selected = selection();
-    return selected === "arm" ? groups[4] : selected === "leg" ? groups[2] : selected === "torso" ? groups[0] : selected;
+    return selected === "arm" ? groups[4] : selected === "leg" ? groups[2] : selected === "torso" ? groups[1] : selected;
   };
   const proportions = () => typeof selection() === "string";
   const section = (): Section => {
@@ -392,7 +415,7 @@ function Editor(props: GameOffsetsSettingsProps & {
     }
     if (result.action === "discard") {
       discard();
-      return true;
+      return !dirty();
     }
     return false;
   }
@@ -419,19 +442,23 @@ function Editor(props: GameOffsetsSettingsProps & {
   function select(next: typeof groups[number], nextSide: 0 | 1) {
     if (blocked()) return;
     clearText();
-    if (proportions() && pose() === "live" && !live()) pose.set(example());
+    lastPoint = next;
     selection.set(next);
     side.set(nextSide);
   }
 
   function pick(i: number) {
     const next = groups.find((item) => i === item.first || (item.paired && i === item.first + 1));
-    if (next) select(next, next.paired ? (i === next.first ? 0 : 1) : side());
+    if (!next || blocked()) return;
+    if (proportions() && pose() === "live" && !live()) pose.set(example());
+    select(next, next.paired ? (i === next.first ? 0 : 1) : side());
+    if (props.embeddedInWorkspace) modeBar?.reveal({ vertical: "start", animated: !reduceMotion() });
   }
 
   function selectSection(next: Section) {
     if (blocked()) return;
     clearText();
+    lastSection = next;
     selection.set(next);
     detail.set(false);
     if (pose() !== "live" && !(next === "arm" && pose() === "reach")) pose.set(example());
@@ -449,14 +476,18 @@ function Editor(props: GameOffsetsSettingsProps & {
   effect(() => {
     const highlight = activeSettingHighlight();
     if (highlight?.route !== "/onboarding/body-proportions/game-offsets") return;
-    const match = groups.find((item) => t(`game-offsets-${item.id}`) === highlight.label);
-    if (match) untracked(() => select(match, 0));
-    else {
-      const target = sections.find((id) => highlight.label === t(`game-offsets-${id}`)
-        || fields[id].some(({ label }) => highlight.label === t(`game-offsets-${label}`)));
-      if (highlight.label === t("game-offsets-hip-position")) untracked(() => selectSection("torso"));
-      else if (target) untracked(() => selectSection(target));
-    }
+    const matches = (id: string) => highlight.label === t(`game-offsets-${id}`);
+    const point = groups.find((item) => matches(item.id));
+    const target = sections.find((id) => matches(id) || fields[id].some(({ label }) => matches(label)));
+    untracked(() => {
+      if (point) select(point, 0);
+      else if (matches("points-enabled") || matches("avatar-points")) select(lastPoint, side());
+      else if (target) selectSection(target);
+      else if (matches("hip-position")) selectSection("torso");
+      else if (matches("proportions-enabled")) selectSection(lastSection);
+      else if (matches("profiles") && props.settings?.listGameAvatars && !profiles()) loadProfiles();
+      else if (matches("modes")) modesOpen.set(true);
+    });
   });
 
   function edit(axis: Axis, raw: string | number) {
@@ -562,7 +593,9 @@ function Editor(props: GameOffsetsSettingsProps & {
         updatePreview();
       }
       if (next.removeAvatar && next.avatarId === avatar) general.set(false);
-      notice.set(outputChanged(before, props.saved) ? "recalibrate" : apply && !next.enabled ? "saved" : null);
+      const recalibrate = outputChanged(before, props.saved);
+      if (recalibrate) markGameOutputChanged(props.store);
+      notice.set(recalibrate ? "recalibrate" : apply && !next.enabled ? "saved" : null);
     });
     if (apply && profiles() && next.avatarId) loadProfiles();
     return true;
@@ -572,66 +605,27 @@ function Editor(props: GameOffsetsSettingsProps & {
     props.router?.navigate("/onboarding/body-proportions/manual", { alonePage: true });
   }
 
-  const renderStatusStrip = () => {
-    const enabled = props.saved.enabled;
-    const allLayersOff = !offsets().proportionsEnabled && !offsets().pointsEnabled;
-    const layerMuted = proportions() ? !offsets().proportionsEnabled : !offsets().pointsEnabled;
-    const routes = enabled ? activeGameOutputs(props) : { checked: false, targets: [] as string[] };
-    const noRoute = enabled && routes.checked && routes.targets.length === 0;
-    const badgeStatus = !enabled
-      ? "disconnected"
-      : allLayersOff || layerMuted || noRoute
-        ? "warning"
-        : "ok";
-    const badgeLabel = t(
-      !enabled
-        ? "game-offsets-status-off"
-        : allLayersOff
-          ? "game-offsets-status-layers-off"
-          : layerMuted
-            ? "game-offsets-status-layer-muted"
-            : noRoute
-              ? "game-offsets-status-no-route"
-              : "game-offsets-status-active",
-    );
-    const scopeText = !avatar
-      ? t("game-offsets-scope-general")
-      : !props.saved.avatarId && !offsets().avatarPoints
-        ? t("game-offsets-scope-general-for-avatar", { id: avatarLabel(avatar) })
-        : editingGeneral()
-          ? t("game-offsets-scope-general-overridden", { id: avatarLabel(avatar) })
-          : t("game-offsets-scope-avatar", { id: avatarLabel(avatar) });
-    const detailText = !enabled
-      ? t("game-offsets-status-disabled-hint")
-      : allLayersOff
-        ? t("game-offsets-status-layers-off-hint")
-        : layerMuted
-          ? t("game-offsets-status-layer-muted-hint")
-          : noRoute
-            ? t("game-offsets-status-no-route-hint")
-            : routes.targets.length > 0
-              ? t("game-offsets-status-targets", { targets: routes.targets.join(" · ") })
-              : null;
-    const warningTone = badgeStatus === "warning";
-    return (
-      <View
-        testID="game-offsets-status-banner"
-        class={`gap-1 border-t px-4 py-2.5 ${warningTone ? "border-warning/40 bg-warning/10" : "border-border/60 bg-secondary/35"}`}
-      >
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Badge testID="game-offsets-status-badge" status={badgeStatus} label={badgeLabel} />
-          <Text testID="game-offsets-scope-summary" class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">
-            {scopeText}
-          </Text>
-        </View>
-        <If when={detailText}>
-          {(line) => <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{line()}</Text>}
-        </If>
-      </View>
-    );
+  const outputs = computed(() => activeGameOutputs(props));
+  const unrouted = () => outputs().checked && outputs().targets.length === 0;
+  const untouched = () => offsets().footAnchor === "ankle" && !differ(offsets(), neutral) && !points().some(displaced);
+  const warning = computed(() => {
+    if (!props.saved.enabled) return "disabled";
+    if (!offsets().proportionsEnabled && !offsets().pointsEnabled) return "layers-off";
+    if (!(proportions() ? offsets().proportionsEnabled : offsets().pointsEnabled)) return "layer-muted";
+    return null;
+  });
+  const scopeText = () => {
+    if (!avatar) return t("game-offsets-scope-general");
+    const id = avatarLabel(avatar);
+    if (editingGeneral()) return t("game-offsets-scope-general-overridden", { id });
+    return t(offsets().avatarId ? "game-offsets-scope-avatar" : "game-offsets-scope-general-for-avatar", { id });
   };
-
-  const footAnchorDescriptionRef = signal<ViewRef | null>(null);
+  const setEnabled = (enabled: boolean) => void save({ ...props.saved, enabled, currentAvatarId: avatar }, false);
+  const setLayer = (enabled: boolean) => patch(proportions() ? { proportionsEnabled: enabled } : { pointsEnabled: enabled });
+  const fixWarning = () => {
+    if (warning() === "disabled") setEnabled(true);
+    else setLayer(true);
+  };
   const footAnchorItems = computed<{ value: FootOutputAnchor; title: string }[]>(() => [
     { value: "ankle", title: t("game-offsets-foot-anchor-ankle") },
     { value: "instep", title: t("game-offsets-foot-anchor-instep") },
@@ -639,23 +633,70 @@ function Editor(props: GameOffsetsSettingsProps & {
   ]);
 
   const renderTopCard = () => (
-    <Card class="gap-0 p-0">
-      <SettingsField inlineControl label={t("game-offsets-enabled")} description={t("game-offsets-description")}>
-        <Switch testID="game-offsets-enabled" accessibilityLabel={t("game-offsets-enabled")}
-          checked={props.saved.enabled} disabled={action.pending()}
-          onChange={({ checked }) => void save({ ...props.saved, enabled: checked, currentAvatarId: avatar }, false)} />
-      </SettingsField>
-      {renderStatusStrip()}
-      <SettingsField
-        label={t("game-offsets-foot-anchor")}
-        description={t("game-offsets-foot-anchor-desc")}
-        descriptionRef={(el) => footAnchorDescriptionRef.set(el ?? null)}
-      >
+    <Card class="min-w-0 gap-2 p-3">
+      <View class="flex-row flex-wrap items-center gap-2">
+        <SearchTarget label={t("game-offsets-enabled")}>
+          <Switch testID="game-offsets-enabled" label={t("game-offsets-enabled")}
+            checked={props.saved.enabled} disabled={action.pending()} onChange={({ checked }) => setEnabled(checked)} />
+        </SearchTarget>
+        <If when={!warning() && !unrouted()}>
+          <Badge testID="game-offsets-status-badge" status={outputs().checked ? "ok" : "info"}
+            label={t(outputs().checked ? "game-offsets-status-active" : "settings-routing-output-badge-unavailable")} />
+        </If>
+        <View testID="game-offsets-scope-summary" class="min-w-24 flex-1">
+          <Text testID={avatar ? "game-offsets-current-avatar-id" : undefined} style={{ userSelect: "text" }}
+            class="text-(length:--type-xs) font-medium text-foreground">{scopeText()}</Text>
+        </View>
+        <If when={avatar}>
+          <IconButton testID="game-offsets-toggle-avatar-mask" size="sm" variant="ghost"
+            icon={revealAvatarIds() ? "eye-off" : "eye"}
+            accessibilityLabel={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")}
+            tooltip={<Tooltip label={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")} />}
+            onPress={() => revealAvatarIds.update((v) => !v)} />
+          <If when={props.settings?.setGameAvatarName && epoch !== null}>
+            <IconButton testID="game-offsets-edit-avatar-name" size="sm" variant="ghost" icon="pencil"
+              accessibilityLabel={t("game-offsets-avatar-remark")} tooltip={<Tooltip label={t("game-offsets-avatar-remark")} />}
+              disabled={action.pending()} onPress={() => renaming() === avatar ? cancelRename() : startRename(avatar!)} />
+          </If>
+        </If>
+        <If when={props.saved.enabled && unrouted() && props.router}>
+          <Button testID="game-offsets-routing" size="sm" variant="ghost" label={t("settings-routing")}
+            disabled={action.pending()} onPress={() => props.router?.navigate("/settings/routing")} />
+        </If>
+        <If when={!warning() && outputs().targets.length > 0}>
+          <Text class="text-(length:--type-xs) text-muted-foreground">
+            {t("game-offsets-status-targets", { targets: outputs().targets.join(" / ") })}
+          </Text>
+        </If>
+      </View>
+      <If when={avatar && renaming() === avatar}>{renderAvatarRenameRow(avatar!)}</If>
+      <If when={!warning() && unrouted() && untouched()}>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-status-no-route-hint")}</Text>
+      </If>
+      <If when={warning()}>
+        {(issue) => (
+          <View testID="game-offsets-status-banner" class="flex-row flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-2">
+            <Badge testID="game-offsets-status-badge" status="warning"
+              label={t(issue() === "disabled" ? "game-offsets-status-off" : `game-offsets-status-${issue()}`)} />
+            <Text class="min-w-32 flex-1 text-(length:--type-xs) text-warning-text">
+              {t(`game-offsets-status-${issue()}-hint`)}
+            </Text>
+            <Button testID="game-offsets-fix" size="sm" variant="warning"
+              disabled={action.pending() || (blocked() && issue() !== "disabled")}
+              label={t(issue() === "disabled" ? "game-offsets-turn-on" : "game-offsets-enable-layer")}
+              onPress={fixWarning} />
+          </View>
+        )}
+      </If>
+      <SearchTarget label={t("game-offsets-foot-anchor")} class="flex-row flex-wrap items-center gap-2">
+        <View class="flex-row items-center gap-1">
+          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("game-offsets-foot-anchor")}</Text>
+          <Info testID="game-offsets-foot-anchor-info" label={t("game-offsets-foot-anchor")} text={t("game-offsets-foot-anchor-desc")} />
+        </View>
         <Select
           testID="game-offsets-foot-anchor"
-          class="w-full max-w-full sm:w-64"
+          class="min-w-52 max-w-full flex-1"
           accessibilityLabel={t("game-offsets-foot-anchor")}
-          accessibilityDescribedBy={footAnchorDescriptionRef()}
           value={props.saved.footAnchor}
           items={footAnchorItems()}
           disabled={action.pending()}
@@ -665,7 +706,12 @@ function Editor(props: GameOffsetsSettingsProps & {
             }
           }}
         />
-      </SettingsField>
+      </SearchTarget>
+      <If when={props.saved.avatarId}>
+        <Switch size="sm" testID="game-offsets-edit-general" label={t("game-offsets-edit-general")}
+          checked={editingGeneral()} disabled={dirty() || action.pending()}
+          onChange={({ checked }) => { discard(); linkOverrides.set({}); general.set(checked); }} />
+      </If>
       <If when={!props.embeddedInWorkspace}>
         <QuickCalibrationBar
           store={props.store}
@@ -690,113 +736,86 @@ function Editor(props: GameOffsetsSettingsProps & {
     </Card>
   );
 
+  const modeLabel = (id: "proportions" | "points") => {
+    const count = id === "proportions"
+      ? proportionKeys.reduce((n, key) => n + Number(offsets()[key] !== neutral[key]), 0)
+      : points().reduce((n, point) => n + Number(displaced(point)), 0);
+    const label = t(`game-offsets-tab-${id}`);
+    return count ? `${label} (${count})` : label;
+  };
+  const layerLabel = () => t(proportions() ? "game-offsets-proportions-enabled" : "game-offsets-points-enabled");
+  const guidance = (id: string, hint: string) => (
+    <View class="flex-row items-center gap-1">
+      <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">{t(`game-offsets-tip-${id}`)}</Text>
+      <Info label={t(`game-offsets-${id}`)} text={t(`game-offsets-${hint}-hint`)} />
+    </View>
+  );
+
   const renderControlsCard = () => (
-    <Card testID="game-offsets-controls-card" class="min-w-0 gap-3 p-3.5 sm:p-4">
-      <View class="min-w-0 gap-2.5">
-        <View testID="game-offsets-proportions-group" class="min-w-0 gap-2">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Switch
-              size="sm"
-              testID="game-offsets-proportions-enabled"
-              label={t("game-offsets-proportions-enabled")}
-              class={activeSettingHighlight()?.label === t("game-offsets-proportions-enabled") ? "bg-primary/15 ring-1 ring-primary" : ""}
-              checked={offsets().proportionsEnabled}
-              disabled={blocked() || action.pending()}
-              onChange={({ checked }) => patch({ proportionsEnabled: checked })}
-            />
-            <If when={!offsets().proportionsEnabled}>
-              <Badge status="disconnected" label={t("settings-driver-status-badge-disabled")} />
+    <Card testID="game-offsets-controls-card" class="min-w-0 gap-2 p-3">
+      <View ref={modeBar} class="min-w-0 flex-row flex-wrap items-center justify-between gap-2"
+        onLayout={({ bounds }) => narrowControls.set(bounds.size.width < 420)}>
+        <Tabs size="sm" orientation={narrowControls() ? "vertical" : "horizontal"}
+          options={[
+            { value: "proportions", testID: "game-offsets-tab-proportions", label: modeLabel("proportions"), disabled: blocked() },
+            { value: "points", testID: "game-offsets-tab-points", label: modeLabel("points") },
+          ]}
+          value={proportions() ? "proportions" : "points"}
+          onChange={({ value }) => value === "proportions" ? selectSection(lastSection) : select(lastPoint, side())} />
+        <SearchTarget label={layerLabel()}>
+          <Switch size="sm" testID={proportions() ? "game-offsets-proportions-enabled" : "game-offsets-points-enabled"}
+            label={layerLabel()} checked={proportions() ? offsets().proportionsEnabled : offsets().pointsEnabled}
+            disabled={blocked() || action.pending()} onChange={({ checked }) => setLayer(checked)} />
+        </SearchTarget>
+      </View>
+      <If when={proportions()} else={(
+        <View testID="game-offsets-points-group" class="min-w-0 gap-2">
+          <If when={avatar && !editingGeneral()} else={(
+            <If when={activeSettingHighlight()?.label === t("game-offsets-avatar-points")}>
+              <SearchTarget label={t("game-offsets-avatar-points")}>
+                <Text class="text-(length:--type-sm) text-foreground">{t(avatar ? "game-offsets-override-kept" : "game-offsets-no-avatar")}</Text>
+              </SearchTarget>
             </If>
-          </View>
-          <View class="flex-row flex-wrap gap-1.5">
-            <Each of={sections} key={(id) => id}>
-              {(id) => (
-                <Button
-                  size="sm"
-                  testID={`game-offsets-${id()}`}
-                  label={t(`game-offsets-${id()}`)}
-                  selected={selection() === id()}
-                  variant={selection() === id() ? "primary" : "secondary"}
-                  disabled={blocked()}
-                  onPress={() => selectSection(id())}
-                />
-              )}
-            </Each>
-          </View>
-        </View>
-        <View testID="game-offsets-points-group" class="min-w-0 gap-2 border-t border-border/60 pt-2.5">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Switch
-              size="sm"
-              testID="game-offsets-points-enabled"
-              label={t("game-offsets-points-enabled")}
-              class={activeSettingHighlight()?.label === t("game-offsets-points-enabled") ? "bg-primary/15 ring-1 ring-primary" : ""}
-              checked={offsets().pointsEnabled}
-              disabled={blocked() || action.pending()}
-              onChange={({ checked }) => patch({ pointsEnabled: checked })}
-            />
-            <If when={!offsets().pointsEnabled}>
-              <Badge status="disconnected" label={t("settings-driver-status-badge-disabled")} />
-            </If>
-          </View>
-          <If when={avatar && !editingGeneral()}>
-            <Switch
-              size="sm"
-              testID="game-offsets-avatar-points"
-              label={t("game-offsets-avatar-points")}
-              class={activeSettingHighlight()?.label === t("game-offsets-avatar-points") ? "bg-primary/15 ring-1 ring-primary" : ""}
-              checked={!!offsets().avatarPoints}
-              disabled={blocked() || action.pending()}
-              onChange={({ checked }) => setAvatarPoints(checked)}
-            />
-            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("game-offsets-avatar-points-desc")}</Text>
+          )}>
+            <SearchTarget label={t("game-offsets-avatar-points")} class="flex-row items-center gap-1">
+              <Switch size="sm" testID="game-offsets-avatar-points" label={t("game-offsets-avatar-points")}
+                checked={!!offsets().avatarPoints} disabled={blocked() || action.pending()}
+                onChange={({ checked }) => setAvatarPoints(checked)} />
+              <Info label={t("game-offsets-avatar-points")} text={t("game-offsets-avatar-points-desc")} />
+            </SearchTarget>
           </If>
-          <View class="flex-row flex-wrap gap-1.5">
+          <View class="flex-row flex-wrap items-center gap-1.5">
             <Each of={groups} key={(item) => item.id}>
               {(item) => (
-                <Button
-                  size="sm"
-                  testID={`game-offsets-${item().id}`}
-                  label={t(`game-offsets-${item().id}`)}
-                  selected={selection() === item()}
-                  variant={selection() === item() ? "primary" : "secondary"}
-                  disabled={blocked()}
-                  onPress={() => select(item(), side())}
-                />
+                <SearchTarget label={t(`game-offsets-${item().id}`)}>
+                  <Button size="sm" testID={`game-offsets-${item().id}`} label={t(`game-offsets-${item().id}`)}
+                    selected={selection() === item()} variant={selection() === item() ? "primary" : "secondary"}
+                    disabled={blocked()} onPress={() => select(item(), side())} />
+                </SearchTarget>
               )}
             </Each>
+            <Button size="sm" testID="game-offsets-reset" icon="rotate-ccw" variant="ghost"
+              label={t(linked() ? "game-offsets-reset-pair" : "game-offsets-reset")}
+              disabled={!canReset() || action.pending()} onPress={resetPoints} />
           </View>
         </View>
-      </View>
-
-      <View class="min-w-0 gap-3 border-t border-border pt-3">
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text role="header" class="text-(length:--type-base) font-semibold text-foreground">
-            {proportions() ? t(`game-offsets-${section()}`) : t(`game-offsets-${group().id}`)}
-          </Text>
-          <If when={proportions()} else={(
-            <Button
-              size="sm"
-              testID="game-offsets-reset"
-              icon="rotate-ccw"
-              variant="ghost"
-              label={t(linked() ? "game-offsets-reset-pair" : "game-offsets-reset")}
-              disabled={!canReset() || action.pending()}
-              onPress={resetPoints}
-            />
-          )}>
-            <Button
-              size="sm"
-              testID={`game-${section()}-reset`}
-              icon="rotate-ccw"
-              variant="ghost"
-              label={t(`game-offsets-${section()}-reset`)}
-              disabled={action.pending() || !sectionChanged()}
-              onPress={resetSection}
-            />
-          </If>
+      )}>
+        <View testID="game-offsets-proportions-group" class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={sections} key={(id) => id}>
+            {(id) => (
+              <SearchTarget label={t(`game-offsets-${id()}`)}>
+                <Button size="sm" testID={`game-offsets-${id()}`} label={t(`game-offsets-${id()}`)}
+                  selected={selection() === id()} variant={selection() === id() ? "primary" : "secondary"}
+                  onPress={() => selectSection(id())} />
+              </SearchTarget>
+            )}
+          </Each>
+          <Button size="sm" testID={`game-${section()}-reset`} icon="rotate-ccw" variant="ghost"
+            label={t(`game-offsets-${section()}-reset`)} disabled={action.pending() || !sectionChanged()} onPress={resetSection} />
         </View>
+      </If>
 
+      <View class="min-w-0 gap-2 border-t border-border pt-2">
         <If when={proportions()} else={<>
           <If when={group().paired}>
             <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-2.5 py-1.5">
@@ -835,7 +854,7 @@ function Editor(props: GameOffsetsSettingsProps & {
               </View>
             )}
           </Each>
-          <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t(`game-offsets-${group().hint}-hint`)}</Text>
+          {guidance(group().id, group().hint)}
           <View class="rounded-lg bg-secondary/40 px-3 py-2">
             <Text testID="game-offsets-destination" class="text-(length:--type-xs) font-medium text-foreground">
               {`${t("settings-routing-outputs")}: ${route()}`}
@@ -848,7 +867,6 @@ function Editor(props: GameOffsetsSettingsProps & {
                 const key = field().key;
                 if (key === "hipAnchor" || key === "chestAnchor" || key === "ankleMode") {
                   const id = `game-offsets-${field().id}`;
-                  const description = signal<ViewRef | null>(null);
                   const choices = key === "hipAnchor" ? Object.keys(hipPositions)
                     : key === "chestAnchor" ? Object.keys(chestRotations) : ["skeleton", "tracker"];
                   const selected = computed(() => {
@@ -862,45 +880,48 @@ function Editor(props: GameOffsetsSettingsProps & {
                       : presets;
                   });
                   return (
-                    <View class={`min-w-0 gap-1.5 ${activeSettingHighlight()?.label === t(id) ? "bg-primary/15 ring-1 ring-primary" : ""}`}>
-                      <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(id)}</Text>
-                      <Select
-                        testID={id}
-                        class="w-full"
-                        accessibilityLabel={t(id)}
-                        accessibilityDescribedBy={description()}
-                        value={selected()}
-                        items={items()}
-                        disabled={action.pending()}
-                        onChange={({ value }) => {
-                          if (!value || !choices.includes(value)) return;
-                          if (key === "chestAnchor") {
-                            const chestAnchor = value as GameProportions["chestAnchor"];
-                            patch({ chestAnchor, chestRotationPercent: chestRotations[chestAnchor] });
-                          } else patch({ [key]: value });
-                        }}
-                      />
-                      <Text ref={(el) => description.set(el ?? null)} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-                        {t(`${id}-desc`)}
-                      </Text>
+                    <View class="min-w-0 gap-1.5">
+                      <SearchTarget label={t(id)} class="flex-row flex-wrap items-center gap-1">
+                        <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(id)}</Text>
+                        <Info label={t(id)} text={t(`${id}-desc`)} />
+                        <Select
+                          testID={id}
+                          class="min-w-44 max-w-full flex-1"
+                          accessibilityLabel={t(id)}
+                          value={selected()}
+                          items={items()}
+                          disabled={action.pending()}
+                          onChange={({ value }) => {
+                            if (!value || !choices.includes(value)) return;
+                            if (key === "chestAnchor") {
+                              const chestAnchor = value as GameProportions["chestAnchor"];
+                              patch({ chestAnchor, chestRotationPercent: chestRotations[chestAnchor] });
+                            } else patch({ [key]: value });
+                          }}
+                        />
+                      </SearchTarget>
                       <If when={key === "hipAnchor"}>
-                        <ProportionSlider id="game-hip-position" label={t("game-offsets-hip-position")}
-                          unit="%" step={1} min={0} max={100} value={hipPosition()} disabled={action.pending()}
-                          onChange={(value) => patch({
-                            hipAnchor: value === 0 ? "legs" : value === 50 ? "pelvis" : value === 100 ? "waist" : value,
-                          })} />
+                        <SearchTarget label={t("game-offsets-hip-position")}>
+                          <ProportionSlider id="game-hip-position" label={t("game-offsets-hip-position")}
+                            unit="%" step={1} min={0} max={100} value={hipPosition()} disabled={action.pending()}
+                            onChange={(value) => patch({
+                              hipAnchor: value === 0 ? "legs" : value === 50 ? "pelvis" : value === 100 ? "waist" : value,
+                            })} />
+                        </SearchTarget>
                       </If>
                     </View>
                   );
                 }
                 if (key === "chestRotationPercent") {
                   return (
-                    <View class="min-w-0 gap-1">
-                      <ProportionSlider id="game-chest-rotation" label={t("game-offsets-chest-rotation")}
-                        unit="%" step={1} min={0} max={100} value={offsets().chestRotationPercent}
-                        disabled={action.pending()} onChange={(chestRotationPercent) => patch({ chestRotationPercent })} />
-                      <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("game-offsets-chest-rotation-desc")}</Text>
-                    </View>
+                    <SearchTarget label={t("game-offsets-chest-rotation")} class="flex-row items-center gap-1">
+                      <View class="min-w-0 flex-1">
+                        <ProportionSlider id="game-chest-rotation" label={t("game-offsets-chest-rotation")}
+                          unit="%" step={1} min={0} max={100} value={offsets().chestRotationPercent}
+                          disabled={action.pending()} onChange={(chestRotationPercent) => patch({ chestRotationPercent })} />
+                      </View>
+                      <Info label={t("game-offsets-chest-rotation")} text={t("game-offsets-chest-rotation-desc")} />
+                    </SearchTarget>
                   );
                 }
                 const percent = neutral[key] === 100;
@@ -915,32 +936,27 @@ function Editor(props: GameOffsetsSettingsProps & {
                     ? (limits.torsoMax ?? limits.legMax)
                     : percent ? limits.armMax : limits.shiftCm;
                 return (
-                  <View class="gap-1">
+                  <SearchTarget label={t(`game-offsets-${field().label}`)} class="gap-1">
                     <ProportionSlider id={`game-${field().id}`} label={t(`game-offsets-${field().label}`)}
                       unit={percent ? "%" : t("unit-cm")} step={percent ? 1 : 0.1}
                       min={min} max={max}
                       value={offsets()[key]} disabled={action.pending()} onChange={(value) => patch({ [key]: value })} />
-                    <If when={key === "armPercent" || key === "legPercent" || key === "torsoPercent"}>
+                    <If when={(key === "armPercent" || key === "legPercent" || key === "torsoPercent") && offsets()[key] !== saved()[key]}>
                       <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                         {t("game-offsets-arm-saved", { percent: saved()[key] })}
                       </Text>
                     </If>
-                  </View>
+                  </SearchTarget>
                 );
               }}
             </Each>
-            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-              {t(section() === "torso" ? "game-offsets-chest-shift-hint" : `game-offsets-${section()}-hint`)}
-            </Text>
-            <Text testID="game-offsets-vrc-workflow" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-              {t("game-offsets-vrc-workflow-hint")}
-            </Text>
+            {guidance(section(), section() === "torso" ? "chest-shift" : section())}
           </View>
           <View class="gap-1.5 rounded-lg bg-secondary/40 px-3 py-2">
             <Each of={[0, 1] as const} key={(i) => i}>
               {(i) => {
                 const torso = () => section() === "torso";
-                const name = () => torso() ? t(i() ? "game-offsets-hip" : "game-offsets-chest")
+                const name = () => torso() ? t(i() ? "game-offsets-chest" : "game-offsets-hip")
                   : t(i() ? "onboarding-assign_trackers-side-right" : "onboarding-assign_trackers-side-left");
                 const status = () => {
                   if (torso() || !offsets().proportionsEnabled) return null;
@@ -970,7 +986,7 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   const renderPreviewControlsStrip = () => (
     <View class="shrink-0 gap-2">
-      <View class="flex-row flex-wrap items-center gap-1">
+      <Scroll horizontal class="min-w-0 max-w-full shrink-0" contentClass="flex-row items-center gap-1">
         <Each of={views} key={(id) => id}>
           {(id) => (
             <Button size="sm" testID={`game-offsets-view-${id()}`} label={t(`game-offsets-${id()}`)}
@@ -978,7 +994,7 @@ function Editor(props: GameOffsetsSettingsProps & {
               disabled={id() === "live" && !live()} onPress={() => pose.set(id())} />
           )}
         </Each>
-      </View>
+      </Scroll>
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <View class="flex-row items-center gap-1.5">
@@ -999,9 +1015,12 @@ function Editor(props: GameOffsetsSettingsProps & {
             onChange={({ checked }) => detail.set(checked)} />
         </If>
       </View>
-      <If when={!detail()}>
+      <Popover open={workflowOpen()} onOpenChange={({ open }) => workflowOpen.set(open)} popupClass="w-72"
+        trigger={<Button testID="game-offsets-vrc-workflow" size="sm" class="self-center rounded-full"
+          hasPopup expanded={workflowOpen()} icon="info" label={t("game-offsets-workflow")} />}>
+        <Text class="text-(length:--type-sm) text-popover-foreground">{t("game-offsets-vrc-workflow-hint")}</Text>
         <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-pick")}</Text>
-      </If>
+      </Popover>
     </View>
   );
 
@@ -1102,64 +1121,18 @@ function Editor(props: GameOffsetsSettingsProps & {
   );
 
   const renderAvatarCard = () => (
-    <Card class="min-w-0 gap-2.5 p-3.5 sm:p-4">
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="min-w-44 flex-1 flex-row flex-wrap items-center gap-1.5">
-          <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">
-            {t(!avatar ? "game-offsets-no-avatar" : !offsets().avatarId ? "game-offsets-general" : "game-offsets-avatar")}
-          </Text>
-          <If when={avatar}>
-            <View class="min-w-0 flex-row items-center gap-1">
-              <Text
-                testID="game-offsets-current-avatar-id"
-                style={{ userSelect: "text" }}
-                class="rounded-md bg-secondary/70 px-2 py-0.5 text-(length:--type-xs) text-foreground"
-              >
-                {avatarLabel(avatar!)}
-              </Text>
-              <IconButton
-                testID="game-offsets-toggle-avatar-mask"
-                size="sm"
-                variant="ghost"
-                icon={revealAvatarIds() ? "eye-off" : "eye"}
-                accessibilityLabel={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")}
-                tooltip={<Tooltip label={t(revealAvatarIds() ? "game-offsets-avatar-mask-id" : "game-offsets-avatar-reveal-id")} />}
-                onPress={() => revealAvatarIds.update((v) => !v)}
-              />
-              <If when={props.settings?.setGameAvatarName && epoch !== null}>
-                <IconButton
-                  testID="game-offsets-edit-avatar-name"
-                  size="sm"
-                  variant="ghost"
-                  icon="pencil"
-                  accessibilityLabel={t("game-offsets-avatar-remark")}
-                  tooltip={<Tooltip label={t("game-offsets-avatar-remark")} />}
-                  disabled={action.pending()}
-                  onPress={() => (renaming() === avatar ? cancelRename() : startRename(avatar!))}
-                />
-              </If>
-            </View>
-          </If>
-        </View>
-        <If when={props.saved.avatarId}>
-          <Switch size="sm" testID="game-offsets-edit-general" label={t("game-offsets-edit-general")}
-            checked={editingGeneral()} disabled={dirty() || action.pending()}
-            onChange={({ checked }) => { discard(); linkOverrides.set({}); general.set(checked); }} />
-        </If>
-      </View>
-      <If when={avatar && renaming() === avatar}>
-        {renderAvatarRenameRow(avatar!)}
-      </If>
-      <If when={editingGeneral()}>
-        <Text class="text-(length:--type-xs) text-warning-text">{t("game-offsets-override-kept")}</Text>
-      </If>
+    <SearchTarget label={t("game-offsets-profiles")}>
+      <Collapsible testID="game-offsets-profiles" class="rounded-lg border border-border bg-card"
+        open={!!profiles()} disabled={action.pending() || epoch === null || !props.settings?.listGameAvatars}
+        label={t("game-offsets-profiles")}
+        summary={<Badge label={profiles() ? String(profileIds().length) : t(offsets().avatarId ? "game-offsets-avatar" : "game-offsets-general")} />}
+        onOpenChange={({ open }) => {
+          deleting.set(null);
+          if (open) loadProfiles();
+          else profiles.set(null);
+        }}>
       <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-shared")}</Text>
       <View class="flex-row flex-wrap items-center gap-2 pt-0.5">
-        <If when={props.settings?.listGameAvatars}>
-          <Button size="sm" testID="game-offsets-profiles" label={t("game-offsets-profiles")} selected={!!profiles()}
-            icon={profiles() ? "chevron-up" : "chevron-down"} disabled={action.pending() || epoch === null}
-            onPress={() => { deleting.set(null); if (profiles()) profiles.set(null); else loadProfiles(); }} />
-        </If>
         <If when={avatar && props.settings?.clearGameAvatar}>
           <Button size="sm" testID="game-offsets-clear-avatar" label={t("game-offsets-clear-avatar")}
             disabled={dirty() || action.pending() || epoch === null}
@@ -1220,10 +1193,19 @@ function Editor(props: GameOffsetsSettingsProps & {
           </View>
         )}
       </Each>
-    </Card>
+      </Collapsible>
+    </SearchTarget>
   );
 
   if (props.embeddedInWorkspace) {
+    if (platform.os === "android") {
+      cleanup(BackHandler.on("press", () => {
+        if (dockedWorkspace() || previewCollapsedCompact() || props.showAsideOverride?.()) return false;
+        props.onBeforeLayoutChange?.();
+        previewCollapsedCompact.set(true);
+        return true;
+      }));
+    }
     return (
       <View
         testID="game-offsets-workspace-split"
@@ -1241,7 +1223,7 @@ function Editor(props: GameOffsetsSettingsProps & {
             {renderTopCard()}
             {renderControlsCard()}
             {renderAvatarCard()}
-            <VrchatModes store={props.store} settings={props.settings} />
+            <VrchatModes store={props.store} settings={props.settings} open={modesOpen()} onChange={modesOpen.set} />
           </Scroll>
           <View
             testID="game-offsets-action-bar"
@@ -1291,6 +1273,7 @@ function Editor(props: GameOffsetsSettingsProps & {
             <If when={!dockedWorkspace()}>
               <IconButton
                 testID="game-offsets-toggle-preview-pane"
+                class="min-h-12 min-w-12"
                 size="sm"
                 variant="secondary"
                 icon={previewCollapsedCompact() ? "eye" : "eye-off"}
@@ -1336,21 +1319,29 @@ function Editor(props: GameOffsetsSettingsProps & {
         {renderActionContent()}
       </Card>
       {renderAvatarCard()}
-      <VrchatModes store={props.store} settings={props.settings} />
+      <VrchatModes store={props.store} settings={props.settings} open={modesOpen()} onChange={modesOpen.set} />
     </View>
   );
 }
 
-function VrchatModes(props: SettingsFormProps) {
+function VrchatModes(props: SettingsFormProps & { open: boolean; onChange: (open: boolean) => void }) {
   const t = props.store.t;
+  const warnings = computed(() => props.settings?.vrcWarnings?.()?.filter((item) =>
+    item.id === "avatarMeasurementTypeOk" || item.id === "spineModeOk",
+  ));
+  const conflict = () => warnings()?.some((item) => !item.valid);
   const current = (id: string, key: string) => {
     const value = props.settings?.vrcWarnings?.()?.find((item) => item.id === id)?.current;
     return `${t(key)}: ${!value || value === "—" ? t(`${key}-UNKNOWN`) : value}`;
   };
   return (
-    <Card class="min-w-0 gap-2 p-3.5 sm:p-4">
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">{t("game-offsets-modes")}</Text>
+    <SearchTarget label={t("game-offsets-modes")}>
+      <Collapsible testID="game-offsets-modes" class="rounded-lg border border-border bg-card"
+        label={t("game-offsets-modes")} open={props.open} onOpenChange={({ open }) => props.onChange(open)}
+        summary={<Badge testID="game-offsets-modes-status" status={conflict() ? "warning" : warnings()?.length ? "ok" : "info"}
+          class={conflict() ? "bg-warning/15" : ""} textClass={conflict() ? "text-warning-text" : ""}
+          label={t(conflict() ? "game-offsets-modes-conflict" : warnings()?.length ? "game-offsets-modes-ok" : "game-offsets-modes-unknown")} />}>
+      <View class="flex-row flex-wrap items-center justify-end gap-2">
         <If when={props.settings?.refreshVrcWarnings}>
           <Button testID="game-offsets-reread" size="sm" variant="secondary" label={t("game-offsets-reread")}
             onPress={() => props.settings!.refreshVrcWarnings!()} />
@@ -1365,6 +1356,7 @@ function VrchatModes(props: SettingsFormProps) {
         </View>
       </View>
       <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("game-offsets-modes-hint")}</Text>
-    </Card>
+      </Collapsible>
+    </SearchTarget>
   );
 }

@@ -13,6 +13,8 @@ const armUpdates = signal(0);
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
 const showScaledSkeleton = signal(false);
+const scaledMode = signal<"standalone" | "mocap" | "game">("standalone");
+const canContinue = signal<() => boolean>(() => false);
 const height = signal(1.72);
 const eye = signal(1.61);
 const skeletonEye = signal(1.61);
@@ -140,6 +142,7 @@ host.on<boolean>("armAvailable", (next) => {
 host.on<boolean>("showScaledSkeleton", (next) => {
   showScaledSkeleton.set(next);
 });
+host.on<"standalone" | "mocap" | "game">("scaledMode", (next) => scaledMode.set(next));
 host.on<{ height?: number; eye?: number; skeletonEye?: number; eyeSource?: EyeHeightSource; hasStanding?: boolean }>("heightState", (next) => {
   if (next.height !== undefined) height.set(next.height);
   if (next.eye !== undefined) eye.set(next.eye);
@@ -201,7 +204,9 @@ function AssignmentAndArmsFixture() {
         <BodyProportionsScaledPage
           store={store}
           router={router}
-          alonePage={true}
+          alonePage={scaledMode() === "standalone"}
+          showGameOffsets={scaledMode() === "mocap" ? false : scaledMode() === "game" ? true : undefined}
+          bindNextEnabled={scaledMode() === "standalone" ? undefined : canContinue.set}
           heightMetres={height()}
           hasStandingHeight={hasStanding()}
           eyeHeightMetres={eye()}
@@ -279,6 +284,9 @@ function AssignmentAndArmsFixture() {
           onChangeProportions={handleChangeProportions}
           fullResetDelayMs={() => delayMs()}
         />
+        <If when={scaledMode() !== "standalone"}>
+          <Text>{canContinue()() ? "Can continue" : "Measuring"}</Text>
+        </If>
       </If>
     </View>
   );

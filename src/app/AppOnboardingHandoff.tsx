@@ -1,4 +1,5 @@
 import { Text, View, type JSX } from "nsh";
+import { activeGameOutputs } from "../lib/gameOutputs";
 import { BodyAssignmentPage } from "../pages/assignment";
 import {
   AutoMountingPage,
@@ -49,6 +50,12 @@ export function renderOnboardingHandoff(
     scaledCameraReset,
   } = runtime;
 
+  const gameOffsetsActive = () => {
+    const offsets = settings?.gameOffsets?.();
+    return !!offsets?.enabled && (offsets.proportionsEnabled || offsets.pointsEnabled)
+      && activeGameOutputs({ store, settings }).targets.length > 0;
+  };
+
   switch (handoff.route) {
     case "/onboarding/trackers-assign":
       return (
@@ -97,6 +104,7 @@ export function renderOnboardingHandoff(
           skeletonSlot={() => renderSkeleton("default")}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
     case "/onboarding/mounting/step":
@@ -115,6 +123,7 @@ export function renderOnboardingHandoff(
           skeletonSlot={() => renderSkeleton("default")}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
     case "/onboarding/mounting/manual":
@@ -127,11 +136,13 @@ export function renderOnboardingHandoff(
           onSetMountingYaw={mountingAdapter?.onSetMountingYaw}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
     case "/onboarding/body-proportions/auto":
       return (
         <BodyProportionsAutoPage
+          gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -152,11 +163,13 @@ export function renderOnboardingHandoff(
             : undefined}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
     case "/onboarding/body-proportions/manual":
       return (
         <BodyProportionsManualPage
+          gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -182,11 +195,14 @@ export function renderOnboardingHandoff(
           audio={audio}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
     case "/onboarding/body-proportions/game-offsets":
       return (
         <BodyProportionsGameOffsetsPage
+          alonePage={handoff.alonePage}
+          gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}
           settings={settings}
@@ -203,6 +219,8 @@ export function renderOnboardingHandoff(
     case "/onboarding/body-proportions/scaled":
       return (
         <BodyProportionsScaledPage
+          gameOffsetsActive={gameOffsetsActive()}
+          showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -238,6 +256,7 @@ export function renderOnboardingHandoff(
             : undefined}
           onBack={handoff.back}
           onNext={handoff.next}
+          bindNextEnabled={handoff.bindNextEnabled}
         />
       );
   }

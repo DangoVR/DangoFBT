@@ -2,7 +2,7 @@ import { LayoutAnimation, openUrl, reduceMotion, signal, Text, View } from "nsh"
 import { createResetCountdown, MOUNTING_COUNTDOWN_MS } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
-import { checklistLinks, setSessionMute, type ChecklistFix, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
+import { checklistLinks, sessionMuteLabel, setSessionMute, type ChecklistFix, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
 
 const statusLabels = {
   checking: ["tracking_checklist-status-checking", "info"],
@@ -39,7 +39,7 @@ export function ChecklistFixButton(props: {
 
   async function execute(action: ChecklistFix) {
     if (action.kind === "route") {
-      props.router.navigate(action.route);
+      props.router.navigate(action.route, { alonePage: action.alonePage });
       return;
     }
     busy.set(true);
@@ -172,8 +172,8 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               testID={`checklist-session-mute-${props.row.step.id}`}
               size="sm"
               variant="ghost"
-              label={props.store.t(props.row.mute === "session" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_session")}
-              accessibilityLabel={`${props.store.t(props.row.mute === "session" ? "vrc_config-unmute-btn" : "tracking_checklist-mute_session")}: ${title()}`}
+              label={props.store.t(sessionMuteLabel(props.row))}
+              accessibilityLabel={`${props.store.t(sessionMuteLabel(props.row))}: ${title()}`}
               disabled={saving()}
               onPress={() => changeSessionMute(props.row.mute !== "session")}
             />

@@ -126,6 +126,7 @@ export interface ProportionsFileOptions {
 }
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
+  gameOffsetsActive?: boolean;
   bodyCheck?: (action: string, options: unknown) => unknown;
   /** Optional shared BodyCheck controller preserved across workspace tabs. */
   bodyCheckController?: BodyCheckController;
@@ -682,6 +683,8 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
 
   const fullResetCountdown = createResetCountdown<"Full">();
   const armsCountdown = createResetCountdown<"Arms">();
+  const locked = () => action.busy() || !!transferring() || fullResetPending() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
+  props.bindNextEnabled?.(() => !locked());
 
   function resolveCountdownDelayMs() {
     return typeof props.fullResetDelayMs === "function"
@@ -725,9 +728,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
 
   return (
     <View testID="body-proportions-manual" class="min-h-0 flex-1 flex-col">
-      <If when={isStandalone()}>
+      <If when={isStandalone() || props.bindNextEnabled}>
         <ProportionsWorkspaceBar
           active="manual"
+          wizard={!isStandalone()}
+          includeGameOffsets={isStandalone()}
+          gameOffsetsActive={props.gameOffsetsActive}
+          disabled={locked()}
           router={props.router}
           t={t}
           bodyCheck={bodyCheck}
@@ -745,7 +752,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           }}
         >
           <View class="shrink-0 gap-2 border-b border-border px-4 py-2.5">
-          <If when={!isStandalone()}>
+          <If when={!isStandalone() && !props.bindNextEnabled}>
             <View class="flex-row flex-wrap items-center justify-between gap-2">
               <Button
                 size="sm" variant="ghost" icon="arrow-left" class="px-1"
@@ -775,7 +782,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 disabled={!props.onResetDefaults || action.busy()}
                 onPress={() => { void resetDefaults(); }}
               />
-              <If when={!isStandalone()}>
+              <If when={!isStandalone() && !props.bindNextEnabled}>
                 <Button
                   size="sm" variant="ghost" icon="user"
                   label={t("onboarding-manual_proportions-fine_tuning_button")}
@@ -842,7 +849,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 busy={transferring() === "export"}
                 onPress={() => { void transfer("export"); }}
               />
-              <If when={props.onNext}>
+              <If when={props.onNext && !props.bindNextEnabled}>
                 <Button size="sm" variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
               </If>
             </View>

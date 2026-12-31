@@ -1,7 +1,7 @@
 import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Button, Icon, IconButton, Progress, RichLocalizedText, Tooltip } from "../../ui";
 import { ChecklistFixButton } from "./ChecklistStepCard";
-import { checklistLinks, readChecklist, setSessionMute, STEAMVR_OSC_TRACKERS_ID, type ChecklistProps } from "./checklist";
+import { checklistLinks, readChecklist, sessionMuteLabel, setSessionMute, type ChecklistProps } from "./checklist";
 
 export interface ChecklistSidebarWidgetProps extends ChecklistProps {
   collapsed?: boolean;
@@ -57,7 +57,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
               {(row) => {
                 const done = () => row().status === "clear";
                 const next = () => row().step.id === report().next?.step.id;
-                const outputWarning = () => row().step.id === STEAMVR_OSC_TRACKERS_ID;
+                const outputWarning = () => row().status === "warning";
                 return (
                   <View class="flex-row items-start gap-2.5 py-2">
                     <View class={`size-5 shrink-0 items-center justify-center rounded-full border ${
@@ -95,7 +95,8 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
                           <If when={row().step.ignorable}>
                             <Button
                               testID={`checklist-sidebar-ignore-${row().step.id}`}
-                              variant="secondary" size="sm" label={props.store.t("tracking_checklist-ignore")}
+                              variant="secondary" size="sm" label={props.store.t(sessionMuteLabel(row(), true))}
+                              accessibilityLabel={`${props.store.t(sessionMuteLabel(row(), true))}: ${props.store.t(row().step.title)}`}
                               onPress={() => {
                                 animateTimeline();
                                 setSessionMute(props.store, row().step, true);

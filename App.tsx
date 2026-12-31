@@ -80,6 +80,7 @@ export function App(props: AppProps) {
           <ChecklistSidebarWidget
             store={store}
             router={router}
+            settings={settings}
             collapsed={collapsed()}
             onCollapsedChange={onCollapsedChange}
             persistentMutedSteps={runtime.persistentMutedChecklist}

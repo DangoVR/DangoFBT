@@ -31,6 +31,7 @@ import type {
 } from "./liveProportions";
 
 export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
+  gameOffsetsActive?: boolean;
   autobone?: AutoBoneState | null;
   heightMetres?: number | null;
   /** Resolved ankle-to-floor offset (FOOT_DISTANCE) added to leg estimates for floor-relative Hip/Knee heights. */
@@ -153,6 +154,8 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const phase = () => ab()?.phase ?? "idle";
   const unavailable = () => !props.onStartAutoBone || ab()?.availability === "unavailable";
   const fullResetCountdown = createResetCountdown<"Full">();
+  const locked = () => phase() === "recording" || phase() === "processing" || action.busy() || !!fullResetCountdown.counting() || fullResetPending();
+  props.bindNextEnabled?.(() => !locked());
   const canStart = () => !unavailable() && (ab()?.readiness.isReady ?? false)
     && !action.busy() && !fullResetCountdown.counting() && !fullResetPending();
 
@@ -701,52 +704,57 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
 
       <CalibrationError message={phase() === "failed" ? null : action.error()} />
 
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-row flex-wrap items-center gap-2">
-          <If when={props.onBack}>
+      <If when={!props.bindNextEnabled}>
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <If when={props.onBack}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="arrow-left"
+                label={t("onboarding-previous_step")}
+                onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
+              />
+            </If>
             <Button
               size="sm"
-              variant="ghost"
-              icon="arrow-left"
-              label={t("onboarding-previous_step")}
-              onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
+              variant="secondary"
+              label={t("onboarding-user_height-manual-proportions")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/manual")}
             />
-          </If>
-          <Button
-            size="sm"
-            variant="secondary"
-            label={t("onboarding-user_height-manual-proportions")}
-            onPress={() => props.router.navigate("/onboarding/body-proportions/manual")}
-          />
-          <If when={phase() === "ready" && ab()?.readiness.isReady}>
+            <If when={phase() === "ready" && ab()?.readiness.isReady}>
+              <Button
+                size="sm"
+                variant="ghost"
+                label={t("calibration-autobone-scaled")}
+                onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+              />
+            </If>
+          </View>
+          <If when={props.onNext}>
             <Button
               size="sm"
-              variant="ghost"
-              label={t("calibration-autobone-scaled")}
-              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+              variant="primary"
+              label={t("onboarding-continue")}
+              onPress={() => goNext(props, "/onboarding/quiz/usage")}
             />
           </If>
         </View>
-        <If when={props.onNext}>
-          <Button
-            size="sm"
-            variant="primary"
-            label={t("onboarding-continue")}
-            onPress={() => goNext(props, "/onboarding/quiz/usage")}
-          />
-        </If>
-      </View>
+      </If>
     </View>
   );
 
   return (
     <View class="min-h-0 flex-1 flex-col">
-      <If when={isStandalone()}>
+      <If when={isStandalone() || props.bindNextEnabled}>
         <ProportionsWorkspaceBar
           active="auto"
+          wizard={!isStandalone()}
+          includeGameOffsets={isStandalone()}
+          gameOffsetsActive={props.gameOffsetsActive}
           router={props.router}
           t={t}
-          disabled={phase() === "recording" || phase() === "processing"}
+          disabled={locked()}
           bodyCheck={bodyCheck}
           onBeforeLayoutChange={animatePane}
         />

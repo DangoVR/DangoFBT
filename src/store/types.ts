@@ -249,7 +249,7 @@ export interface UiState {
   readonly fastMode: boolean;
 }
 
-/** Step IDs are the upstream checklist protocol discriminants. */
+/** Native IDs 1..15 follow SolarXR; higher IDs are local to DangoFBT. */
 export const CHECKLIST_STEPS = {
   UNKNOWN: 0,
   TRACKERS_REST_CALIBRATION: 1,
@@ -267,6 +267,7 @@ export const CHECKLIST_STEPS = {
   VRCHAT_OSC_TRACKING_DISABLED: 13,
   MOUNTING_METHOD: 14,
   FIRMWARE_UPDATE: 15,
+  BODY_PROPORTIONS_UNCONFIGURED: 16,
 } as const;
 
 type ChecklistSteps = typeof CHECKLIST_STEPS;

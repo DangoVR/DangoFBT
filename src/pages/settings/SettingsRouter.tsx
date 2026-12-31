@@ -70,7 +70,7 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
       />
     );
     case "home": return <HomeSettings store={props.store} settings={props.settings} />;
-    case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
+    case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} router={props.router} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
     case "routing": return <RoutingSettings store={props.store} settings={props.settings} router={props.router} />;
     case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
@@ -81,7 +81,7 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "vrc-warnings": return <VrcWarningsSettings store={props.store} settings={props.settings} />;
     case "maintenance": return <MaintenanceSettings store={props.store} settings={props.settings} />;
     case "plugins": return <PluginsSettings store={props.store} settings={props.settings} />;
-    case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} />;
+    case "advanced": return <AdvancedSettings store={props.store} settings={props.settings} router={props.router} />;
     case "serial": return <SerialSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "logs": return <LogsSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "diagnostics": return <ConnectionDiagnosticsSettings store={props.store} settings={props.settings} />;

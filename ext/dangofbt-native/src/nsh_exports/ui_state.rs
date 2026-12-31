@@ -520,9 +520,8 @@ impl UiCommand {
     }
 }
 
-// SolarXR discriminants are not ChecklistStep::bit() positions; three additional
-// steps belong to platform integrations rather than the tracking core.
-pub(super) const CHECKLIST_NAMES: [&str; 15] = [
+// Native IDs 1..=15 follow SolarXR; local IDs follow them, independent of bit positions.
+pub(super) const CHECKLIST_NAMES: [&str; 16] = [
     ChecklistStep::TrackersRestCalibration.name(),
     ChecklistStep::FullReset.name(),
     ChecklistStep::VrChatSettings.name(),
@@ -538,6 +537,7 @@ pub(super) const CHECKLIST_NAMES: [&str; 15] = [
     ChecklistStep::VrChatOscTrackingDisabled.name(),
     ChecklistStep::MountingMethod.name(),
     "FIRMWARE_UPDATE",
+    ChecklistStep::BodyProportionsUnconfigured.name(),
 ];
 
 pub(super) fn configured_sentry_dsn() -> Option<String> {

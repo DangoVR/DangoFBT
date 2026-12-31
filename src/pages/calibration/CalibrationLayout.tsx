@@ -11,6 +11,7 @@ export interface CalibrationPageProps {
   alonePage?: boolean;
   onBack?: () => void;
   onNext?: () => void;
+  bindNextEnabled?: (enabled: () => boolean) => void;
 }
 
 export function goBack(props: CalibrationPageProps, fallback: RouteId) {

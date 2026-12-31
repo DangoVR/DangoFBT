@@ -1,4 +1,4 @@
-import { cleanup, computed, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View, type InputRef, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import type { AppRouter, EngineStore, TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Progress } from "../../ui";
@@ -79,7 +79,12 @@ function udpAddress(tracker: TrackerSummary): string | undefined {
 }
 
 /** Accepts a scanned or manual 2.4 GHz SSID and optional WPA2 password, and shows per-port USB progress. */
-export function WifiProvisioningStep(props: { store: EngineStore; router: AppRouter; provisionWifi?: WifiProvisioner }) {
+export function WifiProvisioningStep(props: {
+  store: EngineStore;
+  router: AppRouter;
+  provisionWifi?: WifiProvisioner;
+  renderPendingWifi?: () => JSX.Element;
+}) {
   const ssid = signal("");
   const password = signal("");
   const state = signal<ProvisioningState>({ kind: "idle" });
@@ -235,6 +240,9 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
 
   return (
     <Scroll class="flex-1 min-h-0">
+      <If when={props.renderPendingWifi}>
+        {(render) => <View class="px-4 pt-4">{render()()}</View>}
+      </If>
       <View class={props.router.breakpoints().compactShell ? "gap-4 p-4" : "flex-row gap-4 p-4"}>
         <Card class="flex-1 min-w-0">
           <CardHeader>

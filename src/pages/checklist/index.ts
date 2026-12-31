@@ -1,4 +1,4 @@
-export { ChecklistPage } from "./ChecklistPage";
+export { ChecklistPage, ProportionChecklistWarnings } from "./ChecklistPage";
 export { ChecklistSidebarWidget } from "./ChecklistSidebarWidget";
 export {
   createChecklistCollapseState,

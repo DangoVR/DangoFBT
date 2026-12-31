@@ -7,11 +7,22 @@ const getPreferences = DangoFbtEngineSession.prototype.getPreferences;
 const onUiState = DangoFbtEngineSession.prototype.onUiState;
 const setLocale = DangoFbtEngineSession.prototype.setLocale;
 
-if (host.params.zeroMountingTapDelay) {
+if (host.params.startInSetup || host.params.zeroMountingTapDelay) {
   const getEngineSettings = DangoFbtEngineSession.prototype.getEngineSettings;
+  const mounting = host.params.startInSetup
+    ? { mountingMethod: "unknown" }
+    : { mountingMethod: "pose", mountingResetDelaySeconds: 0 };
   DangoFbtEngineSession.prototype.getEngineSettings = function (this: DangoFbtEngineSession) {
     const snapshot = getEngineSettings.call(this) as { values: Record<string, unknown> };
-    return { ...snapshot, values: { ...snapshot.values, mountingMethod: "pose", mountingResetDelaySeconds: 0 } };
+    return { ...snapshot, values: { ...snapshot.values, ...mounting } };
+  };
+}
+
+if (host.params.startInSetup) {
+  const getUserProportions = DangoFbtEngineSession.prototype.getUserProportions;
+  DangoFbtEngineSession.prototype.getUserProportions = function (this: DangoFbtEngineSession) {
+    const profile = getUserProportions.call(this) as Record<string, unknown>;
+    return { ...profile, hasStandingHeight: false, eyeHeightSource: "estimated", customProportions: false };
   };
 }
 

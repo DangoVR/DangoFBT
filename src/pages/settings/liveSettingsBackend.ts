@@ -1222,6 +1222,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   }
 
   if (adapter.routingOrDriverActive) {
+    const watchGameRoutes = computed(() => engine().gameOffsets?.enabled === true);
     let timer: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
       if (timer !== null) {
@@ -1230,15 +1231,15 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       }
     };
     effect(() => {
-      const active = !disposed && adapter.routingOrDriverActive!();
+      const active = adapter.routingOrDriverActive!();
       stop();
-      if (!active) return;
-      // Refresh automatic routing and driver binding status on roster/revision changes and periodically.
+      if (disposed || (!active && !watchGameRoutes())) return;
+      // The proportions tabs show active routes without polling the driver.
       adapter.store.acceptedRevision();
       adapter.store.trackerKeys();
       const epoch = adapter.store.profileEpoch();
       untracked(() => refreshEngine(epoch));
-      timer = setInterval(refreshEngine, 1000);
+      if (active) timer = setInterval(refreshEngine, 1000);
     });
     cleanup(() => {
       disposed = true;

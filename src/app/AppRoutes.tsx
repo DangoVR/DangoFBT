@@ -15,6 +15,7 @@ import {
 import { FirmwareToolPage, FirmwareUpdatePage } from "../pages/firmware";
 import {
   HomePage,
+  PendingWifiCard,
   serializeHomeTableColumnOrder,
   serializeHomeTableColumnWidths,
   serializeHomeTableSort,
@@ -287,8 +288,16 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         store={store}
         router={router}
         alonePage={router.alonePage()}
+        setupWizardHandled={runtime.setupWizardHandled()}
+        mountingMethod={settings?.values?.()?.mountingMethod}
+        mocapMode={settings?.values?.()?.mocapMode}
+        proportionsReady={runtime.proportions?.hasStandingHeight()
+          || runtime.proportions?.eyeHeightSource() === "measured"
+          || runtime.proportions?.customProportions()}
         deviceMgmt={store.deviceMgmt}
         provisionWifi={provisionWifi}
+        pendingWifiCount={pendingWifi().length}
+        renderPendingWifi={() => <PendingWifiCard store={store} devices={pendingWifi()} onWifiDeviceDecision={handleWifiDecision} />}
         renderHandoff={(handoff) => renderOnboardingHandoff(runtime, handoff, skeleton)}
         renderVrmUpload={settings?.pickVmcAvatar && settings.setVmcAvatar
           ? () => renderWizardVrmUpload(runtime)
@@ -551,6 +560,10 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
       return (
         <VrModePage
           store={store}
+          settings={settings}
+          persistentMutedSteps={persistentMutedChecklist}
+          details={checklistDetails}
+          androidNotificationPermission={androidNotificationPermission}
           mountingKind={mountingKind()}
           router={router}
           chooseBvhPath={chooseBvhPath}
@@ -574,6 +587,7 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         <ChecklistPage
           store={store}
           router={router}
+          settings={settings}
           persistentMutedSteps={persistentMutedChecklist}
           onSetPersistentMute={settings?.setChecklistMuted}
           details={checklistDetails}

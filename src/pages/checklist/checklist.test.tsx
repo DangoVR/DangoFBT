@@ -4,6 +4,7 @@ import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { registerDevicesWorkspaceTab, unregisterPluginByOwner } from "../../lib/plugins";
 import { CHECKLIST_STEPS, createRouter, type ChecklistDetails, type ChecklistStepId } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
+import type { GameOffsets, SettingsBackend } from "../settings";
 import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist";
 
 test("an unregistered SteamVR restart protocol leaves the driver enabled and explains the manual step", async () => {
@@ -114,6 +115,123 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
   expect(report3.highlightedTrackers.get("2:1")?.stepId).toBe(CHECKLIST_STEPS.FULL_RESET);
 
   store.dispose();
+});
+
+const offsets: GameOffsets = {
+  enabled: true, proportionsEnabled: true, pointsEnabled: true, footAnchor: "ankle",
+  armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0, legPercent: 100,
+  ankleHeightCm: 0, ankleShiftCm: 0, ankleMode: "skeleton",
+  torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
+  hipAnchor: "legs", chestAnchor: "upper", chestRotationPercent: 0,
+  points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
+};
+
+test("body estimates stay optional, can be muted independently of desktop checks and clear after setup", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+  pushOverview({
+    initial: true, revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: (1 << 15) | (1 << 4), updatedTrackers: [], removedTrackers: [],
+  });
+  const props = { store, router };
+  const report = readChecklist(props);
+  const id = CHECKLIST_STEPS.BODY_PROPORTIONS_UNCONFIGURED;
+  const body = report.active.find((row) => row.step.id === id)!;
+  expect(body.status).toBe("warning");
+  expect(report.next?.step.id).toBe(CHECKLIST_STEPS.FULL_RESET);
+  expect(report.remaining).toBe(2);
+  const muted = readChecklist({ ...props, persistentMutedSteps: () => new Set([id]) });
+  expect(muted.remaining).toBe(1);
+  expect(muted.muted[0]?.mute).toBe("persistent");
+  setSessionMute(store, body.step, true);
+  pushOverview({ initial: false, checklistBits: (1 << 14) | (1 << 15), updatedTrackers: [], removedTrackers: [] });
+  const desktop = readChecklist({ ...props, capabilities: getPlatformCapabilities("windows") });
+  expect(desktop.next?.step.id).toBe("steamvr-osc-trackers");
+  expect(desktop.remaining).toBe(1);
+  setSessionMute(store, body.step, false);
+  pushOverview({ initial: false, checklistBits: 0, updatedTrackers: [], removedTrackers: [] });
+  expect(readChecklist(props).active.some((row) => row.step.id === id)).toBe(false);
+  store.dispose();
+});
+
+const layersOff = { ...offsets, proportionsEnabled: false, pointsEnabled: false };
+
+test("no game output is optional even after adjusting offsets, but disabling both layers still warns", () => {
+  const { store, pushOverview } = createTestStore();
+  pushOverview({
+    initial: true, revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: 0, updatedTrackers: [], removedTrackers: [],
+  });
+  const props = { store, router: createRouter("/"), capabilities: getPlatformCapabilities("windows") };
+  const settings: SettingsBackend = { gameOffsets: () => offsets, routing: () => ({}) };
+  const report = () => readChecklist({ ...props, settings });
+  expect(report().remaining).toBe(0);
+  settings.gameOffsets = () => ({ ...offsets, legPercent: 105 });
+  settings.routing = () => ({ Hip: { vmc: "required" } });
+  expect(report().remaining).toBe(0);
+  settings.gameOffsets = () => layersOff;
+  const warning = report().next!;
+  expect(warning.status).toBe("warning");
+  expect(warning.step.id).toBe("game-offsets-misconfigured");
+  expect(warning.step.persistentId).toBeUndefined();
+  expect(report().required).toBe(false);
+  setSessionMute(store, warning.step, true);
+  expect(report().remaining).toBe(0);
+  expect(report().muted[0]?.mute).toBe("session");
+  setSessionMute(store, warning.step, false);
+  settings.gameOffsets = () => ({ ...layersOff, enabled: false });
+  expect(report().remaining).toBe(0);
+  store.dispose();
+});
+
+const proportionsFixture = "./fixtures/proportions.tsx";
+const checklistWindow = { width: 1100, height: 980, platform: "windows" as const, reducedMotion: true };
+
+test("sidebar fixes leave wizard mode and acknowledging a game change allows the next reminder", async () => {
+  const app = await open(proportionsFixture, { ...checklistWindow, host: { params: { surface: "sidebar" } } });
+  await app.press("id:checklist-fix-16");
+  expect(app.texts()).toContain("/onboarding/body-proportions/scaled alone=true muted=");
+  await app.host.send("changed", true);
+  const dismiss = "id:checklist-sidebar-ignore-game-offsets-recalibrate-needed";
+  await app.press(dismiss);
+  expect(app.shows(dismiss)).toBe(false);
+  await app.host.send("changed", true);
+  await app.waitFor(dismiss);
+  await app.press("id:checklist-fix-game-offsets-recalibrate-needed");
+  expect(app.texts()).toContain("/onboarding/body-proportions/game-offsets alone=true muted=");
+});
+
+test("checklist page persists only the height mute and opens game offsets standalone", async () => {
+  const app = await open(proportionsFixture, { ...checklistWindow, host: { params: { surface: "page" } } });
+  await app.press("id:checklist-persistent-mute-16");
+  expect(app.texts()).toContain("/onboarding/home alone=false muted=16");
+  expect(app.shows("id:checklist-fix-16")).toBe(false);
+  await app.host.send("offsets", layersOff);
+  await app.press("id:checklist-fix-game-offsets-misconfigured");
+  expect(app.texts()).toContain("/onboarding/body-proportions/game-offsets alone=true muted=16");
+  await app.press("id:checklist-session-mute-game-offsets-misconfigured");
+  expect(app.shows("id:checklist-fix-game-offsets-misconfigured")).toBe(false);
+  expect(app.texts()).toContain("/onboarding/body-proportions/game-offsets alone=true muted=16");
+});
+
+test("VR Mode counts active game warnings without counting a muted height estimate", async () => {
+  const app = await open(proportionsFixture, { ...checklistWindow, host: { params: { surface: "vr" } } });
+  const badge = "id:vr-mode-checklist-warning";
+  await app.waitFor(badge);
+  await app.host.send("mute", CHECKLIST_STEPS.BODY_PROPORTIONS_UNCONFIGURED);
+  expect(app.shows(badge)).toBe(false);
+  await app.host.send("offsets", layersOff);
+  await app.waitFor(`${badge} >> text:1`);
+  await app.host.send("changed", true);
+  await app.waitFor(`${badge} >> text:2`);
+});
+
+test("checklist settings links directly to the affected proportions workspace", async () => {
+  const app = await open(proportionsFixture, { ...checklistWindow, host: { params: { surface: "settings" } } });
+  await app.waitFor("id:checklist-fix-16");
+  await app.host.send("offsets", layersOff);
+  await app.press("id:checklist-fix-game-offsets-misconfigured");
+  expect(app.texts()).toContain("/onboarding/body-proportions/game-offsets alone=true muted=");
 });
 
 test("dual tracker outputs warn only on SteamVR hosts without blocking calibration or saving a mute", () => {

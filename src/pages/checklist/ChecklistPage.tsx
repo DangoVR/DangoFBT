@@ -1,7 +1,19 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Collapsible, Icon, IconButton } from "../../ui";
 import { ChecklistStepCard } from "./ChecklistStepCard";
-import { readChecklist, type ChecklistProps } from "./checklist";
+import { CHECKLIST_STEPS } from "../../store";
+import { GAME_OFFSETS_MISCONFIGURED_ID, GAME_OFFSETS_RECALIBRATE_NEEDED_ID, readChecklist, type ChecklistProps } from "./checklist";
+
+export function ProportionChecklistWarnings(props: ChecklistProps) {
+  const warnings = computed(() => readChecklist(props).active.filter(({ step, status }) =>
+    status === "warning" && (step.id === CHECKLIST_STEPS.BODY_PROPORTIONS_UNCONFIGURED
+      || step.id === GAME_OFFSETS_MISCONFIGURED_ID || step.id === GAME_OFFSETS_RECALIBRATE_NEEDED_ID)));
+  return (
+    <Each of={warnings()} key={(row) => row.step.id}>
+      {(row) => <ChecklistStepCard row={row()} store={props.store} router={props.router} />}
+    </Each>
+  );
+}
 
 /** Lists the native checklist in order, including inactive and muted steps. */
 export function ChecklistPage(props: ChecklistProps) {

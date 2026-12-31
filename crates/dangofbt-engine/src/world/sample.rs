@@ -1627,6 +1627,7 @@ impl World {
                 .keys()
                 .any(|id| id.starts_with("udp:"));
         let context = ChecklistContext {
+            user: Some(&self.profiles.user),
             steamvr_driver_connected: driver_connected,
             can_do_mounting_reset: self.calibration.mounting_available,
             left_hand_routed_to_driver: routes[Bone::LeftHand.index()]

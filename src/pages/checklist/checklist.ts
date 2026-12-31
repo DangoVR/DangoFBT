@@ -1,6 +1,7 @@
 import { computed, effect, linkedSignal, signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
+import { clearGameRecalibration, gameRecalibrationNeeded } from "../../lib/gameOutputs";
 import { getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import { findVisibleDevicesWorkspaceTab } from "../../lib/plugins";
 import {
@@ -16,11 +17,13 @@ import {
   type TrackerChecklistWarning,
   type TrackerKeyId,
 } from "../../store";
+import type { SettingsBackend } from "../settings";
 
 export interface ChecklistProps {
   store: EngineStore;
   router: AppRouter;
-  /** Mutes from the selected settings profile, expressed as protocol step IDs. */
+  settings?: SettingsBackend;
+  /** Mutes from the selected settings profile, expressed as native step IDs. */
   persistentMutedSteps?: () => ReadonlySet<ChecklistStepId>;
   onSetPersistentMute?: (step: ChecklistStepId, muted: boolean) => Promise<void>;
   /** Rich host evaluation details (enabled bits, public network adapters, SteamVR/Standable, affected trackers). */
@@ -39,10 +42,13 @@ export interface ChecklistProps {
 
 export const ANDROID_NOTIFICATION_CHECKLIST_ID = "android-notification-permission" as const;
 export const STEAMVR_OSC_TRACKERS_ID = "steamvr-osc-trackers" as const;
-export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHECKLIST_ID | typeof STEAMVR_OSC_TRACKERS_ID;
+export const GAME_OFFSETS_MISCONFIGURED_ID = "game-offsets-misconfigured" as const;
+export const GAME_OFFSETS_RECALIBRATE_NEEDED_ID = "game-offsets-recalibrate-needed" as const;
+export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHECKLIST_ID | typeof STEAMVR_OSC_TRACKERS_ID
+  | typeof GAME_OFFSETS_MISCONFIGURED_ID | typeof GAME_OFFSETS_RECALIBRATE_NEEDED_ID;
 
 export type ChecklistFix = { label: string } & (
-  | { kind: "route"; route: RouteId }
+  | { kind: "route"; route: RouteId; alonePage?: true }
   | { kind: "reset"; reset: ResetKind }
   | { kind: "system"; url: string }
   | { kind: "enable-steamvr-driver" }
@@ -64,7 +70,7 @@ interface StepSpec {
 
 type StepName = Exclude<keyof typeof CHECKLIST_STEPS, "UNKNOWN" | "FIRMWARE_UPDATE">;
 
-// Bits 0..11 match dangofbt_state::ChecklistStep::ALL; bits 12..14 match desktop checks in dangofbt_engine.
+// Bits 0..11 and 15 match ChecklistStep::bit; bits 12..14 are desktop checks.
 const STEAMVR_DISCONNECTED_BIT = 1 << 12;
 const STANDABLE_INSTALLED_BIT = 1 << 13;
 const openOscSettings: ChecklistFix = {
@@ -79,6 +85,31 @@ const steamVrOscTrackers: ChecklistStepDefinition = {
   optional: true,
   ignorable: true,
   fix: openOscSettings,
+};
+
+const openGameOffsets: ChecklistFix = {
+  kind: "route", label: "tracking_checklist-GAME_OFFSETS_MISCONFIGURED-open",
+  route: "/onboarding/body-proportions/game-offsets", alonePage: true,
+};
+const gameOffsetsMisconfigured: ChecklistStepDefinition = {
+  id: GAME_OFFSETS_MISCONFIGURED_ID,
+  bit: 1 << 21,
+  visibility: "when-invalid",
+  title: "tracking_checklist-GAME_OFFSETS_MISCONFIGURED",
+  description: "tracking_checklist-GAME_OFFSETS_MISCONFIGURED-desc",
+  optional: true,
+  ignorable: true,
+  fix: openGameOffsets,
+};
+const gameRecalibration: ChecklistStepDefinition = {
+  id: GAME_OFFSETS_RECALIBRATE_NEEDED_ID,
+  bit: 1 << 22,
+  visibility: "when-invalid",
+  title: "tracking_checklist-GAME_OFFSETS_RECALIBRATE_NEEDED",
+  description: "tracking_checklist-GAME_OFFSETS_RECALIBRATE_NEEDED-desc",
+  optional: true,
+  ignorable: true,
+  fix: openGameOffsets,
 };
 
 const orderedSteps = [
@@ -128,7 +159,7 @@ const orderedSteps = [
     bit: 1 << 5,
     visibility: "when-invalid",
     required: true,
-    fix: { kind: "route", label: "mounting_method-select", route: "/onboarding/mounting/choose" },
+    fix: { kind: "route", label: "mounting_method-select", route: "/onboarding/mounting/choose", alonePage: true },
   }],
   ["MOUNTING_CALIBRATION", {
     bit: 1 << 6,
@@ -143,10 +174,19 @@ const orderedSteps = [
     instructions: ["onboarding-automatic_mounting-mounting_reset-feet-step-1"],
     fix: { kind: "reset", label: "reset-mounting-feet", reset: { kind: "MountingPose", parts: ["LeftFoot", "RightFoot"] } },
   }],
+  ["BODY_PROPORTIONS_UNCONFIGURED", {
+    bit: 1 << 15,
+    visibility: "when-invalid",
+    optional: true,
+    fix: {
+      kind: "route", label: "tracking_checklist-BODY_PROPORTIONS_UNCONFIGURED-open",
+      route: "/onboarding/body-proportions/scaled", alonePage: true,
+    },
+  }],
   ["UNASSIGNED_HMD", {
     bit: 1 << 8,
     visibility: "when-invalid",
-    fix: { kind: "route", label: "onboarding-assign_trackers-title", route: "/onboarding/trackers-assign" },
+    fix: { kind: "route", label: "onboarding-assign_trackers-title", route: "/onboarding/trackers-assign", alonePage: true },
   }],
   ["VRCHAT_OSC_TRACKING_DISABLED", {
     bit: 1 << 10,
@@ -196,6 +236,10 @@ const sessionMuteBits = signal(new WeakMap<EngineStore, number>(), { equals: fal
 
 export function setSessionMute(store: EngineStore, step: ChecklistStepDefinition, muted: boolean) {
   if (!step.ignorable) return;
+  if (step.id === GAME_OFFSETS_RECALIBRATE_NEEDED_ID) {
+    if (muted) clearGameRecalibration(store);
+    return;
+  }
   sessionMuteBits.update((sessions) => {
     const current = sessions.get(store) ?? 0;
     const next = muted ? current | step.bit : current & ~step.bit;
@@ -212,6 +256,12 @@ export interface ChecklistStepView {
   step: ChecklistStepDefinition;
   status: ChecklistStatus;
   mute: ChecklistMute | null;
+}
+
+export function sessionMuteLabel(row: ChecklistStepView, sidebar = false) {
+  if (row.step.id === GAME_OFFSETS_RECALIBRATE_NEEDED_ID) return "tracking_checklist-GAME_OFFSETS_RECALIBRATE_NEEDED-dismiss";
+  if (row.mute === "session") return "vrc_config-unmute-btn";
+  return sidebar ? "tracking_checklist-ignore" : "tracking_checklist-mute_session";
 }
 
 function resolveStepWithDetails(
@@ -340,7 +390,7 @@ export function readChecklist(props: ChecklistProps) {
       muted.push(row);
       continue;
     }
-    if (!checking && !pending && step.visibility === "when-invalid") {
+    if (!pending && step.visibility === "when-invalid" && (!checking || step.optional)) {
       continue;
     }
     active.push(row);
@@ -349,6 +399,12 @@ export function readChecklist(props: ChecklistProps) {
     if (step.optional) warning ??= row;
     else required ??= row;
   }
+
+  const offsets = props.settings?.gameOffsets?.();
+  if (offsets?.enabled && !offsets.proportionsEnabled && !offsets.pointsEnabled) {
+    addSessionWarning(gameOffsetsMisconfigured);
+  }
+  if (gameRecalibrationNeeded(props.store)) addSessionWarning(gameRecalibration);
 
   const highlightedTrackers = new Map<TrackerKeyId, TrackerChecklistWarning>();
   if (required && details && required.step.persistentId !== undefined) {

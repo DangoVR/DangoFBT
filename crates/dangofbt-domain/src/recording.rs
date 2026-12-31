@@ -233,6 +233,7 @@ impl RecordingAliases {
                         | "CONTINUOUS_CALIBRATION_CONFIGURED"
                         | "VRCHAT_OSC_TRACKING_DISABLED"
                         | "VRCHAT_SETTINGS"
+                        | "BODY_PROPORTIONS_UNCONFIGURED"
                         | "STEAMVR_DISCONNECTED"
                         | "STANDABLE_INSTALLED"
                         | "FIRMWARE_UPDATE"

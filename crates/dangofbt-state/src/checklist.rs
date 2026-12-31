@@ -1,6 +1,6 @@
 use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus, TransportOrigin};
 
-use crate::{SettingsProfile, TrackerRegistry};
+use crate::{SettingsProfile, TrackerRegistry, UserProfile};
 
 /// Server-independent steps in the order displayed by the upstream checklist.
 #[derive(
@@ -20,10 +20,11 @@ pub enum ChecklistStep {
     ContinuousCalibrationConfigured,
     VrChatOscTrackingDisabled,
     VrChatSettings,
+    BodyProportionsUnconfigured,
 }
 
 impl ChecklistStep {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::NetworkProfilePublic,
         Self::SteamVrHandsEnabled,
         Self::TrackerError,
@@ -36,6 +37,7 @@ impl ChecklistStep {
         Self::ContinuousCalibrationConfigured,
         Self::VrChatOscTrackingDisabled,
         Self::VrChatSettings,
+        Self::BodyProportionsUnconfigured,
     ];
 
     /// Stable name used by the settings profile's persistent mute set.
@@ -53,6 +55,7 @@ impl ChecklistStep {
             Self::ContinuousCalibrationConfigured => "CONTINUOUS_CALIBRATION_CONFIGURED",
             Self::VrChatOscTrackingDisabled => "VRCHAT_OSC_TRACKING_DISABLED",
             Self::VrChatSettings => "VRCHAT_SETTINGS",
+            Self::BodyProportionsUnconfigured => "BODY_PROPORTIONS_UNCONFIGURED",
         }
     }
 
@@ -61,7 +64,11 @@ impl ChecklistStep {
     }
 
     pub const fn bit(self) -> u32 {
-        1 << self.index()
+        match self {
+            // Bits 12..=14 belong to the engine's desktop checks.
+            Self::BodyProportionsUnconfigured => 1 << 15,
+            _ => 1 << self.index(),
+        }
     }
 
     const fn ignorable(self) -> bool {
@@ -92,6 +99,7 @@ pub enum ChecklistVisibility {
 /// Host and reset facts not owned by the live tracker registry.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ChecklistContext<'a> {
+    pub user: Option<&'a UserProfile>,
     pub can_do_mounting_reset: bool,
     pub steamvr_driver_connected: bool,
     pub left_hand_routed_to_driver: bool,
@@ -141,7 +149,7 @@ impl ChecklistReport {
         &self.steps[step.index()]
     }
 
-    /// Bit N marks an enabled, invalid, unmuted step at index N in `ChecklistStep::ALL`.
+    /// Enabled, invalid, unmuted steps keyed by [`ChecklistStep::bit`].
     pub fn pending_bits(&self) -> u32 {
         self.steps
             .iter()
@@ -193,7 +201,10 @@ impl TrackingChecklist {
             step,
             enabled: false,
             valid: true,
-            optional: step == ContinuousCalibrationConfigured,
+            optional: matches!(
+                step,
+                ContinuousCalibrationConfigured | BodyProportionsUnconfigured
+            ),
             ignorable: step.ignorable(),
             muted: step.ignorable()
                 && (self.session_muted & step.bit() != 0
@@ -211,6 +222,7 @@ impl TrackingChecklist {
         let mut hand_controllers = [false; 2];
         let mut hand_wearables = [false; 2];
         let mut has_assigned_imu = false;
+        let mut has_online_imu = false;
         let mut has_mounting_imu = false;
         let mut has_foot_imu = false;
         let mut mounting_pending = false;
@@ -263,6 +275,7 @@ impl TrackingChecklist {
                 continue;
             }
             has_assigned_imu = true;
+            has_online_imu |= tracker.status == TrackerStatus::Active(ActiveStatus::Ok);
             if calibration.needs_full_reset {
                 steps[FullReset.index()].affected_trackers.push(tracker.key);
             }
@@ -303,6 +316,12 @@ impl TrackingChecklist {
             || (!context.can_do_mounting_reset
                 && (mounting_pending || (feet_enabled && feet_pending)));
         let needs_method = method == crate::MountingMethod::Unknown;
+        let needs_proportions = has_online_imu
+            && context.user.is_some_and(|user| {
+                user.standing_height.is_none()
+                    && user.eye_height_source == dangofbt_domain::EyeHeightSource::Estimated
+                    && user.is_default_proportions()
+            });
         let left_hand_valid =
             !context.left_hand_routed_to_driver || (!hand_controllers[0] && hand_wearables[0]);
         let right_hand_valid =
@@ -336,6 +355,11 @@ impl TrackingChecklist {
                 VrChatSettings,
                 context.vrchat_settings_valid.is_some(),
                 context.vrchat_settings_valid.unwrap_or(true),
+            ),
+            (
+                BodyProportionsUnconfigured,
+                has_online_imu,
+                !needs_proportions,
             ),
         ] {
             steps[step.index()].enabled = enabled;
@@ -372,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn all_twelve_steps_use_live_facts_and_upstream_order() {
+    fn checklist_uses_live_facts_and_preserves_upstream_order() {
         use ChecklistStep::*;
         let mut trackers = TrackerRegistry::default();
         let mut settings = SettingsProfile::default();
@@ -453,6 +477,7 @@ mod tests {
                 "CONTINUOUS_CALIBRATION_CONFIGURED",
                 "VRCHAT_OSC_TRACKING_DISABLED",
                 "VRCHAT_SETTINGS",
+                "BODY_PROPORTIONS_UNCONFIGURED",
             ]
         );
         assert_eq!(
@@ -490,6 +515,63 @@ mod tests {
         let report = checklist.evaluate(&trackers, &settings, context);
         assert!(!report.status(FeetMountingCalibration).enabled);
         assert!(!report.status(MountingCalibration).valid);
+    }
+
+    #[test]
+    fn body_proportions_warning_requires_an_online_assigned_imu_and_default_estimate() {
+        let step = ChecklistStep::BodyProportionsUnconfigured;
+        let mut trackers = TrackerRegistry::default();
+        let mut settings = SettingsProfile::default();
+        let mut user = UserProfile::default();
+        let mut checklist = TrackingChecklist::default();
+        let active = TrackerStatus::Active(ActiveStatus::Ok);
+        let key = tracker(&mut trackers, "hid:123456ABCDEF", None, active);
+        let mut facts = trackers.facts(key).unwrap();
+        facts.imu_type = Some(1);
+        trackers.set_facts(key, facts).unwrap();
+        fn evaluate(
+            checklist: &TrackingChecklist,
+            trackers: &TrackerRegistry,
+            settings: &SettingsProfile,
+            user: &UserProfile,
+        ) -> ChecklistReport {
+            let context = ChecklistContext {
+                user: Some(user),
+                ..Default::default()
+            };
+            checklist.evaluate(trackers, settings, context)
+        }
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(!report.status(step).visible());
+        trackers.assign(key, Some(Bone::Hip), Revision(2)).unwrap();
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        let row = report.status(step);
+        assert!(row.visible() && row.optional && row.ignorable);
+        assert_ne!(report.pending_bits() & (1 << 15), 0);
+        checklist.mute_for_session(step);
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(!report.status(step).visible());
+        checklist.clear_session_mutes();
+        TrackingChecklist::mute_persistently(&mut settings, step);
+        assert!(settings.checklist_step_muted("BODY_PROPORTIONS_UNCONFIGURED"));
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert_eq!(report.pending_bits() & step.bit(), 0);
+        TrackingChecklist::unmute_persistently(&mut settings, step);
+        trackers
+            .set_status(key, TrackerStatus::Disconnected, Revision(3))
+            .unwrap();
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(!report.status(step).visible());
+        trackers.set_status(key, active, Revision(4)).unwrap();
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(report.status(step).visible());
+        user.eye_height_source = dangofbt_domain::EyeHeightSource::Measured;
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(!report.status(step).visible());
+        user.eye_height_source = dangofbt_domain::EyeHeightSource::Estimated;
+        user.proportions.insert("UPPER_LEG".into(), 0.477);
+        let report = evaluate(&checklist, &trackers, &settings, &user);
+        assert!(!report.status(step).visible());
     }
 
     #[test]

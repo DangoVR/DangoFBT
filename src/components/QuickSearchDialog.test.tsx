@@ -40,6 +40,7 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     [NativeI18n.format("en", "settings-interface-behavior-steamvr_low_battery_alerts"), "/settings/behavior"],
     ["Custom feedback sounds", "/settings/behavior"],
     ["Show right panel", "/settings/home"],
+    ["Setup Wizard", "/onboarding/home"],
     ["Tracker Assignment", "/onboarding/trackers-assign"],
     ["Firmware update", "/firmware-update"],
     ["Recordings", "/recordings"],

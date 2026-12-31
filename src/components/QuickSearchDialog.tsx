@@ -16,11 +16,9 @@ import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
 import { Dialog, Tooltip } from "../ui/Overlays";
 
-export type SettingsDestinationRoute = RouteId;
-
 export interface SettingsSearchDestination {
   readonly id?: string;
-  readonly route: SettingsDestinationRoute;
+  readonly route: RouteId;
   readonly titleKey: string;
   readonly descriptionKey: string;
   readonly keywordKeys?: readonly string[];
@@ -31,7 +29,7 @@ export interface SettingsSearchDestination {
 
 interface IndexedDestination {
   readonly id: string;
-  readonly route: SettingsDestinationRoute;
+  readonly route: RouteId;
   readonly title: string;
   readonly description: string;
   readonly highlightLabel?: string;
@@ -472,7 +470,7 @@ function buildSettingsMessages(
   };
 }
 
-const GAME_OFFSETS_ROUTE: SettingsDestinationRoute = "/onboarding/body-proportions/game-offsets";
+const GAME_OFFSETS_ROUTE: RouteId = "/onboarding/body-proportions/game-offsets";
 const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-enabled",
   "game-offsets-foot-anchor",
@@ -502,6 +500,8 @@ const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-avatar-points",
   "game-offsets-proportions-enabled",
   "game-offsets-points-enabled",
+  "game-offsets-profiles",
+  "game-offsets-modes",
 ];
 
 const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
@@ -537,7 +537,7 @@ const NON_SETTINGS_DESTINATIONS: readonly SettingsSearchDestination[] = [
   },
   { route: "/recordings", titleKey: "navbar-recordings", descriptionKey: "motion-record-description" },
   { route: "/vr-mode", titleKey: "navbar-vr_mode", descriptionKey: "preview-tracking" },
-  { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-sidebar-utils" },
+  { route: "/onboarding/home", titleKey: "navbar-onboarding", descriptionKey: "settings-utils-advanced" },
   { route: "/onboarding/trackers-assign", titleKey: "navbar-trackers_assign", descriptionKey: "onboarding-assign_trackers-title" },
   { route: "/onboarding/mounting/choose", titleKey: "navbar-mounting", descriptionKey: "onboarding-choose_mounting-description" },
   { route: "/onboarding/body-proportions/scaled", titleKey: "navbar-body_proportions", descriptionKey: "onboarding-user_height-title" },
@@ -688,7 +688,7 @@ export function filterIndexedDestinations<T extends { readonly title: string; re
 
 export interface QuickSearchDialogProps {
   t: Translate;
-  navigate: (route: SettingsDestinationRoute, options?: { highlight?: string }) => void;
+  navigate: (route: RouteId, options?: { highlight?: string }) => void;
   developerMode?: boolean;
   /** Pass the routes available on the current platform if they differ from the default set. */
   destinations?: readonly SettingsSearchDestination[];

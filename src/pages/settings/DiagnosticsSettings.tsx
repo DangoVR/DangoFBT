@@ -13,7 +13,7 @@ import {
   StagedPackageNotice,
   SwitchNotice,
 } from "../../components/AppUpdateActions";
-import { trackerKeyId, type TrackerSummary } from "../../store";
+import { trackerKeyId, type AppRouter, type TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Icon, Input, MarkdownText, Progress, RichLocalizedText, Select, Switch, Tabs, type Status } from "../../ui";
 import {
   formatByteCount,
@@ -1454,7 +1454,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
   );
 }
 
-export function AdvancedSettings(props: SettingsFormProps) {
+export function AdvancedSettings(props: SettingsFormProps & { router: AppRouter }) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const files = createAction();
@@ -1462,6 +1462,18 @@ export function AdvancedSettings(props: SettingsFormProps) {
   const confirmReset = signal<"gui" | "server" | "all" | null>(null);
   return (
     <View class="gap-5 pb-6">
+      <SettingsGroup>
+        <SettingsField label={t("navbar-onboarding")}>
+          <Button
+            testID="settings-advanced-open-wizard"
+            variant="secondary"
+            size="sm"
+            label={t("settings-sidebar-search-open")}
+            accessibilityLabel={t("navbar-onboarding")}
+            onPress={() => props.router.navigate("/onboarding/home")}
+          />
+        </SettingsField>
+      </SettingsGroup>
       <SettingsGroup title={t("settings-utils-advanced-developer_group")}>
         <SettingSwitch
           form={form}

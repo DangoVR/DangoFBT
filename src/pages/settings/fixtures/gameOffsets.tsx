@@ -1,6 +1,8 @@
 import { batch, cleanup, host, mount, Scroll, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
+import { QuickSearchDialog } from "../../../components/QuickSearchDialog";
+import { clearGameRecalibration, gameRecalibrationNeeded } from "../../../lib/gameOutputs";
 import { createEngineStore, createRouter, type RouteId } from "../../../store";
 import { GameOffsetsSettings } from "../GameOffsetsSettings";
 import type { GameAvatar, GameOffsetEdit, GameOffsets, SettingsBackend } from "../settingsBackend";
@@ -37,6 +39,7 @@ mount(() => {
     ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
     proportionsEnabled: true, pointsEnabled: true, footAnchor: "ankle", points: initial,
   });
+  host.on("zeroPoints", () => saved.set({ ...saved(), points: initial.map(() => ({ up: 0, forward: 0 })) }));
   const writes = signal<string[]>([]);
   const preview = signal<GameOffsetEdit | null>(null);
   const active = signal(true);
@@ -57,7 +60,9 @@ mount(() => {
   host.on<"unknown" | "step" | "pose" | "manual">("mountingMethod", mountingMethod.set);
   host.on<typeof routing extends { (): infer T } ? T : never>("routing", routing.set);
   host.on<RouteId>("navigate", (to) => router.navigate(to));
+  host.on("wizard", () => router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: false }));
   host.on("goBack", () => { router.goBack(); });
+  host.on("dismissRecalibration", () => clearGameRecalibration(store));
   host.on("returnToGameOffsets", () => router.navigate("/onboarding/body-proportions/game-offsets", { alonePage: true }));
   store.applyDelta({ initial: true, profileEpoch: 7, updatedTrackers: [], removedTrackers: [] });
   let reject = false;
@@ -144,6 +149,7 @@ mount(() => {
   };
   return (
     <Window id="main" title="Game offsets">
+      <QuickSearchDialog t={store.t} navigate={router.navigate} renderTrigger={() => <></>} />
       <If when={embedded()} else={(
         <Scroll class="flex-1">
           <If when={mounted() && router.route() === "/onboarding/body-proportions/game-offsets"}>
@@ -159,8 +165,10 @@ mount(() => {
             />
           </If>
           <Text>{`preview:${JSON.stringify(preview())}`}</Text>
+          <Text>{`recalibration:${gameRecalibrationNeeded(store)}`}</Text>
           <Text>{`resets:${resets().join(",")}`}</Text>
           <Text>{`route:${router.route()}`}</Text>
+          <Text>{router.alonePage() ? "standalone" : "wizard"}</Text>
           <Text>{`methods:${selectedMethods().join(",")}`}</Text>
           <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>
         </Scroll>

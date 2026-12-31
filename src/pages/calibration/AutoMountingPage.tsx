@@ -41,6 +41,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   const fullReset = () => fullResetCountdown.counting() !== null;
   const locked = () => action.busy() || clock() !== null || fullReset();
   const preparing = () => fullReset() || !ready();
+  props.bindNextEnabled?.(() => completed() && !locked());
   const instruction = computed(() => {
     if (preparing()) return props.store.t("onboarding-automatic_mounting-preparation-example-front");
     if (group() === "feet" || group() === "toes") return props.store.t("onboarding-automatic_mounting-mounting_reset-feet-step-0");
@@ -200,8 +201,8 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
               onPress={() => clock.set(null)}
             />
           </If>
-          <If when={completed()}>
-            <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-automatic_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
+          <If when={completed() && !props.bindNextEnabled}>
+            <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-automatic_mounting-next")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
           </If>
         </View>
       </Card>

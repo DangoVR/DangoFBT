@@ -276,6 +276,10 @@ export function TopBar(props: TopBarProps) {
       props.router.navigate("/");
       return;
     }
+    if (props.router.route() === "/onboarding/body-proportions/game-offsets") {
+      props.router.navigate("/onboarding/done", { replace: true });
+      return;
+    }
     try {
       props.onWizardHome?.();
     } catch {

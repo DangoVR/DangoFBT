@@ -844,8 +844,8 @@ test("Setup Wizard switches the welcome title font live with the selected langua
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   await app.press("id:nav-/settings");
-  await app.waitFor("id:settings-nav--onboarding-home");
-  await app.press("id:settings-nav--onboarding-home");
+  await app.press("id:settings-nav--settings-advanced");
+  await app.press("id:settings-advanced-open-wizard");
   await app.waitFor("id:onboarding-language");
 
   for (const [locale, label, primary] of [
@@ -868,8 +868,8 @@ test("Setup Wizard hides shell chrome and occupies the full window width", async
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   await app.press("id:nav-/settings");
-  await app.waitFor("id:settings-nav--onboarding-home");
-  await app.press("id:settings-nav--onboarding-home");
+  await app.press("id:settings-nav--settings-advanced");
+  await app.press("id:settings-advanced-open-wizard");
   await app.waitFor("id:onboarding-stepper");
 
   expect(app.layout("id:desktop-navbar")).toBeNull();
@@ -1048,7 +1048,7 @@ test("height measurement requires live devices and keeps manual height after can
   await app.waitFor("text:1.73 m");
   expect(app.shows("calibration-height-no_progress")).toBe(false);
   expect(app.shows("id:scaled-full-reset")).toBe(true);
-  expect(app.shows("calibration-height-tip")).toBe(true);
+  expect(app.shows("calibration-height-tip")).toBe(false);
   expect(app.shows("id:height-calibration-pose")).toBe(false);
 });
 

@@ -86,9 +86,9 @@ impl Default for HostChecklistFacts {
 /// Rich checklist evaluation details projected alongside [`dangofbt_state::OverviewSnapshot`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChecklistSnapshot {
-    /// Enabled steps: bits 0..=11 are `ChecklistStep::ALL`, 12..=14 are desktop checks.
+    /// Enabled steps use `ChecklistStep::bit` plus desktop checks at bits 12..=14.
     pub enabled_bits: u32,
-    /// Bitmask of pending (`enabled && !valid && !muted`) steps across bits 0..=14.
+    /// Bitmask of pending (`enabled && !valid && !muted`) steps.
     pub pending_bits: u32,
     /// Connected public network adapter names when `NetworkProfilePublic` is invalid.
     pub public_adapters: Box<[Box<str>]>,
