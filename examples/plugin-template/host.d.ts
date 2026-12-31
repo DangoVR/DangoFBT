@@ -78,6 +78,15 @@ export interface PluginTrackerSummary {
 
 export type PluginFluentArgs = Readonly<Record<string, string | number>>;
 
+/** Frozen snapshot of host platform capabilities exposed on `host.platform` (API 2.0). */
+export interface PluginHostPlatform {
+  readonly os: string;
+  readonly isMobile: boolean;
+  readonly desktopFileDialogs: boolean;
+  readonly desktopSerialAndFlash: boolean;
+  readonly developerRawTools: boolean;
+}
+
 /**
  * Subset of DangoFBT's `EngineStore` guaranteed for plugins.
  *
@@ -135,7 +144,12 @@ export interface PluginDongleContext {
 
 /** Context passed to panels and actions rendered for a tracker. */
 export interface PluginTrackerContext {
-  readonly key: PluginTrackerKey;
+  /**
+   * Active engine tracker session key, or `null` for standalone wired USB
+   * devices that do not yet have an engine tracker session key. Always
+   * non-null on `TrackerDetailPage` and engine-tracked rows.
+   */
+  readonly key: PluginTrackerKey | null;
   /** Hardware identifier when the tracker has a persistent identity. */
   readonly persistentId?: string;
   readonly connected: boolean;
@@ -145,15 +159,35 @@ export interface PluginTrackerContext {
   readonly capabilities?: PluginTrackerCapabilitiesSummary;
 }
 
-/** Card rendered on matching receiver detail pages. */
+/** Placement target for a receiver panel (`"detail"` by default). */
+export type PluginDonglePanelPlacement = "detail" | "overview" | "both";
+
+/** Optional toggle button descriptor for overview-placed receiver panels. */
+export interface PluginDonglePanelOverviewToggle {
+  readonly label: string | (() => string);
+  readonly icon?: string;
+  readonly testID?: (dongle: PluginDongleContext) => string;
+}
+
+/** Card rendered on matching receiver detail pages and/or Devices overview cards. */
 export interface PluginDonglePanel {
   /** Globally unique panel id (convention: `"<pluginId>.<panelName>"`). */
   readonly id: string;
   /** Owning extension id from `nsh.json`. */
   readonly pluginId: string;
-  readonly title: string;
+  /** Card title (static string or reactive getter). */
+  readonly title: string | (() => string);
+  /**
+   * When `true`, the panel renders its own heading inside `render()` and the
+   * host skips rendering an outer card title on receiver detail pages.
+   */
+  readonly selfTitled?: boolean;
   /** Ascending sort order (default `100`); ties break by `id`. */
   readonly order?: number;
+  /** Where to render the panel (`"detail"` by default). */
+  readonly placement?: PluginDonglePanelPlacement;
+  /** Optional toggle button for overview-placed panels; omit to render inline. */
+  readonly overviewToggle?: PluginDonglePanelOverviewToggle;
   /** Return `false` to hide the panel for a given receiver. */
   readonly matches?: (dongle: PluginDongleContext) => boolean;
   readonly render: (dongle: PluginDongleContext) => JSX.Element;
@@ -633,6 +667,8 @@ export interface PluginHostCalibration {
 /** Lease-protected device management facade exposed on `host.devices` (API 2.0). */
 export interface PluginHostDevices {
   snapshot(): DeviceManagementSnapshot | undefined;
+  /** Whether any device-management action or firmware transfer is currently in flight. */
+  busy(): boolean;
   inspect(): Promise<DeviceManagementSnapshot>;
   executeReceiverAction(
     serial: string,
@@ -655,6 +691,18 @@ export interface PluginHostDevices {
     opts?: PluginDeviceCallOptions,
   ): Promise<DeviceActionOutcome>;
   readonly calibration: PluginHostCalibration;
+  /** Reactive persistent ID of a tracker targeted via a host "Calibrate" shortcut, or `null`. */
+  pendingCalibrationTarget(): string | null;
+  /** Clears the pending calibration target after the calibration UI selects it. */
+  consumePendingCalibrationTarget(): void;
+  /** Resolves a tracker's display name from host metadata and live summaries. */
+  trackerDisplayName(persistentId: string): string;
+  /** Resolves the live engine tracker key (`"<slot>:<generation>"`) for `persistentId`, or `null` when offline/unmapped. */
+  trackerKey(persistentId: string): PluginTrackerKeyId | null;
+  /** Reactive movement velocity in `[0, 1]` for shake-to-identify highlight glow. */
+  trackerVelocity(persistentId: string): number;
+  /** Optional hook to sync confirmed calibration poses with host workspace state. */
+  onCalibrationPoseSnapshot?(session: CalibrationSessionSnapshot): void;
   /** Desktop-only: reads a wired tracker's thermal calibration dump when supported. */
   readDirectTcalDump?(target: FrozenTrackerTarget): Promise<string>;
   /**
@@ -878,6 +926,19 @@ export interface PluginDevToolsController {
   drift(): VqfDrift | null;
   busy(): boolean;
   error(): string | null;
+  /** Wall-clock ms when the current raw capture started, retained across extension hot-reloads. */
+  rawCaptureStartedAtMs(): number | null;
+  /** Wall-clock ms when the current raw capture stopped due to a terminal error, or `null` while running/idle. */
+  rawCaptureEndedAtMs(): number | null;
+  /** Whether a VQF recording load transaction is currently in flight (before settled completion or failure). */
+  vqfLoadPending(): boolean;
+  /** Original VQF settings snapshot captured when the current recording was loaded. */
+  vqfInitialSettings(): VqfSettings | null;
+  /** Unapplied VQF draft settings preserved across extension hot-reloads. */
+  vqfDraft(): VqfSettings | null;
+  setVqfDraft(draft: VqfSettings | null): void;
+  vqfEmptyParam(): keyof VqfParams | null;
+  setVqfEmptyParam(param: keyof VqfParams | null): void;
   queryHidLog(filter: HidLogFilter): Promise<HidLogSnapshot>;
   exportHidLogRecent(path: string): Promise<HidLogStats>;
   startHidLogRecording(path: string): Promise<void>;
@@ -1005,6 +1066,8 @@ export interface PluginQuickCommand {
 /** Host API handed to an extension's default export `activate(host)`. */
 export interface DangoFbtPluginApi {
   readonly apiVersion: string;
+  /** Frozen snapshot of host platform capabilities (API 2.0). */
+  readonly platform: PluginHostPlatform;
   readonly store: PluginHostStore;
   /** Host-injected themed UI component kit (API 2.0). */
   readonly ui: PluginUiKit;

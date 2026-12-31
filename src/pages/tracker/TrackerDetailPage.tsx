@@ -53,8 +53,9 @@ function sameTrackerCaps(
 function sameTrackerPluginContext(a: PluginTrackerContext | null, b: PluginTrackerContext | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.key.slot === b.key.slot
-    && a.key.generation === b.key.generation
+  return (a.key === null) === (b.key === null)
+    && a.key?.slot === b.key?.slot
+    && a.key?.generation === b.key?.generation
     && a.persistentId === b.persistentId
     && a.connected === b.connected
     && a.manufacturer === b.manufacturer

@@ -18,7 +18,7 @@ import { createPersistentTrackerVelocity, trackerGlowStyle } from "../../lib/tra
 import { persistentTrackerId, trackerRoute, type AppRouter, type DeviceFirmware, type DeviceMetadata, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
 import type { DeviceManagementController, FrozenTrackerTarget, ReceiverManagementSnapshot, TrackerManagementSnapshot } from "../../store/deviceManagement";
 import {
-  canStartPairing, ChannelPanel, formatActionError, hasChannelControl, PairingDialog,
+  canStartPairing, formatActionError, PairingDialog,
   ReceiverBatchCommandsDialog, sameTarget, supportsWirelessCommand, wirelessCommandTarget,
 } from "../devices";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
@@ -455,6 +455,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
     const ctx = pluginContext();
     if (!ctx) return [];
     return donglePluginPanels().filter((panel) => {
+      if ((panel.placement ?? "detail") === "overview") return false;
       if (!panel.matches) return true;
       try {
         return panel.matches(ctx);
@@ -747,9 +748,6 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                       controller={props.deviceMgmt!}
                       t={t}
                     />
-                    <If when={hasChannelControl(rx().capabilities) || rx().capabilities.rssiScan === "available"}>
-                      <Card class="min-w-0"><ChannelPanel controller={props.deviceMgmt!} receiver={rx()} t={t} /></Card>
-                    </If>
                   </>
                 )}
               </If>
@@ -757,8 +755,20 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                 <View class="gap-3" testID="dongle-plugin-panels">
                   <Each of={matchedPluginPanels()}>
                     {(panel) => (
-                      <Card class="gap-2">
-                        <CardTitle>{panel().title}</CardTitle>
+                      <Card class="min-w-0 gap-2">
+                        <If when={panel().selfTitled !== true}>
+                          <CardTitle>
+                            {(() => {
+                              const entry = panel();
+                              if (typeof entry.title !== "function") return entry.title;
+                              try {
+                                return entry.title();
+                              } catch {
+                                return entry.id;
+                              }
+                            })()}
+                          </CardTitle>
+                        </If>
                         <ErrorBoundary
                           fallback={(error, reset) => (
                             <View class="gap-2">

@@ -638,11 +638,106 @@ esac
 
     def test_plugin_sdk_declaration_matches_template_copy(self) -> None:
         sdk = (REPO_ROOT / "sdk" / "dango-plugin-api.d.ts").read_bytes()
-        template = (REPO_ROOT / "examples" / "plugin-template" / "host.d.ts").read_bytes()
-        self.assertEqual(sdk, template)
         sdk_ui = (REPO_ROOT / "sdk" / "dango-plugin-ui.d.ts").read_bytes()
-        template_ui = (REPO_ROOT / "examples" / "plugin-template" / "dango-plugin-ui.d.ts").read_bytes()
-        self.assertEqual(sdk_ui, template_ui)
+        for target_dir in (
+            REPO_ROOT / "examples" / "plugin-template",
+            REPO_ROOT / "extensions" / "slimenrf-manager",
+            REPO_ROOT / "extensions" / "slimenrf-devtools",
+        ):
+            with self.subTest(target=target_dir.relative_to(REPO_ROOT).as_posix()):
+                self.assertEqual(sdk, (target_dir / "host.d.ts").read_bytes())
+                self.assertEqual(sdk_ui, (target_dir / "dango-plugin-ui.d.ts").read_bytes())
+
+    def test_build_extensions_script_publishes_and_verifies_official_extensions(self) -> None:
+        if shutil.which("nsh") is None:
+            self.skipTest("nsh binary not found on PATH")
+        build_extensions_sh = REPO_ROOT / "scripts" / "build-extensions.sh"
+        self.assertTrue(build_extensions_sh.is_file())
+        self.assertTrue(os.access(build_extensions_sh, os.X_OK))
+
+        keys_dir = self.tmp / "ext-keys"
+        keys_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = self.tmp / "ext-out"
+
+        for cmd in (
+            ["nsh", "keygen", str(keys_dir / "root")],
+            ["nsh", "keygen", str(keys_dir / "other-root")],
+            ["nsh", "keygen", str(keys_dir / "release")],
+            [
+                "nsh",
+                "certify",
+                "--root",
+                str(keys_dir / "root.secret"),
+                "--key",
+                str(keys_dir / "release.pub"),
+                "--apps",
+                "dev.dangovr.*",
+                "-o",
+                str(keys_dir / "release.cert"),
+            ],
+        ):
+            res = subprocess.run(cmd, cwd=REPO_ROOT, text=True, capture_output=True)
+            self.assertEqual(res.returncode, 0, f"{cmd}: {res.stderr}\n{res.stdout}")
+
+        build_res = subprocess.run(
+            [
+                str(build_extensions_sh),
+                "--key",
+                str(keys_dir / "release.secret"),
+                "--cert",
+                str(keys_dir / "release.cert"),
+                "--root",
+                str(keys_dir / "root.pub"),
+                "--out",
+                str(out_dir),
+            ],
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(build_res.returncode, 0, build_res.stderr + build_res.stdout)
+
+        for ext_id in ("dev.dangovr.slimenrf", "dev.dangovr.slimenrf.devtools"):
+            pkg = out_dir / f"{ext_id}.nshpkg"
+            self.assertTrue(pkg.is_file(), f"missing built package {pkg}")
+            self.assertGreater(pkg.stat().st_size, 0)
+            verify_ok = subprocess.run(
+                ["nsh", "verify", str(pkg), "--root", str(keys_dir / "root.pub")],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(verify_ok.returncode, 0, verify_ok.stderr + verify_ok.stdout)
+            verify_wrong_root = subprocess.run(
+                ["nsh", "verify", str(pkg), "--root", str(keys_dir / "other-root.pub")],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(verify_wrong_root.returncode, 0)
+
+        wrong_root_out = self.tmp / "ext-out-wrong-root"
+        wrong_root_res = subprocess.run(
+            [
+                str(build_extensions_sh),
+                "--key",
+                str(keys_dir / "release.secret"),
+                "--cert",
+                str(keys_dir / "release.cert"),
+                "--root",
+                str(keys_dir / "other-root.pub"),
+                "--out",
+                str(wrong_root_out),
+            ],
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(
+            wrong_root_res.returncode,
+            0,
+            f"expected build-extensions.sh to fail with unrelated --root:\n{wrong_root_res.stdout}\n{wrong_root_res.stderr}",
+        )
 
     def test_managed_linux_formats_exclude_standalone_inventory_and_preserve_canonical_id(self) -> None:
         expected_build = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))["build"]

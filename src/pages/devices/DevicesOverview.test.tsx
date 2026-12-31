@@ -1,21 +1,39 @@
 import { cleanup, host, mount, nativeModule, signal, Storage, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
+import { activateSlimeNrfDevTools, activateSlimeNrfManager } from "../../lib/builtinExtensions";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import {
+  createPluginHostDevices,
+  createPluginHostDevTools,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  PLUGIN_HOST_API_VERSION,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerNavPage,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerSettingsPanel,
   registerTrackerMenuAction,
+  registerTrackerPanel,
   unregisterPluginByOwner,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
   type PluginTrackerContext,
 } from "../../lib/plugins";
+import { createPluginUiHost } from "../../lib/pluginUi";
 import {
-  createDeviceManagementController, type CalibrationSessionSnapshot, type DeviceManagementBridge, type DeviceManagementSnapshot,
-  type PairedTrackerNotice, type ReceiverManagementSnapshot, type TrackerManagementSnapshot,
-} from "../../store/deviceManagement";
-import type { DongleSummary, TrackerSummary, Translate } from "../../store/types";
+  createDeviceManagementController, createDevToolsController, persistentTrackerId, trackerKeyId,
+  type CalibrationSessionSnapshot, type DeviceManagementBridge, type DeviceManagementSnapshot,
+  type DevToolsBridge, type DongleSummary, type EngineStore, type PairedTrackerNotice,
+  type ReceiverManagementSnapshot, type TrackerManagementSnapshot, type TrackerSummary, type Translate,
+} from "../../store";
+import { createTestStore } from "../../test/fixtures/engineStore";
 import { applyDangoFbtTheme, DANGOFBT_THEMES } from "../../themes/presets";
 import { DevicesWorkspacePage, type DevicesWorkspaceTab } from "./DevicesWorkspacePage";
 import { capabilityAvailabilityReasonKey, formatActionError, formatRfAddr } from "./deviceHelpers";
-import { CalibrationProgress } from "./SensorCalibrationGuides";
-import { createDevicesWorkspaceState } from "./workspaceState";
 
 const receiver: ReceiverManagementSnapshot = {
   serial: "RX42", online: true, firmwareVersion: "1.4.8", pairing: "idle", rssiScan: "idle",
@@ -97,7 +115,6 @@ function Fixture() {
   };
   let operationsActive = false;
   let firmwareReads = 0;
-  const calibrationState = createDevicesWorkspaceState().calibration;
   let session: CalibrationSessionSnapshot;
   const bridge: Partial<DeviceManagementBridge> = {
     async startCalibration(target, kind) {
@@ -223,6 +240,68 @@ function Fixture() {
   };
   const t: Translate = (key, args) => labels[key]?.replace(/\{ \$(\w+) \}/g, (_, name) => String(args?.[name]))
     ?? [key, ...Object.values(args ?? {})].join(" ");
+  const devToolsBridge: DevToolsBridge = {
+    async queryHidLog() { return { entries: [], total: 0, dropped: 0, recording: false }; },
+    async exportHidLogRecent() { return { records: 0, reports: 0, bytes: 0, dropped: 0, sources: 0 }; },
+    async startHidLogRecording() {},
+    async stopHidLogRecording() { return { records: 0, reports: 0, bytes: 0, dropped: 0, sources: 0 }; },
+    async listRawCaptureSources() { return []; },
+    async startRawCapture() { return { sampleCount: 0, tracks: [], warnings: [], error: null }; },
+    async pollRawCapture() { return { sampleCount: 0, tracks: [], warnings: [], error: null }; },
+    async stopRawCapture() { return { path: "", sampleCount: 0, trackCount: 0, warnings: [] }; },
+    async loadVqfRecording() { throw new Error("unused"); },
+    async pollVqfReplay() { throw new Error("unused"); },
+    async selectVqfTrack() { throw new Error("unused"); },
+    async updateVqfSettings() { throw new Error("unused"); },
+    async vqfChartPoints() { return []; },
+    async vqfDrift() { throw new Error("unused"); },
+    async importVqfPreset() { throw new Error("unused"); },
+    async exportVqfPreset() {},
+    async exportVqfZip() {},
+  };
+  const devToolsController = createDevToolsController(devToolsBridge);
+  const testStore = createTestStore();
+  cleanup(() => testStore.store.dispose());
+  const engineStore: EngineStore = {
+    ...testStore.store,
+    t,
+    deviceMgmt: controller,
+    devTools: devToolsController,
+  };
+  const platformCaps = getPlatformCapabilities();
+  const pluginHost: DangoFbtPluginApi = {
+    apiVersion: PLUGIN_HOST_API_VERSION,
+    platform: createPluginHostPlatform(platformCaps),
+    store: createPluginHostStore(engineStore),
+    ui: createPluginUiHost(),
+    i18n: createPluginHostI18n(engineStore),
+    devices: createPluginHostDevices(engineStore, {
+      trackerDisplayName: (id) => (id === paired.persistentId ? "Left ankle" : id),
+      trackerKey: (id) => {
+        const match = trackers().find((row) => persistentTrackerId(row) === id);
+        return match ? trackerKeyId(match.key) : null;
+      },
+      trackerVelocity: (id) => velocities()[id] ?? 0,
+    }),
+    ...(platformCaps.developerRawTools
+      ? { devtools: createPluginHostDevTools(devToolsController, () => developer()) }
+      : {}),
+    registerDonglePanel,
+    registerTrackerPanel,
+    registerSettingsPanel,
+    registerNavPage,
+    registerDevicesWorkspaceTab,
+    registerReceiverMenuAction,
+    registerTrackerMenuAction,
+    registerQuickCommand,
+    unregister: unregisterPluginPanel,
+  };
+  const disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+  const disposeDevTools = activateSlimeNrfDevTools(pluginHost);
+  cleanup(() => {
+    disposeDevTools();
+    disposeSlimeNrf();
+  });
   return (
     <If when={visible()}>
       <DevicesWorkspacePage
@@ -234,14 +313,7 @@ function Fixture() {
         onOpenConsole={() => void record("console")} onOpenWifiConnect={() => void record("wifi")}
         onOpenRemoteReceivers={() => void record("remote")} onStartCalibrationFor={(id) => void record({ calibration: id })}
         onOpenFirmwareFor={(id) => void record({ firmware: id })}
-        calibrationState={calibrationState}
-        renderCalibration={() => (
-          <If when={controller.activeCalibration()} else={<Text>Calibration content</Text>}>
-            {(current) => <CalibrationProgress session={current()} poses={calibrationState.confirmedPoses()?.count} t={t} />}
-          </If>
-        )}
         renderFirmware={() => <Text>Firmware content</Text>}
-        renderDevTools={() => <Text>Developer content</Text>}
       />
     </If>
   );
@@ -617,9 +689,14 @@ if (host.params.devicesFixture) {
     };
     await update(app, legacy);
     expect(app.shows("devices-pair-physical")).toBe(true);
-    for (const action of ["pair", "channel", "more", "identify-all", "sleep-all", "shutdown-all"]) {
+    for (const action of ["pair", "channel", "identify-all", "sleep-all", "shutdown-all"]) {
       expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
     }
+    await app.press("id:devices-more-RX42");
+    for (const action of ["reboot", "enterDfu", "relayDiagnostics", "clearAllPairings"]) {
+      expect(app.shows(`id:devices-${action}-RX42`)).toBe(false);
+    }
+    await app.keyboard.press("escape");
     await update(app, { ...legacy, capabilities: {
       ...legacy.capabilities, family: "slimeNrfV3", pairing: "clearOnlyV3",
       actions: { ...legacy.capabilities.actions, clearAllPairings: true },
@@ -734,7 +811,7 @@ if (host.params.devicesFixture) {
     expect(app.texts(firmware)).toEqual(["devices-tab-firmware"]);
     expect(commands(app)).toEqual(["firmware"]);
     await app.clock!.runFor(1000);
-    expect(commands(app)).toEqual(["firmware", "firmware"]);
+    expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }, "firmware"]);
     expect(app.texts(firmware)).toEqual(["devices-tab-active devices-tab-firmware"]);
   });
 
@@ -758,11 +835,13 @@ if (host.params.devicesFixture) {
     expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }]);
     await app.press("id:devices-tab-calibration");
     await app.clock!.runFor(1000);
-    expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }, "firmware"]);
+    // SlimeNrfCalibrationTab owns calibration polling (350ms -> 2 polls in 1000ms) while
+    // DevicesWorkspacePage skips its 500ms calibration poller and polls firmware once at 1000ms.
+    expect(commands(app)).toEqual(["firmware", { poll: 42 }, { poll: 42 }, { poll: 42 }, { poll: 42 }, "firmware"]);
     await app.press("id:devices-tab-overview");
     await app.host.send("unmount");
     await app.clock!.runFor(2000);
-    expect(commands(app)).toHaveLength(4);
+    expect(commands(app)).toHaveLength(6);
   });
 
   test("Only desktop developer mode can open and retain the developer tab", async () => {
@@ -770,7 +849,7 @@ if (host.params.devicesFixture) {
     expect(app.shows("id:devices-tab-dev-tools")).toBe(false);
     expect(app.shows("id:devices-overview >> id:devices-beta-notice")).toBe(true);
     await app.press("id:devices-tab-calibration");
-    expect(app.shows("Calibration content")).toBe(true);
+    expect(app.shows("id:devices-calibration")).toBe(true);
     expect(app.shows("id:devices-beta-notice")).toBe(false);
     expect(app.shows("id:devices-beta-badge")).toBe(true);
     await app.press("id:devices-tab-firmware");
@@ -778,11 +857,11 @@ if (host.params.devicesFixture) {
     expect(app.shows("id:devices-beta-notice")).toBe(false);
     await app.host.send("developer", true);
     await app.press("id:devices-tab-dev-tools");
-    expect(app.shows("Developer content")).toBe(true);
+    expect(app.shows("id:dev-tab-hidlog")).toBe(true);
     expect(app.shows("id:devices-beta-notice")).toBe(false);
     expect(app.shows("id:devices-beta-badge")).toBe(true);
     await app.host.send("developer", false);
-    expect(app.shows("Developer content")).toBe(false);
+    expect(app.shows("id:dev-tab-hidlog")).toBe(false);
     expect(app.shows("id:devices-overview")).toBe(true);
     const mobile = await workspace({}, true);
     await mobile.host.send("developer", true);
@@ -831,7 +910,7 @@ if (host.params.devicesFixture) {
     await retry.press("id:devices-tab-calibration");
     await retry.press("id:devices-refresh");
     expect(retry.shows("id:devices-error")).toBe(false);
-    expect(retry.shows("Calibration content")).toBe(true);
+    expect(retry.shows("id:devices-calibration")).toBe(true);
     await retry.press("id:devices-tab-overview");
     expect(retry.shows("id:devices-empty")).toBe(true);
   });
@@ -1474,7 +1553,44 @@ if (host.params.devicesFixture) {
     await app.waitFor("id:plugin-trk-any");
     const seenAfter = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
     expect(seenAfter.length).toBeGreaterThan(0);
-    expect(seenAfter.every((ctx) => ctx.key.slot === live.key.slot && ctx.key.generation === live.key.generation)).toBe(true);
+    expect(seenAfter.every((ctx) => ctx.key !== null && ctx.key.slot === live.key.slot && ctx.key.generation === live.key.generation)).toBe(true);
+  });
+
+  test("Standalone untracked wiredUsbTracker exposes SlimeNRF Meow action with explicit null engine key", async () => {
+    const app = await workspace({ empty: true });
+    const usbId = "hid:00010203ABDD";
+    const directCaps = {
+      ...tracker.capabilities,
+      family: "slimeNrfUsbDirect" as const,
+      link: { directUsb: { portId: "COM9" } },
+      debug: { testMode: true, tdma: true, meow: true },
+    };
+
+    await app.host.send("trackers", []);
+    await app.host.send("snapshot", {
+      receivers: [],
+      trackers: [],
+      untrackedDevices: [
+        { wiredUsbTracker: { identity: usbId, portId: "COM9", portGen: 4, capabilities: directCaps } },
+      ],
+    });
+    await app.host.send("enablePluginTrackerActions", "test.overview.untracked-usb");
+
+    await app.waitFor(`id:devices-tracker-more-${usbId}`);
+    const seen = JSON.parse(app.storage().pluginContexts ?? "[]") as PluginTrackerContext[];
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((ctx) => ctx.key === null && ctx.persistentId === usbId && ctx.connected === true && ctx.capabilities?.link === "directUsb")).toBe(true);
+
+    await app.press(`id:devices-tracker-more-${usbId}`);
+    await app.waitFor(`id:devices-plugin-tracker-dev.dangovr.slimenrf.meow-${usbId}`);
+    await app.press(`id:devices-plugin-tracker-dev.dangovr.slimenrf.meow-${usbId}`);
+    await app.waitUntil(() => commands(app).length === 1);
+    expect(commands(app)[0]).toEqual({
+      tracker: {
+        target: { directSerial: { identity: usbId, portId: "COM9", portGen: 4 } },
+        action: { custom: { namespace: "slimenrf", command: "meow", lease: "exclusiveControl" } },
+      },
+    });
   });
 
   test("Direct-USB wired trackers expose matching plugin tracker menu actions when an engine summary exists", async () => {
@@ -1546,5 +1662,30 @@ if (host.params.devicesFixture) {
     await app.press("id:plugin-trk-fail");
     await app.waitFor(`id:devices-tracker-feedback-${wifiId}`);
     expect(app.texts(`id:devices-tracker-feedback-${wifiId}`)[0]).toContain("devices-error-timeout");
+  });
+
+  test("Overview channel panel clears stale expanded state when receiver goes offline and shows current-channel badge while collapsed", async () => {
+    const app = await workspace();
+    await update(app, receiver);
+
+    // Initially collapsed: header current-channel badge is visible and channel panel is hidden.
+    expect(app.shows("id:devices-channel-badge-RX42")).toBe(true);
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+
+    // Expand channel panel: panel opens and header current-channel badge is suppressed while expanded.
+    await app.press("id:devices-channel-RX42");
+    await app.waitFor("id:devices-channel-panel");
+    expect(app.shows("id:devices-channel-badge-RX42")).toBe(false);
+
+    // Take receiver offline: panel stops matching, so header current-channel badge reappears cleanly.
+    await update(app, { ...receiver, online: false });
+    await app.waitUntil(() => !app.shows("id:devices-channel-panel"));
+    expect(app.shows("id:devices-channel-badge-RX42")).toBe(true);
+
+    // Bring receiver back online: panel must NOT unexpectedly auto-reopen and header badge stays visible while collapsed.
+    await update(app, receiver);
+    await app.waitFor("id:devices-channel-RX42");
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+    expect(app.shows("id:devices-channel-badge-RX42")).toBe(true);
   });
 }

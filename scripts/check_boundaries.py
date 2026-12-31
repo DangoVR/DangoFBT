@@ -40,6 +40,8 @@ UI_FORBIDDEN_APP_LAYERS = frozenset({
     "components",
 })
 TS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+TS_SOURCE_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
+TS_DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
 
 SANS_IO_CRATES = (
     "dangofbt-domain",
@@ -77,6 +79,30 @@ def classify_forbidden_ui_import(specifier: str, rel: Path) -> str | None:
         layer = _strip_ts_extension(parts[1]) if len(parts) == 2 else parts[1]
         if layer in UI_FORBIDDEN_APP_LAYERS:
             return f"app layer 'src/{layer}' via '{specifier}'"
+    return None
+
+
+def classify_forbidden_extension_import(specifier: str, rel: Path) -> str | None:
+    normalized = specifier.replace("\\", "/")
+    if UI_FORBIDDEN_NATIVE_MODULE_RE.match(normalized):
+        return f"native module '{specifier}'"
+
+    if normalized == "App" or _strip_ts_extension(normalized) == "App":
+        return f"app entry '{specifier}'"
+    if normalized == "src" or normalized.startswith("src/"):
+        return f"host source '{specifier}'"
+
+    if normalized.startswith("."):
+        resolved = posixpath.normpath(posixpath.join(rel.parent.as_posix(), normalized))
+        parts = resolved.split("/")
+        if parts[0] == "src":
+            return f"host source '{specifier}'"
+        if len(parts) == 1 and _strip_ts_extension(parts[0]) == "App":
+            return f"app entry '{specifier}'"
+        if len(rel.parts) >= 2 and rel.parts[0] == "extensions":
+            ext_root = f"extensions/{rel.parts[1]}"
+            if resolved != ext_root and not resolved.startswith(ext_root + "/"):
+                return f"path outside extension root '{specifier}' (resolves to '{resolved}')"
     return None
 
 
@@ -622,12 +648,13 @@ def extract_ts_module_specifiers(source: str, *, is_tsx: bool = False) -> list[t
 
 
 def check_ts_file(path: Path, rel: Path, page_dirs: set[str]) -> list[str]:
-    if is_test_ts_file(path):
+    if is_test_ts_file(path) or path.name.endswith(TS_DECLARATION_SUFFIXES):
         return []
     violations: list[str] = []
     parts = rel.parts
     in_pages = len(parts) >= 2 and parts[0] == "src" and parts[1] == "pages"
     in_ui = len(parts) >= 2 and parts[0] == "src" and parts[1] == "ui"
+    in_extensions = len(parts) >= 2 and parts[0] == "extensions"
     own_page = parts[2] if in_pages and len(parts) >= 4 else None
     source = path.read_text(encoding="utf-8")
 
@@ -640,12 +667,28 @@ def check_ts_file(path: Path, rel: Path, page_dirs: set[str]) -> list[str]:
                     f"keep src/ui/ a pure presentation library without app-layer or native bindings"
                 )
 
+    if in_extensions:
+        for spec_line, specifier in extract_ts_module_specifiers(source, is_tsx=path.suffix == ".tsx"):
+            normalized_spec = specifier.replace("\\", "/")
+            if normalized_spec == "nsh/base" or normalized_spec.startswith("nsh/base/"):
+                violations.append(
+                    f"{rel.as_posix()}:{spec_line}: [no-raw-nsh-base] extension imports '{specifier}' directly; "
+                    f"compose from host.ui controls instead"
+                )
+                continue
+            reason = classify_forbidden_extension_import(specifier, rel)
+            if reason is not None:
+                violations.append(
+                    f"{rel.as_posix()}:{spec_line}: [no-extension-internal-imports] extensions/ imports {reason}; "
+                    f"extensions must only import local files, host declarations, and nsh modules"
+                )
+
     in_block_comment = False
     for lineno, raw_line in enumerate(source.splitlines(), 1):
         code, in_block_comment = strip_ts_comments(raw_line, in_block_comment)
         loc = f"{rel.as_posix()}:{lineno}"
 
-        if (in_pages or in_ui) and RAW_HEX_RE.search(code):
+        if (in_pages or in_ui or in_extensions) and RAW_HEX_RE.search(code):
             violations.append(
                 f"{loc}: [no-raw-hex] raw hex color in UI/page code; use semantic tokens from theme.json instead"
             )
@@ -712,12 +755,21 @@ def check_repo(root: Path = REPO_ROOT) -> list[str]:
     src_root = root / "src"
     if src_root.is_dir():
         for ts_file in sorted(src_root.rglob("*")):
-            if ts_file.suffix in {".ts", ".tsx"} and ts_file.is_file():
+            if ts_file.suffix in TS_SOURCE_SUFFIXES and ts_file.is_file():
                 violations.extend(check_ts_file(ts_file, ts_file.relative_to(root), page_dirs))
 
     app_tsx = root / "App.tsx"
     if app_tsx.is_file():
         violations.extend(check_ts_file(app_tsx, Path("App.tsx"), page_dirs))
+
+    extensions_root = root / "extensions"
+    if extensions_root.is_dir():
+        for ts_file in sorted(extensions_root.rglob("*")):
+            if ts_file.suffix in TS_SOURCE_SUFFIXES and ts_file.is_file():
+                rel = ts_file.relative_to(root)
+                if ".nsh" in rel.parts:
+                    continue
+                violations.extend(check_ts_file(ts_file, rel, page_dirs))
 
     crates_root = root / "crates"
     if crates_root.is_dir():

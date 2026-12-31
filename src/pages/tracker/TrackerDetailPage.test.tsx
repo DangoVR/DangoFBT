@@ -1,9 +1,28 @@
 import { cleanup, host, mount, nativeModule, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
+import { activateSlimeNrfManager } from "../../lib/builtinExtensions";
+import {
+  createPluginHostDevices,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  PLUGIN_HOST_API_VERSION,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerNavPage,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerSettingsPanel,
+  registerTrackerMenuAction,
+  registerTrackerPanel,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
+} from "../../lib/plugins";
+import { createPluginUiHost } from "../../lib/pluginUi";
 import {
   createDeviceManagementController, createRouter, type AppRouter, type DeviceManagementBridge, type DeviceManagementSnapshot,
-  type ReceiverManagementSnapshot, type TrackerManagementSnapshot, type TrackerSummary, type Translate,
+  type EngineStore, type ReceiverManagementSnapshot, type TrackerManagementSnapshot, type TrackerSummary, type Translate,
 } from "../../store";
 import { createTestStore } from "../../test/fixtures/engineStore";
 import { applyDangoFbtTheme } from "../../themes/presets";
@@ -159,6 +178,29 @@ function DetailFixture(props: { router: AppRouter }) {
   const router = props.router;
   const onOpenFirmware = (firmware?: string) => void record({ firmware });
   if (host.params.dongle) {
+    const engineStore: EngineStore = {
+      ...store,
+      deviceMgmt,
+    };
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+    const disposeSlimeNrf = activateSlimeNrfManager(pluginHost);
+    cleanup(disposeSlimeNrf);
     return (
       <DongleDetailPage id={host.params.bySerial ? rx.serial : engineId} store={store} router={router} charts={() => <View />}
         deviceMgmt={deviceMgmt} onOpenFirmware={onOpenFirmware}
@@ -697,7 +739,7 @@ if (host.params.detailFixture) {
   test("physical and clear-only receivers give pairing instructions and hide unsupported channels", async () => {
     const app = await launch({ dongle: true });
     for (const [pairing, hint] of [["physicalButtonOnly", "devices-pair-physical"], ["clearOnlyV3", "devices-pair-clear-only"]]) {
-      const capabilities = { ...receiver.capabilities, pairing, channel: "none", rssiScan: "unsupported" };
+      const capabilities = { ...receiver.capabilities, pairing, channel: "none", rssiScan: "unsupported", autoChannel: "unsupported" };
       await app.host.send("snapshot", { receivers: [{ ...receiver, capabilities }], trackers: [], untrackedDevices: [] });
       await app.waitFor(hint);
       expect(app.shows("id:dongle-settings-pair")).toBe(false);

@@ -3,25 +3,34 @@ import { Window } from "nsh/desktop";
 import type { ExtensionActivation, ExtensionInfo } from "nsh/extensions";
 import type * as Test from "nsh/test";
 import { NativeI18n } from "dangofbt-native";
+import activateSlimeNrfManager, {
+  PLUGIN_ID as SLIMENRF_MANAGER_PLUGIN_ID,
+} from "../../extensions/slimenrf-manager/index";
 import {
   PLUGIN_HOST_API_VERSION,
   activateHostExtensions,
   classifyPluginTier,
+  clearBuiltinOfficialExtensionsForTest,
   createPluginHostDevices,
   createPluginHostDevTools,
   createPluginHostI18n,
+  createPluginHostPlatform,
   createPluginHostStore,
   devicesWorkspacePluginTabs,
   donglePluginPanels,
   executePluginMenuAction,
+  findVisibleDevicesWorkspaceTab,
   getPluginActivationScope,
+  hostExtensionsReady,
   installHostExtension,
   installedExtensions,
+  isBuiltinFallbackRegistration,
   isPluginTabVisible,
   navPluginPages,
   nshExtensionActivations,
   quickCommandPluginEntries,
   receiverMenuPluginActions,
+  registerBuiltinOfficialExtension,
   registerDevicesWorkspaceTab,
   registerDonglePanel,
   registerNavPage,
@@ -33,6 +42,7 @@ import {
   registerTrackerMenuAction,
   registerTrackerPanel,
   registerVendorPluginNamespace,
+  releaseHostExtensionsForStore,
   setDeviceActionConfirmForTest,
   setExtensionsRuntimeForTest,
   settingsPluginPanels,
@@ -48,6 +58,7 @@ import {
 import { QuickSearchDialog } from "../components/QuickSearchDialog";
 import { createAppRuntime } from "../app/AppControllers";
 import { AppRoutes } from "../app/AppRoutes";
+import { DevicesOverviewTab } from "../pages/devices/DevicesOverviewTab";
 import { DevicesWorkspacePage, type DevicesWorkspaceTab } from "../pages/devices/DevicesWorkspacePage";
 import { DongleDetailPage, TrackerDetailPage } from "../pages/tracker";
 import {
@@ -533,7 +544,6 @@ function PluginSlotsFixture() {
           onOpenTracker={() => {}}
           onOpenWifiConnect={() => {}}
           onOpenRemoteReceivers={() => {}}
-          renderCalibration={() => <Text testID="builtin-cal-body">Built-in Calibration</Text>}
           renderFirmware={() => <Text testID="builtin-fw-body">Built-in Firmware</Text>}
         />
       </If>
@@ -666,7 +676,6 @@ function Round2RegressionFixture() {
           onOpenTracker={() => {}}
           onOpenWifiConnect={() => {}}
           onOpenRemoteReceivers={() => {}}
-          renderCalibration={() => <Text testID="r2-builtin-cal-body">Built-in Cal</Text>}
           renderFirmware={() => <Text>Firmware</Text>}
         />
       </View>
@@ -772,6 +781,721 @@ function Round2RegressionFixture() {
           )}
         />
         <AppRoutes runtime={runtime} />
+      </View>
+    );
+  }
+
+  if (mode === "dongle-panel-placement") {
+    const baseSnapshot: DeviceManagementSnapshot = {
+      receivers: [sampleReceiver],
+      trackers: [sampleTracker],
+      untrackedDevices: [],
+    };
+    const { bridge } = createStubDeviceBridge({
+      inspect: async () => baseSnapshot,
+      onSnapshot(listener) {
+        listener(baseSnapshot);
+        return () => {};
+      },
+    });
+    const controller = createDeviceManagementController(bridge);
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const router = createRouter(`/dongle/${sampleReceiver.dongleId!}`);
+    const view = signal<"overview" | "detail">("overview");
+    const owner = "test.r2.placement";
+    const officialOwner = "dev.dangovr.slimenrf";
+    let disposeChannelPlugin: (() => void) | null = null;
+
+    function StatefulBothPanel(panelProps: { dongleId: string }) {
+      const count = signal(0);
+      return (
+        <View testID="r2-panel-both-body" class="gap-1">
+          <Text testID="r2-panel-both-count">{`both:${panelProps.dongleId}:${count()}`}</Text>
+          <Button testID="r2-panel-both-inc" size="sm" label="Inc Both" onPress={() => count.update((n) => n + 1)} />
+        </View>
+      );
+    }
+
+    registerDonglePanel({
+      id: `${owner}.detail-default`,
+      pluginId: owner,
+      title: "Detail Default Panel",
+      order: 10,
+      render: (dongle) => <Text testID="r2-panel-detail-body">{`detail:${dongle.id}`}</Text>,
+    });
+    registerDonglePanel({
+      id: `${owner}.overview-inline`,
+      pluginId: owner,
+      title: "Overview Inline Panel",
+      order: 20,
+      placement: "overview",
+      render: (dongle) => <Text testID="r2-panel-overview-body">{`overview:${dongle.id}`}</Text>,
+    });
+    registerDonglePanel({
+      id: `${owner}.both-toggle`,
+      pluginId: owner,
+      title: "Both Toggle Panel",
+      order: 30,
+      placement: "both",
+      overviewToggle: {
+        label: () => "Toggle Both Panel",
+        icon: "radio",
+        testID: (dongle) => `r2-toggle-both-${dongle.id}`,
+      },
+      render: (dongle) => <StatefulBothPanel dongleId={dongle.id} />,
+    });
+    registerDonglePanel({
+      id: `${owner}.overview-boom`,
+      pluginId: owner,
+      title: "Throwing Overview Panel",
+      order: 40,
+      placement: "overview",
+      render: () => {
+        throw new Error("overview-panel-boom");
+      },
+    });
+
+    cleanup(
+      host.on<"overview" | "detail">("setPlacementView", (next) => {
+        view.set(next);
+      }),
+    );
+    cleanup(
+      host.on<boolean>("setOfficialChannelPanel", (enabled) => {
+        if (enabled && !disposeChannelPlugin) {
+          disposeChannelPlugin = registerDonglePanel({
+            id: "dev.dangovr.slimenrf.channel",
+            pluginId: officialOwner,
+            title: "Plugin RF Channel",
+            order: 5,
+            placement: "both",
+            overviewToggle: {
+              label: "Plugin Channel Toggle",
+              icon: "radio",
+              testID: (dongle) => `plugin-channel-toggle-${dongle.id}`,
+            },
+            render: (dongle) => <Text testID="plugin-channel-body">{`plugin-channel:${dongle.id}`}</Text>,
+          });
+        } else if (!enabled && disposeChannelPlugin) {
+          disposeChannelPlugin();
+          disposeChannelPlugin = null;
+        }
+      }),
+    );
+
+    cleanup(() => {
+      disposeChannelPlugin?.();
+      disposeChannelPlugin = null;
+      unregisterPluginByOwner(owner);
+      unregisterPluginByOwner(officialOwner);
+      controller.dispose();
+      store.dispose();
+    });
+
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <If when={view() === "overview"} else={(
+          <DongleDetailPage
+            store={store}
+            router={router}
+            id={sampleReceiver.dongleId!}
+            deviceMgmt={controller}
+            charts={() => <View />}
+          />
+        )}>
+          <DevicesOverviewTab
+            controller={controller}
+            trackers={[sampleLiveTracker]}
+            dongles={[{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }]}
+            t={store.t}
+            onOpenDongle={() => {}}
+            onOpenTracker={() => {}}
+            onOpenWifiConnect={() => {}}
+            onOpenRemoteReceivers={() => {}}
+          />
+        </If>
+      </View>
+    );
+  }
+
+  if (mode === "cal-polling-errored") {
+    const pollCount = signal(0);
+    const shouldThrow = signal(true);
+    const { bridge } = createStubDeviceBridge({
+      async pollCalibration(sessionId) {
+        const next = pollCount() + 1;
+        pollCount.set(next);
+        return {
+          sessionId,
+          target: sampleWirelessTarget,
+          kind: "gyroZro",
+          stage: { running: { phase: 1, detail: next } },
+          observing: true,
+          evidence: { writeReceipt: true, trackerAccepted: true, applied: false, storageWarning: false, details: [] },
+        };
+      },
+    });
+    const controller = createDeviceManagementController(bridge);
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const officialOwner = "dev.dangovr.slimenrf";
+    registerDevicesWorkspaceTab({
+      id: `${officialOwner}.calibration`,
+      pluginId: officialOwner,
+      value: "calibration",
+      label: "SlimeNRF Cal",
+      testID: "r2-tab-slimenrf-cal",
+      render: () => {
+        if (shouldThrow()) throw new Error("slimenrf-cal-render-boom");
+        return <Text testID="r2-slimenrf-cal-ok">SlimeNRF Cal Healthy</Text>;
+      },
+    });
+    cleanup(host.on<boolean>("setCalThrows", (next) => shouldThrow.set(Boolean(next))));
+    void controller.startCalibration(sampleWirelessTarget, "gyroZro");
+    cleanup(() => {
+      unregisterPluginByOwner(officialOwner);
+      controller.dispose();
+      store.dispose();
+    });
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <Text testID="cal-poll-count">{String(pollCount())}</Text>
+        <DevicesWorkspacePage
+          activeTab="calibration"
+          onTabChange={() => {}}
+          developerMode={false}
+          controller={controller}
+          trackers={[sampleLiveTracker]}
+          dongles={[{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }]}
+          t={store.t}
+          onOpenDongle={() => {}}
+          onOpenTracker={() => {}}
+          onOpenWifiConnect={() => {}}
+          onOpenRemoteReceivers={() => {}}
+          renderFirmware={() => <Text>Firmware</Text>}
+        />
+      </View>
+    );
+  }
+
+  if (mode === "builtin-cal-override") {
+    const { bridge } = createStubDeviceBridge();
+    const controller = createDeviceManagementController(bridge);
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const activeTab = signal<DevicesWorkspaceTab>("calibration");
+    const externalVisible = signal(true);
+    const extId = "com.thirdparty.cal-ui";
+    const builtinId = "dev.dangovr.slimenrf";
+    let extDispose: (() => void) | null = null;
+    const installed = new Map<string, ExtensionInfo>([
+      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: builtinId,
+      activate: (api) => {
+        const dTab = api.registerDevicesWorkspaceTab({
+          id: `${builtinId}.calibration`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: "Built-in Cal",
+          order: 10,
+          testID: "r2-builtin-cal-tab",
+          render: () => <Text testID="r2-builtin-cal-body">Built-in Cal Body</Text>,
+        });
+        const dPanel = api.registerDonglePanel({
+          id: `${builtinId}.channel`,
+          pluginId: builtinId,
+          title: "Built-in RF",
+          order: 10,
+          placement: "overview",
+          render: (dongle) => <Text testID="r2-builtin-rf-body">{`RF:${dongle.id}`}</Text>,
+        });
+        return () => {
+          dTab();
+          dPanel();
+        };
+      },
+    });
+
+    setExtensionsRuntimeForTest({
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        const hostApi = api as DangoFbtPluginApi;
+        extDispose = hostApi.registerDevicesWorkspaceTab({
+          id: `${extId}.cal`,
+          pluginId: extId,
+          value: "calibration",
+          label: "Third-Party Cal",
+          order: 100,
+          testID: "r2-ext-cal-tab",
+          visible: () => externalVisible(),
+          render: () => <Text testID="r2-ext-cal-body">Third-Party Cal Body</Text>,
+        });
+        return [{ id: extId, ok: true }];
+      },
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async (id) => {
+        if (id === extId) {
+          extDispose?.();
+          extDispose = null;
+          installed.delete(id);
+        }
+      },
+    });
+    void activateHostExtensions(store);
+
+    cleanup(host.on<boolean>("setExternalVisible", (next) => externalVisible.set(Boolean(next))));
+    cleanup(host.on("uninstallExternal", () => { void uninstallHostExtension(extId); }));
+    cleanup(host.on<DevicesWorkspaceTab>("setActiveTab", (next) => activeTab.set(next)));
+    cleanup(() => {
+      extDispose?.();
+      unregisterBuiltin();
+      unregisterPluginByOwner(extId);
+      unregisterPluginByOwner(builtinId);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      controller.dispose();
+      store.dispose();
+    });
+
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <Text testID="r2-active-tab">{activeTab()}</Text>
+        <DevicesWorkspacePage
+          activeTab={activeTab()}
+          onTabChange={(next) => activeTab.set(next)}
+          developerMode={false}
+          controller={controller}
+          trackers={[sampleLiveTracker]}
+          dongles={[{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }]}
+          t={store.t}
+          onOpenDongle={() => {}}
+          onOpenTracker={() => {}}
+          onOpenWifiConnect={() => {}}
+          onOpenRemoteReceivers={() => {}}
+          renderFirmware={() => <Text>Firmware</Text>}
+        />
+      </View>
+    );
+  }
+
+  if (mode === "startup-pending-cal-target") {
+    const { bridge } = createStubDeviceBridge();
+    const controller = createDeviceManagementController(bridge);
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const initialTab = String(host.params.initialTab ?? "calibration") as DevicesWorkspaceTab;
+    const activeTab = signal<DevicesWorkspaceTab>(initialTab);
+    const pendingTarget = signal<string | null>(samplePaired.persistentId);
+    const builtinId = "dev.dangovr.slimenrf";
+    let releaseActivation: (() => void) | null = null;
+
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: builtinId,
+      activate: (api) => {
+        const dTab = api.registerDevicesWorkspaceTab({
+          id: `${builtinId}.calibration`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: "Cal",
+          render: () => (
+            <Text testID="r2-cal-received-target">
+              {`target:${api.devices.pendingCalibrationTarget() ?? "none"}`}
+            </Text>
+          ),
+        });
+        return () => dTab();
+      },
+    });
+
+    setExtensionsRuntimeForTest({
+      list: () => [],
+      activate: async () => {
+        await new Promise<void>((resolve) => {
+          releaseActivation = resolve;
+        });
+        return [];
+      },
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
+    });
+    void activateHostExtensions(store, {
+      pendingCalibrationTarget: () => pendingTarget(),
+      consumePendingCalibrationTarget: () => pendingTarget.set(null),
+    });
+
+    cleanup(host.on("resolveExtensions", () => {
+      releaseActivation?.();
+      releaseActivation = null;
+    }));
+    cleanup(() => {
+      releaseActivation?.();
+      releaseActivation = null;
+      unregisterBuiltin();
+      unregisterPluginByOwner(builtinId);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      controller.dispose();
+      store.dispose();
+    });
+
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <Text testID="r2-ready">{String(hostExtensionsReady())}</Text>
+        <Text testID="r2-active-tab">{activeTab()}</Text>
+        <Text testID="r2-pending-target">{pendingTarget() ?? "none"}</Text>
+        <DevicesWorkspacePage
+          activeTab={activeTab()}
+          onTabChange={(next) => {
+            pendingTarget.set(null);
+            activeTab.set(next);
+          }}
+          developerMode={false}
+          controller={controller}
+          trackers={[sampleLiveTracker]}
+          dongles={[{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }]}
+          t={store.t}
+          onOpenDongle={() => {}}
+          onOpenTracker={() => {}}
+          onOpenWifiConnect={() => {}}
+          onOpenRemoteReceivers={() => {}}
+          renderFirmware={() => <Text>Firmware</Text>}
+        />
+      </View>
+    );
+  }
+
+  if (mode === "app-tracker-key") {
+    const mkTracker = (slot: number, byte: number, status: TrackerSummary["status"]): TrackerSummary => ({
+      ...sampleLiveTracker,
+      key: { slot, generation: 1 },
+      identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [0, 17, 34, 51, 68, byte] } },
+      status,
+    });
+    const trackers: TrackerSummary[] = [
+      mkTracker(1, 0x11, { kind: "Disconnected" }),
+      mkTracker(2, 0x12, { kind: "Active", status: "TimedOut" }),
+      mkTracker(3, 0x13, { kind: "Error" }),
+      mkTracker(4, 0x14, { kind: "Active", status: "Ok" }),
+      mkTracker(5, 0x15, { kind: "Occluded" }),
+      mkTracker(6, 0x16, { kind: "Busy" }),
+    ];
+    const resolved = signal("pending");
+    const probeId = "dev.dangovr.probe.tracker-key";
+    const unregisterProbe = registerBuiltinOfficialExtension({
+      id: probeId,
+      activate: (api) => {
+        resolved.set(JSON.stringify([
+          api.devices.trackerKey("hid:001122334411"),
+          api.devices.trackerKey("hid:001122334412"),
+          api.devices.trackerKey("hid:001122334413"),
+          api.devices.trackerKey("hid:001122334414"),
+          api.devices.trackerKey("hid:001122334415"),
+          api.devices.trackerKey("hid:001122334416"),
+        ]));
+      },
+    });
+    const { bridge: deviceBridge } = createStubDeviceBridge();
+    createAppRuntime({
+      initialRoute: "/devices",
+      bridge: {
+        onOverview(listener) {
+          listener({ initial: true, profileEpoch: 1, updatedTrackers: trackers, removedTrackers: [], dongles: [] });
+          return () => {};
+        },
+        onUiState(listener) {
+          listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+          return () => {};
+        },
+        async dispatchCommand() { throw new Error("unexpected"); },
+        format: (locale, key, args) => NativeI18n.format(locale, key, args),
+        formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+        deviceMgmt: deviceBridge,
+      },
+    });
+    cleanup(() => {
+      unregisterProbe();
+      unregisterPluginByOwner(probeId);
+    });
+    return (
+      <View class="flex-1 bg-background p-2">
+        <Text testID="r2-app-tracker-keys">{resolved()}</Text>
+      </View>
+    );
+  }
+
+  if (mode === "hot-replace-calibration") {
+    const { bridge } = createStubDeviceBridge();
+    const controller = createDeviceManagementController(bridge);
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const activeTab = signal<DevicesWorkspaceTab>("calibration");
+    const pendingTarget = signal<string | null>(samplePaired.persistentId);
+    const tabChanges = signal<readonly string[]>([]);
+    const extId = "dev.dangovr.slimenrf";
+    const installed = new Map<string, ExtensionInfo>([
+      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let extApi: DangoFbtPluginApi | null = null;
+    let disposeV1: (() => void) | null = null;
+    let releaseReplacement: (() => void) | null = null;
+
+    setExtensionsRuntimeForTest({
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        extApi = api as DangoFbtPluginApi;
+        disposeV1 = extApi.registerDevicesWorkspaceTab({
+          id: `${extId}.calibration`,
+          pluginId: extId,
+          value: "calibration",
+          label: "Cal v1",
+          render: () => <Text testID="r2-hot-cal-body">cal-v1</Text>,
+        });
+        return [{ id: extId, ok: true }];
+      },
+      install: async () => {
+        // Old disposer removes the calibration tab BEFORE the replacement registers after an async gap.
+        disposeV1?.();
+        disposeV1 = null;
+        await new Promise<void>((resolve) => {
+          releaseReplacement = resolve;
+        });
+        installed.set(extId, { id: extId, version: "2.0.0", build: 2, api: "2.0", state: "running" });
+        disposeV1 = extApi!.registerDevicesWorkspaceTab({
+          id: `${extId}.calibration`,
+          pluginId: extId,
+          value: "calibration",
+          label: "Cal v2",
+          render: () => (
+            <Text testID="r2-hot-cal-body">
+              {`cal-v2:${extApi!.devices.pendingCalibrationTarget() ?? "none"}`}
+            </Text>
+          ),
+        });
+        return { id: extId, ok: true };
+      },
+      uninstall: async () => {},
+    });
+    void activateHostExtensions(store, {
+      pendingCalibrationTarget: () => pendingTarget(),
+      consumePendingCalibrationTarget: () => pendingTarget.set(null),
+    });
+
+    cleanup(host.on("startHotReplace", () => {
+      void installHostExtension(new Uint8Array([1]));
+    }));
+    cleanup(host.on("finishHotReplace", () => {
+      releaseReplacement?.();
+      releaseReplacement = null;
+    }));
+    cleanup(() => {
+      releaseReplacement?.();
+      releaseReplacement = null;
+      disposeV1?.();
+      unregisterPluginByOwner(extId);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      controller.dispose();
+      store.dispose();
+    });
+
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <Text testID="r2-ready">{String(hostExtensionsReady())}</Text>
+        <Text testID="r2-active-tab">{activeTab()}</Text>
+        <Text testID="r2-pending-target">{pendingTarget() ?? "none"}</Text>
+        <Text testID="r2-tab-changes">{tabChanges().join("|") || "none"}</Text>
+        <DevicesWorkspacePage
+          activeTab={activeTab()}
+          onTabChange={(next) => {
+            tabChanges.update((list) => [...list, next]);
+            pendingTarget.set(null);
+            activeTab.set(next);
+          }}
+          developerMode={false}
+          controller={controller}
+          trackers={[sampleLiveTracker]}
+          dongles={[{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }]}
+          t={store.t}
+          onOpenDongle={() => {}}
+          onOpenTracker={() => {}}
+          onOpenWifiConnect={() => {}}
+          onOpenRemoteReceivers={() => {}}
+          renderFirmware={() => <Text>Firmware</Text>}
+        />
+      </View>
+    );
+  }
+
+  if (mode === "dongle-channel-self-titled") {
+    const { bridge } = createStubDeviceBridge();
+    const controller = createDeviceManagementController(bridge);
+    let publishUiState: ((state: { bvhRecording: boolean; themeId: "dango-dark"; locale: string; fastMode: boolean }) => void) | null = null;
+    const store = createEngineStore({
+      onOverview(listener) {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [{ id: sampleReceiver.dongleId!, connected: true, pairedCount: 1 }],
+        });
+        return () => {};
+      },
+      onUiState(listener) {
+        publishUiState = listener;
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      async dispatchCommand() { throw new Error("unexpected"); },
+      format: (locale, key, args) => NativeI18n.format(locale, key, args),
+      formatRich: (locale, key, args) => [{ kind: "Text", text: NativeI18n.format(locale, key, args) }],
+      deviceMgmt: bridge,
+    });
+    const router = createRouter(`/dongle/${sampleReceiver.dongleId}`);
+    const titledOwner = "test.r2.reactive-title";
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: SLIMENRF_MANAGER_PLUGIN_ID,
+      activate: activateSlimeNrfManager,
+    });
+    const disposeReactivePanel = registerDonglePanel({
+      id: `${titledOwner}.panel`,
+      pluginId: titledOwner,
+      title: () => (store.locale() === "zh-Hans" ? "动态面板标题" : "Dynamic Panel Title"),
+      order: 90,
+      placement: "detail",
+      render: () => <Text testID="r2-reactive-panel-body">Reactive Body</Text>,
+    });
+    setExtensionsRuntimeForTest({
+      list: () => [],
+      activate: async () => [],
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
+    });
+    void activateHostExtensions(store);
+    cleanup(host.on<string>("setLocale", (nextLocale) => {
+      publishUiState?.({ bvhRecording: false, themeId: "dango-dark", locale: nextLocale, fastMode: false });
+    }));
+    cleanup(() => {
+      disposeReactivePanel();
+      unregisterBuiltin();
+      unregisterPluginByOwner(titledOwner);
+      unregisterPluginByOwner(SLIMENRF_MANAGER_PLUGIN_ID);
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      controller.dispose();
+      store.dispose();
+    });
+
+    return (
+      <View class="flex-1 bg-background p-2 gap-2">
+        <Text testID="r2-locale">{store.locale()}</Text>
+        <DongleDetailPage
+          store={store}
+          router={router}
+          id={sampleReceiver.dongleId!}
+          source={{
+            onDetails: (_id, publish) => {
+              publish({ displayName: "SlimeNRF Dongle" });
+              return () => {};
+            },
+          }}
+          deviceMgmt={controller}
+          charts={() => <View />}
+        />
       </View>
     );
   }
@@ -1584,22 +2308,22 @@ if (host.params.pluginSlotsFixture) {
       },
     });
 
-    // 1. DevicesWorkspacePage: visible plugin "calibration" tab overrides built-in fallback
-    // and seamlessly restores built-in calibration when unregistered; custom RF Lab tab reconciles
-    // back to "overview" when hidden (never jumping back when visible returns); throwing Broken Tab
-    // is isolated by ErrorBoundary with Retry.
+    // 1. DevicesWorkspacePage: calibration is 100% plugin-owned; unregistering the active
+    // calibration tab reconciles back to "overview". Custom RF Lab tab also reconciles back
+    // to "overview" when hidden (never jumping back when visible returns), and throwing Broken
+    // Tab is isolated by ErrorBoundary with Retry.
     await app.waitFor("id:devices-tab-rf-lab");
     expect(app.shows("id:devices-tab-plugin-cal")).toBe(true);
     expect(app.shows("id:devices-tab-calibration")).toBe(false);
     await app.press("id:devices-tab-plugin-cal");
     await app.waitFor("Plugin Calibration Body");
-    expect(app.shows("Built-in Calibration")).toBe(false);
 
-    // Unregistering the plugin calibration tab restores the built-in calibration view cleanly.
+    // Unregistering the plugin calibration tab hides the tab and reconciles activeTab back to "overview".
     await app.host.send("unregisterCalTab", true);
-    await app.waitFor("id:devices-tab-calibration");
+    await app.waitUntil(() => app.texts("id:slot-tab")[0] === "overview");
     expect(app.shows("id:devices-tab-plugin-cal")).toBe(false);
-    await app.waitFor("Built-in Calibration");
+    expect(app.shows("id:devices-tab-calibration")).toBe(false);
+    expect(app.shows("id:devices-overview")).toBe(true);
 
     // Selecting RF Lab then hiding it reconciles activeTab back to "overview" via onTabChange,
     // and restoring visibility keeps the workspace on "overview".
@@ -3033,7 +3757,6 @@ if (host.params.pluginSlotsFixture) {
     });
 
     await app.waitFor("id:r2-plugin-cal-body");
-    expect(app.shows("id:r2-builtin-cal-body")).toBe(false);
     await app.waitUntil(() => Number(app.texts("id:cal-poll-count")[0] ?? "0") >= 1);
   });
 
@@ -3091,5 +3814,1356 @@ if (host.params.pluginSlotsFixture) {
     await app.waitUntil(() =>
       (app.texts("id:r2-events")[0] ?? "").split("|").includes("rx-split:DONGLE-9:nRF52840-Dongle"),
     );
+  });
+
+  test("host.platform is frozen and host.devices exposes calibration target, display name, velocity, and pose sync", async () => {
+    const platformSnap = createPluginHostPlatform();
+    expect(Object.isFrozen(platformSnap)).toBe(true);
+    expect(typeof platformSnap.os).toBe("string");
+    expect(typeof platformSnap.isMobile).toBe("boolean");
+    expect(typeof platformSnap.desktopFileDialogs).toBe("boolean");
+    expect(typeof platformSnap.desktopSerialAndFlash).toBe("boolean");
+    expect(typeof platformSnap.developerRawTools).toBe("boolean");
+    expect(() => {
+      (platformSnap as { isMobile: boolean }).isMobile = !platformSnap.isMobile;
+    }).toThrow();
+
+    const { bridge } = createStubDeviceBridge({
+      pollCalibration: async (sessionId) => ({
+        sessionId,
+        target: sampleWirelessTarget,
+        kind: "accel18Pose",
+        stage: { running: { phase: 7, detail: 6 } },
+        observing: true,
+        evidence: { writeReceipt: true, trackerAccepted: true, applied: false, storageWarning: false, details: [] },
+      }),
+    });
+    const store = createEngineStore({
+      onOverview: (listener) => {
+        listener({
+          initial: true,
+          profileEpoch: 1,
+          updatedTrackers: [sampleLiveTracker],
+          removedTrackers: [],
+          dongles: [],
+        });
+        return () => {};
+      },
+      onUiState: (listener) => {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_locale, key) => key,
+      formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+      deviceMgmt: bridge,
+    });
+
+    try {
+      // Defaults when host options are omitted.
+      const defaultDevices = createPluginHostDevices(store);
+      expect(defaultDevices.pendingCalibrationTarget()).toBeNull();
+      defaultDevices.consumePendingCalibrationTarget();
+      expect(defaultDevices.trackerDisplayName(samplePaired.persistentId)).toContain("34455");
+      expect(defaultDevices.trackerDisplayName("hid:UNKNOWN")).toBe("hid:UNKNOWN");
+      expect(defaultDevices.trackerKey(samplePaired.persistentId)).toBe("1:1");
+      expect(defaultDevices.trackerKey("hid:UNKNOWN")).toBeNull();
+      expect(defaultDevices.trackerVelocity(samplePaired.persistentId)).toBe(0);
+      expect(defaultDevices.onCalibrationPoseSnapshot).toBeUndefined();
+
+      // Wired host options via activateHostExtensions.
+      const pendingTarget = signal<string | null>(samplePaired.persistentId);
+      const velocityMap = signal<Record<string, number>>({
+        [samplePaired.persistentId]: 0.65,
+        "hid:OVER": 2.5,
+        "hid:UNDER": -0.4,
+        "hid:NAN": Number.NaN,
+      });
+      const poseSnapshots: CalibrationSessionSnapshot[] = [];
+      let capturedApi: DangoFbtPluginApi | null = null;
+      setExtensionsRuntimeForTest({
+        list: () => [],
+        activate: async (api) => {
+          capturedApi = api as DangoFbtPluginApi;
+          return [];
+        },
+        install: async () => ({ id: "unused", ok: false }),
+        uninstall: async () => {},
+      });
+
+      await activateHostExtensions(store, {
+        pendingCalibrationTarget: () => pendingTarget(),
+        consumePendingCalibrationTarget: () => pendingTarget.set(null),
+        trackerDisplayName: (id) => (id === samplePaired.persistentId ? "Left Ankle" : id),
+        trackerKey: (id) => (id === samplePaired.persistentId ? "9:4" : null),
+        trackerVelocity: (id) => velocityMap()[id] ?? 0,
+        onCalibrationPoseSnapshot: (session) => poseSnapshots.push(session),
+      });
+
+      expect(capturedApi).not.toBeNull();
+      expect(Object.isFrozen(capturedApi!.platform)).toBe(true);
+      expect(capturedApi!.devices.pendingCalibrationTarget()).toBe(samplePaired.persistentId);
+      capturedApi!.devices.consumePendingCalibrationTarget();
+      expect(capturedApi!.devices.pendingCalibrationTarget()).toBeNull();
+      pendingTarget.set("hid:SECOND");
+      expect(capturedApi!.devices.pendingCalibrationTarget()).toBe("hid:SECOND");
+
+      expect(capturedApi!.devices.trackerDisplayName(samplePaired.persistentId)).toBe("Left Ankle");
+      expect(capturedApi!.devices.trackerDisplayName("hid:OTHER")).toBe("hid:OTHER");
+      expect(capturedApi!.devices.trackerKey(samplePaired.persistentId)).toBe("9:4");
+      expect(capturedApi!.devices.trackerKey("hid:OTHER")).toBeNull();
+
+      expect(capturedApi!.devices.trackerVelocity(samplePaired.persistentId)).toBe(0.65);
+      expect(capturedApi!.devices.trackerVelocity("hid:OVER")).toBe(1);
+      expect(capturedApi!.devices.trackerVelocity("hid:UNDER")).toBe(0);
+      expect(capturedApi!.devices.trackerVelocity("hid:NAN")).toBe(0);
+      velocityMap.set({ [samplePaired.persistentId]: 0.25 });
+      expect(capturedApi!.devices.trackerVelocity(samplePaired.persistentId)).toBe(0.25);
+
+      const started = await capturedApi!.devices.calibration.start(sampleWirelessTarget, "accel18Pose");
+      const polled = await capturedApi!.devices.calibration.poll(started.sessionId);
+      expect(poseSnapshots).toHaveLength(2);
+      expect(poseSnapshots[0]?.sessionId).toBe(started.sessionId);
+      expect(poseSnapshots[1]?.stage).toEqual({ running: { phase: 7, detail: 6 } });
+
+      capturedApi!.devices.onCalibrationPoseSnapshot?.(polled);
+      expect(poseSnapshots).toHaveLength(3);
+      expect(Object.isFrozen(poseSnapshots[2])).toBe(true);
+    } finally {
+      releaseHostExtensionsForStore(store);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("PluginDonglePanel placement routes detail/overview/both, preserves collapsed toggle state, isolates errors, and mounts/unmounts plugin channel panel cleanly", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      reducedMotion: true,
+      host: { params: { round2Fixture: true, round2Mode: "dongle-panel-placement" } },
+    });
+
+    // Overview shows overview-only inline panel, isolates throwing overview panel, hides detail-only panel.
+    await app.waitFor("id:r2-panel-overview-body");
+    expect(app.shows("text:overview:rx-test-1")).toBe(true);
+    expect(app.shows("id:r2-panel-detail-body")).toBe(false);
+    expect(app.shows("Plugin panel failed to render: Error: overview-panel-boom")).toBe(true);
+
+    // Toggle button for placement:"both" mounts lazily, expands, keeps state across collapse/re-expand.
+    const bothToggle = "id:r2-toggle-both-rx-test-1";
+    expect(app.shows(bothToggle)).toBe(true);
+    expect(app.shows("id:r2-panel-both-body")).toBe(false);
+    await app.press(bothToggle);
+    await app.waitFor("text:both:rx-test-1:0");
+    await app.press("id:r2-panel-both-inc");
+    await app.waitFor("text:both:rx-test-1:1");
+    await app.press(bothToggle);
+    await app.waitUntil(() => !app.shows("id:r2-panel-both-inc"));
+    await app.press(bothToggle);
+    await app.waitFor("text:both:rx-test-1:1");
+
+    // No legacy ChannelPanel is rendered; channel controls appear only when dev.dangovr.slimenrf.channel is registered.
+    expect(app.shows("id:devices-channel-RX-TEST-1")).toBe(false);
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+    await app.host.send("setOfficialChannelPanel", true);
+    await app.waitFor("id:plugin-channel-toggle-rx-test-1");
+    await app.press("id:plugin-channel-toggle-rx-test-1");
+    await app.waitFor("text:plugin-channel:rx-test-1");
+
+    // Detail page shows detail-only + both panels (including plugin channel) and excludes overview-only panel.
+    await app.host.send("setPlacementView", "detail");
+    await app.waitFor("id:r2-panel-detail-body");
+    expect(app.shows("text:detail:rx-test-1")).toBe(true);
+    expect(app.shows("id:r2-panel-both-body")).toBe(true);
+    expect(app.shows("text:plugin-channel:rx-test-1")).toBe(true);
+    expect(app.shows("id:r2-panel-overview-body")).toBe(false);
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+
+    // Unregistering dev.dangovr.slimenrf.channel removes it cleanly from both detail and overview.
+    await app.host.send("setOfficialChannelPanel", false);
+    await app.waitUntil(() => !app.shows("text:plugin-channel:rx-test-1"));
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
+    await app.host.send("setPlacementView", "overview");
+    await app.waitFor("id:r2-panel-overview-body");
+    expect(app.shows("id:plugin-channel-toggle-rx-test-1")).toBe(false);
+    expect(app.shows("id:devices-channel-RX-TEST-1")).toBe(false);
+  });
+
+  test("built-in official extensions activate as Tier A fallback, yield seamlessly on hot-install, and restore on uninstall or failed install", async () => {
+    const { bridge: deviceBridge } = createStubDeviceBridge();
+    const { bridge: devToolsBridge } = createStubDevToolsBridge();
+    const store = createEngineStore({
+      onOverview: () => () => {},
+      onUiState: (listener) => {
+        listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+        return () => {};
+      },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_locale, key) => key,
+      formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+      deviceMgmt: deviceBridge,
+      devTools: devToolsBridge,
+    });
+    const render = (tag: string) => () => <Text>{tag}</Text>;
+    const builtinId = "dev.dangovr.slimenrf.builtin-test";
+    const events: string[] = [];
+    const installed = new Map<string, ExtensionInfo>();
+    let hostApi: DangoFbtPluginApi | null = null;
+    let extDispose: (() => void) | null = null;
+    let externalActivateShouldThrow = false;
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        hostApi = api as DangoFbtPluginApi;
+        if (externalActivateShouldThrow) {
+          throw new Error("external runtime unavailable");
+        }
+        return [];
+      },
+      install: async (source) => {
+        const code = source instanceof Uint8Array ? source[0] : -1;
+        if (!hostApi) throw new Error("not activated");
+        if (code === 1) {
+          // Signed external `.nshpkg` overrides same `pluginId` (replacing calibration tab & channel panel).
+          events.push("ext-activate-v1");
+          const dTab = hostApi.registerDevicesWorkspaceTab({
+            id: `${builtinId}.calibration`,
+            pluginId: builtinId,
+            value: "calibration",
+            label: "External Cal",
+            render: render("ext-cal"),
+          });
+          const dPanel = hostApi.registerDonglePanel({
+            id: `${builtinId}.channel`,
+            pluginId: builtinId,
+            title: "External Channel",
+            placement: "both",
+            render: () => <Text>ext-channel</Text>,
+          });
+          const dI18n = hostApi.i18n.registerCatalog(builtinId, {
+            en: { "builtin.msg": "from-external" },
+          });
+          const dSnap = hostApi.devices.onSnapshot(builtinId, () => {});
+          registerPluginCleanup(builtinId, () => events.push("ext-cleanup"));
+          extDispose = () => {
+            events.push("ext-dispose");
+            dTab();
+            dPanel();
+            dI18n();
+            dSnap();
+          };
+          installed.set(builtinId, { id: builtinId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+          return { id: builtinId, ok: true };
+        }
+        if (code === 2) {
+          // Broken external install registers partial slot and fails; external is NOT active afterward.
+          events.push("ext-activate-broken");
+          hostApi.registerDevicesWorkspaceTab({
+            id: `${builtinId}.calibration`,
+            pluginId: builtinId,
+            value: "calibration",
+            label: "Broken Cal",
+            render: render("broken-cal"),
+          });
+          hostApi.registerNavPage({
+            id: `${builtinId}.broken-nav`,
+            pluginId: builtinId,
+            title: "Broken Nav",
+            render: render("broken-nav"),
+          });
+          registerPluginCleanup(builtinId, () => events.push("broken-ext-cleanup"));
+          installed.delete(builtinId);
+          return { id: builtinId, ok: false, error: new Error("broken external init") };
+        }
+        throw new Error(`unexpected code ${code}`);
+      },
+      uninstall: async (id) => {
+        if (id === builtinId) {
+          const fn = extDispose;
+          extDispose = null;
+          fn?.();
+          installed.delete(id);
+        }
+      },
+    };
+
+    try {
+      // Non-dev.dangovr.* IDs are rejected.
+      expect(() =>
+        registerBuiltinOfficialExtension({ id: "com.thirdparty.foo", activate: () => {} }),
+      ).toThrow(/dev\.dangovr\./);
+
+      let builtinActivations = 0;
+      const unregisterBuiltin = registerBuiltinOfficialExtension({
+        id: builtinId,
+        activate: async (api) => {
+          builtinActivations += 1;
+          const gen = builtinActivations;
+          events.push(`builtin-activate-${gen}`);
+          // Tier A check: built-in official extension can acquire devtools without external Extensions.list() entry.
+          expect(classifyPluginTier(builtinId)).toBe("official");
+          expect(api.devtools?.acquire(builtinId)).toBeDefined();
+
+          await Promise.resolve();
+          const dTab = api.registerDevicesWorkspaceTab({
+            id: `${builtinId}.calibration`,
+            pluginId: builtinId,
+            value: "calibration",
+            label: `Built-in Cal #${gen}`,
+            render: render(`builtin-cal-${gen}`),
+          });
+          api.registerDonglePanel({
+            id: `${builtinId}.channel`,
+            pluginId: builtinId,
+            title: `Built-in Channel #${gen}`,
+            placement: "both",
+            render: () => <Text>{`builtin-channel-${gen}`}</Text>,
+          });
+          api.registerDonglePanel({
+            id: `${builtinId}.builtin-only`,
+            pluginId: builtinId,
+            title: "Built-in Only Panel",
+            render: () => <Text>builtin-only</Text>,
+          });
+          api.i18n.registerCatalog(builtinId, {
+            en: { "builtin.msg": `from-builtin-${gen}` },
+          });
+          const unsubSnap = api.devices.onSnapshot(builtinId, () => {});
+          registerPluginCleanup(builtinId, () => events.push(`builtin-scope-cleanup-${gen}`));
+          return () => {
+            events.push(`builtin-dispose-${gen}`);
+            dTab();
+            // Even if a built-in disposer calls host.unregister() by id, yielding must NOT
+            // delete the newly installed external package's panel with the same id!
+            api.unregister(`${builtinId}.channel`);
+            unsubSnap();
+          };
+        },
+      });
+
+      setExtensionsRuntimeForTest(runtime);
+      // Even when external runtime throws, built-in official extension still activates cleanly.
+      externalActivateShouldThrow = true;
+      await activateHostExtensions(store);
+      externalActivateShouldThrow = false;
+
+      expect(builtinActivations).toBe(1);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #1");
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.builtin-only`)).toBe(true);
+      expect(getPluginActivationScope(builtinId)?.devicesWorkspaceTabIds.has(`${builtinId}.calibration`)).toBe(true);
+      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-1");
+
+      // 1. Hot-install signed external `.nshpkg` with same id -> built-in yields seamlessly.
+      const res = await installHostExtension(new Uint8Array([1]));
+      expect(res).toEqual({ id: builtinId, ok: true });
+      expect(events).toContain("builtin-dispose-1");
+      expect(events).toContain("builtin-scope-cleanup-1");
+      expect(events).not.toContain("ext-cleanup");
+      // External slots survive (including `.channel` even though built-in disposer called host.unregister!).
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("External Cal");
+      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("External Channel");
+      // Leftover built-in-only panel was pruned.
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.builtin-only`)).toBe(false);
+      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-external");
+
+      // 2. Uninstall external `.nshpkg` -> built-in fallback restores automatically!
+      await uninstallHostExtension(builtinId);
+      expect(events).toContain("ext-dispose");
+      expect(events).toContain("ext-cleanup");
+      expect(builtinActivations).toBe(2);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #2");
+      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("Built-in Channel #2");
+      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-2");
+
+      // 3. Failed external hot-install while built-in is active -> cleans broken external & restores built-in fallback!
+      await expect(installHostExtension(new Uint8Array([2]))).rejects.toThrow("broken external init");
+      expect(events).toContain("broken-ext-cleanup");
+      expect(events).toContain("builtin-dispose-2");
+      expect(navPluginPages().some((p) => p.id === `${builtinId}.broken-nav`)).toBe(false);
+      expect(builtinActivations).toBe(3);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Built-in Cal #3");
+      expect(hostApi!.i18n.t("builtin.msg")).toBe("from-builtin-3");
+
+      // 4. Startup with external ALREADY running skips built-in activation entirely.
+      setExtensionsRuntimeForTest(runtime);
+      installed.set(builtinId, { id: builtinId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+      await activateHostExtensions(store);
+      expect(builtinActivations).toBe(3);
+
+      unregisterBuiltin();
+      expect(classifyPluginTier(builtinId)).toBe("official"); // still running in installed list
+      installed.delete(builtinId);
+      expect(classifyPluginTier(builtinId)).toBe("community");
+    } finally {
+      clearBuiltinOfficialExtensionsForTest();
+      unregisterPluginByOwner(builtinId);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("third-party calibration override coexists with built-in SlimeNRF manager before startup and after hot-install without losing RF panel or commands", async () => {
+    const store = mockStore();
+    const render = (tag: string) => () => <Text>{tag}</Text>;
+    const builtinId = "dev.dangovr.slimenrf";
+    const extId = "com.thirdparty.cal-override";
+    const conflictExtId = "com.thirdparty.cal-conflict";
+    const extVisible = signal(true);
+    const installed = new Map<string, ExtensionInfo>([
+      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let hostApi: DangoFbtPluginApi | null = null;
+    let extDispose: (() => void) | null = null;
+
+    const registerThirdPartyCal = (api: DangoFbtPluginApi) => {
+      const dispose = api.registerDevicesWorkspaceTab({
+        id: `${extId}.calibration`,
+        pluginId: extId,
+        value: "calibration",
+        label: "Third-Party Cal",
+        order: 90,
+        visible: () => extVisible(),
+        render: render("thirdparty-cal"),
+      });
+      extDispose = dispose;
+    };
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        hostApi = api as DangoFbtPluginApi;
+        if (installed.has(extId)) {
+          registerThirdPartyCal(hostApi);
+          return [{ id: extId, ok: true }];
+        }
+        return [];
+      },
+      install: async (source) => {
+        const code = source instanceof Uint8Array ? source[0] : -1;
+        if (!hostApi) throw new Error("not activated");
+        if (code === 1) {
+          registerThirdPartyCal(hostApi);
+          installed.set(extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" });
+          return { id: extId, ok: true };
+        }
+        if (code === 2) {
+          try {
+            hostApi.registerDevicesWorkspaceTab({
+              id: `${conflictExtId}.calibration`,
+              pluginId: conflictExtId,
+              value: "calibration",
+              label: "Conflict Cal",
+              render: render("conflict-cal"),
+            });
+            return { id: conflictExtId, ok: true };
+          } catch (error) {
+            return { id: conflictExtId, ok: false, error };
+          }
+        }
+        throw new Error(`unexpected code ${code}`);
+      },
+      uninstall: async (id) => {
+        if (id === extId) {
+          extDispose?.();
+          extDispose = null;
+          installed.delete(id);
+        }
+      },
+    };
+
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: builtinId,
+      activate: (api) => {
+        const dTab = api.registerDevicesWorkspaceTab({
+          id: `${builtinId}.calibration`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: "Built-in Cal",
+          order: 10,
+          render: render("builtin-cal"),
+        });
+        const dPanel = api.registerDonglePanel({
+          id: `${builtinId}.channel`,
+          pluginId: builtinId,
+          title: "RF Channel",
+          placement: "both",
+          render: () => <Text>rf</Text>,
+        });
+        const dCmd = api.registerQuickCommand({
+          id: `${builtinId}.open-cal`,
+          pluginId: builtinId,
+          title: "Open Calibration",
+          onSelect: () => {},
+        });
+        return () => {
+          dTab();
+          dPanel();
+          dCmd();
+        };
+      },
+    });
+
+    try {
+      // Scenario A: External third-party calibration override activates BEFORE built-in dev.dangovr.slimenrf.
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+
+      const calTabs = devicesWorkspacePluginTabs().filter((t) => t.value === "calibration");
+      expect(calTabs.map((t) => t.pluginId).sort()).toEqual([extId, builtinId]);
+      expect(isBuiltinFallbackRegistration(calTabs.find((t) => t.pluginId === builtinId)!)).toBe(true);
+      expect(isBuiltinFallbackRegistration(calTabs.find((t) => t.pluginId === extId)!)).toBe(false);
+      // External override wins despite higher `order`, while built-in RF panel & quick command remain intact.
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
+      expect(quickCommandPluginEntries().some((c) => c.id === `${builtinId}.open-cal`)).toBe(true);
+
+      // Two non-builtin external plugins still throw on cross-owner `value` conflict.
+      await expect(installHostExtension(new Uint8Array([2]))).rejects.toThrow(/already owned/);
+
+      // Hiding or uninstalling the external override restores the built-in calibration tab automatically.
+      extVisible.set(false);
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
+      extVisible.set(true);
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
+
+      await uninstallHostExtension(extId);
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
+
+      // Scenario B: Hot-install external calibration override AFTER built-in dev.dangovr.slimenrf is active.
+      const res = await installHostExtension(new Uint8Array([1]));
+      expect(res).toEqual({ id: extId, ok: true });
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(extId);
+      expect(donglePluginPanels().some((p) => p.id === `${builtinId}.channel`)).toBe(true);
+      expect(quickCommandPluginEntries().some((c) => c.id === `${builtinId}.open-cal`)).toBe(true);
+
+      await uninstallHostExtension(extId);
+      expect(findVisibleDevicesWorkspaceTab("calibration")?.pluginId).toBe(builtinId);
+    } finally {
+      unregisterBuiltin();
+      clearBuiltinOfficialExtensionsForTest();
+      unregisterPluginByOwner(extId);
+      unregisterPluginByOwner(conflictExtId);
+      unregisterPluginByOwner(builtinId);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("DevicesWorkspacePage prefers external calibration tab over built-in fallback, keeps built-in RF panel, and restores built-in tab when external hides or uninstalls", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "builtin-cal-override" } },
+    });
+
+    await app.waitFor("id:r2-ext-cal-body");
+    expect(app.shows("id:r2-ext-cal-tab")).toBe(true);
+    expect(app.shows("id:r2-builtin-cal-tab")).toBe(false);
+    expect(app.shows("id:r2-builtin-cal-body")).toBe(false);
+
+    // Built-in RF overview panel stayed intact alongside the external calibration override.
+    await app.host.send("setActiveTab", "overview");
+    await app.waitFor("id:r2-builtin-rf-body");
+    await app.host.send("setActiveTab", "calibration");
+    await app.waitFor("id:r2-ext-cal-body");
+
+    // Hiding the external override seamlessly resumes the built-in fallback calibration tab.
+    await app.host.send("setExternalVisible", false);
+    await app.waitFor("id:r2-builtin-cal-body");
+    expect(app.shows("id:r2-builtin-cal-tab")).toBe(true);
+    expect(app.shows("id:r2-ext-cal-tab")).toBe(false);
+
+    // Re-showing restores external; uninstalling permanently resumes built-in.
+    await app.host.send("setExternalVisible", true);
+    await app.waitFor("id:r2-ext-cal-body");
+    await app.host.send("uninstallExternal");
+    await app.waitFor("id:r2-builtin-cal-body");
+    expect(app.shows("id:r2-builtin-cal-tab")).toBe(true);
+  });
+
+  test("failed uninstall leaving external dev.dangovr.slimenrf in state:failed restores built-in Calibration and RF fallback while recording failed status", async () => {
+    const store = mockStore();
+    const builtinId = "dev.dangovr.slimenrf";
+    const installed = new Map<string, ExtensionInfo>([
+      [builtinId, { id: builtinId, version: "2.0.0", build: 2, api: "2.0", state: "running" }],
+    ]);
+    let extDispose: (() => void) | null = null;
+    let builtinActivations = 0;
+
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: builtinId,
+      activate: (api) => {
+        builtinActivations += 1;
+        const dTab = api.registerDevicesWorkspaceTab({
+          id: `${builtinId}.calibration`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: "Fallback Cal",
+          render: () => <Text>fallback-cal</Text>,
+        });
+        const dPanel = api.registerDonglePanel({
+          id: `${builtinId}.channel`,
+          pluginId: builtinId,
+          title: "Fallback RF",
+          placement: "both",
+          render: () => <Text>fallback-rf</Text>,
+        });
+        return () => {
+          dTab();
+          dPanel();
+        };
+      },
+    });
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        const hostApi = api as DangoFbtPluginApi;
+        const dTab = hostApi.registerDevicesWorkspaceTab({
+          id: `${builtinId}.calibration`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: "External Cal",
+          render: () => <Text>ext-cal</Text>,
+        });
+        const dPanel = hostApi.registerDonglePanel({
+          id: `${builtinId}.channel`,
+          pluginId: builtinId,
+          title: "External RF",
+          placement: "both",
+          render: () => <Text>ext-rf</Text>,
+        });
+        extDispose = () => {
+          dTab();
+          dPanel();
+        };
+        return [{ id: builtinId, ok: true }];
+      },
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async (id) => {
+        if (id === builtinId) {
+          extDispose?.();
+          extDispose = null;
+          installed.set(id, { id, version: "2.0.0", build: 2, api: "2.0", state: "failed" });
+          throw new Error("EBUSY: directory locked");
+        }
+      },
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(store);
+      expect(builtinActivations).toBe(0);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("External Cal");
+
+      await expect(uninstallHostExtension(builtinId)).rejects.toThrow("EBUSY: directory locked");
+
+      // Failed uninstall status stays visible AND built-in fallback restored Calibration & RF cleanly.
+      expect(nshExtensionActivations().find((entry) => entry.id === builtinId)).toEqual({
+        id: builtinId,
+        ok: false,
+        error: "EBUSY: directory locked",
+      });
+      expect(builtinActivations).toBe(1);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("Fallback Cal");
+      expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("Fallback RF");
+    } finally {
+      unregisterBuiltin();
+      clearBuiltinOfficialExtensionsForTest();
+      unregisterPluginByOwner(builtinId);
+      setExtensionsRuntimeForTest(null);
+      store.dispose();
+    }
+  });
+
+  test("stale async built-in activation resolving or rejecting after store swap never erases the next store's registrations", async () => {
+    const builtinId = "dev.dangovr.slimenrf.async-epoch";
+    for (const outcome of ["resolve", "reject"] as const) {
+      const { bridge: bridgeA } = createStubDeviceBridge();
+      const { bridge: bridgeB } = createStubDeviceBridge();
+      const storeA = createEngineStore({
+        onOverview: () => () => {},
+        onUiState: (l) => { l({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false }); return () => {}; },
+        dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+        format: (_l, key) => key,
+        formatRich: (_l, key) => [{ kind: "Text", text: key }],
+        deviceMgmt: bridgeA,
+      });
+      const storeB = createEngineStore({
+        onOverview: () => () => {},
+        onUiState: (l) => { l({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false }); return () => {}; },
+        dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+        format: (_l, key) => key,
+        formatRich: (_l, key) => [{ kind: "Text", text: key }],
+        deviceMgmt: bridgeB,
+      });
+
+      let settleStoreA: ((mode: "resolve" | "reject") => void) | null = null;
+      let runCount = 0;
+      let storeBApi: SdkPluginApi | null = null;
+      const storeBEvents: string[] = [];
+
+      const unregisterBuiltin = registerBuiltinOfficialExtension({
+        id: builtinId,
+        activate: async (api) => {
+          runCount += 1;
+          const run = runCount;
+          if (run === 1) {
+            // Store A registers an early slot, then suspends.
+            const dEarly = api.registerDonglePanel({
+              id: `${builtinId}.panel`,
+              pluginId: builtinId,
+              title: "Store A Panel",
+              render: () => <Text>A</Text>,
+            });
+            await new Promise<void>((resolve, reject) => {
+              settleStoreA = (mode) => (mode === "resolve" ? resolve() : reject(new Error("store-a-failed")));
+            });
+            // Even if stale Store A tries to register/unregister after Store B took over, it must be a no-op.
+            api.registerDonglePanel({
+              id: `${builtinId}.panel`,
+              pluginId: builtinId,
+              title: "Stale Store A Late Panel",
+              render: () => <Text>stale-A</Text>,
+            });
+            api.unregister(`${builtinId}.panel`);
+            return () => dEarly();
+          }
+          // Store B activates cleanly with tab, panel, i18n catalog, and snapshot subscription.
+          storeBApi = api;
+          const dTab = api.registerDevicesWorkspaceTab({
+            id: `${builtinId}.tab`,
+            pluginId: builtinId,
+            value: "calibration",
+            label: "Store B Cal",
+            render: () => <Text>B</Text>,
+          });
+          const dPanel = api.registerDonglePanel({
+            id: `${builtinId}.panel`,
+            pluginId: builtinId,
+            title: "Store B Panel",
+            render: () => <Text>B</Text>,
+          });
+          const dI18n = api.i18n.registerCatalog(builtinId, { en: { "epoch.msg": "store-b-ok" } });
+          const dSnap = api.devices.onSnapshot(builtinId, () => {});
+          registerPluginCleanup(builtinId, () => storeBEvents.push("store-b-cleanup"));
+          return () => {
+            dTab();
+            dPanel();
+            dI18n();
+            dSnap();
+          };
+        },
+      });
+
+      try {
+        setExtensionsRuntimeForTest({
+          list: () => [],
+          activate: async () => [],
+          install: async () => ({ id: "unused", ok: false }),
+          uninstall: async () => {},
+        });
+
+        const promiseA = activateHostExtensions(storeA);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(settleStoreA).not.toBeNull();
+
+        releaseHostExtensionsForStore(storeA);
+        // Store A's early partial panel was already purged on release.
+        expect(donglePluginPanels().some((p) => p.pluginId === builtinId)).toBe(false);
+
+        await activateHostExtensions(storeB);
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.panel`)?.title).toBe("Store B Panel");
+        expect(storeBApi!.i18n.t("epoch.msg")).toBe("store-b-ok");
+        expect(getPluginActivationScope(builtinId)?.cleanupCount).toBeGreaterThanOrEqual(2);
+
+        // Now settle Store A's stale async activation.
+        settleStoreA!(outcome);
+        await promiseA;
+        await Promise.resolve();
+
+        // Store B's slots, i18n catalog, and cleanups must remain 100% intact.
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.panel`)?.title).toBe("Store B Panel");
+        expect(storeBApi!.i18n.t("epoch.msg")).toBe("store-b-ok");
+        expect(storeBEvents).toEqual([]);
+        expect(getPluginActivationScope(builtinId)?.cleanupCount).toBeGreaterThanOrEqual(2);
+      } finally {
+        unregisterBuiltin();
+        clearBuiltinOfficialExtensionsForTest();
+        unregisterPluginByOwner(builtinId);
+        releaseHostExtensionsForStore(storeB);
+        setExtensionsRuntimeForTest(null);
+        storeA.dispose();
+        storeB.dispose();
+      }
+    }
+  });
+
+  test("activating a second store replaces the first cleanly and releasing the old store does not tear down the active store", async () => {
+    const builtinId = "dev.dangovr.slimenrf.store-switch";
+    const storeA = mockStore();
+    const storeB = { ...mockStore(), locale: () => "ja" };
+    const events: string[] = [];
+
+    const unregisterBuiltin = registerBuiltinOfficialExtension({
+      id: builtinId,
+      activate: (api) => {
+        const tag = api.store.locale() === "ja" ? "B" : "A";
+        events.push(`activate-${tag}`);
+        const dTab = api.registerDevicesWorkspaceTab({
+          id: `${builtinId}.tab`,
+          pluginId: builtinId,
+          value: "calibration",
+          label: `Store ${tag} Cal`,
+          render: () => <Text>{tag}</Text>,
+        });
+        return () => {
+          events.push(`dispose-${tag}`);
+          dTab();
+        };
+      },
+    });
+
+    try {
+      setExtensionsRuntimeForTest({
+        list: () => [],
+        activate: async () => [],
+        install: async () => ({ id: "unused", ok: false }),
+        uninstall: async () => {},
+      });
+
+      await activateHostExtensions(storeA);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store A Cal");
+
+      // Activating Store B cleanly releases Store A first and binds Store B.
+      await activateHostExtensions(storeB);
+      expect(events).toEqual(["activate-A", "dispose-A", "activate-B"]);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+
+      // Releasing Store A afterwards must NOT tear down Store B.
+      releaseHostExtensionsForStore(storeA);
+      expect(events).toEqual(["activate-A", "dispose-A", "activate-B"]);
+      expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.tab`)?.label).toBe("Store B Cal");
+
+      // Releasing Store B cleans up Store B cleanly.
+      releaseHostExtensionsForStore(storeB);
+      expect(events).toEqual(["activate-A", "dispose-A", "activate-B", "dispose-B"]);
+      expect(devicesWorkspacePluginTabs().some((t) => t.pluginId === builtinId)).toBe(false);
+    } finally {
+      unregisterBuiltin();
+      clearBuiltinOfficialExtensionsForTest();
+      unregisterPluginByOwner(builtinId);
+      setExtensionsRuntimeForTest(null);
+      storeA.dispose();
+      storeB.dispose();
+    }
+  });
+
+  test("DevicesWorkspacePage preserves activeTab and pendingCalibrationTarget while host extensions are still activating", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "startup-pending-cal-target" } },
+    });
+
+    await app.waitFor("id:r2-ready");
+    expect(app.texts("id:r2-ready")).toEqual(["false"]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+    expect(app.texts("id:r2-pending-target")).toEqual([samplePaired.persistentId]);
+
+    // Give microtask reconciliation a chance to run while extensions are still loading.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+    expect(app.texts("id:r2-pending-target")).toEqual([samplePaired.persistentId]);
+
+    // Once activation settles, built-in calibration tab renders with the preserved target.
+    await app.host.send("resolveExtensions");
+    await app.waitUntil(() => app.texts("id:r2-ready")[0] === "true");
+    await app.waitFor("id:r2-cal-received-target");
+    expect(app.texts("id:r2-cal-received-target")).toEqual([`target:${samplePaired.persistentId}`]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+  });
+
+  test("DevicesWorkspacePage reconciles an unknown tab to overview once host extensions finish activating", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "startup-pending-cal-target", initialTab: "nonexistent-tab" } },
+    });
+
+    await app.waitFor("id:r2-ready");
+    expect(app.texts("id:r2-ready")).toEqual(["false"]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["nonexistent-tab"]);
+
+    await app.host.send("resolveExtensions");
+    await app.waitUntil(() => app.texts("id:r2-ready")[0] === "true");
+    await app.waitUntil(() => app.texts("id:r2-active-tab")[0] === "overview");
+  });
+
+  test("DevicesWorkspacePage keeps host background calibration polling running when the SlimeNRF calibration tab throws and pauses again after retry recovers", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      clock: {},
+      host: { params: { round2Fixture: true, round2Mode: "cal-polling-errored" } },
+    });
+
+    await app.waitFor("id:devices-plugin-tab-error-calibration");
+    await app.clock!.runFor(1200);
+    const countWhileErrored = Number(app.texts("id:cal-poll-count")[0] ?? "0");
+    expect(countWhileErrored).toBeGreaterThanOrEqual(2);
+
+    // Recover tab render and press Retry -> SlimeNRF calibration tab mounts healthy and host background polling stops.
+    await app.host.send("setCalThrows", false);
+    await app.press("Retry");
+    await app.waitFor("id:r2-slimenrf-cal-ok");
+    const countAfterRecover = Number(app.texts("id:cal-poll-count")[0] ?? "0");
+    await app.clock!.runFor(1200);
+    expect(Number(app.texts("id:cal-poll-count")[0] ?? "0")).toBe(countAfterRecover);
+  });
+
+  test("host.devices.busy tracks in-flight actions and calibration.poll skips onCalibrationPoseSnapshot for stale unaccepted responses", async () => {
+    let resolveInspect: ((snap: DeviceManagementSnapshot) => void) | null = null;
+    const pollResolvers: Array<(snap: CalibrationSessionSnapshot) => void> = [];
+    const { bridge } = createStubDeviceBridge({
+      inspect: () => new Promise<DeviceManagementSnapshot>((resolve) => {
+        resolveInspect = resolve;
+      }),
+      pollCalibration: () => new Promise<CalibrationSessionSnapshot>((resolve) => {
+        pollResolvers.push(resolve);
+      }),
+    });
+    const store = createEngineStore({
+      onOverview: () => () => {},
+      onUiState: (l) => { l({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false }); return () => {}; },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_l, key) => key,
+      formatRich: (_l, key) => [{ kind: "Text", text: key }],
+      deviceMgmt: bridge,
+    });
+    const poseSnapshots: CalibrationSessionSnapshot[] = [];
+    const devices = createPluginHostDevices(store, {
+      onCalibrationPoseSnapshot: (snap) => poseSnapshots.push(snap),
+    });
+
+    try {
+      expect(devices.busy()).toBe(false);
+      const inspectPromise = devices.inspect();
+      expect(devices.busy()).toBe(true);
+      resolveInspect!(sampleSnapshot);
+      await inspectPromise;
+      expect(devices.busy()).toBe(false);
+
+      const started = await devices.calibration.start(sampleWirelessTarget, "accel18Pose");
+      expect(poseSnapshots).toHaveLength(1);
+
+      // Fire two overlapping polls; resolve the newer one FIRST, then the older stale one SECOND.
+      const poll1 = devices.calibration.poll(started.sessionId);
+      const poll2 = devices.calibration.poll(started.sessionId);
+      expect(pollResolvers).toHaveLength(2);
+
+      pollResolvers[1]!({
+        sessionId: started.sessionId,
+        target: sampleWirelessTarget,
+        kind: "accel18Pose",
+        stage: { running: { phase: 9, detail: 2 } },
+        observing: true,
+        evidence: { writeReceipt: true, trackerAccepted: true, applied: false, storageWarning: false, details: [] },
+      });
+      await poll2;
+      expect(poseSnapshots).toHaveLength(2);
+      expect(poseSnapshots[1]?.stage).toEqual({ running: { phase: 9, detail: 2 } });
+
+      // Stale poll #1 resolves late -> controller rejects it as older revision -> onCalibrationPoseSnapshot must NOT fire.
+      pollResolvers[0]!({
+        sessionId: started.sessionId,
+        target: sampleWirelessTarget,
+        kind: "accel18Pose",
+        stage: { running: { phase: 3, detail: 1 } },
+        observing: true,
+        evidence: { writeReceipt: true, trackerAccepted: true, applied: false, storageWarning: false, details: [] },
+      });
+      await poll1;
+      expect(poseSnapshots).toHaveLength(2);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  test("host.devices.trackerKey returns null for disconnected, timed-out, and errored trackers and keys for active/occluded/busy trackers", async () => {
+    const mkTracker = (slot: number, byte: number, status: TrackerSummary["status"]): TrackerSummary => ({
+      ...sampleLiveTracker,
+      key: { slot, generation: 1 },
+      identity: { kind: "Persistent", hardwareId: { kind: "HidRadio", wirelessAddr: [0, 17, 34, 51, 68, byte] } },
+      status,
+    });
+    const trackers: TrackerSummary[] = [
+      mkTracker(1, 0x01, { kind: "Disconnected" }),
+      mkTracker(2, 0x02, { kind: "Active", status: "TimedOut" }),
+      mkTracker(3, 0x03, { kind: "Error" }),
+      mkTracker(4, 0x04, { kind: "Active", status: "Ok" }),
+      mkTracker(5, 0x05, { kind: "Occluded" }),
+      mkTracker(6, 0x06, { kind: "Busy" }),
+    ];
+    const store = createEngineStore({
+      onOverview: (l) => {
+        l({ initial: true, profileEpoch: 1, updatedTrackers: trackers, removedTrackers: [], dongles: [] });
+        return () => {};
+      },
+      onUiState: (l) => { l({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false }); return () => {}; },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_l, key) => key,
+      formatRich: (_l, key) => [{ kind: "Text", text: key }],
+    });
+
+    try {
+      const devices = createPluginHostDevices(store);
+      expect(devices.trackerKey("hid:001122334401")).toBeNull();
+      expect(devices.trackerKey("hid:001122334402")).toBeNull();
+      expect(devices.trackerKey("hid:001122334403")).toBeNull();
+      expect(devices.trackerKey("hid:001122334404")).toBe("4:1");
+      expect(devices.trackerKey("hid:001122334405")).toBe("5:1");
+      expect(devices.trackerKey("hid:001122334406")).toBe("6:1");
+    } finally {
+      store.dispose();
+    }
+
+    const app = await open("./plugins.test.tsx", {
+      width: 800,
+      height: 600,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "app-tracker-key" } },
+    });
+    await app.waitUntil(() => app.texts("id:r2-app-tracker-keys")[0] !== "pending");
+    expect(JSON.parse(app.texts("id:r2-app-tracker-keys")[0]!)).toEqual([
+      null,
+      null,
+      null,
+      "4:1",
+      "5:1",
+      "6:1",
+    ]);
+  });
+
+  test("external extensions surviving store replacement delegate live store/devices/i18n/devtools to Store B and block stale Store A async registrations", async () => {
+    const extId = "com.test.live-delegate";
+    const snapshotA: DeviceManagementSnapshot = {
+      receivers: [{ ...sampleReceiver, serial: "RX-STORE-A", dongleId: "rx-a" }],
+      trackers: [],
+      untrackedDevices: [],
+    };
+    const snapshotB: DeviceManagementSnapshot = {
+      receivers: [{ ...sampleReceiver, serial: "RX-STORE-B", dongleId: "rx-b" }],
+      trackers: [],
+      untrackedDevices: [],
+    };
+    const { bridge: bridgeA } = createStubDeviceBridge({
+      inspect: async () => snapshotA,
+      onSnapshot: (listener) => {
+        listener(snapshotA);
+        return () => {};
+      },
+    });
+    const { bridge: bridgeB } = createStubDeviceBridge({
+      inspect: async () => snapshotB,
+      onSnapshot: (listener) => {
+        listener(snapshotB);
+        return () => {};
+      },
+    });
+    const { bridge: devToolsBridgeA } = createStubDevToolsBridge();
+    const { bridge: devToolsBridgeB } = createStubDevToolsBridge();
+    const storeA = createEngineStore({
+      onOverview: () => () => {},
+      onUiState: (l) => { l({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false }); return () => {}; },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_l, key) => `A:${key}`,
+      formatRich: (_l, key) => [{ kind: "Text", text: `A:${key}` }],
+      deviceMgmt: bridgeA,
+      devTools: devToolsBridgeA,
+    });
+    const storeB = createEngineStore({
+      onOverview: () => () => {},
+      onUiState: (l) => { l({ bvhRecording: false, themeId: "hanami", locale: "ja", fastMode: false }); return () => {}; },
+      dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
+      format: (_l, key) => `B:${key}`,
+      formatRich: (_l, key) => [{ kind: "Text", text: `B:${key}` }],
+      deviceMgmt: bridgeB,
+      devTools: devToolsBridgeB,
+    });
+
+    const installed = new Map<string, ExtensionInfo>([
+      [extId, { id: extId, version: "1.0.0", build: 1, api: "2.0", state: "running" }],
+    ]);
+    let capturedHostFromA: DangoFbtPluginApi | null = null;
+    let activateCalls = 0;
+    const seenSnapshotSerials: Array<string | undefined> = [];
+    const extCleanups: string[] = [];
+
+    const runtime: HostExtensionsRuntime = {
+      list: () => Array.from(installed.values()),
+      activate: async (api) => {
+        activateCalls += 1;
+        // Real NSH only activates external extensions once; Store B's activate call
+        // leaves the running extension holding the `host` handed to it under Store A.
+        if (activateCalls === 1) {
+          capturedHostFromA = api as DangoFbtPluginApi;
+          capturedHostFromA.registerDonglePanel({
+            id: `${extId}.live-panel`,
+            pluginId: extId,
+            title: "Live External Panel",
+            render: () => <Text>live</Text>,
+          });
+          capturedHostFromA.i18n.registerCatalog(extId, {
+            en: { "ext.greeting": "Hello EN" },
+            ja: { "ext.greeting": "こんにちは JA" },
+          });
+          capturedHostFromA.devices.onSnapshot(extId, (snap) => {
+            seenSnapshotSerials.push(snap?.receivers[0]?.serial);
+          });
+          registerPluginCleanup(extId, () => extCleanups.push("manual-cleanup"));
+        }
+        return [{ id: extId, ok: true }];
+      },
+      install: async () => ({ id: "unused", ok: false }),
+      uninstall: async () => {},
+    };
+
+    try {
+      setExtensionsRuntimeForTest(runtime);
+      await activateHostExtensions(storeA, { developerMode: () => false });
+      expect(capturedHostFromA).not.toBeNull();
+      const capturedStore = capturedHostFromA!.store;
+      const capturedDevices = capturedHostFromA!.devices;
+      const capturedI18n = capturedHostFromA!.i18n;
+      const capturedDevTools = capturedHostFromA!.devtools;
+
+      expect(capturedStore.locale()).toBe("en");
+      expect(capturedStore.themeId()).toBe("dango-dark");
+      expect(capturedDevices.snapshot()?.receivers[0]?.serial).toBe("RX-STORE-A");
+      expect(capturedI18n.t("host-only-key")).toBe("A:host-only-key");
+      expect(capturedI18n.t("ext.greeting")).toBe("Hello EN");
+      expect(capturedDevTools?.developerMode()).toBe(false);
+      expect(seenSnapshotSerials).toEqual(["RX-STORE-A"]);
+
+      // Switch to Store B while the external extension remains active from Store A.
+      await activateHostExtensions(storeB, { developerMode: () => true });
+
+      // Existing external panel and i18n catalog survive live store rebind, and ALL host
+      // facades (including previously captured sub-objects) read live Store B state.
+      expect(donglePluginPanels().some((p) => p.id === `${extId}.live-panel`)).toBe(true);
+      expect(capturedHostFromA!.store.locale()).toBe("ja");
+      expect(capturedStore.locale()).toBe("ja");
+      expect(capturedStore.themeId()).toBe("hanami");
+      expect(capturedHostFromA!.devices.snapshot()?.receivers[0]?.serial).toBe("RX-STORE-B");
+      expect(capturedDevices.snapshot()?.receivers[0]?.serial).toBe("RX-STORE-B");
+      expect(capturedHostFromA!.i18n.t("host-only-key")).toBe("B:host-only-key");
+      expect(capturedI18n.t("host-only-key")).toBe("B:host-only-key");
+      expect(capturedI18n.t("ext.greeting")).toBe("こんにちは JA");
+      expect(capturedDevTools?.developerMode()).toBe(true);
+      expect(seenSnapshotSerials).toEqual(["RX-STORE-A", "RX-STORE-B"]);
+
+      // Stale late async registration/unregistration via Store A's superseded epoch facade is ignored!
+      capturedHostFromA!.registerDonglePanel({
+        id: `${extId}.stale-panel`,
+        pluginId: extId,
+        title: "Stale Panel From Store A",
+        render: () => <Text>stale</Text>,
+      });
+      capturedHostFromA!.registerDevicesWorkspaceTab({
+        id: `${extId}.stale-tab`,
+        pluginId: extId,
+        value: "stale-tab",
+        label: "Stale Tab",
+        render: () => <Text>stale</Text>,
+      });
+      capturedHostFromA!.i18n.registerCatalog(extId, {
+        ja: { "ext.greeting": "STALE OVERWRITE" },
+      });
+      capturedHostFromA!.unregister(`${extId}.live-panel`);
+
+      expect(donglePluginPanels().some((p) => p.id === `${extId}.stale-panel`)).toBe(false);
+      expect(devicesWorkspacePluginTabs().some((t) => t.id === `${extId}.stale-tab`)).toBe(false);
+      expect(donglePluginPanels().some((p) => p.id === `${extId}.live-panel`)).toBe(true);
+      expect(capturedI18n.t("ext.greeting")).toBe("こんにちは JA");
+
+      // Explicit test runtime reset cleans all external-hosted slots, catalogs, and cleanups.
+      setExtensionsRuntimeForTest(null);
+      expect(donglePluginPanels().some((p) => p.pluginId === extId)).toBe(false);
+      expect(capturedI18n.t("ext.greeting")).toBe("ext.greeting");
+    } finally {
+      unregisterPluginByOwner(extId);
+      releaseHostExtensionsForStore(storeB);
+      setExtensionsRuntimeForTest(null);
+      storeA.dispose();
+      storeB.dispose();
+    }
+  });
+
+  test("pending uninstallHostExtension and installHostExtension from Store A reject as stale after store switch without touching Store B's registry", async () => {
+    const builtinId = "dev.dangovr.slimenrf.lifecycle-epoch";
+
+    for (const op of ["uninstall-resolve", "uninstall-reject", "install-resolve", "install-reject"] as const) {
+      const storeA = mockStore();
+      const storeB = { ...mockStore(), locale: () => "ja" };
+      const installed = new Map<string, ExtensionInfo>();
+      let settlePendingOp: ((mode: "resolve" | "reject") => void) | null = null;
+      let builtinDisposes = 0;
+
+      const unregisterBuiltin = registerBuiltinOfficialExtension({
+        id: builtinId,
+        activate: (api) => {
+          const tag = api.store.locale() === "ja" ? "StoreB" : "StoreA";
+          const dTab = api.registerDevicesWorkspaceTab({
+            id: `${builtinId}.calibration`,
+            pluginId: builtinId,
+            value: "calibration",
+            label: `${tag} Cal`,
+            render: () => <Text>{tag}</Text>,
+          });
+          const dPanel = api.registerDonglePanel({
+            id: `${builtinId}.channel`,
+            pluginId: builtinId,
+            title: `${tag} RF`,
+            render: () => <Text>{tag}</Text>,
+          });
+          return () => {
+            if (tag === "StoreB") builtinDisposes += 1;
+            dTab();
+            dPanel();
+          };
+        },
+      });
+
+      const runtime: HostExtensionsRuntime = {
+        list: () => Array.from(installed.values()),
+        activate: async () => [],
+        install: async () => {
+          await new Promise<void>((resolve, reject) => {
+            settlePendingOp = (mode) => (mode === "resolve" ? resolve() : reject(new Error("install-io-fail")));
+          });
+          return { id: builtinId, ok: true };
+        },
+        uninstall: async () => {
+          await new Promise<void>((resolve, reject) => {
+            settlePendingOp = (mode) => (mode === "resolve" ? resolve() : reject(new Error("uninstall-io-fail")));
+          });
+        },
+      };
+
+      try {
+        setExtensionsRuntimeForTest(runtime);
+        await activateHostExtensions(storeA);
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreA Cal");
+
+        const pendingPromise = op.startsWith("uninstall")
+          ? uninstallHostExtension(builtinId)
+          : installHostExtension(new Uint8Array([1]));
+        // Allow queued lifecycle task to enter runtime.install / runtime.uninstall.
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(settlePendingOp).not.toBeNull();
+        expect(hostExtensionsReady()).toBe(false);
+
+        // Switch from Store A to Store B while Store A's lifecycle op is still pending.
+        await activateHostExtensions(storeB);
+        expect(hostExtensionsReady()).toBe(true);
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreB Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("StoreB RF");
+
+        // Now settle Store A's pending NSH promise.
+        settlePendingOp!(op.endsWith("reject") ? "reject" : "resolve");
+        await expect(pendingPromise).rejects.toThrow("Host extension runtime was replaced during lifecycle operation.");
+
+        // Store B's built-ins, slots, and readiness must remain 100% intact.
+        expect(builtinDisposes).toBe(0);
+        expect(hostExtensionsReady()).toBe(true);
+        expect(devicesWorkspacePluginTabs().find((t) => t.id === `${builtinId}.calibration`)?.label).toBe("StoreB Cal");
+        expect(donglePluginPanels().find((p) => p.id === `${builtinId}.channel`)?.title).toBe("StoreB RF");
+      } finally {
+        unregisterBuiltin();
+        clearBuiltinOfficialExtensionsForTest();
+        unregisterPluginByOwner(builtinId);
+        releaseHostExtensionsForStore(storeB);
+        setExtensionsRuntimeForTest(null);
+        storeA.dispose();
+        storeB.dispose();
+      }
+    }
+  });
+
+  test("DevicesWorkspacePage does not redirect calibration tab to overview during async hot replacement gap", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "hot-replace-calibration" } },
+    });
+
+    await app.waitFor("id:r2-hot-cal-body");
+    expect(app.texts("id:r2-hot-cal-body")).toEqual(["cal-v1"]);
+    expect(app.texts("id:r2-ready")).toEqual(["true"]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+    expect(app.texts("id:r2-pending-target")).toEqual([samplePaired.persistentId]);
+
+    // Begin async hot-install: old disposer removes calibration tab immediately before replacement activates.
+    await app.host.send("startHotReplace");
+    await app.waitUntil(() => app.texts("id:r2-ready")[0] === "false");
+
+    // Let microtasks and timers run during the tab-removal gap: onTabChange("overview") must NOT fire!
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(app.texts("id:r2-ready")).toEqual(["false"]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+    expect(app.texts("id:r2-pending-target")).toEqual([samplePaired.persistentId]);
+    expect(app.texts("id:r2-tab-changes")).toEqual(["none"]);
+
+    // Complete replacement: readiness returns to true, calibration stays active, target is preserved!
+    await app.host.send("finishHotReplace");
+    await app.waitUntil(() => app.texts("id:r2-ready")[0] === "true");
+    await app.waitFor("id:r2-hot-cal-body");
+    expect(app.texts("id:r2-hot-cal-body")).toEqual([`cal-v2:${samplePaired.persistentId}`]);
+    expect(app.texts("id:r2-active-tab")).toEqual(["calibration"]);
+    expect(app.texts("id:r2-tab-changes")).toEqual(["none"]);
+  });
+
+  test("DongleDetailPage renders selfTitled SlimeNRF channel heading once and updates both channel and reactive panel titles on locale switch", async () => {
+    const app = await open("./plugins.test.tsx", {
+      width: 1120,
+      height: 900,
+      platform: "linux",
+      host: { params: { round2Fixture: true, round2Mode: "dongle-channel-self-titled" } },
+    });
+
+    await app.waitFor("id:devices-channel-panel");
+    await app.waitFor("id:r2-reactive-panel-body");
+
+    const enHeading = NativeI18n.format("en", "devices-channel-manage");
+    const zhHeading = NativeI18n.format("zh-Hans", "devices-channel-manage");
+    expect(enHeading).not.toBe(zhHeading);
+
+    // Channel heading appears ONCE (not duplicated by an outer CardTitle).
+    expect(app.texts().filter((text) => text === enHeading)).toHaveLength(1);
+    expect(app.texts()).toContain("Dynamic Panel Title");
+
+    // Switch locale to zh-Hans: both the self-titled channel heading and the reactive titled panel update cleanly.
+    await app.host.send("setLocale", "zh-Hans");
+    await app.waitUntil(() => app.texts("id:r2-locale")[0] === "zh-Hans");
+    expect(app.texts().filter((text) => text === zhHeading)).toHaveLength(1);
+    expect(app.texts().filter((text) => text === enHeading)).toHaveLength(0);
+    expect(app.texts()).toContain("动态面板标题");
+    expect(app.texts()).not.toContain("Dynamic Panel Title");
   });
 }

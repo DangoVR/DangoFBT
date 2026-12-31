@@ -1,14 +1,13 @@
 import { Clipboard, cleanup, computed, effect, signal, Text, View } from "nsh";
-import type { HidLogCategory, HidLogEntry, HidLogStats } from "../../../store/devTools";
-import { Badge, Button, Card, IconButton, Input, Select, Switch, Tooltip } from "../../../ui";
-import { createDevicesWorkspaceState } from "../workspaceState";
+import type { HidLogCategory, HidLogEntry, HidLogStats } from "./host";
 import type { DevToolPanelProps } from "./DevToolsTab";
+import { createDevToolsWorkspaceState, typeSmStyle } from "./state";
 
 const categories: readonly HidLogCategory[] = [
   "pose", "info", "status", "registration", "command", "commandAck", "trackerEvent", "firmwareInfo", "ota", "console", "other",
 ];
 const visibleLimit = 64;
-const fieldLabel = "text-(length:--type-sm) text-muted-foreground";
+const fieldLabel = "text-muted-foreground";
 
 function packetTime(entry: HidLogEntry) {
   return `#${entry.seq}  ${(entry.elapsedUs / 1000).toFixed(3)} ms`;
@@ -31,7 +30,8 @@ function formatPacket(entry: HidLogEntry) {
 }
 
 export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
-  const state = props.workspaceState ?? createDevicesWorkspaceState().devTools;
+  const { Badge, Button, Card, IconButton, Input, Select, Switch, Tooltip } = props.ui;
+  const state = props.workspaceState ?? createDevToolsWorkspaceState();
   const serial = state.hidSerial;
   const slot = state.hidSlot;
   const category = state.hidCategory;
@@ -194,24 +194,24 @@ export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
         </If>
         <If when={fileError()}><Text accessibilityLiveRegion="polite" class="text-destructive">{fileError()}</Text></If>
         <If when={stats()}>
-          {(saved) => <Text accessibilityLiveRegion="polite" class={fieldLabel}>{props.t("devices-dev-hid-saved", {
+          {(saved) => <Text accessibilityLiveRegion="polite" class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-saved", {
             records: saved().records, reports: saved().reports, bytes: saved().bytes, dropped: saved().dropped,
           })}</Text>}
         </If>
         <View class="flex-row flex-wrap gap-3">
           <View class="min-w-40 flex-1 gap-1">
-            <Text class={fieldLabel}>{props.t("devices-dev-hid-serial")}</Text>
+            <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-serial")}</Text>
             <Input testID="dev-hid-serial" size="sm" accessibilityLabel={props.t("devices-dev-hid-serial")}
               placeholder={props.t("devices-dev-hid-all")} value={serial()} onChange={({ value }) => { resetCursor(); serial.set(value); }} />
           </View>
           <View class="min-w-28 flex-1 gap-1">
-            <Text class={fieldLabel}>{props.t("devices-dev-hid-slot")}</Text>
+            <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-slot")}</Text>
             <Input testID="dev-hid-slot" size="sm" accessibilityLabel={props.t("devices-dev-hid-slot")}
               accessibilityState={{ invalid: invalidSlot() }} placeholder={props.t("devices-dev-hid-all")}
               value={slot()} onChange={({ value }) => { resetCursor(); slot.set(value); }} />
           </View>
           <View class="min-w-40 flex-1 gap-1">
-            <Text class={fieldLabel}>{props.t("devices-dev-hid-category")}</Text>
+            <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-category")}</Text>
             <Select testID="dev-hid-category" size="sm" accessibilityLabel={props.t("devices-dev-hid-category")}
               items={[
                 { value: "all", title: props.t("devices-dev-hid-all") },
@@ -221,7 +221,7 @@ export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
               onChange={({ value }) => { resetCursor(); category.set(categories.find(item => item === value) ?? null); }} />
           </View>
           <View class="min-w-28 flex-1 gap-1">
-            <Text class={fieldLabel}>{props.t("devices-dev-hid-direction")}</Text>
+            <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-direction")}</Text>
             <Select testID="dev-hid-direction" size="sm" accessibilityLabel={props.t("devices-dev-hid-direction")}
               items={[
                 { value: "all", title: props.t("devices-dev-hid-all") },
@@ -241,13 +241,13 @@ export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
               label={props.t("devices-dev-hid-reset-filters")} onPress={resetFilters} />
           </If>
           <If when={snapshot()}>
-            {(current) => <Text class={fieldLabel}>{props.t("devices-dev-hid-counts", {
+            {(current) => <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-counts", {
               total: current().total, dropped: current().dropped,
             })}</Text>}
           </If>
         </View>
         <If when={snapshot() && !invalidSlot() && !queryError() && !paused() && !rows().length}>
-          <Text class={fieldLabel}>{props.t("devices-dev-hid-empty")}</Text>
+          <Text class={fieldLabel} style={typeSmStyle()}>{props.t("devices-dev-hid-empty")}</Text>
         </If>
       </Card>
       <View class="min-w-0">
@@ -256,10 +256,10 @@ export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
             <View class="min-w-0 gap-1 border-t border-border py-2">
               <View class="flex-row items-center gap-2">
                 <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
-                  <Text class="font-mono text-(length:--type-sm) text-muted-foreground">{packetTime(entry())}</Text>
+                  <Text class="font-mono text-muted-foreground" style={typeSmStyle()}>{packetTime(entry())}</Text>
                   <Badge label={entry().interface} />
                   <Badge label={entry().direction === "in" ? props.t("devices-dev-hid-dir-in") : props.t("devices-dev-hid-dir-out")} />
-                  <Text class="max-w-full font-mono text-(length:--type-sm) text-foreground">{entry().receiverSerial ?? `#${entry().connectionId}`}</Text>
+                  <Text class="max-w-full font-mono text-foreground" style={typeSmStyle()}>{entry().receiverSerial ?? `#${entry().connectionId}`}</Text>
                   <Each of={entry().summaries}>
                     {(packet) => <Badge label={packetSummary(categoryTitle(packet().category), packet().trackerSlot)} />}
                   </Each>
@@ -271,14 +271,14 @@ export function HidLogPanel(props: Omit<DevToolPanelProps, "pickOpenFile">) {
                   onPress={() => { void copy(entry()); }} />
               </View>
               <If when={entry().error}>
-                {(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}
+                {(message) => <Text class="text-destructive" style={typeSmStyle()}>{message()}</Text>}
               </If>
               <View selectable testID={`dev-hid-text-${entry().seq}`} class="min-w-0 gap-1">
                 <Each of={entry().decoded ?? []}>
-                  {(line) => <Text class="font-mono text-(length:--type-sm) leading-relaxed text-foreground">{line()}</Text>}
+                  {(line) => <Text class="font-mono leading-relaxed text-foreground" style={typeSmStyle()}>{line()}</Text>}
                 </Each>
                 <If when={showHex() || !entry().decoded?.length}>
-                  <Text class="font-mono text-(length:--type-sm) leading-relaxed text-muted-foreground">{entry().hex}</Text>
+                  <Text class="font-mono leading-relaxed text-muted-foreground" style={typeSmStyle()}>{entry().hex}</Text>
                 </If>
               </View>
             </View>

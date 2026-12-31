@@ -5,6 +5,21 @@ The plugin contract is declared in [`sdk/dango-plugin-api.d.ts`](../sdk/dango-pl
 and [`sdk/dango-plugin-ui.d.ts`](../sdk/dango-plugin-ui.d.ts), and a minimal starter template
 lives in [`examples/plugin-template/`](../examples/plugin-template/).
 
+## Official first-party extensions
+
+DangoFBT ships its SlimeNRF device-management and developer-diagnostics surfaces as first-party
+NSH extensions under `extensions/`:
+
+- [`extensions/slimenrf-manager/`](../extensions/slimenrf-manager/) (`dev.dangovr.slimenrf`): RF
+  channel management, RSSI spectrum scan, sensor calibration guides, and SlimeNRF custom commands.
+- [`extensions/slimenrf-devtools/`](../extensions/slimenrf-devtools/) (`dev.dangovr.slimenrf.devtools`):
+  desktop HID packet log, raw sensor capture, and offline VQF replay.
+
+Both are registered in-tree as built-in Tier A fallbacks and yield automatically if a signed
+external `.nshpkg` with the same extension id is hot-installed. Use
+[`scripts/build-extensions.sh`](../scripts/build-extensions.sh) to type-check (`--check`) or
+build, sign, and verify standalone `.nshpkg` packages (`--key <secret> --cert <cert> [--root <pub>] [--out <dir>]`).
+
 ## Choose the right integration model
 
 | Need | Recommended mechanism | Trust and isolation |

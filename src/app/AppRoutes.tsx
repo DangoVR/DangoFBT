@@ -8,11 +8,8 @@ import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "../pages/charts
 import { ChecklistPage } from "../pages/checklist";
 import { ContinuousCalibrationPage } from "../pages/continuous-calibration";
 import {
-  CalibrationTab,
   DevicesWorkspacePage,
-  DevToolsTab,
   FirmwareTab,
-  trackerDisplayName as deviceTrackerDisplayName,
 } from "../pages/devices";
 import { FirmwareToolPage, FirmwareUpdatePage } from "../pages/firmware";
 import {
@@ -259,7 +256,6 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
     activePluginPage,
     allTrackers,
     devicesVelocityFor,
-    pendingCalibrationTarget,
     pendingFirmwareTarget,
     devicesWorkspaceState,
     androidNotificationPermission,
@@ -303,7 +299,6 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
   }
   if (isDevices() && store.deviceMgmt) {
     const controller = store.deviceMgmt;
-    const devTools = store.devTools;
     return (
       <DevicesWorkspacePage
         activeTab={activeDevicesTab()}
@@ -322,19 +317,6 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         onOpenConsole={capabilities.desktopSerialAndFlash ? () => router.navigate("/settings/serial") : undefined}
         onStartCalibrationFor={openCalibrationFor}
         onOpenFirmwareFor={openFirmwareFor}
-        calibrationState={devicesWorkspaceState.calibration}
-        renderCalibration={() => (
-          <CalibrationTab
-            controller={controller}
-            trackers={allTrackers()}
-            metadata={cachedDeviceMeta() ?? undefined}
-            velocityFor={devicesVelocityFor}
-            workspaceState={devicesWorkspaceState.calibration}
-            initialTargetId={pendingCalibrationTarget()}
-            onInitialTargetConsumed={() => pendingCalibrationTarget.set(null)}
-            t={store.t}
-          />
-        )}
         renderFirmware={() => (
           <FirmwareTab
             controller={controller}
@@ -350,27 +332,6 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
               : undefined}
           />
         )}
-        renderDevTools={devTools
-          ? () => (
-            <DevToolsTab
-              controller={devTools}
-              workspaceState={devicesWorkspaceState.devTools}
-              connectedReceivers={controller.snapshot()?.receivers}
-              connectedTrackers={(controller.snapshot()?.trackers ?? []).flatMap((row) => {
-                const link = row.capabilities.link;
-                if (link === "external" || !("wirelessViaReceiver" in link)) return [];
-                return [{
-                  persistentId: row.persistentId,
-                  name: deviceTrackerDisplayName(row, allTrackers(), cachedDeviceMeta() ?? undefined),
-                  receiverSerial: link.wirelessViaReceiver.receiverSerial,
-                  slot: link.wirelessViaReceiver.slot,
-                  online: row.online,
-                }];
-              })}
-              t={store.t}
-            />
-          )
-          : undefined}
       />
     );
   }

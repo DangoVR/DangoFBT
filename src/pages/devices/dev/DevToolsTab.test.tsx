@@ -1,10 +1,37 @@
 import { host, mount, signal, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Testing from "nsh/test";
+import activateSlimeNrfDevTools, {
+  createDevToolsWorkspaceState,
+  DevToolsTab,
+  PLUGIN_ID as SLIMENRF_DEVTOOLS_PLUGIN_ID,
+} from "../../../../extensions/slimenrf-devtools/index";
+import { getPlatformCapabilities } from "../../../lib/platformCapabilities";
+import {
+  createPluginHostDevices,
+  createPluginHostDevTools,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  devicesWorkspacePluginTabs,
+  isPluginTabVisible,
+  PLUGIN_HOST_API_VERSION,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerNavPage,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerSettingsPanel,
+  registerTrackerMenuAction,
+  registerTrackerPanel,
+  unregisterPluginByOwner,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
+} from "../../../lib/plugins";
+import { createPluginUiHost } from "../../../lib/pluginUi";
 import { createDevToolsController, type DevToolsBridge, type HidLogEntry, type RawCapturePreview, type VqfReplaySnapshot } from "../../../store/devTools";
-import type { Translate } from "../../../store/types";
-import { createDevicesWorkspaceState } from "../workspaceState";
-import { DevToolsTab } from "./DevToolsTab";
+import type { EngineStore, Translate } from "../../../store";
+import { createTestStore } from "../../../test/fixtures/engineStore";
 
 const labels: Record<string, string> = {
   "tab-hidlog": "HID packets / .hidlog", "tab-capture": "Raw capture / .slimecap", "tab-vqf": "Offline VQF replay",
@@ -116,10 +143,19 @@ function fixtureBridge(): DevToolsBridge {
   };
   let exporting = false;
   let holdExport = !!host.params.holdExport;
+  let captureError: string | null = null;
+  let nextLoadMode: "normal" | "reject" | "poll-error" | "hold" = "normal";
+  let pendingLoadError: string | null = null;
   host.on<string | null>("finishExport", error => {
     holdExport = false;
     exporting = false;
     replay = { ...replay, exportError: error ?? null };
+  });
+  host.on<string | null>("capturePollError", error => {
+    captureError = error ?? null;
+  });
+  host.on<"normal" | "reject" | "poll-error" | "hold">("nextLoadMode", mode => {
+    nextLoadMode = mode;
   });
   return {
     async queryHidLog(filter) {
@@ -151,7 +187,10 @@ function fixtureBridge(): DevToolsBridge {
       if (host.params.delayCapture) await waitForHost("completeCaptureCommand");
       return preview;
     },
-    async pollRawCapture() { record("pollCapture"); return { ...preview, sampleCount: 104 }; },
+    async pollRawCapture() {
+      record("pollCapture");
+      return { ...preview, sampleCount: 104, error: captureError };
+    },
     async stopRawCapture() {
       record("finish");
       if (host.params.delayCapture) await waitForHost("completeCaptureCommand");
@@ -160,12 +199,47 @@ function fixtureBridge(): DevToolsBridge {
     },
     async loadVqfRecording(path) {
       record("load", path);
+      if (nextLoadMode === "reject") {
+        nextLoadMode = "normal";
+        throw new Error("Corrupt recording header");
+      }
+      if (nextLoadMode === "hold") {
+        nextLoadMode = "normal";
+        await waitForHost("finishLoad");
+      }
+      if (nextLoadMode === "poll-error") {
+        nextLoadMode = "normal";
+        pendingLoadError = "Corrupt recording payload";
+        return {
+          ...replay,
+          generation: replay.generation + 1,
+          loading: true,
+          frames: 0,
+          tracks: [],
+          activeTrack: null,
+          error: null,
+          settings: { ...replay.settings, mode9d: true },
+        };
+      }
+      pendingLoadError = null;
       if (path.endsWith(".csv")) replay = { ...replay, autoAbError: "No pair of rest periods" };
       return { ...replay, loading: true, frames: 0, tracks: [], activeTrack: null };
     },
     async pollVqfReplay() {
       record("pollReplay");
       if (exporting && host.params.failExportPoll && history.get("pollReplay")!.length === 2) throw new Error("Export status unavailable");
+      if (pendingLoadError !== null) {
+        const loadError = pendingLoadError;
+        pendingLoadError = null;
+        return {
+          ...replay,
+          loading: false,
+          computing: false,
+          frames: 0,
+          error: loadError,
+          exporting,
+        };
+      }
       const snapshot = { ...replay, exporting };
       if (!holdExport) exporting = false;
       return snapshot;
@@ -208,12 +282,24 @@ function fixtureBridge(): DevToolsBridge {
 
 function Fixture() {
   const controller = createDevToolsController(fixtureBridge());
-  const workspace = createDevicesWorkspaceState();
+  const generation = signal(0);
+  const workspace = signal(createDevToolsWorkspaceState());
+  const pluginController = signal(
+    createPluginHostDevTools(controller, () => true).acquire(SLIMENRF_DEVTOOLS_PLUGIN_ID),
+  );
+  const ui = createPluginUiHost();
   const online = signal(true);
   const trackerOnline = signal(true);
   const receiverBOnline = signal(!host.params.noRawSources);
   host.on("trackersOffline", () => trackerOnline.set(false));
   host.on<boolean>("receiverBOnline", value => receiverBOnline.set(value));
+  host.on("hotReload", () => {
+    workspace.set(createDevToolsWorkspaceState());
+    pluginController.set(
+      createPluginHostDevTools(controller, () => true).acquire(SLIMENRF_DEVTOOLS_PLUGIN_ID),
+    );
+    generation.update(n => n + 1);
+  });
   host.on("conflictingCommands", () => {
     void Promise.allSettled([
       controller.startRawCapture({ transport: "hid", serial: "RX-A" }, { single: 0 }, "/other.slimecap"),
@@ -226,27 +312,31 @@ function Fixture() {
   host.on<boolean>("visible", value => visible.set(value));
   return (
     <If when={visible()}>
-      <DevToolsTab t={translate} controller={controller} workspaceState={workspace.devTools}
-        connectedTrackers={[
-          { persistentId: "waist", name: "Waist", receiverSerial: "RX-A", slot: 0, online: trackerOnline() },
-          { persistentId: "ankle", name: "Left ankle", receiverSerial: "RX-A", slot: 3, online: trackerOnline() },
-          { persistentId: "knee", name: "Right knee", receiverSerial: "RX-C", slot: 5, online: trackerOnline() },
-        ]}
-        connectedReceivers={[
-          { serial: "RX-A", online: online() }, { serial: "RX-B", online: receiverBOnline() }, { serial: "RX-C", online: online() },
-        ]}
-        pickOpenFile={async (_title, filters) => {
-          const extensions = filters[0]!.extensions;
-          record("openFile", extensions);
-          if (host.params.cancelSecondFile && history.get("openFile")!.length === 2) return null;
-          const format = host.params.recordingFormat;
-          return `/logs/input.${typeof format === "string" && extensions.includes(format) ? format : extensions[0]}`;
-        }}
-        pickSaveFile={async (_title, name, filters) => {
-          record("saveFile", name);
-          if (host.params.delayPicker) await waitForHost("save");
-          return `/logs/output.${filters[0]!.extensions[0]}`;
-        }} />
+      <Each of={[generation()]}>
+        {() => (
+          <DevToolsTab ui={ui} t={translate} controller={pluginController()} workspaceState={workspace()}
+            connectedTrackers={[
+              { persistentId: "waist", name: "Waist", receiverSerial: "RX-A", slot: 0, online: trackerOnline() },
+              { persistentId: "ankle", name: "Left ankle", receiverSerial: "RX-A", slot: 3, online: trackerOnline() },
+              { persistentId: "knee", name: "Right knee", receiverSerial: "RX-C", slot: 5, online: trackerOnline() },
+            ]}
+            connectedReceivers={[
+              { serial: "RX-A", online: online() }, { serial: "RX-B", online: receiverBOnline() }, { serial: "RX-C", online: online() },
+            ]}
+            pickOpenFile={async (_title, filters) => {
+              const extensions = filters[0]!.extensions;
+              record("openFile", extensions);
+              if (host.params.cancelSecondFile && history.get("openFile")!.length === 2) return null;
+              const format = host.params.recordingFormat;
+              return `/logs/input.${typeof format === "string" && extensions.includes(format) ? format : extensions[0]}`;
+            }}
+            pickSaveFile={async (_title, name, filters) => {
+              record("saveFile", name);
+              if (host.params.delayPicker) await waitForHost("save");
+              return `/logs/output.${filters[0]!.extensions[0]}`;
+            }} />
+        )}
+      </Each>
     </If>
   );
 }
@@ -923,5 +1013,256 @@ if (host.params.devToolsFixture) {
     expect(calls(app, "preset")).toEqual([["/logs/output.yaml"]]);
     expect(calls(app, "zip")).toEqual([["/logs/output.zip"]]);
     expect(app.texts()).toContain("saved /logs/output.zip");
+  });
+
+  test("slimenrf-devtools activate(host) registers the dev-tools tab gated on developerMode and disposes cleanly", () => {
+    const devMode = signal(false);
+    const controller = createDevToolsController(fixtureBridge());
+    const testStore = createTestStore();
+    const engineStore: EngineStore = {
+      ...testStore.store,
+      t: translate,
+      devTools: controller,
+    };
+    const buildHost = (os: "linux" | "android"): DangoFbtPluginApi => {
+      const caps = getPlatformCapabilities(os, os === "android" ? "phone" : "desktop");
+      return {
+        apiVersion: PLUGIN_HOST_API_VERSION,
+        platform: createPluginHostPlatform(caps),
+        store: createPluginHostStore(engineStore),
+        ui: createPluginUiHost(),
+        i18n: createPluginHostI18n(engineStore),
+        devices: createPluginHostDevices(engineStore),
+        ...(caps.developerRawTools ? { devtools: createPluginHostDevTools(controller, () => devMode()) } : {}),
+        registerDonglePanel,
+        registerTrackerPanel,
+        registerSettingsPanel,
+        registerNavPage,
+        registerDevicesWorkspaceTab,
+        registerReceiverMenuAction,
+        registerTrackerMenuAction,
+        registerQuickCommand,
+        unregister: unregisterPluginPanel,
+      };
+    };
+
+    try {
+      const disposeMobile = activateSlimeNrfDevTools(buildHost("android"));
+      expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
+      disposeMobile();
+
+      const disposeDesktop = activateSlimeNrfDevTools(buildHost("linux"));
+      const registered = devicesWorkspacePluginTabs().find((tab) => tab.id === `${SLIMENRF_DEVTOOLS_PLUGIN_ID}.tab`);
+      expect(registered?.value).toBe("dev-tools");
+      expect(isPluginTabVisible(registered!, { showDevTools: true })).toBe(false);
+      devMode.set(true);
+      expect(isPluginTabVisible(registered!, { showDevTools: true })).toBe(true);
+      expect(isPluginTabVisible(registered!, { showDevTools: false })).toBe(false);
+
+      disposeDesktop();
+      expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_DEVTOOLS_PLUGIN_ID)).toBe(false);
+    } finally {
+      unregisterPluginByOwner(SLIMENRF_DEVTOOLS_PLUGIN_ID);
+      testStore.store.dispose();
+    }
+  });
+
+  test("hot-reloading DevTools preserves unapplied VQF draft, emptyParam, original initial settings, and active raw capture elapsed time", async () => {
+    const app = await launch();
+
+    // 1. Start a raw capture and advance time, then hot-reload DevTools over the same host controller.
+    await app.press("id:dev-tab-capture");
+    await app.press("id:dev-raw-start");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["00:00"]);
+    await app.press("id:dev-tab-vqf");
+    await app.clock!.fastForward(61000);
+    await app.host.send("hotReload");
+    await app.press("id:dev-tab-capture");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["01:01"]);
+    await app.clock!.runFor(1100);
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["01:02"]);
+    await app.press("id:dev-raw-stop");
+    expect(app.shows("id:dev-raw-elapsed")).toBe(false);
+
+    // 2. Load a VQF recording (baseline: mode9d=false, tauAcc=1.011, accel=true), apply modified settings.
+    await app.press("id:dev-tab-vqf");
+    await app.press("id:dev-vqf-load");
+    await app.waitFor("id:dev-vqf-auto");
+    await app.press("text:Filter time constants");
+    await input(app, "dev-vqf-tauAcc", "2.75");
+    await app.press("id:dev-vqf-mode9d");
+    await app.press("id:dev-vqf-apply");
+    await app.waitFor("id:dev-vqf-auto");
+    expect(app.shows("text:Unapplied changes")).toBe(false);
+
+    // 3. Make unapplied draft edits (toggle accel off + clear tauAcc to empty -> vqfEmptyParam="tauAcc").
+    await app.press("id:dev-vqf-accel");
+    await app.clear("id:dev-vqf-tauAcc");
+    expect(app.shows("text:Unapplied changes")).toBe(true);
+    expect(app.accessibility("id:dev-vqf-accel")?.checked).toBe("false");
+    expect(app.value("id:dev-vqf-tauAcc")).toBe("");
+
+    // 4. Hot-reload DevTools (fresh workspaceState + fresh PluginDevToolsController wrapper).
+    await app.host.send("hotReload");
+    await app.press("id:dev-tab-vqf");
+    await app.waitFor("id:dev-vqf-auto");
+
+    // Unapplied draft + emptyParam survive hot-reload.
+    expect(app.shows("text:Unapplied changes")).toBe(true);
+    expect(app.enabled("id:dev-vqf-apply")).toBe(true);
+    expect(app.enabled("id:dev-vqf-import")).toBe(false);
+    expect(app.accessibility("id:dev-vqf-accel")?.checked).toBe("false");
+    await app.press("text:Filter time constants");
+    expect(app.value("id:dev-vqf-tauAcc")).toBe("");
+
+    // Restore initial settings restores the ORIGINAL recording baseline (NOT the modified applied preset).
+    await app.press("id:dev-vqf-reset");
+    expect(calls(app, "settings").at(-1)![0]).toMatchObject({
+      mode9d: false,
+      accel: true,
+      preset: { params: { tauAcc: 1.011 } },
+    });
+  });
+
+  test("failed VQF recording loads (rejected or async poll error) preserve prior vqfInitialSettings and unapplied vqfDraft", async () => {
+    const app = await launch();
+    await app.press("id:dev-tab-vqf");
+    await app.press("id:dev-vqf-load");
+    await app.waitFor("id:dev-vqf-auto");
+
+    // Apply modified settings so applied settings differ from the original recording baseline (tauAcc=1.011, mode9d=false).
+    await app.press("text:Filter time constants");
+    await input(app, "dev-vqf-tauAcc", "2.75");
+    await app.press("id:dev-vqf-mode9d");
+    await app.press("id:dev-vqf-apply");
+    await app.waitFor("id:dev-vqf-auto");
+
+    // Create an unapplied draft (accel=false).
+    await app.press("id:dev-vqf-accel");
+    expect(app.shows("text:Unapplied changes")).toBe(true);
+    expect(app.accessibility("id:dev-vqf-accel")?.checked).toBe("false");
+
+    // 1. Failing load that rejects immediately: prior draft + initial baseline must stay intact.
+    await app.host.send("nextLoadMode", "reject");
+    app.onDialog(() => "Discard & Load");
+    await app.press("id:dev-vqf-load");
+    await app.waitFor("text:Corrupt recording header");
+    expect(app.shows("text:Unapplied changes")).toBe(true);
+    expect(app.accessibility("id:dev-vqf-accel")?.checked).toBe("false");
+
+    // 2. Failing load that returns loading: true and then settles with snapshot.error:
+    // prior draft + original baseline must STILL remain intact.
+    await app.host.send("nextLoadMode", "poll-error");
+    app.onDialog(() => "Discard & Load");
+    await app.press("id:dev-vqf-load");
+    await app.clock!.runFor(300);
+    await app.waitFor("text:Corrupt recording payload");
+    expect(app.shows("text:Unapplied changes")).toBe(true);
+    expect(app.accessibility("id:dev-vqf-accel")?.checked).toBe("false");
+
+    // Resetting still restores the ORIGINAL recording baseline (tauAcc=1.011, mode9d=false, accel=true)!
+    await app.press("id:dev-vqf-reset");
+    expect(calls(app, "settings").at(-1)![0]).toMatchObject({
+      mode9d: false,
+      accel: true,
+      preset: { params: { tauAcc: 1.011 } },
+    });
+  });
+
+  test("remounting VqfReplayPanel while a recording load is in flight keeps editing controls locked and preserves newer draft revisions", async () => {
+    const app = await launch();
+    await app.press("id:dev-tab-vqf");
+    await app.press("id:dev-vqf-load");
+    await app.waitFor("id:dev-vqf-auto");
+
+    // Start a second recording load that suspends while in flight.
+    await app.host.send("nextLoadMode", "hold");
+    await app.press("id:dev-vqf-load");
+    await app.waitUntil(() => calls(app, "load").length === 2);
+
+    // Remount VqfReplayPanel via hotReload while loadVqfRecording is still pending:
+    // vqfLoadPending() stays true across remounts so editing controls remain locked!
+    await app.host.send("hotReload");
+    await app.press("id:dev-tab-vqf");
+    expect(app.enabled("id:dev-vqf-mode9d")).toBe(false);
+    expect(app.enabled("id:dev-vqf-accel")).toBe(false);
+    expect(app.enabled("id:dev-vqf-gyroMode")).toBe(false);
+    expect(app.enabled("id:dev-vqf-load")).toBe(false);
+    expect(app.enabled("id:dev-vqf-reset")).toBe(false);
+
+    // Once the load finishes and settles, controls unlock again.
+    await app.host.send("finishLoad");
+    await app.clock!.runFor(300);
+    await app.waitFor("id:dev-vqf-auto");
+    expect(app.enabled("id:dev-vqf-mode9d")).toBe(true);
+    expect(app.enabled("id:dev-vqf-load")).toBe(true);
+
+    // Unit-level revision guard: if vqfDraft is mutated while a load is in flight,
+    // settlement must NOT silently erase the newer draft revision.
+    let resolveLoad!: (snap: VqfReplaySnapshot) => void;
+    const baseSnapshot: VqfReplaySnapshot = {
+      generation: 1, loading: false, computing: false, progressPermille: 1000, error: null, activeTrack: 0,
+      frames: 50, segments: 1, durationS: 0.5, profile: "Firmware", warnings: [], autoAbError: null,
+      effectiveGyroMode: "thermal", effectiveAccel: true, effectiveMag: true, has9d: true, exporting: false, exportError: null,
+      tracks: [{ receiver: "RX-A", slot: 0, rfAddress: "RF-0", samples: 50, rawRateHz: 100, accelRateHz: 100, magRateHz: 50 }],
+      settings: {
+        accel: true, mag: true, gyroMode: "thermal", useMag: true, mode9d: false,
+        rawRateHz: null, gyroRateHz: null, accelRateHz: null, magRateHz: null,
+        preset: {
+          name: "Baseline",
+          params: {
+            tauAcc: 1.011, tauMag: 9, biasClip: 5, biasSigmaInit: 1.55, biasForgettingTime: 325, biasSigmaMotion: 0.1053,
+            biasSigmaRest: 0.0108, biasVerticalForgettingFactor: 0.0001, motionBiasEstEnabled: true, restBiasEstEnabled: true,
+            restMinT: 0.25, restFilterTau: 2.6, restThGyr: 0.4, restThAcc: 0.1, magDistRejectionEnabled: true,
+            magCurrentTau: 0.2, magRefTau: 10, magNormTh: 0.1, magDipTh: 5, magNewTime: 15, magNewFirstTime: 5,
+            magNewMinGyr: 10, magMinUndisturbedTime: 0.5, magMaxRejectionTime: 60, magRejectionFactor: 1000,
+          },
+        },
+      },
+    };
+    const ctrl = createDevToolsController({
+      ...fixtureBridge(),
+      loadVqfRecording: () => new Promise<VqfReplaySnapshot>((resolve) => { resolveLoad = resolve; }),
+      pollVqfReplay: async () => ({ ...baseSnapshot, generation: 2 }),
+    });
+    const loadPromise = ctrl.loadVqfRecording("/logs/next.slimecap");
+    expect(ctrl.vqfLoadPending()).toBe(true);
+    resolveLoad({ ...baseSnapshot, generation: 2, loading: true, frames: 0, tracks: [] });
+    await loadPromise;
+    expect(ctrl.vqfLoadPending()).toBe(true);
+    // Simulate a newer edit made while load was in flight.
+    const newerDraft = { ...baseSnapshot.settings, mode9d: true };
+    ctrl.setVqfDraft(newerDraft);
+    await ctrl.pollVqfReplay();
+    expect(ctrl.vqfLoadPending()).toBe(false);
+    expect(ctrl.vqfDraft()).toEqual(newerDraft);
+  });
+
+  test("terminal raw capture error latches rawCaptureEndedAtMs so remounting does not jump elapsed time forward", async () => {
+    const app = await launch();
+    await app.press("id:dev-tab-capture");
+    await app.press("id:dev-raw-start");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["00:00"]);
+
+    // Advance 12 seconds of healthy capture, then report a terminal preview.error on poll.
+    await app.clock!.fastForward(12000);
+    await app.host.send("capturePollError", "USB receiver disconnected");
+    await app.clock!.runFor(300);
+    await app.waitFor("text:USB receiver disconnected");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["00:12"]);
+
+    // Advance clock by 60 seconds and remount RawCapturePanel via hotReload:
+    // elapsed time must stay frozen at 00:12 (NOT jump forward to 01:12!).
+    await app.clock!.fastForward(60000);
+    await app.host.send("hotReload");
+    await app.press("id:dev-tab-capture");
+    await app.waitFor("text:USB receiver disconnected");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["00:12"]);
+
+    // Stopping clears rawCaptureEndedAtMs and a subsequent capture restarts cleanly at 00:00.
+    await app.host.send("capturePollError", null);
+    await app.press("id:dev-raw-stop");
+    await app.press("id:dev-raw-start");
+    expect(app.texts("id:dev-raw-elapsed")).toEqual(["00:00"]);
   });
 }

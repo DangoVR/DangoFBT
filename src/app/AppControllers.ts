@@ -29,10 +29,19 @@ import {
   type AndroidNotificationPermission,
 } from "../lib/androidNotifications";
 import { dispatchGamepadAction, isGamepadAction } from "../lib/gamepadNav";
+import { registerBuiltinOfficialExtensions } from "../lib/builtinExtensions";
 import { getPlatformCapabilities, supportsSteamVrOutputs } from "../lib/platformCapabilities";
-import { activateHostExtensions, devicesWorkspacePluginTabs, isPluginTabVisible, navPluginPages, type PluginNavPage } from "../lib/plugins";
+import {
+  activateHostExtensions,
+  findVisibleDevicesWorkspaceTab,
+  hostExtensionsReady,
+  isConnectedTrackerStatus,
+  navPluginPages,
+  releaseHostExtensionsForStore,
+  type PluginNavPage,
+} from "../lib/plugins";
 import { FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "../lib/resetCountdown";
-import { formatDongleDisplayName } from "../lib/trackerDisplay";
+import { defaultTrackerName, formatDongleDisplayName } from "../lib/trackerDisplay";
 import { createPersistentTrackerVelocity } from "../lib/trackerVelocity";
 import {
   createBodyCheckController,
@@ -41,7 +50,10 @@ import {
   type StepAlgorithmChoice,
 } from "../pages/calibration";
 import { createChecklistCollapseState, readChecklist } from "../pages/checklist";
-import { createDevicesWorkspaceState, type DevicesWorkspaceTab } from "../pages/devices";
+import {
+  createDevicesWorkspaceState,
+  type DevicesWorkspaceTab,
+} from "../pages/devices";
 import {
   parseHomeTableColumnOrder,
   parseHomeTableColumnWidths,
@@ -59,6 +71,7 @@ import {
   parseDongleRoute,
   parsePluginRoute,
   persistentTrackerId,
+  trackerKeyId,
   trackerRoute,
   type AppRouter,
   type ChecklistDetails,
@@ -409,18 +422,6 @@ export function createAppRuntime(props: AppProps) {
         extensionRevocations,
       })
     : undefined;
-
-  if (capabilities.desktopLifecycle && !props.bridge) {
-    void activateHostExtensions(store, {
-      renderCalibrationPreview3D: (previewProps) =>
-        renderCalibrationPreview3D(previewProps, {
-          t: store.t,
-          windowVisible,
-          windowForeground,
-        }),
-      developerMode: () => settings?.values?.()?.developerMode === true,
-    });
-  }
 
   const ownedAudio = !props.audio;
   const audio = props.audio ?? createAudioController({
@@ -841,6 +842,43 @@ export function createAppRuntime(props: AppProps) {
       .map((key) => store.tracker(key))
       .filter((row): row is TrackerSummary => row !== undefined),
   );
+  const resolveHostTrackerDisplayName = (persistentId: string): string => {
+    const meta = cachedDeviceMeta();
+    const info = meta?.trackers[persistentId];
+    const customName = info?.customName?.trim();
+    if (customName) return customName;
+    const summary = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
+    if (summary) {
+      return defaultTrackerName(summary, {
+        model: info?.model ?? undefined,
+        pairingId: info?.pairingId ?? undefined,
+      });
+    }
+    return info?.model?.trim() || info?.customBoard?.trim() || info?.board?.trim() || persistentId;
+  };
+  const resolveHostTrackerKey = (persistentId: string): TrackerKeyId | null => {
+    const summary = allTrackers().find(
+      (row) => persistentTrackerId(row) === persistentId && isConnectedTrackerStatus(row.status),
+    );
+    return summary ? trackerKeyId(summary.key) : null;
+  };
+  registerBuiltinOfficialExtensions();
+  void activateHostExtensions(store, {
+    renderCalibrationPreview3D: (previewProps) =>
+      renderCalibrationPreview3D(previewProps, {
+        t: store.t,
+        windowVisible,
+        windowForeground,
+      }),
+    developerMode: () => settings?.values?.()?.developerMode === true,
+    pendingCalibrationTarget: () => pendingCalibrationTarget(),
+    consumePendingCalibrationTarget: () => pendingCalibrationTarget.set(null),
+    trackerDisplayName: resolveHostTrackerDisplayName,
+    trackerKey: resolveHostTrackerKey,
+    trackerVelocity: devicesVelocityFor,
+    skipExternal: Boolean(props.bridge),
+  });
+  cleanup(() => releaseHostExtensionsForStore(store));
   const openTrackerByPersistentId = (persistentId: string) => {
     const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
     if (match) router.navigate(trackerRoute(match.key));
@@ -856,16 +894,15 @@ export function createAppRuntime(props: AppProps) {
   const showDevToolsTab = () =>
     settings?.values?.()?.developerMode === true && capabilities.developerRawTools;
   effect(() => {
+    if (!hostExtensionsReady()) return;
     const selected = selectedPluginDevicesTab();
     if (!selected) return;
-    const matched = devicesWorkspacePluginTabs().find(
-      (entry) => entry.value === selected && isPluginTabVisible(entry, { showDevTools: showDevToolsTab() }),
-    );
+    const matched = findVisibleDevicesWorkspaceTab(selected, { showDevTools: showDevToolsTab() });
     if (matched) return;
     let cancelled = false;
     cleanup(() => { cancelled = true; });
     void Promise.resolve().then(() => {
-      if (!cancelled && selectedPluginDevicesTab() === selected) {
+      if (!cancelled && hostExtensionsReady() && selectedPluginDevicesTab() === selected) {
         selectedPluginDevicesTab.set(null);
       }
     });

@@ -6,7 +6,7 @@ import type {
 import type { DeviceMetadata, Translate } from "../../store/types";
 import { Badge, Button, CardDescription, Dialog, Icon } from "../../ui";
 import { formatActionError } from "./deviceHelpers";
-import { sameTarget } from "./SensorCalibrationGuides";
+import { sameTarget } from "./calibrationHelpers";
 import type { FirmwareWorkspaceState } from "./workspaceState";
 
 export const FirmwareEnqueueBatches = context<FirmwareWorkspaceState["enqueueBatches"] | null>(null);

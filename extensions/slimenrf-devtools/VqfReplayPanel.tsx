@@ -1,10 +1,18 @@
 import { cleanup, computed, effect, Image, linkedSignal, signal, Text, token, View } from "nsh";
-import type { DevToolsController, GyroMode, VqfChartPoint, VqfDrift, VqfParams, VqfSettings } from "../../../store/devTools";
-import { Accordion, AccordionItem, AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Checkbox, NumberInput, Progress, Select } from "../../../ui";
-import type { DevToolsWorkspaceState } from "../workspaceState";
+import type { DangoFbtPluginUi } from "./dango-plugin-ui";
+import type {
+  GyroMode,
+  PluginDevToolsController,
+  VqfChartPoint,
+  VqfDrift,
+  VqfParams,
+  VqfReplaySnapshot,
+  VqfSettings,
+} from "./host";
 import type { DevToolPanelProps } from "./DevToolsTab";
+import { typeSmStyle, warningSmStyle, type DevToolsWorkspaceState } from "./state";
 
-const defaults = new WeakMap<DevToolsController, VqfSettings>();
+const defaults = new WeakMap<PluginDevToolsController, VqfSettings>();
 const yaml = [{ name: "YAML", extensions: ["yaml", "yml"] }];
 const groups = [
   { label: "devices-dev-vqf-time", keys: ["tauAcc", "tauMag"] },
@@ -42,7 +50,89 @@ const charts = [
 type Metric = typeof charts[number][number];
 const axes = ["primary", "special", "warning-text"] as const;
 const row = "min-w-0 flex-row flex-wrap items-center gap-2";
-const reading = "text-(length:--type-sm) text-foreground font-mono tabular-nums";
+const reading = "text-foreground font-mono tabular-nums";
+
+function sameVqfParams(a: VqfParams, b: VqfParams): boolean {
+  if (a === b) return true;
+  return a.tauAcc === b.tauAcc
+    && a.tauMag === b.tauMag
+    && a.biasClip === b.biasClip
+    && a.biasSigmaInit === b.biasSigmaInit
+    && a.biasForgettingTime === b.biasForgettingTime
+    && a.biasSigmaMotion === b.biasSigmaMotion
+    && a.biasSigmaRest === b.biasSigmaRest
+    && a.biasVerticalForgettingFactor === b.biasVerticalForgettingFactor
+    && a.restMinT === b.restMinT
+    && a.restFilterTau === b.restFilterTau
+    && a.restThGyr === b.restThGyr
+    && a.restThAcc === b.restThAcc
+    && a.magCurrentTau === b.magCurrentTau
+    && a.magRefTau === b.magRefTau
+    && a.magNormTh === b.magNormTh
+    && a.magDipTh === b.magDipTh
+    && a.magNewTime === b.magNewTime
+    && a.magNewFirstTime === b.magNewFirstTime
+    && a.magNewMinGyr === b.magNewMinGyr
+    && a.magMinUndisturbedTime === b.magMinUndisturbedTime
+    && a.magMaxRejectionTime === b.magMaxRejectionTime
+    && a.magRejectionFactor === b.magRejectionFactor
+    && a.motionBiasEstEnabled === b.motionBiasEstEnabled
+    && a.restBiasEstEnabled === b.restBiasEstEnabled
+    && a.magDistRejectionEnabled === b.magDistRejectionEnabled;
+}
+
+function sameVqfSettings(a: VqfSettings, b: VqfSettings): boolean {
+  if (a === b) return true;
+  return a.accel === b.accel
+    && a.mag === b.mag
+    && a.gyroMode === b.gyroMode
+    && a.useMag === b.useMag
+    && a.mode9d === b.mode9d
+    && a.rawRateHz === b.rawRateHz
+    && a.gyroRateHz === b.gyroRateHz
+    && a.accelRateHz === b.accelRateHz
+    && a.magRateHz === b.magRateHz
+    && a.preset.name === b.preset.name
+    && sameVqfParams(a.preset.params, b.preset.params);
+}
+
+function sameVqfReplay(a: VqfReplaySnapshot | null, b: VqfReplaySnapshot | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.generation === b.generation
+    && a.loading === b.loading
+    && a.computing === b.computing
+    && a.progressPermille === b.progressPermille
+    && a.error === b.error
+    && a.activeTrack === b.activeTrack
+    && a.frames === b.frames
+    && a.segments === b.segments
+    && a.durationS === b.durationS
+    && a.profile === b.profile
+    && a.effectiveGyroMode === b.effectiveGyroMode
+    && a.effectiveAccel === b.effectiveAccel
+    && a.effectiveMag === b.effectiveMag
+    && a.has9d === b.has9d
+    && a.autoAbError === b.autoAbError
+    && a.exporting === b.exporting
+    && a.exportError === b.exportError
+    && a.tracks.length === b.tracks.length
+    && a.warnings.length === b.warnings.length
+    && sameVqfSettings(a.settings, b.settings);
+}
+
+function sameVqfDrift(a: VqfDrift | null, b: VqfDrift | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.a === b.a
+    && a.b === b.b
+    && a.durationS === b.durationS
+    && a.continuous === b.continuous
+    && a.drift6Deg === b.drift6Deg
+    && a.drift9Deg === b.drift9Deg
+    && a.rate6DegMin === b.rate6DegMin
+    && a.rate9DegMin === b.rate9DegMin;
+}
 
 function plot(points: readonly VqfChartPoint[], metric: Metric, drift: VqfDrift | null) {
   const values = (p: VqfChartPoint, axis: number) => {
@@ -102,12 +192,63 @@ function measure(value: number | null, unit: string) {
   return value === null ? "—" : `${value.toFixed(3)} ${unit}`;
 }
 
-export async function loadRecording(controller: DevToolsController, workspace: DevToolsWorkspaceState,
-  t: DevToolPanelProps["t"], path: string, mounted: () => boolean) {
-  if (controller.vqfExporting()) return false;
-  const draft = workspace.vqfDraft();
+function readVqfDraft(controller: PluginDevToolsController, workspace: DevToolsWorkspaceState): VqfSettings | null {
+  return typeof controller.vqfDraft === "function" ? controller.vqfDraft() : workspace.vqfDraft();
+}
+
+function writeVqfDraft(
+  controller: PluginDevToolsController,
+  workspace: DevToolsWorkspaceState,
+  value: VqfSettings | null,
+): void {
+  if (typeof controller.setVqfDraft === "function") {
+    controller.setVqfDraft(value);
+  } else {
+    workspace.vqfDraft.set(value);
+  }
+}
+
+function readVqfEmptyParam(
+  controller: PluginDevToolsController,
+  workspace: DevToolsWorkspaceState,
+): keyof VqfParams | null {
+  return typeof controller.vqfEmptyParam === "function" ? controller.vqfEmptyParam() : workspace.vqfEmptyParam();
+}
+
+function writeVqfEmptyParam(
+  controller: PluginDevToolsController,
+  workspace: DevToolsWorkspaceState,
+  value: keyof VqfParams | null,
+): void {
+  if (typeof controller.setVqfEmptyParam === "function") {
+    controller.setVqfEmptyParam(value);
+  } else {
+    workspace.vqfEmptyParam.set(value);
+  }
+}
+
+function sameOptionalVqfSettings(a: VqfSettings | null, b: VqfSettings | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return sameVqfSettings(a, b);
+}
+
+function isVqfLoadPending(controller: PluginDevToolsController): boolean {
+  return typeof controller.vqfLoadPending === "function" && controller.vqfLoadPending();
+}
+
+export async function loadRecording(
+  controller: PluginDevToolsController,
+  workspace: DevToolsWorkspaceState,
+  ui: Pick<DangoFbtPluginUi, "AlertDialog">,
+  t: DevToolPanelProps["t"],
+  path: string,
+  mounted: () => boolean,
+) {
+  if (controller.vqfExporting() || isVqfLoadPending(controller)) return false;
+  const draft = readVqfDraft(controller, workspace);
   if (draft) {
-    const result = await AlertDialog.show({
+    const result = await ui.AlertDialog.show({
       title: t("devices-dev-vqf-unsaved"),
       description: t("devices-dev-vqf-replace"),
       actions: [
@@ -116,22 +257,26 @@ export async function loadRecording(controller: DevToolsController, workspace: D
       ],
       closeOnEscape: true,
     });
-    if (!mounted() || result.action !== "discard" || controller.vqfExporting()) return false;
+    if (!mounted() || result.action !== "discard" || controller.vqfExporting() || isVqfLoadPending(controller)) return false;
   }
   const next = await controller.loadVqfRecording(path);
-  if (next !== controller.vqfReplay()) return false;
-  defaults.set(controller, next.settings);
-  if (workspace.vqfDraft() === draft) {
-    workspace.vqfEmptyParam.set(null);
-    workspace.vqfDraft.set(null);
+  if (!sameVqfReplay(next, controller.vqfReplay())) return false;
+  if (!next.loading && !next.error && next.frames > 0) {
+    defaults.set(controller, next.settings);
+    if (typeof controller.setVqfDraft !== "function" && sameOptionalVqfSettings(readVqfDraft(controller, workspace), draft)) {
+      writeVqfEmptyParam(controller, workspace, null);
+      writeVqfDraft(controller, workspace, null);
+    }
   }
   return true;
 }
 
 export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevToolsWorkspaceState }) {
+  const { Accordion, AccordionItem, Badge, Button, Card, CardDescription, CardTitle, Checkbox, NumberInput, Progress, Select } = props.ui;
   const replay = () => props.controller.vqfReplay();
-  const ready = () => !replay()?.loading && !replay()?.computing && (replay()?.frames ?? 0) > 0;
-  const working = () => Boolean(replay()?.loading || replay()?.computing || props.controller.vqfExporting());
+  const loadPending = () => isVqfLoadPending(props.controller);
+  const ready = () => !loadPending() && !replay()?.loading && !replay()?.computing && (replay()?.frames ?? 0) > 0;
+  const working = () => Boolean(loadPending() || replay()?.loading || replay()?.computing || props.controller.vqfExporting());
   const pending = signal(false);
   const failedPoll = signal(false);
   const locked = () => pending() || working();
@@ -142,8 +287,15 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
     return snapshot && ready() ? `${snapshot.generation}:${snapshot.activeTrack}:${snapshot.settings.mode9d}` : "";
   });
   const chartError = linkedSignal<string | null>(() => { chartKey(); return null; });
-  const draft = props.workspaceState.vqfDraft;
-  const emptyParam = props.workspaceState.vqfEmptyParam;
+  const draft = () => readVqfDraft(props.controller, props.workspaceState);
+  const setDraft = (value: VqfSettings | null) => writeVqfDraft(props.controller, props.workspaceState, value);
+  const emptyParam = () => readVqfEmptyParam(props.controller, props.workspaceState);
+  const setEmptyParam = (value: keyof VqfParams | null) => writeVqfEmptyParam(props.controller, props.workspaceState, value);
+  const initialSettings = () =>
+    (typeof props.controller.vqfInitialSettings === "function" ? props.controller.vqfInitialSettings() : null)
+    ?? defaults.get(props.controller)
+    ?? replay()?.settings
+    ?? null;
   const dirty = () => draft() !== null;
   const settings = () => draft() ?? replay()!.settings;
   const expanded = signal<string[]>([]);
@@ -188,7 +340,7 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
 
   async function drift(...interval: [] | [number, number]) {
     const result = await props.controller.vqfDrift(...interval);
-    if (mounted && result === props.controller.drift()) {
+    if (mounted && sameVqfDrift(result, props.controller.drift())) {
       a.set(result.a);
       b.set(result.b);
     }
@@ -212,7 +364,9 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
   effect(() => {
     const snapshot = replay();
     if (!snapshot || pending()) return;
-    if (!defaults.has(props.controller)) defaults.set(props.controller, snapshot.settings);
+    if (!defaults.has(props.controller) && !snapshot.loading && !snapshot.error && snapshot.frames > 0) {
+      defaults.set(props.controller, snapshot.settings);
+    }
     const key = chartKey();
     if (!key) fetched = "";
     if (key && key !== fetched && chartError() === null) {
@@ -245,15 +399,15 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
   });
 
   function discard() {
-    emptyParam.set(null);
-    draft.set(null);
+    setEmptyParam(null);
+    setDraft(null);
   }
 
   async function load() {
     const title = props.t("devices-dev-vqf-load");
     const path = await props.pickOpenFile(title, [{ name: title, extensions: ["slimecap", "csv", "zip"] }]);
     if (!path || !mounted) return;
-    const loaded = await loadRecording(props.controller, props.workspaceState, props.t, path, () => mounted);
+    const loaded = await loadRecording(props.controller, props.workspaceState, props.ui, props.t, path, () => mounted);
     if (!loaded || !mounted) return;
     fetched = "";
     exporting = "";
@@ -284,13 +438,13 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
 
   function editParam(key: keyof VqfParams, value: number | boolean) {
     const current = settings();
-    draft.set({ ...current, preset: { name: "Custom", params: { ...current.preset.params, [key]: value } } });
+    setDraft({ ...current, preset: { name: "Custom", params: { ...current.preset.params, [key]: value } } });
   }
 
   async function apply(value: VqfSettings) {
     const submitted = draft();
     const next = await props.controller.updateVqfSettings(value);
-    if (next === replay() && submitted === draft()) discard();
+    if (sameVqfReplay(next, replay()) && sameOptionalVqfSettings(submitted, draft())) discard();
   }
 
   return (
@@ -307,12 +461,12 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
           </If>
         </View>
         <If when={error() || replay()?.error || replay()?.exportError}>
-          <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-destructive">{error() || replay()?.error || replay()?.exportError}</Text>
+          <Text accessibilityLiveRegion="polite" class="text-destructive" style={typeSmStyle()}>{error() || replay()?.error || replay()?.exportError}</Text>
         </If>
         <If when={saved()}><CardDescription accessibilityLiveRegion="polite">{props.t("devices-dev-vqf-saved", { path: saved() })}</CardDescription></If>
         <If when={working() && !failedPoll()}>
           <Progress value={replay()?.computing ? replay()!.progressPermille / 10 : undefined}>
-            <Text>{replay()?.loading ? props.t("devices-dev-vqf-loading") : props.controller.vqfExporting() ? props.t("devices-dev-vqf-exporting") : props.t("devices-dev-vqf-computing")}</Text>
+            <Text>{(loadPending() || replay()?.loading) ? props.t("devices-dev-vqf-loading") : props.controller.vqfExporting() ? props.t("devices-dev-vqf-exporting") : props.t("devices-dev-vqf-computing")}</Text>
           </Progress>
         </If>
         <If when={replay()?.tracks.length}>
@@ -325,7 +479,7 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
               {track => <View selectable><CardDescription>{track().details}</CardDescription></View>}
             </If>
             <Each of={replay()?.warnings ?? []}>
-              {warning => <Text class="text-(length:--type-sm) text-warning-text">{warning()}</Text>}
+              {warning => <Text style={warningSmStyle()}>{warning()}</Text>}
             </Each>
           </View>
         </If>
@@ -345,7 +499,7 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
             </View>
             <If when={chartError()}>
               <View class={row}>
-                <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-(length:--type-sm) text-destructive">{chartError()}</Text>
+                <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-destructive" style={typeSmStyle()}>{chartError()}</Text>
                 <Button size="sm" testID="dev-vqf-chart-retry" icon="refresh-cw" label={props.t("devices-dev-vqf-retry")}
                   disabled={pending()} onPress={() => chartError.set(null)} />
               </View>
@@ -359,7 +513,7 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
                       {(color, index) => (
                         <View class="flex-row items-center gap-1">
                           <View class="w-3 h-0.5" style={{ backgroundColor: token(color()) }} />
-                          <Text class="text-(length:--type-sm) text-foreground">
+                          <Text class="text-foreground" style={typeSmStyle()}>
                             {selectedChart()[0].value === "biasDegS" ? ["X", "Y", "Z"][index()] : props.t(["devices-dev-vqf-roll", "devices-dev-vqf-pitch", "devices-dev-vqf-yaw"][index()]!)}
                           </Text>
                         </View>
@@ -370,12 +524,12 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
                 <View class={row}>
                   <CardDescription>{props.t("devices-dev-vqf-legend-bands")}</CardDescription>
                   <View class="flex-row items-center gap-1">
-                    <View class="size-3 bg-success/30" />
-                    <Text class="text-(length:--type-sm) text-foreground">{props.t("devices-dev-vqf-still")}</Text>
+                    <View class="size-3" style={{ backgroundColor: token("success"), opacity: 0.3 }} />
+                    <Text class="text-foreground" style={typeSmStyle()}>{props.t("devices-dev-vqf-still")}</Text>
                   </View>
                   <View class="flex-row items-center gap-1">
                     <View class="size-3 bg-destructive/30" />
-                    <Text class="text-(length:--type-sm) text-foreground">{props.t("devices-dev-vqf-disturbed")}</Text>
+                    <Text class="text-foreground" style={typeSmStyle()}>{props.t("devices-dev-vqf-disturbed")}</Text>
                   </View>
                 </View>
               </View>
@@ -389,8 +543,8 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
                         {graph => (
                           <View class="flex-row gap-2">
                             <View class="w-20 shrink-0 items-end justify-between py-2">
-                              <Text class={reading}>{Number(graph().max.toPrecision(4))}</Text>
-                              <Text class={reading}>{Number(graph().min.toPrecision(4))}</Text>
+                              <Text class={reading} style={typeSmStyle()}>{Number(graph().max.toPrecision(4))}</Text>
+                              <Text class={reading} style={typeSmStyle()}>{Number(graph().min.toPrecision(4))}</Text>
                             </View>
                             <Image role="image" accessible accessibilityLabel={metricTitle(metric())}
                               class={traces().length > 1 ? "min-w-0 flex-1 h-28" : "min-w-0 flex-1 h-44"}
@@ -403,8 +557,8 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
                 }}
               </Each>
               <View class="ml-22 flex-row justify-between">
-                <Text class={reading}>#0</Text>
-                <Text class={reading}>#{replay()!.frames - 1}</Text>
+                <Text class={reading} style={typeSmStyle()}>#0</Text>
+                <Text class={reading} style={typeSmStyle()}>#{replay()!.frames - 1}</Text>
               </View>
             </View>
             <View class={row}>
@@ -413,7 +567,7 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
               <Each of={[a, b]}>
                 {(frame, index) => (
                   <View class="flex-row items-center gap-1">
-                    <Text class={reading}>{props.t(index() ? "devices-dev-vqf-frame-b" : "devices-dev-vqf-frame-a")}</Text>
+                    <Text class={reading} style={typeSmStyle()}>{props.t(index() ? "devices-dev-vqf-frame-b" : "devices-dev-vqf-frame-a")}</Text>
                     <NumberInput size="sm" class="w-40" testID={index() ? "dev-vqf-b" : "dev-vqf-a"}
                       accessibilityLabel={props.t(index() ? "devices-dev-vqf-frame-b" : "devices-dev-vqf-frame-a")}
                       min={0} max={replay()!.frames - 1} value={frame()()} disabled={locked()} onChange={({ value }) => frame().set(value)} />
@@ -427,11 +581,11 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
               {result => (
                 <View selectable class="min-w-0 gap-2">
                   <View class={row}>
-                    <Text class={reading}>{props.t("devices-dev-vqf-frame-a")} {result().a} – {props.t("devices-dev-vqf-frame-b")} {result().b} · {result().durationS.toFixed(3)} s</Text>
+                    <Text class={reading} style={typeSmStyle()}>{props.t("devices-dev-vqf-frame-a")} {result().a} – {props.t("devices-dev-vqf-frame-b")} {result().b} · {result().durationS.toFixed(3)} s</Text>
                     <Badge status={result().continuous ? "ok" : "warning"} label={result().continuous ? props.t("devices-dev-vqf-continuous") : props.t("devices-dev-vqf-gap")} />
                   </View>
-                  <Text class={reading}>6D   {measure(result().drift6Deg, "°")}   {measure(result().rate6DegMin, "°/min")}</Text>
-                  <Text class={reading}>9D   {measure(result().drift9Deg, "°")}   {measure(result().rate9DegMin, "°/min")}</Text>
+                  <Text class={reading} style={typeSmStyle()}>6D   {measure(result().drift6Deg, "°")}   {measure(result().rate6DegMin, "°/min")}</Text>
+                  <Text class={reading} style={typeSmStyle()}>9D   {measure(result().drift9Deg, "°")}   {measure(result().rate9DegMin, "°/min")}</Text>
                 </View>
               )}
             </If>
@@ -457,15 +611,15 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
             </View>
           </If>
           <View class={row}>
-            <Text class="text-(length:--type-sm) text-foreground">{props.t("devices-dev-vqf-gyro")}</Text>
+            <Text class="text-foreground" style={typeSmStyle()}>{props.t("devices-dev-vqf-gyro")}</Text>
             <Select size="sm" class="w-52 max-w-full" testID="dev-vqf-gyroMode" accessibilityLabel={props.t("devices-dev-vqf-gyro")}
               value={settings().gyroMode} items={gyroItems()} disabled={locked()}
-              onChange={({ value }) => { if (value) draft.set({ ...settings(), gyroMode: value as GyroMode }); }} />
+              onChange={({ value }) => { if (value) setDraft({ ...settings(), gyroMode: value as GyroMode }); }} />
           </View>
           <View class={row}>
             <Each of={options}>
               {option => <Checkbox size="sm" testID={`dev-vqf-${option().key}`} label={props.t(option().label)} checked={settings()[option().key]}
-                disabled={locked()} onChange={({ checked }) => draft.set({ ...settings(), [option().key]: checked })} />}
+                disabled={locked()} onChange={({ checked }) => setDraft({ ...settings(), [option().key]: checked })} />}
             </Each>
           </View>
           <Accordion multiple value={expanded()} onChange={({ value }) => expanded.set(value)}>
@@ -482,11 +636,11 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
                       return (
                         <If when={typeof value() === "boolean"} else={
                           <View class="flex-row flex-wrap items-center justify-between gap-2">
-                            <Text class={reading}>{label()}</Text>
+                            <Text class={reading} style={typeSmStyle()}>{label()}</Text>
                             <NumberInput size="sm" class="w-48 max-w-full" testID={`dev-vqf-${key()}`} accessibilityLabel={label()}
                               disabled={locked()} value={emptyParam() === key() ? null : Number(value())} step={key() === "biasVerticalForgettingFactor" ? 0.0001 : 0.01}
-                              onBlur={() => emptyParam.set(null)} onChange={event => {
-                                emptyParam.set(event.value === null ? key() : null);
+                              onBlur={() => setEmptyParam(null)} onChange={event => {
+                                setEmptyParam(event.value === null ? key() : null);
                                 if (event.value !== null) editParam(key(), event.value);
                               }} />
                           </View>
@@ -507,8 +661,11 @@ export function VqfReplayPanel(props: DevToolPanelProps & { workspaceState: DevT
             <If when={dirty()}>
               <Button size="sm" testID="dev-vqf-discard" label={props.t("devices-dev-vqf-discard")} disabled={locked()} onPress={discard} />
             </If>
-            <Button size="sm" testID="dev-vqf-reset" label={props.t("devices-dev-vqf-reset")} disabled={locked()}
-              onPress={() => void run(() => apply(defaults.get(props.controller)!))} />
+            <Button size="sm" testID="dev-vqf-reset" label={props.t("devices-dev-vqf-reset")} disabled={locked() || !initialSettings()}
+              onPress={() => {
+                const target = initialSettings();
+                if (target) void run(() => apply(target));
+              }} />
           </View>
         </Card>
       </If>

@@ -120,7 +120,7 @@ export default function activate(host: DangoFbtPluginApi) {
       title: PLUGIN_NAME,
       render: (tracker: PluginTrackerContext) => (
         <Text class="text-sm text-muted-foreground">
-          {tracker.persistentId ?? `${tracker.key.slot}:${tracker.key.generation}`} (
+          {tracker.persistentId ?? (tracker.key ? `${tracker.key.slot}:${tracker.key.generation}` : "standalone")} (
           {tracker.connected ? "connected" : "disconnected"})
         </Text>
       ),

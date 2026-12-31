@@ -208,7 +208,15 @@ export interface DevToolsController extends DevToolsBridge {
   rawCapture(): RawCapturePreview | null;
   capturePending(): boolean;
   rawCaptureSummary(): RawCaptureSummary | null;
+  rawCaptureStartedAtMs(): number | null;
+  rawCaptureEndedAtMs(): number | null;
   vqfReplay(): VqfReplaySnapshot | null;
+  vqfLoadPending(): boolean;
+  vqfInitialSettings(): VqfSettings | null;
+  vqfDraft(): VqfSettings | null;
+  setVqfDraft(draft: VqfSettings | null): void;
+  vqfEmptyParam(): keyof VqfParams | null;
+  setVqfEmptyParam(param: keyof VqfParams | null): void;
   vqfExporting(): boolean;
   chartPoints(): readonly VqfChartPoint[];
   drift(): VqfDrift | null;
@@ -220,15 +228,28 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
   const hidLog = signal<HidLogSnapshot | null>(null);
   const sources = signal<readonly RawCaptureSource[]>([]);
   const capture = signal<RawCapturePreview | null>(null);
+  const captureStartedAtMs = signal<number | null>(null);
+  const captureEndedAtMs = signal<number | null>(null);
   const capturePending = signal(false);
   const exportPending = signal(false);
   const summary = signal<RawCaptureSummary | null>(null);
   const replay = signal<VqfReplaySnapshot | null>(null);
+  const vqfLoadPending = signal(false);
+  const vqfInitial = signal<VqfSettings | null>(null);
+  const vqfDraft = signal<VqfSettings | null>(null);
+  const vqfEmptyParam = signal<keyof VqfParams | null>(null);
   const chart = signal<readonly VqfChartPoint[]>([]);
   const drift = signal<VqfDrift | null>(null);
   const busy = signal(false);
   const error = signal<string | null>(null);
   let pending = 0;
+  let vqfDraftRevision = 0;
+  let pendingVqfLoad: {
+    readonly draftRevisionAtStart: number;
+    readonly draftAtStart: VqfSettings | null;
+    readonly emptyParamAtStart: keyof VqfParams | null;
+    active: boolean;
+  } | null = null;
   const latest = { log: 0, sources: 0, capture: 0, replay: 0, chart: 0, drift: 0, file: 0 };
 
   async function request<T>(key: keyof typeof latest, run: () => Promise<T>, apply?: (value: T) => void,
@@ -268,18 +289,57 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
     if (log) hidLog.set({ ...log, recording: active });
   }
 
-  function updateReplay(run: () => Promise<VqfReplaySnapshot>, opening = false) {
-    return request("replay", run, next => {
-      const prev = replay();
-      if (opening || prev?.generation !== next.generation || prev.activeTrack !== next.activeTrack
-        || prev.settings.mode9d !== next.settings.mode9d) {
-        latest.chart++;
-        latest.drift++;
-        chart.set([]);
-        drift.set(null);
-      }
-      replay.set(next);
-    });
+  function updateReplay(
+    run: () => Promise<VqfReplaySnapshot>,
+    opening = false,
+    loadTxn?: {
+      readonly draftRevisionAtStart: number;
+      readonly draftAtStart: VqfSettings | null;
+      readonly emptyParamAtStart: keyof VqfParams | null;
+      active: boolean;
+    },
+  ) {
+    return request(
+      "replay",
+      run,
+      next => {
+        const prev = replay();
+        if (opening || prev?.generation !== next.generation || prev.activeTrack !== next.activeTrack
+          || prev.settings.mode9d !== next.settings.mode9d) {
+          latest.chart++;
+          latest.drift++;
+          chart.set([]);
+          drift.set(null);
+        }
+        if (pendingVqfLoad?.active) {
+          if (!next.loading && !next.error && next.frames > 0) {
+            const txn = pendingVqfLoad;
+            txn.active = false;
+            pendingVqfLoad = null;
+            vqfLoadPending.set(false);
+            vqfInitial.set(next.settings);
+            if (vqfDraftRevision === txn.draftRevisionAtStart) {
+              vqfDraft.set(null);
+              vqfEmptyParam.set(null);
+            }
+          } else if (!next.loading && (next.error !== null || !next.computing)) {
+            pendingVqfLoad.active = false;
+            pendingVqfLoad = null;
+            vqfLoadPending.set(false);
+          }
+        } else if (vqfInitial() === null && !next.loading && !next.error && next.frames > 0) {
+          vqfInitial.set(next.settings);
+        }
+        replay.set(next);
+      },
+      () => {
+        if (loadTxn && pendingVqfLoad === loadTxn) {
+          loadTxn.active = false;
+          pendingVqfLoad = null;
+          vqfLoadPending.set(false);
+        }
+      },
+    );
   }
 
   return {
@@ -288,7 +348,18 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
     rawCapture: () => capture(),
     capturePending: () => capturePending(),
     rawCaptureSummary: () => summary(),
+    rawCaptureStartedAtMs: () => captureStartedAtMs(),
+    rawCaptureEndedAtMs: () => captureEndedAtMs(),
     vqfReplay: () => replay(),
+    vqfLoadPending: () => vqfLoadPending(),
+    vqfInitialSettings: () => vqfInitial(),
+    vqfDraft: () => vqfDraft(),
+    setVqfDraft: draft => {
+      vqfDraftRevision += 1;
+      vqfDraft.set(draft);
+    },
+    vqfEmptyParam: () => vqfEmptyParam(),
+    setVqfEmptyParam: param => vqfEmptyParam.set(param),
     vqfExporting: () => exportPending() || !!replay()?.exporting,
     chartPoints: () => chart(),
     drift: () => drift(),
@@ -310,18 +381,42 @@ export function createDevToolsController(bridge: DevToolsBridge): DevToolsContro
     startRawCapture: (source, target, path) => captureCommand(() => bridge.startRawCapture(source, target, path), value => {
       summary.set(null);
       capture.set(value);
+      captureStartedAtMs.set(value.error ? null : Date.now());
+      captureEndedAtMs.set(null);
     }),
     pollRawCapture: () => capturePending()
       ? Promise.reject(new Error("Raw capture command in progress"))
-      : request("capture", () => bridge.pollRawCapture(), value => capture.set(value)),
+      : request("capture", () => bridge.pollRawCapture(), value => {
+          capture.set(value);
+          if (value.error) {
+            if (captureStartedAtMs() !== null && captureEndedAtMs() === null) {
+              captureEndedAtMs.set(Date.now());
+            }
+          } else if (captureStartedAtMs() === null) {
+            captureStartedAtMs.set(Date.now());
+            captureEndedAtMs.set(null);
+          }
+        }),
     stopRawCapture: () => captureCommand(async () => {
       try {
         return await bridge.stopRawCapture();
       } finally {
         capture.set(null);
+        captureStartedAtMs.set(null);
+        captureEndedAtMs.set(null);
       }
     }, value => summary.set(value)),
-    loadVqfRecording: path => updateReplay(() => bridge.loadVqfRecording(path), true),
+    loadVqfRecording: path => {
+      const loadTxn = {
+        draftRevisionAtStart: vqfDraftRevision,
+        draftAtStart: vqfDraft(),
+        emptyParamAtStart: vqfEmptyParam(),
+        active: true,
+      };
+      pendingVqfLoad = loadTxn;
+      vqfLoadPending.set(true);
+      return updateReplay(() => bridge.loadVqfRecording(path), true, loadTxn);
+    },
     pollVqfReplay: () => updateReplay(() => bridge.pollVqfReplay()),
     selectVqfTrack: index => updateReplay(() => bridge.selectVqfTrack(index)),
     updateVqfSettings: settings => updateReplay(() => bridge.updateVqfSettings(settings)),

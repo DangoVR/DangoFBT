@@ -12,7 +12,7 @@ import {
 import { Window } from "nsh/desktop";
 import type * as Test from "nsh/test";
 import type { CalibrationCoverageEvent, CalibrationGuideConfig } from "../components/Viewport3D";
-import type { CalibrationViewportRenderProps } from "../pages/devices/SensorCalibrationGuides";
+import type { CalibrationViewportRenderProps } from "../pages/devices/calibrationHelpers";
 import { applyDangoFbtTheme } from "../themes/presets";
 import {
   Accordion,

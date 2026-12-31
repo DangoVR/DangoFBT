@@ -255,6 +255,74 @@ class CheckBoundariesTests(unittest.TestCase):
         self.assertEqual(len(violations), 2)
         self.assertTrue(all("[sans-io-core-crates]" in v for v in violations))
 
+    def test_allows_valid_extension_imports_and_ignores_declarations_and_tests(self) -> None:
+        violations = self._run_on_tree({
+            "extensions/my-ext/index.tsx": (
+                'import { signal, Text, View } from "nsh";\n'
+                'import { FileDialog } from "nsh/desktop";\n'
+                'import type { DangoFbtPluginApi } from "./host";\n'
+                'import { helper } from "./sub/helper";\n'
+                'import manifest from "./nsh.json";\n'
+                'export const id = manifest.id;\n'
+                'export default function activate(_host: DangoFbtPluginApi) { return () => helper(); }\n'
+            ),
+            "extensions/my-ext/sub/helper.ts": 'export function helper() { return 1; }\n',
+            "extensions/my-ext/dango-plugin-ui.d.ts": 'import type { ButtonProps } from "nsh/base";\nexport type B = ButtonProps;\n',
+            "extensions/my-ext/index.test.tsx": 'import { x } from "../../src/lib/plugins";\nexport const y = x;\n',
+        })
+        self.assertEqual(violations, [])
+
+    def test_catches_extension_internal_imports_nsh_base_and_ui_hygiene(self) -> None:
+        violations = self._run_on_tree({
+            "extensions/my-ext/index.tsx": (
+                'import { plugins } from "../../src/lib/plugins";\n'
+                'import { store } from "src/store";\n'
+                'import { App } from "../../App";\n'
+                'import { Native } from "dangofbt-native";\n'
+                'import { Dev } from "dangofbt-devices-nshm";\n'
+                'import { peer } from "../other-ext/index";\n'
+                'import { Button } from "nsh/base";\n'
+                'const lazy = () => import("../../src/pages/devices");\n'
+                'export function BadPanel({ title }: { title: string }) {\n'
+                '  const [v] = useState(0);\n'
+                '  const hex = "#ff00aa";\n'
+                '  document.title = title;\n'
+                '  return { plugins, store, App, Native, Dev, peer, Button, lazy, v, hex };\n'
+                '}\n'
+            ),
+            "extensions/my-ext/nested/deep.ts": 'import { a } from "../../../src/lib/plugins";\nexport const b = a;\n',
+        })
+        internal_violations = [v for v in violations if "[no-extension-internal-imports]" in v]
+        self.assertEqual(len(internal_violations), 8)
+        self.assertTrue(any("[no-raw-nsh-base]" in v for v in violations))
+        self.assertTrue(any("[no-raw-hex]" in v for v in violations))
+        self.assertTrue(any("[no-react-hooks]" in v for v in violations))
+        self.assertTrue(any("[no-browser-dom]" in v for v in violations))
+        self.assertTrue(any("[no-prop-destructure]" in v for v in violations))
+
+    def test_catches_extension_mts_and_cts_violations_while_ignoring_declarations(self) -> None:
+        violations = self._run_on_tree({
+            "extensions/my-ext/bad.mts": (
+                'import { plugins } from "../../src/lib/plugins";\n'
+                'export const leaked = plugins;\n'
+            ),
+            "extensions/my-ext/bad.cts": (
+                'import { Button } from "nsh/base";\n'
+                'export const rawButton = Button;\n'
+            ),
+            "extensions/my-ext/types.d.mts": (
+                'import type { ButtonProps } from "nsh/base";\n'
+                'export type B = ButtonProps;\n'
+            ),
+            "extensions/my-ext/types.d.cts": (
+                'import type { ButtonProps } from "nsh/base";\n'
+                'export type C = ButtonProps;\n'
+            ),
+        })
+        self.assertEqual(len(violations), 2)
+        self.assertTrue(any("extensions/my-ext/bad.mts" in v and "[no-extension-internal-imports]" in v for v in violations))
+        self.assertTrue(any("extensions/my-ext/bad.cts" in v and "[no-raw-nsh-base]" in v for v in violations))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,13 +1,19 @@
 import { cleanup, computed, effect, ErrorBoundary, Scroll, signal, Text, View, type JSX } from "nsh";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
-import { devicesWorkspacePluginTabs, isPluginTabVisible, type PluginDevicesWorkspaceTab } from "../../lib/plugins";
+import {
+  devicesWorkspacePluginTabs,
+  hostExtensionsReady,
+  isBuiltinFallbackRegistration,
+  isPluginTabVisible,
+  type PluginDevicesWorkspaceTab,
+} from "../../lib/plugins";
+import type { CalibrationSessionSnapshot } from "../../store/deviceManagement";
 import { Badge, Button, Card, Icon, Tabs, type TabOption } from "../../ui";
 import { DevicesOverviewTab, type DevicesOverviewTabProps } from "./DevicesOverviewTab";
 import { formatActionError } from "./deviceHelpers";
-import { isCalibrationObserving } from "./SensorCalibrationGuides";
-import { rememberCalibrationPoses, type CalibrationWorkspaceState } from "./workspaceState";
+import { isCalibrationObserving } from "./calibrationHelpers";
 
-export type BuiltinDevicesWorkspaceTab = "overview" | "calibration" | "firmware" | "dev-tools";
+export type BuiltinDevicesWorkspaceTab = "overview" | "firmware";
 export type DevicesWorkspaceTab = BuiltinDevicesWorkspaceTab | (string & {});
 
 function pollInBackground(interval: number, refresh: () => Promise<unknown>) {
@@ -25,10 +31,43 @@ export interface DevicesWorkspacePageProps extends DevicesOverviewTabProps {
   onTabChange: (tab: DevicesWorkspaceTab) => void;
   developerMode: boolean;
   onOpenConsole?: () => void;
-  calibrationState?: CalibrationWorkspaceState;
-  renderCalibration?: () => JSX.Element;
+  onCalibrationPoseSnapshot?: (session: CalibrationSessionSnapshot) => void;
   renderFirmware?: () => JSX.Element;
-  renderDevTools?: () => JSX.Element;
+}
+
+function PluginTabErrorFallback(props: {
+  tab: PluginDevicesWorkspaceTab;
+  error: unknown;
+  onReset: () => void;
+  onErroredChange: (tab: PluginDevicesWorkspaceTab, errored: boolean) => void;
+  t: DevicesOverviewTabProps["t"];
+}) {
+  const failedTab = props.tab;
+  if (failedTab.value === "calibration") {
+    props.onErroredChange(failedTab, true);
+    cleanup(() => props.onErroredChange(failedTab, false));
+  }
+  return (
+    <View class="w-full max-w-6xl self-center p-4" testID={`devices-plugin-tab-error-${failedTab.value}`}>
+      <Card class="gap-2">
+        <Text class="text-(length:--type-xs) text-destructive">
+          {props.t("settings-plugins-panel_error", { error: String(props.error) })}
+        </Text>
+        <Button
+          size="sm"
+          variant="secondary"
+          class="self-start"
+          label={props.t("settings-plugins-panel_retry")}
+          onPress={() => {
+            if (failedTab.value === "calibration") {
+              props.onErroredChange(failedTab, false);
+            }
+            props.onReset();
+          }}
+        />
+      </Card>
+    </View>
+  );
 }
 
 export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
@@ -42,19 +81,17 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
   const pluginTabByValue = computed(() => {
     const map = new Map<string, PluginDevicesWorkspaceTab>();
     for (const tab of visiblePluginTabs()) {
-      if (!map.has(tab.value)) map.set(tab.value, tab);
+      const existing = map.get(tab.value);
+      if (!existing || (isBuiltinFallbackRegistration(existing) && !isBuiltinFallbackRegistration(tab))) {
+        map.set(tab.value, tab);
+      }
     }
     return map;
   });
   const activeTab = (): DevicesWorkspaceTab => {
     const current = props.activeTab;
     if (current === "overview" || current === "firmware") return current;
-    if (current === "calibration") {
-      return pluginTabByValue().has("calibration") || props.renderCalibration ? current : "overview";
-    }
-    if (current === "dev-tools") {
-      return showDevTools() && (pluginTabByValue().has("dev-tools") || props.renderDevTools) ? current : "overview";
-    }
+    if (current === "dev-tools" && !showDevTools()) return "overview";
     return pluginTabByValue().has(current) ? current : "overview";
   };
   const activePluginTab = computed<PluginDevicesWorkspaceTab | null>(() => {
@@ -62,14 +99,27 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     if (current === "overview" || current === "firmware") return null;
     return pluginTabByValue().get(current) ?? null;
   });
+  const erroredPluginTab = signal<PluginDevicesWorkspaceTab | null>(null);
+  const calibrationPluginErrored = computed(() => {
+    const current = activePluginTab();
+    return current !== null && current.value === "calibration" && erroredPluginTab() === current;
+  });
+  const setTabErrored = (failedTab: PluginDevicesWorkspaceTab, errored: boolean) => {
+    if (errored) {
+      erroredPluginTab.set(failedTab);
+    } else if (erroredPluginTab() === failedTab) {
+      erroredPluginTab.set(null);
+    }
+  };
   effect(() => {
+    if (!hostExtensionsReady()) return;
     const requested = props.activeTab;
     const resolved = activeTab();
     if (requested === resolved) return;
     let cancelled = false;
     cleanup(() => { cancelled = true; });
     void Promise.resolve().then(() => {
-      if (!cancelled && props.activeTab === requested && activeTab() === resolved) {
+      if (!cancelled && hostExtensionsReady() && props.activeTab === requested && activeTab() === resolved) {
         props.onTabChange(resolved);
       }
     });
@@ -85,13 +135,16 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     }
   });
   effect(() => {
-    if (activeTab() === "calibration" && !activePluginTab()) return;
+    // SlimeNRF's own calibration tab polls at 350ms while mounted; avoid double-polling while
+    // still keeping background polling alive off-tab, on render failure, and for third-party calibration overrides.
+    const isSlimeNrfCalibrationTab = activePluginTab()?.pluginId === "dev.dangovr.slimenrf";
+    if (activeTab() === "calibration" && !calibrationPluginErrored() && isSlimeNrfCalibrationTab) return;
     const id = observingId();
     if (id === undefined) return;
     pollInBackground(500, async () => {
       const result = await props.controller.pollCalibration(id);
-      if (props.calibrationState && result === props.controller.activeCalibration()) {
-        rememberCalibrationPoses(props.calibrationState, result);
+      if (result === props.controller.activeCalibration()) {
+        props.onCalibrationPoseSnapshot?.(result);
       }
     });
   });
@@ -117,7 +170,6 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     };
   }
   const options = () => {
-    const calLabel = props.t("devices-tab-calibration");
     const fwLabel = props.t("devices-tab-firmware");
     const byValue = pluginTabByValue();
     const pluginCal = byValue.get("calibration");
@@ -127,12 +179,6 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     ];
     if (pluginCal) {
       tabs.push(buildPluginTabOption(pluginCal));
-    } else if (props.renderCalibration) {
-      tabs.push({
-        value: "calibration",
-        label: observingId() !== undefined ? props.t("devices-tab-active", { label: calLabel }) : calLabel,
-        testID: "devices-tab-calibration",
-      });
     }
     tabs.push({
       value: "firmware",
@@ -141,14 +187,12 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     });
     if (pluginDevTools) {
       tabs.push(buildPluginTabOption(pluginDevTools));
-    } else if (showDevTools() && props.renderDevTools) {
-      tabs.push({ value: "dev-tools", label: props.t("devices-tab-dev-tools"), testID: "devices-tab-dev-tools" });
     }
     const usedValues = new Set<string>(tabs.map((tab) => tab.value));
     for (const pluginTab of visiblePluginTabs()) {
       if (usedValues.has(pluginTab.value)) continue;
       usedValues.add(pluginTab.value);
-      tabs.push(buildPluginTabOption(pluginTab));
+      tabs.push(buildPluginTabOption(byValue.get(pluginTab.value) ?? pluginTab));
     }
     return tabs;
   };
@@ -213,29 +257,20 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
       <If when={activeTab() === "overview"}>
         <DevicesOverviewTab {...props} />
       </If>
-      <If when={activeTab() === "calibration" && !activePluginTab() ? props.renderCalibration : undefined}>{(render) => render()()}</If>
       <If when={activeTab() === "firmware" ? props.renderFirmware : undefined}>{(render) => render()()}</If>
-      <If when={activeTab() === "dev-tools" && !activePluginTab() ? props.renderDevTools : undefined}>{(render) => render()()}</If>
       <If when={activePluginTab()}>
         {(tab) => (
           <Each of={[tab()]}>
             {(entry) => (
               <ErrorBoundary
                 fallback={(error, reset) => (
-                  <View class="w-full max-w-6xl self-center p-4" testID={`devices-plugin-tab-error-${entry().value}`}>
-                    <Card class="gap-2">
-                      <Text class="text-(length:--type-xs) text-destructive">
-                        {props.t("settings-plugins-panel_error", { error: String(error) })}
-                      </Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        class="self-start"
-                        label={props.t("settings-plugins-panel_retry")}
-                        onPress={reset}
-                      />
-                    </Card>
-                  </View>
+                  <PluginTabErrorFallback
+                    tab={entry()}
+                    error={error}
+                    onReset={reset}
+                    onErroredChange={setTabErrored}
+                    t={props.t}
+                  />
                 )}
               >
                 {() => entry().render()}

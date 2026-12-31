@@ -1,6 +1,7 @@
 import { signal, type JSX } from "nsh";
 import { Extensions, type ExtensionActivation, type ExtensionInfo } from "nsh/extensions";
 import type {
+  DangoFbtPluginActivate,
   DangoFbtPluginApi as SdkPluginApi,
   PluginCustomCommandRequest,
   PluginCustomCommandTarget,
@@ -9,6 +10,8 @@ import type {
   PluginDevToolsController,
   PluginDongleContext,
   PluginDonglePanel,
+  PluginDonglePanelOverviewToggle,
+  PluginDonglePanelPlacement,
   PluginDongleSummary,
   PluginFluentArgs,
   PluginHostApiVersion,
@@ -16,6 +19,7 @@ import type {
   PluginHostDevTools,
   PluginHostDevices,
   PluginHostI18n,
+  PluginHostPlatform,
   PluginHostStore,
   PluginI18nCatalog,
   PluginI18nMessages,
@@ -32,32 +36,36 @@ import type {
   PluginTrackerPanel,
   PluginTrackerSummary,
 } from "../../sdk/dango-plugin-api";
-import type {
-  CalibrationSessionSnapshot,
-  CustomCommandLease,
-  DeviceActionOutcome,
-  DeviceActionResult,
-  DeviceManagementSnapshot,
-  DevToolsController,
-  DongleSummary,
-  EngineStore,
-  FrozenTrackerTarget,
-  ReceiverAction,
-  ReceiverCapabilities,
-  SensorCalibrationKind,
-  TrackerAction,
-  TrackerCapabilities,
-  TrackerSummary,
+import {
+  persistentTrackerId,
+  trackerKeyId,
+  type CalibrationSessionSnapshot,
+  type CustomCommandLease,
+  type DeviceActionOutcome,
+  type DeviceActionResult,
+  type DeviceManagementSnapshot,
+  type DevToolsController,
+  type DongleSummary,
+  type EngineStore,
+  type FrozenTrackerTarget,
+  type ReceiverAction,
+  type ReceiverCapabilities,
+  type SensorCalibrationKind,
+  type TrackerAction,
+  type TrackerCapabilities,
+  type TrackerSummary,
 } from "../store";
 import { AlertDialog } from "../ui";
-import { getPlatformCapabilities } from "./platformCapabilities";
+import { getPlatformCapabilities, type PlatformCapabilities } from "./platformCapabilities";
 import {
   createPluginUiHost,
   type CalibrationPreview3DProps,
   type PluginUiKit,
 } from "./pluginUi";
+import { defaultTrackerName } from "./trackerDisplay";
 
 export type {
+  DangoFbtPluginActivate,
   PluginCustomCommandRequest,
   PluginCustomCommandTarget,
   PluginDeviceCallOptions,
@@ -65,6 +73,8 @@ export type {
   PluginDevToolsController,
   PluginDongleContext,
   PluginDonglePanel,
+  PluginDonglePanelOverviewToggle,
+  PluginDonglePanelPlacement,
   PluginDongleSummary,
   PluginFluentArgs,
   PluginHostApiVersion,
@@ -72,6 +82,7 @@ export type {
   PluginHostDevTools,
   PluginHostDevices,
   PluginHostI18n,
+  PluginHostPlatform,
   PluginHostStore,
   PluginI18nCatalog,
   PluginI18nMessages,
@@ -104,10 +115,25 @@ export interface PluginDeviceConfirmRequest {
 
 export type PluginDeviceConfirmHandler = (request: PluginDeviceConfirmRequest) => Promise<boolean>;
 
-export interface ActivateHostExtensionsOptions {
+export interface PluginHostDevicesOptions {
+  readonly pendingCalibrationTarget?: () => string | null;
+  readonly consumePendingCalibrationTarget?: () => void;
+  readonly trackerDisplayName?: (persistentId: string) => string;
+  readonly trackerKey?: (persistentId: string) => PluginTrackerKeyId | null;
+  readonly trackerVelocity?: (persistentId: string) => number;
+  readonly onCalibrationPoseSnapshot?: (session: CalibrationSessionSnapshot) => void;
+}
+
+export interface ActivateHostExtensionsOptions extends PluginHostDevicesOptions {
   readonly ui?: PluginUiKit;
   readonly renderCalibrationPreview3D?: (props: CalibrationPreview3DProps) => JSX.Element;
   readonly developerMode?: () => boolean;
+  readonly skipExternal?: boolean;
+}
+
+export interface BuiltinOfficialExtensionEntry {
+  readonly id: string;
+  readonly activate: DangoFbtPluginActivate;
 }
 
 export interface DangoFbtPluginApi extends SdkPluginApi {
@@ -148,6 +174,10 @@ export interface PluginActivationScope {
 interface RegistrationMeta {
   readonly seq: number;
   readonly restoredPhase: boolean;
+  readonly builtinFallback: boolean;
+  readonly externalHosted: boolean;
+  readonly activationEpoch: number;
+  readonly runtimeEpoch: number;
 }
 
 interface RegisteredI18nCatalog {
@@ -187,6 +217,7 @@ const quickCommandsSignal = signal<readonly PluginQuickCommand[]>([]);
 const i18nCatalogsSignal = signal<readonly RegisteredI18nCatalog[]>([]);
 const installedExtensionsSignal = signal<readonly ExtensionInfo[]>([]);
 const activationResultsSignal = signal<readonly NshExtensionActivation[]>([]);
+const inFlightLifecycleCountSignal = signal(0);
 
 const pluginScopes = new Map<string, MutablePluginScope>();
 const registrationMeta = new WeakMap<object, RegistrationMeta>();
@@ -194,18 +225,68 @@ const officialPluginIds = new Set<string>(DEFAULT_OFFICIAL_PLUGIN_IDS);
 const vendorPluginNamespaces = new Map<string, Set<string>>();
 const i18nOwnerOrder = new Map<string, number>();
 
+interface ActiveBuiltinExtension {
+  readonly entry: BuiltinOfficialExtensionEntry;
+  readonly activationEpoch: number;
+  dispose: (() => void) | null;
+}
+
+interface InFlightBuiltinActivation {
+  readonly pluginId: string;
+  readonly activationEpoch: number;
+  readonly runtimeEpoch: number;
+}
+
+interface ActiveHostContext {
+  readonly store: EngineStore;
+  readonly hostPlatform: PluginHostPlatform;
+  readonly hostStore: PluginHostStore;
+  readonly hostUi: PluginUiKit;
+  readonly hostI18n: PluginHostI18n;
+  readonly hostDevices: PluginHostDevices;
+  readonly hostDevTools: PluginHostDevTools | undefined;
+  readonly devToolsController: PluginDevToolsController | undefined;
+}
+
+interface LiveSnapshotSubscription {
+  readonly pluginId: string;
+  readonly listener: (snapshot: DeviceManagementSnapshot | undefined) => void;
+  readonly snapshotCache: WeakMap<object, unknown>;
+  active: boolean;
+  currentUnsubscribe: (() => void) | null;
+}
+
+const builtinOfficialExtensions = new Map<string, BuiltinOfficialExtensionEntry>();
+const activeBuiltins = new Map<string, ActiveBuiltinExtension>();
+const inFlightBuiltins = new Set<InFlightBuiltinActivation>();
+const liveSnapshotSubscriptions = new Set<LiveSnapshotSubscription>();
+
 const RESERVED_DEVICES_WORKSPACE_TABS = new Set<string>(["overview", "firmware"]);
+const STALE_LIFECYCLE_ERROR = "Host extension runtime was replaced during lifecycle operation.";
 
 let activeExtensionsRuntime: HostExtensionsRuntime = Extensions;
 let deviceActionConfirmHandler: PluginDeviceConfirmHandler | null = null;
 let activationPromise: Promise<readonly NshExtensionActivation[]> | null = null;
 let activatedStore: EngineStore | null = null;
+let activeHostContext: ActiveHostContext | null = null;
+const activeHostContextSignal = signal<ActiveHostContext | null>(null);
+let runtimeEpoch = 0;
+let activationEpochSeq = 0;
+let currentActivationEpoch = 0;
+let syncStampContext: {
+  readonly builtinFallback: boolean;
+  readonly externalHosted: boolean;
+  readonly activationEpoch: number;
+  readonly runtimeEpoch: number;
+} | null = null;
 let lifecycleQueue: Promise<void> = Promise.resolve();
 let registrationSeq = 0;
 let i18nOwnerSeq = 0;
 let activeInstallPreSeq: number | null = null;
 let activeInstallPreActiveIds: ReadonlySet<string> | null = null;
 let activeInstallRestoredIds: Set<string> | null = null;
+let activeInstallRuntimeEpoch: number | null = null;
+let yieldingBuiltinScope: { readonly pluginId: string; readonly maxSeq: number } | null = null;
 
 interface CloneState {
   cacheable: boolean;
@@ -337,10 +418,35 @@ function isRestoredInstallPhase(pluginId: string): boolean {
   }
 }
 
+function withStampContext<T>(
+  builtinFallback: boolean,
+  externalHosted: boolean,
+  activationEpoch: number,
+  stampRuntimeEpoch: number,
+  run: () => T,
+): T {
+  const prev = syncStampContext;
+  syncStampContext = {
+    builtinFallback,
+    externalHosted,
+    activationEpoch,
+    runtimeEpoch: stampRuntimeEpoch,
+  };
+  try {
+    return run();
+  } finally {
+    syncStampContext = prev;
+  }
+}
+
 function nextRegistrationMeta(pluginId: string): RegistrationMeta {
   return {
     seq: ++registrationSeq,
     restoredPhase: isRestoredInstallPhase(pluginId),
+    builtinFallback: syncStampContext?.builtinFallback ?? false,
+    externalHosted: syncStampContext?.externalHosted ?? false,
+    activationEpoch: syncStampContext?.activationEpoch ?? currentActivationEpoch,
+    runtimeEpoch: syncStampContext?.runtimeEpoch ?? runtimeEpoch,
   };
 }
 
@@ -505,6 +611,76 @@ export function registerOfficialPluginId(pluginId: string): () => void {
   };
 }
 
+function removeOwnerEntriesByActivationEpoch(pluginId: string, targetEpoch: number): void {
+  filterOwnerSlotsByMeta(pluginId, (meta) => meta?.activationEpoch !== targetEpoch);
+  pruneOwnerCleanupsByMeta(pluginId, (meta) => meta.activationEpoch !== targetEpoch);
+  syncScopeSlots(pluginId);
+}
+
+function disposeActiveBuiltin(id: string): ActiveBuiltinExtension | undefined {
+  const active = activeBuiltins.get(id);
+  if (!active) return undefined;
+  activeBuiltins.delete(id);
+  if (active.dispose) {
+    runCallbacksSafely([active.dispose]);
+  }
+  return active;
+}
+
+function disposeAllActiveBuiltins(): void {
+  for (const id of Array.from(activeBuiltins.keys())) {
+    const active = disposeActiveBuiltin(id);
+    if (active) {
+      removeOwnerEntriesByActivationEpoch(id, active.activationEpoch);
+    }
+  }
+}
+
+/**
+ * Registers an in-tree official `dev.dangovr.*` extension activated when no
+ * external `.nshpkg` with the same id is currently running, and automatically
+ * yielded when a signed external package with the same id is hot-installed.
+ */
+export function registerBuiltinOfficialExtension(
+  entry: BuiltinOfficialExtensionEntry,
+): () => void {
+  if (!entry.id.startsWith("dev.dangovr.")) {
+    throw new Error(
+      `Built-in official extension id must use the "dev.dangovr." prefix (got "${entry.id}").`,
+    );
+  }
+  const existing = builtinOfficialExtensions.get(entry.id);
+  if (existing && existing.activate === entry.activate) {
+    return () => {
+      if (builtinOfficialExtensions.get(entry.id) !== existing) return;
+      builtinOfficialExtensions.delete(entry.id);
+      if (activeBuiltins.get(entry.id)?.entry === existing) {
+        const active = disposeActiveBuiltin(entry.id);
+        if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
+      }
+    };
+  }
+  if (activeBuiltins.has(entry.id)) {
+    const active = disposeActiveBuiltin(entry.id);
+    if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
+  }
+  builtinOfficialExtensions.set(entry.id, entry);
+  return () => {
+    if (builtinOfficialExtensions.get(entry.id) !== entry) return;
+    builtinOfficialExtensions.delete(entry.id);
+    if (activeBuiltins.get(entry.id)?.entry === entry) {
+      const active = disposeActiveBuiltin(entry.id);
+      if (active) removeOwnerEntriesByActivationEpoch(entry.id, active.activationEpoch);
+    }
+  };
+}
+
+/** Clears all registered built-in official extensions and disposes any active fallback instances (unit tests only). */
+export function clearBuiltinOfficialExtensionsForTest(): void {
+  disposeAllActiveBuiltins();
+  builtinOfficialExtensions.clear();
+}
+
 /** Declares a vendor protocol namespace owned by a Tier B extension. */
 export function registerVendorPluginNamespace(pluginId: string, namespace: string): () => void {
   let set = vendorPluginNamespaces.get(pluginId);
@@ -532,6 +708,7 @@ export function classifyPluginTier(pluginId?: string): PluginCapabilityTier {
   if (
     pluginId.startsWith("dev.dangovr.")
     && (officialPluginIds.has(pluginId)
+      || builtinOfficialExtensions.has(pluginId)
       || safeListExtensions().some(
         (ext) => ext.id === pluginId && (ext.state === "running" || ext.state === "trial"),
       ))
@@ -797,6 +974,25 @@ export function registerPluginI18nCatalog(
   };
 }
 
+function translateFromPluginCatalogs(
+  locale: string,
+  key: string,
+  args?: PluginFluentArgs,
+): string | undefined {
+  const catalogs = i18nCatalogsSignal();
+  if (catalogs.length === 0) return undefined;
+  const chain = localeFallbackChain(locale);
+  for (const tag of chain) {
+    for (let i = catalogs.length - 1; i >= 0; i--) {
+      const template = catalogs[i]!.bundles.get(tag)?.get(key);
+      if (template !== undefined) {
+        return interpolatePluginMessage(template, args);
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Builds the `host.i18n` facade resolving registered plugin catalogs before host Fluent strings. */
 export function createPluginHostI18n(store: EngineStore): PluginHostI18n {
   return Object.freeze<PluginHostI18n>({
@@ -806,26 +1002,58 @@ export function createPluginHostI18n(store: EngineStore): PluginHostI18n {
     },
     t: (key: string, args?: PluginFluentArgs) => {
       recordFailedPreActiveOwners();
-      const catalogs = i18nCatalogsSignal();
-      if (catalogs.length > 0) {
-        const chain = localeFallbackChain(store.locale());
-        for (const tag of chain) {
-          for (let i = catalogs.length - 1; i >= 0; i--) {
-            const template = catalogs[i]!.bundles.get(tag)?.get(key);
-            if (template !== undefined) {
-              return interpolatePluginMessage(template, args);
-            }
-          }
-        }
-      }
+      const fromCatalog = translateFromPluginCatalogs(store.locale(), key, args);
+      if (fromCatalog !== undefined) return fromCatalog;
       return store.t(key, args);
     },
     registerCatalog: registerPluginI18nCatalog,
   });
 }
 
+/** Builds the frozen `host.platform` capabilities snapshot exposed to extensions. */
+export function createPluginHostPlatform(
+  capabilities: PlatformCapabilities = getPlatformCapabilities(),
+): PluginHostPlatform {
+  return Object.freeze<PluginHostPlatform>({
+    os: capabilities.os,
+    isMobile: capabilities.isMobile,
+    desktopFileDialogs: capabilities.desktopFileDialogs,
+    desktopSerialAndFlash: capabilities.desktopSerialAndFlash,
+    developerRawTools: capabilities.developerRawTools,
+  });
+}
+
+function resolveDefaultTrackerDisplayName(store: EngineStore, persistentId: string): string {
+  for (const key of store.trackerKeys()) {
+    const row = store.tracker(key);
+    if (row && persistentTrackerId(row) === persistentId) {
+      return defaultTrackerName(row);
+    }
+  }
+  return persistentId;
+}
+
+/** Returns whether a tracker status represents a live connected (non-offline, non-timed-out) tracker. */
+export function isConnectedTrackerStatus(status: TrackerSummary["status"]): boolean {
+  if (status.kind === "Active") return status.status !== "TimedOut";
+  return status.kind === "Occluded" || status.kind === "Busy";
+}
+
+function resolveDefaultTrackerKey(store: EngineStore, persistentId: string): PluginTrackerKeyId | null {
+  for (const key of store.trackerKeys()) {
+    const row = store.tracker(key);
+    if (row && persistentTrackerId(row) === persistentId && isConnectedTrackerStatus(row.status)) {
+      return trackerKeyId(row.key);
+    }
+  }
+  return null;
+}
+
 /** Builds the lease-protected `host.devices` facade with tier-gated confirmation checks. */
-export function createPluginHostDevices(store: EngineStore): PluginHostDevices {
+export function createPluginHostDevices(
+  store: EngineStore,
+  options?: PluginHostDevicesOptions,
+): PluginHostDevices {
   const snapshotCache = new WeakMap<object, unknown>();
   const calibrationCache = new WeakMap<object, unknown>();
   const requireController = () => {
@@ -843,13 +1071,27 @@ export function createPluginHostDevices(store: EngineStore): PluginHostDevices {
     },
     start: async (target: FrozenTrackerTarget, kind: SensorCalibrationKind) => {
       recordFailedPreActiveOwners();
+      const ctrl = requireController();
       const frozenTarget = cloneAndFreeze(target);
       const frozenKind = cloneAndFreeze(kind);
-      return cloneAndFreeze(await requireController().startCalibration(frozenTarget, frozenKind));
+      const started = await ctrl.startCalibration(frozenTarget, frozenKind);
+      const accepted = started === ctrl.activeCalibration();
+      const frozen = cloneAndFreeze(started);
+      if (accepted) {
+        options?.onCalibrationPoseSnapshot?.(frozen);
+      }
+      return frozen;
     },
     poll: async (sessionId: number) => {
       recordFailedPreActiveOwners();
-      return cloneAndFreeze(await requireController().pollCalibration(sessionId));
+      const ctrl = requireController();
+      const polled = await ctrl.pollCalibration(sessionId);
+      const accepted = polled === ctrl.activeCalibration();
+      const frozen = cloneAndFreeze(polled);
+      if (accepted) {
+        options?.onCalibrationPoseSnapshot?.(frozen);
+      }
+      return frozen;
     },
     stopObservation: async (sessionId: number) => {
       recordFailedPreActiveOwners();
@@ -863,6 +1105,10 @@ export function createPluginHostDevices(store: EngineStore): PluginHostDevices {
     snapshot: () => {
       recordFailedPreActiveOwners();
       return cachedCloneAndFreeze(snapshotCache, store.deviceMgmt?.snapshot());
+    },
+    busy: () => {
+      recordFailedPreActiveOwners();
+      return store.deviceMgmt?.busy() ?? false;
     },
     inspect: async () => {
       recordFailedPreActiveOwners();
@@ -949,6 +1195,41 @@ export function createPluginHostDevices(store: EngineStore): PluginHostDevices {
       return cloneAndFreeze(await ctrl.invokeCustom(frozenTarget, normalizedReq));
     },
     calibration,
+    pendingCalibrationTarget: () => {
+      recordFailedPreActiveOwners();
+      return options?.pendingCalibrationTarget?.() ?? null;
+    },
+    consumePendingCalibrationTarget: () => {
+      recordFailedPreActiveOwners();
+      options?.consumePendingCalibrationTarget?.();
+    },
+    trackerDisplayName: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      if (options?.trackerDisplayName) {
+        return options.trackerDisplayName(persistentId);
+      }
+      return resolveDefaultTrackerDisplayName(store, persistentId);
+    },
+    trackerKey: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      if (options?.trackerKey) {
+        return options.trackerKey(persistentId);
+      }
+      return resolveDefaultTrackerKey(store, persistentId);
+    },
+    trackerVelocity: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      const raw = options?.trackerVelocity?.(persistentId) ?? 0;
+      return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
+    },
+    ...(options?.onCalibrationPoseSnapshot
+      ? {
+          onCalibrationPoseSnapshot: (session: CalibrationSessionSnapshot) => {
+            recordFailedPreActiveOwners();
+            options.onCalibrationPoseSnapshot!(cloneAndFreeze(session));
+          },
+        }
+      : {}),
     ...(supportsDirectTcal
       ? {
           readDirectTcalDump: async (target: FrozenTrackerTarget) => {
@@ -992,24 +1273,30 @@ export function createPluginHostDevices(store: EngineStore): PluginHostDevices {
   return Object.freeze(facade);
 }
 
-/** Builds the desktop-only `host.devtools` gateway gated to Tier A official extensions. */
-export function createPluginHostDevTools(
+function createFrozenDevToolsController(
   devTools: DevToolsController,
-  developerMode: () => boolean,
-): PluginHostDevTools {
+): PluginDevToolsController {
   const devToolsCache = new WeakMap<object, unknown>();
-  const frozenController: PluginDevToolsController = Object.freeze<PluginDevToolsController>({
+  return Object.freeze<PluginDevToolsController>({
     hidLog: () => cachedCloneAndFreeze(devToolsCache, devTools.hidLog()),
     rawCaptureSources: () => cachedCloneAndFreeze(devToolsCache, devTools.rawCaptureSources()),
     rawCapture: () => cachedCloneAndFreeze(devToolsCache, devTools.rawCapture()),
     capturePending: () => devTools.capturePending(),
     rawCaptureSummary: () => cachedCloneAndFreeze(devToolsCache, devTools.rawCaptureSummary()),
     vqfReplay: () => cachedCloneAndFreeze(devToolsCache, devTools.vqfReplay()),
+    vqfLoadPending: () => devTools.vqfLoadPending(),
     vqfExporting: () => devTools.vqfExporting(),
     chartPoints: () => cachedCloneAndFreeze(devToolsCache, devTools.chartPoints()),
     drift: () => cachedCloneAndFreeze(devToolsCache, devTools.drift()),
     busy: () => devTools.busy(),
     error: () => devTools.error(),
+    rawCaptureStartedAtMs: () => devTools.rawCaptureStartedAtMs(),
+    rawCaptureEndedAtMs: () => devTools.rawCaptureEndedAtMs(),
+    vqfInitialSettings: () => cachedCloneAndFreeze(devToolsCache, devTools.vqfInitialSettings()),
+    vqfDraft: () => cachedCloneAndFreeze(devToolsCache, devTools.vqfDraft()),
+    setVqfDraft: (draft) => devTools.setVqfDraft(cloneAndFreeze(draft)),
+    vqfEmptyParam: () => devTools.vqfEmptyParam(),
+    setVqfEmptyParam: (param) => devTools.setVqfEmptyParam(param),
     queryHidLog: async (filter) => cloneAndFreeze(await devTools.queryHidLog(cloneAndFreeze(filter))),
     exportHidLogRecent: async (path) => cloneAndFreeze(await devTools.exportHidLogRecent(path)),
     startHidLogRecording: (path) => devTools.startHidLogRecording(path),
@@ -1029,6 +1316,14 @@ export function createPluginHostDevTools(
     exportVqfPreset: (path) => devTools.exportVqfPreset(path),
     exportVqfZip: (path) => devTools.exportVqfZip(path),
   });
+}
+
+/** Builds the desktop-only `host.devtools` gateway gated to Tier A official extensions. */
+export function createPluginHostDevTools(
+  devTools: DevToolsController,
+  developerMode: () => boolean,
+): PluginHostDevTools {
+  const frozenController = createFrozenDevToolsController(devTools);
 
   return Object.freeze<PluginHostDevTools>({
     developerMode: () => {
@@ -1164,6 +1459,31 @@ export function nshExtensionActivations(): readonly NshExtensionActivation[] {
   return activationResultsSignal();
 }
 
+/** Reactive flag indicating whether no host extension lifecycle transition is in flight. */
+export function hostExtensionsReady(): boolean {
+  return inFlightLifecycleCountSignal() === 0;
+}
+
+/** Returns whether a plugin registration was created by an active built-in official fallback. */
+export function isBuiltinFallbackRegistration(entry: object): boolean {
+  return registrationMeta.get(entry)?.builtinFallback === true;
+}
+
+/** Resolves the winning visible Devices workspace tab for `value`, preferring external overrides over built-in fallbacks. */
+export function findVisibleDevicesWorkspaceTab(
+  value: string,
+  opts?: { readonly showDevTools?: boolean },
+): PluginDevicesWorkspaceTab | undefined {
+  let fallback: PluginDevicesWorkspaceTab | undefined;
+  for (const tab of devicesWorkspaceTabsSignal()) {
+    if (tab.value !== value) continue;
+    if (!isPluginTabVisible(tab, opts)) continue;
+    if (!isBuiltinFallbackRegistration(tab)) return tab;
+    if (!fallback) fallback = tab;
+  }
+  return fallback;
+}
+
 /** Returns the active slot/cleanup scope for `pluginId`, or `null` if none is tracked. */
 export function getPluginActivationScope(pluginId: string): PluginActivationScope | null {
   const scope = pluginScopes.get(pluginId);
@@ -1279,19 +1599,25 @@ export function registerDevicesWorkspaceTab(tab: PluginDevicesWorkspaceTab): () 
     );
   }
   const nextRestoredPhase = isRestoredInstallPhase(stored.pluginId);
+  const nextBuiltinFallback = syncStampContext?.builtinFallback === true;
   for (const existing of devicesWorkspaceTabsSignal()) {
     if (existing.value !== stored.value) continue;
+    const existingMeta = registrationMeta.get(existing);
+    const existingBuiltinFallback = existingMeta?.builtinFallback === true;
     if (existing.pluginId !== stored.pluginId) {
+      if (existingBuiltinFallback !== nextBuiltinFallback) {
+        continue;
+      }
       throw new Error(
         `Devices workspace tab value "${stored.value}" is already owned by "${existing.pluginId}" (cannot register from "${stored.pluginId}").`,
       );
     }
     if (existing.id === stored.id) continue;
-    const existingMeta = registrationMeta.get(existing);
-    const sameActiveGeneration = activeInstallPreSeq === null
-      || (existingMeta !== undefined
-        && existingMeta.seq > activeInstallPreSeq
-        && existingMeta.restoredPhase === nextRestoredPhase);
+    const sameActiveGeneration = existingBuiltinFallback === nextBuiltinFallback
+      && (activeInstallPreSeq === null
+        || (existingMeta !== undefined
+          && existingMeta.seq > activeInstallPreSeq
+          && existingMeta.restoredPhase === nextRestoredPhase));
     if (sameActiveGeneration) {
       throw new Error(
         `Devices workspace tab value "${stored.value}" is already registered by "${stored.pluginId}" under id "${existing.id}" (cannot register duplicate id "${stored.id}").`,
@@ -1302,6 +1628,10 @@ export function registerDevicesWorkspaceTab(tab: PluginDevicesWorkspaceTab): () 
   registrationMeta.set(stored, {
     seq: ++registrationSeq,
     restoredPhase: nextRestoredPhase,
+    builtinFallback: nextBuiltinFallback,
+    externalHosted: syncStampContext?.externalHosted === true,
+    activationEpoch: syncStampContext?.activationEpoch ?? currentActivationEpoch,
+    runtimeEpoch: syncStampContext?.runtimeEpoch ?? runtimeEpoch,
   });
   devicesWorkspaceTabsSignal.update((list) => upsertById(list, stored));
   getOrCreateScope(stored.pluginId).devicesWorkspaceTabIds.add(stored.id);
@@ -1346,21 +1676,32 @@ export function registerQuickCommand(command: PluginQuickCommand): () => void {
 
 export function unregisterPluginPanel(id: string): void {
   recordFailedPreActiveOwners();
+  const shouldKeep = <T extends { readonly id: string; readonly pluginId: string }>(entry: T) => {
+    if (entry.id !== id) return true;
+    if (
+      yieldingBuiltinScope !== null
+      && entry.pluginId === yieldingBuiltinScope.pluginId
+      && (registrationMeta.get(entry)?.seq ?? 0) > yieldingBuiltinScope.maxSeq
+    ) {
+      return true;
+    }
+    return false;
+  };
   const touchedOwners = new Set<string>();
   for (const list of allSlotLists()) {
     for (const entry of list) {
-      if (entry.id === id) touchedOwners.add(entry.pluginId);
+      if (!shouldKeep(entry)) touchedOwners.add(entry.pluginId);
     }
   }
 
-  donglePanelsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  trackerPanelsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  settingsPanelsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  navPagesSignal.update((list) => list.filter((entry) => entry.id !== id));
-  devicesWorkspaceTabsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  receiverMenuActionsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  trackerMenuActionsSignal.update((list) => list.filter((entry) => entry.id !== id));
-  quickCommandsSignal.update((list) => list.filter((entry) => entry.id !== id));
+  donglePanelsSignal.update((list) => list.filter(shouldKeep));
+  trackerPanelsSignal.update((list) => list.filter(shouldKeep));
+  settingsPanelsSignal.update((list) => list.filter(shouldKeep));
+  navPagesSignal.update((list) => list.filter(shouldKeep));
+  devicesWorkspaceTabsSignal.update((list) => list.filter(shouldKeep));
+  receiverMenuActionsSignal.update((list) => list.filter(shouldKeep));
+  trackerMenuActionsSignal.update((list) => list.filter(shouldKeep));
+  quickCommandsSignal.update((list) => list.filter(shouldKeep));
 
   for (const owner of touchedOwners) {
     syncScopeSlots(owner);
@@ -1538,218 +1879,814 @@ function pruneOwnerCleanupsByMeta(
   runCallbacksSafely(toRun);
 }
 
+function beginLifecycleTransition(expectedEpoch: number): () => void {
+  if (expectedEpoch !== runtimeEpoch) {
+    return () => {};
+  }
+  inFlightLifecycleCountSignal.update((count) => count + 1);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    if (expectedEpoch === runtimeEpoch) {
+      inFlightLifecycleCountSignal.update((count) => Math.max(0, count - 1));
+    }
+  };
+}
+
+function assertLifecycleEpoch(opEpoch: number): void {
+  if (runtimeEpoch !== opEpoch) {
+    throw new Error(STALE_LIFECYCLE_ERROR);
+  }
+}
+
+function attachLiveSnapshotSubscription(
+  sub: LiveSnapshotSubscription,
+  store: EngineStore | null,
+): void {
+  sub.currentUnsubscribe?.();
+  sub.currentUnsubscribe = null;
+  if (!sub.active || !store) return;
+  const ctrl = store.deviceMgmt;
+  if (!ctrl) {
+    try {
+      sub.listener(undefined);
+    } catch {
+      // Ignore listener error when device management is unavailable.
+    }
+    return;
+  }
+  sub.currentUnsubscribe = ctrl.subscribeSnapshot((snap) => {
+    if (!sub.active) return;
+    sub.listener(cachedCloneAndFreeze(sub.snapshotCache, snap));
+  });
+}
+
+function setActiveHostContext(next: ActiveHostContext | null): void {
+  activeHostContext = next;
+  activeHostContextSignal.set(next);
+  for (const sub of Array.from(liveSnapshotSubscriptions)) {
+    attachLiveSnapshotSubscription(sub, next?.store ?? null);
+  }
+}
+
+function isExternalRegistrationAllowed(expectedEpoch: number): boolean {
+  if (activeHostContext === null) return false;
+  if (expectedEpoch === runtimeEpoch) return true;
+  return activeInstallRuntimeEpoch !== null && activeInstallRuntimeEpoch === runtimeEpoch;
+}
+
+function createExternalHostApi(
+  expectedEpoch: number,
+  fallbackPlatform: PluginHostPlatform,
+  fallbackUi: PluginUiKit,
+): DangoFbtPluginApi {
+  const requireActiveDevices = (): PluginHostDevices => {
+    const ctx = activeHostContext;
+    if (!ctx) {
+      throw new Error("Host extension runtime is not active.");
+    }
+    return ctx.hostDevices;
+  };
+
+  const requireActiveDevToolsController = (): PluginDevToolsController => {
+    const ctrl = activeHostContext?.devToolsController;
+    if (!ctrl) {
+      throw new Error("DevTools controller is unavailable in this session.");
+    }
+    return ctrl;
+  };
+
+  const liveStore: PluginHostStore = Object.freeze({
+    locale: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.locale() ?? "";
+    },
+    themeId: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.themeId() ?? "";
+    },
+    t: (key: string, args?: PluginFluentArgs) => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.t(key, args) ?? key;
+    },
+    dongles: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.dongles() ?? [];
+    },
+    trackerKeys: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.trackerKeys() ?? [];
+    },
+    tracker: (key: PluginTrackerKey | PluginTrackerKeyId) => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.tracker(key);
+    },
+    trackingPaused: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostStore.trackingPaused() ?? false;
+    },
+  });
+
+  const liveI18n: PluginHostI18n = Object.freeze({
+    locale: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostI18n.locale() ?? "";
+    },
+    t: (key: string, args?: PluginFluentArgs) => {
+      recordFailedPreActiveOwners();
+      const ctx = activeHostContextSignal();
+      if (ctx) return ctx.hostI18n.t(key, args);
+      return translateFromPluginCatalogs("en", key, args) ?? key;
+    },
+    registerCatalog: (pluginId: string, bundles: PluginI18nCatalog) => {
+      recordFailedPreActiveOwners();
+      if (!isExternalRegistrationAllowed(expectedEpoch)) return () => {};
+      return withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () =>
+        registerPluginI18nCatalog(pluginId, bundles),
+      );
+    },
+  });
+
+  const liveCalibration: PluginHostCalibration = Object.freeze({
+    active: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.calibration.active() ?? null;
+    },
+    start: (target: FrozenTrackerTarget, kind: SensorCalibrationKind) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().calibration.start(target, kind);
+    },
+    poll: (sessionId: number) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().calibration.poll(sessionId);
+    },
+    stopObservation: (sessionId: number) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().calibration.stopObservation(sessionId);
+    },
+  });
+
+  const liveDevices: PluginHostDevices = Object.freeze({
+    snapshot: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.snapshot();
+    },
+    busy: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.busy() ?? false;
+    },
+    inspect: () => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().inspect();
+    },
+    executeReceiverAction: (
+      serial: string,
+      action: ReceiverAction,
+      opts?: PluginDeviceCallOptions,
+    ) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().executeReceiverAction(serial, action, opts);
+    },
+    executeTrackerAction: (
+      target: FrozenTrackerTarget,
+      action: TrackerAction,
+      opts?: PluginDeviceCallOptions,
+    ) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().executeTrackerAction(target, action, opts);
+    },
+    executeBatchTrackerActions: (
+      targets: readonly FrozenTrackerTarget[],
+      action: TrackerAction,
+      opts?: PluginDeviceCallOptions,
+    ) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().executeBatchTrackerActions(targets, action, opts);
+    },
+    invokeCustom: (
+      target: PluginCustomCommandTarget,
+      req: PluginCustomCommandRequest,
+      opts?: PluginDeviceCallOptions,
+    ) => {
+      recordFailedPreActiveOwners();
+      return requireActiveDevices().invokeCustom(target, req, opts);
+    },
+    calibration: liveCalibration,
+    pendingCalibrationTarget: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.pendingCalibrationTarget() ?? null;
+    },
+    consumePendingCalibrationTarget: () => {
+      recordFailedPreActiveOwners();
+      activeHostContext?.hostDevices.consumePendingCalibrationTarget();
+    },
+    trackerDisplayName: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.trackerDisplayName(persistentId) ?? persistentId;
+    },
+    trackerKey: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.trackerKey(persistentId) ?? null;
+    },
+    trackerVelocity: (persistentId: string) => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevices.trackerVelocity(persistentId) ?? 0;
+    },
+    get onCalibrationPoseSnapshot() {
+      const ctx = activeHostContextSignal();
+      if (!ctx?.hostDevices.onCalibrationPoseSnapshot) return undefined;
+      return (session: CalibrationSessionSnapshot) => {
+        recordFailedPreActiveOwners();
+        activeHostContext?.hostDevices.onCalibrationPoseSnapshot?.(session);
+      };
+    },
+    get readDirectTcalDump() {
+      const ctx = activeHostContextSignal();
+      if (!ctx?.hostDevices.readDirectTcalDump) return undefined;
+      return async (target: FrozenTrackerTarget) => {
+        recordFailedPreActiveOwners();
+        const fn = activeHostContext?.hostDevices.readDirectTcalDump;
+        if (!fn) {
+          throw new Error("Direct T-Cal dump is unavailable in this session.");
+        }
+        return await fn(target);
+      };
+    },
+    onSnapshot: (
+      pluginId: string,
+      listener: (snapshot: DeviceManagementSnapshot | undefined) => void,
+    ): (() => void) => {
+      recordFailedPreActiveOwners();
+      if (!isExternalRegistrationAllowed(expectedEpoch)) return () => {};
+      const sub: LiveSnapshotSubscription = {
+        pluginId,
+        listener,
+        snapshotCache: new WeakMap(),
+        active: true,
+        currentUnsubscribe: null,
+      };
+      liveSnapshotSubscriptions.add(sub);
+      let unregisterCleanup: (() => void) | null = null;
+      const teardown = () => {
+        if (!sub.active) return;
+        sub.active = false;
+        sub.currentUnsubscribe?.();
+        sub.currentUnsubscribe = null;
+        liveSnapshotSubscriptions.delete(sub);
+        unregisterCleanup?.();
+        unregisterCleanup = null;
+      };
+      unregisterCleanup = withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () =>
+        registerPluginCleanup(pluginId, teardown),
+      );
+      attachLiveSnapshotSubscription(sub, activeHostContext?.store ?? null);
+      return teardown;
+    },
+  });
+
+  const liveDevToolsController: PluginDevToolsController = Object.freeze<PluginDevToolsController>({
+    hidLog: () => activeHostContextSignal()?.devToolsController?.hidLog() ?? null,
+    rawCaptureSources: () => activeHostContextSignal()?.devToolsController?.rawCaptureSources() ?? [],
+    rawCapture: () => activeHostContextSignal()?.devToolsController?.rawCapture() ?? null,
+    capturePending: () => activeHostContextSignal()?.devToolsController?.capturePending() ?? false,
+    rawCaptureSummary: () => activeHostContextSignal()?.devToolsController?.rawCaptureSummary() ?? null,
+    vqfReplay: () => activeHostContextSignal()?.devToolsController?.vqfReplay() ?? null,
+    vqfLoadPending: () => activeHostContextSignal()?.devToolsController?.vqfLoadPending() ?? false,
+    vqfExporting: () => activeHostContextSignal()?.devToolsController?.vqfExporting() ?? false,
+    chartPoints: () => activeHostContextSignal()?.devToolsController?.chartPoints() ?? [],
+    drift: () => activeHostContextSignal()?.devToolsController?.drift() ?? null,
+    busy: () => activeHostContextSignal()?.devToolsController?.busy() ?? false,
+    error: () => activeHostContextSignal()?.devToolsController?.error() ?? null,
+    rawCaptureStartedAtMs: () => activeHostContextSignal()?.devToolsController?.rawCaptureStartedAtMs() ?? null,
+    rawCaptureEndedAtMs: () => activeHostContextSignal()?.devToolsController?.rawCaptureEndedAtMs() ?? null,
+    vqfInitialSettings: () => activeHostContextSignal()?.devToolsController?.vqfInitialSettings() ?? null,
+    vqfDraft: () => activeHostContextSignal()?.devToolsController?.vqfDraft() ?? null,
+    setVqfDraft: (draft) => activeHostContext?.devToolsController?.setVqfDraft(draft),
+    vqfEmptyParam: () => activeHostContextSignal()?.devToolsController?.vqfEmptyParam() ?? null,
+    setVqfEmptyParam: (param) => activeHostContext?.devToolsController?.setVqfEmptyParam(param),
+    queryHidLog: (filter) => requireActiveDevToolsController().queryHidLog(filter),
+    exportHidLogRecent: (path) => requireActiveDevToolsController().exportHidLogRecent(path),
+    startHidLogRecording: (path) => requireActiveDevToolsController().startHidLogRecording(path),
+    stopHidLogRecording: () => requireActiveDevToolsController().stopHidLogRecording(),
+    listRawCaptureSources: () => requireActiveDevToolsController().listRawCaptureSources(),
+    startRawCapture: (source, target, path) =>
+      requireActiveDevToolsController().startRawCapture(source, target, path),
+    pollRawCapture: () => requireActiveDevToolsController().pollRawCapture(),
+    stopRawCapture: () => requireActiveDevToolsController().stopRawCapture(),
+    loadVqfRecording: (path) => requireActiveDevToolsController().loadVqfRecording(path),
+    pollVqfReplay: () => requireActiveDevToolsController().pollVqfReplay(),
+    selectVqfTrack: (index) => requireActiveDevToolsController().selectVqfTrack(index),
+    updateVqfSettings: (settings) => requireActiveDevToolsController().updateVqfSettings(settings),
+    vqfChartPoints: (maxPoints) => requireActiveDevToolsController().vqfChartPoints(maxPoints),
+    vqfDrift: (...interval) => requireActiveDevToolsController().vqfDrift(...interval),
+    importVqfPreset: (path) => requireActiveDevToolsController().importVqfPreset(path),
+    exportVqfPreset: (path) => requireActiveDevToolsController().exportVqfPreset(path),
+    exportVqfZip: (path) => requireActiveDevToolsController().exportVqfZip(path),
+  });
+
+  const liveDevTools: PluginHostDevTools = Object.freeze({
+    developerMode: () => {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevTools?.developerMode() ?? false;
+    },
+    acquire: (pluginId: string): PluginDevToolsController => {
+      recordFailedPreActiveOwners();
+      if (classifyPluginTier(pluginId) !== "official") {
+        throw new Error(
+          `DevTools access denied for "${pluginId}": requires an active official DangoVR extension.`,
+        );
+      }
+      return liveDevToolsController;
+    },
+  });
+
+  const wrapExternalRegister = <T>(register: (item: T) => () => void) => (item: T): (() => void) => {
+    recordFailedPreActiveOwners();
+    if (!isExternalRegistrationAllowed(expectedEpoch)) return () => {};
+    return withStampContext(false, true, currentActivationEpoch, runtimeEpoch, () => register(item));
+  };
+
+  return {
+    get apiVersion() {
+      recordFailedPreActiveOwners();
+      return PLUGIN_HOST_API_VERSION;
+    },
+    get platform() {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostPlatform ?? fallbackPlatform;
+    },
+    get store() {
+      recordFailedPreActiveOwners();
+      return liveStore;
+    },
+    get ui() {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostUi ?? fallbackUi;
+    },
+    get i18n() {
+      recordFailedPreActiveOwners();
+      return liveI18n;
+    },
+    get devices() {
+      recordFailedPreActiveOwners();
+      return liveDevices;
+    },
+    get devtools() {
+      recordFailedPreActiveOwners();
+      return activeHostContextSignal()?.hostDevTools ? liveDevTools : undefined;
+    },
+    registerDonglePanel: wrapExternalRegister(registerDonglePanel),
+    registerTrackerPanel: wrapExternalRegister(registerTrackerPanel),
+    registerSettingsPanel: wrapExternalRegister(registerSettingsPanel),
+    registerNavPage: wrapExternalRegister(registerNavPage),
+    registerDevicesWorkspaceTab: wrapExternalRegister(registerDevicesWorkspaceTab),
+    registerReceiverMenuAction: wrapExternalRegister(registerReceiverMenuAction),
+    registerTrackerMenuAction: wrapExternalRegister(registerTrackerMenuAction),
+    registerQuickCommand: wrapExternalRegister(registerQuickCommand),
+    unregister: (id: string) => {
+      recordFailedPreActiveOwners();
+      if (!isExternalRegistrationAllowed(expectedEpoch)) return;
+      unregisterPluginPanel(id);
+    },
+  };
+}
+
+function createBuiltinScopedApi(
+  ctx: ActiveHostContext,
+  entry: BuiltinOfficialExtensionEntry,
+  expectedRuntimeEpoch: number,
+  builtinEpoch: number,
+): DangoFbtPluginApi {
+  const isStale = () =>
+    expectedRuntimeEpoch !== runtimeEpoch
+    || builtinOfficialExtensions.get(entry.id) !== entry;
+  const wrapRegister = <T>(register: (item: T) => () => void) => (item: T): (() => void) => {
+    if (isStale()) return () => {};
+    return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () => register(item));
+  };
+  const scopedI18n: PluginHostI18n = Object.freeze({
+    locale: () => ctx.hostI18n.locale(),
+    t: (key: string, args?: PluginFluentArgs) => ctx.hostI18n.t(key, args),
+    registerCatalog: (pluginId: string, bundles: PluginI18nCatalog) => {
+      if (isStale()) return () => {};
+      return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () =>
+        ctx.hostI18n.registerCatalog(pluginId, bundles),
+      );
+    },
+  });
+  const scopedDevices: PluginHostDevices = Object.freeze({
+    ...ctx.hostDevices,
+    onSnapshot: (
+      pluginId: string,
+      listener: (snapshot: DeviceManagementSnapshot | undefined) => void,
+    ) => {
+      if (isStale()) return () => {};
+      return withStampContext(true, false, builtinEpoch, expectedRuntimeEpoch, () =>
+        ctx.hostDevices.onSnapshot(pluginId, listener),
+      );
+    },
+  });
+  return {
+    get apiVersion() {
+      return PLUGIN_HOST_API_VERSION;
+    },
+    get platform() {
+      return ctx.hostPlatform;
+    },
+    get store() {
+      return ctx.hostStore;
+    },
+    get ui() {
+      return ctx.hostUi;
+    },
+    get i18n() {
+      return scopedI18n;
+    },
+    get devices() {
+      return scopedDevices;
+    },
+    ...(ctx.hostDevTools
+      ? {
+          get devtools() {
+            return ctx.hostDevTools;
+          },
+        }
+      : {}),
+    registerDonglePanel: wrapRegister(registerDonglePanel),
+    registerTrackerPanel: wrapRegister(registerTrackerPanel),
+    registerSettingsPanel: wrapRegister(registerSettingsPanel),
+    registerNavPage: wrapRegister(registerNavPage),
+    registerDevicesWorkspaceTab: wrapRegister(registerDevicesWorkspaceTab),
+    registerReceiverMenuAction: wrapRegister(registerReceiverMenuAction),
+    registerTrackerMenuAction: wrapRegister(registerTrackerMenuAction),
+    registerQuickCommand: wrapRegister(registerQuickCommand),
+    unregister: (id: string) => {
+      if (isStale()) return;
+      unregisterPluginPanel(id);
+    },
+  };
+}
+
+async function activateBuiltinOfficialExtension(
+  entry: BuiltinOfficialExtensionEntry,
+  ctx: ActiveHostContext,
+  expectedEpoch: number,
+): Promise<boolean> {
+  if (activeBuiltins.has(entry.id)) {
+    return true;
+  }
+  const builtinEpoch = ++activationEpochSeq;
+  if (expectedEpoch === runtimeEpoch) {
+    currentActivationEpoch = builtinEpoch;
+  }
+  const inFlight: InFlightBuiltinActivation = {
+    pluginId: entry.id,
+    activationEpoch: builtinEpoch,
+    runtimeEpoch: expectedEpoch,
+  };
+  inFlightBuiltins.add(inFlight);
+  const scopedApi = createBuiltinScopedApi(ctx, entry, expectedEpoch, builtinEpoch);
+  try {
+    const maybeDisposer = await withStampContext(true, false, builtinEpoch, expectedEpoch, () =>
+      entry.activate(scopedApi),
+    );
+    const dispose = typeof maybeDisposer === "function" ? maybeDisposer : null;
+    if (expectedEpoch !== runtimeEpoch || builtinOfficialExtensions.get(entry.id) !== entry) {
+      if (dispose) runCallbacksSafely([dispose]);
+      removeOwnerEntriesByActivationEpoch(entry.id, builtinEpoch);
+      return false;
+    }
+    activeBuiltins.set(entry.id, { entry, activationEpoch: builtinEpoch, dispose });
+    return true;
+  } catch {
+    removeOwnerEntriesByActivationEpoch(entry.id, builtinEpoch);
+    return false;
+  } finally {
+    inFlightBuiltins.delete(inFlight);
+  }
+}
+
+function disposeAllExternalHostedRegistrations(): void {
+  const touchedOwners = new Set<string>();
+  const isNotExternal = (entry: object): boolean => registrationMeta.get(entry)?.externalHosted !== true;
+  const collectExternal = <T extends { readonly pluginId: string }>(list: readonly T[]) => {
+    for (const entry of list) {
+      if (!isNotExternal(entry)) touchedOwners.add(entry.pluginId);
+    }
+  };
+  for (const list of allSlotLists()) collectExternal(list);
+  collectExternal(i18nCatalogsSignal());
+
+  for (const [owner, scope] of Array.from(pluginScopes.entries())) {
+    const callbacks: (() => void)[] = [];
+    for (const [fn, meta] of Array.from(scope.cleanups.entries())) {
+      if (meta.externalHosted) {
+        scope.cleanups.delete(fn);
+        callbacks.push(fn);
+        touchedOwners.add(owner);
+      }
+    }
+    runCallbacksSafely(callbacks);
+  }
+
+  donglePanelsSignal.update((list) => list.filter(isNotExternal));
+  trackerPanelsSignal.update((list) => list.filter(isNotExternal));
+  settingsPanelsSignal.update((list) => list.filter(isNotExternal));
+  navPagesSignal.update((list) => list.filter(isNotExternal));
+  devicesWorkspaceTabsSignal.update((list) => list.filter(isNotExternal));
+  receiverMenuActionsSignal.update((list) => list.filter(isNotExternal));
+  trackerMenuActionsSignal.update((list) => list.filter(isNotExternal));
+  quickCommandsSignal.update((list) => list.filter(isNotExternal));
+  i18nCatalogsSignal.update((list) => list.filter(isNotExternal));
+
+  for (const owner of touchedOwners) {
+    syncScopeSlots(owner);
+  }
+}
+
+function releaseHostExtensionsInternal(): void {
+  const releasedRuntimeEpoch = runtimeEpoch;
+  runtimeEpoch += 1;
+  currentActivationEpoch = ++activationEpochSeq;
+  disposeAllActiveBuiltins();
+  for (const pending of Array.from(inFlightBuiltins)) {
+    if (pending.runtimeEpoch === releasedRuntimeEpoch) {
+      removeOwnerEntriesByActivationEpoch(pending.pluginId, pending.activationEpoch);
+    }
+  }
+  setActiveHostContext(null);
+  activationPromise = null;
+  activatedStore = null;
+  activeInstallPreSeq = null;
+  activeInstallPreActiveIds = null;
+  activeInstallRestoredIds = null;
+  activeInstallRuntimeEpoch = null;
+  yieldingBuiltinScope = null;
+  lifecycleQueue = Promise.resolve();
+  inFlightLifecycleCountSignal.set(0);
+}
+
 /**
  * Activates any NSH extension packages loaded into the runtime and hands them
- * the DangoFBT host API (`2.0`). Safe to call repeatedly; shares one activation promise.
+ * the DangoFBT host API (`2.0`), then activates registered built-in official
+ * extensions that are not already active externally. Safe to call repeatedly;
+ * shares one activation promise per active `store` instance.
  */
 export function activateHostExtensions(
   store: EngineStore,
   options?: ActivateHostExtensionsOptions,
 ): Promise<readonly NshExtensionActivation[]> {
-  activatedStore = store;
-  refreshLoadedNshExtensions();
-  if (activationPromise) {
+  if (activationPromise && activatedStore === store) {
+    if (!options?.skipExternal) {
+      refreshLoadedNshExtensions();
+    }
     return activationPromise;
   }
+  if (activatedStore !== null && activatedStore !== store) {
+    releaseHostExtensionsInternal();
+  }
+  activatedStore = store;
+  if (!options?.skipExternal) {
+    refreshLoadedNshExtensions();
+  }
+  runtimeEpoch += 1;
+  currentActivationEpoch = ++activationEpochSeq;
+  const myEpoch = runtimeEpoch;
+  const endLifecycle = beginLifecycleTransition(myEpoch);
+  const capabilities = getPlatformCapabilities();
+  const hostPlatform = createPluginHostPlatform(capabilities);
   const hostStore = createPluginHostStore(store);
   const hostUi = options?.ui ?? createPluginUiHost({
     renderCalibrationPreview3D: options?.renderCalibrationPreview3D,
   });
   const hostI18n = createPluginHostI18n(store);
-  const hostDevices = createPluginHostDevices(store);
-  const capabilities = getPlatformCapabilities();
+  const hostDevices = createPluginHostDevices(store, options);
+  const devToolsController = capabilities.developerRawTools && store.devTools
+    ? createFrozenDevToolsController(store.devTools)
+    : undefined;
   const hostDevTools = capabilities.developerRawTools && store.devTools
     ? createPluginHostDevTools(store.devTools, options?.developerMode ?? (() => false))
     : undefined;
 
-  const api: DangoFbtPluginApi = {
-    get apiVersion() {
-      recordFailedPreActiveOwners();
-      return PLUGIN_HOST_API_VERSION;
-    },
-    get store() {
-      recordFailedPreActiveOwners();
-      return hostStore;
-    },
-    get ui() {
-      recordFailedPreActiveOwners();
-      return hostUi;
-    },
-    get i18n() {
-      recordFailedPreActiveOwners();
-      return hostI18n;
-    },
-    get devices() {
-      recordFailedPreActiveOwners();
-      return hostDevices;
-    },
-    ...(hostDevTools
-      ? {
-          get devtools() {
-            recordFailedPreActiveOwners();
-            return hostDevTools;
-          },
-        }
-      : {}),
-    get registerDonglePanel() {
-      recordFailedPreActiveOwners();
-      return registerDonglePanel;
-    },
-    get registerTrackerPanel() {
-      recordFailedPreActiveOwners();
-      return registerTrackerPanel;
-    },
-    get registerSettingsPanel() {
-      recordFailedPreActiveOwners();
-      return registerSettingsPanel;
-    },
-    get registerNavPage() {
-      recordFailedPreActiveOwners();
-      return registerNavPage;
-    },
-    get registerDevicesWorkspaceTab() {
-      recordFailedPreActiveOwners();
-      return registerDevicesWorkspaceTab;
-    },
-    get registerReceiverMenuAction() {
-      recordFailedPreActiveOwners();
-      return registerReceiverMenuAction;
-    },
-    get registerTrackerMenuAction() {
-      recordFailedPreActiveOwners();
-      return registerTrackerMenuAction;
-    },
-    get registerQuickCommand() {
-      recordFailedPreActiveOwners();
-      return registerQuickCommand;
-    },
-    get unregister() {
-      recordFailedPreActiveOwners();
-      return unregisterPluginPanel;
-    },
+  const ctx: ActiveHostContext = {
+    store,
+    hostPlatform,
+    hostStore,
+    hostUi,
+    hostI18n,
+    hostDevices,
+    hostDevTools,
+    devToolsController,
   };
+  setActiveHostContext(ctx);
+
+  const externalApi = createExternalHostApi(myEpoch, hostPlatform, hostUi);
   activationPromise = (async () => {
     try {
-      const raw = await activeExtensionsRuntime.activate(api);
-      const normalized: NshExtensionActivation[] = raw.map((item) => ({
-        id: item.id,
-        ok: item.ok,
-        error: item.ok ? undefined : formatActivationError(item.error),
-      }));
-      for (const entry of normalized) {
-        if (!entry.ok) unregisterPluginByOwner(entry.id);
+      let externalResults: NshExtensionActivation[] = [];
+      if (!options?.skipExternal) {
+        try {
+          const raw = await activeExtensionsRuntime.activate(externalApi);
+          if (myEpoch !== runtimeEpoch) return [];
+          externalResults = raw.map((item) => ({
+            id: item.id,
+            ok: item.ok,
+            error: item.ok ? undefined : formatActivationError(item.error),
+          }));
+          for (const entry of externalResults) {
+            if (!entry.ok) unregisterPluginByOwner(entry.id);
+          }
+          activationResultsSignal.set(externalResults);
+        } catch (error) {
+          if (myEpoch !== runtimeEpoch) return [];
+          externalResults = [
+            { id: "nsh-extensions", ok: false, error: formatActivationError(error) },
+          ];
+          activationResultsSignal.set(externalResults);
+        }
       }
-      activationResultsSignal.set(normalized);
-      refreshLoadedNshExtensions();
-      return normalized;
-    } catch (error) {
-      const fallback: NshExtensionActivation[] = [
-        { id: "nsh-extensions", ok: false, error: formatActivationError(error) },
-      ];
-      activationResultsSignal.set(fallback);
-      return fallback;
+
+      if (myEpoch !== runtimeEpoch) return [];
+      const installed = options?.skipExternal ? [] : refreshLoadedNshExtensions();
+      const activeExternalIds = new Set(
+        installed
+          .filter((ext) => ext.state === "running" || ext.state === "trial")
+          .map((ext) => ext.id),
+      );
+
+      for (const entry of Array.from(builtinOfficialExtensions.values())) {
+        if (myEpoch !== runtimeEpoch) return [];
+        if (activeExternalIds.has(entry.id)) continue;
+        await activateBuiltinOfficialExtension(entry, ctx, myEpoch);
+      }
+
+      return externalResults;
+    } finally {
+      endLifecycle();
     }
   })();
   return activationPromise;
 }
 
 /**
+ * Releases host extension activation state when the matching `store` unmounts
+ * (used by test harnesses that inject a mock `AppProps.bridge`).
+ */
+export function releaseHostExtensionsForStore(store: EngineStore): void {
+  if (activatedStore !== store) return;
+  releaseHostExtensionsInternal();
+}
+
+/**
  * Hot-installs or hot-upgrades a signed `.nshpkg` extension package via NSH `0.11.1`
  * without restarting the app. Ensures `activateHostExtensions()` has run first,
- * prunes stale pre-upgrade slots if an old version omitted cleanup, and rolls back
- * partial registrations when activation fails.
+ * yields any built-in official fallback for `raw.id`, prunes stale pre-upgrade slots
+ * if an old version omitted cleanup, and rolls back / restores built-in fallbacks
+ * when activation fails.
  */
 export async function installHostExtension(
   bytes: Uint8Array,
   store?: EngineStore,
 ): Promise<NshExtensionActivation> {
+  let opEpoch: number;
+  let initPromise: Promise<readonly NshExtensionActivation[]>;
   if (!activationPromise) {
     const resolvedStore = store ?? activatedStore;
     if (!resolvedStore) {
       throw new Error("Host extensions must be activated before installing an extension.");
     }
-    await activateHostExtensions(resolvedStore);
+    initPromise = activateHostExtensions(resolvedStore);
+    opEpoch = runtimeEpoch;
   } else {
-    await activationPromise;
+    opEpoch = runtimeEpoch;
+    initPromise = activationPromise;
   }
 
-  return enqueueLifecycle(async () => {
-    const preInstallSeq = registrationSeq;
-    const preRefs = captureOwnerRefsSnapshot();
-    const preActiveIds = new Set(
-      safeListExtensions()
-        .filter((ext) => ext.state === "running" || ext.state === "trial")
-        .map((ext) => ext.id),
-    );
-    const restoredIds = new Set<string>();
-    activeInstallPreSeq = preInstallSeq;
-    activeInstallPreActiveIds = preActiveIds;
-    activeInstallRestoredIds = restoredIds;
-    let raw: ExtensionActivation;
-    try {
-      raw = await activeExtensionsRuntime.install(bytes);
-    } catch (error) {
-      refreshLoadedNshExtensions();
-      throw error;
-    } finally {
-      activeInstallPreSeq = null;
-      activeInstallPreActiveIds = null;
-      activeInstallRestoredIds = null;
-    }
+  const endLifecycle = beginLifecycleTransition(opEpoch);
+  try {
+    await initPromise;
+    assertLifecycleEpoch(opEpoch);
 
-    if (raw.ok) {
-      // Retain only registrations from the newly activated generation (seq > preInstallSeq),
-      // pruning any stale pre-upgrade slots/cleanups if the previous version omitted a disposer.
-      filterOwnerSlotsByMeta(raw.id, (meta) => (meta?.seq ?? 0) > preInstallSeq);
-      pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq);
-      syncScopeSlots(raw.id);
-      const activation: NshExtensionActivation = { id: raw.id, ok: true };
-      upsertActivationResult(activation);
-      refreshLoadedNshExtensions();
-      return activation;
-    }
-
-    const afterList = refreshLoadedNshExtensions();
-    const stillActive = afterList.some(
-      (ext) => ext.id === raw.id && (ext.state === "running" || ext.state === "trial"),
-    );
-    const sawRestoredInvocation = restoredIds.has(raw.id);
-
-    if (!stillActive) {
-      unregisterPluginByOwner(raw.id);
-      upsertActivationResult({
-        id: raw.id,
-        ok: false,
-        error: formatActivationError(raw.error),
-      });
-    } else if (sawRestoredInvocation || ownerHasActivitySince(raw.id, preInstallSeq, preRefs)) {
-      // Failed upgrade where NSH disposed the prior generation, ran the failing candidate,
-      // and then re-activated the previous generation (`restoredPhase === true`).
-      // Retain ONLY the live restored generation — never resurrect disposed pre-install
-      // closures, never let a failing candidate's slots survive, and prune obsolete
-      // pre-upgrade slots even when the restored run registered zero panels.
-      filterOwnerSlotsByMeta(
-        raw.id,
-        (meta) => meta !== undefined && meta.seq > preInstallSeq && meta.restoredPhase,
+    return await enqueueLifecycle(async () => {
+      assertLifecycleEpoch(opEpoch);
+      const preInstallSeq = registrationSeq;
+      const preRefs = captureOwnerRefsSnapshot();
+      const preActiveIds = new Set(
+        safeListExtensions()
+          .filter((ext) => ext.state === "running" || ext.state === "trial")
+          .map((ext) => ext.id),
       );
-      pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq && meta.restoredPhase);
-      syncScopeSlots(raw.id);
-      // The previous generation is confirmed restored and active again; clear any
-      // earlier failed activation status (e.g. from a prior failed uninstall).
-      upsertActivationResult({ id: raw.id, ok: true });
-    }
-    // Otherwise NSH rejected the replacement before disposing or running anything (e.g.
-    // module import/export validation failed with `kept_previous = true`): leave the
-    // untouched working generation intact.
+      const restoredIds = new Set<string>();
+      activeInstallPreSeq = preInstallSeq;
+      activeInstallPreActiveIds = preActiveIds;
+      activeInstallRestoredIds = restoredIds;
+      activeInstallRuntimeEpoch = opEpoch;
+      let raw: ExtensionActivation;
+      try {
+        raw = await activeExtensionsRuntime.install(bytes);
+      } catch (error) {
+        assertLifecycleEpoch(opEpoch);
+        refreshLoadedNshExtensions();
+        throw error;
+      } finally {
+        if (activeInstallRuntimeEpoch === opEpoch) {
+          activeInstallPreSeq = null;
+          activeInstallPreActiveIds = null;
+          activeInstallRestoredIds = null;
+          activeInstallRuntimeEpoch = null;
+        }
+      }
+      assertLifecycleEpoch(opEpoch);
 
-    throw toActivationError(raw.error, raw.id);
-  });
+      if (raw.ok) {
+        const yieldedBuiltin = activeBuiltins.get(raw.id);
+        if (yieldedBuiltin) {
+          activeBuiltins.delete(raw.id);
+          if (yieldedBuiltin.dispose) {
+            yieldingBuiltinScope = { pluginId: raw.id, maxSeq: preInstallSeq };
+            try {
+              runCallbacksSafely([yieldedBuiltin.dispose]);
+            } finally {
+              yieldingBuiltinScope = null;
+            }
+          }
+        }
+        // Retain only registrations from the newly activated generation (seq > preInstallSeq),
+        // pruning any stale pre-upgrade slots/cleanups if the previous version omitted a disposer.
+        filterOwnerSlotsByMeta(raw.id, (meta) => (meta?.seq ?? 0) > preInstallSeq);
+        pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq);
+        syncScopeSlots(raw.id);
+        const activation: NshExtensionActivation = { id: raw.id, ok: true };
+        upsertActivationResult(activation);
+        refreshLoadedNshExtensions();
+        return activation;
+      }
+
+      const afterList = refreshLoadedNshExtensions();
+      const stillActive = afterList.some(
+        (ext) => ext.id === raw.id && (ext.state === "running" || ext.state === "trial"),
+      );
+      const sawRestoredInvocation = restoredIds.has(raw.id);
+
+      if (!stillActive) {
+        disposeActiveBuiltin(raw.id);
+        unregisterPluginByOwner(raw.id);
+        upsertActivationResult({
+          id: raw.id,
+          ok: false,
+          error: formatActivationError(raw.error),
+        });
+        const builtinEntry = builtinOfficialExtensions.get(raw.id);
+        if (builtinEntry && activeHostContext) {
+          await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
+          assertLifecycleEpoch(opEpoch);
+        }
+      } else if (sawRestoredInvocation || ownerHasActivitySince(raw.id, preInstallSeq, preRefs)) {
+        const yieldedBuiltin = activeBuiltins.get(raw.id);
+        if (yieldedBuiltin) {
+          activeBuiltins.delete(raw.id);
+          if (yieldedBuiltin.dispose) {
+            yieldingBuiltinScope = { pluginId: raw.id, maxSeq: preInstallSeq };
+            try {
+              runCallbacksSafely([yieldedBuiltin.dispose]);
+            } finally {
+              yieldingBuiltinScope = null;
+            }
+          }
+        }
+        // Failed upgrade where NSH disposed the prior generation, ran the failing candidate,
+        // and then re-activated the previous generation (`restoredPhase === true`).
+        // Retain ONLY the live restored generation — never resurrect disposed pre-install
+        // closures, never let a failing candidate's slots survive, and prune obsolete
+        // pre-upgrade slots even when the restored run registered zero panels.
+        filterOwnerSlotsByMeta(
+          raw.id,
+          (meta) => meta !== undefined && meta.seq > preInstallSeq && meta.restoredPhase,
+        );
+        pruneOwnerCleanupsByMeta(raw.id, (meta) => meta.seq > preInstallSeq && meta.restoredPhase);
+        syncScopeSlots(raw.id);
+        // The previous generation is confirmed restored and active again; clear any
+        // earlier failed activation status (e.g. from a prior failed uninstall).
+        upsertActivationResult({ id: raw.id, ok: true });
+      }
+      // Otherwise NSH rejected the replacement before disposing or running anything (e.g.
+      // module import/export validation failed with `kept_previous = true`): leave the
+      // untouched working generation intact.
+
+      throw toActivationError(raw.error, raw.id);
+    });
+  } finally {
+    endLifecycle();
+  }
 }
 
 /**
  * Hot-uninstalls an extension via NSH `0.11.1` without restarting the app.
  * Always runs `unregisterPluginByOwner(id)` afterward so even extensions that
- * omit a cleanup disposer leave zero orphan nav pages, panels, or callbacks.
+ * omit a cleanup disposer leave zero orphan nav pages, panels, or callbacks,
+ * and restores any registered built-in official fallback once `id` is removed
+ * from `Extensions.list()`.
  *
  * NSH `0.11.1` runs the plugin's disposer before attempting filesystem removal
  * and does not reactivate the plugin if filesystem removal fails; when `id`
@@ -1758,32 +2695,58 @@ export async function installHostExtension(
  * marks the extension as Failed rather than Running with missing UI.
  */
 export async function uninstallHostExtension(id: string): Promise<void> {
-  if (activationPromise) {
-    await activationPromise;
-  }
-
-  return enqueueLifecycle(async () => {
-    try {
-      await activeExtensionsRuntime.uninstall(id);
-    } catch (error) {
-      const after = refreshLoadedNshExtensions();
-      unregisterPluginByOwner(id);
-      if (after.some((ext) => ext.id === id)) {
-        upsertActivationResult({
-          id,
-          ok: false,
-          error: formatActivationError(error) || `Failed to uninstall extension "${id}".`,
-        });
-      } else {
-        removeActivationResult(id);
-      }
-      throw error;
+  const opEpoch = runtimeEpoch;
+  const pendingActivation = activationPromise;
+  const endLifecycle = beginLifecycleTransition(opEpoch);
+  try {
+    if (pendingActivation) {
+      await pendingActivation;
+      assertLifecycleEpoch(opEpoch);
     }
 
-    unregisterPluginByOwner(id);
-    removeActivationResult(id);
-    refreshLoadedNshExtensions();
-  });
+    await enqueueLifecycle(async () => {
+      assertLifecycleEpoch(opEpoch);
+      try {
+        await activeExtensionsRuntime.uninstall(id);
+      } catch (error) {
+        assertLifecycleEpoch(opEpoch);
+        const after = refreshLoadedNshExtensions();
+        disposeActiveBuiltin(id);
+        unregisterPluginByOwner(id);
+        if (after.some((ext) => ext.id === id)) {
+          upsertActivationResult({
+            id,
+            ok: false,
+            error: formatActivationError(error) || `Failed to uninstall extension "${id}".`,
+          });
+        } else {
+          removeActivationResult(id);
+        }
+        const builtinEntry = builtinOfficialExtensions.get(id);
+        if (builtinEntry && activeHostContext) {
+          await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
+          assertLifecycleEpoch(opEpoch);
+        }
+        throw error;
+      }
+
+      assertLifecycleEpoch(opEpoch);
+      disposeActiveBuiltin(id);
+      unregisterPluginByOwner(id);
+      removeActivationResult(id);
+      const after = refreshLoadedNshExtensions();
+      const hasFunctioningExternal = after.some(
+        (ext) => ext.id === id && (ext.state === "running" || ext.state === "trial"),
+      );
+      const builtinEntry = builtinOfficialExtensions.get(id);
+      if (builtinEntry && activeHostContext && !hasFunctioningExternal) {
+        await activateBuiltinOfficialExtension(builtinEntry, activeHostContext, opEpoch);
+        assertLifecycleEpoch(opEpoch);
+      }
+    });
+  } finally {
+    endLifecycle();
+  }
 }
 
 /** Injects a custom confirmation handler for Tier B/C destructive device actions (unit tests only). */
@@ -1793,17 +2756,14 @@ export function setDeviceActionConfirmForTest(handler: PluginDeviceConfirmHandle
 
 /** Replaces the `nsh/extensions` runtime bridge and resets host activation state (unit tests only). */
 export function setExtensionsRuntimeForTest(runtime: HostExtensionsRuntime | null): void {
+  releaseHostExtensionsInternal();
+  disposeAllExternalHostedRegistrations();
   activeExtensionsRuntime = runtime ?? Extensions;
   deviceActionConfirmHandler = null;
-  activationPromise = null;
-  activatedStore = null;
   lifecycleQueue = Promise.resolve();
   registrationSeq = 0;
   i18nOwnerSeq = 0;
   i18nOwnerOrder.clear();
-  activeInstallPreSeq = null;
-  activeInstallPreActiveIds = null;
-  activeInstallRestoredIds = null;
   officialPluginIds.clear();
   for (const id of DEFAULT_OFFICIAL_PLUGIN_IDS) officialPluginIds.add(id);
   vendorPluginNamespaces.clear();

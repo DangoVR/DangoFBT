@@ -1,13 +1,15 @@
-import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, linkedSignal, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import {
+  donglePluginPanels,
   executePluginMenuAction,
   receiverMenuPluginActions,
   summarizeReceiverCapabilities,
   summarizeTrackerCapabilities,
   trackerMenuPluginActions,
   type PluginDongleContext,
+  type PluginReceiverCapabilitiesSummary,
   type PluginReceiverMenuAction,
   type PluginTrackerContext,
   type PluginTrackerMenuAction,
@@ -24,14 +26,13 @@ import {
   Icon, IconButton, isIconName, Popover, signalLevelIcon, signalLevelTone, Tooltip,
 } from "../../ui";
 import { trackerGlowMotion } from "../../ui/styles";
-import { ChannelPanel } from "./ChannelPanel";
 import {
-  canStartPairing, formatActionError, hasChannelControl, protocolFamilyLabelKey, receiverDisplayName,
+  canStartPairing, formatActionError, protocolFamilyLabelKey, receiverDisplayName,
   receiverMatchesDongleId, supportsWirelessCommand, trackerDisplayName, wirelessCommandTarget,
 } from "./deviceHelpers";
 import { PairingDialog } from "./PairingDialog";
 import { ReceiverBatchCommandsDialog } from "./ReceiverBatchCommandsDialog";
-import { sameTarget } from "./SensorCalibrationGuides";
+import { sameTarget } from "./calibrationHelpers";
 
 export interface DevicesOverviewTabProps {
   controller: DeviceManagementController;
@@ -204,7 +205,6 @@ interface WiredRowProps {
 function WiredRow(props: WiredRowProps) {
   const id = () => wiredId(props.device);
   const platform = getPlatformCapabilities();
-  const managedTracker = () => ("persistentId" in props.device ? props.device : null);
   const hasDetails = () => !!props.summary;
   const direct = () => {
     const device = props.device;
@@ -233,8 +233,23 @@ function WiredRow(props: WiredRowProps) {
   let mounted = true;
   cleanup(() => { mounted = false; });
   const trackerPluginContext = computed<PluginTrackerContext | null>(() => {
-    const managed = managedTracker();
-    return managed ? buildTrackerPluginContext(managed, props.summary, managed.online, props.overview.metadata) : null;
+    const device = props.device;
+    if ("persistentId" in device) {
+      return buildTrackerPluginContext(device, props.summary, device.online, props.overview.metadata);
+    }
+    if ("wiredUsbTracker" in device) {
+      const wired = device.wiredUsbTracker;
+      const info = props.overview.metadata?.trackers[wired.identity];
+      return {
+        key: props.summary ? { slot: props.summary.key.slot, generation: props.summary.key.generation } : null,
+        persistentId: wired.identity,
+        connected: true,
+        manufacturer: info?.manufacturer ?? undefined,
+        model: info?.model?.trim() || undefined,
+        capabilities: summarizeTrackerCapabilities(wired.capabilities),
+      };
+    }
+    return null;
   });
   const matchedPluginActions = computed(() => {
     const ctx = trackerPluginContext();
@@ -583,6 +598,39 @@ interface ReceiverCardProps {
   overview: DevicesOverviewTabProps;
 }
 
+function sameReceiverCaps(
+  a: PluginReceiverCapabilitiesSummary | undefined,
+  b: PluginReceiverCapabilitiesSummary | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.family === b.family
+    && a.remoteForwarded === b.remoteForwarded
+    && a.pairing === b.pairing
+    && a.channelControl === b.channelControl
+    && a.rssiScan === b.rssiScan
+    && a.firmwareUpdate === b.firmwareUpdate;
+}
+
+function sameDonglePluginContext(a: PluginDongleContext, b: PluginDongleContext): boolean {
+  if (a === b) return true;
+  return a.id === b.id
+    && a.connected === b.connected
+    && a.manufacturer === b.manufacturer
+    && a.model === b.model
+    && a.board === b.board
+    && sameReceiverCaps(a.capabilities, b.capabilities);
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
 function ReceiverCard(props: ReceiverCardProps) {
   const rx = () => props.receiver;
   const serial = () => rx().serial;
@@ -591,7 +639,6 @@ function ReceiverCard(props: ReceiverCardProps) {
   const t: Translate = (key, args) => props.overview.t(key, args);
   const pairing = signal(false);
   const batchOpen = signal(false);
-  const channel = signal<boolean | null>(null);
   const more = signal(false);
   const pending = signal<string | null>(null);
   const feedback = signal<{ kind: "error" | "ok"; text: string } | null>(null);
@@ -608,7 +655,49 @@ function ReceiverCard(props: ReceiverCardProps) {
       board: info?.board?.trim() || undefined,
       capabilities: summarizeReceiverCapabilities(current.capabilities),
     };
+  }, { equals: sameDonglePluginContext });
+  const matchedOverviewPluginPanels = computed(() => {
+    const ctx = receiverPluginContext();
+    return donglePluginPanels().filter((panel) => {
+      if (panel.placement !== "overview" && panel.placement !== "both") return false;
+      if (!panel.matches) return true;
+      try {
+        return panel.matches(ctx);
+      } catch {
+        return false;
+      }
+    });
   });
+  const overviewTogglePanels = computed(() =>
+    matchedOverviewPluginPanels().filter((panel) => panel.overviewToggle !== undefined),
+  );
+  const matchedOverviewTogglePanelIds = computed(
+    () => new Set(overviewTogglePanels().map((panel) => panel.id)),
+    { equals: sameStringSet },
+  );
+  let lastOverviewPanelStates: ReadonlyMap<string, boolean> = new Map();
+  const overviewPanelStates = linkedSignal<ReadonlyMap<string, boolean>>(() => {
+    const activeIds = matchedOverviewTogglePanelIds();
+    const next = new Map<string, boolean>();
+    for (const [id, open] of lastOverviewPanelStates.entries()) {
+      if (activeIds.has(id)) next.set(id, open);
+    }
+    lastOverviewPanelStates = next;
+    return next;
+  });
+  const isOverviewPanelOpen = (panelId: string) =>
+    matchedOverviewTogglePanelIds().has(panelId) && overviewPanelStates().get(panelId) === true;
+  const hasMountedOverviewPanel = (panelId: string) =>
+    matchedOverviewTogglePanelIds().has(panelId) && overviewPanelStates().has(panelId);
+  function toggleOverviewPanel(panelId: string) {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+    overviewPanelStates.update((prev) => {
+      const next = new Map(prev);
+      next.set(panelId, prev.get(panelId) !== true);
+      lastOverviewPanelStates = next;
+      return next;
+    });
+  }
   const matchedPluginReceiverActions = computed(() => {
     const ctx = receiverPluginContext();
     return receiverMenuPluginActions().filter((action) => {
@@ -620,7 +709,6 @@ function ReceiverCard(props: ReceiverCardProps) {
       }
     });
   });
-  const hasChannel = () => hasChannelControl(caps()) || caps().rssiScan === "available" || caps().autoChannel === "available";
   const hasBatchCommands = () => Object.values(caps().remoteTrackerCommands).some(Boolean);
   const canUpdate = () => props.overview.onOpenFirmwareFor && caps().firmwareUpdate !== "none";
 
@@ -634,11 +722,6 @@ function ReceiverCard(props: ReceiverCardProps) {
     feedback.set(errors?.length
       ? { kind: "error", text: errors.join("\n") }
       : { kind: "ok", text: t("devices-command-sent", { action: t(labels[action]) }) });
-  }
-
-  function toggleChannel() {
-    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
-    channel.set(!channel());
   }
 
   let mounted = true;
@@ -981,19 +1064,46 @@ function ReceiverCard(props: ReceiverCardProps) {
           <Badge label={t(protocolFamilyLabelKey(caps().family))} />
           <If when={rx().firmwareVersion}><CardDescription>{rx().firmwareVersion}</CardDescription></If>
           <CardDescription>{t("devices-online-count", { count: props.paired.filter(awake).length })}</CardDescription>
-          <If when={!channel() && rx().channel.currentChannel != null}>
-            <Badge label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
+          <If when={!isOverviewPanelOpen("dev.dangovr.slimenrf.channel") && rx().channel.currentChannel != null}>
+            <Badge testID={`devices-channel-badge-${serial()}`} label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
           </If>
         </View>
       </CardHeader>
-      <If when={(rx().online && (canStartPairing(caps()) || hasChannel() || hasBatchCommands())) || canUpdate()}>
+      <If when={(rx().online && (canStartPairing(caps()) || hasBatchCommands())) || canUpdate() || overviewTogglePanels().length > 0}>
         <View class={actions}>
           <If when={rx().online && canStartPairing(caps())}>
             <Button class={touch} variant="primary" icon="plus" testID={`devices-pair-${serial()}`} label={t("devices-pair")} onPress={() => pairing.set(true)} />
           </If>
-          <If when={rx().online && hasChannel()}>
-            <Button class={touch} icon="radio" testID={`devices-channel-${serial()}`} label={t("devices-channel-manage")} expanded={channel() === true} onPress={toggleChannel} />
-          </If>
+          <Each of={overviewTogglePanels()} key={(panel) => panel.id}>
+            {(panel) => (
+              <ErrorBoundary
+                fallback={(error) => (
+                  <Text class="text-(length:--type-xs) text-destructive">
+                    {t("settings-plugins-panel_error", { error: String(error) })}
+                  </Text>
+                )}
+              >
+                {() => {
+                  const entry = panel();
+                  const toggle = entry.overviewToggle!;
+                  const ctx = receiverPluginContext();
+                  const label = typeof toggle.label === "function" ? toggle.label() : toggle.label;
+                  const icon = toggle.icon && isIconName(toggle.icon) ? toggle.icon : undefined;
+                  const testID = toggle.testID ? toggle.testID(ctx) : `devices-plugin-toggle-${entry.id}-${serial()}`;
+                  return (
+                    <Button
+                      class={touch}
+                      icon={icon}
+                      testID={testID}
+                      label={label}
+                      expanded={isOverviewPanelOpen(entry.id)}
+                      onPress={() => toggleOverviewPanel(entry.id)}
+                    />
+                  );
+                }}
+              </ErrorBoundary>
+            )}
+          </Each>
           <If when={rx().online && hasBatchCommands()}>
             <Button class={touch} icon="terminal" testID={`devices-batch-commands-${serial()}`} label={t("devices-batch-commands")} onPress={() => batchOpen.set(true)} />
           </If>
@@ -1021,11 +1131,42 @@ function ReceiverCard(props: ReceiverCardProps) {
       <If when={rx().online}>
         <If when={caps().pairing === "physicalButtonOnly"}><CardDescription>{t("devices-pair-physical")}</CardDescription></If>
         <If when={caps().pairing === "clearOnlyV3"}><CardDescription>{t("devices-pair-clear-only")}</CardDescription></If>
-        <If when={channel() !== null && hasChannel()}>
-          <View class={channel() ? undefined : "hidden"}>
-            <ChannelPanel receiver={rx()} controller={props.overview.controller} t={t} />
-          </View>
-        </If>
+      </If>
+      <If when={matchedOverviewPluginPanels().length > 0}>
+        <Each of={matchedOverviewPluginPanels()} key={(panel) => panel.id}>
+          {(panel) => {
+            const isToggled = () => panel().overviewToggle !== undefined;
+            const shouldMount = () => !isToggled() || hasMountedOverviewPanel(panel().id);
+            const isOpen = () => !isToggled() || isOverviewPanelOpen(panel().id);
+            return (
+              <If when={shouldMount()}>
+                <View
+                  testID={`devices-plugin-overview-panel-${panel().id}-${serial()}`}
+                  class={isOpen() ? undefined : "hidden"}
+                >
+                  <ErrorBoundary
+                    fallback={(error, reset) => (
+                      <View class="gap-2">
+                        <Text class="text-(length:--type-xs) text-destructive">
+                          {t("settings-plugins-panel_error", { error: String(error) })}
+                        </Text>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          class="self-start"
+                          label={t("settings-plugins-panel_retry")}
+                          onPress={reset}
+                        />
+                      </View>
+                    )}
+                  >
+                    {() => panel().render(receiverPluginContext())}
+                  </ErrorBoundary>
+                </View>
+              </If>
+            );
+          }}
+        </Each>
       </If>
       <If when={pairing()}>
         <PairingDialog receiver={rx()} controller={props.overview.controller} t={t} metadata={props.overview.metadata}

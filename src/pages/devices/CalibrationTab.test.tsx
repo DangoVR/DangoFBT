@@ -1,16 +1,52 @@
 import { cleanup, effect, host, mount, nativeModule, signal, Storage, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type * as Test from "nsh/test";
+import activateSlimeNrfManager, {
+  analyzeThermalDump,
+  createCalibrationWorkspaceState,
+  formatAxisBounds,
+  parseThermalDumpText,
+  PLUGIN_ID as SLIMENRF_PLUGIN_ID,
+  rememberCalibrationPoses,
+  renderThermalAxisPreviewSvg,
+  renderThermalDumpSvg,
+  SlimeNrfCalibrationTab,
+  ThermalCurveChart,
+} from "../../../extensions/slimenrf-manager/index";
+import { renderCalibrationPreview3D } from "../../app/AppRoutes";
+import type { CalibrationCoverageEvent } from "../../components/Viewport3D";
+import {
+  createPluginHostDevices,
+  createPluginHostI18n,
+  createPluginHostPlatform,
+  createPluginHostStore,
+  devicesWorkspacePluginTabs,
+  donglePluginPanels,
+  PLUGIN_HOST_API_VERSION,
+  receiverMenuPluginActions,
+  registerDevicesWorkspaceTab,
+  registerDonglePanel,
+  registerNavPage,
+  registerQuickCommand,
+  registerReceiverMenuAction,
+  registerSettingsPanel,
+  registerTrackerMenuAction,
+  registerTrackerPanel,
+  trackerMenuPluginActions,
+  unregisterPluginByOwner,
+  unregisterPluginPanel,
+  type DangoFbtPluginApi,
+} from "../../lib/plugins";
+import { createPluginUiHost, type CalibrationPreview3DProps } from "../../lib/pluginUi";
 import {
   createDeviceManagementController, type CalibrationSessionSnapshot, type CalibrationStage,
   type DeviceManagementBridge, type DeviceManagementSnapshot, type ThermalAxisSnapshot, type TrackerCapabilities,
 } from "../../store/deviceManagement";
-import type { CalibrationCoverageEvent } from "../../components/Viewport3D";
-import type { TrackerSummary, Translate } from "../../store/types";
+import {
+  persistentTrackerId, trackerKeyId, type EngineStore, type TrackerSummary, type Translate,
+} from "../../store";
+import { createTestStore } from "../../test/fixtures/engineStore";
 import { applyDangoFbtTheme } from "../../themes/presets";
-import { CalibrationTab } from "./CalibrationTab";
-import type { CalibrationViewportRenderProps } from "./SensorCalibrationGuides";
-import { createDevicesWorkspaceState, rememberCalibrationPoses } from "./workspaceState";
 
 const usb = { directSerial: { portId: "ttyACM1", portGen: 7, identity: "board" } } as const;
 const dump = "TCAL\r\n0 20 1 2 3\r\n2 25 2 4 6\r\n5 30 3 6 9\r\n";
@@ -53,13 +89,24 @@ function liveTracker(device: typeof chest, slot: number): TrackerSummary {
   };
 }
 
-function CalibrationViewport(props: CalibrationViewportRenderProps) {
+function CalibrationViewport(props: CalibrationPreview3DProps) {
   effect(() => {
     void Storage.setItem("viewport", JSON.stringify({
-      scene: props.scene, trackerKey: props.trackerKey, calibrationGuide: props.calibrationGuide, resetCamera: props.resetCamera,
+      scene: "imu",
+      trackerKey: props.trackerKey,
+      calibrationGuide: {
+        mode: props.mode,
+        sessionKey: props.sessionKey,
+        axis: props.axis,
+        targetTurns: props.targetTurns,
+        firmwareCompletedCount: props.firmwareCompletedCount,
+        active: props.active,
+        resetToken: props.resetToken,
+      },
+      resetCamera: props.resetCamera ?? 0,
     }));
   });
-  cleanup(host.on<CalibrationCoverageEvent>("coverage", (event) => props.onCalibrationCoverage(event)));
+  cleanup(host.on<CalibrationCoverageEvent>("coverage", (event) => props.onCalibrationCoverage?.(event)));
   return <View testID="fixture-viewport" class={props.class} />;
 }
 
@@ -112,14 +159,30 @@ function Fixture() {
   const trackers = signal<readonly TrackerSummary[]>([liveTracker(hip, 17), liveTracker(chest, 42)]);
   const velocities = signal<Record<string, number>>({});
   const magEnabled = signal<boolean | null>(null);
-  const workspace = createDevicesWorkspaceState().calibration;
+  const workspace = createCalibrationWorkspaceState();
   const initialTarget = signal<string | null>(chest.persistentId);
   const visible = signal(true);
+  let publishSnapshot: ((snap: DeviceManagementSnapshot) => void) | null = null;
+  let lastSnapshot: DeviceManagementSnapshot = {
+    trackers: [chest, hip], receivers: [],
+    untrackedDevices: [{ wiredUsbTracker: {
+      ...usb.directSerial, capabilities: capabilities({ directUsb: { portId: usb.directSerial.portId } }),
+    } }],
+  };
   cleanup(host.on<string>("target", id => initialTarget.set(id)));
   cleanup(host.on<boolean>("visible", value => visible.set(value)));
   cleanup(host.on<TrackerSummary[]>("trackers", (rows) => trackers.set(rows)));
   cleanup(host.on<Record<string, number>>("velocities", (next) => velocities.set(next)));
-  cleanup(host.on<boolean>("magEnabled", (enabled) => magEnabled.set(enabled)));
+  cleanup(host.on<boolean>("magEnabled", (enabled) => {
+    magEnabled.set(enabled);
+    lastSnapshot = {
+      ...lastSnapshot,
+      trackers: lastSnapshot.trackers.map((row) =>
+        row.persistentId === chest.persistentId ? { ...row, magEnabled: enabled } : row,
+      ),
+    };
+    publishSnapshot?.(lastSnapshot);
+  }));
   cleanup(host.on<CalibrationStage>("stage", (next) => { stage = next; }));
   cleanup(host.on<boolean>("storageWarning", (next) => { warning = next; }));
   let holdBatchCall: string | undefined;
@@ -142,13 +205,19 @@ function Fixture() {
   }
   const bridge: Partial<DeviceManagementBridge> = {
     onSnapshot(listener) {
-      listener({
-        trackers: [chest, hip], receivers: [],
-        untrackedDevices: [{ wiredUsbTracker: {
-          ...usb.directSerial, capabilities: capabilities({ directUsb: { portId: usb.directSerial.portId } }),
-        } }],
+      publishSnapshot = listener;
+      listener(lastSnapshot);
+      return host.on<DeviceManagementSnapshot>("inventory", (next) => {
+        lastSnapshot = {
+          ...next,
+          trackers: next.trackers.map((row) =>
+            row.persistentId === chest.persistentId && row.magEnabled === undefined && magEnabled() !== null
+              ? { ...row, magEnabled: magEnabled() }
+              : row,
+          ),
+        };
+        listener(lastSnapshot);
       });
-      return host.on<DeviceManagementSnapshot>("inventory", listener);
     },
     async startCalibration(target, kind) {
       if (current?.observing) throw new Error("Busy");
@@ -196,6 +265,65 @@ function Fixture() {
     async exportTcalSvg(text, path) { await record("export", { text, path }); },
   };
   const controller = createDeviceManagementController(bridge as DeviceManagementBridge);
+  const testStore = createTestStore();
+  cleanup(() => testStore.store.dispose());
+  const engineStore: EngineStore = {
+    ...testStore.store,
+    t,
+    deviceMgmt: controller,
+  };
+  const customNames: Readonly<Record<string, string>> = {
+    [chest.persistentId]: "Chest",
+    [hip.persistentId]: "Hip",
+    board: "Board",
+  };
+  const pluginUi = createPluginUiHost({
+    renderCalibrationPreview3D: host.params.nativeViewport
+      ? (previewProps) => renderCalibrationPreview3D(previewProps, {
+          t,
+          windowVisible: () => true,
+          windowForeground: () => true,
+        })
+      : (previewProps) => <CalibrationViewport {...previewProps} />,
+  });
+  const hostBusy = signal(false);
+  cleanup(host.on<boolean>("hostBusy", (value) => hostBusy.set(value)));
+  const baseDevices = createPluginHostDevices(engineStore, {
+    pendingCalibrationTarget: () => initialTarget(),
+    consumePendingCalibrationTarget: () => {
+      void record("consumed", initialTarget());
+      initialTarget.set(null);
+    },
+    trackerDisplayName: (id) => customNames[id] ?? id,
+    trackerKey: (id) => {
+      const match = trackers().find((row) => persistentTrackerId(row) === id);
+      return match ? trackerKeyId(match.key) : null;
+    },
+    trackerVelocity: (id) => velocities()[id] ?? 0,
+    onCalibrationPoseSnapshot: (snapshot) => {
+      void record("poseSnapshot", { sessionId: snapshot.sessionId, stage: snapshot.stage });
+    },
+  });
+  const pluginHost: DangoFbtPluginApi = {
+    apiVersion: PLUGIN_HOST_API_VERSION,
+    platform: createPluginHostPlatform(),
+    store: createPluginHostStore(engineStore),
+    ui: pluginUi,
+    i18n: createPluginHostI18n(engineStore),
+    devices: {
+      ...baseDevices,
+      busy: () => (host.params.ignoreBusy ? false : hostBusy() || controller.busy()),
+    },
+    registerDonglePanel,
+    registerTrackerPanel,
+    registerSettingsPanel,
+    registerNavPage,
+    registerDevicesWorkspaceTab,
+    registerReceiverMenuAction,
+    registerTrackerMenuAction,
+    registerQuickCommand,
+    unregister: unregisterPluginPanel,
+  };
   cleanup(host.on("pollWhileHidden", async () => {
     const result = await controller.pollCalibration(current.sessionId);
     rememberCalibrationPoses(workspace, result);
@@ -206,20 +334,39 @@ function Fixture() {
     void controller.readDirectTcalDump(usb);
   }));
   cleanup(controller.dispose);
+  if (typeof host.params.chartDump === "string") {
+    const analysis = analyzeThermalDump(host.params.chartDump);
+    return (
+      <View class="flex-1 bg-background p-4">
+        <ThermalCurveChart analysis={analysis} ui={pluginUi} t={t} />
+      </View>
+    );
+  }
+  if (host.params.viaActivate) {
+    const dispose = activateSlimeNrfManager(pluginHost);
+    cleanup(() => {
+      dispose();
+      unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
+    });
+    const tab = devicesWorkspacePluginTabs().find(
+      (entry) => entry.pluginId === SLIMENRF_PLUGIN_ID && entry.value === "calibration",
+    );
+    return (
+      <If when={visible()}>
+        {tab ? tab.render() : null}
+      </If>
+    );
+  }
   return (
     <If when={visible()}>
-      <CalibrationTab controller={controller} trackers={trackers()} initialTargetId={initialTarget()} t={t}
-        velocityFor={(id) => velocities()[id] ?? 0}
-        workspaceState={workspace} onInitialTargetConsumed={() => {
-          void record("consumed", initialTarget());
-          initialTarget.set(null);
-        }}
-        renderCalibrationViewport={host.params.nativeViewport ? undefined : CalibrationViewport}
-        metadata={{ trackers: {
-          [chest.persistentId]: { customName: "Chest", hasMag: true, magEnabled: magEnabled() },
-          [hip.persistentId]: { customName: "Hip" }, board: { customName: "Board" },
-        }, dongles: {} }}
-        saveSvgPath={async () => svgPath} />
+      <SlimeNrfCalibrationTab
+        host={pluginHost}
+        workspaceState={workspace}
+        isBusy={host.params.ignoreBusy ? () => false : () => controller.busy()}
+        saveSvgPath={async () => svgPath}
+        analyzeTcalDump={(text) => controller.analyzeTcalDump(text)}
+        exportTcalSvg={(text, path) => controller.exportTcalSvg(text, path)}
+      />
     </If>
   );
 }
@@ -228,8 +375,16 @@ if (host.params.fixture) {
   mount(() => <Window id="main" title="Calibration"><Fixture /></Window>);
 } else {
   const { expect, open, test } = nativeModule<typeof Test>("nsh/test");
-  const launch = (width = 1280, nativeViewport = false) => open("./CalibrationTab.test.tsx", {
-    platform: "linux", width, height: 2200, clock: {}, host: { params: { fixture: true, nativeViewport } },
+  const launch = (
+    width = 1280,
+    nativeViewport = false,
+    extraParams?: Record<string, unknown>,
+  ) => open("./CalibrationTab.test.tsx", {
+    platform: "linux",
+    width,
+    height: 2200,
+    clock: {},
+    host: { params: { fixture: true, nativeViewport, ...extraParams } },
   });
   const sent = (app: Test.App, name: string): unknown[] => JSON.parse(app.storage()[name] ?? "[]");
   const viewport = (app: Test.App) => JSON.parse(app.storage().viewport ?? "null");
@@ -742,7 +897,17 @@ if (host.params.fixture) {
       }
     }
     expect(sent(app, "action")).toEqual([true, false].flatMap((enabled) => settings.map((setting) => ({
-      tracker: { target: chest.target, action: { setTcal: { setting, enabled } } },
+      tracker: {
+        target: chest.target,
+        action: {
+          custom: {
+            namespace: "slimenrf",
+            command: "setTcal",
+            lease: "exclusiveControl",
+            payload: { setting, enabled },
+          },
+        },
+      },
     }))));
     expect(sent(app, "start")).toEqual([]);
   });
@@ -1311,5 +1476,419 @@ if (host.params.fixture) {
     // Starting a new session displays the banner again.
     await app.press("id:cal-zro-start");
     await app.waitFor("id:cal-session");
+  });
+
+  test("slimenrf-manager activate(host) registers calibration tab, channel panel, and SlimeNRF custom commands and disposes cleanly", () => {
+    const testStore = createTestStore();
+    const controller = createDeviceManagementController({
+      onSnapshot(listener: (snapshot: DeviceManagementSnapshot) => void) {
+        listener({ receivers: [], trackers: [chest], untrackedDevices: [] });
+        return () => {};
+      },
+      async executeAction() { return "accepted"; },
+    } as unknown as DeviceManagementBridge);
+    const engineStore: EngineStore = {
+      ...testStore.store,
+      t,
+      deviceMgmt: controller,
+    };
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    try {
+      const dispose = activateSlimeNrfManager(pluginHost);
+      expect(devicesWorkspacePluginTabs().some((tab) => tab.id === `${SLIMENRF_PLUGIN_ID}.calibration` && tab.value === "calibration")).toBe(true);
+      expect(donglePluginPanels().some((panel) => panel.id === `${SLIMENRF_PLUGIN_ID}.channel` && panel.placement === "both")).toBe(true);
+      expect(trackerMenuPluginActions().some((action) => action.id === `${SLIMENRF_PLUGIN_ID}.meow`)).toBe(true);
+      expect(receiverMenuPluginActions().some((action) => action.id === `${SLIMENRF_PLUGIN_ID}.capabilities`)).toBe(true);
+      expect(pluginHost.i18n.t("slimenrf.capabilities.action")).toBe("Inspect SlimeNRF capabilities");
+
+      dispose();
+      expect(devicesWorkspacePluginTabs().some((tab) => tab.pluginId === SLIMENRF_PLUGIN_ID)).toBe(false);
+      expect(donglePluginPanels().some((panel) => panel.pluginId === SLIMENRF_PLUGIN_ID)).toBe(false);
+      expect(trackerMenuPluginActions().some((action) => action.pluginId === SLIMENRF_PLUGIN_ID)).toBe(false);
+      expect(receiverMenuPluginActions().some((action) => action.pluginId === SLIMENRF_PLUGIN_ID)).toBe(false);
+      expect(pluginHost.i18n.t("slimenrf.capabilities.action")).toBe("slimenrf.capabilities.action");
+    } finally {
+      unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
+      controller.dispose();
+      testStore.store.dispose();
+    }
+  });
+
+  test("switching trackers while a calibration start is pending disables the other tracker until it settles", async () => {
+    const app = await launch(1280, false, { ignoreBusy: true });
+    await app.waitFor("Chest · devices-cal-wireless");
+    await app.host.send("holdBatchCall", "start");
+    await app.press("id:cal-zro-start");
+    await app.waitUntil(() => sent(app, "start").length === 1);
+
+    await app.press("id:cal-target");
+    await app.press("Hip · devices-cal-wireless");
+    expect(app.enabled("id:cal-zro-start")).toBe(false);
+    await app.press("devices-cal-accel");
+    expect(app.enabled("id:cal-accel-start")).toBe(false);
+    await app.press("devices-cal-zro");
+    expect(app.enabled("id:cal-zro-start")).toBe(false);
+
+    // Rejecting tracker A releases the in-flight owner so tracker B re-enables.
+    await app.host.send("finish-start", false);
+    await app.waitUntil(() => app.enabled("id:cal-zro-start"));
+    await app.press("id:cal-zro-start");
+    await app.waitUntil(() => sent(app, "start").length === 2);
+    expect(sent(app, "start")[1]).toEqual({ target: hip.target, kind: "gyroZro" });
+
+    // Resolving tracker A keeps tracker B disabled until tracker A's active session stops.
+    await app.press("id:cal-stop");
+    await app.waitFor("id:cal-stop", { state: "gone" });
+    await app.press("id:cal-target");
+    await app.press("Chest · devices-cal-wireless");
+    await app.host.send("holdBatchCall", "start");
+    await app.press("id:cal-zro-start");
+    await app.waitUntil(() => sent(app, "start").length === 3);
+    await app.press("id:cal-target");
+    await app.press("Hip · devices-cal-wireless");
+    expect(app.enabled("id:cal-zro-start")).toBe(false);
+    await app.host.send("finish-start", true);
+    await app.waitFor("id:cal-stop");
+    expect(app.enabled("id:cal-zro-start")).toBe(false);
+    await app.press("id:cal-stop");
+    await app.waitUntil(() => app.enabled("id:cal-zro-start"));
+  });
+
+  test("activate(host) calibration tab waits for host.devices.busy() before advancing batch calibration", async () => {
+    const app = await launch(1280, false, { viaActivate: true });
+    await app.waitFor("id:cal-batch-start");
+
+    await app.host.send("hostBusy", true);
+    await app.waitUntil(() => !app.enabled("id:cal-batch-start"));
+    await app.host.send("hostBusy", false);
+    await app.waitUntil(() => app.enabled("id:cal-batch-start"));
+
+    await app.host.send("holdBatchCall", "start");
+    await app.press("id:cal-batch-start");
+    await app.waitUntil(() => sent(app, "start").length === 1);
+    await app.host.send("visible", false);
+    await app.host.send("finish-start", false);
+    await app.host.send("hostBusy", true);
+    await app.host.send("visible", true);
+    await app.waitFor("devices-cal-request-failed");
+    await app.clock!.runFor(500);
+    expect(sent(app, "start")).toEqual([{ target: chest.target, kind: "gyroZro" }]);
+
+    await app.host.send("hostBusy", false);
+    await app.waitFor("Batch 2 of 3");
+    expect(sent(app, "start")).toEqual([chest, hip].map(({ target }) => ({ target, kind: "gyroZro" })));
+  });
+
+  test("calibration start and poll do not trigger duplicate onCalibrationPoseSnapshot notifications", async () => {
+    const app = await launch();
+    await app.press("devices-cal-accel");
+    await app.press("id:cal-accel-start");
+    await app.waitFor("devices-cal-received");
+    expect(sent(app, "poseSnapshot")).toHaveLength(1);
+    await app.host.send("stage", { running: { phase: 7, detail: 3 } });
+    await app.waitFor("3 of 18 poses");
+    expect(sent(app, "poseSnapshot")).toHaveLength(1 + sent(app, "poll").length);
+  });
+
+  test("slimenrf-manager meow menu action matches standalone wiredUsbTracker and invokes directSerial custom command", async () => {
+    const testStore = createTestStore();
+    const wiredTarget = { identity: "USB-BOARD-1", portId: "ttyACM9", portGen: 4 } as const;
+    const wiredCaps: TrackerCapabilities = {
+      ...capabilities({ directUsb: { portId: wiredTarget.portId } }),
+      debug: { testMode: false, tdma: false, meow: true },
+    };
+    const customCalls: unknown[] = [];
+    const controller = createDeviceManagementController({
+      onSnapshot(listener: (snapshot: DeviceManagementSnapshot) => void) {
+        listener({
+          receivers: [],
+          trackers: [],
+          untrackedDevices: [{ wiredUsbTracker: { ...wiredTarget, capabilities: wiredCaps } }],
+        });
+        return () => {};
+      },
+      async executeAction(action: unknown) {
+        customCalls.push(action);
+        return "accepted";
+      },
+    } as unknown as DeviceManagementBridge);
+    const engineStore: EngineStore = { ...testStore.store, t, deviceMgmt: controller };
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(),
+      store: createPluginHostStore(engineStore),
+      ui: createPluginUiHost(),
+      i18n: createPluginHostI18n(engineStore),
+      devices: createPluginHostDevices(engineStore),
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    try {
+      const dispose = activateSlimeNrfManager(pluginHost);
+      const meowAction = trackerMenuPluginActions().find((action) => action.id === `${SLIMENRF_PLUGIN_ID}.meow`);
+      expect(meowAction).toBeDefined();
+      const context = {
+        key: { slot: 0, generation: 0 },
+        persistentId: "usb-board-1",
+        connected: true,
+        capabilities: {
+          family: "slimeNrfUsbDirect",
+          link: "directUsb" as const,
+          identify: false,
+          powerControl: false,
+          calibration: true,
+          firmwareUpdate: false,
+        },
+      };
+      expect(meowAction!.matches?.(context)).toBe(true);
+      await meowAction!.onRun(context);
+      expect(customCalls).toEqual([
+        {
+          tracker: {
+            target: { directSerial: wiredTarget },
+            action: {
+              custom: {
+                namespace: "slimenrf",
+                command: "meow",
+                lease: "exclusiveControl",
+              },
+            },
+          },
+        },
+      ]);
+      dispose();
+    } finally {
+      unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
+      controller.dispose();
+      testStore.store.dispose();
+    }
+  });
+
+  test("slimenrf-manager capabilities query suppresses AlertDialog after plugin dispose", async () => {
+    const testStore = createTestStore();
+    let resolveCustom!: (outcome: unknown) => void;
+    const customPromise = new Promise((resolve) => { resolveCustom = resolve; });
+    const controller = createDeviceManagementController({
+      onSnapshot(listener: (snapshot: DeviceManagementSnapshot) => void) {
+        listener({
+          receivers: [{
+            serial: "RX-01",
+            dongleId: "RX-01",
+            online: true,
+            firmwareVersion: "1.0.0",
+            capabilities: {
+              family: "slimeNrfCustom",
+              channels: { mainHidOut: true, hidConsole: true, cdcSerial: false, remoteForwarded: false },
+              pairing: { fullBinary: { maxSlots: 20 } },
+              channel: { coordinatedAll: { min: 0, max: 80 } },
+              rssiScan: "available",
+              autoChannel: "available",
+              trackerEvents: true,
+              remoteTrackerCommands: {
+                womSleep: false, womTimeout: false, shutdown: false, reboot: false,
+                identify: false, unpair: false, scanImu: false, fusionReset: false,
+                calZro: false, calAccel: false, calGyroSens: false, magToggle: false,
+                magCal: false, magAuto: false, tcalSettings: false, tcalHeat: false,
+                resetScopes: false, enterDfuUf2: false, enterDfuBle: false,
+                testMode: true, tdma: false, meow: true,
+              },
+              firmwareUpdate: "none",
+              actions: { reboot: false, enterDfu: false, clearAllPairings: false, relayDiag: false },
+            },
+            pairing: "idle",
+            channel: { currentChannel: 12, autoChannel: false, onlineTrackers: 0 },
+            rssiScan: "idle",
+          }],
+          trackers: [],
+          untrackedDevices: [],
+        });
+        return () => {};
+      },
+      executeAction() {
+        return customPromise as ReturnType<DeviceManagementBridge["executeAction"]>;
+      },
+    } as unknown as DeviceManagementBridge);
+    const engineStore: EngineStore = { ...testStore.store, t, deviceMgmt: controller };
+    const ui = createPluginUiHost();
+    let alertShowCalls = 0;
+    const spiedUi = {
+      ...ui,
+      AlertDialog: {
+        ...ui.AlertDialog,
+        show: async (...args: Parameters<typeof ui.AlertDialog.show>) => {
+          alertShowCalls += 1;
+          return ui.AlertDialog.show(...args);
+        },
+      },
+    };
+    const pluginHost: DangoFbtPluginApi = {
+      apiVersion: PLUGIN_HOST_API_VERSION,
+      platform: createPluginHostPlatform(),
+      store: createPluginHostStore(engineStore),
+      ui: spiedUi,
+      i18n: createPluginHostI18n(engineStore),
+      devices: { ...createPluginHostDevices(engineStore), busy: () => controller.busy() },
+      registerDonglePanel,
+      registerTrackerPanel,
+      registerSettingsPanel,
+      registerNavPage,
+      registerDevicesWorkspaceTab,
+      registerReceiverMenuAction,
+      registerTrackerMenuAction,
+      registerQuickCommand,
+      unregister: unregisterPluginPanel,
+    };
+
+    try {
+      const dispose = activateSlimeNrfManager(pluginHost);
+      const capAction = receiverMenuPluginActions().find(
+        (action) => action.id === `${SLIMENRF_PLUGIN_ID}.capabilities`,
+      );
+      expect(capAction).toBeDefined();
+      const dongle = { id: "RX-01", connected: true };
+      expect(capAction!.matches?.(dongle)).toBe(true);
+
+      const pendingRun = capAction!.onRun(dongle);
+      dispose();
+      resolveCustom({ customPayload: { namespace: "slimenrf", data: { family: "slimeNrfCustom" } } });
+      await pendingRun;
+      expect(alertShowCalls).toBe(0);
+    } finally {
+      unregisterPluginByOwner(SLIMENRF_PLUGIN_ID);
+      controller.dispose();
+      testStore.store.dispose();
+    }
+  });
+
+  test("thermal dump parser rejects malformed non-decimal numeric literals and enforces UTF-8 byte limits", () => {
+    const wrapRow = (row: string) =>
+      `T-Cal dump (1 pts):\nIdx | Temp(C) | Bias X | Bias Y | Bias Z\n${row}\nTotal: 1\n`;
+
+    for (const badRow of [
+      "3 | 25 | 0x10 | 0 | 0",
+      "3 | 25 | 0b10 | 0 | 0",
+      "3 | 25 | 0o10 | 0 | 0",
+      "3 | 25 | 1_000 | 0 | 0",
+      "3 | 25 | Infinity | 0 | 0",
+      "3 | 25 | NaN | 0 | 0",
+    ]) {
+      expect(() => parseThermalDumpText(wrapRow(badRow))).toThrow();
+      expect(() => analyzeThermalDump(wrapRow(badRow))).toThrow();
+    }
+
+    const valid = parseThermalDumpText(wrapRow("3 | 25.5 | -0.125 | +1.5e-2 | .25"));
+    expect(valid.points).toEqual([
+      { slotIndex: 3, temperatureC: 25.5, biasDps: [-0.125, 0.015, 0.25] },
+    ]);
+
+    // 2,000 Chinese chars = 6,000 UTF-8 bytes (> 4,096-byte line limit) despite UTF-16 length 2,000.
+    const longUtf8Line = `T-Cal dump (1 pts):\n${"中".repeat(2000)}\n0 | 25 | 0 | 0 | 0\nTotal: 1\n`;
+    expect(() => parseThermalDumpText(longUtf8Line)).toThrow(/4096/);
+
+    // 1,025 4-byte emoji (2,050 UTF-16 code units, 4,100 UTF-8 bytes > 4,096).
+    const longSurrogateLine = `T-Cal dump (1 pts):\n${"😀".repeat(1025)}\n0 | 25 | 0 | 0 | 0\nTotal: 1\n`;
+    expect(() => parseThermalDumpText(longSurrogateLine)).toThrow(/4096/);
+
+    // 90 lines * 1,000 Chinese chars = 270,000 UTF-8 bytes (> 262,144-byte total limit) despite UTF-16 length ~90k.
+    const hugeUtf8Dump = `${`${"中".repeat(1000)}\n`.repeat(90)}T-Cal dump (1 pts):\n0 | 25 | 0 | 0 | 0\nTotal: 1\n`;
+    expect(() => parseThermalDumpText(hugeUtf8Dump)).toThrow(/262144/);
+
+    // 1,365 Chinese chars = 4,095 UTF-8 bytes (<= 4,096-byte line limit) is accepted.
+    const withinLimit = parseThermalDumpText(
+      `T-Cal dump (1 pts):\n${"中".repeat(1365)}\n0 | 25 | 0 | 0 | 0\nTotal: 1\n`,
+    );
+    expect(withinLimit.points).toHaveLength(1);
+  });
+
+  test("thermal preview and exported SVG produce distinct finite axis endpoint labels for constant 1e16 and -1e16 values", async () => {
+    applyDangoFbtTheme("dango-dark", { locale: "en" });
+    const hugeConstantDump = [
+      "T-Cal dump (2 pts):",
+      "Idx | Temp(C) | Bias X | Bias Y | Bias Z",
+      "0 | 1e16 | 1e16 | -1e16 | 0",
+      "1 | 1e16 | 1e16 | -1e16 | 0",
+      "Total: 2",
+    ].join("\n");
+    const analysis = analyzeThermalDump(hugeConstantDump);
+
+    const [posMin, posMax] = formatAxisBounds(9999999999990000, 10000000000010000);
+    expect(posMin).not.toBe(posMax);
+    expect(Number.isFinite(Number(posMin))).toBe(true);
+    expect(Number.isFinite(Number(posMax))).toBe(true);
+
+    const [negMin, negMax] = formatAxisBounds(-10000000000010000, -9999999999990000);
+    expect(negMin).not.toBe(negMax);
+    expect(Number.isFinite(Number(negMin))).toBe(true);
+    expect(Number.isFinite(Number(negMax))).toBe(true);
+
+    for (const axisSnapshot of analysis.axes) {
+      const previewUri = renderThermalAxisPreviewSvg(axisSnapshot, 400);
+      expect(previewUri.startsWith("data:image/svg+xml,")).toBe(true);
+      const previewSvg = decodeURIComponent(previewUri.slice("data:image/svg+xml,".length));
+      expect(previewSvg).not.toContain("NaN");
+      expect(previewSvg).not.toContain("Infinity");
+      expect(previewSvg).toMatch(/cx="\d+\.\d{2}" cy="\d+\.\d{2}"/);
+    }
+
+    const exportedSvg = renderThermalDumpSvg(analysis);
+    expect(exportedSvg).not.toContain("NaN");
+    expect(exportedSvg).not.toContain("Infinity");
+    // Exported SVG axis endpoint tick labels for 1e16 and -1e16 must be distinct finite strings.
+    const yTickMatches = [...exportedSvg.matchAll(/<text x="78" y="[^"]+" dy="5" text-anchor="end">([^<]+)<\/text>/g)].map((m) => m[1]!);
+    expect(yTickMatches.length).toBe(15);
+    // Axis X (constant +1e16): indices 0..4
+    expect(yTickMatches[0]).not.toBe(yTickMatches[4]);
+    expect(Number.isFinite(Number(yTickMatches[0]))).toBe(true);
+    expect(Number.isFinite(Number(yTickMatches[4]))).toBe(true);
+    // Axis Y (constant -1e16): indices 5..9
+    expect(yTickMatches[5]).not.toBe(yTickMatches[9]);
+    expect(Number.isFinite(Number(yTickMatches[5]))).toBe(true);
+    expect(Number.isFinite(Number(yTickMatches[9]))).toBe(true);
+    // X temperature axis (constant +1e16): indices 0..4
+    const xTickMatches = [...exportedSvg.matchAll(/<text x="[^"]+" y="416" text-anchor="middle">([^<]+)<\/text>/g)].map((m) => m[1]!);
+    expect(xTickMatches[0]).not.toBe(xTickMatches[4]);
+    expect(Number.isFinite(Number(xTickMatches[0]))).toBe(true);
+    expect(Number.isFinite(Number(xTickMatches[4]))).toBe(true);
+
+    // Rendered preview UI also displays two distinct finite endpoint labels for +1e16 and -1e16.
+    const app = await launch(1024, false, { chartDump: hugeConstantDump });
+    await app.waitFor("id:cal-curve-x");
+    const xYMin = app.texts("id:cal-curve-x-y-min")[0]!;
+    const xYMax = app.texts("id:cal-curve-x-y-max")[0]!;
+    const yYMin = app.texts("id:cal-curve-y-y-min")[0]!;
+    const yYMax = app.texts("id:cal-curve-y-y-max")[0]!;
+    const xXMin = app.texts("id:cal-curve-x-x-min")[0]!;
+    const xXMax = app.texts("id:cal-curve-x-x-max")[0]!;
+    expect(xYMin).not.toBe(xYMax);
+    expect(yYMin).not.toBe(yYMax);
+    expect(xXMin).not.toBe(xXMax);
+    for (const label of [xYMin, xYMax, yYMin, yYMax, xXMin, xXMax]) {
+      expect(Number.isFinite(Number(label))).toBe(true);
+    }
   });
 }
